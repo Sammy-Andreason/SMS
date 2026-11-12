@@ -411,7 +411,7 @@ it('bans the word teacher in app/, routes/, lang/ and mobile/lib/');  // string 
   - `LoginCodeService::verify(Identifier $id, string $code): bool` is true once per code. A wrong code increments `attempts`; at 5 the code is dead; expired or used codes fail.
   - SMS text is `__('auth.sms_code', ['code' => $code])` with en.json `"auth.sms_code": "Your school app login code is :code. It expires in 10 minutes."`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```php
 // PhoneTest  (Review Focus 7)
@@ -441,10 +441,10 @@ it('caps requests per IP per 15 minutes and per day');
 it('stops SMS codes but not email codes when the daily SMS budget is spent');
 ```
 
-- [ ] **Step 2: Run** `composer test -- tests/Platform/Identity`. Expected: FAIL.
-- [ ] **Step 3: Implement.** Use `RateLimiter` keys `otp:id:{type}:{value}:15m`, `otp:id:...:day`, `otp:ip:{ip}:15m` and `otp:ip:{ip}:day`. Use a cache counter `otp:sms:{Y-m-d}` for the budget.
-- [ ] **Step 4: Run** the same command. Expected: PASS.
-- [ ] **Step 5: Commit** `feat: global identifiers and one-time codes keyed by identifier`.
+- [x] **Step 2: Run** `composer test -- tests/Platform/Identity`. Expected: FAIL.
+- [x] **Step 3: Implement.** Use `RateLimiter` keys `otp:id:{type}:{value}:15m`, `otp:id:...:day`, `otp:ip:{ip}:15m` and `otp:ip:{ip}:day`. Use a cache counter `otp:sms:{Y-m-d}` for the budget.
+- [x] **Step 4: Run** the same command. Expected: PASS.
+- [x] **Step 5: Commit** `feat: global identifiers and one-time codes keyed by identifier`.
 
 ---
 
