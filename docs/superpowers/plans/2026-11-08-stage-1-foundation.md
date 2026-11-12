@@ -343,7 +343,7 @@ Every suite discovers its subjects (tables, models, routes, Livewire components)
   - `RouteWalker::schoolRoutes(): list<Route>` lists every route with a `{school}` parameter: the API's `/api/v1/schools/{school}` and the web's `/s/{school:slug}` (Task 12).
   - `LivewireWalker::components(): list<class-string>` lists every Livewire component class under `app/` (any `*\Livewire\` namespace).
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```php
 // SchemaConventionsTest  (Review Focus 3)
@@ -381,13 +381,13 @@ it('lets only Platform\\Owner reference owner_usage_counts and support_grants_ac
 it('bans the word teacher in app/, routes/, lang/ and mobile/lib/');  // string scan; rename guard
 ```
 
-- [ ] **Step 2: Run** `composer test -- tests/GuardRails`. Expected: FAIL (walkers and inspector missing; canaries not reported).
-- [ ] **Step 3: Implement** the inspector (catalogue queries on `pg_class`, `pg_policy`, `pg_constraint`, `pg_index`, `information_schema.columns`, `information_schema.role_table_grants`), the walkers and the arch tests. The model-write scan uses `nikic/php-parser` (already a dev dependency through Pest/PsySH; require it explicitly if not **(verify at build)**). The Livewire rules check only fixtures until Task 12 adds the first screens.
-- [ ] **Step 4: Write CI** in `.github/workflows/ci.yml`:
+- [x] **Step 2: Run** `composer test -- tests/GuardRails`. Expected: FAIL (walkers and inspector missing; canaries not reported).
+- [x] **Step 3: Implement** the inspector (catalogue queries on `pg_class`, `pg_policy`, `pg_constraint`, `pg_index`, `information_schema.columns`, `information_schema.role_table_grants`), the walkers and the arch tests. The model-write scan uses `nikic/php-parser` (already a dev dependency through Pest/PsySH; require it explicitly if not **(verify at build)**). The Livewire rules check only fixtures until Task 12 adds the first screens.
+- [x] **Step 4: Write CI** in `.github/workflows/ci.yml`:
   - a backend job: service `postgres:latest`, run `bin/setup-db.sh`, then `composer test`, `composer analyse` (Larastan, maximum level), `composer audit`, and the Pint check;
   - a mobile job: `flutter analyze`, `flutter test` (added once Task 18 exists; guarded by `if: hashFiles('mobile/pubspec.yaml')`).
-- [ ] **Step 5: Run** `composer test -- tests/GuardRails`. Expected: PASS, with every canary reported and every real assertion empty.
-- [ ] **Step 6: Commit** `test: discovering guard-rail suites with canaries, architecture tests and CI`.
+- [x] **Step 5: Run** `composer test -- tests/GuardRails`. Expected: PASS, with every canary reported and every real assertion empty.
+- [x] **Step 6: Commit** `test: discovering guard-rail suites with canaries, architecture tests and CI`.
 
 ---
 
