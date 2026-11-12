@@ -23,11 +23,11 @@ it('returns null for something that is neither', function (string $raw) {
     expect(Identifier::parse($raw))->toBeNull();
 })->with(['', 'hello', 'not@an@email', '@', '1234', 'a@b']);
 
-it('refuses an email longer than 150 characters and accepts one of exactly 150', function () {
-    $email150 = str_repeat('a', 64).'@'.str_repeat('b', 63).'.'.str_repeat('c', 21);
+it('refuses an email longer than 254 characters and accepts one of exactly 254', function () {
+    $email254 = str_repeat('a', 64).'@'.str_repeat('b', 63).'.'.str_repeat('b', 63).'.'.str_repeat('c', 61);
 
-    expect(strlen($email150))->toBe(150)
-        ->and(Identifier::parse($email150))->not->toBeNull()
-        ->and(Identifier::parse($email150.'c'))->toBeNull()
-        ->and(Identifier::parse(str_repeat('a', 250).'@example.com'))->toBeNull();
+    expect(strlen($email254))->toBe(254)
+        ->and(Identifier::parse($email254))->not->toBeNull()
+        ->and(Identifier::parse($email254.'c'))->toBeNull()
+        ->and(Identifier::parse(str_repeat('a', 300).'@example.com'))->toBeNull();
 });

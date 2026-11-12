@@ -12,8 +12,8 @@ final class Identifier
         public readonly string $value,
     ) {}
 
-    /** Longest email accepted, so limiter cache keys (cache prefix + "otp:id:email:" + email + ":15m:timer") stay inside the cache table's varchar(255). */
-    public const int MAX_EMAIL_LENGTH = 150;
+    /** Longest email accepted: the RFC 5321 limit for an address. */
+    public const int MAX_EMAIL_LENGTH = 254;
 
     public static function parse(string $raw): ?Identifier
     {

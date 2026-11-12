@@ -26,7 +26,9 @@ final class OtpLimiter
      */
     public function hit(Identifier $id, string $ip): void
     {
-        $identifier = "otp:id:{$id->type->value}:{$id->value}";
+        // Hashed, not raw: RateLimiter runs htmlentities() on keys (an apostrophe becomes &#039;), so a raw
+        // address can outgrow the cache table's varchar(255). Deliberate deviation from the brief's key format.
+        $identifier = "otp:id:{$id->type->value}:".hash('sha256', $id->value);
         $caps = [
             "{$identifier}:15m" => [self::WINDOW_15_MIN, $this->cap('sends_per_15_min_per_identifier')],
             "{$identifier}:day" => [self::WINDOW_DAY, $this->cap('sends_per_day_per_identifier')],

@@ -49,7 +49,7 @@ it('lets the 15 minute window pass', function () {
     Carbon::setTestNow(now()->addMinutes(16));
 
     $limiter->hit($id, '10.0.0.1');
-    expect(RateLimiter::attempts('otp:id:email:pema@example.com:15m'))->toBe(1);
+    expect(RateLimiter::attempts('otp:id:email:'.hash('sha256', 'pema@example.com').':15m'))->toBe(1);
 });
 
 it('caps requests per identifier per day', function () {
@@ -156,5 +156,20 @@ it('fits the longest allowed identifier in the database cache store', function (
     }
 
     expect(fn () => $limiter->hit($id, '2001:0db8:85a3:0000:0000:8a2e:0370:7334'))->toThrow(TooManyCodeRequests::class)
-        ->and(DB::table('cache')->where('key', 'like', '%'.$email.'%')->count())->toBeGreaterThan(0);
+        ->and(DB::table('cache')->where('key', 'like', '%'.hash('sha256', $email).'%')->count())->toBeGreaterThan(0);
+});
+
+it('throttles a 254 character email full of apostrophes on the database cache store without erroring', function () {
+    config(['cache.prefix' => str_repeat('p', 50)]);
+    $limiter = new OtpLimiter(new Illuminate\Cache\RateLimiter(Cache::store('database')));
+    $email = str_repeat("'", 64).'@'.str_repeat('b', 63).'.'.str_repeat('b', 63).'.'.str_repeat('c', 61);
+    $id = otpId($email);
+
+    expect(strlen($email))->toBe(254);
+
+    foreach (range(1, 3) as $_) {
+        $limiter->hit($id, '10.0.0.1');
+    }
+
+    expect(fn () => $limiter->hit($id, '10.0.0.1'))->toThrow(TooManyCodeRequests::class);
 });
