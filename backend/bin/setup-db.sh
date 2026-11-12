@@ -30,6 +30,8 @@ revoke all on database :"db" from public;
 grant connect on database :"db" to sms_app;
 grant connect, temporary on database :"db" to sms_owner;
 grant usage on schema public to sms_app;
+-- ALTER FUNCTION ... OWNER TO sms_definer needs the new owner to hold CREATE on the schema.
+grant usage, create on schema public to sms_definer;
 alter default privileges for role sms_owner in schema public
     grant select, insert, update, delete on tables to sms_app;
 alter default privileges for role sms_owner in schema public
@@ -37,4 +39,4 @@ alter default privileges for role sms_owner in schema public
 SQL
 done
 
-echo "Roles sms_owner / sms_app and databases sms / sms_test are ready."
+echo "Roles sms_owner / sms_app / sms_definer and databases sms / sms_test are ready."
