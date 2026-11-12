@@ -11,6 +11,7 @@ use Illuminate\Database\Eloquent\Attributes\UseFactory;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Foundation\Auth\User as Authenticatable;
+use Illuminate\Support\Carbon;
 use Laravel\Sanctum\HasApiTokens;
 
 /**
@@ -19,7 +20,7 @@ use Laravel\Sanctum\HasApiTokens;
  * @property string $id
  * @property string $display_name
  * @property bool $is_platform_owner
- * @property \Illuminate\Support\Carbon|null $last_login_at
+ * @property Carbon|null $last_login_at
  * @property string|null $merged_into_user_id
  */
 #[Fillable(['display_name', 'is_platform_owner', 'last_login_at', 'merged_into_user_id'])]

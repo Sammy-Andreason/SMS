@@ -8,6 +8,7 @@ use App\Platform\Tenancy\Models\School;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Context;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Tests\Fixtures\Jobs\RecordsSchoolJob;
 use Tests\Fixtures\Jobs\TouchesTenantPlatformJob;
 
@@ -95,7 +96,7 @@ it('lets a PlatformJob see no tenant rows', function () {
     $school = School::factory()->create();
     app(CurrentSchool::class)->set($school);
     DB::table('fixture_parents')->insert([
-        'id' => (string) Illuminate\Support\Str::uuid7(), 'school_id' => $school->id, 'name' => 'visible to its school',
+        'id' => (string) Str::uuid7(), 'school_id' => $school->id, 'name' => 'visible to its school',
         'created_at' => now(), 'updated_at' => now(),
     ]);
     expect(DB::table('fixture_parents')->count())->toBe(1);
