@@ -129,7 +129,7 @@ it('sets FORCE ROW LEVEL SECURITY on tenant tables', function (): void {
 
 it('creates the tenant_isolation policy for reads and writes', function (): void {
     $policy = dbRow(
-        "select policyname, cmd, qual, with_check from pg_policies where tablename = 'fixture_parents'"
+        "select policyname, cmd, qual, with_check from pg_policies where tablename = 'fixture_parents' and policyname = 'tenant_isolation'"
     );
     $expected = "school_id = ( SELECT (NULLIF(current_setting('app.school_id'::text, true), ''::text))::uuid";
 

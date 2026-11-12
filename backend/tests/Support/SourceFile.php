@@ -1,0 +1,299 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Support;
+
+use PhpParser\Node;
+use PhpParser\Node\Expr\FuncCall;
+use PhpParser\Node\Expr\MethodCall;
+use PhpParser\Node\Expr\NullsafeMethodCall;
+use PhpParser\Node\Expr\StaticCall;
+use PhpParser\Node\Identifier;
+use PhpParser\Node\InterpolatedStringPart;
+use PhpParser\Node\Name;
+use PhpParser\Node\Scalar\String_;
+use PhpParser\Node\Stmt\Class_;
+use PhpParser\NodeFinder;
+use PhpParser\NodeTraverser;
+use PhpParser\NodeVisitor\NameResolver;
+use PhpParser\ParserFactory;
+use RuntimeException;
+
+/**
+ * One parsed PHP file (or a snippet given with a virtual path), with the questions the
+ * architecture rules ask of it. Names are fully resolved through the file's `use` statements.
+ *
+ * Paths are relative to the backend root with forward slashes, e.g. `app/Modules/People/Models/X.php`.
+ */
+final class SourceFile
+{
+    /** @var list<Node>|null */
+    private ?array $ast = null;
+
+    /** @var array<string, list<self>> */
+    private static array $cache = [];
+
+    public function __construct(public readonly string $path, private readonly string $code) {}
+
+    public static function snippet(string $path, string $code): self
+    {
+        return new self($path, '<?php '.$code);
+    }
+
+    /**
+     * Every `.php` file under the given backend-relative directories (missing ones are skipped).
+     *
+     * @param  list<string>  $directories
+     * @param  list<string>  $excludePaths  backend-relative paths (files or directory prefixes) to leave out
+     * @return list<self>
+     */
+    public static function in(array $directories, array $excludePaths = []): array
+    {
+        $root = self::root();
+        $files = [];
+
+        foreach ($directories as $directory) {
+            if (! is_dir($root.'/'.$directory)) {
+                continue;
+            }
+
+            $iterator = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($root.'/'.$directory, \FilesystemIterator::SKIP_DOTS));
+
+            foreach ($iterator as $file) {
+                if (! $file instanceof \SplFileInfo || $file->getExtension() !== 'php') {
+                    continue;
+                }
+
+                $relative = ltrim(str_replace('\\', '/', substr($file->getPathname(), strlen($root))), '/');
+
+                foreach ($excludePaths as $excluded) {
+                    if ($relative === $excluded || str_starts_with($relative, rtrim($excluded, '/').'/')) {
+                        continue 2;
+                    }
+                }
+
+                $code = file_get_contents($file->getPathname());
+                $files[$relative] = new self($relative, $code === false ? '' : $code);
+            }
+        }
+
+        ksort($files);
+
+        return array_values($files);
+    }
+
+    /**
+     * `in()` memoised for the whole run, so the many rules parse each file once.
+     *
+     * @param  list<string>  $directories
+     * @return list<self>
+     */
+    public static function cached(array $directories): array
+    {
+        return self::$cache[implode('|', $directories)] ??= self::in($directories);
+    }
+
+    public static function root(): string
+    {
+        return dirname(__DIR__, 2);
+    }
+
+    /** The namespace-qualified name of the first class-like declared in the file, if any. */
+    public function className(): ?string
+    {
+        foreach ($this->find(Node\Stmt\ClassLike::class) as $class) {
+            if ($class instanceof Node\Stmt\ClassLike && $class->namespacedName !== null) {
+                return $class->namespacedName->toString();
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Every class-like name the file refers to (imports, new, static calls, extends, type hints, attributes...).
+     *
+     * @return list<array{name: string, line: int}>
+     */
+    public function references(): array
+    {
+        $references = [];
+
+        foreach ($this->find(Name::class) as $name) {
+            if ($name instanceof Name) {
+                $resolved = $name->getAttribute('resolvedName');
+                $text = $resolved instanceof Name ? $resolved->toString() : $name->toString();
+                $references[] = ['name' => ltrim($text, '\\'), 'line' => $name->getStartLine()];
+            }
+        }
+
+        return $references;
+    }
+
+    /**
+     * @return list<array{class: string, method: string, line: int}>
+     */
+    public function staticCalls(): array
+    {
+        $calls = [];
+
+        foreach ($this->find(StaticCall::class) as $call) {
+            if ($call instanceof StaticCall && $call->class instanceof Name && $call->name instanceof Identifier) {
+                $resolved = $call->class->getAttribute('resolvedName');
+                $class = $resolved instanceof Name ? $resolved->toString() : $call->class->toString();
+                $calls[] = ['class' => ltrim($class, '\\'), 'method' => $call->name->toString(), 'line' => $call->getStartLine()];
+            }
+        }
+
+        return $calls;
+    }
+
+    /**
+     * Instance method calls, with the receiver when it is itself a call (to spot `now()->toDateString()`).
+     *
+     * @return list<array{method: string, line: int, receiver: string|null}>
+     */
+    public function methodCalls(): array
+    {
+        $calls = [];
+
+        foreach ($this->find(Node\Expr\CallLike::class) as $call) {
+            if (($call instanceof MethodCall || $call instanceof NullsafeMethodCall) && $call->name instanceof Identifier) {
+                $receiver = null;
+
+                if ($call->var instanceof FuncCall && $call->var->name instanceof Name) {
+                    $receiver = $call->var->name->getLast().'()';
+                } elseif ($call->var instanceof StaticCall && $call->var->class instanceof Name && $call->var->name instanceof Identifier) {
+                    $receiver = $call->var->class->getLast().'::'.$call->var->name->toString().'()';
+                }
+
+                $calls[] = ['method' => $call->name->toString(), 'line' => $call->getStartLine(), 'receiver' => $receiver];
+            }
+        }
+
+        return $calls;
+    }
+
+    /**
+     * Plain function calls such as `env()` or `today()`, by their last name segment.
+     *
+     * @return list<array{name: string, line: int}>
+     */
+    public function functionCalls(): array
+    {
+        $calls = [];
+
+        foreach ($this->find(FuncCall::class) as $call) {
+            if ($call instanceof FuncCall && $call->name instanceof Name) {
+                $calls[] = ['name' => $call->name->getLast(), 'line' => $call->getStartLine()];
+            }
+        }
+
+        return $calls;
+    }
+
+    /**
+     * Text of every string literal (including the literal parts of heredocs and interpolated strings).
+     *
+     * @return list<string>
+     */
+    public function strings(): array
+    {
+        $strings = [];
+
+        foreach ($this->find(Node::class) as $node) {
+            if ($node instanceof String_ || $node instanceof InterpolatedStringPart) {
+                $strings[] = $node->value;
+            }
+        }
+
+        return $strings;
+    }
+
+    /**
+     * Public properties (declared or promoted) with whether each carries the attribute.
+     *
+     * @param  class-string  $attribute
+     * @return list<array{name: string, locked: bool, line: int}>
+     */
+    public function publicProperties(string $attribute): array
+    {
+        $found = [];
+
+        foreach ($this->find(Class_::class) as $class) {
+            if (! $class instanceof Class_) {
+                continue;
+            }
+
+            foreach ($class->getProperties() as $property) {
+                if ($property->isPublic()) {
+                    foreach ($property->props as $item) {
+                        $found[] = ['name' => $item->name->toString(), 'locked' => self::hasAttribute($property->attrGroups, $attribute), 'line' => $property->getStartLine()];
+                    }
+                }
+            }
+
+            $constructor = $class->getMethod('__construct');
+
+            if ($constructor === null) {
+                continue;
+            }
+
+            foreach ($constructor->params as $param) {
+                if (($param->flags & Class_::MODIFIER_PUBLIC) !== 0 && $param->var instanceof Node\Expr\Variable && is_string($param->var->name)) {
+                    $found[] = ['name' => $param->var->name, 'locked' => self::hasAttribute($param->attrGroups, $attribute), 'line' => $param->getStartLine()];
+                }
+            }
+        }
+
+        return $found;
+    }
+
+    /**
+     * @param  array<Node\AttributeGroup>  $groups
+     */
+    private static function hasAttribute(array $groups, string $attribute): bool
+    {
+        foreach ($groups as $group) {
+            foreach ($group->attrs as $attr) {
+                $resolved = $attr->name->getAttribute('resolvedName');
+                $name = $resolved instanceof Name ? $resolved->toString() : $attr->name->toString();
+
+                if (ltrim($name, '\\') === $attribute) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @param  class-string<Node>  $type
+     * @return list<Node>
+     */
+    private function find(string $type): array
+    {
+        return array_values((new NodeFinder)->findInstanceOf($this->ast(), $type));
+    }
+
+    /**
+     * @return list<Node>
+     */
+    private function ast(): array
+    {
+        if ($this->ast === null) {
+            $statements = (new ParserFactory)->createForNewestSupportedVersion()->parse($this->code);
+
+            if ($statements === null) {
+                throw new RuntimeException("Could not parse [{$this->path}].");
+            }
+
+            $traverser = new NodeTraverser(new NameResolver(null, ['preserveOriginalNames' => true, 'replaceNodes' => false]));
+            $this->ast = array_values($traverser->traverse($statements));
+        }
+
+        return $this->ast;
+    }
+}

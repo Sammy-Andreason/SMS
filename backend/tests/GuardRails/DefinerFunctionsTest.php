@@ -79,7 +79,7 @@ it('pins search_path and revokes PUBLIC execute on every definer function', func
 });
 
 it('limits definer_lookup policies to allow-listed tables, read-only, for sms_definer', function () {
-    $policies = dbRows("select tablename, cmd, roles::text as roles from pg_policies where policyname = 'definer_lookup'");
+    $policies = dbRows("select tablename, cmd, roles::text as roles from pg_policies where policyname = 'definer_lookup' and tablename not like 'fixture\\_bad\\_%'");  // the schema canaries break this on purpose
 
     expect($policies)->not->toBeEmpty();
 

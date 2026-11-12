@@ -45,8 +45,11 @@ final class ParallelDatabase
             self::$clone = self::clone($app, $template, "{$template}_{$token}");
         }
 
-        $app->make('config')->set("database.connections.{$default}.database", self::$clone);
-        DB::purge($default);
+        // The owner connection too: tests that commit through it must land in this process's clone, not the template.
+        foreach ([$default, 'pgsql_owner'] as $connection) {
+            $app->make('config')->set("database.connections.{$connection}.database", self::$clone);
+            DB::purge($connection);
+        }
     }
 
     private static function clone(Application $app, string $template, string $clone): string

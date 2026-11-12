@@ -1,0 +1,89 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+
+    services:
+      postgres:
+        image: postgres:latest
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      # Read by psql in bin/setup-db.sh (superuser) and nowhere else.
+      SMS_DB_SUPERUSER: postgres
+      SMS_DB_HOST: 127.0.0.1
+      SMS_DB_PORT: 5432
+      PGPASSWORD: postgres
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          extensions: pdo_pgsql, mbstring, intl, bcmath
+          coverage: none
+          tools: composer:v2
+
+      - name: Install the PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+
+      - name: Install dependencies
+        run: composer install --no-interaction --prefer-dist --no-progress
+
+      - name: Create the env files
+        run: |
+          cp .env.example .env
+          cp .env.testing.example .env.testing
+          php artisan key:generate --no-interaction
+
+      - name: Create the database roles and databases
+        run: bin/setup-db.sh
+
+      - name: Tests
+        run: composer test
+
+      - name: Static analysis (Larastan, maximum level)
+        run: composer analyse
+
+      - name: Security audit
+        run: composer audit
+
+      - name: Code style (Pint)
+        run: vendor/bin/pint --test
+
+  mobile:
+    runs-on: ubuntu-latest
+    if: hashFiles('mobile/pubspec.yaml') != ''
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test

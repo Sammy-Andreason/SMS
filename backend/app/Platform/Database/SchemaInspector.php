@@ -1,0 +1,472 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Platform\Database;
+
+use BackedEnum;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * Walks the Postgres catalogue and reports every schema convention a table breaks
+ * (ARCHITECTURE 10.2). Run by the schema conventions guard-rail test, so a migration
+ * that forgets a convention fails without anyone writing a test for it.
+ *
+ * Every message starts with "check N:" so a test can tell which check fired.
+ */
+final class SchemaInspector
+{
+    /** Tables Laravel owns. They keep their keys, so check 10 (uuid id) skips them. */
+    public const array FRAMEWORK_TABLES = [
+        'jobs',
+        'job_batches',
+        'failed_jobs',
+        'cache',
+        'cache_locks',
+        'sessions',
+        'migrations',
+        'personal_access_tokens',
+    ];
+
+    /** Contact lookups are the one place an index may lead with something other than school_id (Task 6). */
+    public const array CONTACT_INDEX_TABLES = ['staff', 'guardians', 'students'];
+
+    public const array CONTACT_INDEX_COLUMNS = ['email', 'phone'];
+
+    /** Log tables nothing may reference by foreign key (check 8). Extend the alternation when more arrive. */
+    private const string LOG_TABLE_PATTERN = '/(^|_)audit_events$/';
+
+    private const string APP_ROLE = 'sms_app';
+
+    /**
+     * @param  list<string>|null  $onlyTables  inspect exactly these tables; null inspects every table
+     *                                         except the `fixture_*` test tables
+     * @return array<string, list<string>> table => violation messages (empty when clean)
+     */
+    public static function violations(?array $onlyTables = null): array
+    {
+        $tables = $onlyTables ?? array_values(array_filter(
+            self::tableNames(),
+            fn (string $table): bool => ! str_starts_with($table, 'fixture_'),
+        ));
+
+        $found = [];
+        $report = function (string $table, string $message) use (&$found): void {
+            $found[$table][] = $message;
+        };
+
+        $columns = self::columns();
+        $indexes = self::indexes();
+        $foreignKeys = self::foreignKeys();
+
+        foreach ($tables as $table) {
+            $tenant = ! in_array($table, GlobalTables::ALL, true);
+
+            if ($tenant) {
+                self::checkTenantShape($table, $columns[$table] ?? [], $indexes[$table] ?? [], $report);
+                self::checkIndexesLeadWithSchool($table, $indexes[$table] ?? [], $report);
+                self::checkGrants($table, $report);
+            }
+
+            self::checkColumnTypes($table, $columns[$table] ?? [], $report);
+            self::checkUuidKey($table, $columns[$table] ?? [], $report);
+            self::checkForeignKeys($table, $foreignKeys[$table] ?? [], $indexes[$table] ?? [], $report);
+            self::checkEnumChecks($table, $columns[$table] ?? [], $report);
+        }
+
+        ksort($found);
+
+        return $found;
+    }
+
+    /**
+     * @return list<string>
+     */
+    public static function tableNames(): array
+    {
+        $names = [];
+
+        foreach (self::rows(
+            "select c.relname as name from pg_class c join pg_namespace n on n.oid = c.relnamespace
+             where n.nspname = current_schema() and c.relkind in ('r', 'p') order by c.relname"
+        ) as $row) {
+            $names[] = self::text($row, 'name');
+        }
+
+        return $names;
+    }
+
+    /**
+     * Check 1 (tenant shape: school_id, forced RLS, policies, unique(school_id, id)).
+     *
+     * @param  array<string, array{type: string, notnull: bool, comment: string}>  $columns
+     * @param  list<array{name: string, primary: bool, unique: bool, partial: bool, keys: list<string>}>  $indexes
+     * @param  callable(string, string): void  $report
+     */
+    private static function checkTenantShape(string $table, array $columns, array $indexes, callable $report): void
+    {
+        $schoolId = $columns['school_id'] ?? null;
+
+        if ($schoolId === null || $schoolId['type'] !== 'uuid' || ! $schoolId['notnull']) {
+            $report($table, 'check 1: needs school_id uuid NOT NULL');
+        }
+
+        $rls = self::rows(
+            'select c.relrowsecurity as enabled, c.relforcerowsecurity as forced from pg_class c
+             join pg_namespace n on n.oid = c.relnamespace where n.nspname = current_schema() and c.relname = ?',
+            [$table],
+        )[0] ?? [];
+
+        if (($rls['enabled'] ?? false) !== true) {
+            $report($table, 'check 1: row level security is not enabled');
+        }
+
+        if (($rls['forced'] ?? false) !== true) {
+            $report($table, 'check 1: row level security is not forced');
+        }
+
+        $hasIsolation = false;
+
+        foreach (self::rows(
+            'select policyname as name, permissive, roles::text as roles, cmd, qual, with_check
+             from pg_policies where schemaname = current_schema() and tablename = ?',
+            [$table],
+        ) as $policy) {
+            $name = self::text($policy, 'name');
+
+            if ($name === 'tenant_isolation') {
+                $hasIsolation = true;
+
+                continue;
+            }
+
+            if ($name !== 'definer_lookup') {
+                $report($table, "check 1: unexpected policy [{$name}]; only tenant_isolation and definer_lookup are allowed");
+
+                continue;
+            }
+
+            if (! in_array($table, DefinerFunctions::LOOKUP_TABLES, true)) {
+                $report($table, 'check 1: definer_lookup policy on a table outside DefinerFunctions::LOOKUP_TABLES');
+            }
+
+            $wellFormed = self::text($policy, 'cmd') === 'SELECT'
+                && self::text($policy, 'roles') === '{sms_definer}'
+                && self::text($policy, 'permissive') === 'PERMISSIVE'
+                && self::text($policy, 'qual') === 'true'
+                && ($policy['with_check'] ?? null) === null;
+
+            if (! $wellFormed) {
+                $report($table, 'check 1: definer_lookup must be PERMISSIVE FOR SELECT TO sms_definer USING (true)');
+            }
+        }
+
+        if (! $hasIsolation) {
+            $report($table, 'check 1: missing the tenant_isolation policy');
+        }
+
+        $hasUnique = false;
+
+        foreach ($indexes as $index) {
+            if ($index['unique'] && ! $index['partial'] && $index['keys'] === ['school_id', 'id']) {
+                $hasUnique = true;
+            }
+        }
+
+        if (! $hasUnique) {
+            $report($table, 'check 1: missing unique(school_id, id)');
+        }
+    }
+
+    /**
+     * Check 5.
+     *
+     * @param  list<array{name: string, primary: bool, unique: bool, partial: bool, keys: list<string>}>  $indexes
+     * @param  callable(string, string): void  $report
+     */
+    private static function checkIndexesLeadWithSchool(string $table, array $indexes, callable $report): void
+    {
+        foreach ($indexes as $index) {
+            if ($index['primary'] || ($index['keys'][0] ?? null) === 'school_id') {
+                continue;
+            }
+
+            $contact = in_array($table, self::CONTACT_INDEX_TABLES, true)
+                && count($index['keys']) === 1
+                && in_array($index['keys'][0], self::CONTACT_INDEX_COLUMNS, true);
+
+            if (! $contact) {
+                $report($table, "check 5: index [{$index['name']}] does not lead with school_id");
+            }
+        }
+    }
+
+    /**
+     * Check 9.
+     *
+     * @param  callable(string, string): void  $report
+     */
+    private static function checkGrants(string $table, callable $report): void
+    {
+        foreach (['SELECT', 'INSERT'] as $privilege) {
+            $granted = self::rows(
+                'select has_table_privilege(?, to_regclass(quote_ident(current_schema()) || \'.\' || quote_ident(?)), ?) as ok',
+                [self::APP_ROLE, $table, $privilege],
+            )[0]['ok'] ?? false;
+
+            if ($granted !== true) {
+                $report($table, 'check 9: '.self::APP_ROLE." lacks {$privilege}");
+            }
+        }
+    }
+
+    /**
+     * Checks 3 and 4.
+     *
+     * @param  array<string, array{type: string, notnull: bool, comment: string}>  $columns
+     * @param  callable(string, string): void  $report
+     */
+    private static function checkColumnTypes(string $table, array $columns, callable $report): void
+    {
+        foreach ($columns as $name => $column) {
+            if (preg_match('/^timestamp(\(\d+\))? without time zone$/', $column['type']) === 1) {
+                $report($table, "check 3: column [{$name}] is a naive timestamp; use timestampTz");
+            }
+
+            if (str_ends_with($name, '_amount') && $column['type'] !== 'bigint') {
+                $report($table, "check 4: money column [{$name}] is {$column['type']}; it must be bigint");
+            }
+
+            if ($column['type'] === 'real' || $column['type'] === 'double precision') {
+                $report($table, "check 4: column [{$name}] is {$column['type']}; floats are banned");
+            }
+        }
+    }
+
+    /**
+     * Check 10.
+     *
+     * @param  array<string, array{type: string, notnull: bool, comment: string}>  $columns
+     * @param  callable(string, string): void  $report
+     */
+    private static function checkUuidKey(string $table, array $columns, callable $report): void
+    {
+        if (in_array($table, self::FRAMEWORK_TABLES, true)) {
+            return;
+        }
+
+        if (($columns['id']['type'] ?? null) !== 'uuid') {
+            $report($table, 'check 10: needs a uuid id column');
+        }
+    }
+
+    /**
+     * Checks 2, 6 and 8.
+     *
+     * @param  list<array{name: string, columns: list<string>, target: string, targetColumns: list<string>}>  $foreignKeys
+     * @param  list<array{name: string, primary: bool, unique: bool, partial: bool, keys: list<string>}>  $indexes
+     * @param  callable(string, string): void  $report
+     */
+    private static function checkForeignKeys(string $table, array $foreignKeys, array $indexes, callable $report): void
+    {
+        foreach ($foreignKeys as $foreignKey) {
+            $target = $foreignKey['target'];
+
+            if (! in_array($target, GlobalTables::ALL, true)
+                && (! in_array('school_id', $foreignKey['columns'], true) || ! in_array('school_id', $foreignKey['targetColumns'], true))) {
+                $report($table, "check 2: foreign key [{$foreignKey['name']}] into tenant table [{$target}] must be composite and include school_id");
+            }
+
+            if (preg_match(self::LOG_TABLE_PATTERN, $target) === 1) {
+                $report($table, "check 8: foreign key [{$foreignKey['name']}] points into the log table [{$target}]");
+            }
+
+            $width = count($foreignKey['columns']);
+            $wanted = $foreignKey['columns'];
+            sort($wanted);
+            $supported = false;
+
+            foreach ($indexes as $index) {
+                $leading = array_slice($index['keys'], 0, $width);
+                sort($leading);
+
+                if (! $index['partial'] && $leading === $wanted) {
+                    $supported = true;
+                }
+            }
+
+            if (! $supported) {
+                $report($table, "check 6: foreign key [{$foreignKey['name']}] has no index on (".implode(', ', $foreignKey['columns']).')');
+            }
+        }
+    }
+
+    /**
+     * Check 7.
+     *
+     * @param  array<string, array{type: string, notnull: bool, comment: string}>  $columns
+     * @param  callable(string, string): void  $report
+     */
+    private static function checkEnumChecks(string $table, array $columns, callable $report): void
+    {
+        foreach ($columns as $name => $column) {
+            if (! str_starts_with($column['comment'], 'enum:')) {
+                continue;
+            }
+
+            $enum = substr($column['comment'], strlen('enum:'));
+
+            if (! enum_exists($enum) || ! is_subclass_of($enum, BackedEnum::class)) {
+                $report($table, "check 7: column [{$name}] names [{$enum}], which is not a backed enum");
+
+                continue;
+            }
+
+            $expected = array_map(fn (BackedEnum $case): string => (string) $case->value, $enum::cases());
+            sort($expected);
+            $matches = false;
+            $actualSets = [];
+
+            foreach (self::rows(
+                "select pg_get_constraintdef(k.oid) as def from pg_constraint k
+                 join pg_class c on c.oid = k.conrelid join pg_namespace n on n.oid = c.relnamespace
+                 join pg_attribute a on a.attrelid = c.oid and a.attnum = any (k.conkey)
+                 where n.nspname = current_schema() and c.relname = ? and a.attname = ? and k.contype = 'c'",
+                [$table, $name],
+            ) as $row) {
+                preg_match_all("/'((?:[^']|'')*)'::/", self::text($row, 'def'), $found);
+                $actual = array_map(fn (string $value): string => str_replace("''", "'", $value), $found[1]);
+                sort($actual);
+                $actualSets[] = '['.implode(', ', $actual).']';
+
+                if ($actual === $expected) {
+                    $matches = true;
+                }
+            }
+
+            if (! $matches) {
+                $report($table, "check 7: CHECK on [{$name}] does not match {$enum} (expected ["
+                    .implode(', ', $expected).'], found '.($actualSets === [] ? 'no CHECK' : implode(' ', $actualSets)).')');
+            }
+        }
+    }
+
+    /**
+     * @return array<string, array<string, array{type: string, notnull: bool, comment: string}>>
+     */
+    private static function columns(): array
+    {
+        $columns = [];
+
+        foreach (self::rows(
+            "select c.relname as tbl, a.attname as col, format_type(a.atttypid, a.atttypmod) as type,
+                    a.attnotnull as notnull, coalesce(col_description(c.oid, a.attnum), '') as comment
+             from pg_class c join pg_namespace n on n.oid = c.relnamespace
+             join pg_attribute a on a.attrelid = c.oid
+             where n.nspname = current_schema() and c.relkind in ('r', 'p') and a.attnum > 0 and not a.attisdropped
+             order by c.relname, a.attnum"
+        ) as $row) {
+            $columns[self::text($row, 'tbl')][self::text($row, 'col')] = [
+                'type' => self::text($row, 'type'),
+                'notnull' => ($row['notnull'] ?? false) === true,
+                'comment' => self::text($row, 'comment'),
+            ];
+        }
+
+        return $columns;
+    }
+
+    /**
+     * @return array<string, list<array{name: string, primary: bool, unique: bool, partial: bool, keys: list<string>}>>
+     */
+    private static function indexes(): array
+    {
+        $indexes = [];
+
+        // Key columns in order; expression columns show as "<expression>". INCLUDE columns are not keys.
+        foreach (self::rows(
+            "select t.relname as tbl, ic.relname as name, i.indisprimary as is_primary, i.indisunique as is_unique,
+                    i.indpred is not null as partial,
+                    (select string_agg(coalesce(a.attname::text, '<expression>'), ',' order by k.ord)
+                     from unnest(i.indkey::int2[]) with ordinality as k(attnum, ord)
+                     left join pg_attribute a on a.attrelid = i.indrelid and a.attnum = k.attnum
+                     where k.ord <= i.indnkeyatts) as keys
+             from pg_index i join pg_class ic on ic.oid = i.indexrelid join pg_class t on t.oid = i.indrelid
+             join pg_namespace n on n.oid = t.relnamespace
+             where n.nspname = current_schema() and t.relkind in ('r', 'p')
+             order by t.relname, ic.relname"
+        ) as $row) {
+            $indexes[self::text($row, 'tbl')][] = [
+                'name' => self::text($row, 'name'),
+                'primary' => ($row['is_primary'] ?? false) === true,
+                'unique' => ($row['is_unique'] ?? false) === true,
+                'partial' => ($row['partial'] ?? false) === true,
+                'keys' => explode(',', self::text($row, 'keys')),
+            ];
+        }
+
+        return $indexes;
+    }
+
+    /**
+     * @return array<string, list<array{name: string, columns: list<string>, target: string, targetColumns: list<string>}>>
+     */
+    private static function foreignKeys(): array
+    {
+        $foreignKeys = [];
+
+        foreach (self::rows(
+            "select t.relname as tbl, k.conname as name, r.relname as target,
+                    (select string_agg(a.attname::text, ',' order by u.ord)
+                     from unnest(k.conkey) with ordinality as u(attnum, ord)
+                     join pg_attribute a on a.attrelid = k.conrelid and a.attnum = u.attnum) as cols,
+                    (select string_agg(a.attname::text, ',' order by u.ord)
+                     from unnest(k.confkey) with ordinality as u(attnum, ord)
+                     join pg_attribute a on a.attrelid = k.confrelid and a.attnum = u.attnum) as target_cols
+             from pg_constraint k join pg_class t on t.oid = k.conrelid join pg_class r on r.oid = k.confrelid
+             join pg_namespace n on n.oid = t.relnamespace
+             where n.nspname = current_schema() and k.contype = 'f'
+             order by t.relname, k.conname"
+        ) as $row) {
+            $foreignKeys[self::text($row, 'tbl')][] = [
+                'name' => self::text($row, 'name'),
+                'columns' => explode(',', self::text($row, 'cols')),
+                'target' => self::text($row, 'target'),
+                'targetColumns' => explode(',', self::text($row, 'target_cols')),
+            ];
+        }
+
+        return $foreignKeys;
+    }
+
+    /**
+     * @param  list<mixed>  $bindings
+     * @return list<array<string, mixed>>
+     */
+    private static function rows(string $sql, array $bindings = []): array
+    {
+        $rows = [];
+
+        foreach (DB::select($sql, $bindings) as $row) {
+            $columns = [];
+
+            foreach (is_object($row) ? get_object_vars($row) : [] as $name => $value) {
+                $columns[(string) $name] = $value;
+            }
+
+            $rows[] = $columns;
+        }
+
+        return $rows;
+    }
+
+    /**
+     * @param  array<string, mixed>  $row
+     */
+    private static function text(array $row, string $key): string
+    {
+        $value = $row[$key] ?? '';
+
+        return is_string($value) ? $value : '';
+    }
+}

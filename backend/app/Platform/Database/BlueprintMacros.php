@@ -41,7 +41,7 @@ final class BlueprintMacros
             ];
         });
 
-        PostgresGrammar::macro('compileEnumCheck', function (Blueprint $blueprint, Fluent $command): string {
+        PostgresGrammar::macro('compileEnumCheck', function (Blueprint $blueprint, Fluent $command): array {
             /** @var PostgresGrammar $this */
             $column = $command->string('column')->toString();
             $values = $command->get('values');
@@ -50,13 +50,21 @@ final class BlueprintMacros
                 throw new InvalidArgumentException('An enum check needs a list of values.');
             }
 
+            // Grammar::quoteString does not escape, so double any single quote ourselves.
+            $literal = fn (string $text): string => "'".str_replace("'", "''", $text)."'";
             $list = implode(', ', array_map(
-                fn (mixed $value): string => $this->quoteString(is_string($value) ? $value : throw new InvalidArgumentException('Enum check values must be strings.')),
+                fn (mixed $value): string => $literal(is_string($value) ? $value : throw new InvalidArgumentException('Enum check values must be strings.')),
                 $values,
             ));
             $name = $this->wrap($blueprint->getTable().'_'.$column.'_check');
+            $table = $this->wrapTable($blueprint);
+            $enum = $command->string('enum')->toString();
 
-            return "alter table {$this->wrapTable($blueprint)} add constraint {$name} check ({$this->wrap($column)} in ({$list}))";
+            return [
+                "alter table {$table} add constraint {$name} check ({$this->wrap($column)} in ({$list}))",
+                // The schema conventions test reads this comment to compare the CHECK with the enum's current cases.
+                "comment on column {$table}.{$this->wrap($column)} is {$literal('enum:'.$enum)}",
+            ];
         });
     }
 
@@ -100,6 +108,7 @@ final class BlueprintMacros
             $definition = $this->text($column);
             $this->addCommand('enumCheck', [
                 'column' => $column,
+                'enum' => $enum,
                 'values' => array_map(fn (BackedEnum $case): string => (string) $case->value, $enum::cases()),
             ]);
 

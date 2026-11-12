@@ -6,6 +6,7 @@ use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
+use Tests\Support\Fixtures;
 use Tests\TestCase;
 
 // Parallel database setup is done by Tests\Support\ParallelDatabase (clones of the
@@ -22,6 +23,11 @@ pest()->extend(TestCase::class)
 pest()->beforeEach(function (): void {
     CurrentSchool::useTransactionBaseline(DB::transactionLevel());
 })->in('Platform', 'Feature', 'Unit', 'GuardRails');
+
+// Canary fixtures (routes, modules) are switched on per test by Tests\Support\Fixtures::enable().
+pest()->afterEach(function (): void {
+    Fixtures::disable();
+})->in('GuardRails');
 
 /** The `app.school_id` setting of the default database connection ('' when cleared or never set). */
 function dbSchoolSetting(): string

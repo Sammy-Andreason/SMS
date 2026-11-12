@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
 # Creates the Postgres roles and the sms / sms_test databases. Safe to re-run.
 #
-# Run as a Postgres superuser (defaults to the current OS user; override with
-# PGUSER / PGHOST / PGPORT). Passwords default to the local-dev values in
-# .env.example; override with SMS_OWNER_PASSWORD / SMS_APP_PASSWORD.
+# Run as a Postgres superuser. By default psql picks the connection from the
+# environment, so locally that is the current OS user over the local socket.
+# Override with SMS_DB_SUPERUSER / SMS_DB_HOST / SMS_DB_PORT (CI uses
+# postgres@localhost; the superuser's password comes from PGPASSWORD).
+# Passwords for the roles default to the local-dev values in .env.example;
+# override with SMS_OWNER_PASSWORD / SMS_APP_PASSWORD.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -11,6 +14,9 @@ cd "$(dirname "$0")/.."
 owner_password="${SMS_OWNER_PASSWORD:-sms_owner_local}"
 app_password="${SMS_APP_PASSWORD:-sms_app_local}"
 psql_args=(-X -v ON_ERROR_STOP=1 -q)
+[[ -n "${SMS_DB_SUPERUSER:-}" ]] && psql_args+=(-U "$SMS_DB_SUPERUSER")
+[[ -n "${SMS_DB_HOST:-}" ]] && psql_args+=(-h "$SMS_DB_HOST")
+[[ -n "${SMS_DB_PORT:-}" ]] && psql_args+=(-p "$SMS_DB_PORT")
 
 psql "${psql_args[@]}" -d postgres \
     -v owner_password="$owner_password" -v app_password="$app_password" \

@@ -1,0 +1,76 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Platform\Database\SchemaInspector;
+
+/**
+ * @param  list<string>  $tables
+ */
+function schemaProblems(array $tables): string
+{
+    return implode("\n", array_merge(...array_values(SchemaInspector::violations($tables))));
+}
+
+it('finds no convention violations in real tables', function (): void {
+    expect(SchemaInspector::violations())->toBe([]);
+});
+
+it('actually inspects the real tables', function (): void {
+    // Guards against a green result that came from an empty table list.
+    expect(SchemaInspector::tableNames())->toContain('schools', 'users', 'migrations');
+});
+
+it('passes the well-formed fixture tables', function (): void {
+    expect(SchemaInspector::violations(['fixture_children']))->toBe([]);
+    // fixture_parents carries a definer_lookup policy for the definer-function tests; that is the only finding.
+    expect(schemaProblems(['fixture_parents']))->toBe('check 1: definer_lookup policy on a table outside DefinerFunctions::LOOKUP_TABLES');
+});
+
+it('reports a tenant table without forced RLS', function (): void {
+    expect(schemaProblems(['fixture_bad_no_rls']))
+        ->toContain('row level security is not enabled')
+        ->toContain('row level security is not forced')
+        ->toContain('missing the tenant_isolation policy');
+});
+
+it('reports a naive timestamp, a float column and a non-composite tenant FK', function (): void {
+    expect(schemaProblems(['fixture_bad_naive_ts']))->toContain('check 3: column [seen_at]');
+    expect(schemaProblems(['fixture_bad_float']))
+        ->toContain('check 4: column [ratio]')
+        ->toContain('check 4: money column [fee_amount]');
+    expect(schemaProblems(['fixture_bad_simple_fk']))->toContain('check 2:');
+});
+
+it('reports an index that does not lead with school_id', function (): void {
+    expect(schemaProblems(['fixture_bad_index']))->toContain('check 5:');
+});
+
+it('reports a foreign key without an index', function (): void {
+    expect(schemaProblems(['fixture_bad_unindexed_fk']))->toContain('check 6:');
+    expect(schemaProblems(['fixture_bad_simple_fk']))->toContain('check 6:');
+});
+
+it('reports an enum CHECK that no longer matches its PHP enum', function (): void {
+    expect(schemaProblems(['fixture_bad_enum']))->toContain('check 7:')->toContain('archived');
+    expect(schemaProblems(['fixture_parents']))->not->toContain('check 7');
+});
+
+it('reports a foreign key into a log table', function (): void {
+    expect(schemaProblems(['fixture_bad_log_fk']))->toContain('check 8:');
+});
+
+it('reports a tenant table sms_app cannot insert into', function (): void {
+    expect(schemaProblems(['fixture_bad_grants']))->toContain('check 9: sms_app lacks INSERT');
+});
+
+it('reports a table without a uuid id', function (): void {
+    expect(schemaProblems(['fixture_bad_int_id']))->toContain('check 10:');
+});
+
+it('reports a misplaced, an ill-formed and an unknown policy', function (): void {
+    expect(schemaProblems(['fixture_bad_lookup_place']))->toContain('outside DefinerFunctions::LOOKUP_TABLES');
+    expect(schemaProblems(['fixture_bad_lookup_place']))->not->toContain('must be PERMISSIVE FOR SELECT');
+    expect(schemaProblems(['fixture_bad_lookup_form']))->toContain('must be PERMISSIVE FOR SELECT TO sms_definer USING (true)');
+    expect(schemaProblems(['fixture_bad_policy']))->toContain('unexpected policy [open_read]');
+});

@@ -8,6 +8,9 @@
         <testsuite name="Platform">
             <directory>tests/Platform</directory>
         </testsuite>
+        <testsuite name="GuardRails">
+            <directory>tests/GuardRails</directory>
+        </testsuite>
         <testsuite name="Unit">
             <directory>tests/Unit</directory>
         </testsuite>
