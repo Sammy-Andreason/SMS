@@ -290,7 +290,7 @@ it('gives today in the school time zone, not UTC');                  // travelTo
   - `DefinerFunctions::create(string $name, string $signature, string $returns, string $sqlBody): void` is used in migrations. It runs `CREATE FUNCTION ... LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp`, then `REVOKE ALL ... FROM PUBLIC` and `GRANT EXECUTE ... TO sms_app`. The bodies arrive in Task 6 (identity) and Task 15 (owner and support), where their tables exist.
   - **Amended 2026-11-12 (owner-approved; ARCHITECTURE §2.2):** with FORCE RLS a function owned by `sms_owner` sees no rows, so the functions are owned by a new role `sms_definer` (`NOLOGIN NOSUPERUSER NOBYPASSRLS`). `create_roles.sql` / `bin/setup-db.sh` create it idempotently and grant it to `sms_owner` `WITH INHERIT FALSE, SET TRUE`; `sms_app` is never a member. `DefinerFunctions::create` revokes PUBLIC, grants EXECUTE to `sms_app`, then `ALTER FUNCTION ... OWNER TO sms_definer` (ACL changes made before the owner change). `DefinerFunctions::allowLookup(string $table): void` (used in migrations) grants `SELECT` on the table to `sms_definer` and creates `definer_lookup FOR SELECT TO sms_definer USING (true)`; `DefinerFunctions::LOOKUP_TABLES` is its allow-list (`staff`, `guardians`, `students`, `school_logins`, `support_grants`; Task 15 adds what `owner_usage_counts` needs). Tests: `sms_app` cannot `SET ROLE sms_definer`; `sms_definer` cannot log in and has no BYPASSRLS; `sms_owner` reading a lookup table directly still sees 0 rows with no school; a fixture definer function over a fixture table with `allowLookup` sees every school's rows when called by `sms_app` with no school set.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```php
 // JobContextTest  (Review Focus 4)
@@ -310,10 +310,10 @@ it('allows only the five named SECURITY DEFINER functions', function () {
 it('pins search_path and revokes PUBLIC execute on every definer function');
 ```
 
-- [ ] **Step 2: Run** `composer test -- tests/GuardRails/JobContextTest.php tests/GuardRails/DefinerFunctionsTest.php tests/Platform/Tenancy/SchoolCommandTest.php`. Expected: FAIL.
-- [ ] **Step 3: Implement.** Use the database queue driver; queues are `default`, `notifications` and `imports`.
-- [ ] **Step 4: Run** the same command. Expected: PASS.
-- [ ] **Step 5: Commit** `feat: school context for jobs and console, definer-function allow-list`.
+- [x] **Step 2: Run** `composer test -- tests/GuardRails/JobContextTest.php tests/GuardRails/DefinerFunctionsTest.php tests/Platform/Tenancy/SchoolCommandTest.php`. Expected: FAIL.
+- [x] **Step 3: Implement.** Use the database queue driver; queues are `default`, `notifications` and `imports`.
+- [x] **Step 4: Run** the same command. Expected: PASS.
+- [x] **Step 5: Commit** `feat: school context for jobs and console, definer-function allow-list`.
 
 ---
 
