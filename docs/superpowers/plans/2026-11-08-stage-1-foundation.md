@@ -237,7 +237,7 @@ it('loads the School and People manifests', fn () => expect(collect(ModuleRegist
   - `GlobalTables::ALL` lists `schools, users, user_identifiers, login_codes, personal_access_tokens, device_tokens, jobs, job_batches, failed_jobs, cache, cache_locks, sessions, migrations, platform_audit_events`.
   - `SchoolClock` has `today(): CarbonImmutable` (the date in `CurrentSchool::require()->timezone`) and `now(): CarbonImmutable` (UTC instant).
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```php
 // CurrentSchoolTest
@@ -266,10 +266,10 @@ it('rejects a value outside the PHP enum cases');
 it('gives today in the school time zone, not UTC');                  // travelTo('2026-03-01 20:30:00 UTC') -> Thimphu (UTC+6) date is 2026-03-02
 ```
 
-- [ ] **Step 2: Run** `composer test -- tests/Platform/Tenancy`. Expected: FAIL (classes missing).
-- [ ] **Step 3: Implement** the files listed. Register `CurrentSchool` as `scoped`. Keep the Eloquent literal `school_id = ?` alongside RLS (§2.2).
-- [ ] **Step 4: Run** the same command. Expected: PASS.
-- [ ] **Step 5: Commit** `feat: three-layer tenancy core with forced RLS and composite foreign keys`.
+- [x] **Step 2: Run** `composer test -- tests/Platform/Tenancy`. Expected: FAIL (classes missing).
+- [x] **Step 3: Implement** the files listed. Register `CurrentSchool` as `scoped`. Keep the Eloquent literal `school_id = ?` alongside RLS (§2.2).
+- [x] **Step 4: Run** the same command. Expected: PASS.
+- [x] **Step 5: Commit** `feat: three-layer tenancy core with forced RLS and composite foreign keys`.
 
 ---
 
