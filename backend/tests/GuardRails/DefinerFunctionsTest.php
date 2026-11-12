@@ -61,7 +61,7 @@ it('refuses to create a function or lookup outside the allow-lists', function ()
         ->toThrow(InvalidArgumentException::class);
 });
 
-it('pins search_path, revokes PUBLIC execute and uses sms_definer as owner on every definer function', function () {
+it('pins search_path and revokes PUBLIC execute on every definer function', function () {
     $functions = dbRows("select proname, pg_get_userbyid(proowner) as owner, proconfig, proacl is null as default_acl,
             coalesce((select bool_or(a.grantee = 0) from aclexplode(proacl) a), false) as public_execute,
             coalesce((select array_agg(pg_get_userbyid(a.grantee)) from aclexplode(proacl) a where a.privilege_type = 'EXECUTE' and a.grantee <> proowner), '{}') as grantees

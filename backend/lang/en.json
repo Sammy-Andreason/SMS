@@ -1,1 +1,6 @@
-{}
+{
+    "No school with the slug \":slug\".": "No school with the slug \":slug\".",
+    "Pass exactly one of --school=<slug> or --all-schools.": "Pass exactly one of --school=<slug> or --all-schools.",
+    "Run for the school with this slug": "Run for the school with this slug",
+    "Run once for every active school": "Run once for every active school"
+}

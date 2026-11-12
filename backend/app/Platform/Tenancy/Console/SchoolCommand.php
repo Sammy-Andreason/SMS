@@ -58,7 +58,7 @@ abstract class SchoolCommand extends Command
     {
         parent::configure();
 
-        $this->addOption('school', null, InputOption::VALUE_REQUIRED, 'Run for the school with this slug');
-        $this->addOption('all-schools', null, InputOption::VALUE_NONE, 'Run once for every active school');
+        $this->addOption('school', null, InputOption::VALUE_REQUIRED, __('Run for the school with this slug'));
+        $this->addOption('all-schools', null, InputOption::VALUE_NONE, __('Run once for every active school'));
     }
 }

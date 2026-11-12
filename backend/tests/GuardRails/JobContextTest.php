@@ -24,8 +24,13 @@ beforeEach(function (): void {
 });
 
 /** Run exactly one queued job, as `queue:work` would, and return the exit code. */
-function runWorkerOnce(string $queue = 'default'): int
+function runWorkerOnce(string $queue = 'default', bool $freshWorker = true): int
 {
+    // A real worker process starts with no school; dispatching code in these tests had one set.
+    if ($freshWorker) {
+        app(CurrentSchool::class)->clear();
+    }
+
     return Artisan::call('queue:work', ['connection' => 'database', '--queue' => $queue, '--once' => true, '--tries' => 1]);
 }
 
@@ -48,33 +53,20 @@ it('runs a SchoolJob in the school it was dispatched from', function () {
     expect(DB::table('jobs')->count())->toBe(0);
 });
 
-it('leaves the worker with no school after the job', function () {
+it('leaves the worker with no school after the job, even if it throws', function (bool $fail) {
     [$a] = twoSchools();
 
     app(CurrentSchool::class)->set($a);
-    RecordsSchoolJob::dispatch();
-
-    runWorkerOnce();
-
-    expect(RecordsSchoolJob::$seen)->toHaveCount(1);
-    expect(app(CurrentSchool::class)->id())->toBeNull();
-    expect(dbSchoolSetting())->toBe('');
-});
-
-it('leaves the worker with no school after the job throws', function () {
-    [$a] = twoSchools();
-
-    app(CurrentSchool::class)->set($a);
-    RecordsSchoolJob::dispatch(fail: true);
+    RecordsSchoolJob::dispatch(fail: $fail);
 
     runWorkerOnce();
 
     expect(RecordsSchoolJob::$seen)->toHaveCount(1)
         ->and(RecordsSchoolJob::$seen[0]['current'])->toBe($a->id);
-    expect(DB::table('failed_jobs')->count())->toBe(1);
+    expect(DB::table('failed_jobs')->count())->toBe($fail ? 1 : 0);
     expect(app(CurrentSchool::class)->id())->toBeNull();
     expect(dbSchoolSetting())->toBe('');
-});
+})->with(['succeeds' => false, 'throws' => true]);
 
 it('does not carry one job\'s school into the next', function () {
     [$a, $b] = twoSchools();
@@ -110,10 +102,11 @@ it('lets a PlatformJob see no tenant rows', function () {
 
     // Dispatched from inside a school, and the session still carries it: the middleware must clear it.
     TouchesTenantPlatformJob::dispatch();
-    runWorkerOnce();
+    runWorkerOnce(freshWorker: false);
 
     expect(TouchesTenantPlatformJob::$count)->toBe(0);
-    expect(dbSchoolSetting())->toBe('');
+    expect(app(CurrentSchool::class)->id())->toBe($school->id); // restored for the caller
+    expect(dbSchoolSetting())->toBe($school->id);
 });
 
 it('carries Context into the job (verify at build)', function () {
@@ -136,4 +129,36 @@ it('carries Context into the job (verify at build)', function () {
 
     expect(Context::get('school_id'))->toBe($a->id)
         ->and(Context::get('request_id'))->toBe('req-123');
+});
+
+it('restores the caller\'s school after a SchoolJob runs inline on the sync connection', function (bool $fail) {
+    config(['queue.default' => 'sync']);
+    [$a, $b] = twoSchools();
+
+    app(CurrentSchool::class)->set($a);
+    $job = new RecordsSchoolJob(fail: $fail);
+    app(CurrentSchool::class)->set($b);
+
+    try {
+        dispatch($job);
+    } catch (RuntimeException) {
+        // the failing variant rethrows from the sync queue
+    }
+
+    expect(RecordsSchoolJob::$seen)->toHaveCount(1)
+        ->and(RecordsSchoolJob::$seen[0]['current'])->toBe($a->id);
+    expect(app(CurrentSchool::class)->id())->toBe($b->id);
+    expect(dbSchoolSetting())->toBe($b->id);
+})->with([[false], [true]]);
+
+it('restores the caller\'s school after a PlatformJob runs inline on the sync connection', function () {
+    config(['queue.default' => 'sync']);
+    [$a] = twoSchools();
+    app(CurrentSchool::class)->set($a);
+
+    TouchesTenantPlatformJob::dispatch();
+
+    expect(TouchesTenantPlatformJob::$count)->toBe(0);
+    expect(app(CurrentSchool::class)->id())->toBe($a->id);
+    expect(dbSchoolSetting())->toBe($a->id);
 });

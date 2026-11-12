@@ -11,9 +11,10 @@ use LogicException;
 
 /**
  * Job middleware: sets the job's school (and the Postgres `app.school_id` session
- * setting) before `handle()` and clears both in `finally`. The clear matters:
- * a worker's CurrentSchool is scoped and resets between jobs, but the PDO
- * session is not, and would otherwise carry this school into the next job.
+ * setting) before `handle()` and restores the previous school in `finally`. In a worker
+ * that is no school, which matters: CurrentSchool is scoped and resets between jobs,
+ * but the PDO session does not, and would otherwise carry this school into the next
+ * job. Run inline (sync connection) it gives the caller its own school back.
  */
 final class WithSchoolContext
 {
@@ -23,13 +24,10 @@ final class WithSchoolContext
             throw new LogicException('WithSchoolContext only wraps SchoolJob, got '.$job::class.'.');
         }
 
-        $current = app(CurrentSchool::class);
-        $current->set(School::query()->findOrFail($job->schoolId));
-
-        try {
-            return $next($job);
-        } finally {
-            $current->clear();
-        }
+        // run() restores whatever school was current before (none, in a real worker; the caller's, inline).
+        return app(CurrentSchool::class)->run(
+            School::query()->findOrFail($job->schoolId),
+            fn (): mixed => $next($job),
+        );
     }
 }

@@ -9,19 +9,24 @@ use Closure;
 
 /**
  * Job middleware for `PlatformJob`: no school is set while the job runs, whatever
- * the session carried in, and none is left behind.
+ * the session carried in, and the previous school (none, in a worker) is restored after.
  */
 final class WithoutSchoolContext
 {
     public function handle(object $job, Closure $next): mixed
     {
         $current = app(CurrentSchool::class);
+        $previous = $current->get();
         $current->clear();
 
         try {
             return $next($job);
         } finally {
-            $current->clear();
+            if ($previous !== null) {
+                $current->set($previous);
+            } else {
+                $current->clear();
+            }
         }
     }
 }
