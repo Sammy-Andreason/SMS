@@ -1,0 +1,6 @@
+.remember/
+.superpowers/
+.DS_Store
+backend/.env
+backend/.env.testing
+mobile/build/
