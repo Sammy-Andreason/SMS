@@ -288,6 +288,7 @@ it('gives today in the school time zone, not UTC');                  // travelTo
   - `abstract class SchoolCommand extends Command` gives every subclass the options `--school=<slug>` and `--all-schools`. Exactly one of them is required. It calls `handleForSchool(School $s): int` through `CurrentSchool::run` once per school, active schools only for `--all-schools`.
   - `DefinerFunctions::ALLOWED = ['identity_contact_known', 'identity_matches_for_contact', 'identity_schools_for_user', 'support_grants_active', 'owner_usage_counts']`.
   - `DefinerFunctions::create(string $name, string $signature, string $returns, string $sqlBody): void` is used in migrations. It runs `CREATE FUNCTION ... LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp`, then `REVOKE ALL ... FROM PUBLIC` and `GRANT EXECUTE ... TO sms_app`. The bodies arrive in Task 6 (identity) and Task 15 (owner and support), where their tables exist.
+  - **Amended 2026-11-12 (owner-approved; ARCHITECTURE §2.2):** with FORCE RLS a function owned by `sms_owner` sees no rows, so the functions are owned by a new role `sms_definer` (`NOLOGIN NOSUPERUSER NOBYPASSRLS`). `create_roles.sql` / `bin/setup-db.sh` create it idempotently and grant it to `sms_owner` `WITH INHERIT FALSE, SET TRUE`; `sms_app` is never a member. `DefinerFunctions::create` revokes PUBLIC, grants EXECUTE to `sms_app`, then `ALTER FUNCTION ... OWNER TO sms_definer` (ACL changes made before the owner change). `DefinerFunctions::allowLookup(string $table): void` (used in migrations) grants `SELECT` on the table to `sms_definer` and creates `definer_lookup FOR SELECT TO sms_definer USING (true)`; `DefinerFunctions::LOOKUP_TABLES` is its allow-list (`staff`, `guardians`, `students`, `school_logins`, `support_grants`; Task 15 adds what `owner_usage_counts` needs). Tests: `sms_app` cannot `SET ROLE sms_definer`; `sms_definer` cannot log in and has no BYPASSRLS; `sms_owner` reading a lookup table directly still sees 0 rows with no school; a fixture definer function over a fixture table with `allowLookup` sees every school's rows when called by `sms_app` with no school set.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -328,7 +329,7 @@ Every suite discovers its subjects (tables, models, routes, Livewire components)
 - Consumes: `GlobalTables`, `DataClass`/`Classified`, `ModuleRegistry`, `PermissionRegistry` (stubbed here as an empty map until Task 8 fills it).
 - Produces:
   - `SchemaInspector::violations(?array $onlyTables = null): array<string, list<string>>` maps table → messages. The checks are:
-    1. Every non-global table has `school_id uuid NOT NULL`, RLS enabled **and forced**, the `tenant_isolation` policy, and `unique(school_id, id)`.
+    1. Every non-global table has `school_id uuid NOT NULL`, RLS enabled **and forced**, the `tenant_isolation` policy, and `unique(school_id, id)`. The only other policy allowed is `definer_lookup`, only on `DefinerFunctions::LOOKUP_TABLES`, and only as `FOR SELECT TO sms_definer` (amended 2026-11-12).
     2. Every FK into a tenant table is composite and includes `school_id`.
     3. No `timestamp without time zone` column.
     4. Every `_amount` column is `bigint`, and no `real`/`double precision` column exists.
@@ -453,6 +454,7 @@ The binding tests need contact-bearing school records, so this task creates the 
 
 **Files:**
 - Create: People migrations `staff` (`name, email null, phone null, archived_at null`), `guardians` (`name, email null, phone null`) and `students` (`first_name, last_name, email null, phone null, login_enabled bool default false, status enum_check StudentStatus active|left`), all via `tenant()`. Contact indexes are `(email)` and `(phone)` on each, on the schema allow-list. Minimal models + factories in `app/Modules/People/Models/`, each `#[Classified(DataClass::Master)]` with `BelongsToSchool`.
+- Amended 2026-11-12: `staff`, `guardians`, `students` and `school_logins` call `DefinerFunctions::allowLookup()` in their migrations so the identity functions (owned by `sms_definer`) can read them.
 - Create: migration `school_logins` (tenant), `app/Platform/Identity/Models/SchoolLogin.php`, `SubjectKind.php`, `ContactDirectory.php`, `IdentityBinder.php`, migration creating three definer functions via `DefinerFunctions::create`, `Console/MakePlatformOwner.php`
 - Test: `tests/Platform/Identity/{ContactDirectoryTest,IdentityBinderTest,TakeoverTest,MakePlatformOwnerTest}.php`
 

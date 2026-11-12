@@ -179,7 +179,8 @@ RLS is a firm position. The app-level scope alone protects only code that goes t
 
 ### 2.2 RLS mechanics
 
-- Three database roles. `sms_owner` owns the tables and runs migrations. `sms_app` is what the application, queue workers and tests connect as. `sms_ops` is for backups and operations tooling only (below). `sms_app` is not an owner, is not a superuser and has no `BYPASSRLS`. **There is no bypass role available to application code at all.**
+- Four database roles. `sms_owner` owns the tables and runs migrations. `sms_app` is what the application, queue workers and tests connect as. `sms_definer` owns the five cross-school lookup functions (§2.4) and nothing else. `sms_ops` is for backups and operations tooling only (below). `sms_app` is not an owner, is not a superuser and has no `BYPASSRLS`. **There is no bypass role available to application code at all.**
+- `sms_definer` (amended 2026-11-12, owner-approved) is `NOLOGIN NOSUPERUSER NOBYPASSRLS`. Nobody can sign in as it, and `sms_app` is not a member, so the app cannot `SET ROLE` to it. `sms_owner` is a member `WITH INHERIT FALSE, SET TRUE`, only so migrations can hand function ownership to it; the owner does not gain its read policy. The tables the lookups read carry a second policy, `definer_lookup FOR SELECT TO sms_definer USING (true)`. It allows reads only, it applies only on an allow-list of tables (the contact-bearing People tables, `school_logins`, and the tables `support_grants_active` and `owner_usage_counts` read), and it is reachable only by calling one of the five functions. **Why:** with `FORCE ROW LEVEL SECURITY` the table owner is filtered too, so a definer function owned by `sms_owner` sees no rows. This was verified on Postgres 17 at build time, and it made the original wording of §2.4 unworkable.
 - Policy on every tenant table, created by the `tenant()` macro:
   `USING (school_id = (select nullif(current_setting('app.school_id', true), '')::uuid)) WITH CHECK (same)`. The sub-select makes Postgres evaluate it once per query.
 - `CurrentSchool::set()` runs `select set_config('app.school_id', ?, false)` on the connection; `clear()` sets it to an empty string. A connection-established hook re-applies the current value after a reconnect. If the setting is ever missing, the policy compares against NULL and every tenant table reads as empty and rejects writes: it fails closed.
@@ -193,7 +194,7 @@ RLS is a firm position. The app-level scope alone protects only code that goes t
 - Keep the Eloquent scope's literal `school_id = ?` alongside the policy, so the query planner sees a constant.
 - Known planner limit: non-leakproof operators (`ILIKE`, trigram matching) are applied after the security filter, so trigram indexes may not be used. Harmless at a few thousand rows per school; measure when the library catalogue arrives.
 
-Check: the schema conventions test (§10) walks the catalogue and fails if any table outside the global allow-list lacks `school_id NOT NULL`, RLS enabled, the policy, or `unique(school_id, id)`.
+Check: the schema conventions test (§10) walks the catalogue and fails if any table outside the global allow-list lacks `school_id NOT NULL`, RLS enabled, the policy, or `unique(school_id, id)`. It also fails if a `definer_lookup` policy exists on a table outside its allow-list, if that policy is anything other than `FOR SELECT TO sms_definer`, or if any other policy exists.
 
 ### 2.3 Global and tenant tables
 
@@ -208,12 +209,12 @@ Only `Platform\Identity` may query `users` and `user_identifiers` (arch test). M
 There are exactly five named paths, and none uses a bypass role. No role available to application code has `BYPASSRLS` (proposal A originally gave the platform owner module one; withdrawn).
 
 1. **Sign-in before any school is known.** Touches only global tables, plus path 2.
-2. **Identity lookups.** Three `SECURITY DEFINER` SQL functions owned by `sms_owner`, created in a migration and callable only from `Platform\Identity` (arch test on the function names):
+2. **Identity lookups.** Three `SECURITY DEFINER` SQL functions owned by `sms_definer` (§2.2; read-only, no bypass), created in a migration and callable only from `Platform\Identity` (arch test on the function names):
    - `identity_contact_known(type, value) -> boolean`: should an OTP be sent to this identifier?
    - `identity_matches_for_contact(type, value) -> (school_id, subject_kind, subject_id)`: used once a code is verified, to create bindings. Returns only login-enabled records (§3.12).
    - `identity_schools_for_user(user_id) -> (school_id, subject_kind)`: for `/me` and the school picker.
 
-   Binding rows are then written school by school inside `CurrentSchool::run`, under RLS like any other write. **The complete list of cross-school reads is five `SECURITY DEFINER` functions:** `identity_contact_known`, `identity_matches_for_contact`, `identity_schools_for_user`, `support_grants_active`, `owner_usage_counts`. Each has a pinned `search_path`. Adding a sixth is a migration the reviewer cannot miss, and a test asserts the list.
+   Binding rows are then written school by school inside `CurrentSchool::run`, under RLS like any other write. **The complete list of cross-school reads is five `SECURITY DEFINER` functions:** `identity_contact_known`, `identity_matches_for_contact`, `identity_schools_for_user`, `support_grants_active`, `owner_usage_counts`. Each has a pinned `search_path` and is owned by `sms_definer`. Adding a sixth function, or a `definer_lookup` policy on a new table, is a migration the reviewer cannot miss, and tests assert both lists.
 3. **Owner usage counts.** A fifth definer function, `owner_usage_counts() -> (school_id, students, staff, active_users)`, returns counts only (`sms_sent` is added in Stage 2, when SMS metering arrives). The owner panel can read nothing else about a school, so it cannot show student data.
 4. **Scheduled work across schools.** `ForEachSchool::dispatch(SomeSchoolJob::class)` reads the global `schools` table and queues one job per active school.
 
