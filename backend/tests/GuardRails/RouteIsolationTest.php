@@ -26,6 +26,8 @@ it('finds the fixture routes (the router reports `{school:slug}` as `{school}`) 
 
     expect($uris)->toBe([
         'api/v1/schools/{school}/fixture/guarded',
+        'api/v1/schools/{school}/fixture/things',
+        'api/v1/schools/{school}/fixture/things',
         'api/v1/schools/{school}/fixture/unguarded',
         's/{school}/fixture',
     ]);

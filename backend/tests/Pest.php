@@ -8,6 +8,7 @@ use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
+use Pest\TestSuite;
 use Tests\Support\FakeSmsSender;
 use Tests\Support\Fixtures;
 use Tests\TestCase;
@@ -30,7 +31,7 @@ pest()->beforeEach(function (): void {
 // Canary fixtures (routes, modules) are switched on per test by Tests\Support\Fixtures::enable().
 pest()->afterEach(function (): void {
     Fixtures::disable();
-})->in('GuardRails');
+})->in('GuardRails', 'Platform');
 
 /** The `app.school_id` setting of the default database connection ('' when cleared or never set). */
 function dbSchoolSetting(): string
@@ -152,4 +153,27 @@ function bindingsIn(School $school): array
 
         return $rows;
     });
+}
+
+/**
+ * Full API sign-in (request-code, then verify-code with the fixed test code) and the new token.
+ * Callers fix the code first: app(LoginCodeService::class)->generateCodeUsing(fn () => '123456').
+ */
+function apiSignIn(string $identifier, string $deviceId, string $deviceName = 'Test phone'): string
+{
+    http()->postJson('/api/v1/auth/request-code', ['identifier' => $identifier])->assertStatus(202);
+
+    $token = http()->postJson('/api/v1/auth/verify-code', [
+        'identifier' => $identifier, 'code' => '123456', 'device_id' => $deviceId, 'device_name' => $deviceName,
+    ])->assertOk()->json('token');
+
+    return is_string($token) ? $token : throw new RuntimeException('verify-code returned no token');
+}
+
+/** The running test case, typed, for HTTP calls (`$this` in a Pest closure is not typed as the TestCase). */
+function http(): TestCase
+{
+    $test = TestSuite::getInstance()->test;
+
+    return $test instanceof TestCase ? $test : throw new LogicException('http() is only available inside a running test.');
 }

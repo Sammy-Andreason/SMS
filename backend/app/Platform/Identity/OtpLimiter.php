@@ -53,6 +53,24 @@ final class OtpLimiter
     }
 
     /**
+     * Counts one verify-code attempt for the identifier and throws once it has had more than the cap in
+     * 15 minutes. Called on every verify, before the code is looked at, whether or not a code exists: it is
+     * the verify rate limit and the same cache work on every path.
+     *
+     * @throws TooManyCodeRequests
+     */
+    public function hitVerify(Identifier $id): void
+    {
+        $key = "otp:verify:{$id->type->value}:".hash('sha256', $id->value).':15m';
+
+        $this->limiter->hit($key, self::WINDOW_15_MIN);
+
+        if ($this->limiter->attempts($key) > $this->cap('verifies_per_15_min_per_identifier')) {
+            throw new TooManyCodeRequests($this->limiter->availableIn($key));
+        }
+    }
+
+    /**
      * Takes one SMS from today's platform-wide budget and says whether it was available.
      * Logs critical once per day, when the alarm ratio is first reached.
      */

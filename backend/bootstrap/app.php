@@ -1,5 +1,7 @@
 <?php
 
+use App\Platform\Http\RenderProblems;
+use App\Platform\Http\RequireAppVersion;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -13,9 +15,13 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
-        //
+        // First in the group, so an outdated app is told to update before anything else answers.
+        $middleware->api(prepend: [RequireAppVersion::class]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
+        // Every error under /api is application/problem+json.
+        RenderProblems::register($exceptions);
+
         $exceptions->shouldRenderJsonWhen(
             fn (Request $request) => $request->is('api/*') || $request->expectsJson(),
         );

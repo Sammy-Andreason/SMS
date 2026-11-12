@@ -4,9 +4,13 @@ declare(strict_types=1);
 
 namespace Tests\Support;
 
+use App\Platform\Identity\Models\User;
 use App\Platform\Modules\ModuleManifest;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Route;
 use LogicException;
+use Tests\Fixtures\Http\FixtureThingController;
+use Tests\Fixtures\Http\SetFixtureSchool;
 
 /**
  * Turns the deliberately broken canary fixtures on for one test.
@@ -14,8 +18,8 @@ use LogicException;
  * Fixtures exist only while a canary test calls `enable()`: it refuses to run outside the
  * test runner, sets FIXTURES=1 for this process and registers the fixture routes on the
  * application the test is using. Every test boots its own application, so the routes
- * vanish with it; nothing is shared between tests or parallel processes, and nothing
- * touches the database, so the DatabaseTransactions wrapper is unaffected.
+ * vanish with it; nothing is shared between tests or parallel processes, and the only
+ * database work is the fixture-table rows a test's own requests write inside its transaction.
  * `disable()` (run after every guard-rail test) unsets the flag.
  */
 final class Fixtures
@@ -35,6 +39,15 @@ final class Fixtures
         Route::get('s/{school:slug}/fixture', fn (): string => 'web')->middleware('can:fixture.view');
         // Not a school route: the walker must leave it out.
         Route::get('api/v1/fixture/public', fn (): string => 'public');
+
+        // The API conventions (CreatesWithClientId, CursorPage) on a fixture table, in the real v1 stack.
+        // SetFixtureSchool stands in for Task 8's `school` middleware, which will replace it.
+        Gate::define('fixture.things.view', fn (User $user): bool => true);
+        Gate::define('fixture.things.create', fn (User $user): bool => true);
+        Route::middleware(['api', 'auth:sanctum', SetFixtureSchool::class])->prefix('api/v1/schools/{school}/fixture')->group(function (): void {
+            Route::get('things', [FixtureThingController::class, 'index'])->middleware('can:fixture.things.view');
+            Route::post('things', [FixtureThingController::class, 'store'])->middleware('can:fixture.things.create');
+        });
     }
 
     public static function disable(): void

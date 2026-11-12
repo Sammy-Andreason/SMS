@@ -1,0 +1,87 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Platform\Identity\Http;
+
+use App\Platform\Http\Problem;
+use App\Platform\Http\ProblemCodes;
+use App\Platform\Identity\Identifier;
+use App\Platform\Identity\Models\User;
+use App\Platform\Identity\SignIn;
+use Closure;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Http\Response;
+use Illuminate\Validation\ValidationException;
+use Laravel\Sanctum\PersonalAccessToken;
+
+/** /api/v1/auth: passwordless sign-in by a code sent to an email or phone, one Sanctum token per device. */
+final class AuthController
+{
+    public function __construct(private readonly SignIn $signIn) {}
+
+    /** Always the same 202 for a parseable identifier, known or not. */
+    public function requestCode(Request $request): JsonResponse
+    {
+        $request->validate(['identifier' => $this->identifierRules()]);
+        $id = $this->identifier($request->string('identifier')->value());
+
+        $this->signIn->requestCode($id, (string) $request->ip());
+
+        return new JsonResponse(['message' => __('auth.code_sent_if_exists')], 202);
+    }
+
+    public function verifyCode(Request $request): JsonResponse
+    {
+        $request->validate([
+            'identifier' => $this->identifierRules(),
+            'code' => ['required', 'string', 'max:32'],
+            'device_id' => ['required', 'uuid'],
+            'device_name' => ['required', 'string', 'max:100'],
+        ]);
+
+        $signedIn = $this->signIn->verify(
+            $this->identifier($request->string('identifier')->value()),
+            $request->string('code')->value(),
+            $request->string('device_id')->lower()->value(),
+            $request->string('device_name')->value(),
+        ) ?? throw new Problem(422, ProblemCodes::AUTH_INVALID_CODE);
+
+        return new JsonResponse([
+            'token' => $signedIn->token,
+            'user' => ['id' => $signedIn->user->id, 'display_name' => $signedIn->user->display_name],
+        ]);
+    }
+
+    /** Revokes only the token this request was made with; the user's other devices stay signed in. */
+    public function logout(Request $request): Response
+    {
+        $user = $request->user();
+        $token = $user instanceof User ? $user->currentAccessToken() : null;
+
+        if ($token instanceof PersonalAccessToken) {
+            $token->delete();
+        }
+
+        return response()->noContent();
+    }
+
+    /**
+     * @return list<mixed>
+     */
+    private function identifierRules(): array
+    {
+        return ['required', 'string', 'max:300', function (string $attribute, mixed $value, Closure $fail): void {
+            if (! is_string($value) || Identifier::parse($value) === null) {
+                $fail(__('auth.identifier_invalid'));
+            }
+        }];
+    }
+
+    private function identifier(string $raw): Identifier
+    {
+        return Identifier::parse($raw)
+            ?? throw ValidationException::withMessages(['identifier' => [__('auth.identifier_invalid')]]);
+    }
+}

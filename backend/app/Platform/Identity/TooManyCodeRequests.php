@@ -6,7 +6,7 @@ namespace App\Platform\Identity;
 
 use Symfony\Component\HttpKernel\Exception\TooManyRequestsHttpException;
 
-/** Rendered as HTTP 429 with Retry-After. Thrown the same way for known and unknown identifiers. */
+/** Too many code requests or verify attempts. Rendered as 429 auth.too_many_requests with Retry-After; thrown the same way for known and unknown identifiers. */
 final class TooManyCodeRequests extends TooManyRequestsHttpException
 {
     public function __construct(int $retryAfterSeconds)

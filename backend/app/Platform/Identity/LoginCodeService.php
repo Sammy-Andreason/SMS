@@ -15,6 +15,8 @@ final class LoginCodeService
     /** Hash that no real code produces; compared against when there is no code, so a miss costs what a wrong code costs. */
     private const string DUMMY_HASH = '0000000000000000000000000000000000000000000000000000000000000000';
 
+    private const string NIL_ID = '00000000-0000-0000-0000-000000000000';
+
     private ?Closure $generator = null;
 
     public function __construct(private readonly OtpLimiter $limiter) {}
@@ -35,10 +37,17 @@ final class LoginCodeService
     {
         $this->limiter->hit($id, $ip);
 
-        if (! $known) {
-            return;
+        if ($known) {
+            $this->issue($id);
         }
+    }
 
+    /**
+     * Issues and sends a code to a known identifier, without counting a request: the caller has already
+     * called OtpLimiter::hit (the API does that before responding and issues after the response is sent).
+     */
+    public function issue(Identifier $id): void
+    {
         if ($id->type === IdentifierType::Phone && ! $this->limiter->smsBudgetAvailable()) {
             Log::warning('OTP SMS not sent: the daily SMS budget is spent.');
 
@@ -84,6 +93,9 @@ final class LoginCodeService
             $matches = hash_equals($row->code_hash ?? self::DUMMY_HASH, $this->hash($id, $code));
 
             if ($row === null) {
+                // Stand-in for the attempts UPDATE a live code gets, so a miss also writes (to no row).
+                LoginCode::query()->whereKey(self::NIL_ID)->increment('attempts');
+
                 return false;
             }
 

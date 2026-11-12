@@ -1,0 +1,104 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Platform\Identity;
+
+use App\Platform\Identity\Jobs\SendNewDeviceNotice;
+use App\Platform\Identity\Models\User;
+use App\Platform\Identity\Models\UserIdentifier;
+use Illuminate\Contracts\Foundation\Application;
+
+/**
+ * The passwordless sign-in flow behind /api/v1/auth. Its answers never depend on whether an identifier is
+ * known: request-code answers the same way and leaves the known/unknown decision until after the response
+ * is sent, and every verify (live code or none) costs a counter hit, a locked lookup and an UPDATE.
+ */
+final class SignIn
+{
+    public function __construct(
+        private readonly Application $app,
+        private readonly OtpLimiter $limiter,
+        private readonly LoginCodeService $codes,
+        private readonly ContactDirectory $directory,
+        private readonly IdentityBinder $binder,
+    ) {}
+
+    /**
+     * Counts the request now (a cap throws for known and unknown alike) and defers the rest until the
+     * response has gone: whether the identifier is known, and issuing the code.
+     *
+     * @throws TooManyCodeRequests
+     */
+    public function requestCode(Identifier $id, string $ip): void
+    {
+        $this->limiter->hit($id, $ip);
+
+        // Terminating callbacks are never cleared, and a test (or a long-lived worker) may terminate the same
+        // application more than once: run this request's work exactly once.
+        $done = false;
+
+        $this->app->terminating(function () use (&$done, $id): void {
+            if ($done) {
+                return;
+            }
+
+            $done = true;
+
+            // Nothing about the outcome may reach the client, which already has its 202.
+            rescue(function () use ($id): void {
+                if ($this->isKnown($id)) {
+                    $this->codes->issue($id);
+                }
+            }, report: true);
+        });
+    }
+
+    /**
+     * Checks the code and, if right, binds the user's records and issues a token for the device: no abilities,
+     * named by the device id, replacing that device's earlier token. Null for a wrong code.
+     *
+     * @throws TooManyCodeRequests
+     */
+    public function verify(Identifier $id, string $code, string $deviceId, string $deviceName): ?SignedIn
+    {
+        $this->limiter->hitVerify($id);
+
+        if (! $this->codes->verify($id, $code)) {
+            return null;
+        }
+
+        // Read before onVerified, which stamps last_login_at.
+        $before = $this->verifiedOwner($id);
+        $newDevice = $before !== null
+            && ($before->last_login_at !== null || $before->tokens()->exists())
+            && ! $before->tokens()->where('name', $deviceId)->exists();
+
+        // Outside any transaction: it switches school per match.
+        $user = $this->binder->onVerified($id);
+
+        $user->tokens()->where('name', $deviceId)->delete();
+        $token = $user->createToken($deviceId, [])->plainTextToken;
+
+        if ($newDevice) {
+            SendNewDeviceNotice::dispatch($user->id, $id->type, $id->value, $deviceName);
+        }
+
+        return new SignedIn($token, $user);
+    }
+
+    private function isKnown(Identifier $id): bool
+    {
+        return $this->verifiedOwner($id) !== null || $this->directory->isKnown($id);
+    }
+
+    private function verifiedOwner(Identifier $id): ?User
+    {
+        return UserIdentifier::query()
+            ->where('type', $id->type)
+            ->where('value', $id->value)
+            ->whereNotNull('verified_at')
+            ->first()
+            ?->user;
+    }
+}
