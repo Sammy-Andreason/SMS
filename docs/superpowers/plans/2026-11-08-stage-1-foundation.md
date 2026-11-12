@@ -178,7 +178,7 @@ mobile/
     - Pest with the laravel and livewire plugins, replacing PHPUnit;
     - `pestphp/pest-plugin-arch` if not bundled **(verify at build)**.
 
-- [ ] **Step 1: Init and install**
+- [x] **Step 1: Init and install**
 
 ```bash
 cd /Users/sam/Desktop/Sam/dev/SMS && git init
@@ -190,7 +190,7 @@ composer remove phpunit/phpunit --dev && composer require pestphp/pest pestphp/p
 composer require larastan/larastan --dev
 ```
 
-- [ ] **Step 2: Write the failing tests**
+- [x] **Step 2: Write the failing tests**
 
 ```php
 it('boots', fn () => $this->get('/up')->assertOk());
@@ -204,10 +204,10 @@ it('gives sms_app no bypass, superuser or ownership', function () {
 it('loads the School and People manifests', fn () => expect(collect(ModuleRegistry::all())->pluck('key')->all())->toContain('school', 'people'));
 ```
 
-- [ ] **Step 3: Run** `cd backend && composer test -- tests/Platform/SkeletonTest.php`. Expected: FAIL (registry missing, timezone default).
-- [ ] **Step 4: Implement** config, `create_roles.sql`, `bin/setup-db.sh`, registry and providers, then run `./bin/setup-db.sh`.
-- [ ] **Step 5: Run** the same command. Expected: PASS. Also run `php artisan migrate --database=pgsql_owner` against `sms`. Expected: no errors. Then run `composer analyse`. Expected: no errors at the maximum level. Fix the skeleton's own findings with real types (generics on collections and relations, typed properties), not ignores.
-- [ ] **Step 6: Commit** `chore: scaffold Laravel backend on Postgres with owner and app roles` (include `docs/`).
+- [x] **Step 3: Run** `cd backend && composer test -- tests/Platform/SkeletonTest.php`. Expected: FAIL (registry missing, timezone default).
+- [x] **Step 4: Implement** config, `create_roles.sql`, `bin/setup-db.sh`, registry and providers, then run `./bin/setup-db.sh`.
+- [x] **Step 5: Run** the same command. Expected: PASS. Also run `php artisan migrate --database=pgsql_owner` against `sms`. Expected: no errors. Then run `composer analyse`. Expected: no errors at the maximum level. Fix the skeleton's own findings with real types (generics on collections and relations, typed properties), not ignores.
+- [x] **Step 6: Commit** `chore: scaffold Laravel backend on Postgres with owner and app roles` (include `docs/`).
 
 ---
 
