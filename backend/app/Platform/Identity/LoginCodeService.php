@@ -13,7 +13,7 @@ use Illuminate\Support\Facades\Log;
 final class LoginCodeService
 {
     /** Hash that no real code produces; compared against when there is no code, so a miss costs what a wrong code costs. */
-    private const string DUMMY_HASH = 'dummy';
+    private const string DUMMY_HASH = '0000000000000000000000000000000000000000000000000000000000000000';
 
     private ?Closure $generator = null;
 
@@ -111,7 +111,11 @@ final class LoginCodeService
     {
         $key = config('app.key');
 
-        return hash_hmac('sha256', "{$id->type->value}|{$id->value}|{$code}", is_string($key) ? $key : '');
+        if (! is_string($key) || $key === '') {
+            throw new \RuntimeException('APP_KEY is empty; refusing to hash login codes without a key.');
+        }
+
+        return hash_hmac('sha256', "{$id->type->value}|{$id->value}|{$code}", $key);
     }
 
     private function int(string $name): int

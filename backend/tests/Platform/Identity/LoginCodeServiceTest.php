@@ -152,7 +152,14 @@ it('generates six digit codes by default', function () {
     Mail::assertSent(LoginCodeMail::class, fn (LoginCodeMail $mail) => preg_match('/^\d{6}$/', $mail->code) === 1);
 });
 
-it('does no more work for a missing code than for a wrong one', function () {
+it('returns false when no code exists', function () {
     // verify() on an identifier with no code at all must simply be false, never throw.
     expect(loginCodes()->verify(ident('ghost@example.com'), '123456'))->toBeFalse();
+});
+
+it('refuses to hash with an empty app key', function () {
+    config(['app.key' => '']);
+
+    expect(fn () => loginCodes()->request(ident('pema@example.com'), '10.0.0.1', known: true))->toThrow(RuntimeException::class);
+    expect(fn () => loginCodes()->verify(ident('pema@example.com'), '123456'))->toThrow(RuntimeException::class);
 });

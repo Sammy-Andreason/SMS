@@ -33,9 +33,19 @@ final class Phone
             $raw = (string) $raw;
         }
 
-        $digits = preg_replace('/\.0+$/', '', trim($raw));
-        $digits = preg_replace('/[\s\-.()]/', '', (string) $digits);
-        $digits = (string) $digits;
+        $digits = trim($raw);
+
+        // A spreadsheet suffix: the whole input is digits then ".0". Dots inside a number are separators.
+        if (preg_match('/^\d+\.0+$/', $digits) === 1) {
+            $digits = (string) preg_replace('/\.0+$/', '', $digits);
+        }
+
+        // A leading + is accepted only for the Bhutan country code.
+        if (str_starts_with($digits, '+') && ! str_starts_with((string) preg_replace('/[\s\-.()]/', '', $digits), '+975')) {
+            return null;
+        }
+
+        $digits = (string) preg_replace('/[\s\-.()]/', '', $digits);
 
         if (str_starts_with($digits, '+')) {
             $digits = substr($digits, 1);

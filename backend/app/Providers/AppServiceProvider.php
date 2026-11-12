@@ -21,7 +21,10 @@ class AppServiceProvider extends ServiceProvider
         $this->app->scoped(CurrentSchool::class);
         $this->app->scoped(LoginCodeService::class);
         $this->app->bind(SmsSender::class, fn (): SmsSender => match (config('sms.driver')) {
-            'log' => new LogSmsSender,
+            // Log texts would put live login codes in storage/logs/sms.log.
+            'log' => $this->app->isProduction()
+                ? throw new \RuntimeException('The log SMS driver cannot be used in production; configure a real gateway.')
+                : new LogSmsSender,
             default => throw new \InvalidArgumentException('Unknown SMS driver.'),
         });
 

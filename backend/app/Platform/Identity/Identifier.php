@@ -12,6 +12,9 @@ final class Identifier
         public readonly string $value,
     ) {}
 
+    /** Longest email accepted, so limiter cache keys (cache prefix + "otp:id:email:" + email + ":15m:timer") stay inside the cache table's varchar(255). */
+    public const int MAX_EMAIL_LENGTH = 150;
+
     public static function parse(string $raw): ?Identifier
     {
         $raw = trim($raw);
@@ -19,7 +22,7 @@ final class Identifier
         if (str_contains($raw, '@')) {
             $email = mb_strtolower($raw);
 
-            return filter_var($email, FILTER_VALIDATE_EMAIL) === false
+            return strlen($email) > self::MAX_EMAIL_LENGTH || filter_var($email, FILTER_VALIDATE_EMAIL) === false
                 ? null
                 : new self(IdentifierType::Email, $email);
         }

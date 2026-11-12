@@ -8,8 +8,11 @@ use App\Platform\Identity\Mail\LoginCodeMail;
 use App\Platform\Identity\OtpLimiter;
 use App\Platform\Identity\TooManyCodeRequests;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\RateLimiter;
 
 function otpId(string $raw): Identifier
 {
@@ -46,7 +49,7 @@ it('lets the 15 minute window pass', function () {
     Carbon::setTestNow(now()->addMinutes(16));
 
     $limiter->hit($id, '10.0.0.1');
-    expect(true)->toBeTrue();
+    expect(RateLimiter::attempts('otp:id:email:pema@example.com:15m'))->toBe(1);
 });
 
 it('caps requests per identifier per day', function () {
@@ -64,7 +67,7 @@ it('caps requests per identifier per day', function () {
     $limiter->hit($id, '10.0.0.1');
 });
 
-it('caps requests per IP per 15 minutes', function () {
+it('caps requests per IP per 15 minutes and per day', function () {
     $limiter = app(OtpLimiter::class);
 
     foreach (range(1, 20) as $n) {
@@ -74,17 +77,15 @@ it('caps requests per IP per 15 minutes', function () {
     expect(fn () => $limiter->hit(otpId('another@example.com'), '10.0.0.9'))->toThrow(TooManyCodeRequests::class);
     // A different address is unaffected.
     $limiter->hit(otpId('another@example.com'), '10.0.0.10');
-});
 
-it('caps requests per IP per day', function () {
+    // The daily cap, with the 15 minute cap out of the way.
+    RateLimiter::clear('otp:ip:10.0.0.8:15m');
     config(['identity.sends_per_15_min_per_ip' => 1000]);
-    $limiter = app(OtpLimiter::class);
-
     foreach (range(1, 100) as $n) {
-        $limiter->hit(otpId("user{$n}@example.com"), '10.0.0.9');
+        $limiter->hit(otpId("day{$n}@example.com"), '10.0.0.8');
     }
 
-    expect(fn () => $limiter->hit(otpId('another@example.com'), '10.0.0.9'))->toThrow(TooManyCodeRequests::class);
+    expect(fn () => $limiter->hit(otpId('late@example.com'), '10.0.0.8'))->toThrow(TooManyCodeRequests::class);
 });
 
 it('counts a request before anything else, so unknown identifiers hit the cap exactly like known ones', function () {
@@ -119,6 +120,7 @@ it('stops SMS codes but not email codes when the daily SMS budget is spent', fun
     expect(fakeSms()->sent)->toHaveCount(1)
         ->and(fakeSms()->sent[0]['to'])->toBe('+97517123456');
     Mail::assertSent(LoginCodeMail::class, 1);
+    $log->shouldHaveReceived('warning')->with('OTP SMS not sent: the daily SMS budget is spent.')->once();
 });
 
 it('logs critical once per day when the SMS budget alarm ratio is crossed', function () {
@@ -140,4 +142,19 @@ it('logs critical once per day when the SMS budget alarm ratio is crossed', func
         expect($limiter->smsBudgetAvailable())->toBeTrue();
     }
     $log->shouldHaveReceived('critical')->twice();
+});
+
+it('fits the longest allowed identifier in the database cache store', function () {
+    // Prefix as long as a generous APP_NAME-derived one (and the parallel-test suffix).
+    config(['cache.prefix' => str_repeat('p', 50)]);
+    $limiter = new OtpLimiter(new Illuminate\Cache\RateLimiter(Cache::store('database')));
+    $email = str_repeat('a', 64).'@'.str_repeat('b', 63).'.'.str_repeat('c', 21);
+    $id = otpId($email);
+
+    foreach (range(1, 3) as $_) {
+        $limiter->hit($id, '2001:0db8:85a3:0000:0000:8a2e:0370:7334');
+    }
+
+    expect(fn () => $limiter->hit($id, '2001:0db8:85a3:0000:0000:8a2e:0370:7334'))->toThrow(TooManyCodeRequests::class)
+        ->and(DB::table('cache')->where('key', 'like', '%'.$email.'%')->count())->toBeGreaterThan(0);
 });
