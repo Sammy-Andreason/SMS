@@ -16,12 +16,12 @@ $_SERVER['LARAVEL_PARALLEL_TESTING_WITHOUT_DATABASES'] = '1';
 // tests wrap themselves in a transaction instead of refreshing the database.
 pest()->extend(TestCase::class)
     ->use(DatabaseTransactions::class)
-    ->in('Platform', 'Feature', 'Unit');
+    ->in('Platform', 'Feature', 'Unit', 'GuardRails');
 
 // School switches are refused inside a transaction; the wrapper's own transaction is the baseline.
 pest()->beforeEach(function (): void {
     CurrentSchool::useTransactionBaseline(DB::transactionLevel());
-})->in('Platform', 'Feature', 'Unit');
+})->in('Platform', 'Feature', 'Unit', 'GuardRails');
 
 /** The `app.school_id` setting of the default database connection ('' when cleared or never set). */
 function dbSchoolSetting(): string

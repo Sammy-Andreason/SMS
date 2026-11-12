@@ -1,0 +1,64 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Platform\Tenancy\Console;
+
+use App\Platform\Tenancy\CurrentSchool;
+use App\Platform\Tenancy\Models\School;
+use Illuminate\Console\Command;
+use Symfony\Component\Console\Input\InputOption;
+
+/**
+ * A console command that works inside a school. Every subclass gets `--school=<slug>`
+ * and `--all-schools`; exactly one is required. `handleForSchool()` runs once per
+ * school inside `CurrentSchool::run` (active schools only for `--all-schools`).
+ * An exception in one school stops the run: it is not swallowed.
+ */
+abstract class SchoolCommand extends Command
+{
+    abstract protected function handleForSchool(School $school): int;
+
+    final public function handle(CurrentSchool $current): int
+    {
+        $slug = $this->option('school');
+        $all = (bool) $this->option('all-schools');
+
+        if ((is_string($slug) && $slug !== '') === $all) {
+            $this->components->error(__('Pass exactly one of --school=<slug> or --all-schools.'));
+
+            return self::INVALID;
+        }
+
+        if ($all) {
+            $schools = School::query()->where('is_active', true)->orderBy('slug')->get();
+        } else {
+            $school = School::query()->where('slug', is_string($slug) ? $slug : '')->first();
+
+            if ($school === null) {
+                $this->components->error(__('No school with the slug ":slug".', ['slug' => is_string($slug) ? $slug : '']));
+
+                return self::FAILURE;
+            }
+
+            $schools = collect([$school]);
+        }
+
+        $exit = self::SUCCESS;
+
+        foreach ($schools as $school) {
+            $result = $current->run($school, fn (School $s): int => $this->handleForSchool($s));
+            $exit = max($exit, $result);
+        }
+
+        return $exit;
+    }
+
+    protected function configure(): void
+    {
+        parent::configure();
+
+        $this->addOption('school', null, InputOption::VALUE_REQUIRED, 'Run for the school with this slug');
+        $this->addOption('all-schools', null, InputOption::VALUE_NONE, 'Run once for every active school');
+    }
+}
