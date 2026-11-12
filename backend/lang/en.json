@@ -10,5 +10,9 @@
     "identity.owner.invalid_contact": "The value of :option is not a valid contact of that kind.",
     "identity.owner.contact_required": "Pass --email or --phone (or both).",
     "identity.owner.contacts_split": "Those contacts belong to two different users; nothing was changed.",
-    "identity.owner.done": "Platform owner ready (user :id)."
+    "identity.owner.done": "Platform owner ready (user :id).",
+    "identity.owner.description": "Create or flag a platform owner with verified contacts",
+    "identity.owner.name_argument": "Display name for a new owner",
+    "identity.owner.email_option": "Email address",
+    "identity.owner.phone_option": "Bhutan mobile number"
 }

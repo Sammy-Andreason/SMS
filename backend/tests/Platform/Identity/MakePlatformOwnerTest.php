@@ -56,3 +56,15 @@ it('refuses unparseable input, a missing contact, and contacts held by two users
     expect(Artisan::call('sms:make-owner', ['name' => 'X', '--email' => 'a@example.com', '--phone' => '17000001']))->not->toBe(0);
     expect(User::query()->where('is_platform_owner', true)->count())->toBe(0);
 });
+
+it('never makes the holder of an unverified claim the owner', function () {
+    $claim = UserIdentifier::factory()->create(['type' => IdentifierType::Email, 'value' => 'boss@example.com', 'verified_at' => null]);
+
+    expect(Artisan::call('sms:make-owner', ['name' => 'Real Owner', '--email' => 'boss@example.com']))->toBe(0);
+
+    $owner = User::query()->where('is_platform_owner', true)->sole();
+    expect($owner->id)->not->toBe($claim->user_id)
+        ->and(User::query()->findOrFail($claim->user_id)->is_platform_owner)->toBeFalse()
+        ->and(UserIdentifier::query()->where('value', 'boss@example.com')->sole()->user_id)->toBe($owner->id)
+        ->and(UserIdentifier::query()->where('value', 'boss@example.com')->sole()->verified_at)->not->toBeNull();
+});

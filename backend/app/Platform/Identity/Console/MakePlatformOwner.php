@@ -10,16 +10,27 @@ use App\Platform\Identity\Models\User;
 use App\Platform\Identity\Models\UserIdentifier;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
+use Symfony\Component\Console\Input\InputArgument;
+use Symfony\Component\Console\Input\InputOption;
 
 /**
  * Creates or flags a platform owner. The operator vouches for the contacts, so they are written verified.
- * The only global identity write outside OTP; console only. Safe to re-run.
+ * The only global identity write outside OTP; console only. Safe to re-run. An unverified claim on one of
+ * the contacts is reassigned to the owner, never trusted: its holder does not become the owner.
  */
 final class MakePlatformOwner extends Command
 {
-    protected $signature = 'sms:make-owner {name : Display name for a new owner} {--email= : Email address} {--phone= : Bhutan mobile number}';
+    protected $name = 'sms:make-owner';
 
-    protected $description = 'Create or flag a platform owner with verified contacts';
+    protected function configure(): void
+    {
+        parent::configure();
+
+        $this->setDescription(__('identity.owner.description'));
+        $this->addArgument('name', InputArgument::REQUIRED, __('identity.owner.name_argument'));
+        $this->addOption('email', null, InputOption::VALUE_REQUIRED, __('identity.owner.email_option'));
+        $this->addOption('phone', null, InputOption::VALUE_REQUIRED, __('identity.owner.phone_option'));
+    }
 
     public function handle(): int
     {
@@ -49,7 +60,9 @@ final class MakePlatformOwner extends Command
             return self::INVALID;
         }
 
+        // Only proved contacts identify an owner; an unproved claim is taken over below, never trusted.
         $ownerIds = UserIdentifier::query()
+            ->whereNotNull('verified_at')
             ->where(function ($query) use ($identifiers): void {
                 foreach ($identifiers as $identifier) {
                     $query->orWhere(fn ($q) => $q->where('type', $identifier->type)->where('value', $identifier->value));
