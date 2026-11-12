@@ -8,6 +8,7 @@ use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Support\Facades\DB;
 use PDO;
 use RuntimeException;
+use Throwable;
 
 /**
  * Gives every parallel test process its own database, cloned from the migrated
@@ -58,7 +59,12 @@ final class ParallelDatabase
         try {
             self::dropDatabase($admin, $clone);
             $admin->exec('create database "'.$clone.'" template "'.$template.'"');
+            $admin->exec('revoke all on database "'.$clone.'" from public');
             $admin->exec('grant connect on database "'.$clone.'" to sms_app');
+        } catch (Throwable $e) {
+            self::dropDatabase($admin, $clone);
+
+            throw $e;
         } finally {
             $admin->query('select pg_advisory_unlock('.self::LOCK_KEY.')');
         }
