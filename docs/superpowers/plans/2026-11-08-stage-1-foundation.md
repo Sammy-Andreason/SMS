@@ -472,7 +472,7 @@ The binding tests need contact-bearing school records, so this task creates the 
   - `IdentityBinder::subjectRemoved(SubjectKind $kind, string $subjectId): void` deletes every binding for that record (used by `ArchiveStaff` and when a student leaves).
   - `php artisan sms:make-owner {name} {--email=} {--phone=}` creates or flags a platform owner and writes its identifier with `verified_at = now`, because the operator vouches for it. This is the only global identity write outside OTP, and it is console-only.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```php
 // ContactDirectoryTest
@@ -498,10 +498,10 @@ it('gives school A the same outcome whether a contact is known elsewhere or not'
 it('creates an owner with a verified identifier');
 ```
 
-- [ ] **Step 2: Run** `composer test -- tests/Platform/Identity`. Expected: FAIL.
-- [ ] **Step 3: Implement.** Re-run `tests/GuardRails` too: the three new tenant tables, `school_logins` and the definer functions must pass the schema, isolation and definer suites.
-- [ ] **Step 4: Run** `composer test -- tests/Platform/Identity tests/GuardRails`. Expected: PASS.
-- [ ] **Step 5: Commit** `feat: bind logins to school records only by OTP-proven contact`.
+- [x] **Step 2: Run** `composer test -- tests/Platform/Identity`. Expected: FAIL.
+- [x] **Step 3: Implement.** Re-run `tests/GuardRails` too: the three new tenant tables, `school_logins` and the definer functions must pass the schema, isolation and definer suites.
+- [x] **Step 4: Run** `composer test -- tests/Platform/Identity tests/GuardRails`. Expected: PASS.
+- [x] **Step 5: Commit** `feat: bind logins to school records only by OTP-proven contact`.
 
 ---
 
