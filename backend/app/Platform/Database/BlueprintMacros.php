@@ -1,0 +1,109 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Platform\Database;
+
+use BackedEnum;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Database\Schema\ColumnDefinition;
+use Illuminate\Database\Schema\Grammars\PostgresGrammar;
+use Illuminate\Support\Fluent;
+use InvalidArgumentException;
+
+/**
+ * Schema helpers that make a table tenant-safe by construction.
+ *
+ * Blueprint macros cannot run SQL after the table exists, but they can queue their
+ * own commands, which the Postgres grammar compiles (grammar macros named
+ * `compile<Command>`). That keeps `$table->tenant()` a single call inside
+ * `Schema::create`, so no separate `Schema::createTenant` helper is needed.
+ */
+final class BlueprintMacros
+{
+    public static function register(): void
+    {
+        self::registerGrammar();
+        self::registerBlueprint();
+    }
+
+    private static function registerGrammar(): void
+    {
+        PostgresGrammar::macro('compileTenantPolicy', function (Blueprint $blueprint, Fluent $command): array {
+            /** @var PostgresGrammar $this */
+            $table = $this->wrapTable($blueprint);
+            $isCurrentSchool = "school_id = (select nullif(current_setting('app.school_id', true), '')::uuid)";
+
+            return [
+                "alter table {$table} enable row level security",
+                "alter table {$table} force row level security",
+                "create policy tenant_isolation on {$table} using ({$isCurrentSchool}) with check ({$isCurrentSchool})",
+            ];
+        });
+
+        PostgresGrammar::macro('compileEnumCheck', function (Blueprint $blueprint, Fluent $command): string {
+            /** @var PostgresGrammar $this */
+            $column = $command->string('column')->toString();
+            $values = $command->get('values');
+
+            if (! is_array($values)) {
+                throw new InvalidArgumentException('An enum check needs a list of values.');
+            }
+
+            $list = implode(', ', array_map(
+                fn (mixed $value): string => $this->quoteString(is_string($value) ? $value : throw new InvalidArgumentException('Enum check values must be strings.')),
+                $values,
+            ));
+            $name = $this->wrap($blueprint->getTable().'_'.$column.'_check');
+
+            return "alter table {$this->wrapTable($blueprint)} add constraint {$name} check ({$this->wrap($column)} in ({$list}))";
+        });
+    }
+
+    private static function registerBlueprint(): void
+    {
+        // id, school_id (+ RESTRICT FK to schools), unique(school_id, id), index(school_id),
+        // timestamps, and forced row-level security with the tenant_isolation policy.
+        Blueprint::macro('tenant', function (): void {
+            /** @var Blueprint $this */
+            $this->uuid('id')->primary();
+            $this->uuid('school_id');
+            $this->foreign('school_id')->references('id')->on('schools')->restrictOnDelete();
+            $this->unique(['school_id', 'id']);
+            $this->index('school_id');
+            $this->timestampsTz();
+            $this->addCommand('tenantPolicy');
+        });
+
+        // A uuid column whose (school_id, column) must match a parent's (school_id, id).
+        Blueprint::macro('tenantForeign', function (string $column, string $parentTable, bool $nullable = false): ColumnDefinition {
+            /** @var Blueprint $this */
+            $definition = $this->uuid($column);
+
+            if ($nullable) {
+                $definition->nullable();
+            }
+
+            $this->foreign(['school_id', $column])
+                ->references(['school_id', 'id'])
+                ->on($parentTable)
+                ->restrictOnDelete();
+            $this->index(['school_id', $column]);
+
+            return $definition;
+        });
+
+        // A text column limited to the values of a backed enum.
+        Blueprint::macro('enum_check', function (string $column, string $enum): ColumnDefinition {
+            /** @var Blueprint $this */
+            /** @var class-string<BackedEnum> $enum */
+            $definition = $this->text($column);
+            $this->addCommand('enumCheck', [
+                'column' => $column,
+                'values' => array_map(fn (BackedEnum $case): string => (string) $case->value, $enum::cases()),
+            ]);
+
+            return $definition;
+        });
+    }
+}
