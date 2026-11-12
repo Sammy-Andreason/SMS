@@ -62,7 +62,11 @@ final class ParallelDatabase
             $admin->exec('revoke all on database "'.$clone.'" from public');
             $admin->exec('grant connect on database "'.$clone.'" to sms_app');
         } catch (Throwable $e) {
-            self::dropDatabase($admin, $clone);
+            try {
+                self::dropDatabase($admin, $clone);
+            } catch (Throwable) {
+                // Keep the original failure; a leftover clone is replaced on the next run.
+            }
 
             throw $e;
         } finally {
