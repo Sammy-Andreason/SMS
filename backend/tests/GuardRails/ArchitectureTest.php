@@ -288,6 +288,22 @@ it('catches identity and owner internals used in the wrong place', function (): 
     expect($problems)->not->toContain('Ok.php');
 });
 
+it('catches the school_logins table named outside Platform\\Identity and Platform\\Authorization', function (): void {
+    $problems = implode("\n", ArchitectureRules::identityAccess([
+        SourceFile::snippet('app/Modules/People/Q.php', 'namespace App\Modules\People; use Illuminate\Support\Facades\DB; class Q { function f() { return DB::table("school_logins")->count(); } }'),
+        SourceFile::snippet('app/Platform/Tenancy/R.php', 'namespace App\Platform\Tenancy; class R { const Q = "delete from school_logins where user_id = ?"; }'),
+        SourceFile::snippet('app/Platform/Identity/Ok.php', 'namespace App\Platform\Identity; class Ok { const Q = "select * from school_logins"; }'),
+        SourceFile::snippet('app/Platform/Authorization/Ok.php', 'namespace App\Platform\Authorization; class Ok { const Q = "select * from school_logins"; }'),
+        SourceFile::snippet('app/Modules/People/Database/Migrations/2026_01_01_000000_x.php', 'return new class { const T = "school_logins"; };'),
+    ]));
+
+    expect($problems)
+        ->toContain('app/Modules/People/Q.php names the school_logins table')
+        ->toContain('app/Platform/Tenancy/R.php names the school_logins table');
+    expect($problems)->not->toContain('Ok.php');
+    expect($problems)->not->toContain('Migrations');
+});
+
 it('keeps Platform from importing anything in Modules', function (): void {
     expect(ArchitectureRules::platformImportsModules(SourceFile::cached(['app/Platform'])))->toBe([]);
 });

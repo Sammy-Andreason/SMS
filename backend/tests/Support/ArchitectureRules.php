@@ -423,7 +423,14 @@ final class ArchitectureRules
                 continue; // the allow-list of function names lives here
             }
 
+            // Migrations may name the table (they create it, or point a foreign key at it).
+            $inMigrations = str_contains($file->path, '/Database/Migrations/') || str_starts_with($file->path, 'database/migrations/');
+
             foreach ($file->strings() as $string) {
+                if (preg_match('/\bschool_logins\b/', $string) === 1 && ! $inIdentity && ! $inAuthorisation && ! $inMigrations) {
+                    $problems[] = "{$file->path} names the school_logins table; only Platform\\Identity and Platform\\Authorization may";
+                }
+
                 if (preg_match('/\bidentity_[a-z_]+/', $string) === 1 && ! $inIdentity) {
                     $problems[] = "{$file->path} mentions an identity_* function; only Platform\\Identity may";
                 }

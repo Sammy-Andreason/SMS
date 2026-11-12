@@ -46,9 +46,12 @@ it('reports an index that does not lead with school_id', function (): void {
     expect(schemaProblems(['fixture_bad_index']))->toContain('check 5:');
 });
 
-it('allows a lone (user_id) index on school_logins only', function (): void {
+it('lets an index lead with a foreign key into a global table, and nothing else', function (): void {
     expect(schemaProblems(['school_logins']))->toBe('');
+    expect(schemaProblems(['fixture_global_fk_index']))->toBe('');
+    // A uuid with no foreign key, and a column of a composite FK into a tenant table, still must lead with school_id.
     expect(schemaProblems(['fixture_bad_user_index']))->toContain('check 5: index [fixture_bad_user_index_user_id_index]');
+    expect(schemaProblems(['fixture_bad_tenant_fk_index']))->toContain('check 5: index [fixture_bad_tenant_fk_index_parent_id_index]');
 });
 
 it('reports a foreign key without an index', function (): void {

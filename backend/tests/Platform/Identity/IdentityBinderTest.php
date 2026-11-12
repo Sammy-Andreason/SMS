@@ -13,6 +13,7 @@ use App\Platform\Identity\Models\UserIdentifier;
 use App\Platform\Identity\SubjectKind;
 use App\Platform\Tenancy\Models\School;
 use App\Platform\Tenancy\SchoolSwitchInTransaction;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
@@ -240,4 +241,48 @@ it('creates a user even when nothing matches, named after the identifier', funct
 
     expect($user->display_name)->toBe('lonely@example.com')
         ->and(app(ContactDirectory::class)->schoolsFor($user))->toBe([]);
+});
+
+/**
+ * Run $between once, right after onVerified has read its matches and before it binds: a school's save
+ * committing in that gap.
+ */
+function afterMatchesAreRead(callable $between): void
+{
+    $fired = false;
+
+    DB::listen(function (QueryExecuted $query) use (&$fired, $between): void {
+        if (! $fired && str_contains($query->sql, 'identity_matches_for_contact')) {
+            $fired = true;
+            $between();
+        }
+    });
+}
+
+it('does not bind a record whose contact changed after the matches were read', function () {
+    [$a] = twoSchools();
+    $guardian = inSchool($a, fn () => Guardian::factory()->create(['email' => 'race@example.com']));
+    afterMatchesAreRead(fn () => inSchool($a, fn () => DB::transaction(function () use ($guardian): void {
+        $guardian->forceFill(['email' => 'moved@example.com'])->save();
+        binder()->contactChanged(SubjectKind::Guardian, $guardian->id, 'race@example.com', null, 'moved@example.com', null);
+    })));
+
+    binder()->onVerified(identifierOf('race@example.com'));
+
+    expect(bindingsIn($a))->toBe([]);
+});
+
+it('does not bind a record archived or disabled after the matches were read', function () {
+    [$a] = twoSchools();
+    $staff = inSchool($a, fn () => Staff::factory()->create(['email' => 'gap@example.com']));
+    $student = inSchool($a, fn () => Student::factory()->create(['email' => 'gap@example.com', 'login_enabled' => true]));
+    afterMatchesAreRead(fn () => inSchool($a, function () use ($staff, $student): void {
+        $staff->forceFill(['archived_at' => Carbon::now()])->save();
+        binder()->subjectRemoved(SubjectKind::Staff, $staff->id);
+        $student->forceFill(['login_enabled' => false])->save();
+    }));
+
+    binder()->onVerified(identifierOf('gap@example.com'));
+
+    expect(bindingsIn($a))->toBe([]);
 });

@@ -49,11 +49,25 @@ return new class extends Migration
             $table->index('code');
         });
 
-        // A (user_id) index on a tenant table other than school_logins: still must lead with school_id.
+        // A (user_id) index with no foreign key behind it: still must lead with school_id.
         Schema::create('fixture_bad_user_index', function (Blueprint $table) {
             $table->tenant();
             $table->uuid('user_id');
             $table->index('user_id');
+        });
+
+        // Control: an index leading with a foreign key into a global table passes check 5.
+        Schema::create('fixture_global_fk_index', function (Blueprint $table) {
+            $table->tenant();
+            $table->foreignUuid('user_id')->constrained('users')->restrictOnDelete();
+            $table->index('user_id');
+        });
+
+        // An index leading with a column of a composite FK into a tenant table: still must lead with school_id.
+        Schema::create('fixture_bad_tenant_fk_index', function (Blueprint $table) {
+            $table->tenant();
+            $table->tenantForeign('parent_id', 'fixture_parents');
+            $table->index('parent_id');
         });
 
         // A composite tenant FK with no supporting index.
@@ -134,7 +148,7 @@ return new class extends Migration
         foreach ([
             'fixture_bad_policy', 'fixture_bad_weak_isolation', 'fixture_bad_lookup_form', 'fixture_bad_lookup_place', 'fixture_bad_int_id',
             'fixture_bad_grants', 'fixture_bad_log_fk', 'fixture_attendance_mark_events', 'fixture_notifications', 'fixture_audit_events', 'fixture_bad_enum',
-            'fixture_bad_unindexed_fk', 'fixture_bad_user_index', 'fixture_bad_index', 'fixture_bad_simple_fk', 'fixture_bad_float',
+            'fixture_bad_unindexed_fk', 'fixture_bad_tenant_fk_index', 'fixture_global_fk_index', 'fixture_bad_user_index', 'fixture_bad_index', 'fixture_bad_simple_fk', 'fixture_bad_float',
             'fixture_bad_naive_ts', 'fixture_bad_no_rls',
         ] as $table) {
             Schema::dropIfExists($table);

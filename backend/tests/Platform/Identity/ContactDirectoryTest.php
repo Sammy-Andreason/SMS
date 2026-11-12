@@ -11,6 +11,7 @@ use App\Platform\Identity\IdentifierType;
 use App\Platform\Identity\Models\User;
 use App\Platform\Identity\SubjectKind;
 use App\Platform\Tenancy\Models\School;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -107,4 +108,32 @@ it('lists a user\'s schools from bindings, once per kind, and leaves out inactiv
         ->and(collect($schools)->pluck('school_id')->sort()->values()->all())->toBe(collect([$a->id, $b->id])->sort()->values()->all())
         ->and(collect($schools)->pluck('kind')->unique()->all())->toBe([SubjectKind::Guardian]);
     expect(directory()->schoolsFor(User::factory()->create()))->toBe([]);
+});
+
+it('rejects contacts that are not stored normalised', function (string $table, array $row, string $column, string $value) {
+    [$a] = twoSchools();
+
+    inSchool($a, function () use ($table, $row, $column, $value, $a): void {
+        $insert = fn (?string $contact) => DB::transaction(fn () => DB::table($table)->insert([
+            ...$row, 'id' => (string) Str::uuid7(), 'school_id' => $a->id, $column => $contact,
+            'created_at' => now(), 'updated_at' => now(),
+        ]));
+
+        expect(fn () => $insert($value))->toThrow(QueryException::class, 'violates check constraint');
+        $insert(null); // null is fine
+        expect(DB::table($table)->count())->toBe(1);
+    });
+})->with(function (): array {
+    $people = ['staff' => ['name' => 'N'], 'guardians' => ['name' => 'N'], 'students' => ['first_name' => 'F', 'last_name' => 'L']];
+    $cases = [];
+
+    foreach ($people as $table => $row) {
+        foreach (['email' => ['Pema@Example.com', ' pema@example.com'], 'phone' => ['17123456', '+97518123456', '+975171234567', '+975 17123456']] as $column => $values) {
+            foreach ($values as $value) {
+                $cases["{$table}.{$column} {$value}"] = [$table, $row, $column, $value];
+            }
+        }
+    }
+
+    return $cases;
 });

@@ -33,13 +33,6 @@ final class SchemaInspector
 
     public const array CONTACT_INDEX_COLUMNS = ['email', 'phone'];
 
-    /**
-     * Single-column indexes that may lead with something other than school_id, beyond the contact ones:
-     * `identity_schools_for_user` finds a user's bindings across every school, and the FK to global
-     * `users` needs a supporting index (check 6) that cannot lead with school_id (Task 6).
-     */
-    public const array CROSS_SCHOOL_INDEXES = ['school_logins' => ['user_id']];
-
     /** Log tables nothing may reference by foreign key (check 8): the three named in ARCHITECTURE 9. A prefix such as platform_ or fixture_ still matches. */
     private const string LOG_TABLE_PATTERN = '/(^|_)(notifications|audit_events|attendance_mark_events)$/';
 
@@ -74,7 +67,7 @@ final class SchemaInspector
 
             if ($tenant) {
                 self::checkTenantShape($table, $columns[$table] ?? [], $indexes[$table] ?? [], $report);
-                self::checkIndexesLeadWithSchool($table, $indexes[$table] ?? [], $report);
+                self::checkIndexesLeadWithSchool($table, $indexes[$table] ?? [], $foreignKeys[$table] ?? [], $report);
                 self::checkGrants($table, $report);
             }
 
@@ -199,26 +192,35 @@ final class SchemaInspector
     }
 
     /**
-     * Check 5.
+     * Check 5. Exceptions: the contact indexes, and an index leading with a foreign key into a global table
+     * (e.g. school_logins.user_id): check 6 needs that index, and it cannot lead with school_id.
      *
      * @param  list<array{name: string, primary: bool, unique: bool, partial: bool, keys: list<string>}>  $indexes
+     * @param  list<array{name: string, columns: list<string>, target: string, targetColumns: list<string>}>  $foreignKeys
      * @param  callable(string, string): void  $report
      */
-    private static function checkIndexesLeadWithSchool(string $table, array $indexes, callable $report): void
+    private static function checkIndexesLeadWithSchool(string $table, array $indexes, array $foreignKeys, callable $report): void
     {
+        $globalForeignKeyColumns = [];
+
+        foreach ($foreignKeys as $foreignKey) {
+            if (count($foreignKey['columns']) === 1 && in_array($foreignKey['target'], GlobalTables::ALL, true)) {
+                $globalForeignKeyColumns[] = $foreignKey['columns'][0];
+            }
+        }
+
         foreach ($indexes as $index) {
-            if ($index['primary'] || ($index['keys'][0] ?? null) === 'school_id') {
+            $leading = $index['keys'][0] ?? null;
+
+            if ($index['primary'] || $leading === 'school_id' || in_array($leading, $globalForeignKeyColumns, true)) {
                 continue;
             }
 
             $contact = in_array($table, self::CONTACT_INDEX_TABLES, true)
                 && count($index['keys']) === 1
-                && in_array($index['keys'][0], self::CONTACT_INDEX_COLUMNS, true);
+                && in_array($leading, self::CONTACT_INDEX_COLUMNS, true);
 
-            $crossSchool = count($index['keys']) === 1
-                && in_array($index['keys'][0], self::CROSS_SCHOOL_INDEXES[$table] ?? [], true);
-
-            if (! $contact && ! $crossSchool) {
+            if (! $contact) {
                 $report($table, "check 5: index [{$index['name']}] does not lead with school_id");
             }
         }

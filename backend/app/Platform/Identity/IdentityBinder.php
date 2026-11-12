@@ -9,6 +9,7 @@ use App\Platform\Identity\Models\UserIdentifier;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
 use App\Platform\Tenancy\SchoolSwitchInTransaction;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -47,7 +48,12 @@ final class IdentityBinder
         foreach ($bySchool as $schoolId => $schoolMatches) {
             $this->inSchool($schoolId, fn () => DB::transaction(function () use ($schoolMatches, $user, $id): void {
                 foreach ($schoolMatches as $match) {
-                    $this->bind($user->id, $match['kind'], $match['subject_id'], $id->type);
+                    // The matches are a snapshot: the school may have changed, archived or disabled the record
+                    // since. Re-check it under a share lock, so a save in flight finishes first (and its
+                    // contactChanged then sees this binding) or waits for this one.
+                    if ($this->stillCarries($match['kind'], $match['subject_id'], $id)) {
+                        $this->bind($user->id, $match['kind'], $match['subject_id'], $id->type);
+                    }
                 }
             }));
         }
@@ -64,8 +70,10 @@ final class IdentityBinder
      * verified identifier of that user; such a value with no binding yet gets one. Returns nothing and throws
      * nothing that depends on other schools, so the school learns nothing.
      *
-     * The old values say what changed; the reconcile reads current state, so a wrong old value cannot
-     * leave a stale binding behind.
+     * $oldEmail and $oldPhone are deliberately unused: they stay in the signature the callers (SaveStaff,
+     * SaveGuardian, SaveStudent) were specified with, but reconciliation works from current state (the
+     * stored record and the verified identifiers), so a wrong or missing old value cannot leave a stale
+     * binding behind.
      */
     public function contactChanged(SubjectKind $kind, string $subjectId, ?string $oldEmail, ?string $oldPhone, ?string $newEmail, ?string $newPhone): void
     {
@@ -174,6 +182,15 @@ final class IdentityBinder
         return is_string($name) ? trim($name) : '';
     }
 
+    /** In the current school, the record still takes part in login matching and still carries the identifier. Locks it FOR SHARE. */
+    private function stillCarries(SubjectKind $kind, string $subjectId, Identifier $id): bool
+    {
+        return $this->loginRecords($kind, $subjectId)
+            ->where($id->type === IdentifierType::Email ? 'email' : 'phone', $id->value)
+            ->sharedLock()
+            ->first(['id']) !== null;
+    }
+
     /**
      * The record's stored contacts, if it exists in the current school and takes part in login matching.
      *
@@ -181,15 +198,7 @@ final class IdentityBinder
      */
     private function loginRecord(SubjectKind $kind, string $subjectId): ?array
     {
-        $query = DB::table($kind->table())->where('id', $subjectId);
-
-        match ($kind) {
-            SubjectKind::Staff => $query->whereNull('archived_at'),
-            SubjectKind::Guardian => $query,
-            SubjectKind::Student => $query->where('login_enabled', true)->where('status', 'active'),
-        };
-
-        $row = $query->first(['email', 'phone']);
+        $row = $this->loginRecords($kind, $subjectId)->first(['email', 'phone']);
 
         if ($row === null) {
             return null;
@@ -199,6 +208,18 @@ final class IdentityBinder
             'email' => is_string($row->email ?? null) ? $row->email : null,
             'phone' => is_string($row->phone ?? null) ? $row->phone : null,
         ];
+    }
+
+    /** The record, only if it is login-enabled: staff not archived, any guardian, a student with login_enabled and active (as the definer functions). */
+    private function loginRecords(SubjectKind $kind, string $subjectId): Builder
+    {
+        $query = DB::table($kind->table())->where('id', $subjectId);
+
+        return match ($kind) {
+            SubjectKind::Staff => $query->whereNull('archived_at'),
+            SubjectKind::Guardian => $query,
+            SubjectKind::Student => $query->where('login_enabled', true)->where('status', 'active'),
+        };
     }
 
     /** Idempotent: a repeat or concurrent bind of the same record and user does nothing. */

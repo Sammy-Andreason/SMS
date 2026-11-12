@@ -41,6 +41,19 @@ final class BlueprintMacros
             ];
         });
 
+        // Contacts are stored normalised (lowercase trimmed email, E.164 Bhutan mobile), so the identity
+        // lookups can match with plain equality on an index. The database refuses anything else.
+        PostgresGrammar::macro('compileContactChecks', function (Blueprint $blueprint, Fluent $command): array {
+            /** @var PostgresGrammar $this */
+            $table = $this->wrapTable($blueprint);
+            $name = fn (string $suffix): string => $this->wrap($blueprint->getTable().'_'.$suffix);
+
+            return [
+                "alter table {$table} add constraint {$name('email_normalised')} check (email is null or email = lower(btrim(email)))",
+                "alter table {$table} add constraint {$name('phone_e164')} check (phone is null or phone ~ '^\\+975(16|17|77)[0-9]{6}$')",
+            ];
+        });
+
         PostgresGrammar::macro('compileEnumCheck', function (Blueprint $blueprint, Fluent $command): array {
             /** @var PostgresGrammar $this */
             $column = $command->string('column')->toString();
@@ -99,6 +112,17 @@ final class BlueprintMacros
             $this->index(['school_id', $column]);
 
             return $definition;
+        });
+
+        // Nullable email and phone, stored normalised (CHECKed), each with the single-column index the
+        // identity lookups use (on the schema allow-list for the People contact tables).
+        Blueprint::macro('contacts', function (): void {
+            /** @var Blueprint $this */
+            $this->text('email')->nullable();
+            $this->text('phone')->nullable();
+            $this->index('email');
+            $this->index('phone');
+            $this->addCommand('contactChecks');
         });
 
         // A text column limited to the values of a backed enum.
