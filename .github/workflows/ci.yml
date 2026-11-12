@@ -73,17 +73,27 @@ jobs:
 
   mobile:
     runs-on: ubuntu-latest
-    if: hashFiles('mobile/pubspec.yaml') != ''
-    defaults:
-      run:
-        working-directory: mobile
     steps:
       - uses: actions/checkout@v4
 
+      # hashFiles() is not available in a job-level `if` (only in step-level contexts), so the
+      # guard lives on each step. Until Task 18 adds mobile/pubspec.yaml every step below is skipped.
       - uses: subosito/flutter-action@v2
+        if: hashFiles('mobile/pubspec.yaml') != ''
         with:
           channel: stable
 
-      - run: flutter pub get
-      - run: flutter analyze
-      - run: flutter test
+      - name: flutter pub get
+        if: hashFiles('mobile/pubspec.yaml') != ''
+        working-directory: mobile
+        run: flutter pub get
+
+      - name: flutter analyze
+        if: hashFiles('mobile/pubspec.yaml') != ''
+        working-directory: mobile
+        run: flutter analyze
+
+      - name: flutter test
+        if: hashFiles('mobile/pubspec.yaml') != ''
+        working-directory: mobile
+        run: flutter test

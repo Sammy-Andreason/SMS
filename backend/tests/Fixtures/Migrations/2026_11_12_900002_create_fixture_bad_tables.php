@@ -68,9 +68,17 @@ return new class extends Migration
         Schema::create('fixture_audit_events', function (Blueprint $table) {
             $table->tenant();
         });
+        Schema::create('fixture_notifications', function (Blueprint $table) {
+            $table->tenant();
+        });
+        Schema::create('fixture_attendance_mark_events', function (Blueprint $table) {
+            $table->tenant();
+        });
         Schema::create('fixture_bad_log_fk', function (Blueprint $table) {
             $table->tenant();
             $table->tenantForeign('event_id', 'fixture_audit_events', nullable: true);
+            $table->tenantForeign('notification_id', 'fixture_notifications', nullable: true);
+            $table->tenantForeign('mark_event_id', 'fixture_attendance_mark_events', nullable: true);
         });
 
         Schema::create('fixture_bad_grants', function (Blueprint $table) {
@@ -96,6 +104,17 @@ return new class extends Migration
         });
         DB::statement('create policy definer_lookup on fixture_bad_lookup_form for all to public using (true)');
 
+        // A tenant_isolation policy that is weakened: select-only and open to every school.
+        Schema::create('fixture_bad_weak_isolation', function (Blueprint $table) {
+            $table->uuid('id')->primary();
+            $table->uuid('school_id');
+            $table->unique(['school_id', 'id']);
+            $table->index('school_id');
+        });
+        DB::statement('alter table fixture_bad_weak_isolation enable row level security');
+        DB::statement('alter table fixture_bad_weak_isolation force row level security');
+        DB::statement('create policy tenant_isolation on fixture_bad_weak_isolation for select using (true)');
+
         // Some other policy.
         Schema::create('fixture_bad_policy', function (Blueprint $table) {
             $table->tenant();
@@ -106,8 +125,8 @@ return new class extends Migration
     public function down(): void
     {
         foreach ([
-            'fixture_bad_policy', 'fixture_bad_lookup_form', 'fixture_bad_lookup_place', 'fixture_bad_int_id',
-            'fixture_bad_grants', 'fixture_bad_log_fk', 'fixture_audit_events', 'fixture_bad_enum',
+            'fixture_bad_policy', 'fixture_bad_weak_isolation', 'fixture_bad_lookup_form', 'fixture_bad_lookup_place', 'fixture_bad_int_id',
+            'fixture_bad_grants', 'fixture_bad_log_fk', 'fixture_attendance_mark_events', 'fixture_notifications', 'fixture_audit_events', 'fixture_bad_enum',
             'fixture_bad_unindexed_fk', 'fixture_bad_index', 'fixture_bad_simple_fk', 'fixture_bad_float',
             'fixture_bad_naive_ts', 'fixture_bad_no_rls',
         ] as $table) {

@@ -20,9 +20,14 @@ use ReflectionClass;
 final class ArchitectureRules
 {
     /** Methods that write a model; Livewire components must call an Action instead. */
-    private const array WRITE_METHODS = ['save', 'update', 'delete', 'forceDelete', 'insert', 'upsert', 'increment', 'decrement', 'forceFill', 'push'];
+    private const array WRITE_METHODS = [
+        'save', 'update', 'delete', 'forceDelete', 'insert', 'upsert', 'increment', 'decrement', 'forceFill', 'push',
+        'create', 'createMany', 'updateOrCreate', 'firstOrCreate',
+        'saveQuietly', 'updateQuietly', 'deleteQuietly',
+        'attach', 'sync', 'detach', 'syncWithoutDetaching', 'toggle',
+    ];
 
-    private const array WRITE_STATIC_METHODS = ['create', 'forceCreate', 'insert', 'upsert', 'updateOrCreate', 'firstOrCreate'];
+    private const array WRITE_STATIC_METHODS = ['create', 'forceCreate', 'insert', 'upsert', 'updateOrCreate', 'firstOrCreate', 'destroy'];
 
     /** @var list<string> */
     private const array IDENTITY_CLASSES = ['UserIdentifier', 'SchoolLogin', 'ContactDirectory'];
@@ -496,8 +501,37 @@ final class ArchitectureRules
     }
 
     /**
-     * Whole-word, case-insensitive scan of text files for the banned word (the word is built here so
-     * this file never contains it).
+     * Whether the text contains the banned word as a word or as one segment of an identifier, in snake,
+     * dot, camel, Pascal or ALL CAPS form (e.g. WORD_id, $wordId, WordController, word.view, isWord).
+     * It must not be glued to other lowercase letters before or after. The word is built from two
+     * literals so this file never contains it.
+     */
+    public static function containsBannedWord(string $text): bool
+    {
+        $word = 'teach'.'er';
+        $title = ucfirst($word);
+        $upper = strtoupper($word);
+
+        $patterns = [
+            // lower or Title case at a word start, ending where a lowercase letter does not continue it.
+            '/(?<![A-Za-z])[Tt]'.substr($word, 1).'s?(?![a-z])/',
+            // camelCase: the Title-case form after a lowercase letter.
+            "/(?<=[a-z]){$title}s?(?![a-z])/",
+            // ALL CAPS.
+            "/(?<![A-Za-z]){$upper}S?(?![A-Za-z])/",
+        ];
+
+        foreach ($patterns as $pattern) {
+            if (preg_match($pattern, $text) === 1) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Scan text files for the banned word (see containsBannedWord).
      *
      * @param  list<string>  $directories  backend-relative (may start `../`) or absolute directories; missing ones are skipped
      * @param  list<string>  $excludePaths
@@ -505,7 +539,6 @@ final class ArchitectureRules
      */
     public static function bannedWord(array $directories, array $excludePaths = []): array
     {
-        $word = 'teach'.'er';
         $problems = [];
         $root = SourceFile::root();
 
@@ -531,7 +564,7 @@ final class ArchitectureRules
 
                 $text = file_get_contents($file->getPathname());
 
-                if ($text !== false && preg_match("/\\b{$word}s?\\b/i", $text) === 1) {
+                if ($text !== false && self::containsBannedWord($text)) {
                     $problems[] = "{$relative} contains the banned word; use facilitator";
                 }
             }

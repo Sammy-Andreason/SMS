@@ -57,7 +57,10 @@ it('reports an enum CHECK that no longer matches its PHP enum', function (): voi
 });
 
 it('reports a foreign key into a log table', function (): void {
-    expect(schemaProblems(['fixture_bad_log_fk']))->toContain('check 8:');
+    $problems = schemaProblems(['fixture_bad_log_fk']);
+
+    expect(substr_count($problems, 'check 8:'))->toBe(3);
+    expect($problems)->toContain('fixture_audit_events', 'fixture_notifications', 'fixture_attendance_mark_events');
 });
 
 it('reports a tenant table sms_app cannot insert into', function (): void {
@@ -73,4 +76,8 @@ it('reports a misplaced, an ill-formed and an unknown policy', function (): void
     expect(schemaProblems(['fixture_bad_lookup_place']))->not->toContain('must be PERMISSIVE FOR SELECT');
     expect(schemaProblems(['fixture_bad_lookup_form']))->toContain('must be PERMISSIVE FOR SELECT TO sms_definer USING (true)');
     expect(schemaProblems(['fixture_bad_policy']))->toContain('unexpected policy [open_read]');
+});
+
+it('reports a weakened tenant_isolation policy', function (): void {
+    expect(schemaProblems(['fixture_bad_weak_isolation']))->toContain('tenant_isolation must be PERMISSIVE FOR ALL TO public with the exact');
 });

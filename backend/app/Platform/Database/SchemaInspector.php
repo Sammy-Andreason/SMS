@@ -33,8 +33,11 @@ final class SchemaInspector
 
     public const array CONTACT_INDEX_COLUMNS = ['email', 'phone'];
 
-    /** Log tables nothing may reference by foreign key (check 8). Extend the alternation when more arrive. */
-    private const string LOG_TABLE_PATTERN = '/(^|_)audit_events$/';
+    /** Log tables nothing may reference by foreign key (check 8): the three named in ARCHITECTURE 9. A prefix such as platform_ or fixture_ still matches. */
+    private const string LOG_TABLE_PATTERN = '/(^|_)(notifications|audit_events|attendance_mark_events)$/';
+
+    /** The §2.2 expression, as Postgres stores it in pg_policies.qual and with_check. */
+    private const string TENANT_POLICY_EXPRESSION = "(school_id = ( SELECT (NULLIF(current_setting('app.school_id'::text, true), ''::text))::uuid AS \"nullif\"))";
 
     private const string APP_ROLE = 'sms_app';
 
@@ -136,6 +139,16 @@ final class SchemaInspector
 
             if ($name === 'tenant_isolation') {
                 $hasIsolation = true;
+
+                $exact = self::text($policy, 'cmd') === 'ALL'
+                    && self::text($policy, 'permissive') === 'PERMISSIVE'
+                    && self::text($policy, 'roles') === '{public}'
+                    && self::text($policy, 'qual') === self::TENANT_POLICY_EXPRESSION
+                    && self::text($policy, 'with_check') === self::TENANT_POLICY_EXPRESSION;
+
+                if (! $exact) {
+                    $report($table, 'check 1: tenant_isolation must be PERMISSIVE FOR ALL TO public with the exact school_id USING and WITH CHECK expression');
+                }
 
                 continue;
             }

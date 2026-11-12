@@ -163,7 +163,12 @@ it('catches the fixture component that saves a model and the one with an unlocke
 
     $load = fn (string $class): SourceFile => livewireSources(['tests/Fixtures/Livewire' => 'Tests\\Fixtures\\Livewire\\'])[$class === SavesModelDirectly::class ? 0 : 1];
 
-    expect(ArchitectureRules::livewireWrites($load(SavesModelDirectly::class)))->toHaveCount(1);
+    $writes = implode("\n", ArchitectureRules::livewireWrites($load(SavesModelDirectly::class)));
+
+    // One assertion per idiom family, including calls reached through chains.
+    foreach (['->save()', '::create()', '->create()', '->firstOrCreate()', '->saveQuietly()', '->updateQuietly()', '->deleteQuietly()', '::destroy()', '->attach()', '->sync()', '->detach()'] as $idiom) {
+        expect($writes)->toContain($idiom);
+    }
     expect(ArchitectureRules::livewireWrites($load(UnlockedId::class)))->toBe([]);
 
     $unlocked = ArchitectureRules::livewireUnlockedIds($load(UnlockedId::class));
@@ -173,11 +178,18 @@ it('catches the fixture component that saves a model and the one with an unlocke
     expect(ArchitectureRules::livewireUnlockedIds($load(SavesModelDirectly::class)))->toBe([]);
 });
 
-it('flags every banned write call in a component', function (): void {
-    $calls = ['save', 'update', 'delete', 'forceDelete', 'insert', 'upsert', 'increment', 'decrement', 'forceFill', 'push'];
-    $code = 'namespace App\Livewire; class C { function f($m) { '.implode(' ', array_map(fn (string $call): string => "\$m->{$call}();", $calls)).' Foo::create([]); } }';
+it('flags every banned write call in a component, however it is reached', function (): void {
+    $instance = ['save', 'update', 'delete', 'forceDelete', 'insert', 'upsert', 'increment', 'decrement', 'forceFill', 'push', 'create', 'createMany', 'updateOrCreate', 'firstOrCreate', 'saveQuietly', 'updateQuietly', 'deleteQuietly', 'attach', 'sync', 'detach', 'syncWithoutDetaching', 'toggle'];
+    $static = ['create', 'forceCreate', 'insert', 'upsert', 'updateOrCreate', 'firstOrCreate', 'destroy'];
 
-    expect(ArchitectureRules::livewireWrites(SourceFile::snippet('app/Livewire/C.php', $code)))->toHaveCount(count($calls) + 1);
+    $code = 'namespace App\Livewire; class C { function f($m) { '
+        .implode(' ', array_map(fn (string $call): string => "\$m->{$call}();", $instance))
+        .' '.implode(' ', array_map(fn (string $call): string => "Foo::{$call}([]);", $static))
+        .' Foo::query()->create([]); $this->school->students()->create([]); } }';
+
+    expect(ArchitectureRules::livewireWrites(SourceFile::snippet('app/Livewire/C.php', $code)))->toHaveCount(count($instance) + count($static) + 2);
+    // Reads stay allowed.
+    expect(ArchitectureRules::livewireWrites(SourceFile::snippet('app/Livewire/D.php', 'namespace App\Livewire; class D { function f($m) { $m->get(); Foo::query()->where("a", 1)->first(); } }')))->toBe([]);
 });
 
 // --- Banned calls and classes --------------------------------------------------------------
@@ -294,13 +306,29 @@ it('bans the word teacher in app/, routes/, lang/ and mobile/lib/', function ():
     expect(ArchitectureRules::bannedWord($directories, ['tests/GuardRails/ArchitectureTest.php']))->toBe([]);
 });
 
-it('catches the banned word in any case and plural, and skips missing directories', function (): void {
+it('catches the banned word in every identifier form, and skips missing directories', function (): void {
+    $word = 'teach'.'er';
+    $title = ucfirst($word);
+    $upper = strtoupper($word);
+
+    $hits = [
+        "Our {$title}s are great", "a {$word}.", "{$word}_id", "\${$word}Id", "{$title}Controller", "{$word}.view",
+        "{$upper}S", "{$upper}_ROLE", "is{$title}", "{$title}", "'{$word}s'",
+    ];
+    $misses = ["{$word}less", "pre{$word}", "{$word}ship", 'facilitator_id', 'FacilitatorController'];
+
+    foreach ($hits as $text) {
+        expect(ArchitectureRules::containsBannedWord($text))->toBeTrue($text);
+    }
+
+    foreach ($misses as $text) {
+        expect(ArchitectureRules::containsBannedWord($text))->toBeFalse($text);
+    }
+
     $directory = sys_get_temp_dir().'/sms-banned-word-'.bin2hex(random_bytes(4));
     mkdir($directory);
-    $word = 'teach'.'er';
-    file_put_contents($directory.'/a.txt', 'Our '.ucfirst($word).'s are great.');
-    file_put_contents($directory.'/b.txt', "a {$word}.");
-    file_put_contents($directory.'/c.txt', "{$word}less and pre{$word}");
+    file_put_contents($directory.'/a.txt', "class {$title}Controller {}");
+    file_put_contents($directory.'/b.txt', 'nothing here');
 
     try {
         $problems = ArchitectureRules::bannedWord([$directory, '/does/not/exist']);
@@ -309,5 +337,5 @@ it('catches the banned word in any case and plural, and skips missing directorie
         rmdir($directory);
     }
 
-    expect($problems)->toHaveCount(2);
+    expect($problems)->toHaveCount(1);
 });
