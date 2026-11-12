@@ -105,6 +105,15 @@ final class CurrentSchool
         $connection->select("select set_config('app.school_id', ?, false)", [$value]);
     }
 
+    /**
+     * Throws SchoolSwitchInTransaction if a school switch would be refused now. For callers that will
+     * switch schools later and must refuse before doing any other work.
+     */
+    public function assertCanSwitch(string $action): void
+    {
+        $this->guardAgainstTransaction($action);
+    }
+
     private function guardAgainstTransaction(string $action): void
     {
         if (DB::transactionLevel() > self::$transactionBaseline) {

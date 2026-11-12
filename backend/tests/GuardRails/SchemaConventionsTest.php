@@ -46,6 +46,11 @@ it('reports an index that does not lead with school_id', function (): void {
     expect(schemaProblems(['fixture_bad_index']))->toContain('check 5:');
 });
 
+it('allows a lone (user_id) index on school_logins only', function (): void {
+    expect(schemaProblems(['school_logins']))->toBe('');
+    expect(schemaProblems(['fixture_bad_user_index']))->toContain('check 5: index [fixture_bad_user_index_user_id_index]');
+});
+
 it('reports a foreign key without an index', function (): void {
     expect(schemaProblems(['fixture_bad_unindexed_fk']))->toContain('check 6:');
     expect(schemaProblems(['fixture_bad_simple_fk']))->toContain('check 6:');

@@ -57,7 +57,7 @@
         "test": [
             "@php artisan config:clear --ansi @no_additional_args",
             "@php bin/assert-test-database.php @no_additional_args",
-            "@php artisan migrate:fresh --database=pgsql_owner --env=testing --force --path=database/migrations --path=tests/Fixtures/Migrations @no_additional_args",
+            "@php artisan migrate:fresh --database=pgsql_owner --env=testing --force --path=database/migrations --path=app/Modules/People/Database/Migrations --path=tests/Fixtures/Migrations @no_additional_args",
             "@php vendor/bin/pest @additional_args"
         ],
         "post-autoload-dump": [

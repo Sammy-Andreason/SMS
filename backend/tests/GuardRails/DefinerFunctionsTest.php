@@ -131,3 +131,19 @@ it('keeps the table owner filtered when reading directly with no school', functi
         expect($owner->table('fixture_parents')->count())->toBe(0);
     });
 });
+
+it('lets sms_definer read only the schools columns the identity functions need', function () {
+    $can = fn (string $column): bool => dbRow("select has_column_privilege('sms_definer', 'schools', ?, 'select') as ok", [$column])['ok'] === true;
+
+    expect($can('id'))->toBeTrue()
+        ->and($can('is_active'))->toBeTrue()
+        ->and($can('name'))->toBeFalse()
+        ->and($can('slug'))->toBeFalse();
+    expect(dbRow("select has_table_privilege('sms_definer', 'schools', 'select') as ok")['ok'])->toBeFalse();
+    expect(dbRow("select has_table_privilege('sms_definer', 'users', 'select') as ok")['ok'])->toBeFalse();
+});
+
+it('creates the three identity functions owned by sms_definer', function () {
+    expect(dbStrings("select proname::text from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and prosecdef and pg_get_userbyid(proowner) = 'sms_definer' and proname like 'identity\\_%' order by proname"))
+        ->toBe(['identity_contact_known', 'identity_matches_for_contact', 'identity_schools_for_user']);
+});

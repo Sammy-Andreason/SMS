@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Platform\Identity\Identifier;
 use App\Platform\Identity\Sms\SmsSender;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
@@ -109,4 +110,46 @@ function fakeSmsInstall(): FakeSmsSender
 function fakeSms(): FakeSmsSender
 {
     return app(FakeSmsSender::class);
+}
+
+/** A parsed email or phone; throws on junk so a typo in a test fails loudly. */
+function identifierOf(string $raw): Identifier
+{
+    return Identifier::parse($raw) ?? throw new RuntimeException("Not an identifier: {$raw}");
+}
+
+/**
+ * Run a callback as a school, outside any school the test had set, and restore it afterwards.
+ *
+ * @template TReturn
+ *
+ * @param  callable(): TReturn  $callback
+ * @return TReturn
+ */
+function inSchool(School $school, callable $callback): mixed
+{
+    return app(CurrentSchool::class)->run($school, fn () => $callback());
+}
+
+/**
+ * The school_logins rows school sees, as [user_id, subject_kind, subject_id, matched_on], sorted.
+ *
+ * @return list<array{user_id: string, kind: string, subject_id: string, matched_on: string}>
+ */
+function bindingsIn(School $school): array
+{
+    return inSchool($school, function (): array {
+        $rows = [];
+
+        foreach (dbRows('select user_id, subject_kind, coalesce(staff_id, guardian_id, student_id) as subject_id, matched_on from school_logins order by user_id, subject_kind, subject_id') as $row) {
+            $rows[] = [
+                'user_id' => is_string($row['user_id']) ? $row['user_id'] : '',
+                'kind' => is_string($row['subject_kind']) ? $row['subject_kind'] : '',
+                'subject_id' => is_string($row['subject_id']) ? $row['subject_id'] : '',
+                'matched_on' => is_string($row['matched_on']) ? $row['matched_on'] : '',
+            ];
+        }
+
+        return $rows;
+    });
 }

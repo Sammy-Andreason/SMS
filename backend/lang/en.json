@@ -6,5 +6,9 @@
     "auth.sms_code": "Your school app login code is :code. It expires in 10 minutes.",
     "auth.mail_subject": "Your school app login code",
     "auth.mail_body": "Your school app login code is :code. It expires in 10 minutes. If you did not ask for it, you can ignore this message.",
-    "auth.too_many_code_requests": "Too many code requests. Please try again later."
+    "auth.too_many_code_requests": "Too many code requests. Please try again later.",
+    "identity.owner.invalid_contact": "The value of :option is not a valid contact of that kind.",
+    "identity.owner.contact_required": "Pass --email or --phone (or both).",
+    "identity.owner.contacts_split": "Those contacts belong to two different users; nothing was changed.",
+    "identity.owner.done": "Platform owner ready (user :id)."
 }

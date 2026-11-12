@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Providers;
 
 use App\Platform\Database\BlueprintMacros;
+use App\Platform\Identity\Console\MakePlatformOwner;
 use App\Platform\Identity\LoginCodeService;
 use App\Platform\Identity\Sms\LogSmsSender;
 use App\Platform\Identity\Sms\SmsSender;
@@ -36,6 +37,10 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         BlueprintMacros::register();
+
+        if ($this->app->runningInConsole()) {
+            $this->commands([MakePlatformOwner::class]);
+        }
 
         // A new database session starts without app.school_id; put the current school back.
         Event::listen(ConnectionEstablished::class, function (ConnectionEstablished $event): void {

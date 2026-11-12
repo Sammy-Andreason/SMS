@@ -33,6 +33,13 @@ final class SchemaInspector
 
     public const array CONTACT_INDEX_COLUMNS = ['email', 'phone'];
 
+    /**
+     * Single-column indexes that may lead with something other than school_id, beyond the contact ones:
+     * `identity_schools_for_user` finds a user's bindings across every school, and the FK to global
+     * `users` needs a supporting index (check 6) that cannot lead with school_id (Task 6).
+     */
+    public const array CROSS_SCHOOL_INDEXES = ['school_logins' => ['user_id']];
+
     /** Log tables nothing may reference by foreign key (check 8): the three named in ARCHITECTURE 9. A prefix such as platform_ or fixture_ still matches. */
     private const string LOG_TABLE_PATTERN = '/(^|_)(notifications|audit_events|attendance_mark_events)$/';
 
@@ -208,7 +215,10 @@ final class SchemaInspector
                 && count($index['keys']) === 1
                 && in_array($index['keys'][0], self::CONTACT_INDEX_COLUMNS, true);
 
-            if (! $contact) {
+            $crossSchool = count($index['keys']) === 1
+                && in_array($index['keys'][0], self::CROSS_SCHOOL_INDEXES[$table] ?? [], true);
+
+            if (! $contact && ! $crossSchool) {
                 $report($table, "check 5: index [{$index['name']}] does not lead with school_id");
             }
         }

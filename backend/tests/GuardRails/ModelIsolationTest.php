@@ -26,9 +26,15 @@ function factoryOf(string $class): Factory
     return $factory instanceof Factory ? $factory : throw new LogicException("{$class} has no factory");
 }
 
-/** @param class-string<Model> $class */
+/**
+ * Made inside a school: a tenant model's factory may create its tenant parents, which needs one.
+ *
+ * @param  class-string<Model>  $class
+ */
 function modelHasFactory(string $class): bool
 {
+    ActsInSchool::as(twoSchools()[0]);
+
     try {
         return factoryOf($class)->make() instanceof Model;
     } catch (Throwable) {
