@@ -2,10 +2,12 @@
 
 declare(strict_types=1);
 
+use App\Platform\Identity\Sms\SmsSender;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
+use Tests\Support\FakeSmsSender;
 use Tests\Support\Fixtures;
 use Tests\TestCase;
 
@@ -91,4 +93,20 @@ function dbStrings(string $sql, array $bindings = []): array
         fn (array $row): string => is_string($value = reset($row)) ? $value : (string) json_encode($value),
         dbRows($sql, $bindings),
     );
+}
+
+/** Swaps the SMS gateway for a recorder. */
+function fakeSmsInstall(): FakeSmsSender
+{
+    $fake = new FakeSmsSender;
+    app()->instance(FakeSmsSender::class, $fake);
+    app()->instance(SmsSender::class, $fake);
+
+    return $fake;
+}
+
+/** The recorder installed by fakeSmsInstall(). */
+function fakeSms(): FakeSmsSender
+{
+    return app(FakeSmsSender::class);
 }

@@ -1,0 +1,57 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Platform\Identity;
+
+/** Bhutanese mobile numbers: +975 and 8 digits starting 16, 17 or 77. */
+final class Phone
+{
+    /**
+     * @return string|null `+975XXXXXXXX`, or null when the input is not a valid number. Never throws.
+     */
+    public static function normalize(string|int|float|null $raw): ?string
+    {
+        if ($raw === null) {
+            return null;
+        }
+
+        if (is_float($raw)) {
+            // A spreadsheet cell can hand over 17123456.0.
+            if (! is_finite($raw) || $raw < 0 || floor($raw) !== $raw) {
+                return null;
+            }
+
+            $raw = sprintf('%.0f', $raw);
+        }
+
+        if (is_int($raw)) {
+            if ($raw < 0) {
+                return null;
+            }
+
+            $raw = (string) $raw;
+        }
+
+        $digits = preg_replace('/\.0+$/', '', trim($raw));
+        $digits = preg_replace('/[\s\-.()]/', '', (string) $digits);
+        $digits = (string) $digits;
+
+        if (str_starts_with($digits, '+')) {
+            $digits = substr($digits, 1);
+        }
+
+        foreach (['00975', '975'] as $prefix) {
+            if (str_starts_with($digits, $prefix)) {
+                $digits = substr($digits, strlen($prefix));
+                break;
+            }
+        }
+
+        if (preg_match('/^(?:16|17|77)\d{6}$/', $digits) !== 1) {
+            return null;
+        }
+
+        return '+975'.$digits;
+    }
+}

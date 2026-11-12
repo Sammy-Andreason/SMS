@@ -2,5 +2,9 @@
     "No school with the slug \":slug\".": "No school with the slug \":slug\".",
     "Pass exactly one of --school=<slug> or --all-schools.": "Pass exactly one of --school=<slug> or --all-schools.",
     "Run for the school with this slug": "Run for the school with this slug",
-    "Run once for every active school": "Run once for every active school"
+    "Run once for every active school": "Run once for every active school",
+    "auth.sms_code": "Your school app login code is :code. It expires in 10 minutes.",
+    "auth.mail_subject": "Your school app login code",
+    "auth.mail_body": "Your school app login code is :code. It expires in 10 minutes. If you did not ask for it, you can ignore this message.",
+    "auth.too_many_code_requests": "Too many code requests. Please try again later."
 }

@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace App\Providers;
 
 use App\Platform\Database\BlueprintMacros;
+use App\Platform\Identity\LoginCodeService;
+use App\Platform\Identity\Sms\LogSmsSender;
+use App\Platform\Identity\Sms\SmsSender;
 use App\Platform\Modules\ModuleRegistry;
 use App\Platform\Tenancy\CurrentSchool;
 use Illuminate\Database\Events\ConnectionEstablished;
@@ -16,6 +19,11 @@ class AppServiceProvider extends ServiceProvider
     public function register(): void
     {
         $this->app->scoped(CurrentSchool::class);
+        $this->app->scoped(LoginCodeService::class);
+        $this->app->bind(SmsSender::class, fn (): SmsSender => match (config('sms.driver')) {
+            'log' => new LogSmsSender,
+            default => throw new \InvalidArgumentException('Unknown SMS driver.'),
+        });
 
         foreach (ModuleRegistry::all() as $manifest) {
             $this->app->register($manifest->provider);

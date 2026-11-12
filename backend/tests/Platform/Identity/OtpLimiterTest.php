@@ -1,0 +1,143 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Platform\Identity\Identifier;
+use App\Platform\Identity\LoginCodeService;
+use App\Platform\Identity\Mail\LoginCodeMail;
+use App\Platform\Identity\OtpLimiter;
+use App\Platform\Identity\TooManyCodeRequests;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Mail;
+
+function otpId(string $raw): Identifier
+{
+    return Identifier::parse($raw) ?? throw new RuntimeException("Not an identifier: {$raw}");
+}
+
+beforeEach(function (): void {
+    Mail::fake();
+    fakeSmsInstall();
+});
+
+it('throttles the 4th request for one identifier within 15 minutes, known or unknown', function (bool $known, string $raw) {
+    $service = app(LoginCodeService::class);
+
+    foreach (range(1, 3) as $_) {
+        $service->request(otpId($raw), '10.0.0.1', $known);
+    }
+
+    expect(fn () => $service->request(otpId($raw), '10.0.0.1', $known))->toThrow(TooManyCodeRequests::class);
+})->with([
+    'known email' => [true, 'pema@example.com'],
+    'unknown email' => [false, 'pema@example.com'],
+    'known phone' => [true, '17123456'],
+    'unknown phone' => [false, '17123456'],
+]);
+
+it('lets the 15 minute window pass', function () {
+    $limiter = app(OtpLimiter::class);
+    $id = otpId('pema@example.com');
+
+    foreach (range(1, 3) as $_) {
+        $limiter->hit($id, '10.0.0.1');
+    }
+    Carbon::setTestNow(now()->addMinutes(16));
+
+    $limiter->hit($id, '10.0.0.1');
+    expect(true)->toBeTrue();
+});
+
+it('caps requests per identifier per day', function () {
+    config(['identity.sends_per_15_min_per_identifier' => 1000]);
+    $limiter = app(OtpLimiter::class);
+    $id = otpId('pema@example.com');
+
+    foreach (range(1, 10) as $_) {
+        $limiter->hit($id, '10.0.0.1');
+    }
+
+    expect(fn () => $limiter->hit($id, '10.0.0.1'))->toThrow(TooManyCodeRequests::class);
+
+    Carbon::setTestNow(now()->addHours(25));
+    $limiter->hit($id, '10.0.0.1');
+});
+
+it('caps requests per IP per 15 minutes', function () {
+    $limiter = app(OtpLimiter::class);
+
+    foreach (range(1, 20) as $n) {
+        $limiter->hit(otpId("user{$n}@example.com"), '10.0.0.9');
+    }
+
+    expect(fn () => $limiter->hit(otpId('another@example.com'), '10.0.0.9'))->toThrow(TooManyCodeRequests::class);
+    // A different address is unaffected.
+    $limiter->hit(otpId('another@example.com'), '10.0.0.10');
+});
+
+it('caps requests per IP per day', function () {
+    config(['identity.sends_per_15_min_per_ip' => 1000]);
+    $limiter = app(OtpLimiter::class);
+
+    foreach (range(1, 100) as $n) {
+        $limiter->hit(otpId("user{$n}@example.com"), '10.0.0.9');
+    }
+
+    expect(fn () => $limiter->hit(otpId('another@example.com'), '10.0.0.9'))->toThrow(TooManyCodeRequests::class);
+});
+
+it('counts a request before anything else, so unknown identifiers hit the cap exactly like known ones', function () {
+    $known = app(LoginCodeService::class);
+    $thrownAt = [];
+
+    foreach ([true, false] as $isKnown) {
+        $raw = $isKnown ? 'known@example.com' : 'unknown@example.com';
+        foreach (range(1, 6) as $n) {
+            try {
+                $known->request(otpId($raw), '10.1.1.'.(int) $isKnown, $isKnown);
+            } catch (TooManyCodeRequests) {
+                $thrownAt[(int) $isKnown] = $n;
+                break;
+            }
+        }
+    }
+
+    expect($thrownAt)->toBe([1 => 4, 0 => 4]);
+});
+
+it('stops SMS codes but not email codes when the daily SMS budget is spent', function () {
+    config(['identity.sms_otp_daily_budget' => 1]);
+    $log = Log::spy();
+    $service = app(LoginCodeService::class);
+    $service->generateCodeUsing(fn (): string => '123456');
+
+    $service->request(otpId('17123456'), '10.0.0.1', true);
+    $service->request(otpId('17123457'), '10.0.0.2', true);
+    $service->request(otpId('pema@example.com'), '10.0.0.3', true);
+
+    expect(fakeSms()->sent)->toHaveCount(1)
+        ->and(fakeSms()->sent[0]['to'])->toBe('+97517123456');
+    Mail::assertSent(LoginCodeMail::class, 1);
+});
+
+it('logs critical once per day when the SMS budget alarm ratio is crossed', function () {
+    config(['identity.sms_otp_daily_budget' => 10, 'identity.sms_otp_budget_alarm_ratio' => 0.8]);
+    $log = Log::spy();
+    $limiter = app(OtpLimiter::class);
+
+    $results = [];
+    foreach (range(1, 12) as $_) {
+        $results[] = $limiter->smsBudgetAvailable();
+    }
+
+    expect($results)->toBe([...array_fill(0, 10, true), false, false]);
+    $log->shouldHaveReceived('critical')->once();
+
+    // The next UTC day starts a fresh budget and may alarm again.
+    Carbon::setTestNow(now()->addHours(25));
+    foreach (range(1, 8) as $_) {
+        expect($limiter->smsBudgetAvailable())->toBeTrue();
+    }
+    $log->shouldHaveReceived('critical')->twice();
+});

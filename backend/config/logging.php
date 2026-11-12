@@ -65,6 +65,14 @@ return [
             'replace_placeholders' => true,
         ],
 
+        // Texts written by the log SMS driver (development).
+        'sms' => [
+            'driver' => 'single',
+            'path' => storage_path('logs/sms.log'),
+            'level' => 'info',
+            'replace_placeholders' => true,
+        ],
+
         'daily' => [
             'driver' => 'daily',
             'path' => storage_path('logs/laravel.log'),
