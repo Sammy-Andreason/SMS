@@ -41,6 +41,11 @@ jobs:
       SMS_DB_HOST: 127.0.0.1
       SMS_DB_PORT: 5432
       PGPASSWORD: postgres
+      # Set here, before `composer install`: its package:discover boots the app, which with no APP_ENV is
+      # production, and production refuses to boot without the CID key (owner decision O16; console included).
+      # The key is the test-only value of phpunit.xml; it protects nothing.
+      APP_ENV: testing
+      CID_HMAC_KEY: base64:dGVzdC1vbmx5LWNpZC1rZXktbmV2ZXItdXNlLWl0LWVsc2V3aGVyZQ==
 
     steps:
       - uses: actions/checkout@v4
@@ -60,7 +65,11 @@ jobs:
       - name: Install dependencies
         run: composer install --no-interaction --prefer-dist --no-progress
 
+      # APP_ENV=testing (job env) would make artisan load .env.testing; these two steps are about the
+      # application's own .env and `sms` database, so they run as local.
       - name: Create the env files
+        env:
+          APP_ENV: local
         run: |
           cp .env.example .env
           cp .env.testing.example .env.testing
@@ -72,6 +81,8 @@ jobs:
       # The real migration path: a plain migrate of the `sms` database, as a deploy runs it. The test run
       # below uses migrate:fresh on `sms_test`; both read the same registered paths, and this proves the first.
       - name: Migrate the application database
+        env:
+          APP_ENV: local
         run: |
           php artisan migrate --database=pgsql_owner --force
           php artisan migrate:status --database=pgsql_owner
