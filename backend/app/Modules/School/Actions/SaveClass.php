@@ -6,6 +6,7 @@ namespace App\Modules\School\Actions;
 
 use App\Modules\School\Models\SchoolClass;
 use App\Platform\Http\FieldError;
+use App\Platform\Http\FieldInput;
 use App\Platform\Tenancy\CurrentSchool;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
@@ -14,7 +15,8 @@ use Illuminate\Support\Facades\DB;
  * Creates or updates a permanent class of the current school. Keys of $data (each optional on update):
  *  - name: required on create, unique within the school;
  *  - position: whole number from 0, the display order (ELC, PP, I ... XII); required on create;
- *  - archived: true archives the class (keeping the first date), false brings it back.
+ *  - archived: true archives the class (keeping the first date), false brings it back; a form's '1' or 'true'
+ *    counts as true, and anything that is not a boolean is refused.
  */
 final readonly class SaveClass
 {
@@ -31,8 +33,8 @@ final readonly class SaveClass
         $attributes = [];
 
         if (array_key_exists('name', $data) || ! $class->exists) {
-            $name = is_string($data['name'] ?? null) ? trim($data['name']) : '';
-            $attributes['name'] = $name !== '' ? $name : throw new FieldError('name', 'school.class.name_required');
+            $required = new FieldError('name', 'school.class.name_required');
+            $attributes['name'] = FieldInput::text($data['name'] ?? null, $required) ?? throw $required;
         }
 
         if (array_key_exists('position', $data) || ! $class->exists) {
@@ -46,7 +48,8 @@ final readonly class SaveClass
         }
 
         if (array_key_exists('archived', $data)) {
-            $attributes['archived_at'] = $data['archived'] === true ? ($class->archived_at ?? now()) : null;
+            $archived = FieldInput::bool($data['archived'], new FieldError('archived', 'school.class.archived_invalid'));
+            $attributes['archived_at'] = $archived ? ($class->archived_at ?? now()) : null;
         }
 
         try {

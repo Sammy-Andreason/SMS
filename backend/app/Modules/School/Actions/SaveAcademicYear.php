@@ -6,11 +6,12 @@ namespace App\Modules\School\Actions;
 
 use App\Modules\School\AcademicYearStatus;
 use App\Modules\School\Models\AcademicYear;
+use App\Platform\Database\Violation;
 use App\Platform\Http\FieldError;
+use App\Platform\Http\FieldInput;
 use App\Platform\Tenancy\CurrentSchool;
 use Illuminate\Database\QueryException;
 use Illuminate\Database\UniqueConstraintViolationException;
-use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -35,13 +36,14 @@ final readonly class SaveAcademicYear
         $attributes = [];
 
         if (array_key_exists('name', $data) || ! $year->exists) {
-            $name = is_string($data['name'] ?? null) ? trim($data['name']) : '';
-            $attributes['name'] = $name !== '' ? $name : throw new FieldError('name', 'school.year.name_required');
+            $required = new FieldError('name', 'school.year.name_required');
+            $attributes['name'] = FieldInput::text($data['name'] ?? null, $required) ?? throw $required;
         }
 
         foreach (['starts_on', 'ends_on'] as $field) {
             if (array_key_exists($field, $data) || ! $year->exists) {
-                $attributes[$field] = self::date($data[$field] ?? null, $field);
+                $invalid = new FieldError($field, 'school.year.date_invalid');
+                $attributes[$field] = FieldInput::date($data[$field] ?? null, $invalid) ?? throw $invalid;
             }
         }
 
@@ -71,20 +73,11 @@ final readonly class SaveAcademicYear
             throw new FieldError('name', 'school.year.name_taken');
         } catch (QueryException $e) {
             // Two saves checked at the same moment; the exclusion constraint let only one through.
-            if ($e->getCode() === '23P01') {
+            if (Violation::is($e, 'academic_years_no_overlap')) {
                 throw new FieldError('starts_on', 'school.year.overlaps');
             }
 
             throw $e;
         }
-    }
-
-    private static function date(mixed $value, string $field): string
-    {
-        if (is_string($value) && preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $value, $m) === 1 && checkdate((int) $m[2], (int) $m[3], (int) $m[1])) {
-            return Carbon::parse($value)->toDateString();
-        }
-
-        throw new FieldError($field, 'school.year.date_invalid');
     }
 }

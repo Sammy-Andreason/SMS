@@ -2,13 +2,9 @@
 
 declare(strict_types=1);
 
-use App\Modules\School\AcademicYearStatus;
 use App\Modules\School\Actions\MakeYearCurrent;
 use App\Modules\School\Models\AcademicYear;
 use App\Platform\Http\FieldError;
-use Illuminate\Database\QueryException;
-use Illuminate\Database\UniqueConstraintViolationException;
-use Illuminate\Support\Facades\DB;
 
 it('makes a year current and closes the previous one', function (): void {
     [$a] = twoSchools();
@@ -45,8 +41,7 @@ it('rejects two current years in one school at the database', function (): void 
     inSchool($a, function (): void {
         AcademicYear::factory()->current()->create(['starts_on' => '2026-03-01', 'ends_on' => '2026-12-15']);
 
-        expect(fn () => DB::transaction(fn () => AcademicYear::factory()->current()->create(['starts_on' => '2027-03-01', 'ends_on' => '2027-12-15'])))
-            ->toThrow(UniqueConstraintViolationException::class);
+        expectViolation(fn () => AcademicYear::factory()->current()->create(['starts_on' => '2027-03-01', 'ends_on' => '2027-12-15']), 'academic_years_one_current');
     });
 });
 
@@ -56,13 +51,23 @@ it('rejects overlapping years in one school at the database', function (): void 
     inSchool($a, function (): void {
         AcademicYear::factory()->create(['starts_on' => '2026-03-01', 'ends_on' => '2026-12-15']);
 
-        expect(fn () => DB::transaction(fn () => AcademicYear::factory()->create(['starts_on' => '2026-12-15', 'ends_on' => '2027-06-01'])))
-            ->toThrow(QueryException::class);
+        expectViolation(fn () => AcademicYear::factory()->create(['starts_on' => '2026-12-15', 'ends_on' => '2027-06-01']), 'academic_years_no_overlap');
 
-        // Adjacent, not overlapping, is fine; and so is a bad range refused by the CHECK.
-        AcademicYear::factory()->create(['starts_on' => '2026-12-16', 'ends_on' => '2027-06-01']);
-        expect(fn () => DB::transaction(fn () => AcademicYear::factory()->create(['starts_on' => '2030-01-02', 'ends_on' => '2030-01-01'])))
-            ->toThrow(QueryException::class);
+        // Adjacent, not overlapping, is fine.
+        expect(AcademicYear::factory()->create(['starts_on' => '2026-12-16', 'ends_on' => '2027-06-01'])->exists)->toBeTrue();
+    });
+});
+
+it('rejects a year that does not end after it starts at the database', function (): void {
+    [$a] = twoSchools();
+
+    inSchool($a, function (): void {
+        // A one-day year is the case only the CHECK refuses: an inverted range also fails inside daterange(),
+        // which the exclusion constraint evaluates.
+        expectViolation(fn () => AcademicYear::factory()->create(['starts_on' => '2030-01-01', 'ends_on' => '2030-01-01']), 'academic_years_dates_check');
+
+        AcademicYear::factory()->create(['name' => 'Twice', 'starts_on' => '2031-03-01', 'ends_on' => '2031-12-15']);
+        expectViolation(fn () => AcademicYear::factory()->create(['name' => 'Twice', 'starts_on' => '2032-03-01', 'ends_on' => '2032-12-15']), 'academic_years_school_id_name_unique');
     });
 });
 
@@ -74,6 +79,5 @@ it('allows the same dates in two different schools', function (): void {
     }
 
     expect(inSchool($a, fn (): int => AcademicYear::query()->count()))->toBe(1)
-        ->and(inSchool($b, fn (): int => AcademicYear::query()->count()))->toBe(1)
-        ->and(AcademicYearStatus::Current->value)->toBe('current');
+        ->and(inSchool($b, fn (): int => AcademicYear::query()->count()))->toBe(1);
 });

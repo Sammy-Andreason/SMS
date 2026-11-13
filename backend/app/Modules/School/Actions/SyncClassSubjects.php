@@ -22,20 +22,25 @@ final readonly class SyncClassSubjects
     public function __construct(private CurrentSchool $current) {}
 
     /**
-     * @param  list<string>  $subjectIds
+     * Typed loosely on purpose: the ids come from a screen, and each is checked before any query.
+     *
+     * @param  array<mixed>  $subjectIds
      */
     public function handle(SchoolClass $class, array $subjectIds): void
     {
         $this->current->require();
 
-        $wanted = array_values(array_unique($subjectIds));
-
-        // A malformed id answers like an unknown one: nothing says whether any subject exists.
-        foreach ($wanted as $id) {
-            if (! Str::isUuid($id)) {
+        // A malformed id answers like an unknown one: nothing says whether any subject exists. Checked before
+        // array_unique, which would raise a warning on a value that is not text.
+        $wanted = [];
+        foreach ($subjectIds as $id) {
+            if (! is_string($id) || ! Str::isUuid($id)) {
                 throw new FieldError('subjects', 'school.class.subjects_invalid');
             }
+
+            $wanted[$id] = $id;
         }
+        $wanted = array_values($wanted);
 
         DB::transaction(function () use ($class, $wanted): void {
             if (Subject::query()->whereKey($wanted)->count() !== count($wanted)) {

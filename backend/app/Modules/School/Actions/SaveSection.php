@@ -7,7 +7,9 @@ namespace App\Modules\School\Actions;
 use App\Modules\School\Models\AcademicYear;
 use App\Modules\School\Models\SchoolClass;
 use App\Modules\School\Models\Section;
+use App\Platform\Database\Violation;
 use App\Platform\Http\FieldError;
+use App\Platform\Http\FieldInput;
 use App\Platform\Tenancy\CurrentSchool;
 use Illuminate\Database\QueryException;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -17,7 +19,9 @@ use Illuminate\Support\Str;
 /**
  * Creates or updates a section (a class in one academic year) of the current school. Keys of $data (each
  * optional on update):
- *  - academic_year_id, class_id: required on create, must be the school's own;
+ *  - academic_year_id, class_id: required on create, must be the school's own, and fixed from then on: students
+ *    are placed in the section as a section of that year and class, so a change is refused (FieldError; the
+ *    database refuses it too). A mistaken section is deleted and created again;
  *  - name: required on create, unique within the class and year;
  *  - class_facilitator_staff_id: a staff member of this school, or null for none. School keeps staff out of
  *    its imports (People is another module), so the database's composite foreign key is what refuses a
@@ -37,21 +41,28 @@ final readonly class SaveSection
         $section ??= new Section;
         $attributes = [];
 
-        if (array_key_exists('academic_year_id', $data) || ! $section->exists) {
+        if ($section->exists) {
+            // Sending the value the section already has is not a change.
+            if (array_key_exists('academic_year_id', $data) && $data['academic_year_id'] !== $section->academic_year_id) {
+                throw new FieldError('academic_year_id', 'school.section.year_fixed');
+            }
+
+            if (array_key_exists('class_id', $data) && $data['class_id'] !== $section->class_id) {
+                throw new FieldError('class_id', 'school.section.class_fixed');
+            }
+        } else {
             $id = $data['academic_year_id'] ?? null;
             $attributes['academic_year_id'] = is_string($id) && Str::isUuid($id) && AcademicYear::query()->whereKey($id)->exists()
                 ? $id : throw new FieldError('academic_year_id', 'school.section.year_invalid');
-        }
 
-        if (array_key_exists('class_id', $data) || ! $section->exists) {
             $id = $data['class_id'] ?? null;
             $attributes['class_id'] = is_string($id) && Str::isUuid($id) && SchoolClass::query()->whereKey($id)->exists()
                 ? $id : throw new FieldError('class_id', 'school.section.class_invalid');
         }
 
         if (array_key_exists('name', $data) || ! $section->exists) {
-            $name = is_string($data['name'] ?? null) ? trim($data['name']) : '';
-            $attributes['name'] = $name !== '' ? $name : throw new FieldError('name', 'school.section.name_required');
+            $required = new FieldError('name', 'school.section.name_required');
+            $attributes['name'] = FieldInput::text($data['name'] ?? null, $required) ?? throw $required;
         }
 
         if (array_key_exists('class_facilitator_staff_id', $data)) {
@@ -72,12 +83,22 @@ final readonly class SaveSection
         } catch (UniqueConstraintViolationException) {
             throw new FieldError('name', 'school.section.name_taken');
         } catch (QueryException $e) {
-            // 23503 is a foreign key violation: the staff member is not in this school (or does not exist).
-            if ($e->getCode() === '23503') {
-                throw new FieldError('class_facilitator_staff_id', 'school.section.facilitator_invalid');
-            }
-
-            throw $e;
+            throw self::fieldErrorFor(Violation::constraint($e)) ?? $e;
         }
+    }
+
+    /**
+     * The field a foreign key of sections speaks for. The facilitator's is the only check the database makes
+     * alone (the staff member is not in this school, or does not exist); the year's and the class's fire only
+     * when the row was removed between this Action's check and its insert.
+     */
+    public static function fieldErrorFor(?string $constraint): ?FieldError
+    {
+        return match ($constraint) {
+            'sections_school_id_class_facilitator_staff_id_foreign' => new FieldError('class_facilitator_staff_id', 'school.section.facilitator_invalid'),
+            'sections_school_id_academic_year_id_foreign' => new FieldError('academic_year_id', 'school.section.year_invalid'),
+            'sections_school_id_class_id_foreign' => new FieldError('class_id', 'school.section.class_invalid'),
+            default => null,
+        };
     }
 }
