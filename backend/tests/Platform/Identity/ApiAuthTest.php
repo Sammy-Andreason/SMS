@@ -10,17 +10,33 @@ use App\Platform\Identity\Models\User;
 use App\Platform\Identity\Models\UserIdentifier;
 use Illuminate\Contracts\Http\Kernel;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
+use Illuminate\Testing\TestResponse;
 use Laravel\Sanctum\PersonalAccessToken;
+use Symfony\Component\HttpFoundation\Response;
 
 beforeEach(function (): void {
     Mail::fake();
     fakeSmsInstall();
     app(LoginCodeService::class)->generateCodeUsing(fn (): string => '123456');
 });
+
+/**
+ * @param  TestResponse<Response>  $response
+ * @return array<string, list<string|null>>
+ */
+function headersBesidesDate(TestResponse $response): array
+{
+    $headers = $response->headers->all();
+    unset($headers['date']);
+    ksort($headers);
+
+    return $headers;
+}
 
 it('returns the same 202 body for known and unknown identifiers', function (): void {
     [$a] = twoSchools();
@@ -29,6 +45,9 @@ it('returns the same 202 body for known and unknown identifiers', function (): v
     $known = http()->postJson('/api/v1/auth/request-code', ['identifier' => 'known@example.com'])->assertStatus(202);
     $unknown = http()->postJson('/api/v1/auth/request-code', ['identifier' => 'unknown@example.com'])->assertStatus(202);
 
+    // Same status, body and headers (Date aside: it is the clock, not the identifier).
+    expect($known->getStatusCode())->toBe($unknown->getStatusCode())
+        ->and(headersBesidesDate($known))->toBe(headersBesidesDate($unknown));
     expect($known->getContent())->toBe($unknown->getContent())
         ->and($known->json())->toBe(['message' => __('auth.code_sent_if_exists')]);
 
@@ -82,19 +101,27 @@ it('returns 429 problem for both known and unknown identifiers once capped', fun
     [$a] = twoSchools();
     inSchool($a, fn () => Guardian::factory()->create(['email' => 'known@example.com']));
     config(['identity.sends_per_15_min_per_identifier' => 3]);
+    // Frozen, so both identifiers' windows open at the same second and Retry-After is comparable.
+    Carbon::setTestNow('2026-11-13 08:00:00');
 
+    $capped = [];
     foreach (['known@example.com', 'unknown@example.com'] as $identifier) {
         for ($i = 0; $i < 3; $i++) {
             http()->postJson('/api/v1/auth/request-code', ['identifier' => $identifier])->assertStatus(202);
         }
 
-        http()->postJson('/api/v1/auth/request-code', ['identifier' => $identifier])
+        $capped[$identifier] = http()->postJson('/api/v1/auth/request-code', ['identifier' => $identifier])
             ->assertStatus(429)
             ->assertHeader('Content-Type', 'application/problem+json')
             ->assertHeader('Retry-After')
             ->assertJsonPath('code', 'auth.too_many_requests')
             ->assertJsonPath('detail', __('auth.too_many_requests'));
     }
+
+    [$known, $unknown] = [$capped['known@example.com'], $capped['unknown@example.com']];
+    expect($known->getStatusCode())->toBe($unknown->getStatusCode())
+        ->and($known->getContent())->toBe($unknown->getContent())
+        ->and($known->headers->get('Retry-After'))->toBe($unknown->headers->get('Retry-After'));
 
     // The capped request sent nothing more.
     Mail::assertSentCount(3);

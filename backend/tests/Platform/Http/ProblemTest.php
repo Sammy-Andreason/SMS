@@ -9,6 +9,7 @@ use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Testing\TestResponse;
 use Symfony\Component\HttpFoundation\Response;
+use Tests\Fixtures\Http\ThrowsReadyResponse;
 
 beforeEach(function (): void {
     // Throwaway routes inside the v1 middleware stack, one per kind of failure (not school routes).
@@ -17,6 +18,8 @@ beforeEach(function (): void {
         Route::get('conflict', fn () => throw new Problem(409, ProblemCodes::RESOURCE_ID_CONFLICT));
         Route::get('field', fn () => throw new FieldError('roles', 'auth.identifier_invalid'));
         Route::get('boom', fn () => throw new RuntimeException('secret internals'));
+        // Route::run() catches it from an action itself; thrown from middleware it reaches the exception handler.
+        Route::get('ready-response', fn () => 'not reached')->middleware(ThrowsReadyResponse::class);
     });
 });
 
@@ -89,4 +92,11 @@ it('has an English translation for every problem code', function (): void {
         expect($translations)->toHaveKey($code);
         expect($translations[$code] !== '' && $translations[$code] !== $code)->toBeTrue();
     }
+});
+
+it('passes an HttpResponseException\'s own response through untouched', function (): void {
+    http()->getJson('/api/v1/problem-probe/ready-response')
+        ->assertStatus(418)
+        ->assertHeader('X-Probe', 'kept')
+        ->assertContent('I am a teapot');
 });

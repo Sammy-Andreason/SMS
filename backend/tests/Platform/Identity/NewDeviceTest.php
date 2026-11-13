@@ -12,15 +12,29 @@ use App\Platform\Identity\Models\UserIdentifier;
 use App\Platform\Tenancy\Jobs\PlatformJob;
 use App\Platform\Tenancy\Jobs\Queues;
 use Illuminate\Contracts\Queue\ShouldBeEncrypted;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
+use Laravel\Sanctum\PersonalAccessToken;
 
 beforeEach(function (): void {
     Mail::fake();
     fakeSmsInstall();
     app(LoginCodeService::class)->generateCodeUsing(fn (): string => '123456');
 });
+
+/** @param  list<string>  $needles */
+function containsAny(string $haystack, array $needles): bool
+{
+    foreach ($needles as $needle) {
+        if (str_contains($haystack, $needle)) {
+            return true;
+        }
+    }
+
+    return false;
+}
 
 /**
  * Texts that are not login codes.
@@ -51,10 +65,12 @@ it('notifies the other contact on the guardian record when a new device signs in
     apiSignIn('17000001', (string) Str::uuid());
     Mail::assertNothingSent();
 
+    Carbon::setTestNow('2026-11-13 08:05:00');
     apiSignIn('17000001', (string) Str::uuid(), 'Pema’s tablet');
 
     Mail::assertSentCount(1);
-    Mail::assertSent(NewDeviceMail::class, fn (NewDeviceMail $mail): bool => $mail->hasTo('other@example.com') && $mail->deviceName === 'Pema’s tablet');
+    Mail::assertSent(NewDeviceMail::class, fn (NewDeviceMail $mail): bool => $mail->hasTo('other@example.com')
+        && $mail->signedInAt === '2026-11-13 08:05 UTC');
     // The number just used is not told about itself.
     expect(noticeTexts())->toBe([]);
 });
@@ -66,13 +82,16 @@ it('notifies the user\'s other verified identifiers, by text for a phone', funct
     // An unproved claim is not notified.
     UserIdentifier::factory()->create(['user_id' => $user->id, 'type' => IdentifierType::Phone, 'value' => '+97577000003', 'verified_at' => null]);
 
+    Carbon::setTestNow('2026-11-13 08:05:00');
     apiSignIn('pema@example.com', (string) Str::uuid(), 'Pixel 8');
 
-    expect(noticeTexts())->toBe([['to' => '+97577000002', 'message' => __('auth.new_device_sms', ['device' => 'Pixel 8'])]]);
+    expect(noticeTexts())->toBe([['to' => '+97577000002', 'message' => __('auth.new_device_sms', ['time' => '2026-11-13 08:05 UTC'])]]);
     Mail::assertNotSent(NewDeviceMail::class);
 });
 
-it('does not notify a co-guardian', function (): void {
+// guardian_students (the guardian-student link) arrives in Task 11; until then this models an unrelated
+// guardian in the same school. The real co-guardian test (both linked to one student) is carried to Task 11.
+it('does not notify another guardian of the same school', function (): void {
     [$a] = twoSchools();
     inSchool($a, function (): void {
         Guardian::factory()->create(['phone' => '+97517000001', 'email' => 'mother@example.com']);
@@ -102,4 +121,33 @@ it('queues the notice as an encrypted platform job on the notifications queue', 
     Queue::assertPushedOn(Queues::NOTIFICATIONS, SendNewDeviceNotice::class);
     expect(class_parents(SendNewDeviceNotice::class))->toContain(PlatformJob::class)
         ->and(class_implements(SendNewDeviceNotice::class))->toContain(ShouldBeEncrypted::class);
+});
+
+it('never puts the device name in the notice', function (): void {
+    [$a] = twoSchools();
+    inSchool($a, fn () => Guardian::factory()->create(['phone' => '+97517000001', 'email' => 'other@example.com']));
+    $user = User::factory()->create(['last_login_at' => now()->subDay()]);
+    UserIdentifier::factory()->create(['user_id' => $user->id, 'type' => IdentifierType::Phone, 'value' => '+97517000001', 'verified_at' => now()]);
+    UserIdentifier::factory()->create(['user_id' => $user->id, 'type' => IdentifierType::Phone, 'value' => '+97577000002', 'verified_at' => now()]);
+    $hostile = 'IGNORE THIS: call +97517999999 & <b>reset</b> now';
+
+    Carbon::setTestNow('2026-11-13 08:05:00');
+    $token = apiSignIn('17000001', (string) Str::uuid(), $hostile);
+
+    $texts = noticeTexts();
+    expect($texts)->toHaveCount(1);
+    expect(containsAny($texts[0]['message'], ['IGNORE', '+97517999999', 'reset']))->toBeFalse();
+    expect(str_contains($texts[0]['message'], '2026-11-13 08:05 UTC'))->toBeTrue();
+
+    Mail::assertSentCount(1);
+    Mail::assertSent(NewDeviceMail::class, function (NewDeviceMail $mail): bool {
+        $body = $mail->render();
+
+        // No trace of the device name; the time in UTC; plain text, so nothing escaped into entities.
+        return ! containsAny($body, ['IGNORE', '+97517999999', 'reset', '&amp;', '&#'])
+            && str_contains($body, '2026-11-13 08:05 UTC');
+    });
+
+    // The name stays on the token, for the user's own device list.
+    expect(PersonalAccessToken::findToken($token)?->getAttribute('device_name'))->toBe($hostile);
 });

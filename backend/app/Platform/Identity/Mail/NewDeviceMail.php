@@ -11,7 +11,8 @@ use Illuminate\Mail\Mailables\Envelope;
 /** Never queued itself; `SendNewDeviceNotice` sends it. */
 final class NewDeviceMail extends Mailable
 {
-    public function __construct(public readonly string $deviceName) {}
+    /** @param  string  $signedInAt  e.g. "2026-11-13 08:05 UTC" */
+    public function __construct(public readonly string $signedInAt) {}
 
     public function envelope(): Envelope
     {

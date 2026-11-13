@@ -28,13 +28,14 @@ final class CursorPage
      */
     public static function respond(Builder $query, Request $request, string $resource, int $default = 50, int $max = 100): JsonResponse
     {
-        Validator::make($request->query(), [
+        // The query string only: a body `limit` or `cursor` is never read. An empty `?limit=` means the default.
+        $params = Validator::make($request->query(), [
             'limit' => ['nullable', 'integer', 'min:1'],
             'cursor' => ['nullable', 'string', 'max:128'],
         ])->validate();
 
-        $limit = min($max, $request->integer('limit', $default));
-        $after = self::decode($request->query('cursor'));
+        $limit = is_numeric($params['limit'] ?? null) ? min($max, (int) $params['limit']) : $default;
+        $after = self::decode($params['cursor'] ?? null);
         $key = $query->getModel()->getQualifiedKeyName();
 
         $rows = $query->reorder()

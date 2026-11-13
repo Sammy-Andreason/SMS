@@ -2,7 +2,11 @@
 
 declare(strict_types=1);
 
+use App\Platform\Http\CreatesWithClientId;
 use App\Platform\Identity\Models\User;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Http\Resources\Json\JsonResource;
 use Illuminate\Support\Str;
 use Laravel\Sanctum\Sanctum;
 use Tests\Fixtures\Models\FixtureParent;
@@ -59,4 +63,20 @@ it('generates the id when none is sent and rejects one that is not UUIDv7', func
             ->assertJsonPath('code', 'validation.failed')
             ->assertJsonStructure(['errors' => ['id']]);
     }
+});
+
+it('refuses a model that is not school-scoped', function (): void {
+    $controller = new class
+    {
+        use CreatesWithClientId;
+
+        public function create(Request $request): JsonResponse
+        {
+            return $this->createWithClientId($request, User::class, JsonResource::class, function (User $user): void {});
+        }
+    };
+
+    expect(fn () => $controller->create(Request::create('/', 'POST', ['id' => (string) Str::uuid7()])))
+        ->toThrow(LogicException::class, 'BelongsToSchool');
+    expect(User::query()->count())->toBe(1); // only the acting user from beforeEach
 });

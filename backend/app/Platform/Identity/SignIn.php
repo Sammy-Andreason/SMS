@@ -78,13 +78,15 @@ final class SignIn
         $user = $this->binder->onVerified($id);
 
         $user->tokens()->where('name', $deviceId)->delete();
-        $token = $user->createToken($deviceId, [])->plainTextToken;
+        $token = $user->createToken($deviceId, []);
+        // For the user's own device list only; never put into a message to anyone.
+        $token->accessToken->forceFill(['device_name' => $deviceName])->save();
 
         if ($newDevice) {
-            SendNewDeviceNotice::dispatch($user->id, $id->type, $id->value, $deviceName);
+            SendNewDeviceNotice::dispatch($user->id, $id->type, $id->value, now('UTC')->format('Y-m-d H:i').' UTC');
         }
 
-        return new SignedIn($token, $user);
+        return new SignedIn($token->plainTextToken, $user);
     }
 
     private function isKnown(Identifier $id): bool

@@ -6,6 +6,7 @@ namespace App\Platform\Http;
 
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Foundation\Configuration\Exceptions;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\Response;
@@ -20,7 +21,12 @@ final class RenderProblems
 {
     public static function register(Exceptions $exceptions): void
     {
-        $exceptions->render(fn (Throwable $e, Request $request): ?Response => self::applies($request) ? self::problemFor($e)->toResponse() : null);
+        $exceptions->render(fn (Throwable $e, Request $request): ?Response => match (true) {
+            // Already a response (middleware short-circuits, abort(response(...))): it goes out as built.
+            $e instanceof HttpResponseException => $e->getResponse(),
+            self::applies($request) => self::problemFor($e)->toResponse(),
+            default => null,
+        });
     }
 
     public static function applies(Request $request): bool

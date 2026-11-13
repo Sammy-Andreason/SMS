@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Platform\Http;
 
+use App\Platform\Tenancy\BelongsToSchool;
 use Closure;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -11,6 +12,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 use Illuminate\Support\Facades\Validator;
+use LogicException;
 
 /**
  * Creates that accept a client-supplied `id` (UUIDv7), so a retried create is idempotent (ARCHITECTURE 7):
@@ -23,12 +25,16 @@ trait CreatesWithClientId
     /**
      * @template TModel of Model
      *
-     * @param  class-string<TModel>  $modelClass  a school-scoped model
+     * @param  class-string<TModel>  $modelClass  a school-scoped model (uses BelongsToSchool, or LogicException)
      * @param  class-string<JsonResource>  $resource
      * @param  Closure(TModel): void  $fill  sets the validated attributes (not the id)
      */
     protected function createWithClientId(Request $request, string $modelClass, string $resource, Closure $fill): JsonResponse
     {
+        if (! in_array(BelongsToSchool::class, class_uses_recursive($modelClass), true)) {
+            throw new LogicException("[{$modelClass}] must use BelongsToSchool: a client id is only looked up in the current school.");
+        }
+
         $id = $this->clientId($request);
 
         if ($id !== null && ($existing = $modelClass::query()->find($id)) !== null) {

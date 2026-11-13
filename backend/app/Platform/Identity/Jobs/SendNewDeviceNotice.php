@@ -24,7 +24,9 @@ use Illuminate\Support\Facades\Mail;
  * A device the user has not used before just signed in. Tells the user's other verified identifiers and, for
  * each guardian record the user is bound to, that record's other contact (the one the binding did not match
  * on). Reads only the bound records themselves, so a co-guardian is never told. Encrypted in the queue table:
- * it carries contacts. Push to the user's other devices waits for FCM.
+ * it carries contacts. The
+ * notice never contains the device name: that is text the person signing in chose, and this message goes to
+ * the real owner. Push to the user's other devices waits for FCM.
  */
 final class SendNewDeviceNotice extends PlatformJob implements ShouldBeEncrypted
 {
@@ -32,7 +34,8 @@ final class SendNewDeviceNotice extends PlatformJob implements ShouldBeEncrypted
         public readonly string $userId,
         public readonly IdentifierType $usedType,
         public readonly string $usedValue,
-        public readonly string $deviceName,
+        /** When the device signed in, already formatted in UTC with the zone shown ("2026-11-13 08:05 UTC"). */
+        public readonly string $signedInAt,
     ) {
         parent::__construct();
         $this->onQueue(Queues::NOTIFICATIONS);
@@ -64,8 +67,8 @@ final class SendNewDeviceNotice extends PlatformJob implements ShouldBeEncrypted
         foreach ($recipients as [$type, $value]) {
             match ($type) {
                 // Sent directly: this job is already the queued unit; the Mailable is never queued itself.
-                IdentifierType::Email => Mail::to($value)->send(new NewDeviceMail($this->deviceName)),
-                IdentifierType::Phone => $sms->send($value, __('auth.new_device_sms', ['device' => $this->deviceName])),
+                IdentifierType::Email => Mail::to($value)->send(new NewDeviceMail($this->signedInAt)),
+                IdentifierType::Phone => $sms->send($value, __('auth.new_device_sms', ['time' => $this->signedInAt])),
             };
         }
     }

@@ -69,3 +69,17 @@ it('caps limit at 100', function (): void {
     // Default page size is 50.
     expect(http()->getJson("/api/v1/schools/{$a->id}/fixture/things")->json('data'))->toHaveCount(50);
 });
+
+it('treats an empty limit as the default and ignores a limit in the body', function (): void {
+    [$a] = twoSchools();
+    inSchool($a, fn () => FixtureParent::factory()->count(51)->create());
+
+    $empty = http()->getJson("/api/v1/schools/{$a->id}/fixture/things?limit=")->assertOk();
+    expect($empty->json('data'))->toHaveCount(50)
+        ->and($empty->json('meta.next_cursor'))->toBeString();
+
+    // Only the query string pages: a JSON body limit is not read.
+    $body = http()->json('GET', "/api/v1/schools/{$a->id}/fixture/things", ['limit' => 1])->assertOk();
+    expect($body->json('data'))->toHaveCount(50);
+    http()->json('GET', "/api/v1/schools/{$a->id}/fixture/things", ['limit' => 'junk'])->assertOk();
+});
