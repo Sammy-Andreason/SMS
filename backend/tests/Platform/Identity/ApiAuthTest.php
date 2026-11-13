@@ -106,6 +106,27 @@ it('sends no code to a verified identifier whose only school is now inactive', f
     expect(LoginCode::query()->pluck('identifier_value')->all())->toBe(['stays@example.com']);
 });
 
+it('sends a code to a verified identifier that is on no record, while its user still reaches an active school', function (): void {
+    [$a] = twoSchools();
+    // Bound through the email on a guardian record; the phone is the same person's, proven earlier, and is on no
+    // school record. Only the user's reach (identity_schools_for_user) can make it known.
+    $user = signedInOnceAt($a, 'bound@example.com');
+    UserIdentifier::factory()->create(['user_id' => $user->id, 'type' => 'phone', 'value' => '+97517000041', 'verified_at' => now('UTC')]);
+    expect($user->refresh()->is_platform_owner)->toBeFalse();
+
+    http()->postJson('/api/v1/auth/request-code', ['identifier' => '17000041'])->assertStatus(202);
+
+    expect(array_column(fakeSms()->sent, 'to'))->toBe(['+97517000041'])
+        ->and(LoginCode::query()->pluck('identifier_value')->all())->toBe(['+97517000041']);
+
+    // Once that school is inactive the user reaches nothing, and the same request sends nothing more.
+    $a->forceFill(['is_active' => false])->save();
+    http()->postJson('/api/v1/auth/request-code', ['identifier' => '17000041'])->assertStatus(202);
+
+    expect(fakeSms()->sent)->toHaveCount(1)
+        ->and(LoginCode::query()->count())->toBe(1);
+});
+
 it('still sends a code to a verified platform owner with no school', function (): void {
     $owner = User::factory()->create(['is_platform_owner' => true]);
     UserIdentifier::query()->create(['user_id' => $owner->id, 'type' => 'email', 'value' => 'owner@example.com', 'verified_at' => now('UTC')]);
@@ -123,6 +144,10 @@ it('decides known-ness and issues the code only after the response is sent', fun
         'verified identifier' => UserIdentifier::factory()->create([
             'user_id' => User::factory()->create(['is_platform_owner' => true])->id, 'type' => 'phone', 'value' => '+97517000001', 'verified_at' => now(),
         ]),
+        // Not an owner: known only because the user is bound (by another contact) at an active school.
+        'verified bound user' => UserIdentifier::factory()->create([
+            'user_id' => signedInOnceAt($a, 'bound@example.com')->id, 'type' => 'phone', 'value' => '+97517000001', 'verified_at' => now(),
+        ]),
         default => null,
     };
 
@@ -138,6 +163,7 @@ it('decides known-ness and issues the code only after the response is sent', fun
     expect($response->getStatusCode())->toBe(202)
         ->and($during)->not->toContain('identity_contact_known')
         ->and($during)->not->toContain('user_identifiers')
+        ->and($during)->not->toContain('identity_schools_for_user')
         ->and($during)->not->toContain('login_codes')
         ->and(LoginCode::query()->count())->toBe(0)
         ->and(fakeSms()->sent)->toBe([]);
@@ -147,7 +173,7 @@ it('decides known-ness and issues the code only after the response is sent', fun
     $expected = $who === 'nobody' ? 0 : 1;
     expect(LoginCode::query()->count())->toBe($expected)
         ->and(fakeSms()->sent)->toHaveCount($expected);
-})->with(['school contact', 'verified identifier', 'nobody']);
+})->with(['school contact', 'verified identifier', 'verified bound user', 'nobody']);
 
 it('answers 422 validation.failed for an unparseable identifier', function (string $raw): void {
     http()->postJson('/api/v1/auth/request-code', ['identifier' => $raw])
