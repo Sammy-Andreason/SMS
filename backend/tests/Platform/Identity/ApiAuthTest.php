@@ -3,6 +3,8 @@
 declare(strict_types=1);
 
 use App\Modules\People\Models\Guardian;
+use App\Platform\Identity\Identifier;
+use App\Platform\Identity\IdentityBinder;
 use App\Platform\Identity\LoginCodeService;
 use App\Platform\Identity\Mail\LoginCodeMail;
 use App\Platform\Identity\Models\LoginCode;
@@ -77,12 +79,49 @@ it('sends no code to a contact known only at an inactive school, and one when an
     expect(LoginCode::query()->pluck('identifier_value')->all())->toBe(['+97517000032']);
 });
 
+/** A user who has signed in once with this email, bound by a guardian record at the given school. */
+function signedInOnceAt(School $school, string $email): User
+{
+    inSchool($school, fn () => Guardian::factory()->create(['email' => $email]));
+
+    $id = Identifier::parse($email);
+    assert($id !== null);
+
+    return app(IdentityBinder::class)->onVerified($id);
+}
+
+it('sends no code to a verified identifier whose only school is now inactive', function (): void {
+    [$a, $b] = twoSchools();
+    signedInOnceAt($a, 'gone@example.com');
+    signedInOnceAt($b, 'stays@example.com');
+    $a->forceFill(['is_active' => false])->save();
+
+    $gone = http()->postJson('/api/v1/auth/request-code', ['identifier' => 'gone@example.com'])->assertStatus(202);
+    $stays = http()->postJson('/api/v1/auth/request-code', ['identifier' => 'stays@example.com'])->assertStatus(202);
+
+    expect($gone->getContent())->toBe($stays->getContent())
+        ->and(headersBesidesDate($gone))->toBe(headersBesidesDate($stays));
+    Mail::assertSentCount(1);
+    Mail::assertSent(LoginCodeMail::class, fn (LoginCodeMail $mail): bool => $mail->hasTo('stays@example.com'));
+    expect(LoginCode::query()->pluck('identifier_value')->all())->toBe(['stays@example.com']);
+});
+
+it('still sends a code to a verified platform owner with no school', function (): void {
+    $owner = User::factory()->create(['is_platform_owner' => true]);
+    UserIdentifier::query()->create(['user_id' => $owner->id, 'type' => 'email', 'value' => 'owner@example.com', 'verified_at' => now('UTC')]);
+
+    http()->postJson('/api/v1/auth/request-code', ['identifier' => 'owner@example.com'])->assertStatus(202);
+
+    Mail::assertSent(LoginCodeMail::class, fn (LoginCodeMail $mail): bool => $mail->hasTo('owner@example.com'));
+    expect(LoginCode::query()->pluck('identifier_value')->all())->toBe(['owner@example.com']);
+});
+
 it('decides known-ness and issues the code only after the response is sent', function (string $who): void {
     [$a] = twoSchools();
     match ($who) {
         'school contact' => inSchool($a, fn () => Guardian::factory()->create(['phone' => '+97517000001'])),
         'verified identifier' => UserIdentifier::factory()->create([
-            'user_id' => User::factory()->create()->id, 'type' => 'phone', 'value' => '+97517000001', 'verified_at' => now(),
+            'user_id' => User::factory()->create(['is_platform_owner' => true])->id, 'type' => 'phone', 'value' => '+97517000001', 'verified_at' => now(),
         ]),
         default => null,
     };

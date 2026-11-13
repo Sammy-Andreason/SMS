@@ -96,7 +96,15 @@ final class SignIn
 
     private function isKnown(Identifier $id): bool
     {
-        return $this->verifiedOwner($id) !== null || $this->directory->isKnown($id);
+        if ($this->directory->isKnown($id)) {
+            return true;
+        }
+
+        $user = $this->verifiedOwner($id);
+
+        // A verified identifier counts only for someone who can still reach something: a platform owner, or a user
+        // with a binding at an active school (identity_schools_for_user already filters on is_active).
+        return $user !== null && ($user->is_platform_owner || $this->directory->schoolsFor($user) !== []);
     }
 
     private function verifiedOwner(Identifier $id): ?User
