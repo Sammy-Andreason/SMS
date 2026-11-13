@@ -392,6 +392,9 @@ login_codes       (id, identifier_type, identifier_value, code_hash, attempts, e
 
 Residual risk, inherent to OTP sign-in: a mistyped or recycled phone number gives the wrong person access until the school corrects it. The new holder passes the same OTP, so it cannot be fully solved without a second factor. Mitigations:
 - On a sign-in from a new device, notify the user's other devices and the other contact on the same guardian record (not co-guardians, who may be separated parents).
+- **Owner decision 2026-11-13:** a user's *first-ever* sign-in also emails the other contact on each bound guardian or staff record (email only, no SMS; never co-guardians), so a recycled number on a never-used record is noticed.
+- **Owner decision 2026-11-13:** no login code is sent to a contact known only at inactive schools (`identity_contact_known` requires an active school); bindings are still made on verify so reactivation restores access.
+- **Owner decision 2026-11-13:** per-identifier send exhaustion by someone who knows a number is accepted for Stage 1; the SMS budget alarm is the detector.
 - The school's own activity view shows "last opened this school" and a "new device" flag.
 - Contact changes are audited; schools are asked to reconfirm contacts each year.
 
@@ -847,7 +850,7 @@ CI runs everything on every push; nothing merges red. That includes **Larastan (
 - Default deny: a school route without a declared permission fails a test (§10.2).
 - Roles stay fixed (PRD), but code checks permissions and each module maps roles to permissions. Custom roles later become data, not a rewrite.
 - OTP: as in the plan (hashed, 10 minutes, 5 attempts, throttled), plus per-IP throttling and a constant response for unknown identifiers.
-- Sanctum tokens hashed at rest; per-device; revocable; unused tokens expire after a set period.
+- Sanctum tokens hashed at rest; per-device; revocable. **Owner decision 2026-11-13:** tokens do not expire on their own; they end on sign-out, revocation, or when the bound record is removed (access is re-checked on every request).
 - Encrypted CID and bank numbers (§3.10). Files private with signed URLs. No personal data in push payloads.
 - Uploads: type and size limits, images re-encoded on the server, documents served as downloads, never inline from the app's origin.
 - Support access: time-limited grant, `support` role, every request audited; the owner panel otherwise has no route to school data and no database path to it (§2.4).
