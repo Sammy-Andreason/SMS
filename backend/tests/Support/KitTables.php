@@ -26,7 +26,7 @@ final class KitTables
     }
 
     /**
-     * Every sortable column that is nullable in, or missing from, the table the screen's query reads. Needs a
+     * Every sortable column (and the default sort's column) that is nullable in, or missing from, the table the screen's query reads. Needs a
      * current school (a screen's query may read its own state from the database).
      *
      * @param  list<class-string<Component>>  $components
@@ -54,15 +54,24 @@ final class KitTables
                 $nullable[$column['name']] = $column['nullable'];
             }
 
+            $sorted = [];
             foreach ($columns as $column) {
-                if (! $column instanceof Column || ! $column->isSortable()) {
-                    continue;
+                if ($column instanceof Column && $column->isSortable()) {
+                    $sorted[] = $column->key;
                 }
+            }
 
-                if (! array_key_exists($column->key, $nullable)) {
-                    $problems[] = "{$class} sorts on [{$column->key}], which [{$table}] does not have";
-                } elseif ($nullable[$column->key]) {
-                    $problems[] = "{$class} sorts on [{$column->key}], which is nullable in [{$table}]";
+            // The sort used when the client picks none is applied as it stands, so it is checked too.
+            $default = (new ReflectionMethod($component, 'defaultSort'))->invoke($component);
+            if (is_array($default) && is_string($default[0] ?? null)) {
+                $sorted[] = $default[0];
+            }
+
+            foreach (array_unique($sorted) as $key) {
+                if (! array_key_exists($key, $nullable)) {
+                    $problems[] = "{$class} sorts on [{$key}], which [{$table}] does not have";
+                } elseif ($nullable[$key]) {
+                    $problems[] = "{$class} sorts on [{$key}], which is nullable in [{$table}]";
                 }
             }
         }

@@ -12,7 +12,8 @@ use Livewire\Component;
 use Tests\Fixtures\Models\FixtureAudited;
 
 /**
- * Canary for KitTablesTest: a kit table sorting on a nullable column and on one its table lacks. Kept outside any
+ * Canary for KitTablesTest: a kit table sorting on a nullable column, on one its table lacks, and by default on
+ * a nullable column no header offers. Kept outside any
  * Livewire directory, so the real component walks never see it.
  */
 class NullableSortTable extends Component
@@ -34,6 +35,16 @@ class NullableSortTable extends Component
             Column::make('no_such_column', 'fixture.things.name')->sortable(),
             Column::make('cid', 'fixture.things.name'),
         ];
+    }
+
+    /**
+     * A default sort on a column no header offers, and a nullable one.
+     *
+     * @return array{string, 'asc'|'desc'}
+     */
+    protected function defaultSort(): array
+    {
+        return ['cid', 'asc'];
     }
 
     public function render(): View

@@ -19,6 +19,8 @@ use App\Modules\School\Models\SchoolClass;
 use App\Modules\School\Models\Section;
 use App\Modules\School\Models\Subject;
 use App\Modules\School\SectionStatus;
+use App\Platform\Authorization\AccessContext;
+use App\Platform\Authorization\PermissionRegistry;
 use App\Platform\Authorization\Role;
 use App\Platform\Identity\Models\User;
 use App\Platform\Tenancy\Models\School;
@@ -306,6 +308,23 @@ it('does not offer Reopen to a role without school.year.reopen', function (): vo
 
     Livewire::test(YearIndex::class)->assertDontSee(__('school.setup.years.reopen'))
         ->call('runRowAction', 'reopen', $closed->id)->assertForbidden();
+    expect($closed->fresh()?->status)->toBe(AcademicYearStatus::Closed);
+});
+
+it('offers Make current but not Reopen to support, which manages years but may not reopen one (O11)', function (): void {
+    [$a] = twoSchools();
+    $user = ActsInSchool::userWithRole($a, Role::Principal);
+    ActsInSchool::signedIn($a, $user);
+    // No school record grants Support (a Task 15 grant does): bind the access it would resolve to.
+    app()->instance(AccessContext::class, new AccessContext($user->id, [Role::Support], null, [], null, app(PermissionRegistry::class)));
+    $closed = AcademicYear::factory()->closed()->create(['starts_on' => '2025-03-01', 'ends_on' => '2025-12-15']);
+    $upcoming = AcademicYear::factory()->create(['starts_on' => '2027-03-01', 'ends_on' => '2027-12-15']);
+
+    $html = Livewire::test(YearIndex::class)->html();
+    expect($html)->toContain("askRowAction('make_current', '{$upcoming->id}')")
+        ->and($html)->not->toContain("askRowAction('reopen'");
+
+    Livewire::test(YearIndex::class)->call('runRowAction', 'reopen', $closed->id)->assertForbidden();
     expect($closed->fresh()?->status)->toBe(AcademicYearStatus::Closed);
 });
 

@@ -174,6 +174,20 @@ it('archives a staff member with a reason recorded in the audit event, and their
     http()->actingAs($leaver, 'web')->get("/s/{$a->slug}")->assertForbidden();
 });
 
+it('shows the last-admin refusal above the list when the only admin is archived from it', function (): void {
+    [$a] = twoSchools();
+    $admin = ActsInSchool::userWithRole($a, Role::SchoolAdmin, 'sole.admin@example.com');
+    $staff = staffScreenRecord($a, 'sole.admin@example.com');
+    ActsInSchool::signedIn($a, $admin);
+
+    $index = Livewire::test(StaffIndex::class)->call('runRowAction', 'archive', $staff->id, 'Leaving at the end of term');
+    $index->assertSee(__('people.staff.last_admin'));
+
+    expect(livewireErrors($index)->first('rowAction'))->toBe(__('people.staff.last_admin'))
+        ->and($staff->fresh()?->archived_at)->toBeNull()
+        ->and(dbStrings('select action from audit_events where subject_id = ? and action = ?', [$staff->id, 'people.staff.archived']))->toBe([]);
+});
+
 it('lets a principal view but not edit staff', function (): void {
     [$a] = twoSchools();
     $principal = ActsInSchool::userWithRole($a, Role::Principal);
