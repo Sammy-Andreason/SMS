@@ -64,3 +64,26 @@ it('loads its styles and fonts from the app itself, never from another host', fu
             ->and($html)->not->toContain('fonts.bunny');
     }
 });
+
+it('highlights the navigation entry of the section a form or tab belongs to', function (): void {
+    [$a] = twoSchools();
+    http()->actingAs(ActsInSchool::userWithRole($a, Role::SchoolAdmin));
+
+    /** @return list<string> the nav links marked current on $path */
+    $current = function (string $path): array {
+        preg_match_all('#<a href="([^"]+)" class="ui-nav-link"[^>]*aria-current="page"#', (string) http()->get($path)->assertOk()->getContent(), $m);
+
+        return $m[1];
+    };
+
+    $home = url("/s/{$a->slug}");
+    $setup = url("/s/{$a->slug}/setup/years");
+    $staff = url("/s/{$a->slug}/staff");
+
+    expect($current("/s/{$a->slug}"))->toBe([$home])
+        ->and($current("/s/{$a->slug}/setup/years"))->toBe([$setup])
+        ->and($current("/s/{$a->slug}/setup/classes"))->toBe([$setup])
+        ->and($current("/s/{$a->slug}/setup/subjects/create"))->toBe([$setup])
+        ->and($current("/s/{$a->slug}/staff"))->toBe([$staff])
+        ->and($current("/s/{$a->slug}/staff/create"))->toBe([$staff]);
+});

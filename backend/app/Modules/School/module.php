@@ -30,7 +30,7 @@ return [
         'librarian' => ['school.structure.view'],
     ],
     'nav' => [
-        ['route' => 'school.setup.years', 'labelKey' => 'school.nav.setup', 'icon' => 'settings', 'permission' => 'school.structure.view'],
+        ['route' => 'school.setup.years', 'labelKey' => 'school.nav.setup', 'icon' => 'settings', 'permission' => 'school.structure.view', 'active' => 'school.setup.*'],
     ],
     'provider' => SchoolServiceProvider::class,
 ];

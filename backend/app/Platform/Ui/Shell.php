@@ -44,7 +44,7 @@ final readonly class Shell
                 'label' => __($item->labelKey),
                 'url' => $item->url($school),
                 'icon' => $item->icon,
-                'active' => $this->request->routeIs($item->route),
+                'active' => $this->request->routeIs(...$item->active),
             ];
         }
 
