@@ -648,7 +648,7 @@ it('refuses to remove the last school admin');
   - `Auditable` trait writes `{morph}.created`, `{morph}.updated` (changed attributes only) and `{morph}.archived` (when `archived_at` or `status` changes to the archived value). Attributes listed in `$auditRedact` (always including `cid`, `cid_encrypted`, `cid_hash`) are written as `"[redacted]"`.
   - The morph map holds stable strings: `people.staff`, `people.staff_role`, and more as models arrive (`school.section`, `people.student`, …). `Relation::requireMorphMap()` is on.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```php
 // AuditWriterTest
@@ -664,10 +664,10 @@ it('uses Auditable on every Master and Config model');
 it('uses a morph-map alias, never a class name, in subject_type');
 ```
 
-- [ ] **Step 2: Run** `composer test -- tests/Platform/Audit tests/GuardRails/AuditCoverageTest.php`. Expected: FAIL.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run** the same command. Expected: PASS.
-- [ ] **Step 5: Commit** `feat: insert-only audit events with required auditing of master data`.
+- [x] **Step 2: Run** `composer test -- tests/Platform/Audit tests/GuardRails/AuditCoverageTest.php`. Expected: FAIL.
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run** the same command. Expected: PASS.
+- [x] **Step 5: Commit** `feat: insert-only audit events with required auditing of master data`.
 
 ---
 
