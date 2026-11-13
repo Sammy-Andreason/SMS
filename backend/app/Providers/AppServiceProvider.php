@@ -26,6 +26,13 @@ class AppServiceProvider extends ServiceProvider
 {
     public function register(): void
     {
+        // Exceptions never record the arguments of the frames they passed through: a CID, a login code or a token
+        // held as an argument would otherwise reach the log through a stack trace. Set here, in every
+        // environment, so it does not depend on the server's php.ini (which keeps the same setting as well).
+        if (ini_set('zend.exception_ignore_args', '1') === false) {
+            throw new \RuntimeException('Could not switch off exception trace arguments (zend.exception_ignore_args).');
+        }
+
         $this->app->scoped(CurrentSchool::class);
         $this->app->scoped(LoginCodeService::class);
         // Built once from the manifests (static data); tests bind their own with fixture manifests added.

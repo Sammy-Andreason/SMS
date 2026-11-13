@@ -2,10 +2,12 @@
 
 declare(strict_types=1);
 
+use App\Platform\Database\Violation;
 use App\Platform\Identity\Identifier;
 use App\Platform\Identity\Sms\SmsSender;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
 use Pest\TestSuite;
@@ -95,6 +97,45 @@ function dbStrings(string $sql, array $bindings = []): array
         fn (array $row): string => is_string($value = reset($row)) ? $value : (string) json_encode($value),
         dbRows($sql, $bindings),
     );
+}
+
+/**
+ * Runs a write the database must refuse, in its own transaction (a savepoint under the test's), and asserts which
+ * constraint, index or trigger refused it: a test that expects any QueryException also passes on a typo in its
+ * own SQL, or when a neighbouring constraint fires instead of the one it names.
+ *
+ * $atCommit is for a deferred constraint trigger. The test's wrapping transaction never commits, so the checks
+ * waiting for the commit are run where the write's own transaction would have ended.
+ */
+function expectViolation(Closure $write, string $constraint, bool $atCommit = false): void
+{
+    $thrown = null;
+
+    try {
+        DB::transaction(function () use ($write, $atCommit): void {
+            $write();
+
+            if ($atCommit) {
+                runDeferredChecks();
+            }
+        });
+    } catch (QueryException $e) {
+        $thrown = $e;
+    }
+
+    expect($thrown)->not->toBeNull("Nothing refused the write; expected {$constraint}.")
+        ->and($thrown === null ? null : Violation::constraint($thrown))->toBe($constraint);
+}
+
+/**
+ * Runs, now, the deferred constraint checks a commit would run (the test's wrapping transaction never commits),
+ * and leaves later ones deferred again. A failing check throws its QueryException; PostgreSQL then leaves the
+ * mode as it was (deferred).
+ */
+function runDeferredChecks(): void
+{
+    DB::statement('set constraints all immediate');
+    DB::statement('set constraints all deferred');
 }
 
 /** Swaps the SMS gateway for a recorder. */

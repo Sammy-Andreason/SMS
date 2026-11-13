@@ -6,8 +6,8 @@ namespace App\Modules\People\Actions;
 
 use App\Modules\People\GuardianContactMismatch;
 use App\Modules\People\Models\Guardian;
-use App\Modules\People\Support\FieldInput;
 use App\Platform\Http\FieldError;
+use App\Platform\Http\FieldInput;
 use App\Platform\Identity\IdentityBinder;
 use App\Platform\Identity\SubjectKind;
 use App\Platform\Tenancy\CurrentSchool;

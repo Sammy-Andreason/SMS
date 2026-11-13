@@ -6,9 +6,9 @@ namespace App\Modules\People\Actions;
 
 use App\Modules\People\Models\Staff;
 use App\Modules\People\Models\StaffRole;
-use App\Modules\People\Support\FieldInput;
 use App\Platform\Authorization\Role;
 use App\Platform\Http\FieldError;
+use App\Platform\Http\FieldInput;
 use App\Platform\Identity\IdentityBinder;
 use App\Platform\Identity\SubjectKind;
 use App\Platform\Tenancy\CurrentSchool;

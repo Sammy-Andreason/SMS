@@ -2,27 +2,33 @@
 
 declare(strict_types=1);
 
-namespace App\Modules\People\Support;
+namespace App\Platform\Http;
 
-use App\Platform\Http\FieldError;
 use App\Platform\Identity\Identifier;
 use App\Platform\Identity\Phone;
 use BackedEnum;
 
 /**
- * Parsing for the People Actions' $data values. Each method returns the stored form (null for blank) or throws the
- * FieldError it is given; none echoes the value.
+ * Parsing for the $data values of the modules' Actions. Each method returns the stored form (null for blank) or
+ * throws the FieldError it is given; none echoes the value.
  */
 final class FieldInput
 {
-    /** Trimmed, or null when blank. */
-    public static function text(mixed $value, FieldError $invalid): ?string
+    /** The longest free text stored for a name, a number or a code. */
+    public const int MAX_TEXT = 255;
+
+    /** Trimmed, or null when blank. Refused when it is not text or is longer than $max characters. */
+    public static function text(mixed $value, FieldError $invalid, int $max = self::MAX_TEXT): ?string
     {
         if ($value !== null && ! is_string($value)) {
             throw $invalid;
         }
 
         $value = $value === null ? '' : trim($value);
+
+        if (mb_strlen($value) > $max) {
+            throw $invalid;
+        }
 
         return $value === '' ? null : $value;
     }
@@ -61,9 +67,14 @@ final class FieldInput
         throw $invalid;
     }
 
+    /** true, false, or exactly what a form or JSON sends for them: 1, 0, '1', '0', 'true', 'false'. */
     public static function bool(mixed $value, FieldError $invalid): bool
     {
-        return is_bool($value) ? $value : (filter_var($value, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) ?? throw $invalid);
+        return match (true) {
+            $value === true, $value === 1, $value === '1', $value === 'true' => true,
+            $value === false, $value === 0, $value === '0', $value === 'false' => false,
+            default => throw $invalid,
+        };
     }
 
     /**

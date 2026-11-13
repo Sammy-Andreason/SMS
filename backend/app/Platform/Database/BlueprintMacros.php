@@ -33,6 +33,23 @@ final class BlueprintMacros
         self::registerBlueprint();
     }
 
+    /**
+     * A macro's column list, each checked to be a name: a migration that passes anything else is a mistake to
+     * fail on, not to coerce.
+     *
+     * @return non-empty-list<string>
+     */
+    public static function columnNames(mixed $columns): array
+    {
+        $names = [];
+
+        foreach (is_array($columns) ? $columns : [] as $column) {
+            $names[] = is_string($column) && $column !== '' ? $column : throw new InvalidArgumentException('Columns must be column names.');
+        }
+
+        return $names === [] ? throw new InvalidArgumentException('At least one column is needed.') : $names;
+    }
+
     private static function registerGrammar(): void
     {
         PostgresGrammar::macro('compileTenantPolicy', function (Blueprint $blueprint, Fluent $command): array {
@@ -64,6 +81,11 @@ final class BlueprintMacros
         PostgresGrammar::macro('compileCheckConstraint', function (Blueprint $blueprint, Fluent $command): array {
             /** @var PostgresGrammar $this */
             return ["alter table {$this->wrapTable($blueprint)} add constraint {$this->wrap($blueprint->getTable().'_'.$command->string('constraint')->toString())} check ({$command->string('expression')->toString()})"];
+        });
+
+        PostgresGrammar::macro('compileDropCheckConstraint', function (Blueprint $blueprint, Fluent $command): array {
+            /** @var PostgresGrammar $this */
+            return ["alter table {$this->wrapTable($blueprint)} drop constraint if exists {$this->wrap($blueprint->getTable().'_'.$command->string('constraint')->toString())}"];
         });
 
         // One row's date range may not overlap another row's of the same school, or of the same school and $keys
@@ -118,9 +140,67 @@ final class BlueprintMacros
             return ["drop trigger if exists {$function} on {$this->wrapTable($blueprint)}", "drop function if exists {$function}()"];
         });
 
+        // The mirror of matchingParents, seen from the first parent: when $columns of a row change, every child
+        // row (in $childTable, by $childColumn) must still point at an other parent (by $otherColumn, in
+        // $otherTable) with the same $columns. It is a constraint trigger deferred to the end of the transaction,
+        // so one transaction may change the parent and move its children together (ChangeClass), while a lone
+        // update that leaves a child mismatched fails at commit. It re-reads the rows as they are then (not NEW,
+        // which is the row as it was written), as the writer (SECURITY INVOKER, under RLS).
+        PostgresGrammar::macro('compileMatchingChildren', function (Blueprint $blueprint, Fluent $command): array {
+            /** @var PostgresGrammar $this */
+            $text = fn (string $key): string => $command->string($key)->toString();
+            $name = $blueprint->getTable().'_'.$text('constraint');
+            $columns = BlueprintMacros::columnNames($command->get('columns'));
+            $differs = implode(' or ', array_map(fn (string $column): string => "a.{$this->wrap($column)} is distinct from b.{$this->wrap($column)}", $columns));
+            $of = implode(', ', array_map(fn (string $column): string => $this->wrap($column), $columns));
+            // Grammar::quoteString does not escape, so double any single quote ourselves.
+            $message = str_replace("'", "''", "{$name}: the {$blueprint->getTable()} and the {$text('otherTable')} of its {$text('childTable')} differ on ".implode(', ', $columns));
+            $function = $this->wrap($name);
+
+            return [
+                "create or replace function {$function}() returns trigger language plpgsql as \$body\$
+                begin
+                    if exists (
+                        select 1 from {$this->wrapTable($blueprint)} a
+                        join {$this->wrapTable($text('childTable'))} c on c.{$this->wrap($text('childColumn'))} = a.id
+                        join {$this->wrapTable($text('otherTable'))} b on b.id = c.{$this->wrap($text('otherColumn'))}
+                        where a.id = new.id and ({$differs})
+                    ) then
+                        raise exception using errcode = 'check_violation', message = '{$message}';
+                    end if;
+                    return null;
+                end
+                \$body\$",
+                "create constraint trigger {$function} after update of {$of} on {$this->wrapTable($blueprint)} deferrable initially deferred for each row execute function {$function}()",
+            ];
+        });
+
+        // $columns of a row never change once it exists: a BEFORE UPDATE trigger named {table}_immutable refuses.
+        // The message names the columns, never a value.
+        PostgresGrammar::macro('compileImmutableColumns', function (Blueprint $blueprint, Fluent $command): array {
+            /** @var PostgresGrammar $this */
+            $name = $blueprint->getTable().'_immutable';
+            $columns = BlueprintMacros::columnNames($command->get('columns'));
+            $changed = implode(' or ', array_map(fn (string $column): string => "new.{$this->wrap($column)} is distinct from old.{$this->wrap($column)}", $columns));
+            $message = str_replace("'", "''", "{$name}: ".implode(', ', $columns).' cannot change');
+            $function = $this->wrap($name);
+
+            return [
+                "create or replace function {$function}() returns trigger language plpgsql as \$body\$
+                begin
+                    if {$changed} then
+                        raise exception using errcode = 'check_violation', message = '{$message}';
+                    end if;
+                    return new;
+                end
+                \$body\$",
+                "create trigger {$function} before update on {$this->wrapTable($blueprint)} for each row execute function {$function}()",
+            ];
+        });
+
         PostgresGrammar::macro('compileUniqueWhere', function (Blueprint $blueprint, Fluent $command): array {
             /** @var PostgresGrammar $this */
-            $columns = implode(', ', array_map(fn (mixed $column): string => $this->wrap(is_string($column) ? $column : ''), (array) $command->get('columns')));
+            $columns = implode(', ', array_map(fn (string $column): string => $this->wrap($column), BlueprintMacros::columnNames($command->get('columns'))));
 
             return ["create unique index {$this->wrap($command->string('index')->toString())} on {$this->wrapTable($blueprint)} ({$columns}) where {$command->string('where')->toString()}"];
         });
@@ -202,6 +282,12 @@ final class BlueprintMacros
             $this->addCommand('checkConstraint', ['constraint' => $name, 'expression' => $expression]);
         });
 
+        // Removes what checkConstraint created (for a migration's down()).
+        Blueprint::macro('dropCheckConstraint', function (string $name): void {
+            /** @var Blueprint $this */
+            $this->addCommand('dropCheckConstraint', ['constraint' => $name]);
+        });
+
         // Rows of one school (and of the same $keys, when given) may not have overlapping [start, end] dates.
         Blueprint::macro('noOverlappingDates', function (string $start, string $end, array $keys = []): void {
             /** @var Blueprint $this */
@@ -224,7 +310,38 @@ final class BlueprintMacros
             $this->addCommand('dropMatchingParents', ['constraint' => $name]);
         });
 
+        // When $columns of a row change, each child row ($childTable.$childColumn) must still point, through
+        // $otherColumn, at a row of $otherTable with the same $columns. Checked at the end of the transaction by
+        // a deferred constraint trigger named {table}_{$name}.
+        Blueprint::macro('matchingChildren', function (string $name, string $childTable, string $childColumn, string $otherColumn, string $otherTable, array $columns): void {
+            /** @var Blueprint $this */
+            $this->addCommand('matchingChildren', [
+                'constraint' => $name, 'childTable' => $childTable, 'childColumn' => $childColumn,
+                'otherColumn' => $otherColumn, 'otherTable' => $otherTable, 'columns' => $columns,
+            ]);
+        });
+
+        // Removes what matchingChildren created.
+        Blueprint::macro('dropMatchingChildren', function (string $name): void {
+            /** @var Blueprint $this */
+            $this->addCommand('dropMatchingParents', ['constraint' => $name]);
+        });
+
+        // $columns can never be updated on this table (trigger {table}_immutable; one per table).
+        Blueprint::macro('immutableColumns', function (array $columns): void {
+            /** @var Blueprint $this */
+            $this->addCommand('immutableColumns', ['columns' => $columns]);
+        });
+
+        // Removes what immutableColumns created.
+        Blueprint::macro('dropImmutableColumns', function (): void {
+            /** @var Blueprint $this */
+            $this->addCommand('dropMatchingParents', ['constraint' => 'immutable']);
+        });
+
         // A unique index over $columns that only covers rows matching $where (SQL written in the migration).
+        // $name is the whole index name (checkConstraint and the trigger macros prefix the table themselves;
+        // this one does not, and the indexes already created keep their names).
         Blueprint::macro('uniqueWhere', function (string $name, array $columns, string $where): void {
             /** @var Blueprint $this */
             $this->addCommand('uniqueWhere', ['index' => $name, 'columns' => $columns, 'where' => $where]);
