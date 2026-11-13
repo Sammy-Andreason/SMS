@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 use App\Modules\People\Models\Staff;
 use App\Modules\School\AcademicYearStatus;
+use App\Modules\School\Actions\ReopenYear;
 use App\Modules\School\Actions\SaveSection;
+use App\Modules\School\Actions\SyncClassSubjects;
 use App\Modules\School\Livewire\AcademicYears\Form as YearForm;
 use App\Modules\School\Livewire\AcademicYears\Index as YearIndex;
 use App\Modules\School\Livewire\Classes\Form as ClassForm;
@@ -298,6 +300,25 @@ it('offers Reopen only on the year ReopenYear would accept, to the school admin,
     expect($latest->fresh()?->status)->toBe(AcademicYearStatus::Current)
         ->and($current->fresh()?->status)->toBe(AcademicYearStatus::Upcoming)
         ->and($older->fresh()?->status)->toBe(AcademicYearStatus::Closed);
+
+    // The page the confirm request answered with: Reopen now sits on the older closed year only. (The reopened
+    // year, now current, must not keep the button it had before the action ran.)
+    $after = $index->html();
+    expect(substr_count($after, "askRowAction('reopen'"))->toBe(1)
+        ->and($after)->toContain("askRowAction('reopen', '{$older->id}')")
+        ->and($after)->not->toContain("askRowAction('reopen', '{$latest->id}')");
+});
+
+it('asks ReopenYear which year it would reopen', function (): void {
+    [$a] = twoSchools();
+    ActsInSchool::as($a);
+    expect(ReopenYear::reopenableId())->toBeNull();
+
+    AcademicYear::factory()->closed()->create(['starts_on' => '2024-03-01', 'ends_on' => '2024-12-15']);
+    $latest = AcademicYear::factory()->closed()->create(['starts_on' => '2025-03-01', 'ends_on' => '2025-12-15']);
+    AcademicYear::factory()->current()->create(['starts_on' => '2026-03-01', 'ends_on' => '2026-12-15']);
+
+    expect(ReopenYear::reopenableId())->toBe($latest->id);
 });
 
 it('does not offer Reopen to a role without school.year.reopen', function (): void {
@@ -458,4 +479,52 @@ it('archives a class after confirming and keeps it out of the section form', fun
     expect($class->fresh()?->archived_at)->not->toBeNull()
         ->and(dbStrings('select action from audit_events where subject_id = ?', [$class->id]))->toContain('school.class.archived')
         ->and(setupOptions(Livewire::test(SectionForm::class), 'classes'))->not->toHaveKey($class->id);
+});
+
+it('keeps an archived subject from being added, by the screen and by the Action, but keeps one already linked', function (): void {
+    [$a] = twoSchools();
+    setupAdmin($a);
+    $class = SchoolClass::factory()->create();
+    $english = Subject::factory()->create(['name' => 'English']);
+    $linked = Subject::factory()->create(['name' => 'Old Music']);
+    ClassSubject::factory()->create(['class_id' => $class->id, 'subject_id' => $linked->id]);
+    $archived = Subject::factory()->create(['name' => 'Old Arts', 'archived_at' => '2026-01-01 00:00:00']);
+    $linked->forceFill(['archived_at' => '2026-01-01 00:00:00'])->save();
+
+    // The Action refuses a new link to an archived subject, and keeps an existing one.
+    expect(refusedWith(fn () => app(SyncClassSubjects::class)->handle($class, [$english->id, $archived->id])))
+        ->toBe('subjects|school.class.subject_archived')
+        ->and(refusedWith(fn () => app(SyncClassSubjects::class)->handle($class, [$english->id, $linked->id])))->toBeNull();
+
+    // The screen sends only what it offered: a forged archived id is dropped, the linked archived one is kept.
+    Livewire::test(ClassSubjects::class, ['class' => $class])
+        ->set('subjects', [$english->id, $archived->id])
+        ->call('save')
+        ->assertRedirect(route('school.setup.classes', ['school' => $a]));
+
+    $ids = ClassSubject::query()->where('class_id', $class->id)->pluck('subject_id')->sort()->values()->all();
+    expect($ids)->toBe(collect([$english->id, $linked->id])->sort()->values()->all());
+});
+
+it('refuses an archived staff member as a new class facilitator with the same error as an unknown id', function (): void {
+    [$a] = twoSchools();
+    setupAdmin($a);
+    $year = AcademicYear::factory()->current()->create();
+    $class = SchoolClass::factory()->create();
+    $gone = Staff::factory()->create(['archived_at' => '2026-01-01 00:00:00']);
+    $data = ['academic_year_id' => $year->id, 'class_id' => $class->id, 'name' => 'A'];
+
+    $unknown = refusedWith(fn () => app(SaveSection::class)->handle([...$data, 'class_facilitator_staff_id' => '0198a000-0000-7000-8000-000000000000']));
+    expect(refusedWith(fn () => app(SaveSection::class)->handle([...$data, 'class_facilitator_staff_id' => $gone->id])))
+        ->toBe('class_facilitator_staff_id|school.section.facilitator_invalid')
+        ->toBe($unknown)
+        ->and(Section::query()->count())->toBe(0);
+
+    // A section whose facilitator was archived later keeps them on an unchanged save.
+    $active = Staff::factory()->create();
+    $section = app(SaveSection::class)->handle([...$data, 'class_facilitator_staff_id' => $active->id]);
+    $active->forceFill(['archived_at' => '2026-01-01 00:00:00'])->save();
+    expect(refusedWith(fn () => app(SaveSection::class)->handle(['name' => 'A1', 'class_facilitator_staff_id' => $active->id], $section)))->toBeNull()
+        ->and(refusedWith(fn () => app(SaveSection::class)->handle(['class_facilitator_staff_id' => $gone->id], $section)))
+        ->toBe('class_facilitator_staff_id|school.section.facilitator_invalid');
 });

@@ -29,7 +29,7 @@ class ClassSubjects extends Component
     #[Locked]
     public string $recordId = '';
 
-    /** @var list<string> the chosen subjects (checked by the Action) */
+    /** @var array<mixed> the chosen subject ids, as the client sent them (filtered on save, checked by the Action) */
     public array $subjects = [];
 
     public function mount(SchoolClass $class): void
@@ -48,7 +48,8 @@ class ClassSubjects extends Component
 
         $offered = $this->options();
         $kept = array_values(array_filter($this->assigned(), fn (string $id): bool => ! array_key_exists($id, $offered)));
-        $chosen = array_values(array_filter($this->subjects, is_string(...)));
+        // Only what this screen offered: anything else the client sends (an archived subject's id) is dropped.
+        $chosen = array_values(array_filter($this->subjects, fn (mixed $id): bool => is_string($id) && array_key_exists($id, $offered)));
 
         $done = $this->handleFieldErrors(function () use ($class, $chosen, $kept): true {
             app(SyncClassSubjects::class)->handle($class, [...$chosen, ...$kept]);

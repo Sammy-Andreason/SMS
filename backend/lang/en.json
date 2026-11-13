@@ -264,5 +264,6 @@
     "people.staff.edit": "Edit :name",
     "people.staff.saved": "Staff member :name saved.",
     "people.staff.archive": "Archive",
-    "people.staff.archive_confirm": "Archive this staff member? Their records stay, and they can no longer sign in to this school."
+    "people.staff.archive_confirm": "Archive this staff member? Their records stay, and they can no longer sign in to this school.",
+    "school.class.subject_archived": "That subject is archived. Choose a subject that is still in use."
 }

@@ -24,9 +24,6 @@ class Index extends Component
 {
     use RequiresPermission, WithDataTable;
 
-    /** The closed year that ended last: the only one ReopenYear accepts. Looked up once per request. */
-    private string|false|null $reopenable = false;
-
     /** @return Builder<AcademicYear> */
     protected function query(): Builder
     {
@@ -65,6 +62,17 @@ class Index extends Component
     /** @return list<RowAction> */
     protected function rowActions(): array
     {
+        // ReopenYear's own answer, looked up at most once per call of rowActions(): the kit calls it afresh to
+        // authorise an action and again to render after it ran, so a reopen never leaves a stale button behind.
+        $reopenable = false;
+        $isReopenable = function (AcademicYear $row) use (&$reopenable): bool {
+            if ($reopenable === false) {
+                $reopenable = ReopenYear::reopenableId();
+            }
+
+            return $row->id === $reopenable;
+        };
+
         return [
             RowAction::make('make_current', 'school.setup.years.make_current')
                 ->permission('school.year.manage')
@@ -75,7 +83,7 @@ class Index extends Component
                 ->permission('school.year.reopen')
                 ->confirm('school.setup.years.reopen_confirm')
                 ->tone('danger')
-                ->visible(fn (AcademicYear $row): bool => $row->id === $this->reopenable())
+                ->visible($isReopenable)
                 ->handle(fn (AcademicYear $row) => app(ReopenYear::class)->handle($row)),
         ];
     }
@@ -90,16 +98,5 @@ class Index extends Component
             'addUrl' => $this->may('school.year.manage') ? route('school.setup.years.create', ['school' => $school]) : null,
             'addLabel' => 'school.setup.years.add',
         ]);
-    }
-
-    /** The id of the closed year that ended last (ReopenYear's own rule), or null when none is closed. */
-    private function reopenable(): ?string
-    {
-        if ($this->reopenable === false) {
-            $id = AcademicYear::query()->where('status', AcademicYearStatus::Closed)->orderByDesc('ends_on')->value('id');
-            $this->reopenable = is_string($id) ? $id : null;
-        }
-
-        return $this->reopenable;
     }
 }

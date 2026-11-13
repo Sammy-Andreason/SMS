@@ -17,6 +17,11 @@ final class FacilitatorsFromStaff implements ClassFacilitators
         return Staff::query()->whereNull('archived_at')->orderBy('name')->orderBy('id')->pluck('name', 'id')->all();
     }
 
+    public function isChoosable(string $staffId): bool
+    {
+        return Str::isUuid($staffId) && Staff::query()->whereKey($staffId)->whereNull('archived_at')->exists();
+    }
+
     public function namesOf(array $staffIds): array
     {
         $ids = array_values(array_filter($staffIds, fn (string $id): bool => Str::isUuid($id)));

@@ -8,6 +8,7 @@ use App\Modules\School\AcademicYearStatus;
 use App\Modules\School\Models\AcademicYear;
 use App\Platform\Http\FieldError;
 use App\Platform\Tenancy\CurrentSchool;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -38,9 +39,7 @@ final readonly class ReopenYear
                 throw new FieldError('status', 'school.year.reopen_not_closed');
             }
 
-            $latestClosed = $years->where('status', AcademicYearStatus::Closed)->sortByDesc(fn (AcademicYear $y): string => $y->ends_on->toDateString())->first();
-
-            if ($latestClosed?->id !== $target->id) {
+            if (self::latestClosed($years)?->id !== $target->id) {
                 throw new FieldError('status', 'school.year.reopen_not_latest');
             }
 
@@ -53,5 +52,20 @@ final readonly class ReopenYear
             $target->save();
             $year->setRawAttributes($target->getAttributes(), true);
         });
+    }
+
+    /**
+     * The id of the one year handle() would accept now (the closed year that ended last), or null when no year is
+     * closed. For screens deciding where to offer Reopen; handle() decides again on locked rows.
+     */
+    public static function reopenableId(): ?string
+    {
+        return self::latestClosed(AcademicYear::query()->where('status', AcademicYearStatus::Closed)->get())?->id;
+    }
+
+    /** @param  Collection<int, AcademicYear>  $years */
+    private static function latestClosed(Collection $years): ?AcademicYear
+    {
+        return $years->where('status', AcademicYearStatus::Closed)->sortByDesc(fn (AcademicYear $y): string => $y->ends_on->toDateString())->first();
     }
 }

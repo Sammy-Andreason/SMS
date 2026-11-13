@@ -289,7 +289,7 @@ Three classes of table; each table's class is stated in its migration docblock.
 |-------|----------|------|
 | Fact | journals, journal lines, attendance events, confirmed payments, receipts, locked payroll, audit events, approved results | Insert-only. Corrected by a new row (reversal, superseding event). The app role has no UPDATE or DELETE grant where that is absolute (ledger, audit). |
 | Master | students, staff, guardians, accounts, fee heads, classes, books | Never deleted once referenced (FK RESTRICT enforces it). `archived_at` or a `status` column removes it from pickers. |
-| Draft / config | draft journals, unpublished rule versions | Hard delete by code paths only (e.g. replacing a draft). Never from a screen. |
+| Draft / config | draft journals, unpublished rule versions | Hard delete by code paths only (e.g. replacing a draft). Never from a screen. One exception: syncing a checkbox list of Config join rows (class subjects, staff roles) removes the unticked rows, each audited as `.deleted`; this is not a delete button. |
 
 **No delete button for anything (owner decision O12, 2026-11-13).** No screen deletes a row. A record made by mistake is **voided**: a `void` status that keeps the row, hides it from lists and pickers, and is audited. Sections and enrolments get `void` in Stage 1; later modules follow the same rule.
 

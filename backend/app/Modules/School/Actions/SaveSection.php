@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\School\Actions;
 
 use App\Modules\School\AcademicYearStatus;
+use App\Modules\School\Contracts\ClassFacilitators;
 use App\Modules\School\Models\AcademicYear;
 use App\Modules\School\Models\SchoolClass;
 use App\Modules\School\Models\Section;
@@ -26,15 +27,19 @@ use Illuminate\Support\Str;
  *    are placed in the section as a section of that year and class, so a change is refused (FieldError; the
  *    database refuses it too). A mistaken section is voided (VoidSection) and created again;
  *  - name: required on create, unique within the class and year;
- *  - class_facilitator_staff_id: a staff member of this school, or null for none. School keeps staff out of
- *    its imports (People is another module), so the database's composite foreign key is what refuses a
- *    staff member from another school; it comes back as a FieldError here.
+ *  - class_facilitator_staff_id: a staff member of this school who is not archived (asked through the
+ *    ClassFacilitators contract, which People answers), or null for none; the section's current facilitator may
+ *    stay even if archived since. The database's composite foreign key is the backstop for another school's
+ *    staff; it comes back as the same FieldError.
  * A voided section is never edited again (FieldError on section_id), decided on the section as stored; its name is
  * free for a new section of the same class and year.
  */
 final readonly class SaveSection
 {
-    public function __construct(private CurrentSchool $current) {}
+    public function __construct(
+        private CurrentSchool $current,
+        private ClassFacilitators $facilitators,
+    ) {}
 
     /**
      * @param  array<string, mixed>  $data
@@ -82,7 +87,10 @@ final readonly class SaveSection
             $staffId = $data['class_facilitator_staff_id'];
             $attributes['class_facilitator_staff_id'] = match (true) {
                 $staffId === null, $staffId === '' => null,
-                is_string($staffId) && Str::isUuid($staffId) => $staffId,
+                // The facilitator the section already has stays, even if archived since.
+                $section->exists && $staffId === $section->class_facilitator_staff_id => $staffId,
+                // An archived staff member answers like an unknown id: the same field error.
+                is_string($staffId) && Str::isUuid($staffId) && $this->facilitators->isChoosable($staffId) => $staffId,
                 default => throw new FieldError('class_facilitator_staff_id', 'school.section.facilitator_invalid'),
             };
         }

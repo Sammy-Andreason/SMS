@@ -14,7 +14,8 @@ use Illuminate\Support\Str;
 
 /**
  * Sets exactly which subjects a class is taught, in one transaction. Duplicates in the list count once; a
- * subject that is not the school's own is refused (FieldError on subjects). Rows that stay are kept, so their
+ * subject that is not the school's own is refused (FieldError on subjects), and so is an archived subject the
+ * class does not have yet (one it already has stays). Rows that stay are kept, so their
  * history is not rewritten; each removed row is deleted through the model so the audit records it.
  */
 final readonly class SyncClassSubjects
@@ -43,11 +44,22 @@ final readonly class SyncClassSubjects
         $wanted = array_values($wanted);
 
         DB::transaction(function () use ($class, $wanted): void {
-            if (Subject::query()->whereKey($wanted)->count() !== count($wanted)) {
+            $subjects = Subject::query()->whereKey($wanted)->get();
+            if ($subjects->count() !== count($wanted)) {
                 throw new FieldError('subjects', 'school.class.subjects_invalid');
             }
 
-            foreach (ClassSubject::query()->where('class_id', $class->id)->get() as $row) {
+            $existing = ClassSubject::query()->where('class_id', $class->id)->get();
+
+            // An archived subject is not offered any more: a class that already has it keeps it, no class gains it.
+            $linked = $existing->pluck('subject_id')->all();
+            foreach ($subjects as $subject) {
+                if ($subject->archived_at !== null && ! in_array($subject->id, $linked, true)) {
+                    throw new FieldError('subjects', 'school.class.subject_archived');
+                }
+            }
+
+            foreach ($existing as $row) {
                 if (! in_array($row->subject_id, $wanted, true)) {
                     $row->delete();
                 }

@@ -17,6 +17,9 @@ interface ClassFacilitators
      */
     public function choosable(): array;
 
+    /** Whether the staff member is one of choosable(): the current school's, and not archived. */
+    public function isChoosable(string $staffId): bool;
+
     /**
      * The names of these staff of the current school, archived or not (ids it does not know are left out).
      *
