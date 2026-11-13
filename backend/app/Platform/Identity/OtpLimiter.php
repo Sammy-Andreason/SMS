@@ -27,7 +27,7 @@ final class OtpLimiter
     public function hit(Identifier $id, string $ip): void
     {
         // Hashed, not raw: RateLimiter runs htmlentities() on keys (an apostrophe becomes &#039;), so a raw
-        // address can outgrow the cache table's varchar(255). Deliberate deviation from the brief's key format.
+        // address can outgrow the cache table's varchar(255).
         $identifier = "otp:id:{$id->type->value}:".hash('sha256', $id->value);
         $caps = [
             "{$identifier}:15m" => [self::WINDOW_15_MIN, $this->cap('sends_per_15_min_per_identifier')],
@@ -53,20 +53,38 @@ final class OtpLimiter
     }
 
     /**
-     * Counts one verify-code attempt for the identifier and throws once it has had more than the cap in
-     * 15 minutes. Called on every verify, before the code is looked at, whether or not a code exists: it is
-     * the verify rate limit and the same cache work on every path.
+     * Counts one verify-code attempt and throws once this address has made too many: more than the cap for this
+     * identifier, or more than the cap for all identifiers together, in 15 minutes. Called on every verify,
+     * before the code is looked at, whether or not a code exists: it is the verify rate limit and the same cache
+     * work on every path.
+     *
+     * There is deliberately no cap per identifier alone: anyone could reach it from anywhere and lock the real
+     * owner out. Guessing stays bounded without it, because a code dies after max_attempts wrong guesses and
+     * only sends_per_15_min_per_identifier codes can be issued, whatever the address.
      *
      * @throws TooManyCodeRequests
      */
-    public function hitVerify(Identifier $id): void
+    public function hitVerify(Identifier $id, string $ip): void
     {
-        $key = "otp:verify:{$id->type->value}:".hash('sha256', $id->value).':15m';
+        // Hashed for the same reason as in hit(): an address and an identifier together can outgrow the key.
+        $pair = hash('sha256', "{$id->type->value}|{$id->value}|{$ip}");
+        $caps = [
+            "otp:verify:pair:{$pair}:15m" => $this->cap('verifies_per_15_min_per_identifier_and_ip'),
+            'otp:verify:ip:'.hash('sha256', $ip).':15m' => $this->cap('verifies_per_15_min_per_ip'),
+        ];
 
-        $this->limiter->hit($key, self::WINDOW_15_MIN);
+        $retryAfter = 0;
 
-        if ($this->limiter->attempts($key) > $this->cap('verifies_per_15_min_per_identifier')) {
-            throw new TooManyCodeRequests($this->limiter->availableIn($key));
+        foreach ($caps as $key => $max) {
+            $this->limiter->hit($key, self::WINDOW_15_MIN);
+
+            if ($this->limiter->attempts($key) > $max) {
+                $retryAfter = max($retryAfter, $this->limiter->availableIn($key));
+            }
+        }
+
+        if ($retryAfter > 0) {
+            throw new TooManyCodeRequests($retryAfter);
         }
     }
 
@@ -74,7 +92,7 @@ final class OtpLimiter
      * Takes one SMS from today's platform-wide budget and says whether it was available.
      * Logs critical once per day, when the alarm ratio is first reached.
      */
-    public function smsBudgetAvailable(): bool
+    public function takeSmsSlot(): bool
     {
         // A platform-wide counter on the UTC day, not a school's business date, so SchoolClock does not apply.
         $day = now('UTC')->format('Y-m-d');

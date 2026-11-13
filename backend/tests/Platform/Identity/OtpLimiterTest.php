@@ -130,7 +130,7 @@ it('logs critical once per day when the SMS budget alarm ratio is crossed', func
 
     $results = [];
     foreach (range(1, 12) as $_) {
-        $results[] = $limiter->smsBudgetAvailable();
+        $results[] = $limiter->takeSmsSlot();
     }
 
     expect($results)->toBe([...array_fill(0, 10, true), false, false]);
@@ -139,7 +139,7 @@ it('logs critical once per day when the SMS budget alarm ratio is crossed', func
     // The next UTC day starts a fresh budget and may alarm again.
     Carbon::setTestNow(now()->addHours(25));
     foreach (range(1, 8) as $_) {
-        expect($limiter->smsBudgetAvailable())->toBeTrue();
+        expect($limiter->takeSmsSlot())->toBeTrue();
     }
     $log->shouldHaveReceived('critical')->twice();
 });
@@ -148,8 +148,10 @@ it('fits the longest allowed identifier in the database cache store', function (
     // Prefix as long as a generous APP_NAME-derived one (and the parallel-test suffix).
     config(['cache.prefix' => str_repeat('p', 50)]);
     $limiter = new OtpLimiter(new Illuminate\Cache\RateLimiter(Cache::store('database')));
-    $email = str_repeat('a', 64).'@'.str_repeat('b', 63).'.'.str_repeat('c', 21);
+    $email = str_repeat('a', 64).'@'.str_repeat('b', 63).'.'.str_repeat('b', 63).'.'.str_repeat('c', 61);
     $id = otpId($email);
+
+    expect(strlen($email))->toBe(Identifier::MAX_EMAIL_LENGTH);
 
     foreach (range(1, 3) as $_) {
         $limiter->hit($id, '2001:0db8:85a3:0000:0000:8a2e:0370:7334');
@@ -172,4 +174,17 @@ it('throttles a 254 character email full of apostrophes on the database cache st
     }
 
     expect(fn () => $limiter->hit($id, '10.0.0.1'))->toThrow(TooManyCodeRequests::class);
+});
+
+it('fits the verify counters for the longest identifier and address in the database cache store', function () {
+    config(['cache.prefix' => str_repeat('p', 50)]);
+    $limiter = new OtpLimiter(new Illuminate\Cache\RateLimiter(Cache::store('database')));
+    $id = otpId(str_repeat("'", 64).'@'.str_repeat('b', 63).'.'.str_repeat('b', 63).'.'.str_repeat('c', 61));
+    $ip = '2001:0db8:85a3:0000:0000:8a2e:0370:7334';
+
+    foreach (range(1, 10) as $_) {
+        $limiter->hitVerify($id, $ip);
+    }
+
+    expect(fn () => $limiter->hitVerify($id, $ip))->toThrow(TooManyCodeRequests::class);
 });

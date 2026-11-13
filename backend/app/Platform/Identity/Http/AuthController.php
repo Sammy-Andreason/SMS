@@ -46,6 +46,7 @@ final class AuthController
             $request->string('code')->value(),
             $request->string('device_id')->lower()->value(),
             $request->string('device_name')->value(),
+            (string) $request->ip(),
         ) ?? throw new Problem(422, ProblemCodes::AUTH_INVALID_CODE);
 
         return new JsonResponse([

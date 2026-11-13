@@ -4,13 +4,17 @@ declare(strict_types=1);
 
 use App\Platform\Identity\Identifier;
 use App\Platform\Identity\IdentifierType;
+use App\Platform\Identity\Jobs\PruneLoginCodes;
 use App\Platform\Identity\Jobs\SendLoginCode;
 use App\Platform\Identity\LoginCodeService;
 use App\Platform\Identity\Mail\LoginCodeMail;
 use App\Platform\Identity\Models\LoginCode;
 use App\Platform\Tenancy\Jobs\PlatformJob;
 use App\Platform\Tenancy\Jobs\Queues;
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
 
@@ -162,4 +166,41 @@ it('refuses to hash with an empty app key', function () {
 
     expect(fn () => loginCodes()->request(ident('pema@example.com'), '10.0.0.1', known: true))->toThrow(RuntimeException::class);
     expect(fn () => loginCodes()->verify(ident('pema@example.com'), '123456'))->toThrow(RuntimeException::class);
+});
+
+// The only delivery path in production: the database queue and a worker (the other tests run it inline).
+it('delivers a code through the database queue and a worker, encrypted while it waits', function () {
+    config(['queue.default' => 'database']);
+
+    loginCodes()->request(ident('pema@example.com'), '10.0.0.1', known: true);
+
+    Mail::assertNothingSent();
+    expect(dbStrings('select queue from jobs'))->toBe([Queues::NOTIFICATIONS]);
+    // ShouldBeEncrypted: neither the code nor the address is readable in the jobs table.
+    $payload = dbStrings('select payload from jobs')[0];
+    expect(str_contains($payload, '123456'))->toBeFalse()
+        ->and(str_contains($payload, 'pema@example.com'))->toBeFalse();
+
+    Artisan::call('queue:work', ['connection' => 'database', '--queue' => Queues::WORKER_LIST, '--once' => true, '--tries' => 1]);
+
+    Mail::assertSent(LoginCodeMail::class, fn (LoginCodeMail $mail) => $mail->hasTo('pema@example.com') && $mail->code === '123456');
+    expect(DB::table('jobs')->count())->toBe(0)->and(DB::table('failed_jobs')->count())->toBe(0);
+});
+
+it('prunes login codes older than a day and keeps the rest', function () {
+    $old = LoginCode::factory()->create(['created_at' => now()->subDay()->subMinute()]);
+    $recent = LoginCode::factory()->create(['created_at' => now()->subHours(23)]);
+
+    (new PruneLoginCodes)->handle();
+
+    expect(LoginCode::query()->pluck('id')->all())->toBe([$recent->id])
+        ->and(LoginCode::query()->whereKey($old->id)->exists())->toBeFalse();
+});
+
+it('schedules the login code pruning daily, as a platform job', function () {
+    $events = collect(app(Schedule::class)->events())->filter(fn ($event): bool => str_contains((string) $event->description, 'PruneLoginCodes'));
+
+    expect($events)->toHaveCount(1)
+        ->and($events->first()?->expression)->toBe('0 0 * * *')
+        ->and(new PruneLoginCodes)->toBeInstanceOf(PlatformJob::class);
 });

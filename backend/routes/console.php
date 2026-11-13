@@ -1,8 +1,8 @@
 <?php
 
-use Illuminate\Foundation\Inspiring;
-use Illuminate\Support\Facades\Artisan;
+use App\Platform\Identity\Jobs\PruneLoginCodes;
+use Illuminate\Support\Facades\Schedule;
 
-Artisan::command('inspire', function () {
-    $this->comment(Inspiring::quote());
-})->purpose('Display an inspiring quote');
+// The schedule. Every entry is a job (PlatformJob or SchoolJob), never inline work, so it runs on a worker with
+// the right school context or none.
+Schedule::job(new PruneLoginCodes)->daily();

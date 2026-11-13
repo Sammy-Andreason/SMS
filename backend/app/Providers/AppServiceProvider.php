@@ -7,6 +7,7 @@ namespace App\Providers;
 use App\Platform\Audit\AuditContext;
 use App\Platform\Authorization\PermissionRegistry;
 use App\Platform\Database\BlueprintMacros;
+use App\Platform\Http\TrustedProxies;
 use App\Platform\Identity\Console\MakePlatformOwner;
 use App\Platform\Identity\LoginCodeService;
 use App\Platform\Identity\Models\User;
@@ -50,6 +51,7 @@ class AppServiceProvider extends ServiceProvider
         Relation::morphMap(['identity.user' => User::class]);
 
         AuditContext::listen();
+        TrustedProxies::apply();
 
         // The one place migrations are registered (beside database/migrations): every module's directory, plus
         // the test fixtures while running tests. `composer test` runs migrate:fresh with no --path, so it runs

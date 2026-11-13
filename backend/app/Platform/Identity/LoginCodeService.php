@@ -24,6 +24,10 @@ final class LoginCodeService
     /** Tests only: choose the next codes. Pass null to go back to random codes. */
     public function generateCodeUsing(?callable $generator): void
     {
+        if (! app()->runningUnitTests()) {
+            throw new \LogicException('Login codes can be chosen only while running tests.');
+        }
+
         $this->generator = $generator === null ? null : $generator(...);
     }
 
@@ -48,7 +52,7 @@ final class LoginCodeService
      */
     public function issue(Identifier $id): void
     {
-        if ($id->type === IdentifierType::Phone && ! $this->limiter->smsBudgetAvailable()) {
+        if ($id->type === IdentifierType::Phone && ! $this->limiter->takeSmsSlot()) {
             Log::warning('OTP SMS not sent: the daily SMS budget is spent.');
 
             return;

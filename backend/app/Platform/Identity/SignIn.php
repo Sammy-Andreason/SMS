@@ -61,9 +61,9 @@ final class SignIn
      *
      * @throws TooManyCodeRequests
      */
-    public function verify(Identifier $id, string $code, string $deviceId, string $deviceName): ?SignedIn
+    public function verify(Identifier $id, string $code, string $deviceId, string $deviceName, string $ip): ?SignedIn
     {
-        $this->limiter->hitVerify($id);
+        $this->limiter->hitVerify($id, $ip);
 
         if (! $this->codes->verify($id, $code)) {
             return null;

@@ -24,7 +24,9 @@ use Laravel\Sanctum\HasApiTokens;
  * @property Carbon|null $last_login_at
  * @property string|null $merged_into_user_id
  */
-#[Fillable(['display_name', 'is_platform_owner', 'last_login_at', 'merged_into_user_id'])]
+// is_platform_owner (the platform's highest privilege) and merged_into_user_id are never mass-assignable:
+// sms:make-owner and the merge code set them with forceFill.
+#[Fillable(['display_name', 'last_login_at'])]
 #[Hidden(['remember_token'])]
 #[UseFactory(UserFactory::class)]
 class User extends Authenticatable

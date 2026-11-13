@@ -68,3 +68,12 @@ it('never makes the holder of an unverified claim the owner', function () {
         ->and(UserIdentifier::query()->where('value', 'boss@example.com')->sole()->user_id)->toBe($owner->id)
         ->and(UserIdentifier::query()->where('value', 'boss@example.com')->sole()->verified_at)->not->toBeNull();
 });
+
+it('cannot be made a platform owner, or merged into another user, by mass assignment', function () {
+    $other = User::factory()->create();
+    $user = User::query()->create(['display_name' => 'Pema', 'is_platform_owner' => true, 'merged_into_user_id' => $other->id]);
+    $user->update(['is_platform_owner' => true, 'merged_into_user_id' => $other->id]);
+
+    expect($user->refresh()->is_platform_owner)->toBeFalse()
+        ->and($user->merged_into_user_id)->toBeNull();
+});

@@ -26,10 +26,28 @@ final class SendLoginCode extends PlatformJob implements ShouldBeEncrypted
 
     public function handle(SmsSender $sms): void
     {
+        if ($this->type === IdentifierType::Email) {
+            self::assertMailIsDelivered();
+        }
+
         match ($this->type) {
             // Sent directly: this job is already the queued unit; the Mailable is never queued itself.
             IdentifierType::Email => Mail::to($this->value)->send(new LoginCodeMail($this->code)),
             IdentifierType::Phone => $sms->send($this->value, __('auth.sms_code', ['code' => $this->code])),
         };
+    }
+
+    /**
+     * The log and array mailers deliver nothing and keep the message, so in production they would put live login
+     * codes in storage/logs and leave everyone unable to sign in (.env.example ships MAIL_MAILER=log). The same
+     * rule as the log SMS driver (AppServiceProvider).
+     */
+    private static function assertMailIsDelivered(): void
+    {
+        $mailer = config('mail.default');
+
+        if (app()->isProduction() && in_array($mailer, ['log', 'array'], true)) {
+            throw new \RuntimeException("The [{$mailer}] mailer cannot be used in production; configure a real mail service.");
+        }
     }
 }

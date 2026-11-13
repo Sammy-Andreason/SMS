@@ -193,31 +193,82 @@ it('returns 422 auth.invalid_code for a wrong code', function (): void {
     expect(User::query()->count())->toBe(0)->and(PersonalAccessToken::query()->count())->toBe(0);
 });
 
-it('locks verify out after 10 attempts per identifier in 15 minutes, known or not', function (): void {
-    [$a] = twoSchools();
-    inSchool($a, fn () => Guardian::factory()->create(['email' => 'pema@example.com']));
-    http()->postJson('/api/v1/auth/request-code', ['identifier' => 'pema@example.com'])->assertStatus(202);
+/**
+ * verify-code from a given client address.
+ *
+ * @return TestResponse<Response>
+ */
+function verifyFrom(string $ip, string $identifier, string $code): TestResponse
+{
+    return http()->withServerVariables(['REMOTE_ADDR' => $ip])->postJson('/api/v1/auth/verify-code', [
+        'identifier' => $identifier, 'code' => $code, 'device_id' => (string) Str::uuid(), 'device_name' => 'Pixel',
+    ]);
+}
 
+it('locks one address out of verifying an identifier after 10 attempts in 15 minutes, known or not', function (): void {
     foreach (['pema@example.com', 'nobody@example.com'] as $identifier) {
-        $body = ['identifier' => $identifier, 'code' => '999999', 'device_id' => (string) Str::uuid(), 'device_name' => 'Pixel'];
-
         for ($i = 0; $i < 10; $i++) {
-            http()->postJson('/api/v1/auth/verify-code', $body)->assertStatus(422);
+            verifyFrom('203.0.113.9', $identifier, '999999')->assertStatus(422);
         }
 
-        http()->postJson('/api/v1/auth/verify-code', $body)
+        verifyFrom('203.0.113.9', $identifier, '999999')
             ->assertStatus(429)
             ->assertHeader('Retry-After')
             ->assertJsonPath('code', 'auth.too_many_requests');
     }
 
-    // Locked even with the right code: the lockout is checked first.
-    http()->postJson('/api/v1/auth/verify-code', ['identifier' => 'pema@example.com', 'code' => '123456', 'device_id' => (string) Str::uuid(), 'device_name' => 'Pixel'])
-        ->assertStatus(429);
+    // The same address and another identifier: unaffected.
+    verifyFrom('203.0.113.9', 'else@example.com', '1')->assertStatus(422);
+});
 
-    // Another identifier is unaffected.
-    http()->postJson('/api/v1/auth/verify-code', ['identifier' => 'else@example.com', 'code' => '1', 'device_id' => (string) Str::uuid(), 'device_name' => 'Pixel'])
-        ->assertStatus(422);
+// Final review I5: the lockout used to be per identifier alone, so anyone who knew a parent's number could keep
+// them out of the app from anywhere. It is now per identifier and address.
+it('does not lock the real owner out when someone else hammers verify-code for their identifier', function (): void {
+    [$a] = twoSchools();
+    inSchool($a, fn () => Guardian::factory()->create(['phone' => '+97517000051']));
+
+    for ($i = 0; $i < 25; $i++) {
+        verifyFrom('203.0.113.9', '17000051', '999999');
+    }
+    verifyFrom('203.0.113.9', '17000051', '999999')->assertStatus(429);
+
+    // The owner, from their own address, asks for a code and signs in with it.
+    http()->withServerVariables(['REMOTE_ADDR' => '198.51.100.7'])->postJson('/api/v1/auth/request-code', ['identifier' => '17000051'])->assertStatus(202);
+    verifyFrom('198.51.100.7', '17000051', '123456')->assertOk()->assertJsonStructure(['token']);
+
+    // The attacker's own lockout holds even for the right code.
+    http()->withServerVariables(['REMOTE_ADDR' => '198.51.100.7'])->postJson('/api/v1/auth/request-code', ['identifier' => '17000051'])->assertStatus(202);
+    verifyFrom('203.0.113.9', '17000051', '123456')->assertStatus(429);
+});
+
+it('caps verify attempts per address at 30 in 15 minutes, across identifiers', function (): void {
+    for ($i = 0; $i < 30; $i++) {
+        verifyFrom('203.0.113.9', "guess{$i}@example.com", '999999')->assertStatus(422);
+    }
+
+    verifyFrom('203.0.113.9', 'guess30@example.com', '999999')
+        ->assertStatus(429)
+        ->assertHeader('Retry-After')
+        ->assertJsonPath('code', 'auth.too_many_requests');
+    // Another address is unaffected.
+    verifyFrom('198.51.100.7', 'guess30@example.com', '999999')->assertStatus(422);
+
+    Carbon::setTestNow(now()->addMinutes(16));
+    verifyFrom('203.0.113.9', 'guess31@example.com', '999999')->assertStatus(422);
+});
+
+it('still bounds guessing without an identifier-wide lockout: 5 wrong guesses kill a code, from any addresses', function (): void {
+    [$a] = twoSchools();
+    inSchool($a, fn () => Guardian::factory()->create(['phone' => '+97517000052']));
+    http()->postJson('/api/v1/auth/request-code', ['identifier' => '17000052'])->assertStatus(202);
+
+    // Five different addresses, one wrong guess each: under every per-address cap.
+    for ($i = 1; $i <= 5; $i++) {
+        verifyFrom("203.0.113.{$i}", '17000052', '999999')->assertStatus(422);
+    }
+
+    // The code is dead, so even the right one from a fresh address is refused.
+    verifyFrom('203.0.113.99', '17000052', '123456')->assertStatus(422)->assertJsonPath('code', 'auth.invalid_code');
 });
 
 it('validates the verify-code body', function (): void {
