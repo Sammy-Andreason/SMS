@@ -88,11 +88,42 @@ it('finds no dependency cycle between feature modules', function (): void {
 it('catches the undeclared import in the Bad fixture module', function (): void {
     $problems = ArchitectureRules::moduleImports(fixtureModules());
 
-    // Two files of Bad import Good: the provider, and the model that is the modelsStayInModule canary.
-    expect($problems)->toHaveCount(2);
-    expect($problems[0])->toContain('BadServiceProvider.php')->toContain('does not declare a dependency on [good]');
-    expect($problems[1])->toContain('Models/BadThing.php');
+    // Four files of Bad import Good: the provider, the model that is the modelsStayInModule canary, a factory,
+    // and an Action that uses four of Good's classes. Each use is reported, and each for the missing declaration.
+    expect(fixtureFindings($problems))->toBe([
+        'Actions/ReachesIntoGood.php uses Actions\\DoThing',
+        'Actions/ReachesIntoGood.php uses Models\\Thing',
+        'Actions/ReachesIntoGood.php uses ThingKind',
+        'Actions/ReachesIntoGood.php uses ThingRules',
+        'BadServiceProvider.php uses Models\\Thing',
+        'Database/Factories/BadThingFactory.php uses Models\\Thing',
+        'Models/BadThing.php uses Models\\Thing',
+    ]);
+    foreach ($problems as $problem) {
+        expect($problem)->toContain('does not declare a dependency on [good]');
+    }
 });
+
+/**
+ * Module-import findings about the fixtures, as "<file under Bad> uses <class under Good>", sorted.
+ *
+ * @param  list<string>  $problems
+ * @return list<string>
+ */
+function fixtureFindings(array $problems): array
+{
+    $findings = [];
+
+    foreach ($problems as $problem) {
+        if (preg_match('~Modules/Bad/([^:]+):\\d+ .* uses \\[Tests\\\\Fixtures\\\\Modules\\\\Good\\\\([^\\]]+)\\]~', $problem, $m) === 1) {
+            $findings[] = "{$m[1]} uses {$m[2]}";
+        }
+    }
+
+    sort($findings);
+
+    return $findings;
+}
 
 it('requires imports to go through Contracts or Events even when declared', function (): void {
     $modules = withDependencies(fixtureModules(), [1 => ['good']]);
@@ -125,11 +156,47 @@ function withTiers(array $modules, array $tiers): array
 }
 
 // ARCHITECTURE 1.2: a declared core module's models may be read directly (and related to) by the modules above it.
-it('lets a module read and relate to the models of a core module it declares', function (): void {
+it('lets a module read and relate to the models and root enums of a core module it declares, and nothing else of it', function (): void {
     $modules = withTiers(withDependencies(fixtureModules(), [1 => ['good']]), [0 => 'core']);
+    $problems = ArchitectureRules::moduleImports($modules);
 
-    expect(ArchitectureRules::moduleImports($modules))->toBe([])
+    // The boundary of the core tier: Models\ and root enums are readable; an Action and a root class that is
+    // not an enum stay internal. If the rule let every class of a core module through, this would be empty.
+    expect(fixtureFindings($problems))->toBe([
+        'Actions/ReachesIntoGood.php uses Actions\\DoThing',
+        'Actions/ReachesIntoGood.php uses ThingRules',
+    ])
+        ->and(implode("\n", $problems))->toContain('not under Contracts\\ or Events\\')
         ->and(ArchitectureRules::modelsStayInModule($modules))->toBe([]);
+});
+
+it('keeps the core tier, whose models every module may read, to School and People', function (): void {
+    $core = array_values(array_map(
+        fn (array $module): string => $module['key'],
+        array_filter(realModules(), fn (array $module): bool => ($module['tier'] ?? null) === 'core'),
+    ));
+    sort($core);
+
+    // Marking a module core opens its models to every module that declares it: an owner decision, made here.
+    expect($core)->toBe(['people', 'school']);
+});
+
+it('lets no module write another module\'s models; reading is all the core tier gives', function (): void {
+    expect(ArchitectureRules::crossModuleWrites(realModules()))->toBe([]);
+});
+
+it('reports writes to another module\'s model, declared core or not, except from a factory', function (): void {
+    foreach ([fixtureModules(), withTiers(withDependencies(fixtureModules(), [1 => ['good']]), [0 => 'core'])] as $modules) {
+        $problems = ArchitectureRules::crossModuleWrites($modules);
+
+        expect($problems)->toHaveCount(3);
+        expect($problems[0])->toContain('Bad/Actions/ReachesIntoGood.php:20')->toContain('Thing::create()');
+        expect($problems[1])->toContain('Bad/Actions/ReachesIntoGood.php:21')->toContain('->create()');
+        expect($problems[2])->toContain('Bad/Actions/ReachesIntoGood.php:22')->toContain('->update()');
+        // The read on line 25 and the factory's create are not reported.
+        expect(str_contains(implode("\n", $problems), ':25'))->toBeFalse()
+            ->and(str_contains(implode("\n", $problems), 'Factories'))->toBeFalse();
+    }
 });
 
 it('still refuses a feature module\'s models, even when declared', function (): void {

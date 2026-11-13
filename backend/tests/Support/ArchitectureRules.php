@@ -77,8 +77,9 @@ final class ArchitectureRules
     /**
      * A module imports another only through Contracts\ or Events\, and only if it declares the dependency. A
      * declared core module (manifest tier 'core') may also be read directly: its Models\ classes and the enums at
-     * its root (ARCHITECTURE 1.2: "every feature module may read their models directly"). Writes still go through
-     * the owning module's Actions; its Actions and other internals stay off limits.
+     * its root (ARCHITECTURE 1.2: "every feature module may read their models directly"). Its Actions and other
+     * internals stay off limits. Reading is all this gives: writes go through the owning module's Actions, which
+     * crossModuleWrites checks as far as source text can show and review checks for the rest.
      *
      * @param  list<array{key: string, namespace: string, directory: string, dependsOn: list<string>, tier?: string}>  $modules
      * @return list<string>
@@ -114,6 +115,61 @@ final class ArchitectureRules
         }
 
         return array_values(array_unique($problems));
+    }
+
+    /**
+     * No module writes another module's models (best effort). Reported, outside the owning module: a static
+     * write on the model class (`Section::create()`), and a write at the end of a chain that starts on it
+     * (`Section::query()->create()`, `Section::query()->where(...)->update()`). A module's Database\Factories
+     * are exempt: a factory creates the core rows its own rows hang off, through the owning module's factories.
+     *
+     * Known limit: a model loaded into a variable first (`$section = Section::query()->find($id);
+     * $section->update()`) is not seen. That case is for review: only the owning module's Actions write its rows.
+     *
+     * @param  list<array{key: string, namespace: string, directory: string, dependsOn: list<string>, tier?: string}>  $modules
+     * @return list<string>
+     */
+    public static function crossModuleWrites(array $modules): array
+    {
+        $problems = [];
+        $writes = array_values(array_unique([...self::WRITE_METHODS, ...self::WRITE_STATIC_METHODS, ...self::QUERY_WRITE_METHODS]));
+
+        foreach ($modules as $module) {
+            foreach (SourceFile::in([$module['directory']]) as $file) {
+                if (str_contains($file->path, '/Database/Factories/')) {
+                    continue;
+                }
+
+                $foreign = function (string $class) use ($module, $modules): bool {
+                    $owner = self::moduleOf($class, $modules);
+
+                    return $owner !== null && $owner['key'] !== $module['key']
+                        && str_starts_with(substr($class, strlen($owner['namespace']) + 1), 'Models\\');
+                };
+
+                foreach ($file->staticCalls() as $call) {
+                    if (in_array($call['method'], $writes, true) && $foreign($call['class'])) {
+                        $problems[] = "{$file->path}:{$call['line']} module [{$module['key']}] writes another module's model with ".self::last($call['class'])."::{$call['method']}(); call the owning module's Action";
+                    }
+                }
+
+                foreach ($file->chainedCalls() as $call) {
+                    if (! in_array($call['method'], $writes, true) || ! str_starts_with($call['root'], 'static:')) {
+                        continue;
+                    }
+
+                    $class = substr($call['root'], strlen('static:'), (int) strrpos($call['root'], '::') - strlen('static:'));
+
+                    if ($foreign($class)) {
+                        $problems[] = "{$file->path}:{$call['line']} module [{$module['key']}] writes another module's model with ".self::last($class)."::...->{$call['method']}(); call the owning module's Action";
+                    }
+                }
+            }
+        }
+
+        sort($problems);
+
+        return $problems;
     }
 
     /**
@@ -241,7 +297,9 @@ final class ArchitectureRules
     /**
      * The DB facade (every method but transaction and afterCommit) and withoutGlobalScope only in Platform and
      * the Queries directories. A module reads and writes through its models, so the school scope, the audit and
-     * the login reconciliation all apply.
+     * the login reconciliation all apply. A migration that needs SQL the schema builder lacks (a CHECK, a partial
+     * unique index, a trigger) uses the Blueprint macros of Platform\Database\BlueprintMacros (checkConstraint,
+     * uniqueWhere, matchingParents, ...): the sanctioned route, with the SQL a literal in the migration.
      *
      * @param  list<SourceFile>  $files
      * @return list<string>
