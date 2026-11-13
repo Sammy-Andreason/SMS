@@ -46,6 +46,12 @@ const PROBED_FIXTURE_ROUTES = [
     'POST api/v1/schools/{school}/fixture/things',
 ];
 
+/** Whether the uri is one of the canary routes Tests\Support\Fixtures registers (their two prefixes, exactly). */
+function isFixtureRoute(string $uri): bool
+{
+    return $uri === 's/{school}/fixture' || str_starts_with($uri, 'api/v1/schools/{school}/fixture/');
+}
+
 /**
  * Every real (non-fixture) school route as "METHOD uri", worked out from the router alone and not from
  * RouteWalker::probeableRoutes(), so a walker that skips a real route is caught. Empty until the first module
@@ -58,7 +64,7 @@ function realSchoolRouteUris(): array
     $uris = [];
 
     foreach (RouteFacade::getRoutes()->getRoutes() as $route) {
-        if (in_array('school', $route->parameterNames(), true) && ! str_contains($route->uri(), '/fixture')) {
+        if (in_array('school', $route->parameterNames(), true) && ! isFixtureRoute($route->uri())) {
             $uris[] = RouteWalker::method($route).' '.$route->uri();
         }
     }
@@ -82,7 +88,7 @@ it('finds the fixture routes (the router reports `{school:slug}` as `{school}`) 
     Fixtures::enable();
 
     $uris = array_map(fn ($route): string => $route->uri(), RouteWalker::schoolRoutes());
-    $fixtures = array_values(array_filter($uris, fn (string $uri): bool => str_contains($uri, '/fixture')));
+    $fixtures = array_values(array_filter($uris, isFixtureRoute(...)));
     sort($fixtures);
 
     // Exactly these fixtures (the public fixture route has no school parameter and must be left out) ...
@@ -111,8 +117,15 @@ it('probes every real school route and every fixture route in the dynamic walks'
 it('would notice a real school route the dynamic walks do not reach', function (): void {
     // Canary for the test above: a route on the real prefix that fails the static checks is not probeable.
     RouteFacade::get('api/v1/schools/{school}/canary/unprobed', fn (): string => 'x');
+    // Only the two fixture prefixes are fixtures: a real route that merely contains the word still counts.
+    RouteFacade::get('api/v1/schools/{school}/fixtures', fn (): string => 'x');
+    RouteFacade::get('api/v1/schools/{school}/sports/fixture/list', fn (): string => 'x');
 
-    expect(realSchoolRouteUris())->toContain('GET api/v1/schools/{school}/canary/unprobed');
+    expect(realSchoolRouteUris())->toContain(
+        'GET api/v1/schools/{school}/canary/unprobed',
+        'GET api/v1/schools/{school}/fixtures',
+        'GET api/v1/schools/{school}/sports/fixture/list',
+    );
     expect(probedUris())->not->toContain('GET api/v1/schools/{school}/canary/unprobed');
 });
 

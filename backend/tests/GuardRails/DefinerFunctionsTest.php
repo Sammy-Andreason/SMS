@@ -228,4 +228,6 @@ it('accepts the signatures and return types the real functions use', function (s
     ['p_user_id uuid', 'table (school_id uuid, subject_kind text)'],
     ['', 'table (school_id uuid, name text)'],
     ['p_ids uuid[], p_since timestamp with time zone', 'TABLE (school_id uuid, total bigint)'],
+    // Column names may be words that are function options elsewhere.
+    ['', 'table (school_id uuid, rows bigint, cost bigint, language text)'],
 ]);

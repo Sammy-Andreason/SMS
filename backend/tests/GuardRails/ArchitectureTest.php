@@ -204,6 +204,12 @@ it('catches single-file and multi-file Livewire components', function (): void {
     file_put_contents($directory.'/components/form.blade.php', "<?php\nuse Livewire\\Component;\nnew class extends Component { public string \$studentId = ''; };\n?>\n<div></div>");
     file_put_contents($directory.'/components/counter/counter.php', "<?php\nnew class extends \\Livewire\\Component {};");
     file_put_contents($directory.'/components/counter/counter.blade.php', '<div></div>');
+    // An attribute or a modifier between `new` and `class` is still an anonymous component.
+    file_put_contents($directory.'/components/titled.blade.php', "<?php\nnew #[\\Livewire\\Attributes\\Title('x')] class extends \\Livewire\\Component {};\n?>\n<div></div>");
+    file_put_contents($directory.'/components/frozen.blade.php', "<?php\nuse Livewire\\Component;\nnew readonly class extends Component {};\n?>\n<div></div>");
+    file_put_contents($directory.'/components/volt.blade.php', "<?php\nuse Livewire\\Volt\\Component;\nnew class extends Component {};\n?>\n<div></div>");
+    // A Blade layout directive is not a class.
+    file_put_contents($directory.'/mail/page.blade.php', "@extends('layouts.app')\n@section('content') <x-component /> @endsection");
     file_put_contents($directory.'/mail/plain.blade.php', '{{ $code }}');
     file_put_contents($directory.'/components/button.blade.php', '@props(["label"]) <button>{{ $label }}</button>');
 
@@ -213,8 +219,9 @@ it('catches single-file and multi-file Livewire components', function (): void {
         exec('rm -rf '.escapeshellarg($directory));
     }
 
-    expect($problems)->toContain('⚡profile.blade.php')->toContain('form.blade.php')->toContain('counter/counter.php');
-    foreach (['plain.blade.php', 'button.blade.php', 'counter.blade.php'] as $innocent) {
+    expect($problems)->toContain('⚡profile.blade.php')->toContain('form.blade.php')->toContain('counter/counter.php')
+        ->toContain('titled.blade.php')->toContain('frozen.blade.php')->toContain('volt.blade.php');
+    foreach (['plain.blade.php', 'button.blade.php', 'counter.blade.php', 'page.blade.php'] as $innocent) {
         expect($problems)->not->toContain($innocent);
     }
 });

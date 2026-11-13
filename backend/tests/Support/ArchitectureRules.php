@@ -663,7 +663,7 @@ final class ArchitectureRules
 
     /**
      * Livewire components are classes (LivewireWalker finds only those). Reports single-file and multi-file
-     * components: a file with the ⚡ prefix, or one that declares an anonymous class extending Component.
+     * components: a file with the ⚡ prefix, or one in which anything extends a class named Component.
      *
      * @param  list<string>  $directories  absolute view directories; missing ones are skipped
      * @return list<string>
@@ -687,7 +687,10 @@ final class ArchitectureRules
                 $text = (string) file_get_contents($file->getPathname());
                 $relative = substr($file->getPathname(), strlen($directory) + 1);
 
-                if (str_contains($file->getFilename(), '⚡') || preg_match('/new\s+class\b[^{;]*\bextends\s+[\\\\\w]*Component\b/', $text) === 1) {
+                // `extends Component` (any namespace) anywhere in a view file: an anonymous component class, whatever
+                // sits between `new` and `class` (an attribute, `readonly`). Blade's `@extends('layout')` has no
+                // class name after it, so it does not match.
+                if (str_contains($file->getFilename(), '⚡') || preg_match('/\bextends\s+\\\\?(?:\w+\\\\)*Component\b/', $text) === 1) {
                     $problems[] = "{$relative} is a single-file or multi-file Livewire component; write a class component under a Livewire directory";
                 }
             }

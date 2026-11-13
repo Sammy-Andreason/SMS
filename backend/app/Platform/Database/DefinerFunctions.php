@@ -115,9 +115,14 @@ final class DefinerFunctions
             throw new InvalidArgumentException("[{$signature}] is not a plain list of argument names and types.");
         }
 
+        // A type may be several words (`timestamp with time zone`), so a plain return type could smuggle in a
+        // function option (`integer security invoker`); options are refused there. The table form needs no such
+        // check: it is anchored from `table (` to `)`, and its column names may be any word.
         $options = '/\b(language|security|set|as|stable|volatile|immutable|strict|cost|rows|parallel|leakproof|window|returns)\b/i';
+        $plain = preg_match("/^{$type}$/i", $returns) === 1 && preg_match($options, $returns) !== 1;
+        $table = preg_match("/^table \\({$columns}\\)$/i", $returns) === 1;
 
-        if (preg_match("/^(?:{$type}|table \\({$columns}\\))$/i", $returns) !== 1 || preg_match($options, $returns) === 1) {
+        if (! $plain && ! $table) {
             throw new InvalidArgumentException("[{$returns}] is not a plain return type.");
         }
     }
