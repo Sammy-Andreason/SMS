@@ -12,7 +12,9 @@ use App\Platform\Identity\ReconcilesLogins;
 use App\Platform\Identity\SubjectKind;
 use App\Platform\Tenancy\BelongsToSchool;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Attributes\Scope;
 use Illuminate\Database\Eloquent\Attributes\UseFactory;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -53,6 +55,17 @@ class Staff extends Model
     public function roles(): HasMany
     {
         return $this->hasMany(StaffRole::class);
+    }
+
+    /**
+     * The staff who may be chosen: not archived (the facilitator picker's and its check's rule).
+     *
+     * @param  Builder<self>  $query
+     */
+    #[Scope]
+    protected function active(Builder $query): void
+    {
+        $query->whereNull('archived_at');
     }
 
     /**

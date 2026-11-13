@@ -10,7 +10,9 @@ use App\Platform\Database\Classified;
 use App\Platform\Database\DataClass;
 use App\Platform\Tenancy\BelongsToSchool;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Attributes\Scope;
 use Illuminate\Database\Eloquent\Attributes\UseFactory;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
@@ -33,6 +35,17 @@ class Subject extends Model
     use Auditable, BelongsToSchool, HasFactory;
 
     protected $table = 'subjects';
+
+    /**
+     * The subjects that may be chosen: not archived (the picker's and SyncClassSubjects' rule).
+     *
+     * @param  Builder<self>  $query
+     */
+    #[Scope]
+    protected function active(Builder $query): void
+    {
+        $query->whereNull('archived_at');
+    }
 
     /**
      * @return array<string, string>

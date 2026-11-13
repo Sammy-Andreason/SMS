@@ -53,8 +53,9 @@ final readonly class SyncClassSubjects
 
             // An archived subject is not offered any more: a class that already has it keeps it, no class gains it.
             $linked = $existing->pluck('subject_id')->all();
-            foreach ($subjects as $subject) {
-                if ($subject->archived_at !== null && ! in_array($subject->id, $linked, true)) {
+            $choosable = Subject::query()->active()->whereKey($wanted)->pluck('id')->all();
+            foreach ($wanted as $subjectId) {
+                if (! in_array($subjectId, $choosable, true) && ! in_array($subjectId, $linked, true)) {
                     throw new FieldError('subjects', 'school.class.subject_archived');
                 }
             }

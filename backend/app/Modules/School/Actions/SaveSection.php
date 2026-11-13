@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Modules\School\Actions;
 
-use App\Modules\School\AcademicYearStatus;
 use App\Modules\School\Contracts\ClassFacilitators;
 use App\Modules\School\Models\AcademicYear;
 use App\Modules\School\Models\SchoolClass;
@@ -64,7 +63,7 @@ final readonly class SaveSection
             $id = $data['academic_year_id'] ?? null;
             $year = is_string($id) && Str::isUuid($id) ? AcademicYear::query()->find($id) : null;
             $year ?? throw new FieldError('academic_year_id', 'school.section.year_invalid');
-            if ($year->status === AcademicYearStatus::Closed) {
+            if (! AcademicYear::query()->open()->whereKey($year->id)->exists()) {
                 throw new FieldError('academic_year_id', 'school.section.year_closed');
             }
             $attributes['academic_year_id'] = $year->id;
@@ -72,7 +71,7 @@ final readonly class SaveSection
             $id = $data['class_id'] ?? null;
             $class = is_string($id) && Str::isUuid($id) ? SchoolClass::query()->find($id) : null;
             $class ?? throw new FieldError('class_id', 'school.section.class_invalid');
-            if ($class->archived_at !== null) {
+            if (! SchoolClass::query()->active()->whereKey($class->id)->exists()) {
                 throw new FieldError('class_id', 'school.section.class_archived');
             }
             $attributes['class_id'] = $class->id;

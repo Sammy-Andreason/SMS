@@ -60,10 +60,16 @@ final readonly class ReopenYear
      */
     public static function reopenableId(): ?string
     {
-        return self::latestClosed(AcademicYear::query()->where('status', AcademicYearStatus::Closed)->get())?->id;
+        $id = AcademicYear::query()->where('status', AcademicYearStatus::Closed)->orderByDesc('ends_on')->value('id');
+
+        return is_string($id) ? $id : null;
     }
 
-    /** @param  Collection<int, AcademicYear>  $years */
+    /**
+     * The closed year that ended last: the order reopenableId() asks the database for (years never overlap).
+     *
+     * @param  Collection<int, AcademicYear>  $years
+     */
     private static function latestClosed(Collection $years): ?AcademicYear
     {
         return $years->where('status', AcademicYearStatus::Closed)->sortByDesc(fn (AcademicYear $y): string => $y->ends_on->toDateString())->first();

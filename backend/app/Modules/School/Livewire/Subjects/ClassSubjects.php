@@ -78,7 +78,7 @@ class ClassSubjects extends Component
     private function options(): array
     {
         /** @var array<string, string> */
-        return Subject::query()->whereNull('archived_at')->orderBy('name')->pluck('name', 'id')->all();
+        return Subject::query()->active()->orderBy('name')->pluck('name', 'id')->all();
     }
 
     /** @return list<string> the subjects the class is taught now */

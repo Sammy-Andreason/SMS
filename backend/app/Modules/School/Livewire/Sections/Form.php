@@ -122,13 +122,13 @@ class Form extends Component
     private static function openYears(): array
     {
         /** @var array<string, string> */
-        return AcademicYear::query()->where('status', '<>', AcademicYearStatus::Closed)->orderByDesc('starts_on')->pluck('name', 'id')->all();
+        return AcademicYear::query()->open()->orderByDesc('starts_on')->pluck('name', 'id')->all();
     }
 
     /** @return array<string, string> the school's classes that are not archived, in display order */
     private static function openClasses(): array
     {
         /** @var array<string, string> */
-        return SchoolClass::query()->whereNull('archived_at')->orderBy('position')->orderBy('name')->pluck('name', 'id')->all();
+        return SchoolClass::query()->active()->orderBy('position')->orderBy('name')->pluck('name', 'id')->all();
     }
 }
