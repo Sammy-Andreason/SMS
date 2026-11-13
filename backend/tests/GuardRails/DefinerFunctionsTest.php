@@ -147,3 +147,85 @@ it('creates the three identity functions owned by sms_definer', function () {
     expect(dbStrings("select proname::text from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and prosecdef and pg_get_userbyid(proowner) = 'sms_definer' and proname like 'identity\\_%' order by proname"))
         ->toBe(['identity_contact_known', 'identity_matches_for_contact', 'identity_schools_for_user']);
 });
+
+/**
+ * Runs the callback with DefinerFunctions working on the owner connection, as it does in a migration. What it
+ * creates is really committed (the owner connection is outside the test's transaction), so callers clean up.
+ */
+function asMigration(callable $callback): void
+{
+    $default = DB::getDefaultConnection();
+    DB::setDefaultConnection('pgsql_owner');
+
+    try {
+        $callback();
+    } finally {
+        DB::setDefaultConnection($default);
+    }
+}
+
+/** @return list<string> */
+function overloadsOf(string $function): array
+{
+    return dbStrings("select p.oid::regprocedure::text from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = ? order by 1", [$function]);
+}
+
+it('replaces every overload when a function is created again with another signature', function () {
+    asMigration(function (): void {
+        try {
+            DefinerFunctions::create('fixture_overloaded', 'p_a integer', 'integer', 'select p_a');
+            DefinerFunctions::create('fixture_overloaded', 'p_a text, p_b text', 'text', 'select p_a || p_b');
+
+            // The old one-argument version must not stay callable beside the new one.
+            expect(overloadsOf('fixture_overloaded'))->toBe(['fixture_overloaded(text,text)']);
+        } finally {
+            DefinerFunctions::drop('fixture_overloaded');
+        }
+
+        expect(overloadsOf('fixture_overloaded'))->toBe([]);
+    });
+});
+
+it('can allow a lookup twice, and take it away again', function () {
+    asMigration(function (): void {
+        $policies = fn (): array => dbStrings("select policyname from pg_policies where tablename = 'fixture_lookup_probe' order by 1");
+        $mayRead = fn (): bool => DB::scalar("select has_table_privilege('sms_definer', 'public.fixture_lookup_probe', 'SELECT')") === true;
+
+        DB::statement('create table fixture_lookup_probe (id uuid primary key)');
+
+        try {
+            DefinerFunctions::allowLookup('fixture_lookup_probe');
+            DefinerFunctions::allowLookup('fixture_lookup_probe');
+            expect($policies())->toBe(['definer_lookup'])->and($mayRead())->toBeTrue();
+
+            DefinerFunctions::disallowLookup('fixture_lookup_probe');
+            DefinerFunctions::disallowLookup('fixture_lookup_probe');
+            expect($policies())->toBe([])->and($mayRead())->toBeFalse();
+        } finally {
+            DB::statement('drop table fixture_lookup_probe');
+        }
+    });
+});
+
+it('refuses a signature or return type that is more than a list of names and types', function (string $signature, string $returns) {
+    expect(fn () => DefinerFunctions::create('fixture_shape', $signature, $returns, 'select 1'))
+        ->toThrow(InvalidArgumentException::class);
+})->with([
+    'statement in the signature' => ['p_a integer); drop table schools; --', 'integer'],
+    'default expression' => ['p_a integer default (select 1)', 'integer'],
+    'quote in the signature' => ["p_a text default 'x'", 'integer'],
+    'statement in the return type' => ['p_a integer', 'integer language sql as $$ select 1 $$; --'],
+    'security option smuggled into the return type' => ['', 'integer security invoker'],
+    'unbalanced table' => ['', 'table (a uuid'],
+]);
+
+it('accepts the signatures and return types the real functions use', function (string $signature, string $returns) {
+    DefinerFunctions::assertShape($signature, $returns);
+    expect(true)->toBeTrue();
+})->with([
+    ['', 'boolean'],
+    ['p_type text, p_value text', 'boolean'],
+    ['p_user_id uuid', 'table (school_id uuid, subject_kind text)'],
+    ['', 'table (school_id uuid, name text)'],
+    ['p_ids uuid[], p_since timestamp with time zone', 'TABLE (school_id uuid, total bigint)'],
+]);

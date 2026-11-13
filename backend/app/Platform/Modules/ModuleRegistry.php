@@ -37,4 +37,29 @@ final class ModuleRegistry
 
         return $manifests;
     }
+
+    /**
+     * The `Database/Migrations` directory of every module that has one, in module order. The Platform registers
+     * them with the migrator (AppServiceProvider), so `php artisan migrate` and `composer test` run the same
+     * files and a module registers nothing itself.
+     *
+     * @return list<string> absolute paths
+     */
+    public static function migrationPaths(): array
+    {
+        $files = glob(app_path('Modules/*/module.php'));
+        $files = $files === false ? [] : $files;
+        sort($files);
+
+        $paths = [];
+        foreach ($files as $file) {
+            $path = realpath(dirname($file).'/Database/Migrations');
+
+            if ($path !== false && is_dir($path)) {
+                $paths[] = $path;
+            }
+        }
+
+        return $paths;
+    }
 }

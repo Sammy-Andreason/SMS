@@ -11,9 +11,18 @@ jobs:
       run:
         working-directory: backend
 
+    # Two Postgres majors: 17 is what development runs on today, `latest` is what production will run
+    # (the plan says latest and unpinned). Drop the 17 entry once development has moved to the latest major.
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ['17', 'latest']
+
+    name: backend (Postgres ${{ matrix.postgres }})
+
     services:
       postgres:
-        image: postgres:latest
+        image: postgres:${{ matrix.postgres }}
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -26,7 +35,8 @@ jobs:
           --health-retries 10
 
     env:
-      # Read by psql in bin/setup-db.sh (superuser) and nowhere else.
+      # The superuser connection of bin/setup-db.sh, and of every psql the steps below run. PGPASSWORD is the
+      # superuser's password; the application's own roles (sms_owner, sms_app) take theirs from the .env files.
       SMS_DB_SUPERUSER: postgres
       SMS_DB_HOST: 127.0.0.1
       SMS_DB_PORT: 5432
@@ -59,8 +69,18 @@ jobs:
       - name: Create the database roles and databases
         run: bin/setup-db.sh
 
+      # The real migration path: a plain migrate of the `sms` database, as a deploy runs it. The test run
+      # below uses migrate:fresh on `sms_test`; both read the same registered paths, and this proves the first.
+      - name: Migrate the application database
+        run: |
+          php artisan migrate --database=pgsql_owner --force
+          php artisan migrate:status --database=pgsql_owner
+
       - name: Tests
         run: composer test
+
+      - name: Tests in parallel
+        run: composer test -- --parallel
 
       - name: Static analysis (Larastan, maximum level)
         run: composer analyse

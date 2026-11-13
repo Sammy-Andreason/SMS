@@ -21,6 +21,12 @@ use InvalidArgumentException;
  */
 final class BlueprintMacros
 {
+    /**
+     * The ARCHITECTURE 2.2 predicate of every tenant_isolation policy (USING and WITH CHECK). SchemaInspector
+     * compares each table's stored policy with this, so it is written in one place only.
+     */
+    public const string TENANT_PREDICATE = "school_id = (select nullif(current_setting('app.school_id', true), '')::uuid)";
+
     public static function register(): void
     {
         self::registerGrammar();
@@ -32,7 +38,7 @@ final class BlueprintMacros
         PostgresGrammar::macro('compileTenantPolicy', function (Blueprint $blueprint, Fluent $command): array {
             /** @var PostgresGrammar $this */
             $table = $this->wrapTable($blueprint);
-            $isCurrentSchool = "school_id = (select nullif(current_setting('app.school_id', true), '')::uuid)";
+            $isCurrentSchool = BlueprintMacros::TENANT_PREDICATE;
 
             return [
                 "alter table {$table} enable row level security",
@@ -49,7 +55,8 @@ final class BlueprintMacros
             $name = fn (string $suffix): string => $this->wrap($blueprint->getTable().'_'.$suffix);
 
             return [
-                "alter table {$table} add constraint {$name('email_normalised')} check (email is null or email = lower(btrim(email)))",
+                // No whitespace anywhere (btrim alone would let a tab, a newline or an inner space through).
+                "alter table {$table} add constraint {$name('email_normalised')} check (email is null or (email = lower(email) and email !~ '\\s'))",
                 "alter table {$table} add constraint {$name('phone_e164')} check (phone is null or phone ~ '^\\+975(16|17|77)[0-9]{6}$')",
             ];
         });

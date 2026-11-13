@@ -22,6 +22,6 @@ return new class extends Migration
 
     public function down(): void
     {
-        DefinerFunctions::drop('fixture_all_parents', '');
+        DefinerFunctions::drop('fixture_all_parents');
     }
 };

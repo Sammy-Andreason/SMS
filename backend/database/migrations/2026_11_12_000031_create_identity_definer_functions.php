@@ -62,9 +62,9 @@ return new class extends Migration
 
     public function down(): void
     {
-        DefinerFunctions::drop('identity_schools_for_user', 'p_user_id uuid');
-        DefinerFunctions::drop('identity_matches_for_contact', 'p_type text, p_value text');
-        DefinerFunctions::drop('identity_contact_known', 'p_type text, p_value text');
+        DefinerFunctions::drop('identity_schools_for_user');
+        DefinerFunctions::drop('identity_matches_for_contact');
+        DefinerFunctions::drop('identity_contact_known');
         DB::statement('revoke select (id, is_active) on table public.schools from sms_definer');
     }
 };

@@ -129,7 +129,7 @@ it('rejects contacts that are not stored normalised', function (string $table, a
     $cases = [];
 
     foreach ($people as $table => $row) {
-        foreach (['email' => ['Pema@Example.com', ' pema@example.com'], 'phone' => ['17123456', '+97518123456', '+975171234567', '+975 17123456']] as $column => $values) {
+        foreach (['email' => ['Pema@Example.com', ' pema@example.com', "pema@example.com\t", "\npema@example.com", 'pe ma@example.com'], 'phone' => ['17123456', '+97518123456', '+975171234567', '+975 17123456']] as $column => $values) {
             foreach ($values as $value) {
                 $cases["{$table}.{$column} {$value}"] = [$table, $row, $column, $value];
             }

@@ -29,8 +29,5 @@ class PeopleServiceProvider extends ServiceProvider
             'people.guardian' => Guardian::class,
             'people.student' => Student::class,
         ]);
-
-        // `composer test` names this path explicitly, because migrate --path ignores loaded paths.
-        $this->loadMigrationsFrom(__DIR__.'/Database/Migrations');
     }
 }

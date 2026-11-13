@@ -37,9 +37,6 @@ final class SchemaInspector
     /** Log tables nothing may reference by foreign key (check 8): the three named in ARCHITECTURE 9. A prefix such as platform_ or fixture_ still matches. */
     private const string LOG_TABLE_PATTERN = '/(^|_)(notifications|audit_events|attendance_mark_events)$/';
 
-    /** The §2.2 expression, as Postgres stores it in pg_policies.qual and with_check. */
-    private const string TENANT_POLICY_EXPRESSION = "(school_id = ( SELECT (NULLIF(current_setting('app.school_id'::text, true), ''::text))::uuid AS \"nullif\"))";
-
     private const string APP_ROLE = 'sms_app';
 
     private const string DEFINER_ROLE = 'sms_definer';
@@ -208,11 +205,14 @@ final class SchemaInspector
                 $exact = self::text($policy, 'cmd') === 'ALL'
                     && self::text($policy, 'permissive') === 'PERMISSIVE'
                     && self::text($policy, 'roles') === '{public}'
-                    && self::text($policy, 'qual') === self::TENANT_POLICY_EXPRESSION
-                    && self::text($policy, 'with_check') === self::TENANT_POLICY_EXPRESSION;
+                    && self::isTenantPredicate(self::text($policy, 'qual'))
+                    && self::isTenantPredicate(self::text($policy, 'with_check'));
 
                 if (! $exact) {
-                    $report($table, 'check 1: tenant_isolation must be PERMISSIVE FOR ALL TO public with the exact school_id USING and WITH CHECK expression');
+                    // The stored text is printed so a deparse difference on a new Postgres major can be read off CI.
+                    $report($table, 'check 1: tenant_isolation must be PERMISSIVE FOR ALL TO public with the exact school_id USING and WITH CHECK expression'
+                        .' (found '.self::text($policy, 'permissive').' FOR '.self::text($policy, 'cmd').' TO '.self::text($policy, 'roles')
+                        .' USING '.self::text($policy, 'qual').' WITH CHECK '.self::text($policy, 'with_check').')');
                 }
 
                 continue;
@@ -254,6 +254,32 @@ final class SchemaInspector
         if (! $hasUnique) {
             $report($table, 'check 1: missing unique(school_id, id)');
         }
+    }
+
+    /**
+     * Whether a policy expression, as Postgres prints it (pg_policies.qual / with_check), is the tenant
+     * predicate of BlueprintMacros::TENANT_PREDICATE. Postgres stores a parsed tree and prints it back in its own
+     * words, which differ from what was written and may differ between major versions, so both sides are
+     * normalised before they are compared.
+     */
+    public static function isTenantPredicate(string $printed): bool
+    {
+        return $printed !== '' && self::normalisePredicate($printed) === self::normalisePredicate(BlueprintMacros::TENANT_PREDICATE);
+    }
+
+    /**
+     * Drops only what carries no meaning in this one expression: letter case, whitespace, the `::text` casts
+     * Postgres adds to string literals, the column alias it gives the sub-select, and parentheses. Every token
+     * that decides who may see a row (the column, the operator, the setting name, the `true` that tolerates a
+     * missing setting, the empty string, the uuid cast) stays, so a weaker predicate cannot come out equal.
+     */
+    private static function normalisePredicate(string $expression): string
+    {
+        $text = strtolower($expression);
+        $text = (string) preg_replace('/\s+as\s+"?nullif"?/', '', $text);
+        $text = str_replace('::text', '', $text);
+
+        return (string) preg_replace('/[\s()]+/', '', $text);
     }
 
     /**

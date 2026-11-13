@@ -51,6 +51,11 @@ class AppServiceProvider extends ServiceProvider
 
         AuditContext::listen();
 
+        // The one place migrations are registered (beside database/migrations): every module's directory, plus
+        // the test fixtures while running tests. `composer test` runs migrate:fresh with no --path, so it runs
+        // exactly what `php artisan migrate` runs.
+        $this->loadMigrationsFrom(self::migrationPaths($this->app->runningUnitTests()));
+
         // Every permission is a Gate ability answered by the request's AccessContext (ResolveSchool binds it).
         $this->app->make(PermissionRegistry::class)->defineGates();
 
@@ -62,5 +67,13 @@ class AppServiceProvider extends ServiceProvider
         Event::listen(ConnectionEstablished::class, function (ConnectionEstablished $event): void {
             $this->app->make(CurrentSchool::class)->reapplyTo($event);
         });
+    }
+
+    /**
+     * @return list<string>
+     */
+    public static function migrationPaths(bool $testing): array
+    {
+        return [...ModuleRegistry::migrationPaths(), ...($testing ? [base_path('tests/Fixtures/Migrations')] : [])];
     }
 }
