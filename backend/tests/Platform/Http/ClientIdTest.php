@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Platform\Authorization\Role;
 use App\Platform\Http\CreatesWithClientId;
 use App\Platform\Identity\Models\User;
 use Illuminate\Http\JsonResponse;
@@ -10,6 +11,7 @@ use Illuminate\Http\Resources\Json\JsonResource;
 use Illuminate\Support\Str;
 use Laravel\Sanctum\Sanctum;
 use Tests\Fixtures\Models\FixtureParent;
+use Tests\Support\ActsInSchool;
 use Tests\Support\Fixtures;
 
 beforeEach(function (): void {
@@ -19,6 +21,7 @@ beforeEach(function (): void {
 
 it('creates with a client id and returns the same resource on repeat', function (): void {
     [$a] = twoSchools();
+    Sanctum::actingAs(ActsInSchool::userWithRole($a, Role::SchoolAdmin));
     $id = (string) Str::uuid7();
 
     http()->postJson("/api/v1/schools/{$a->id}/fixture/things", ['id' => $id, 'name' => 'First'])
@@ -35,6 +38,7 @@ it('creates with a client id and returns the same resource on repeat', function 
 
 it('answers 409 when the client id belongs to a row the school cannot see', function (): void {
     [$a, $b] = twoSchools();
+    Sanctum::actingAs(ActsInSchool::userWithRole($a, Role::SchoolAdmin));
     $id = (string) Str::uuid7();
     inSchool($b, fn () => FixtureParent::factory()->create(['name' => 'Other school secret'])->forceFill(['id' => $id])->save());
     inSchool($b, fn () => expect(FixtureParent::query()->whereKey($id)->exists())->toBeTrue());
@@ -53,6 +57,7 @@ it('answers 409 when the client id belongs to a row the school cannot see', func
 
 it('generates the id when none is sent and rejects one that is not UUIDv7', function (): void {
     [$a] = twoSchools();
+    Sanctum::actingAs(ActsInSchool::userWithRole($a, Role::SchoolAdmin));
 
     $id = http()->postJson("/api/v1/schools/{$a->id}/fixture/things", ['name' => 'No id'])->assertCreated()->json('data.id');
     expect($id)->toBeString()->and(Str::isUuid($id, 7))->toBeTrue();

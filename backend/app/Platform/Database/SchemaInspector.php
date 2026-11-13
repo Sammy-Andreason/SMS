@@ -6,6 +6,7 @@ namespace App\Platform\Database;
 
 use BackedEnum;
 use Illuminate\Support\Facades\DB;
+use InvalidArgumentException;
 
 /**
  * Walks the Postgres catalogue and reports every schema convention a table breaks
@@ -340,14 +341,25 @@ final class SchemaInspector
             }
 
             $enum = substr($column['comment'], strlen('enum:'));
+            $parts = explode('::', $enum, 2);
+            $class = $parts[0];
+            $method = $parts[1] ?? null;
 
-            if (! enum_exists($enum) || ! is_subclass_of($enum, BackedEnum::class)) {
+            if (! enum_exists($class) || ! is_subclass_of($class, BackedEnum::class)) {
                 $report($table, "check 7: column [{$name}] names [{$enum}], which is not a backed enum");
 
                 continue;
             }
 
-            $expected = array_map(fn (BackedEnum $case): string => (string) $case->value, $enum::cases());
+            try {
+                $cases = EnumCases::of($class, $method);
+            } catch (InvalidArgumentException $e) {
+                $report($table, "check 7: column [{$name}]: {$e->getMessage()}");
+
+                continue;
+            }
+
+            $expected = array_map(fn (BackedEnum $case): string => (string) $case->value, $cases);
             sort($expected);
             $matches = false;
             $actualSets = [];

@@ -125,15 +125,16 @@ final class BlueprintMacros
             $this->addCommand('contactChecks');
         });
 
-        // A text column limited to the values of a backed enum.
-        Blueprint::macro('enum_check', function (string $column, string $enum): ColumnDefinition {
+        // A text column limited to the values of a backed enum, or to the subset a static method of the enum
+        // returns ($cases, e.g. Role::staff). The comment records which, so check 7 can spot drift either way.
+        Blueprint::macro('enum_check', function (string $column, string $enum, ?string $cases = null): ColumnDefinition {
             /** @var Blueprint $this */
             /** @var class-string<BackedEnum> $enum */
             $definition = $this->text($column);
             $this->addCommand('enumCheck', [
                 'column' => $column,
-                'enum' => $enum,
-                'values' => array_map(fn (BackedEnum $case): string => (string) $case->value, $enum::cases()),
+                'enum' => $cases === null ? $enum : "{$enum}::{$cases}",
+                'values' => array_map(fn (BackedEnum $case): string => (string) $case->value, EnumCases::of($enum, $cases)),
             ]);
 
             return $definition;

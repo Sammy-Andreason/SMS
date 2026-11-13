@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Providers;
 
+use App\Platform\Authorization\PermissionRegistry;
 use App\Platform\Database\BlueprintMacros;
 use App\Platform\Identity\Console\MakePlatformOwner;
 use App\Platform\Identity\LoginCodeService;
@@ -21,6 +22,8 @@ class AppServiceProvider extends ServiceProvider
     {
         $this->app->scoped(CurrentSchool::class);
         $this->app->scoped(LoginCodeService::class);
+        // Built once from the manifests (static data); tests bind their own with fixture manifests added.
+        $this->app->singleton(PermissionRegistry::class, fn (): PermissionRegistry => new PermissionRegistry(ModuleRegistry::all()));
         $this->app->bind(SmsSender::class, fn (): SmsSender => match (config('sms.driver')) {
             // Log texts would put live login codes in storage/logs/sms.log.
             'log' => $this->app->isProduction()
@@ -37,6 +40,9 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         BlueprintMacros::register();
+
+        // Every permission is a Gate ability answered by the request's AccessContext (ResolveSchool binds it).
+        $this->app->make(PermissionRegistry::class)->defineGates();
 
         if ($this->app->runningInConsole()) {
             $this->commands([MakePlatformOwner::class]);

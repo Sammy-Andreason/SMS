@@ -2,6 +2,9 @@
 
 declare(strict_types=1);
 
+use App\Platform\Authorization\Role;
+use App\Platform\Database\EnumCases;
+use App\Platform\Database\SchemaInspector;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
 use Illuminate\Database\QueryException;
@@ -43,4 +46,27 @@ it('writes an enum comment on the column and doubles single quotes in the CHECK 
 
     // And the comment on a real fixture column is what the schema inspector reads.
     expect(dbStrings("select col_description('fixture_parents'::regclass, attnum) from pg_attribute where attrelid = 'fixture_parents'::regclass and attname = 'status'"))->toBe(['enum:Tests\Fixtures\Models\FixtureStatus']);
+});
+
+it('limits a column to the subset an enum method returns, and records the method for check 7', function (): void {
+    $connection = DB::connection('pgsql_owner');
+    $connection->getSchemaBuilder(); // loads the schema grammar
+    $blueprint = new Blueprint($connection, 'subset_things');
+    $blueprint->create();
+    $blueprint->enum_check('role', Role::class, 'staff');
+
+    $sql = implode("\n", array_filter($blueprint->toSql(), is_string(...)));
+
+    expect($sql)->toContain("check (\"role\" in ('school_admin', 'principal', 'accountant', 'facilitator', 'librarian'))");
+    expect($sql)->toContain("is 'enum:App\\Platform\\Authorization\\Role::staff'");
+    expect(str_contains($sql, "'parent'"))->toBeFalse();
+
+    // staff_roles is built this way, and the inspector accepts it (it compares against Role::staff()).
+    expect(dbStrings("select col_description('staff_roles'::regclass, attnum) from pg_attribute where attrelid = 'staff_roles'::regclass and attname = 'role'"))
+        ->toBe(['enum:App\\Platform\\Authorization\\Role::staff']);
+    expect(SchemaInspector::violations(['staff_roles']))->toBe([]);
+});
+
+it('reports an enum comment that names a method the enum does not have', function (): void {
+    expect(fn () => EnumCases::of(Role::class, 'nope'))->toThrow(InvalidArgumentException::class, 'Role::nope');
 });

@@ -1,0 +1,111 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\People\Models\Guardian;
+use App\Modules\People\Models\Staff;
+use App\Modules\People\Models\StaffRole;
+use App\Modules\People\Models\Student;
+use App\Platform\Authorization\AccessContext;
+use App\Platform\Authorization\Role;
+use App\Platform\Authorization\SchoolAccess;
+use App\Platform\Identity\IdentityBinder;
+use App\Platform\Identity\Models\User;
+use App\Platform\Tenancy\Models\School;
+use Tests\Support\ActsInSchool;
+
+function accessIn(School $school, User $user): AccessContext
+{
+    return inSchool($school, fn (): AccessContext => app(SchoolAccess::class)->resolve($user, $school->fresh() ?? $school));
+}
+
+/** @return list<string> */
+function roleValues(AccessContext $access): array
+{
+    return array_map(fn (Role $role): string => $role->value, $access->roles);
+}
+
+it('gives staff roles in the bound school only', function (): void {
+    [$a, $b] = twoSchools();
+    $staff = inSchool($a, function (): Staff {
+        $staff = Staff::factory()->create(['email' => 'dorji@example.com']);
+        StaffRole::factory()->create(['staff_id' => $staff->id, 'role' => Role::Librarian]);
+        StaffRole::factory()->create(['staff_id' => $staff->id, 'role' => Role::Facilitator]);
+
+        return $staff;
+    });
+    // B has a staff record with the same name but another contact: no binding, so no roles there.
+    inSchool($b, fn () => StaffRole::factory()->create(['staff_id' => Staff::factory()->create(['email' => 'other@example.com'])->id, 'role' => Role::SchoolAdmin]));
+
+    $user = app(IdentityBinder::class)->onVerified(identifierOf('dorji@example.com'));
+
+    $inA = accessIn($a, $user);
+    expect(roleValues($inA))->toBe(['facilitator', 'librarian'])
+        ->and($inA->staffId)->toBe($staff->id)
+        ->and($inA->guardianIds)->toBe([])
+        ->and($inA->studentId)->toBeNull()
+        ->and($inA->can('app.sections.view'))->toBeTrue()
+        ->and($inA->can('people.staff.manage'))->toBeFalse();
+
+    $inB = accessIn($b, $user);
+    expect($inB->roles)->toBe([])->and($inB->staffId)->toBeNull()->and($inB->can('school.structure.view'))->toBeFalse();
+});
+
+it('derives parent from a guardian binding and student from a login-enabled student binding', function (): void {
+    [$a] = twoSchools();
+    [$guardian, $student, $disabled] = inSchool($a, fn (): array => [
+        Guardian::factory()->create(['phone' => '+97517100001']),
+        Student::factory()->create(['phone' => '+97517100001', 'login_enabled' => true]),
+        Student::factory()->create(['phone' => '+97517100001', 'login_enabled' => false]),
+    ]);
+
+    $user = app(IdentityBinder::class)->onVerified(identifierOf('17100001'));
+    $access = accessIn($a, $user);
+
+    expect(roleValues($access))->toBe(['parent', 'student'])
+        ->and($access->guardianIds)->toBe([$guardian->id])
+        ->and($access->studentId)->toBe($student->id)
+        ->and($access->staffId)->toBeNull()
+        ->and($access->can('app.children.view'))->toBeTrue()
+        ->and($access->can('app.student.self'))->toBeTrue()
+        ->and($disabled->id)->not->toBe($access->studentId);
+});
+
+it('gives no roles in a deactivated school', function (): void {
+    [$a] = twoSchools();
+    $user = ActsInSchool::userWithRole($a, Role::SchoolAdmin);
+    expect(roleValues(accessIn($a, $user)))->toBe(['school_admin']);
+
+    $a->forceFill(['is_active' => false])->save();
+
+    expect(accessIn($a, $user)->roles)->toBe([]);
+});
+
+it('gives no student role once login_enabled is switched off', function (): void {
+    [$a] = twoSchools();
+    $user = ActsInSchool::userWithRole($a, Role::Student);
+    expect(roleValues(accessIn($a, $user)))->toBe(['student']);
+
+    // Switched off directly: the binding is still there, the role must still go.
+    inSchool($a, fn () => Student::query()->update(['login_enabled' => false]));
+
+    $access = accessIn($a, $user);
+    expect($access->roles)->toBe([])->and($access->studentId)->toBeNull();
+});
+
+it('gives no staff role once the staff member is archived, even with the binding left in place', function (): void {
+    [$a] = twoSchools();
+    $user = ActsInSchool::userWithRole($a, Role::Facilitator);
+
+    inSchool($a, fn () => Staff::query()->update(['archived_at' => now()]));
+
+    expect(accessIn($a, $user)->roles)->toBe([]);
+});
+
+it('must be called with the school as the current school', function (): void {
+    [$a, $b] = twoSchools();
+    $user = User::factory()->create();
+
+    expect(fn () => app(SchoolAccess::class)->resolve($user, $a))->toThrow(LogicException::class);
+    expect(fn () => inSchool($b, fn () => app(SchoolAccess::class)->resolve($user, $a)))->toThrow(LogicException::class);
+});

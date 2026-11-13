@@ -20,6 +20,11 @@ final class FixtureThingController
         return CursorPage::respond(FixtureParent::query(), $request, FixtureThingResource::class);
     }
 
+    public function show(FixtureParent $thing): FixtureThingResource
+    {
+        return new FixtureThingResource($thing);
+    }
+
     public function store(Request $request): JsonResponse
     {
         $request->validate(['name' => ['required', 'string', 'max:100']]);

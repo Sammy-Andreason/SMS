@@ -4,8 +4,15 @@ declare(strict_types=1);
 
 namespace Tests\Support;
 
+use App\Platform\Tenancy\CurrentSchool;
+use App\Platform\Tenancy\Models\School;
+use Illuminate\Database\Eloquent\Factories\Factory;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Routing\Route;
 use Illuminate\Support\Facades\Route as RouteFacade;
+use LogicException;
+use ReflectionNamedType;
+use ReflectionParameter;
 
 /**
  * Finds the routes that belong to one school: API `/api/v1/schools/{school}/...` and
@@ -13,6 +20,9 @@ use Illuminate\Support\Facades\Route as RouteFacade;
  */
 final class RouteWalker
 {
+    /** Middleware that sets the school and resolves access. Task 12 adds the web one (SetSchoolTenant). */
+    public const array TENANT_MIDDLEWARE = ['school'];
+
     /**
      * @return list<Route>
      */
@@ -29,15 +39,121 @@ final class RouteWalker
         return $routes;
     }
 
+    /**
+     * The school routes the dynamic suites probe: those passing the static checks (a `can:` permission and a
+     * tenant middleware). The rest are reported by the static checks, so nothing is silently skipped.
+     *
+     * @return list<Route>
+     */
+    public static function probeableRoutes(): array
+    {
+        return array_values(array_filter(
+            self::schoolRoutes(),
+            fn (Route $route): bool => self::declaresPermission($route) && self::runsTenantMiddleware($route),
+        ));
+    }
+
     /** Whether the route declares a permission through a `can:` middleware. */
     public static function declaresPermission(Route $route): bool
     {
+        return self::permissionOf($route) !== null;
+    }
+
+    /** The ability of the route's `can:` middleware (without any model arguments), if it has one. */
+    public static function permissionOf(Route $route): ?string
+    {
         foreach ($route->gatherMiddleware() as $middleware) {
             if (is_string($middleware) && str_starts_with($middleware, 'can:') && strlen($middleware) > 4) {
+                return explode(',', substr($middleware, 4))[0];
+            }
+        }
+
+        return null;
+    }
+
+    public static function runsTenantMiddleware(Route $route): bool
+    {
+        foreach ($route->gatherMiddleware() as $middleware) {
+            if (is_string($middleware) && in_array($middleware, self::TENANT_MIDDLEWARE, true)) {
                 return true;
             }
         }
 
         return false;
+    }
+
+    /** The first method other than HEAD. */
+    public static function method(Route $route): string
+    {
+        foreach ($route->methods() as $method) {
+            if ($method !== 'HEAD') {
+                return $method;
+            }
+        }
+
+        return 'GET';
+    }
+
+    /**
+     * The route's model parameters (other than the school), from the action's signature.
+     *
+     * @return array<string, class-string<Model>> parameter name => model class
+     */
+    public static function modelParameters(Route $route): array
+    {
+        $models = [];
+
+        foreach ($route->signatureParameters(['subClass' => Model::class]) as $parameter) {
+            $type = $parameter instanceof ReflectionParameter ? $parameter->getType() : null;
+            $class = $type instanceof ReflectionNamedType ? $type->getName() : null;
+
+            if ($parameter instanceof ReflectionParameter && is_string($class) && is_subclass_of($class, Model::class) && $class !== School::class) {
+                $models[$parameter->getName()] = $class;
+            }
+        }
+
+        return $models;
+    }
+
+    /**
+     * The path of the route for $school, with a fresh record of that school for every model parameter (or the
+     * given records).
+     *
+     * @param  array<string, Model>  $records  parameter name => record to use instead of a new one
+     */
+    public static function pathFor(Route $route, School $school, array $records = []): string
+    {
+        $path = '/'.$route->uri();
+
+        foreach (self::modelParameters($route) as $name => $class) {
+            $record = $records[$name] ?? self::makeIn($school, $class);
+            $key = $record->getRouteKey();
+            $path = str_replace('{'.$name.'}', is_string($key) || is_int($key) ? (string) $key : throw new LogicException("[{$class}] has no route key."), $path);
+        }
+
+        $key = $route->bindingFieldFor('school') === 'slug' ? $school->slug : $school->id;
+
+        return str_replace('{school}', $key, $path);
+    }
+
+    /**
+     * A persisted record of $class in $school, from its factory.
+     *
+     * @param  class-string<Model>  $class
+     */
+    public static function makeIn(School $school, string $class): Model
+    {
+        return app(CurrentSchool::class)->run($school, function () use ($class): Model {
+            $make = [$class, 'factory'];
+            $factory = is_callable($make) ? $make() : null;
+
+            if (! $factory instanceof Factory) {
+                throw new LogicException("[{$class}] needs a factory for the route walkers.");
+            }
+
+            $model = $factory->create();
+
+            return $model instanceof $class ? $model : throw new LogicException("[{$class}] factory made something else.");
+        });
     }
 }

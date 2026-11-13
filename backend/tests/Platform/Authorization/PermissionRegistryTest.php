@@ -1,0 +1,110 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Platform\Authorization\AccessContext;
+use App\Platform\Authorization\PermissionRegistry;
+use App\Platform\Authorization\Role;
+use App\Platform\Identity\Models\User;
+use App\Platform\Modules\ModuleManifest;
+use Illuminate\Support\Facades\Gate;
+use Tests\Fixtures\Modules\Good\GoodServiceProvider;
+
+function registry(): PermissionRegistry
+{
+    return app(PermissionRegistry::class);
+}
+
+/** @param  list<Role>  $roles */
+function contextWith(array $roles): AccessContext
+{
+    return new AccessContext($roles, null, [], null, registry());
+}
+
+it('grants facilitator app.sections.view and denies people.staff.manage', function (): void {
+    expect(registry()->allows(Role::Facilitator, 'app.sections.view'))->toBeTrue()
+        ->and(registry()->allows(Role::Facilitator, 'people.staff.manage'))->toBeFalse()
+        ->and(registry()->allows(Role::Facilitator, 'no.such.permission'))->toBeFalse();
+});
+
+it('maps every role exactly as Stage 1 specifies', function (): void {
+    $admin = [
+        'people.enrolment.promote', 'people.staff.manage', 'people.staff.view', 'people.student.import',
+        'people.student.manage', 'people.student.view', 'platform.support.manage', 'school.class.manage',
+        'school.structure.view', 'school.subject.manage', 'school.year.manage',
+    ];
+
+    expect(registry()->map())->toBe([
+        'school_admin' => $admin,
+        'principal' => ['people.staff.view', 'people.student.view', 'school.structure.view'],
+        'accountant' => ['school.structure.view'],
+        'facilitator' => ['app.sections.view', 'people.student.view', 'school.structure.view'],
+        'librarian' => ['school.structure.view'],
+        'parent' => ['app.children.view'],
+        'student' => ['app.student.self'],
+        'support' => array_values(array_diff($admin, ['platform.support.manage'])),
+    ]);
+
+    expect(array_keys(registry()->permissions()))->toEqualCanonicalizing([
+        'school.year.manage', 'school.class.manage', 'school.subject.manage', 'school.structure.view',
+        'people.staff.view', 'people.staff.manage', 'people.student.view', 'people.student.manage',
+        'people.student.import', 'people.enrolment.promote', 'platform.support.manage',
+        'app.children.view', 'app.sections.view', 'app.student.self',
+    ]);
+});
+
+it('has a translation for every permission label', function (): void {
+    $json = json_decode((string) file_get_contents(lang_path('en.json')), true);
+    $strings = is_array($json) ? $json : [];
+
+    $missing = array_values(array_filter(
+        registry()->permissions(),
+        fn (string $label): bool => ! is_string($strings[$label] ?? null) || $strings[$label] === '',
+    ));
+
+    expect(registry()->permissions())->not->toBeEmpty()
+        ->and($missing)->toBe([]);
+});
+
+it('defines each permission as a Gate ability resolved against the current AccessContext', function (): void {
+    $user = User::factory()->create();
+
+    foreach (array_keys(registry()->permissions()) as $permission) {
+        expect(Gate::has($permission))->toBeTrue();
+    }
+
+    // No context bound (no school request): everything is denied.
+    expect(Gate::forUser($user)->allows('app.sections.view'))->toBeFalse();
+
+    app()->instance(AccessContext::class, contextWith([Role::Facilitator]));
+    expect(Gate::forUser($user)->allows('app.sections.view'))->toBeTrue()
+        ->and(Gate::forUser($user)->allows('people.staff.manage'))->toBeFalse();
+
+    app()->instance(AccessContext::class, contextWith([Role::Facilitator, Role::Principal]));
+    expect(Gate::forUser($user)->allows('people.staff.view'))->toBeTrue();
+
+    app()->instance(AccessContext::class, contextWith([]));
+    expect(Gate::forUser($user)->allows('school.structure.view'))->toBeFalse();
+});
+
+it('refuses a grant of an undeclared permission, a non-role key and a permission declared twice', function (): void {
+    $manifest = fn (array $permissions, array $grants): ModuleManifest => ModuleManifest::fromArray([
+        'key' => 'probe', 'tier' => 'feature', 'permissions' => $permissions, 'roleGrants' => $grants,
+        'provider' => GoodServiceProvider::class,
+    ]);
+
+    expect(fn () => new PermissionRegistry([$manifest(['a.b.c' => 'x'], ['facilitator' => ['a.b.d']])]))
+        ->toThrow(LogicException::class, 'a.b.d');
+    expect(fn () => new PermissionRegistry([$manifest(['a.b.c' => 'x'], ['headmaster' => ['a.b.c']])]))
+        ->toThrow(LogicException::class, 'headmaster');
+    expect(fn () => new PermissionRegistry([$manifest(['a.b.c' => 'x'], []), $manifest(['a.b.c' => 'y'], [])]))
+        ->toThrow(LogicException::class, 'a.b.c');
+});
+
+it('knows which roles are staff roles', function (): void {
+    expect(array_map(fn (Role $role): string => $role->value, Role::staff()))
+        ->toBe(['school_admin', 'principal', 'accountant', 'facilitator', 'librarian'])
+        ->and(Role::Support->isStaff())->toBeFalse() // from a support grant, never a staff_roles row
+        ->and(Role::Parent->isStaff())->toBeFalse()
+        ->and(Role::Student->isStaff())->toBeFalse();
+});

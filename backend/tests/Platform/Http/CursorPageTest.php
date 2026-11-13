@@ -2,10 +2,12 @@
 
 declare(strict_types=1);
 
+use App\Platform\Authorization\Role;
 use App\Platform\Identity\Models\User;
 use Illuminate\Support\Str;
 use Laravel\Sanctum\Sanctum;
 use Tests\Fixtures\Models\FixtureParent;
+use Tests\Support\ActsInSchool;
 use Tests\Support\Fixtures;
 
 beforeEach(function (): void {
@@ -15,6 +17,7 @@ beforeEach(function (): void {
 
 it('pages by id with next_cursor and stops with null', function (): void {
     [$a, $b] = twoSchools();
+    Sanctum::actingAs(ActsInSchool::userWithRole($a, Role::SchoolAdmin));
     $ids = inSchool($a, fn (): array => FixtureParent::factory()->count(5)->create()->pluck('id')->sort()->values()->all());
     inSchool($b, fn () => FixtureParent::factory()->create());
 
@@ -43,6 +46,7 @@ it('pages by id with next_cursor and stops with null', function (): void {
 
 it('makes the cursor opaque and rejects a tampered one', function (): void {
     [$a] = twoSchools();
+    Sanctum::actingAs(ActsInSchool::userWithRole($a, Role::SchoolAdmin));
     inSchool($a, fn () => FixtureParent::factory()->count(3)->create());
 
     $cursor = http()->getJson("/api/v1/schools/{$a->id}/fixture/things?limit=1")->json('meta.next_cursor');
@@ -60,6 +64,7 @@ it('makes the cursor opaque and rejects a tampered one', function (): void {
 
 it('caps limit at 100', function (): void {
     [$a] = twoSchools();
+    Sanctum::actingAs(ActsInSchool::userWithRole($a, Role::SchoolAdmin));
     inSchool($a, fn () => FixtureParent::factory()->count(101)->create());
 
     $response = http()->getJson("/api/v1/schools/{$a->id}/fixture/things?limit=500")->assertOk();
@@ -72,6 +77,7 @@ it('caps limit at 100', function (): void {
 
 it('treats an empty limit as the default and ignores a limit in the body', function (): void {
     [$a] = twoSchools();
+    Sanctum::actingAs(ActsInSchool::userWithRole($a, Role::SchoolAdmin));
     inSchool($a, fn () => FixtureParent::factory()->count(51)->create());
 
     $empty = http()->getJson("/api/v1/schools/{$a->id}/fixture/things?limit=")->assertOk();

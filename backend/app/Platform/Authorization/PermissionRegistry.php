@@ -4,17 +4,112 @@ declare(strict_types=1);
 
 namespace App\Platform\Authorization;
 
+use App\Platform\Identity\Models\User;
+use App\Platform\Modules\ModuleManifest;
+use Illuminate\Support\Facades\Gate;
+use LogicException;
+
 /**
- * The role => permission keys map built from the module manifests. A stub until Task 8
- * fills it; the route authorisation guard rail already depends on its shape.
+ * Every permission and the role => permission map, built from the module manifests plus the Platform's own
+ * permissions. A singleton in the container (bound in AppServiceProvider from ModuleRegistry), so a test can
+ * bind one with extra manifests to its own application only. Each permission is a Gate ability answered by
+ * the request's AccessContext (defineGates).
  */
 final class PermissionRegistry
 {
+    /** Permissions the Platform itself owns: permission key => label translation key. */
+    public const array PLATFORM_PERMISSIONS = [
+        'platform.support.manage' => 'permission.platform.support.manage',
+    ];
+
+    /** @var array<string, list<string>> */
+    public const array PLATFORM_GRANTS = [
+        'school_admin' => ['platform.support.manage'],
+    ];
+
+    /** @var array<string, string> permission key => label translation key */
+    private array $permissions = [];
+
+    /** @var array<string, array<string, true>> role value => set of permission keys */
+    private array $grants = [];
+
     /**
+     * @param  list<ModuleManifest>  $manifests
+     */
+    public function __construct(array $manifests)
+    {
+        $sources = [['platform', self::PLATFORM_PERMISSIONS, self::PLATFORM_GRANTS]];
+        foreach ($manifests as $manifest) {
+            $sources[] = [$manifest->key, $manifest->permissions, $manifest->roleGrants];
+        }
+
+        foreach ($sources as [$owner, $permissions]) {
+            foreach ($permissions as $key => $label) {
+                if (isset($this->permissions[$key])) {
+                    throw new LogicException("Permission [{$key}] is declared twice (again by [{$owner}]).");
+                }
+                $this->permissions[$key] = $label;
+            }
+        }
+
+        foreach ($sources as [$owner, , $grants]) {
+            foreach ($grants as $roleValue => $keys) {
+                if (Role::tryFrom($roleValue) === null) {
+                    throw new LogicException("[{$owner}] grants permissions to [{$roleValue}], which is not a role.");
+                }
+                foreach ($keys as $key) {
+                    if (! isset($this->permissions[$key])) {
+                        throw new LogicException("[{$owner}] grants [{$key}] to [{$roleValue}], but no manifest declares it.");
+                    }
+                    $this->grants[$roleValue][$key] = true;
+                }
+            }
+        }
+    }
+
+    public function allows(Role $role, string $permission): bool
+    {
+        return isset($this->grants[$role->value][$permission]);
+    }
+
+    /**
+     * @return array<string, string> permission key => label translation key
+     */
+    public function permissions(): array
+    {
+        return $this->permissions;
+    }
+
+    /**
+     * Every role (in Role case order) with its permissions, sorted.
+     *
      * @return array<string, list<string>> role value => permission keys
      */
-    public static function map(): array
+    public function map(): array
     {
-        return [];
+        $map = [];
+
+        foreach (Role::cases() as $role) {
+            $keys = array_keys($this->grants[$role->value] ?? []);
+            sort($keys);
+            $map[$role->value] = $keys;
+        }
+
+        return $map;
+    }
+
+    /**
+     * Defines every permission as a Gate ability. It is allowed only while a school request has bound an
+     * AccessContext (ResolveSchool) whose roles are granted it; with none bound, it is denied.
+     */
+    public function defineGates(): void
+    {
+        foreach (array_keys($this->permissions) as $permission) {
+            Gate::define($permission, static function (User $user) use ($permission): bool {
+                $access = app()->bound(AccessContext::class) ? app(AccessContext::class) : null;
+
+                return $access instanceof AccessContext && $access->can($permission);
+            });
+        }
     }
 }

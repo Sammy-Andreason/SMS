@@ -4,11 +4,21 @@ declare(strict_types=1);
 
 namespace Tests\Support;
 
+use App\Modules\People\Models\Guardian;
+use App\Modules\People\Models\Staff;
+use App\Modules\People\Models\StaffRole;
+use App\Modules\People\Models\Student;
+use App\Platform\Authorization\Role;
+use App\Platform\Identity\Identifier;
+use App\Platform\Identity\IdentityBinder;
+use App\Platform\Identity\Models\User;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
+use Illuminate\Support\Str;
+use LogicException;
 
 /**
- * Test helper: work inside a school. Request-level helpers (acting as a user of a school) join here in Task 8.
+ * Test helper: work inside a school, and make users who hold a role in one.
  */
 final class ActsInSchool
 {
@@ -22,5 +32,50 @@ final class ActsInSchool
     public static function none(): void
     {
         app(CurrentSchool::class)->clear();
+    }
+
+    /**
+     * A user holding $role in $school, bound the real way: the school has a record carrying the email, then the
+     * person proves it (IdentityBinder::onVerified). Call outside any school and transaction. Passing the same
+     * email for two schools gives one user with a binding in each.
+     */
+    public static function userWithRole(School $school, Role $role, ?string $email = null): User
+    {
+        $email ??= 'u'.Str::lower(Str::random(12)).'@example.com';
+
+        app(CurrentSchool::class)->run($school, function () use ($role, $email): void {
+            if ($role->isStaff()) {
+                $staff = Staff::factory()->create(['email' => $email]);
+                StaffRole::factory()->create(['staff_id' => $staff->id, 'role' => $role]);
+            } elseif ($role === Role::Parent) {
+                Guardian::factory()->create(['email' => $email]);
+            } elseif ($role === Role::Student) {
+                Student::factory()->create(['email' => $email, 'login_enabled' => true]);
+            } else {
+                // Support comes from a support grant (Task 15); there is no record that gives it.
+                throw new LogicException("No school record gives the [{$role->value}] role.");
+            }
+        });
+
+        $identifier = Identifier::parse($email) ?? throw new LogicException("Not an email: {$email}");
+
+        return app(IdentityBinder::class)->onVerified($identifier);
+    }
+
+    /**
+     * The roles a test can give through school records (everything but Support, which needs a Task 15 grant).
+     *
+     * @return list<Role>
+     */
+    public static function grantableRoles(): array
+    {
+        $roles = [];
+        foreach (Role::cases() as $role) {
+            if ($role !== Role::Support) {
+                $roles[] = $role;
+            }
+        }
+
+        return $roles;
     }
 }
