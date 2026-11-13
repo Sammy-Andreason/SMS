@@ -312,6 +312,8 @@ Check: test that the app role cannot UPDATE or DELETE `audit_events`; test that 
 - **Classes are permanent; sections belong to a year.** `sections (id, school_id, academic_year_id, class_id, name, class_facilitator_staff_id)`. "5A in 2026" and "5A in 2027" are different rows, so last year's class facilitator and roster stay true. The promotion screen copies sections forward.
 - **One enrolment per student per year.** `enrolments (id, school_id, student_id, academic_year_id, class_id, roll_no, status (active|left|completed), joined_on, left_on)`, `unique (school_id, student_id, academic_year_id)`.
 - **Section changes are dated placements under the enrolment.** `enrolment_placements (id, school_id, enrolment_id, section_id, starts_on, ends_on null)` with an exclusion constraint so placements of one enrolment never overlap.
+- **Leaving closes the enrolment** (owner decision O7, §11). Marking a student `left` takes a leaving date (default: the school's today) and, in the same transaction, sets the current enrolment to `left` with that `left_on` and ends its open placement on that date. An enrolment is `active` exactly while `left_on` is null (CHECK).
+- **What may change on these rows.** An enrolment's student and year never change, and a section's year and class never change (triggers); a mistaken section is deleted and recreated (§3.4). An enrolment's class changes only as a correction through `ChangeClass` (owner decision O9, §11), which moves the enrolment and its one placement together within the same year. A placement is always in a section of its enrolment's year and class: checked when a placement is written, and again at commit when an enrolment's class is.
 
 This differs from the plan, where a section change closes one enrolment and opens another. The PRD says fees, attendance and results "point to the enrolment". With the plan's shape a student who changes section in June has two enrolments for the year, and every fee statement, attendance total and report card must remember to union them. With one enrolment per year the anchor is stable and only attendance cares about the placement.
 
@@ -852,6 +854,11 @@ CI runs everything on every push; nothing merges red. That includes **Larastan (
 - OTP: as in the plan (hashed, 10 minutes, 5 attempts, throttled), plus per-IP throttling and a constant response for unknown identifiers.
 - Sanctum tokens hashed at rest; per-device; revocable. **Owner decision 2026-11-13:** tokens do not expire on their own; they end on sign-out, revocation, or when the bound record is removed (access is re-checked on every request).
 - Encrypted CID and bank numbers (§3.10). Files private with signed URLs. No personal data in push payloads.
+- **Owner decisions 2026-11-13 (student and guardian records):**
+  - **O7:** a leaver's enrolment is closed with the student (§3.6). Promotion skips students who are not active, and a left student cannot be enrolled.
+  - **O8:** one guardian per phone and per email within a school stays the rule (sign-in binds by contact). `SaveGuardian` tells its caller when it reused a record (`wasRecentlyCreated` is false); the add-guardian screen confirms before reusing one.
+  - **O9:** a student enrolled in the wrong class is corrected in place by `ChangeClass` (§3.6): same year only, refused once the enrolment has more than one placement. Everything else about an enrolment's identity is immutable.
+  - **O10:** the CID is free text (a passport or permit number is accepted): spaces removed, at most 32 characters, no digit-format rule. Names and numbers are at most 255 characters.
 - Uploads: type and size limits, images re-encoded on the server, documents served as downloads, never inline from the app's origin.
 - Support access: time-limited grant, `support` role, every request audited; the owner panel otherwise has no route to school data and no database path to it (§2.4).
 - Production console connects as `sms_app`; `sms_owner` credentials are used only by the deploy's migration step.
