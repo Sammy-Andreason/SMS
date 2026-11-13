@@ -541,3 +541,24 @@ it('decides "the facilitator it already has" on the stored row, not on the calle
 
     expect(Section::query()->whereKey($section->id)->value('class_facilitator_staff_id'))->toBe($active->id);
 });
+
+it('starts the sections list again at the first page when the year changes', function (): void {
+    [$a] = twoSchools();
+    ActsInSchool::setupAdmin($a);
+    $class = SchoolClass::factory()->create();
+    $current = AcademicYear::factory()->current()->create(['name' => '2026', 'starts_on' => '2026-01-01', 'ends_on' => '2026-12-31']);
+    $next = AcademicYear::factory()->create(['name' => '2027', 'starts_on' => '2027-01-01', 'ends_on' => '2027-12-31']);
+    foreach (range(1, 27) as $n) {
+        Section::factory()->create(['academic_year_id' => $current->id, 'class_id' => $class->id, 'name' => sprintf('S%02d', $n)]);
+    }
+    $other = Section::factory()->create(['academic_year_id' => $next->id, 'class_id' => $class->id, 'name' => 'Next year']);
+
+    $index = Livewire::test(SectionIndex::class);
+    $table = $index->viewData('table');
+    expect($table)->toBeInstanceOf(TableView::class);
+    $index->call('goToCursor', $table instanceof TableView ? $table->nextCursor : null);
+    expect($index->get('cursor'))->toBeString()->and(setupRowIds($index))->toHaveCount(2);
+
+    $index->set('year', $next->id);
+    expect($index->get('cursor'))->toBeNull()->and(setupRowIds($index))->toBe([$other->id]);
+});
