@@ -26,6 +26,12 @@ final class CidHasher
         return hash_hmac('sha256', self::normalize($cid), self::key());
     }
 
+    /** Throws unless the key is set and usable (PeopleServiceProvider calls this at boot in production). */
+    public static function assertConfigured(): void
+    {
+        self::key();
+    }
+
     private static function key(): string
     {
         $key = config('identity.cid_hmac_key');

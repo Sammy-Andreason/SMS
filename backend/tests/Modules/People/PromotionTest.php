@@ -5,10 +5,12 @@ declare(strict_types=1);
 use App\Modules\People\Actions\ChangeSection;
 use App\Modules\People\Actions\EnrolStudent;
 use App\Modules\People\Actions\PromoteYear;
+use App\Modules\People\Actions\SaveStudent;
 use App\Modules\People\EnrolmentStatus;
 use App\Modules\People\Models\Enrolment;
 use App\Modules\People\Models\EnrolmentPlacement;
 use App\Modules\People\Models\Student;
+use App\Modules\People\StudentStatus;
 use App\Modules\School\Models\AcademicYear;
 use App\Modules\School\Models\SchoolClass;
 use App\Modules\School\Models\Section;
@@ -67,9 +69,11 @@ it('promotes mapped sections and keeps last year intact', function (): void {
         $inB = enrolIn($s['vb']);
         $moved = enrolIn($s['va']);
         app(ChangeSection::class)->handle(enrolmentOf($moved, $s['y26']) ?? throw new LogicException, $s['vb'], CarbonImmutable::parse('2026-07-01'));
+        // A leaver, as the Action leaves one: the enrolment is closed on the leaving date.
         $left = enrolIn($s['va']);
+        app(SaveStudent::class)->handle(['status' => 'left', 'left_on' => '2026-05-31'], $left);
         $leftEnrolment = enrolmentOf($left, $s['y26']) ?? throw new LogicException;
-        $leftEnrolment->forceFill(['status' => EnrolmentStatus::Left, 'left_on' => '2026-05-31'])->save();
+        expect($leftEnrolment->status)->toBe(EnrolmentStatus::Left);
         $unmapped = enrolIn($s['iva']);
 
         expect(app(PromoteYear::class)->handle($s['y26'], $s['y27'], promotionMap($s)))->toBe(3);
@@ -105,6 +109,97 @@ it('promotes mapped sections and keeps last year intact', function (): void {
     });
 });
 
+it('does not promote a student who is not active, whatever their enrolment says', function (): void {
+    [$school] = twoSchools();
+
+    inSchool($school, function (): void {
+        $s = promotionSetup();
+        $stays = enrolIn($s['va']);
+        // A state no Action produces (leaving closes the enrolment), but one a direct write or an import can.
+        $gone = enrolIn($s['va']);
+        Student::query()->findOrFail($gone->id)->forceFill(['status' => StudentStatus::Left])->save();
+
+        expect(app(PromoteYear::class)->handle($s['y26'], $s['y27'], promotionMap($s)))->toBe(1)
+            ->and(enrolmentOf($stays, $s['y27']))->not->toBeNull()
+            ->and(enrolmentOf($gone, $s['y27']))->toBeNull()
+            ->and(enrolmentOf($gone, $s['y26'])?->status)->toBe(EnrolmentStatus::Active);
+    });
+});
+
+it('refuses to promote into an earlier, overlapping, closed or the same year, before any write', function (): void {
+    [$school] = twoSchools();
+
+    inSchool($school, function (): void {
+        $s = promotionSetup();
+        $student = enrolIn($s['va']);
+        $inNext = Student::factory()->create();
+        app(EnrolStudent::class)->handle($inNext, $s['via'], CarbonImmutable::parse('2027-03-01'));
+        $closed = AcademicYear::factory()->closed()->create(['name' => '2028', 'starts_on' => '2028-03-01', 'ends_on' => '2028-12-15']);
+        $closedSection = Section::factory()->create(['academic_year_id' => $closed->id, 'class_id' => $s['six']->id, 'name' => 'A']);
+
+        foreach ([
+            // The arguments swapped: with a matching map this used to complete 2027 and enrol everyone in 2026.
+            'to|people.promotion.to_not_later' => [$s['y27'], $s['y26'], [$s['via']->id => $s['va']->id]],
+            'to|people.promotion.to_closed' => [$s['y26'], $closed, [$s['va']->id => $closedSection->id]],
+            'map|people.promotion.map_invalid' => [$s['y26'], $s['y26'], [$s['va']->id => $s['vb']->id]],
+        ] as $expected => [$from, $to, $map]) {
+            $error = null;
+            try {
+                app(PromoteYear::class)->handle($from, $to, $map);
+            } catch (FieldError $e) {
+                $error = $e;
+            }
+            expect($error === null ? null : $error->field.'|'.$error->messageKey)->toBe($expected)
+                ->and(__($error->messageKey ?? ''))->not->toBe($error?->messageKey);
+        }
+
+        expect(enrolmentOf($student, $s['y26'])?->status)->toBe(EnrolmentStatus::Active)
+            ->and(enrolmentOf($inNext, $s['y27'])?->status)->toBe(EnrolmentStatus::Active)
+            ->and(Enrolment::query()->count())->toBe(2);
+    });
+});
+
+it('leaves a student who is already enrolled in the next year as they are', function (): void {
+    [$school] = twoSchools();
+
+    inSchool($school, function (): void {
+        $s = promotionSetup();
+        $ahead = enrolIn($s['va']);
+        // Enrolled for 2027 by hand already, in another section than the map would choose.
+        app(EnrolStudent::class)->handle($ahead, $s['vib'], CarbonImmutable::parse('2027-03-01'));
+        $other = enrolIn($s['va']);
+
+        expect(app(PromoteYear::class)->handle($s['y26'], $s['y27'], promotionMap($s)))->toBe(1)
+            ->and(enrolmentOf($other, $s['y27'])?->currentPlacement?->section_id)->toBe($s['via']->id)
+            ->and(enrolmentOf($ahead, $s['y26'])?->status)->toBe(EnrolmentStatus::Active)
+            ->and(enrolmentOf($ahead, $s['y27'])?->currentPlacement?->section_id)->toBe($s['vib']->id)
+            ->and(Enrolment::query()->where('student_id', $ahead->id)->count())->toBe(2);
+    });
+});
+
+it('ends every open placement of an enrolment it completes', function (): void {
+    [$school] = twoSchools();
+
+    inSchool($school, function (): void {
+        $s = promotionSetup();
+        $student = enrolIn($s['va']);
+        $enrolment = enrolmentOf($student, $s['y26']) ?? throw new LogicException;
+        // A placement that starts after the year ended (older data; ChangeSection refuses the date now).
+        EnrolmentPlacement::query()->where('enrolment_id', $enrolment->id)->firstOrFail()->forceFill(['ends_on' => '2026-12-20'])->save();
+        EnrolmentPlacement::factory()->create(['enrolment_id' => $enrolment->id, 'section_id' => $s['vb']->id, 'starts_on' => '2026-12-21']);
+
+        expect(app(PromoteYear::class)->handle($s['y26'], $s['y27'], promotionMap($s)))->toBe(1)
+            ->and($enrolment->refresh()->status)->toBe(EnrolmentStatus::Completed)
+            ->and(EnrolmentPlacement::query()->where('enrolment_id', $enrolment->id)->whereNull('ends_on')->count())->toBe(0)
+            // The one covering the year's last day ends on it; the stray one cannot end before it starts, so it
+            // ends on its own first day.
+            ->and(EnrolmentPlacement::query()->where('enrolment_id', $enrolment->id)->orderBy('starts_on')->get()->map(fn (EnrolmentPlacement $p): ?string => $p->ends_on?->toDateString())->all())
+            ->toBe(['2026-12-15', '2026-12-21'])
+            // Promoted from the section they were in on the year's last day.
+            ->and(enrolmentOf($student, $s['y27'])?->currentPlacement?->section_id)->toBe($s['via']->id);
+    });
+});
+
 it('skips excepted students', function (): void {
     [$school] = twoSchools();
 
@@ -122,9 +217,12 @@ it('skips excepted students', function (): void {
 });
 
 it('refuses a map whose sections are not of the two years, before any write', function (): void {
-    [$school] = twoSchools();
+    [$school, $other] = twoSchools();
 
-    inSchool($school, function (): void {
+    // A real section of another school answers like an unknown id, as a key and as a value.
+    $foreign = inSchool($other, fn (): string => Section::factory()->create()->id);
+
+    inSchool($school, function () use ($foreign): void {
         $s = promotionSetup();
         $student = enrolIn($s['va']);
 
@@ -133,6 +231,8 @@ it('refuses a map whose sections are not of the two years, before any write', fu
             [$s['va']->id => $s['vb']->id],              // value not a section of $to
             ['not-a-uuid' => $s['via']->id],
             [$s['va']->id => '0198a000-0000-7000-8000-000000000000'],
+            [$foreign => $s['via']->id],
+            [$s['va']->id => $foreign],
         ] as $map) {
             $error = null;
             try {

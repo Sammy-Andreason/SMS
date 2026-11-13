@@ -24,7 +24,9 @@ use Illuminate\Support\Carbon;
 
 /**
  * A student's one enrolment in one academic year, in one class (ARCHITECTURE 3.6). Its sections over the year
- * are dated placements. Written by EnrolStudent, ChangeSection (placements only) and PromoteYear.
+ * are dated placements. Written by EnrolStudent, ChangeSection (placements only), ChangeClass (a correction of
+ * the class), SaveStudent (closing it when the student leaves) and PromoteYear. The database keeps student_id
+ * and academic_year_id as they were created, and status active exactly while left_on is null.
  *
  * @property string $id
  * @property string $school_id

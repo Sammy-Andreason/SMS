@@ -6,6 +6,7 @@ namespace App\Modules\People\Actions;
 
 use App\Modules\People\GuardianContactMismatch;
 use App\Modules\People\Models\Guardian;
+use App\Platform\Database\Violation;
 use App\Platform\Http\FieldError;
 use App\Platform\Http\FieldInput;
 use App\Platform\Identity\IdentityBinder;
@@ -24,10 +25,17 @@ use Illuminate\Support\Facades\DB;
  * belong to two different guardians, or a given contact differs from the matched guardian's. Updating a guardian
  * onto another guardian's phone or email is refused the same way. Only this school's guardians are compared.
  *
+ * Reuse is visible to the caller (owner decision O8): the returned guardian's `wasRecentlyCreated` is true when
+ * this call created the record and false when it returned one the school already had. The add-guardian screen
+ * (Task 14) reads it to ask "this number belongs to ...; use that record?" before linking a student.
+ *
  * Keys of $data: name (required for a new guardian), email, phone (normalised; blank means none), relation (text).
  */
 final readonly class SaveGuardian
 {
+    /** The two partial unique indexes behind "one guardian per phone and per email" (2026_11_17_000002). */
+    public const array CONTACT_INDEXES = ['guardians_school_id_phone_unique', 'guardians_school_id_email_unique'];
+
     public function __construct(
         private CurrentSchool $current,
         private IdentityBinder $binder,
@@ -45,6 +53,11 @@ final readonly class SaveGuardian
         try {
             return $this->attempt($attributes, $guardian);
         } catch (UniqueConstraintViolationException $e) {
+            // Only a contact collision is answered here; any other unique index is not this Action's to explain.
+            if (! Violation::is($e, ...self::CONTACT_INDEXES)) {
+                throw $e;
+            }
+
             if ($guardian !== null) {
                 throw new GuardianContactMismatch;
             }
@@ -53,8 +66,8 @@ final readonly class SaveGuardian
             // entered twice at once). The transaction has rolled back; look again, which now finds it.
             try {
                 return $this->attempt($attributes, null);
-            } catch (UniqueConstraintViolationException) {
-                throw new GuardianContactMismatch;
+            } catch (UniqueConstraintViolationException $again) {
+                throw Violation::is($again, ...self::CONTACT_INDEXES) ? new GuardianContactMismatch : $again;
             }
         }
     }

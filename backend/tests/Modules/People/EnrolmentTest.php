@@ -8,14 +8,13 @@ use App\Modules\People\EnrolmentStatus;
 use App\Modules\People\Models\Enrolment;
 use App\Modules\People\Models\EnrolmentPlacement;
 use App\Modules\People\Models\Student;
+use App\Modules\People\StudentStatus;
 use App\Modules\School\Models\AcademicYear;
 use App\Modules\School\Models\SchoolClass;
 use App\Modules\School\Models\Section;
 use App\Platform\Http\FieldError;
 use Carbon\CarbonImmutable;
-use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
-use Illuminate\Support\Facades\DB;
 
 /**
  * A current 2026 year with class V, sections A and B, in the current school.
@@ -79,8 +78,85 @@ it('refuses a second enrolment for the same student and year at the database', f
     inSchool($school, function (): void {
         $first = Enrolment::factory()->create();
 
-        expect(fn () => DB::transaction(fn () => Enrolment::factory()->create(['student_id' => $first->student_id, 'academic_year_id' => $first->academic_year_id])))
-            ->toThrow(QueryException::class);
+        expectViolation(fn () => Enrolment::factory()->create(['student_id' => $first->student_id, 'academic_year_id' => $first->academic_year_id]), 'enrolments_school_id_student_id_academic_year_id_unique');
+    });
+});
+
+it('refuses to enrol a student who has left', function (): void {
+    [$school] = twoSchools();
+
+    inSchool($school, function (): void {
+        $s = enrolmentSetup();
+        $student = Student::factory()->create();
+        // The caller's copy is stale: the student was marked as left after it was loaded.
+        Student::query()->findOrFail($student->id)->forceFill(['status' => StudentStatus::Left])->save();
+
+        $error = null;
+        try {
+            app(EnrolStudent::class)->handle($student, $s['a']);
+        } catch (FieldError $e) {
+            $error = $e;
+        }
+
+        expect($error?->field)->toBe('student_id')
+            ->and($error?->messageKey)->toBe('people.enrolment.student_left')
+            ->and(__('people.enrolment.student_left'))->not->toBe('people.enrolment.student_left')
+            ->and(Enrolment::query()->count())->toBe(0);
+    });
+});
+
+it('rejects an enrolment that ends before it starts, or whose status and leaving date disagree, at the database', function (): void {
+    [$school] = twoSchools();
+
+    inSchool($school, function (): void {
+        $s = enrolmentSetup();
+        $enrolment = fn (EnrolmentStatus $status, ?string $leftOn): Closure => fn () => Enrolment::factory()->create([
+            'academic_year_id' => $s['year']->id, 'class_id' => $s['five']->id, 'joined_on' => '2026-03-10', 'status' => $status, 'left_on' => $leftOn,
+        ]);
+
+        expectViolation($enrolment(EnrolmentStatus::Left, '2026-03-09'), 'enrolments_dates_check');
+        // Active with a leaving date; left, or completed, without one.
+        expectViolation($enrolment(EnrolmentStatus::Active, '2026-06-01'), 'enrolments_status_left_on_check');
+        expectViolation($enrolment(EnrolmentStatus::Left, null), 'enrolments_status_left_on_check');
+        expectViolation($enrolment(EnrolmentStatus::Completed, null), 'enrolments_status_left_on_check');
+
+        // The same day is a real one-day enrolment.
+        expect($enrolment(EnrolmentStatus::Left, '2026-03-10')()->exists)->toBeTrue();
+    });
+});
+
+it('rejects a change of an enrolment\'s student or academic year at the database', function (): void {
+    [$school] = twoSchools();
+
+    inSchool($school, function (): void {
+        $enrolment = Enrolment::factory()->create();
+        $load = fn (): Enrolment => Enrolment::query()->findOrFail($enrolment->id);
+
+        expectViolation(fn () => $load()->forceFill(['student_id' => Student::factory()->create()->id])->save(), 'enrolments_immutable');
+        expectViolation(fn () => $load()->forceFill(['academic_year_id' => AcademicYear::factory()->create()->id])->save(), 'enrolments_immutable');
+
+        // Everything else on the row still changes.
+        $load()->forceFill(['roll_no' => 12])->save();
+        expect($load()->roll_no)->toBe(12);
+    });
+});
+
+it('rejects, at commit, a raw change of an enrolment\'s class that leaves its placement in the old class', function (): void {
+    [$school] = twoSchools();
+
+    inSchool($school, function (): void {
+        $s = enrolmentSetup();
+        $six = SchoolClass::factory()->create(['name' => 'VI', 'position' => 8]);
+        $placed = app(EnrolStudent::class)->handle(Student::factory()->create(), $s['a'], CarbonImmutable::parse('2026-03-01'));
+
+        expectViolation(fn () => Enrolment::query()->findOrFail($placed->id)->forceFill(['class_id' => $six->id])->save(), 'enrolments_matching_placements', atCommit: true);
+        expect(Enrolment::query()->findOrFail($placed->id)->class_id)->toBe($s['five']->id);
+
+        // With no placement to contradict, the class of an enrolment may be corrected.
+        $unplaced = Enrolment::factory()->create(['academic_year_id' => $s['year']->id, 'class_id' => $s['five']->id]);
+        $unplaced->forceFill(['class_id' => $six->id])->save();
+        runDeferredChecks();
+        expect(Enrolment::query()->findOrFail($unplaced->id)->class_id)->toBe($six->id);
     });
 });
 
@@ -100,9 +176,10 @@ it('changes section mid-year as a dated placement under the same enrolment', fun
             ->and(Enrolment::query()->findOrFail($enrolment->id)->getAttributes())->toBe($before)
             ->and(Enrolment::query()->count())->toBe(1);
 
-        // A section of another class, or a date on or before the open placement's start, is refused before any write.
+        // A section of another class, a date on or before the open placement's start, or a date outside the
+        // enrolment's academic year, is refused before any write.
         $six = Section::factory()->create(['academic_year_id' => $s['year']->id, 'class_id' => SchoolClass::factory()->create()->id]);
-        foreach ([[$six, '2026-08-01', 'section_id'], [$s['a'], '2026-06-15', 'on'], [$s['a'], '2026-05-01', 'on']] as [$to, $on, $field]) {
+        foreach ([[$six, '2026-08-01', 'section_id'], [$s['a'], '2026-06-15', 'on'], [$s['a'], '2026-05-01', 'on'], [$s['a'], '2026-12-16', 'on'], [$s['a'], '2027-01-10', 'on']] as [$to, $on, $field]) {
             $error = null;
             try {
                 app(ChangeSection::class)->handle($enrolment, $to, CarbonImmutable::parse($on));
@@ -116,6 +193,29 @@ it('changes section mid-year as a dated placement under the same enrolment', fun
     });
 });
 
+it('decides a section change on the enrolment as it is now, not as the caller loaded it', function (): void {
+    [$school] = twoSchools();
+
+    inSchool($school, function (): void {
+        $s = enrolmentSetup();
+        $stale = app(EnrolStudent::class)->handle(Student::factory()->create(), $s['a'], CarbonImmutable::parse('2026-03-01'));
+        // Since the caller loaded it, the enrolment was closed (its placement is still open: the state a
+        // half-finished leaving, or a racing one, shows).
+        Enrolment::query()->findOrFail($stale->id)->forceFill(['status' => EnrolmentStatus::Left, 'left_on' => '2026-04-30'])->save();
+        expect($stale->status)->toBe(EnrolmentStatus::Active);
+
+        $error = null;
+        try {
+            app(ChangeSection::class)->handle($stale, $s['b'], CarbonImmutable::parse('2026-06-15'));
+        } catch (FieldError $e) {
+            $error = $e;
+        }
+
+        expect($error?->messageKey)->toBe('people.enrolment.not_placed')
+            ->and(placementDates($stale))->toBe([[$s['a']->id, '2026-03-01', null]]);
+    });
+});
+
 it('rejects overlapping placements at the database', function (): void {
     [$school] = twoSchools();
 
@@ -125,13 +225,18 @@ it('rejects overlapping placements at the database', function (): void {
         EnrolmentPlacement::factory()->create(['enrolment_id' => $enrolment->id, 'section_id' => $s['a']->id, 'starts_on' => '2026-03-01', 'ends_on' => '2026-06-30']);
 
         // Overlaps the closed one.
-        expect(fn () => DB::transaction(fn () => EnrolmentPlacement::factory()->create(['enrolment_id' => $enrolment->id, 'section_id' => $s['b']->id, 'starts_on' => '2026-06-30'])))
-            ->toThrow(QueryException::class);
+        expectViolation(fn () => EnrolmentPlacement::factory()->create(['enrolment_id' => $enrolment->id, 'section_id' => $s['b']->id, 'starts_on' => '2026-06-30']), 'enrolment_placements_no_overlap');
 
-        // Two open placements are refused (one open placement per enrolment), even apart from the overlap.
+        // A second open placement. Two open ranges of one enrolment always overlap, so the overlap constraint is
+        // the one that answers; the one-open index states the same rule on its own (ARCHITECTURE 3.11) and is
+        // pinned by the catalogue check below, since no write can reach it alone.
         EnrolmentPlacement::factory()->create(['enrolment_id' => $enrolment->id, 'section_id' => $s['b']->id, 'starts_on' => '2026-07-01']);
-        expect(fn () => DB::transaction(fn () => EnrolmentPlacement::factory()->create(['enrolment_id' => $enrolment->id, 'section_id' => $s['a']->id, 'starts_on' => '2026-09-01'])))
-            ->toThrow(QueryException::class);
+        expectViolation(fn () => EnrolmentPlacement::factory()->create(['enrolment_id' => $enrolment->id, 'section_id' => $s['a']->id, 'starts_on' => '2026-09-01']), 'enrolment_placements_no_overlap');
+        expect(dbStrings("select indexdef from pg_indexes where indexname = 'enrolment_placements_one_open'"))
+            ->toBe(['CREATE UNIQUE INDEX enrolment_placements_one_open ON public.enrolment_placements USING btree (school_id, enrolment_id) WHERE (ends_on IS NULL)']);
+
+        // A placement cannot end before it starts.
+        expectViolation(fn () => EnrolmentPlacement::factory()->create(['enrolment_id' => Enrolment::factory()->create(['academic_year_id' => $s['year']->id, 'class_id' => $s['five']->id])->id, 'section_id' => $s['a']->id, 'starts_on' => '2026-05-02', 'ends_on' => '2026-05-01']), 'enrolment_placements_dates_check');
 
         // Another enrolment's placements do not collide with this one's.
         $other = Enrolment::factory()->create(['academic_year_id' => $s['year']->id, 'class_id' => $s['five']->id]);
@@ -149,14 +254,12 @@ it('rejects a placement in a section of another year or class at the database', 
         $otherYear = Section::factory()->create(['class_id' => $s['five']->id]);
 
         foreach ([$otherClass, $otherYear] as $section) {
-            expect(fn () => DB::transaction(fn () => EnrolmentPlacement::factory()->create(['enrolment_id' => $enrolment->id, 'section_id' => $section->id, 'starts_on' => '2026-03-01'])))
-                ->toThrow(QueryException::class, 'enrolment_placements_matching_section');
+            expectViolation(fn () => EnrolmentPlacement::factory()->create(['enrolment_id' => $enrolment->id, 'section_id' => $section->id, 'starts_on' => '2026-03-01']), 'enrolment_placements_matching_section');
         }
 
         // An update is checked too.
         $placement = EnrolmentPlacement::factory()->create(['enrolment_id' => $enrolment->id, 'section_id' => $s['a']->id, 'starts_on' => '2026-03-01']);
-        expect(fn () => DB::transaction(fn () => $placement->forceFill(['section_id' => $otherYear->id])->save()))
-            ->toThrow(QueryException::class, 'enrolment_placements_matching_section');
+        expectViolation(fn () => $placement->forceFill(['section_id' => $otherYear->id])->save(), 'enrolment_placements_matching_section');
     });
 });
 
@@ -166,7 +269,6 @@ it('rejects an enrolment pointing at another school\'s student', function (): vo
     $foreign = inSchool($b, fn (): Student => Student::factory()->create());
 
     inSchool($a, function () use ($foreign): void {
-        expect(fn () => DB::transaction(fn () => Enrolment::factory()->create(['student_id' => $foreign->id])))
-            ->toThrow(QueryException::class, 'foreign key');
+        expectViolation(fn () => Enrolment::factory()->create(['student_id' => $foreign->id]), 'enrolments_school_id_student_id_foreign');
     });
 });

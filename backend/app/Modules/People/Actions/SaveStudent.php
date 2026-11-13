@@ -4,15 +4,22 @@ declare(strict_types=1);
 
 namespace App\Modules\People\Actions;
 
+use App\Modules\People\EnrolmentStatus;
 use App\Modules\People\Gender;
+use App\Modules\People\Models\Enrolment;
+use App\Modules\People\Models\EnrolmentPlacement;
 use App\Modules\People\Models\Student;
 use App\Modules\People\StudentStatus;
 use App\Modules\People\Support\CidHasher;
+use App\Modules\School\AcademicYearStatus;
+use App\Platform\Database\Violation;
 use App\Platform\Http\FieldError;
 use App\Platform\Http\FieldInput;
 use App\Platform\Identity\IdentityBinder;
 use App\Platform\Identity\SubjectKind;
 use App\Platform\Tenancy\CurrentSchool;
+use App\Platform\Tenancy\SchoolClock;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 
@@ -22,19 +29,34 @@ use Illuminate\Support\Facades\DB;
  * or status change can add or remove the student's binding; leaving removes it.
  *
  * Keys of $data, each optional on update (an absent key leaves the value as it is):
- *  - first_name, last_name, admission_no: required on create, never blank; admission_no unique within the school;
+ *  - first_name, last_name, admission_no: required on create, never blank, at most 255 characters; admission_no
+ *    unique within the school;
  *  - email, phone: normalised as for staff; blank means none;
  *  - date_of_birth: Y-m-d or blank; gender: male|female|other or blank;
- *  - cid: spaces ignored; blank means none; stored encrypted with a blind index, unique within the school;
+ *  - cid: free text (owner decision O10: a Bhutanese CID, a passport or a permit number alike), spaces ignored,
+ *    at most 32 characters; blank means none; stored encrypted with a blind index, unique within the school;
  *  - login_enabled: true only while the student has an email or a phone (PRD 6.2);
- *  - status: active|left.
+ *  - status: active|left;
+ *  - left_on: Y-m-d, the leaving date; read only by a save that changes the status to left, where blank or
+ *    absent means the school's today.
+ *
+ * Leaving (owner decision O7): when the status becomes left, the same transaction closes the student's active
+ * enrolment in the school's current year (status left, left_on) and ends its open placement on that date. The
+ * date may not be before the enrolment's joined_on or the open placement's start (FieldError on left_on). An
+ * active enrolment in another year (a student promoted ahead of the year switch) is not touched. Making a left
+ * student active again reopens nothing.
+ *
  * Every refusal is a FieldError naming the field, thrown before anything is written. None carries the CID.
  */
 final readonly class SaveStudent
 {
+    /** The longest CID stored, counted after spaces are removed. */
+    public const int CID_MAX = 32;
+
     public function __construct(
         private CurrentSchool $current,
         private IdentityBinder $binder,
+        private SchoolClock $clock,
     ) {}
 
     /**
@@ -46,24 +68,34 @@ final readonly class SaveStudent
 
         $student ??= new Student;
         $attributes = self::attributes($data, $student->exists);
+        $leftOn = FieldInput::date($data['left_on'] ?? null, new FieldError('left_on', 'people.student.left_on_invalid'));
 
         try {
-            return DB::transaction(fn (): Student => $this->save($student, $attributes));
+            return DB::transaction(fn (): Student => $this->save($student, $attributes, $leftOn));
         } catch (UniqueConstraintViolationException $e) {
             // Another save took the number or the CID between this one's check and its write; the transaction has
             // rolled back. Answer as the check would have.
-            throw match (true) {
-                str_contains($e->getMessage(), 'cid_hash') => new FieldError('cid', 'people.student.cid_taken'),
-                str_contains($e->getMessage(), 'admission_no') => new FieldError('admission_no', 'people.student.admission_no_taken'),
-                default => $e,
-            };
+            throw self::fieldErrorFor(Violation::constraint($e)) ?? $e;
         }
+    }
+
+    /**
+     * The field a unique index of students speaks for. Decided on the index the database named: the statement's
+     * text lists cid_hash on every insert that sets a CID, whichever index refused it.
+     */
+    public static function fieldErrorFor(?string $constraint): ?FieldError
+    {
+        return match ($constraint) {
+            'students_school_id_cid_hash_unique' => new FieldError('cid', 'people.student.cid_taken'),
+            'students_school_id_admission_no_unique' => new FieldError('admission_no', 'people.student.admission_no_taken'),
+            default => null,
+        };
     }
 
     /**
      * @param  array<string, mixed>  $attributes
      */
-    private function save(Student $student, array $attributes): Student
+    private function save(Student $student, array $attributes, ?string $leftOn): Student
     {
         $admissionNo = $attributes['admission_no'] ?? null;
         if (is_string($admissionNo) && Student::query()->where('admission_no', $admissionNo)->whereKeyNot($student->getKey())->exists()) {
@@ -90,11 +122,58 @@ final readonly class SaveStudent
             throw new FieldError('login_enabled', 'people.student.login_needs_contact');
         }
 
+        // Checked and locked before the student is touched, so a refused leaving date changes nothing.
+        $leaving = $student->exists && ($attributes['status'] ?? null) === StudentStatus::Left && $student->status !== StudentStatus::Left;
+        $closing = $leaving ? $this->enrolmentToClose($student, $leftOn ?? $this->clock->today()->toDateString()) : null;
+
         $student->fill($attributes)->save();
+
+        if ($closing !== null) {
+            [$enrolment, $placements, $on] = $closing;
+
+            foreach ($placements as $placement) {
+                $placement->fill(['ends_on' => $on])->save();
+            }
+
+            $enrolment->fill(['status' => EnrolmentStatus::Left, 'left_on' => $on])->save();
+        }
 
         $this->binder->contactChanged(SubjectKind::Student, $student->id, null, null, $student->email, $student->phone);
 
         return $student;
+    }
+
+    /**
+     * The leaving student's active enrolment in the current year, locked, with its open placements and the
+     * date to close them on; null when there is none. Enrolment first, then placements: PromoteYear's order.
+     *
+     * @return array{0: Enrolment, 1: list<EnrolmentPlacement>, 2: string}|null
+     */
+    private function enrolmentToClose(Student $student, string $on): ?array
+    {
+        $enrolment = Enrolment::query()
+            ->where('student_id', $student->id)
+            ->where('status', EnrolmentStatus::Active)
+            ->whereHas('academicYear', fn (Builder $year) => $year->where('status', AcademicYearStatus::Current))
+            ->lockForUpdate()
+            ->first();
+
+        if ($enrolment === null) {
+            return null;
+        }
+
+        $open = array_values(EnrolmentPlacement::query()->where('enrolment_id', $enrolment->id)->whereNull('ends_on')->lockForUpdate()->get()->all());
+
+        $earliest = $enrolment->joined_on->toDateString();
+        foreach ($open as $placement) {
+            $earliest = max($earliest, $placement->starts_on->toDateString());
+        }
+
+        if ($on < $earliest) {
+            throw new FieldError('left_on', 'people.student.left_on_too_early');
+        }
+
+        return [$enrolment, $open, $on];
     }
 
     /**
@@ -136,8 +215,16 @@ final readonly class SaveStudent
         }
 
         if (array_key_exists('cid', $data)) {
-            $cid = FieldInput::text($data['cid'], new FieldError('cid', 'people.student.cid_invalid'));
-            $attributes['cid'] = $cid === null ? null : CidHasher::normalize($cid);
+            // Free text. The FieldError is built before the value is read and never carries it.
+            $invalid = new FieldError('cid', 'people.student.cid_invalid');
+            $cid = FieldInput::text($data['cid'], $invalid);
+            $cid = $cid === null ? '' : CidHasher::normalize($cid);
+
+            if (mb_strlen($cid) > self::CID_MAX) {
+                throw $invalid;
+            }
+
+            $attributes['cid'] = $cid === '' ? null : $cid;
         }
 
         if (array_key_exists('login_enabled', $data)) {

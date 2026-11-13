@@ -19,8 +19,11 @@ use Illuminate\Support\Facades\DB;
  * pointing at it). Refused with a FieldError before any write:
  *  - section_id: $to is of another year or class, is the section the student is already in, or the enrolment
  *    is not active or has no open placement;
- *  - on: $on is on or before the open placement's start (it would leave an empty or inverted placement).
- * The database (one open placement, no overlap, matching year and class) is the backstop.
+ *  - on: $on is on or before the open placement's start (it would leave an empty or inverted placement), or
+ *    outside the enrolment's academic year.
+ * The enrolment row is locked and read again first, so the decision is made on its state now (not on what the
+ * caller loaded), and the locks are taken in PromoteYear's order: enrolment, then placement. The database (one
+ * open placement, no overlap, matching year and class) is the backstop.
  */
 final readonly class ChangeSection
 {
@@ -30,19 +33,30 @@ final readonly class ChangeSection
     {
         $this->current->require();
 
-        if ($to->academic_year_id !== $enrolment->academic_year_id || $to->class_id !== $enrolment->class_id) {
-            throw new FieldError('section_id', 'people.enrolment.section_mismatch');
-        }
-
         return DB::transaction(function () use ($enrolment, $to, $on): EnrolmentPlacement {
+            $enrolment = Enrolment::query()->whereKey($enrolment->id)->lockForUpdate()->first();
+
+            if ($enrolment === null || $enrolment->status !== EnrolmentStatus::Active) {
+                throw new FieldError('section_id', 'people.enrolment.not_placed');
+            }
+
+            if ($to->academic_year_id !== $enrolment->academic_year_id || $to->class_id !== $enrolment->class_id) {
+                throw new FieldError('section_id', 'people.enrolment.section_mismatch');
+            }
+
             $open = EnrolmentPlacement::query()->where('enrolment_id', $enrolment->id)->whereNull('ends_on')->lockForUpdate()->first();
 
-            if ($open === null || $enrolment->status !== EnrolmentStatus::Active) {
+            if ($open === null) {
                 throw new FieldError('section_id', 'people.enrolment.not_placed');
             }
 
             if ($on->toDateString() <= $open->starts_on->toDateString()) {
                 throw new FieldError('on', 'people.enrolment.change_date_invalid');
+            }
+
+            $year = $enrolment->academicYear;
+            if ($on->toDateString() < $year->starts_on->toDateString() || $on->toDateString() > $year->ends_on->toDateString()) {
+                throw new FieldError('on', 'people.enrolment.change_date_outside_year');
             }
 
             if ($open->section_id === $to->id) {

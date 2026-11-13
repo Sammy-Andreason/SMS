@@ -8,6 +8,7 @@ use App\Modules\People\EnrolmentStatus;
 use App\Modules\People\Models\Enrolment;
 use App\Modules\People\Models\EnrolmentPlacement;
 use App\Modules\People\Models\Student;
+use App\Modules\People\StudentStatus;
 use App\Modules\School\Models\Section;
 use App\Platform\Http\FieldError;
 use App\Platform\Tenancy\CurrentSchool;
@@ -20,7 +21,9 @@ use Illuminate\Support\Facades\DB;
  * Enrols a student of the current school for the section's academic year, in the section's class, from $on (the
  * school's today by default), with an open placement in the section. One transaction. A student has one enrolment
  * per year: a second is refused with a FieldError (a DomainException), and the database's unique index is the
- * backstop when two enrolments race.
+ * backstop when two enrolments race. A student who has left is refused (FieldError on student_id); the student
+ * row is read again under a share lock, so a leaving saved at the same moment is either seen here or closes this
+ * enrolment itself.
  */
 final readonly class EnrolStudent
 {
@@ -36,6 +39,12 @@ final readonly class EnrolStudent
 
         try {
             return DB::transaction(function () use ($student, $section, $on): Enrolment {
+                // A share lock: it waits for a save of the student, and does not block the foreign-key locks
+                // PromoteYear's inserts take on student rows.
+                if (Student::query()->whereKey($student->id)->sharedLock()->first()?->status !== StudentStatus::Active) {
+                    throw new FieldError('student_id', 'people.enrolment.student_left');
+                }
+
                 if (Enrolment::query()->where('student_id', $student->id)->where('academic_year_id', $section->academic_year_id)->exists()) {
                     throw new FieldError('section_id', 'people.enrolment.already_enrolled');
                 }

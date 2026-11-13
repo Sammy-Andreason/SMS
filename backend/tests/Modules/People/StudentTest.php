@@ -2,17 +2,27 @@
 
 declare(strict_types=1);
 
+use App\Modules\People\Actions\ChangeSection;
+use App\Modules\People\Actions\EnrolStudent;
 use App\Modules\People\Actions\SaveStudent;
+use App\Modules\People\EnrolmentStatus;
+use App\Modules\People\Models\Enrolment;
+use App\Modules\People\Models\EnrolmentPlacement;
 use App\Modules\People\Models\Student;
+use App\Modules\People\PeopleServiceProvider;
+use App\Modules\People\StudentStatus;
 use App\Modules\People\Support\CidHasher;
+use App\Modules\School\Models\AcademicYear;
+use App\Modules\School\Models\SchoolClass;
+use App\Modules\School\Models\Section;
 use App\Platform\Authorization\Role;
 use App\Platform\Authorization\SchoolAccess;
 use App\Platform\Http\FieldError;
 use App\Platform\Identity\IdentityBinder;
 use App\Platform\Identity\Models\User;
 use App\Platform\Tenancy\Models\School;
-use Illuminate\Database\QueryException;
-use Illuminate\Support\Facades\DB;
+use Carbon\CarbonImmutable;
+use Illuminate\Support\Carbon;
 
 /**
  * @param  array<string, mixed>  $data
@@ -76,10 +86,55 @@ it('stores CID encrypted and finds duplicates by blind index within the school',
 
     // The database refuses the duplicate too.
     inSchool($a, function (): void {
-        expect(fn () => DB::transaction(fn () => Student::factory()->create(['cid' => '11501001234'])))
-            ->toThrow(QueryException::class);
+        expectViolation(fn () => Student::factory()->create(['cid' => '11501001234']), 'students_school_id_cid_hash_unique');
+        expectViolation(fn () => Student::factory()->create(['admission_no' => 'A-001']), 'students_school_id_admission_no_unique');
     });
 });
+
+it('names the field of the unique index that refused a racing save', function (): void {
+    // The check inside the transaction answers first; these speak only when two saves pass it at once. The SQL
+    // of a student insert lists cid_hash whichever index refuses, so the index name is what decides.
+    $field = fn (?string $constraint): ?string => SaveStudent::fieldErrorFor($constraint)?->field;
+
+    expect($field('students_school_id_admission_no_unique'))->toBe('admission_no')
+        ->and($field('students_school_id_cid_hash_unique'))->toBe('cid')
+        ->and(SaveStudent::fieldErrorFor('students_school_id_cid_hash_unique')?->messageKey)->toBe('people.student.cid_taken')
+        ->and($field('students_school_id_id_unique'))->toBeNull()
+        ->and($field(null))->toBeNull();
+});
+
+it('takes a CID as free text of at most 32 characters, and clears it when blank', function (): void {
+    [$a] = twoSchools();
+
+    // Not only Bhutanese 11-digit numbers: a passport or a work permit is stored as typed, spaces removed.
+    $student = saveStudent($a, pema(['cid' => '  G 1234567-B ']));
+    expect(inSchool($a, fn (): ?string => Student::query()->find($student->id)?->cid))->toBe('G1234567-B');
+
+    $longest = str_repeat('9', 32);
+    saveStudent($a, ['cid' => implode(' ', str_split($longest, 4))], $student);
+    expect(inSchool($a, fn (): ?string => Student::query()->find($student->id)?->cid))->toBe($longest);
+
+    // One more is refused, and the refusal carries none of it.
+    $tooLong = 'X7'.str_repeat('5', 31);
+    $error = studentFieldError($a, ['cid' => $tooLong], $student);
+    expect($error?->field)->toBe('cid')
+        ->and($error?->messageKey)->toBe('people.student.cid_invalid')
+        ->and(str_contains((string) $error?->getMessage().__($error->messageKey ?? ''), 'X7'))->toBeFalse()
+        ->and(str_contains((string) $error?->getTraceAsString(), 'X7'))->toBeFalse()
+        ->and(inSchool($a, fn (): ?string => Student::query()->find($student->id)?->cid))->toBe($longest);
+
+    // Blank clears both columns.
+    saveStudent($a, ['cid' => '   '], $student);
+    expect(inSchool($a, fn (): array => dbRow('select cid_encrypted, cid_hash from students where id = ?', [$student->id])))
+        ->toBe(['cid_encrypted' => null, 'cid_hash' => null]);
+});
+
+it('refuses a name or an admission number longer than 255 characters', function (string $field): void {
+    [$a] = twoSchools();
+
+    expect(studentFieldError($a, pema([$field => str_repeat('a', 256)]))?->field)->toBe($field)
+        ->and(saveStudent($a, pema([$field => str_repeat('a', 255)]))->exists)->toBeTrue();
+})->with(['first_name', 'last_name', 'admission_no']);
 
 it('keeps a plaintext CID out of the audit row', function (): void {
     [$a] = twoSchools();
@@ -106,6 +161,44 @@ it('refuses to hash a CID without its own key', function (): void {
     } catch (RuntimeException $e) {
         expect(str_contains($e->getMessage(), '11501001234'))->toBeFalse();
     }
+});
+
+it('refuses to boot in production without the CID key, rather than at the first CID saved', function (): void {
+    $boot = fn () => (new PeopleServiceProvider(app()))->boot();
+
+    config(['identity.cid_hmac_key' => '']);
+    $boot(); // Anywhere else a missing key is found when a CID is hashed.
+
+    app()->detectEnvironment(fn (): string => 'production');
+
+    try {
+        expect($boot)->toThrow(RuntimeException::class, 'CID_HMAC_KEY');
+
+        config(['identity.cid_hmac_key' => 'base64:'.base64_encode(random_bytes(32))]);
+        $boot();
+    } finally {
+        app()->detectEnvironment(fn (): string => 'testing');
+    }
+
+    expect(app()->isProduction())->toBeFalse();
+});
+
+it('keeps the CID out of an exception\'s trace arguments, whatever php.ini says', function (): void {
+    expect(ini_get('zend.exception_ignore_args'))->toBe('1');
+
+    config(['identity.cid_hmac_key' => '']);
+    $thrown = null;
+
+    try {
+        // A direct model write: fill() and setAttribute() hold the plaintext as ordinary arguments.
+        (new Student)->fill(['cid' => '11501001234']);
+    } catch (RuntimeException $e) {
+        $thrown = $e;
+    }
+
+    expect($thrown)->not->toBeNull()
+        ->and(str_contains((string) $thrown?->getTraceAsString(), '11501001234'))->toBeFalse()
+        ->and(str_contains(serialize(array_column($thrown?->getTrace() ?? [], 'args')), '11501001234'))->toBeFalse();
 });
 
 it('allows the same admission_no and the same CID in two different schools', function (): void {
@@ -162,4 +255,112 @@ it('a student whose status becomes left loses the student role/login', function 
 
     expect(bindingsIn($a))->toBe([])
         ->and(hasStudentRole($a, $user))->toBeFalse();
+});
+
+/**
+ * A student of the current school enrolled in V-A of the current 2026 year from 1 March, with V-B beside it.
+ *
+ * @return array{student: Student, enrolment: Enrolment, a: Section, b: Section}
+ */
+function enrolledStudent(): array
+{
+    $year = AcademicYear::factory()->current()->create(['name' => '2026', 'starts_on' => '2026-03-01', 'ends_on' => '2026-12-15']);
+    $five = SchoolClass::factory()->create(['name' => 'V', 'position' => 7]);
+    $a = Section::factory()->create(['academic_year_id' => $year->id, 'class_id' => $five->id, 'name' => 'A']);
+    $b = Section::factory()->create(['academic_year_id' => $year->id, 'class_id' => $five->id, 'name' => 'B']);
+    $student = app(SaveStudent::class)->handle(pema());
+
+    return ['student' => $student, 'enrolment' => app(EnrolStudent::class)->handle($student, $a, CarbonImmutable::parse('2026-03-01')), 'a' => $a, 'b' => $b];
+}
+
+/** @return list<array{0: string, 1: string, 2: string|null}> section, starts_on, ends_on */
+function studentPlacements(Enrolment $enrolment): array
+{
+    return array_values(EnrolmentPlacement::query()->where('enrolment_id', $enrolment->id)->orderBy('starts_on')->get()
+        ->map(fn (EnrolmentPlacement $p): array => [$p->section_id, $p->starts_on->toDateString(), $p->ends_on?->toDateString()])
+        ->all());
+}
+
+it('closes the current enrolment and its open placement when a student leaves', function (): void {
+    [$school] = twoSchools();
+
+    inSchool($school, function (): void {
+        $s = enrolledStudent();
+        app(ChangeSection::class)->handle($s['enrolment'], $s['b'], CarbonImmutable::parse('2026-06-15'));
+
+        app(SaveStudent::class)->handle(['status' => 'left', 'left_on' => '2026-08-20'], $s['student']);
+
+        $enrolment = Enrolment::query()->findOrFail($s['enrolment']->id);
+        expect(Student::query()->findOrFail($s['student']->id)->status)->toBe(StudentStatus::Left)
+            ->and($enrolment->status)->toBe(EnrolmentStatus::Left)
+            ->and($enrolment->left_on?->toDateString())->toBe('2026-08-20')
+            ->and(studentPlacements($enrolment))->toBe([[$s['a']->id, '2026-03-01', '2026-06-14'], [$s['b']->id, '2026-06-15', '2026-08-20']]);
+
+        // Saving the left student again (a corrected name, the same status) closes nothing a second time.
+        app(SaveStudent::class)->handle(['first_name' => 'Pema T.', 'status' => 'left', 'left_on' => '2026-09-30'], $s['student']);
+        expect(Enrolment::query()->findOrFail($s['enrolment']->id)->left_on?->toDateString())->toBe('2026-08-20')
+            ->and(studentPlacements($enrolment)[1][2])->toBe('2026-08-20');
+    });
+});
+
+it('uses the school\'s today as the leaving date when none is given', function (): void {
+    [$school] = twoSchools();
+
+    inSchool($school, function (): void {
+        $s = enrolledStudent();
+
+        // 19:30 UTC on the 9th is already the 10th in Thimphu.
+        Carbon::setTestNow('2026-07-09 19:30:00');
+        app(SaveStudent::class)->handle(['status' => 'left', 'left_on' => ''], $s['student']);
+
+        expect(Enrolment::query()->findOrFail($s['enrolment']->id)->left_on?->toDateString())->toBe('2026-07-10')
+            ->and(studentPlacements($s['enrolment']))->toBe([[$s['a']->id, '2026-03-01', '2026-07-10']]);
+    });
+});
+
+it('refuses a leaving date that is not a date, or is before the student joined their class or current section', function (): void {
+    [$school] = twoSchools();
+
+    inSchool($school, function (): void {
+        $s = enrolledStudent();
+        app(ChangeSection::class)->handle($s['enrolment'], $s['b'], CarbonImmutable::parse('2026-06-15'));
+
+        foreach (['31-08-2026' => 'people.student.left_on_invalid', '2026-02-28' => 'people.student.left_on_too_early', '2026-06-14' => 'people.student.left_on_too_early'] as $leftOn => $message) {
+            $error = null;
+            try {
+                app(SaveStudent::class)->handle(['status' => 'left', 'left_on' => $leftOn], $s['student']);
+            } catch (FieldError $e) {
+                $error = $e;
+            }
+            expect($error?->field)->toBe('left_on')
+                ->and($error?->messageKey)->toBe($message)
+                ->and(__($message))->not->toBe($message);
+        }
+
+        // Nothing was written: still an active student in an active enrolment with an open placement.
+        expect(Student::query()->findOrFail($s['student']->id)->status)->toBe(StudentStatus::Active)
+            ->and(Enrolment::query()->findOrFail($s['enrolment']->id)->status)->toBe(EnrolmentStatus::Active)
+            ->and(studentPlacements($s['enrolment'])[1])->toBe([$s['b']->id, '2026-06-15', null]);
+
+        // The first day in the current section is a valid last day.
+        // The caller's copy was not marked as left by the refused saves either.
+        expect($s['student']->status)->not->toBe(StudentStatus::Left);
+        app(SaveStudent::class)->handle(['status' => 'left', 'left_on' => '2026-06-15'], $s['student']);
+        expect(studentPlacements($s['enrolment'])[1])->toBe([$s['b']->id, '2026-06-15', '2026-06-15']);
+    });
+});
+
+it('lets a student with no current enrolment leave, and ignores a leaving date on any other save', function (): void {
+    [$school] = twoSchools();
+
+    inSchool($school, function (): void {
+        $unenrolled = app(SaveStudent::class)->handle(pema(['admission_no' => 'A-900']));
+        app(SaveStudent::class)->handle(['status' => 'left'], $unenrolled);
+        expect(Student::query()->findOrFail($unenrolled->id)->status)->toBe(StudentStatus::Left);
+
+        $s = enrolledStudent();
+        app(SaveStudent::class)->handle(['last_name' => 'Dorji W.', 'left_on' => '2026-05-01'], $s['student']);
+        expect(Enrolment::query()->findOrFail($s['enrolment']->id)->status)->toBe(EnrolmentStatus::Active)
+            ->and(studentPlacements($s['enrolment']))->toBe([[$s['a']->id, '2026-03-01', null]]);
+    });
 });

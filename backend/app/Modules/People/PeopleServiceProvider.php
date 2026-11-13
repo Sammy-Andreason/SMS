@@ -12,6 +12,7 @@ use App\Modules\People\Models\GuardianStudent;
 use App\Modules\People\Models\Staff;
 use App\Modules\People\Models\StaffRole;
 use App\Modules\People\Models\Student;
+use App\Modules\People\Support\CidHasher;
 use App\Platform\Authorization\Contracts\StaffRoleSource;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\ServiceProvider;
@@ -25,6 +26,11 @@ class PeopleServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
+        // A missing CID key would otherwise show only when the first CID is saved, as a failed student save.
+        if ($this->app->isProduction()) {
+            CidHasher::assertConfigured();
+        }
+
         // Stable audit subject names (merged into the map; never class names).
         Relation::morphMap([
             'people.staff' => Staff::class,

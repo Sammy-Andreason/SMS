@@ -11,8 +11,6 @@ use App\Modules\People\Models\Student;
 use App\Platform\Http\FieldError;
 use App\Platform\Identity\IdentityBinder;
 use App\Platform\Tenancy\Models\School;
-use Illuminate\Database\QueryException;
-use Illuminate\Support\Facades\DB;
 
 /**
  * @param  array<string, mixed>  $data
@@ -43,7 +41,10 @@ it('reuses a guardian with the same phone for a sibling', function (): void {
     $again = saveGuardian($a, ['name' => 'Dechen W.', 'phone' => '+97517112233', 'email' => 'Dechen@Example.com']);
 
     expect($again->id)->toBe($mother->id)
-        ->and(inSchool($a, fn (): int => Guardian::query()->count()))->toBe(1);
+        ->and(inSchool($a, fn (): int => Guardian::query()->count()))->toBe(1)
+        // How the caller (the add-guardian screen) tells a reused record from a new one.
+        ->and($mother->wasRecentlyCreated)->toBeTrue()
+        ->and($again->wasRecentlyCreated)->toBeFalse();
 
     $stored = inSchool($a, fn (): ?Guardian => Guardian::query()->find($mother->id));
     // The school's existing record keeps its name; the missing email is filled in, normalised.
@@ -63,10 +64,10 @@ it('rejects a second guardian with the same phone at the database', function ():
     inSchool($a, function (): void {
         Guardian::factory()->create(['phone' => '+97517112233', 'email' => 'one@example.com']);
 
-        expect(fn () => DB::transaction(fn () => Guardian::factory()->create(['phone' => '+97517112233'])))
-            ->toThrow(QueryException::class)
-            ->and(fn () => DB::transaction(fn () => Guardian::factory()->create(['email' => 'one@example.com'])))
-            ->toThrow(QueryException::class);
+        expectViolation(fn () => Guardian::factory()->create(['phone' => '+97517112233']), 'guardians_school_id_phone_unique');
+        expectViolation(fn () => Guardian::factory()->create(['email' => 'one@example.com']), 'guardians_school_id_email_unique');
+        // The two indexes SaveGuardian answers as a contact mismatch when a racing save reaches them.
+        expect(SaveGuardian::CONTACT_INDEXES)->toBe(['guardians_school_id_phone_unique', 'guardians_school_id_email_unique']);
 
         // Guardians with no phone or no email do not collide.
         Guardian::factory()->count(2)->create();
@@ -113,7 +114,33 @@ it('links a guardian to two students once each', function (): void {
             ->and($first->guardians()->pluck('guardians.id')->all())->toBe([$guardian->id]);
 
         // The database allows each pair once.
-        expect(fn () => DB::transaction(fn () => GuardianStudent::factory()->create(['guardian_id' => $guardian->id, 'student_id' => $first->id])))
-            ->toThrow(QueryException::class);
+        expectViolation(fn () => GuardianStudent::factory()->create(['guardian_id' => $guardian->id, 'student_id' => $first->id]), 'guardian_students_school_id_guardian_id_student_id_unique');
     });
+});
+
+it('ends the old login binding when a guardian\'s contact is changed or cleared', function (): void {
+    [$a] = twoSchools();
+
+    $guardian = saveGuardian($a, ['name' => 'Dechen Wangmo', 'phone' => '17112233', 'email' => 'dechen@example.com']);
+    $user = app(IdentityBinder::class)->onVerified(identifierOf('dechen@example.com'));
+    $byPhone = app(IdentityBinder::class)->onVerified(identifierOf('17112233'));
+    $binding = fn (string $userId, string $on): array => ['user_id' => $userId, 'kind' => 'guardian', 'subject_id' => $guardian->id, 'matched_on' => $on];
+    expect(bindingsIn($a))->toContain($binding($user->id, 'email'), $binding($byPhone->id, 'phone'));
+
+    // Changed: the login proven for the old email no longer reaches this record.
+    saveGuardian($a, ['email' => 'new@example.com'], $guardian);
+    expect(bindingsIn($a))->not->toContain($binding($user->id, 'email'))
+        ->and(bindingsIn($a))->toContain($binding($byPhone->id, 'phone'));
+
+    // Cleared: nor does the one proven for the phone.
+    saveGuardian($a, ['phone' => ''], $guardian);
+    expect(bindingsIn($a))->toBe([]);
+});
+
+it('refuses a guardian name or relation longer than 255 characters', function (): void {
+    [$a] = twoSchools();
+
+    expect(guardianError($a, ['name' => str_repeat('a', 256), 'phone' => '17112233'])?->field)->toBe('name')
+        ->and(guardianError($a, ['name' => 'Dechen', 'phone' => '17112233', 'relation' => str_repeat('a', 256)])?->field)->toBe('relation')
+        ->and(inSchool($a, fn (): int => Guardian::query()->count()))->toBe(0);
 });
