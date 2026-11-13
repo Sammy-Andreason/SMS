@@ -6,11 +6,10 @@ namespace App\Modules\People\Actions;
 
 use App\Modules\People\Models\Staff;
 use App\Modules\People\Models\StaffRole;
+use App\Modules\People\Support\FieldInput;
 use App\Platform\Authorization\Role;
 use App\Platform\Http\FieldError;
-use App\Platform\Identity\Identifier;
 use App\Platform\Identity\IdentityBinder;
-use App\Platform\Identity\Phone;
 use App\Platform\Identity\SubjectKind;
 use App\Platform\Tenancy\CurrentSchool;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -119,73 +118,27 @@ final readonly class SaveStaff
         $attributes = [];
 
         if (array_key_exists('name', $data) || ! $exists) {
-            $name = self::text($data['name'] ?? null, new FieldError('name', 'people.staff.name_invalid'));
+            $name = FieldInput::text($data['name'] ?? null, new FieldError('name', 'people.staff.name_invalid'));
             $attributes['name'] = $name ?? throw new FieldError('name', 'people.staff.name_required');
         }
 
         if (array_key_exists('email', $data)) {
-            $attributes['email'] = self::email($data['email']);
+            $attributes['email'] = FieldInput::email($data['email'], new FieldError('email', 'people.staff.email_invalid'));
         }
 
         if (array_key_exists('phone', $data)) {
-            $attributes['phone'] = self::phone($data['phone']);
+            $attributes['phone'] = FieldInput::phone($data['phone'], new FieldError('phone', 'people.staff.phone_invalid'));
         }
 
         if (array_key_exists('staff_no', $data)) {
-            $attributes['staff_no'] = self::text($data['staff_no'], new FieldError('staff_no', 'people.staff.staff_no_invalid'));
+            $attributes['staff_no'] = FieldInput::text($data['staff_no'], new FieldError('staff_no', 'people.staff.staff_no_invalid'));
         }
 
         if (array_key_exists('joined_on', $data)) {
-            $attributes['joined_on'] = self::date($data['joined_on']);
+            $attributes['joined_on'] = FieldInput::date($data['joined_on'], new FieldError('joined_on', 'people.staff.joined_on_invalid'));
         }
 
         return $attributes;
-    }
-
-    /** Trimmed, or null when blank. Throws $invalid for anything that is not text. */
-    private static function text(mixed $value, FieldError $invalid): ?string
-    {
-        if ($value !== null && ! is_string($value)) {
-            throw $invalid;
-        }
-
-        $value = $value === null ? '' : trim($value);
-
-        return $value === '' ? null : $value;
-    }
-
-    private static function email(mixed $value): ?string
-    {
-        if ($value === null || (is_string($value) && trim($value) === '')) {
-            return null;
-        }
-
-        return (is_string($value) ? Identifier::normalizeEmail($value) : null)
-            ?? throw new FieldError('email', 'people.staff.email_invalid');
-    }
-
-    private static function phone(mixed $value): ?string
-    {
-        if ($value === null || (is_string($value) && trim($value) === '')) {
-            return null;
-        }
-
-        $phone = is_string($value) || is_int($value) ? Phone::normalize($value) : null;
-
-        return $phone ?? throw new FieldError('phone', 'people.staff.phone_invalid');
-    }
-
-    private static function date(mixed $value): ?string
-    {
-        if ($value === null || $value === '') {
-            return null;
-        }
-
-        if (is_string($value) && preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $value, $m) === 1 && checkdate((int) $m[2], (int) $m[3], (int) $m[1])) {
-            return $value;
-        }
-
-        throw new FieldError('joined_on', 'people.staff.joined_on_invalid');
     }
 
     /**
