@@ -24,7 +24,6 @@ use App\Modules\School\SectionStatus;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Authorization\PermissionRegistry;
 use App\Platform\Authorization\Role;
-use App\Platform\Identity\Models\User;
 use App\Platform\Tenancy\Models\School;
 use App\Platform\Ui\Table\TableView;
 use Illuminate\Pagination\Cursor;
@@ -36,15 +35,6 @@ use Tests\Support\ActsInSchool;
 afterEach(function (): void {
     ActsInSchool::none();
 });
-
-/** A school admin of $school, signed in for Livewire::test(). */
-function setupAdmin(School $school): User
-{
-    $user = ActsInSchool::userWithRole($school, Role::SchoolAdmin);
-    ActsInSchool::signedIn($school, $user);
-
-    return $user;
-}
 
 /**
  * The ids of the rows a kit screen shows on its current page.
@@ -85,7 +75,7 @@ function setupOptions(Testable $component, string $name): array
 
 it('creates an academic year and makes it current', function (): void {
     [$a] = twoSchools();
-    setupAdmin($a);
+    ActsInSchool::setupAdmin($a);
 
     Livewire::test(YearForm::class)
         ->set('name', '2027')
@@ -111,7 +101,7 @@ it('creates an academic year and makes it current', function (): void {
 
 it('adds a class and a section in the current year with a class facilitator', function (): void {
     [$a] = twoSchools();
-    setupAdmin($a);
+    ActsInSchool::setupAdmin($a);
     $year = AcademicYear::factory()->current()->create(['name' => '2026']);
     $karma = Staff::factory()->create(['name' => 'Karma Wangchuk']);
 
@@ -144,7 +134,7 @@ it('adds a class and a section in the current year with a class facilitator', fu
 
 it('assigns subjects to a class', function (): void {
     [$a] = twoSchools();
-    setupAdmin($a);
+    ActsInSchool::setupAdmin($a);
     $class = SchoolClass::factory()->create(['name' => 'III']);
     $english = Subject::factory()->create(['name' => 'English']);
     $maths = Subject::factory()->create(['name' => 'Mathematics']);
@@ -164,7 +154,7 @@ it('assigns subjects to a class', function (): void {
 
 it('archives a subject and hides it from pickers', function (): void {
     [$a] = twoSchools();
-    setupAdmin($a);
+    ActsInSchool::setupAdmin($a);
     $class = SchoolClass::factory()->create();
     $art = Subject::factory()->create(['name' => 'Arts']);
     $music = Subject::factory()->create(['name' => 'Music']);
@@ -227,7 +217,7 @@ it('forbids a facilitator from the setup forms but lets them view the lists', fu
 it('offers only this school\'s staff in the class facilitator select', function (): void {
     [$a, $b] = twoSchools();
     $theirs = inSchool($b, fn (): Staff => Staff::factory()->create(['name' => 'Other School Person']));
-    setupAdmin($a);
+    ActsInSchool::setupAdmin($a);
     $year = AcademicYear::factory()->current()->create();
     $class = SchoolClass::factory()->create();
     $ours = Staff::factory()->create(['name' => 'Pema Choden']);
@@ -261,7 +251,7 @@ it('answers 404 for another school\'s year id in the edit URL', function (): voi
 
 it('saves through the Action, so an audit event is written', function (): void {
     [$a] = twoSchools();
-    $user = setupAdmin($a);
+    $user = ActsInSchool::setupAdmin($a);
 
     Livewire::test(ClassForm::class)->set('name', 'PP')->set('position', '1')->call('save')->assertHasNoErrors();
     $class = SchoolClass::query()->where('name', 'PP')->firstOrFail();
@@ -278,7 +268,7 @@ it('saves through the Action, so an audit event is written', function (): void {
 
 it('offers Reopen only on the year ReopenYear would accept, to the school admin, after confirming', function (): void {
     [$a] = twoSchools();
-    setupAdmin($a);
+    ActsInSchool::setupAdmin($a);
     $older = AcademicYear::factory()->closed()->create(['name' => '2024', 'starts_on' => '2024-03-01', 'ends_on' => '2024-12-15']);
     $latest = AcademicYear::factory()->closed()->create(['name' => '2025', 'starts_on' => '2025-03-01', 'ends_on' => '2025-12-15']);
     $current = AcademicYear::factory()->current()->create(['name' => '2026', 'starts_on' => '2026-03-01', 'ends_on' => '2026-12-15']);
@@ -351,7 +341,7 @@ it('offers Make current but not Reopen to support, which manages years but may n
 
 it('voids a section with a reason that reaches the audit event, and hides it from the list and pickers', function (): void {
     [$a] = twoSchools();
-    setupAdmin($a);
+    ActsInSchool::setupAdmin($a);
     $year = AcademicYear::factory()->current()->create();
     $class = SchoolClass::factory()->create(['name' => 'IV']);
     $mistake = Section::factory()->create(['academic_year_id' => $year->id, 'class_id' => $class->id, 'name' => 'Z']);
@@ -372,7 +362,7 @@ it('voids a section with a reason that reaches the audit event, and hides it fro
 
 it('refuses a section in a closed year or for an archived class, and leaves both out of the pickers', function (): void {
     [$a] = twoSchools();
-    setupAdmin($a);
+    ActsInSchool::setupAdmin($a);
     $closed = AcademicYear::factory()->closed()->create(['starts_on' => '2025-03-01', 'ends_on' => '2025-12-15']);
     $open = AcademicYear::factory()->current()->create(['starts_on' => '2026-03-01', 'ends_on' => '2026-12-15']);
     $archived = SchoolClass::factory()->create(['name' => 'Old class', 'archived_at' => '2026-01-01 00:00:00']);
@@ -403,7 +393,7 @@ it('refuses a section in a closed year or for an archived class, and leaves both
 
 it('falls back to the first page for a forged cursor on a date or a number sort column', function (): void {
     [$a] = twoSchools();
-    setupAdmin($a);
+    ActsInSchool::setupAdmin($a);
     foreach (range(2000, 2029) as $y) {
         AcademicYear::factory()->create(['name' => (string) $y, 'starts_on' => "{$y}-03-01", 'ends_on' => "{$y}-12-15"]);
         SchoolClass::factory()->create(['name' => "Class {$y}", 'position' => $y - 2000]);
@@ -456,7 +446,7 @@ it('falls back to the first page for a forged cursor in the URL of a full page l
 it('falls back to the current year for a sections year that is junk or another school\'s', function (): void {
     [$a, $b] = twoSchools();
     $theirs = inSchool($b, fn (): AcademicYear => AcademicYear::factory()->create());
-    setupAdmin($a);
+    ActsInSchool::setupAdmin($a);
     $current = AcademicYear::factory()->current()->create();
     $section = Section::factory()->create(['academic_year_id' => $current->id]);
 
@@ -469,7 +459,7 @@ it('falls back to the current year for a sections year that is junk or another s
 
 it('archives a class after confirming and keeps it out of the section form', function (): void {
     [$a] = twoSchools();
-    setupAdmin($a);
+    ActsInSchool::setupAdmin($a);
     $class = SchoolClass::factory()->create(['name' => 'Retired']);
 
     Livewire::test(ClassIndex::class)->call('askRowAction', 'archive', $class->id)
@@ -483,7 +473,7 @@ it('archives a class after confirming and keeps it out of the section form', fun
 
 it('keeps an archived subject from being added, by the screen and by the Action, but keeps one already linked', function (): void {
     [$a] = twoSchools();
-    setupAdmin($a);
+    ActsInSchool::setupAdmin($a);
     $class = SchoolClass::factory()->create();
     $english = Subject::factory()->create(['name' => 'English']);
     $linked = Subject::factory()->create(['name' => 'Old Music']);
@@ -508,7 +498,7 @@ it('keeps an archived subject from being added, by the screen and by the Action,
 
 it('refuses an archived staff member as a new class facilitator with the same error as an unknown id', function (): void {
     [$a] = twoSchools();
-    setupAdmin($a);
+    ActsInSchool::setupAdmin($a);
     $year = AcademicYear::factory()->current()->create();
     $class = SchoolClass::factory()->create();
     $gone = Staff::factory()->create(['archived_at' => '2026-01-01 00:00:00']);
@@ -531,7 +521,7 @@ it('refuses an archived staff member as a new class facilitator with the same er
 
 it('decides "the facilitator it already has" on the stored row, not on the caller\'s model', function (): void {
     [$a] = twoSchools();
-    setupAdmin($a);
+    ActsInSchool::setupAdmin($a);
     $year = AcademicYear::factory()->current()->create();
     $class = SchoolClass::factory()->create();
     $active = Staff::factory()->create();

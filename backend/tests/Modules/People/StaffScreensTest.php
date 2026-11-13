@@ -7,7 +7,6 @@ use App\Modules\People\Livewire\Staff\Index as StaffIndex;
 use App\Modules\People\Models\Staff;
 use App\Modules\People\Models\StaffRole;
 use App\Platform\Authorization\Role;
-use App\Platform\Tenancy\Models\School;
 use App\Platform\Ui\Table\TableView;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
@@ -25,12 +24,6 @@ function staffScreenRoles(Staff $staff): array
     sort($roles);
 
     return $roles;
-}
-
-/** The staff record userWithRole() made for $email in $school. */
-function staffScreenRecord(School $school, string $email): Staff
-{
-    return inSchool($school, fn (): Staff => Staff::query()->where('email', $email)->firstOrFail());
 }
 
 /**
@@ -64,7 +57,7 @@ function staffScreenRow(string $page, string $id): string
 
 it('adds a staff member with facilitator and librarian roles', function (): void {
     [$a] = twoSchools();
-    ActsInSchool::signedIn($a, ActsInSchool::userWithRole($a, Role::SchoolAdmin));
+    ActsInSchool::setupAdmin($a);
 
     Livewire::test(StaffForm::class)
         ->assertSee(__('role.facilitator'))
@@ -99,7 +92,7 @@ it('shows the same result for a contact known elsewhere and an unknown one', fun
         $snapshot = LivewireHttp::snapshot(http()->get("/s/{$a->slug}/staff/create"));
         $saved = LivewireHttp::call($snapshot, 'save', [], ['name' => $name, 'email' => $email, 'roles' => ['facilitator']]);
         $saved->assertOk();
-        $staff = staffScreenRecord($a, $email);
+        $staff = ActsInSchool::staffOf($a, $email);
         $replace = [$staff->id => 'STAFF', $name => 'NAME', $email => 'EMAIL'];
 
         $edit = http()->get("/s/{$a->slug}/staff/{$staff->id}/edit");
@@ -120,7 +113,7 @@ it('shows the same result for a contact known elsewhere and an unknown one', fun
     $unknownResult = $add('Unknown Person', 'nobody-yet@example.com');
 
     // Positive control: the known contact really was bound to the new record in school A at once.
-    $knownStaff = staffScreenRecord($a, 'known@example.com');
+    $knownStaff = ActsInSchool::staffOf($a, 'known@example.com');
     expect(collect(bindingsIn($a))->contains(fn (array $row): bool => $row['user_id'] === $known->id && $row['subject_id'] === $knownStaff->id))->toBeTrue();
     expect($knownResult['row'])->toContain('STAFF');
 
@@ -151,7 +144,7 @@ it('archives a staff member with a reason recorded in the audit event, and their
     [$a] = twoSchools();
     $admin = ActsInSchool::userWithRole($a, Role::SchoolAdmin);
     $leaver = ActsInSchool::userWithRole($a, Role::Facilitator, 'leaver@example.com');
-    $staff = staffScreenRecord($a, 'leaver@example.com');
+    $staff = ActsInSchool::staffOf($a, 'leaver@example.com');
 
     // Before: the leaver opens the school.
     http()->actingAs($leaver, 'web')->get("/s/{$a->slug}")->assertOk();
@@ -177,7 +170,7 @@ it('archives a staff member with a reason recorded in the audit event, and their
 it('shows the last-admin refusal above the list when the only admin is archived from it', function (): void {
     [$a] = twoSchools();
     $admin = ActsInSchool::userWithRole($a, Role::SchoolAdmin, 'sole.admin@example.com');
-    $staff = staffScreenRecord($a, 'sole.admin@example.com');
+    $staff = ActsInSchool::staffOf($a, 'sole.admin@example.com');
     ActsInSchool::signedIn($a, $admin);
 
     $index = Livewire::test(StaffIndex::class)->call('runRowAction', 'archive', $staff->id, 'Leaving at the end of term');
@@ -192,7 +185,7 @@ it('lets a principal view but not edit staff', function (): void {
     [$a] = twoSchools();
     $principal = ActsInSchool::userWithRole($a, Role::Principal);
     $other = ActsInSchool::userWithRole($a, Role::Facilitator, 'colleague@example.com');
-    $staff = staffScreenRecord($a, 'colleague@example.com');
+    $staff = ActsInSchool::staffOf($a, 'colleague@example.com');
     http()->actingAs($principal, 'web');
 
     http()->get("/s/{$a->slug}/staff")->assertOk()->assertSee('colleague@example.com')
@@ -211,7 +204,7 @@ it('lets a principal view but not edit staff', function (): void {
 
 it('searches, filters by role and status, and pages the staff list', function (): void {
     [$a] = twoSchools();
-    ActsInSchool::signedIn($a, ActsInSchool::userWithRole($a, Role::SchoolAdmin));
+    ActsInSchool::setupAdmin($a);
     foreach (range(1, 30) as $n) {
         $staff = Staff::factory()->create(['name' => sprintf('Person %02d', $n)]);
         StaffRole::factory()->create(['staff_id' => $staff->id, 'role' => $n % 3 === 0 ? Role::Librarian : Role::Facilitator]);

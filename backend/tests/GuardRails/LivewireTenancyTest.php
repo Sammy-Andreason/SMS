@@ -3,7 +3,6 @@
 declare(strict_types=1);
 
 use App\Modules\People\Actions\ArchiveStaff;
-use App\Modules\People\Models\Staff;
 use App\Modules\People\Models\StaffRole;
 use App\Platform\Authorization\Role;
 use App\Platform\Identity\Models\User;
@@ -35,12 +34,6 @@ function thingStatus(School $school, FixtureParent $thing): ?string
     $status = inSchool($school, fn (): mixed => FixtureParent::query()->whereKey($thing->id)->value('status'));
 
     return is_string($status) ? $status : null;
-}
-
-/** The staff record of $user in $school (the one userWithRole made). */
-function staffOf(School $school, string $email): Staff
-{
-    return inSchool($school, fn (): Staff => Staff::query()->where('email', $email)->firstOrFail());
 }
 
 /** The FixtureTable page for $school, opened as $user, and its component snapshot. */
@@ -76,7 +69,7 @@ it('returns 403 on a Livewire update after the staff member is archived mid-sess
     // Positive control: before the change, an update goes through.
     $snapshot = LivewireHttp::nextSnapshot(LivewireHttp::call($snapshot, 'sortBy', ['name'])->assertOk());
 
-    inSchool($a, fn () => app(ArchiveStaff::class)->handle(staffOf($a, 'archived@example.com')));
+    inSchool($a, fn () => app(ArchiveStaff::class)->handle(ActsInSchool::staffOf($a, 'archived@example.com')));
 
     LivewireHttp::call($snapshot, 'sortBy', ['name'])->assertForbidden();
 });
@@ -96,7 +89,7 @@ it('returns 403 on a Livewire update when the role behind the route permission i
     [$a] = twoSchools();
     // Facilitator gives the route's fixture.things.view; librarian gives a role here but not that permission.
     $user = ActsInSchool::userWithRole($a, Role::Facilitator, 'roles@example.com');
-    $staff = staffOf($a, 'roles@example.com');
+    $staff = ActsInSchool::staffOf($a, 'roles@example.com');
     inSchool($a, fn () => StaffRole::factory()->create(['staff_id' => $staff->id, 'role' => Role::Librarian]));
     $snapshot = openTable($user, $a);
     $snapshot = LivewireHttp::nextSnapshot(LivewireHttp::call($snapshot, 'sortBy', ['name'])->assertOk());

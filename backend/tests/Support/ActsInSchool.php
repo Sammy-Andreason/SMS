@@ -48,6 +48,21 @@ final class ActsInSchool
         return $access;
     }
 
+    /** A school admin of $school, signed in for Livewire::test(). */
+    public static function setupAdmin(School $school): User
+    {
+        $user = self::userWithRole($school, Role::SchoolAdmin);
+        self::signedIn($school, $user);
+
+        return $user;
+    }
+
+    /** The staff record carrying $email in $school (the one userWithRole made). Call outside any school. */
+    public static function staffOf(School $school, string $email): Staff
+    {
+        return app(CurrentSchool::class)->run($school, fn (): Staff => Staff::query()->where('email', $email)->firstOrFail());
+    }
+
     public static function none(): void
     {
         app(CurrentSchool::class)->clear();
