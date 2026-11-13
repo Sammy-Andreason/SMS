@@ -57,10 +57,7 @@ final class Column
         return $this;
     }
 
-    /**
-     * The cell text (escaped when shown): a closure taking the table's own model, e.g. fn (Student $row): string.
-     * (Typed by the screen, so it is checked when called rather than declared here as Closure(Model).)
-     */
+    /** The cell text (escaped when shown): fn (Student $row): string, typed by the screen. */
     public function format(Closure $format): self
     {
         $this->format = $format;
@@ -87,7 +84,6 @@ final class Column
         return $this;
     }
 
-    /** The cell's link for the row, or null. */
     public function url(Model $row): ?string
     {
         if ($this->link === null) {

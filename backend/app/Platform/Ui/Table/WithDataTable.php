@@ -174,11 +174,7 @@ trait WithDataTable
         $this->reason = '';
     }
 
-    /**
-     * Runs a row action: 403 unless the user's access here grants its permission (or it does not apply to the
-     * row), 404 unless the row is in this table's scoped query (another school's id is not found), and a reason
-     * of at least minReason() characters when the action asks for one. False leaves the dialog open with its error.
-     */
+    /** 403 without the permission or where it does not apply, 404 outside this table's query; false: reason too short. */
     public function runRowAction(string $key, string $rowId, ?string $reason = null): bool
     {
         [$action, $row] = $this->authorizeRowAction($key, $rowId);

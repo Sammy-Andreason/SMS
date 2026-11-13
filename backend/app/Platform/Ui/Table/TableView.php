@@ -7,7 +7,6 @@ namespace App\Platform\Ui\Table;
 use Closure;
 use Illuminate\Database\Eloquent\Model;
 
-/** What a kit table renders (`<x-ui::table :table="..."/>`): built by WithDataTable::table() on each render. */
 final readonly class TableView
 {
     /**

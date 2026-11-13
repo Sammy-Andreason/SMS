@@ -6,7 +6,6 @@ namespace App\Platform\Ui;
 
 use App\Platform\Tenancy\Models\School;
 
-/** What `<x-ui::shell>` renders, built per page by Shell::current(). */
 final readonly class ShellView
 {
     /**
