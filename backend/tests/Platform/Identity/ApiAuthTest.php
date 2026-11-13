@@ -8,6 +8,7 @@ use App\Platform\Identity\Mail\LoginCodeMail;
 use App\Platform\Identity\Models\LoginCode;
 use App\Platform\Identity\Models\User;
 use App\Platform\Identity\Models\UserIdentifier;
+use App\Platform\Tenancy\Models\School;
 use Illuminate\Contracts\Http\Kernel;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -56,6 +57,24 @@ it('returns the same 202 body for known and unknown identifiers', function (): v
     Mail::assertSentCount(1);
     Mail::assertSent(LoginCodeMail::class, fn (LoginCodeMail $mail): bool => $mail->hasTo('known@example.com'));
     expect(LoginCode::query()->pluck('identifier_value')->all())->toBe(['known@example.com']);
+});
+
+it('sends no code to a contact known only at an inactive school, and one when an active school also has it', function (): void {
+    [$open] = twoSchools();
+    $closed = School::factory()->create(['is_active' => false]);
+    inSchool($closed, function (): void {
+        Guardian::factory()->create(['phone' => '+97517000031']);
+        Guardian::factory()->create(['phone' => '+97517000032']);
+    });
+    inSchool($open, fn () => Guardian::factory()->create(['phone' => '+97517000032']));
+
+    $inactiveOnly = http()->postJson('/api/v1/auth/request-code', ['identifier' => '17000031'])->assertStatus(202);
+    $alsoActive = http()->postJson('/api/v1/auth/request-code', ['identifier' => '17000032'])->assertStatus(202);
+
+    // The answer is the same; only what is sent differs.
+    expect($inactiveOnly->getContent())->toBe($alsoActive->getContent());
+    expect(array_column(fakeSms()->sent, 'to'))->toBe(['+97517000032']);
+    expect(LoginCode::query()->pluck('identifier_value')->all())->toBe(['+97517000032']);
 });
 
 it('decides known-ness and issues the code only after the response is sent', function (string $who): void {

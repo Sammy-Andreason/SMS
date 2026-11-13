@@ -9,6 +9,8 @@ use App\Modules\People\StudentStatus;
 use App\Platform\Audit\Auditable;
 use App\Platform\Database\Classified;
 use App\Platform\Database\DataClass;
+use App\Platform\Identity\ReconcilesLogins;
+use App\Platform\Identity\SubjectKind;
 use App\Platform\Tenancy\BelongsToSchool;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\UseFactory;
@@ -33,9 +35,14 @@ use Illuminate\Database\Eloquent\Model;
 class Student extends Model
 {
     /** @use HasFactory<StudentFactory> */
-    use Auditable, BelongsToSchool, HasFactory;
+    use Auditable, BelongsToSchool, HasFactory, ReconcilesLogins;
 
     protected $table = 'students';
+
+    public function loginSubjectKind(): SubjectKind
+    {
+        return SubjectKind::Student;
+    }
 
     /**
      * @return list<string>

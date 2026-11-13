@@ -83,10 +83,10 @@ it('marks events made under a support-only role as via=support', function (): vo
     $school = ActsInSchool::as(School::factory()->create());
     $registry = app(PermissionRegistry::class);
 
-    app()->instance(AccessContext::class, new AccessContext([Role::Support], null, [], null, $registry));
+    app()->instance(AccessContext::class, new AccessContext((string) Str::uuid7(), [Role::Support], null, [], null, $registry));
     $support = app(AuditWriter::class)->record('probe.support');
 
-    app()->instance(AccessContext::class, new AccessContext([Role::SchoolAdmin, Role::Support], null, [], null, $registry));
+    app()->instance(AccessContext::class, new AccessContext((string) Str::uuid7(), [Role::SchoolAdmin, Role::Support], null, [], null, $registry));
     $mixed = app(AuditWriter::class)->record('probe.mixed');
 
     expect($support->via)->toBe(AuditVia::Support)->and($support->actor_role)->toBe('support')

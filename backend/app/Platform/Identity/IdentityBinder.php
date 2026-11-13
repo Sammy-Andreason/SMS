@@ -118,6 +118,50 @@ final class IdentityBinder
     }
 
     /**
+     * The user's bindings in the current school that still hold, in id order. A school_logins row counts only
+     * while its record is login-eligible (LoginRecords) and the contact it was matched on is still the record's
+     * value and a verified identifier of this user. A stale row (the record was changed by a write that did not
+     * reconcile it) therefore grants nothing, whoever wrote the record. The only reader of school_logins for
+     * access decisions.
+     *
+     * @return list<array{kind: SubjectKind, subject_id: string}>
+     */
+    public function liveBindings(User $user): array
+    {
+        $this->current->require();
+
+        $verified = [];
+        foreach (UserIdentifier::query()->where('user_id', $user->id)->whereNotNull('verified_at')->get() as $identifier) {
+            $verified[$identifier->type->value][$identifier->value] = true;
+        }
+
+        if ($verified === []) {
+            return [];
+        }
+
+        $rows = DB::table('school_logins')->where('user_id', $user->id)->orderBy('id')->get();
+        $live = [];
+
+        foreach ($rows as $row) {
+            $kind = SubjectKind::tryFrom(is_string($row->subject_kind ?? null) ? $row->subject_kind : '');
+            $matchedOn = IdentifierType::tryFrom(is_string($row->matched_on ?? null) ? $row->matched_on : '');
+            $subjectId = $kind === null ? null : ($row->{$kind->column()} ?? null);
+
+            if ($kind === null || $matchedOn === null || ! is_string($subjectId)) {
+                continue;
+            }
+
+            $contact = $this->loginRecord($kind, $subjectId)[$matchedOn->value] ?? null;
+
+            if ($contact !== null && isset($verified[$matchedOn->value][$contact])) {
+                $live[] = ['kind' => $kind, 'subject_id' => $subjectId];
+            }
+        }
+
+        return $live;
+    }
+
+    /**
      * @param  list<array{school_id: string, kind: SubjectKind, subject_id: string}>  $matches
      */
     private function userFor(Identifier $id, array $matches): User
@@ -210,16 +254,10 @@ final class IdentityBinder
         ];
     }
 
-    /** The record, only if it is login-enabled: staff not archived, any guardian, a student with login_enabled and active (as the definer functions). */
+    /** The record, only if it is login-eligible (LoginRecords). */
     private function loginRecords(SubjectKind $kind, string $subjectId): Builder
     {
-        $query = DB::table($kind->table())->where('id', $subjectId);
-
-        return match ($kind) {
-            SubjectKind::Staff => $query->whereNull('archived_at'),
-            SubjectKind::Guardian => $query,
-            SubjectKind::Student => $query->where('login_enabled', true)->where('status', 'active'),
-        };
+        return LoginRecords::eligible($kind)->where('id', $subjectId);
     }
 
     /** Idempotent: a repeat or concurrent bind of the same record and user does nothing. */

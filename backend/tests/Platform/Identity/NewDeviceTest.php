@@ -46,7 +46,7 @@ function noticeTexts(): array
     return array_values(array_filter(fakeSms()->sent, fn (array $sms): bool => ! str_contains($sms['message'], 'login code')));
 }
 
-it('sends no notice on the first ever sign-in', function (): void {
+it('sends no new-device notice on the first ever sign-in', function (): void {
     [$a] = twoSchools();
     inSchool($a, fn () => Guardian::factory()->create(['phone' => '+97517000001', 'email' => 'other@example.com']));
     Queue::fake([SendNewDeviceNotice::class]);
@@ -62,8 +62,9 @@ it('sends no notice on the first ever sign-in', function (): void {
 it('notifies the other contact on the guardian record when a new device signs in', function (): void {
     [$a] = twoSchools();
     inSchool($a, fn () => Guardian::factory()->create(['phone' => '+97517000001', 'email' => 'other@example.com']));
+    // The first sign-in sends its own notice (FirstSignInTest); start the count after it.
     apiSignIn('17000001', (string) Str::uuid());
-    Mail::assertNothingSent();
+    Mail::fake();
 
     Carbon::setTestNow('2026-11-13 08:05:00');
     apiSignIn('17000001', (string) Str::uuid(), 'Pema’s tablet');

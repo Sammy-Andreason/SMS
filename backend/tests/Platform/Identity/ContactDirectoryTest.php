@@ -8,6 +8,7 @@ use App\Modules\People\Models\Student;
 use App\Modules\People\StudentStatus;
 use App\Platform\Identity\ContactDirectory;
 use App\Platform\Identity\IdentifierType;
+use App\Platform\Identity\LoginRecords;
 use App\Platform\Identity\Models\User;
 use App\Platform\Identity\SubjectKind;
 use App\Platform\Tenancy\Models\School;
@@ -136,4 +137,58 @@ it('rejects contacts that are not stored normalised', function (string $table, a
     }
 
     return $cases;
+});
+
+// Owner decision 2026-11-13 (ARCHITECTURE 3.12): no code goes to a contact known only at inactive schools.
+it('does not know a contact that is only on a record of an inactive school', function () {
+    $closed = School::factory()->create(['is_active' => false]);
+    $guardian = inSchool($closed, fn () => Guardian::factory()->create(['phone' => '+97517100009']));
+
+    expect(directory()->isKnown(identifierOf('17100009')))->toBeFalse();
+    // The match itself stays, so a verify still binds and reactivating the school restores access.
+    expect(directory()->matches(identifierOf('17100009')))->toBe([
+        ['school_id' => $closed->id, 'kind' => SubjectKind::Guardian, 'subject_id' => $guardian->id],
+    ]);
+
+    $closed->forceFill(['is_active' => true])->save();
+    expect(directory()->isKnown(identifierOf('17100009')))->toBeTrue();
+});
+
+it('knows a contact on records of an inactive and an active school', function () {
+    [$open] = twoSchools();
+    $closed = School::factory()->create(['is_active' => false]);
+    inSchool($closed, fn () => Guardian::factory()->create(['email' => 'both@example.com']));
+    inSchool($open, fn () => Staff::factory()->create(['email' => 'both@example.com']));
+
+    expect(directory()->isKnown(identifierOf('both@example.com')))->toBeTrue()
+        ->and(directory()->matches(identifierOf('both@example.com')))->toHaveCount(2);
+});
+
+// The eligibility rule has two copies: the definer SQL and LoginRecords (PHP). This keeps them equal.
+it('applies the same login eligibility in the identity functions and in LoginRecords', function () {
+    [$a] = twoSchools();
+    $ids = inSchool($a, function (): array {
+        $contact = ['email' => 'same@example.com'];
+
+        return [
+            'staff' => [Staff::factory()->create($contact)->id, Staff::factory()->create([...$contact, 'archived_at' => Carbon::now()])->id],
+            'guardian' => [Guardian::factory()->create($contact)->id],
+            'student' => [
+                Student::factory()->create([...$contact, 'login_enabled' => true])->id,
+                Student::factory()->create([...$contact, 'login_enabled' => false])->id,
+                Student::factory()->create([...$contact, 'login_enabled' => true, 'status' => StudentStatus::Left])->id,
+            ],
+        ];
+    });
+
+    $fromSql = [];
+    foreach (directory()->matches(identifierOf('same@example.com')) as $match) {
+        $fromSql[$match['kind']->value][] = $match['subject_id'];
+    }
+
+    foreach (SubjectKind::cases() as $kind) {
+        $fromPhp = inSchool($a, fn (): array => LoginRecords::eligible($kind)->whereIn('id', $ids[$kind->value])->orderBy('id')->pluck('id')->all());
+
+        expect($fromPhp)->toBe($fromSql[$kind->value] ?? [])->and($fromPhp)->toBe([$ids[$kind->value][0]]);
+    }
 });

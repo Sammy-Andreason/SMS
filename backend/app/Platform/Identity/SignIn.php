@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Platform\Identity;
 
+use App\Platform\Identity\Jobs\SendFirstSignInNotice;
 use App\Platform\Identity\Jobs\SendNewDeviceNotice;
 use App\Platform\Identity\Models\User;
 use App\Platform\Identity\Models\UserIdentifier;
@@ -70,9 +71,8 @@ final class SignIn
 
         // Read before onVerified, which stamps last_login_at.
         $before = $this->verifiedOwner($id);
-        $newDevice = $before !== null
-            && ($before->last_login_at !== null || $before->tokens()->exists())
-            && ! $before->tokens()->where('name', $deviceId)->exists();
+        $signedInBefore = $before !== null && ($before->last_login_at !== null || $before->tokens()->exists());
+        $newDevice = $signedInBefore && ! $before->tokens()->where('name', $deviceId)->exists();
 
         // Outside any transaction: it switches school per match.
         $user = $this->binder->onVerified($id);
@@ -82,8 +82,13 @@ final class SignIn
         // For the user's own device list only; never put into a message to anyone.
         $token->accessToken->forceFill(['device_name' => $deviceName])->save();
 
+        $signedInAt = now('UTC')->format('Y-m-d H:i').' UTC';
+
         if ($newDevice) {
-            SendNewDeviceNotice::dispatch($user->id, $id->type, $id->value, now('UTC')->format('Y-m-d H:i').' UTC');
+            SendNewDeviceNotice::dispatch($user->id, $id->type, $id->value, $signedInAt);
+        } elseif (! $signedInBefore) {
+            // A first-ever sign-in: tell the other contact on each record it just bound (email only).
+            SendFirstSignInNotice::dispatch($user->id, $id->type, $id->value, $signedInAt);
         }
 
         return new SignedIn($token->plainTextToken, $user);

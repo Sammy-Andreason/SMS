@@ -8,6 +8,7 @@ use App\Platform\Authorization\Role;
 use App\Platform\Identity\Models\User;
 use App\Platform\Modules\ModuleManifest;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Str;
 use Tests\Fixtures\Modules\Good\GoodServiceProvider;
 
 function registry(): PermissionRegistry
@@ -16,9 +17,9 @@ function registry(): PermissionRegistry
 }
 
 /** @param  list<Role>  $roles */
-function contextWith(array $roles): AccessContext
+function contextWith(array $roles, ?User $user = null): AccessContext
 {
-    return new AccessContext($roles, null, [], null, registry());
+    return new AccessContext($user->id ?? (string) Str::uuid7(), $roles, null, [], null, registry());
 }
 
 it('grants facilitator app.sections.view and denies people.staff.manage', function (): void {
@@ -76,15 +77,25 @@ it('defines each permission as a Gate ability resolved against the current Acces
     // No context bound (no school request): everything is denied.
     expect(Gate::forUser($user)->allows('app.sections.view'))->toBeFalse();
 
-    app()->instance(AccessContext::class, contextWith([Role::Facilitator]));
+    app()->instance(AccessContext::class, contextWith([Role::Facilitator], $user));
     expect(Gate::forUser($user)->allows('app.sections.view'))->toBeTrue()
         ->and(Gate::forUser($user)->allows('people.staff.manage'))->toBeFalse();
 
-    app()->instance(AccessContext::class, contextWith([Role::Facilitator, Role::Principal]));
+    app()->instance(AccessContext::class, contextWith([Role::Facilitator, Role::Principal], $user));
     expect(Gate::forUser($user)->allows('people.staff.view'))->toBeTrue();
 
-    app()->instance(AccessContext::class, contextWith([]));
+    app()->instance(AccessContext::class, contextWith([], $user));
     expect(Gate::forUser($user)->allows('school.structure.view'))->toBeFalse();
+});
+
+it('answers a Gate check only for the user the AccessContext was resolved for', function (): void {
+    $user = User::factory()->create();
+    $other = User::factory()->create();
+
+    app()->instance(AccessContext::class, contextWith([Role::Facilitator], $user));
+
+    expect(Gate::forUser($user)->allows('app.sections.view'))->toBeTrue()
+        ->and(Gate::forUser($other)->allows('app.sections.view'))->toBeFalse();
 });
 
 it('refuses a grant of an undeclared permission, a non-role key and a permission declared twice', function (): void {

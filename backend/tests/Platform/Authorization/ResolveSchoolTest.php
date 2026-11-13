@@ -6,13 +6,15 @@ use App\Modules\People\Actions\ArchiveStaff;
 use App\Modules\People\Models\Guardian;
 use App\Modules\People\Models\Staff;
 use App\Modules\People\Models\StaffRole;
+use App\Modules\People\Models\Student;
+use App\Modules\People\StudentStatus;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Authorization\Role;
-use App\Platform\Identity\IdentityBinder;
 use App\Platform\Identity\LoginCodeService;
-use App\Platform\Identity\SubjectKind;
+use App\Platform\Identity\Models\UserIdentifier;
 use App\Platform\Tenancy\CurrentSchool;
-use Illuminate\Support\Facades\DB;
+use App\Platform\Tenancy\Models\School;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
@@ -93,20 +95,78 @@ it('returns 403 with a still-valid token after the school is deactivated', funct
     assertForbidden(probe($token, $a->id));
 });
 
-it('returns 403 with a still-valid token after the school changes the guardian\'s phone', function (): void {
+/**
+ * A signed-in user bound to one record of each kind's school, with the record and the token.
+ *
+ * @return array{0: School, 1: Model, 2: string}
+ */
+function boundRecord(string $kind): array
+{
     [$a] = twoSchools();
-    $guardian = inSchool($a, fn () => Guardian::factory()->create(['phone' => '+97517300001']));
-    $token = apiSignIn('17300001', (string) Str::uuid());
-    probe($token, $a->id)->assertOk()->assertJsonPath('roles', ['parent']);
+    $record = inSchool($a, function () use ($kind): Model {
+        if ($kind === 'staff') {
+            $staff = Staff::factory()->create(['email' => 'first@example.com']);
+            StaffRole::factory()->create(['staff_id' => $staff->id, 'role' => Role::SchoolAdmin]);
 
-    // What SaveGuardian (Task 11) does: save the new contact and reconcile the bindings in one transaction.
-    inSchool($a, fn () => DB::transaction(function () use ($guardian): void {
-        $guardian->update(['phone' => '+97517300002']);
-        app(IdentityBinder::class)->contactChanged(SubjectKind::Guardian, $guardian->id, null, '+97517300001', null, '+97517300002');
-    }));
+            return $staff;
+        }
+
+        return $kind === 'guardian'
+            ? Guardian::factory()->create(['email' => 'first@example.com'])
+            : Student::factory()->create(['email' => 'first@example.com', 'login_enabled' => true]);
+    });
+    $token = apiSignIn('first@example.com', (string) Str::uuid());
+    probe($token, $a->id)->assertOk();
+
+    return [$a, $record, $token];
+}
+
+// The security core (ARCHITECTURE 3.12): no Action and no IdentityBinder call here. The model's own saved hook
+// reconciles the bindings, whoever writes the record.
+it('returns 403 on the next request after a contact is changed through the bare model', function (string $kind): void {
+    [$a, $record, $token] = boundRecord($kind);
+
+    inSchool($a, fn () => $record->update(['email' => 'second@example.com']));
+
+    assertForbidden(probe($token, $a->id));
+    expect(bindingsIn($a))->toBe([]);
+})->with(['staff', 'guardian', 'student']);
+
+// A write that fires no model events leaves the school_logins row behind. Access is worked out from live
+// bindings only, so the stale row grants nothing.
+it('returns 403 after a contact is changed by a write that fires no model events', function (string $kind): void {
+    [$a, $record, $token] = boundRecord($kind);
+
+    inSchool($a, fn () => $record->newQuery()->whereKey($record->getKey())->update(['email' => 'second@example.com']));
+
+    expect(bindingsIn($a))->toHaveCount(1);
+    assertForbidden(probe($token, $a->id));
+
+    // Putting the proved contact back restores access: the binding was never the authority, the record is.
+    inSchool($a, fn () => $record->newQuery()->whereKey($record->getKey())->update(['email' => 'first@example.com']));
+    probe($token, $a->id)->assertOk();
+})->with(['staff', 'guardian', 'student']);
+
+it('returns 403 once the user no longer holds the identifier the binding was matched on', function (): void {
+    [$a, , $token] = boundRecord('guardian');
+
+    UserIdentifier::query()->where('value', 'first@example.com')->update(['verified_at' => null]);
 
     assertForbidden(probe($token, $a->id));
 });
+
+it('returns 403 after a student leaves or a staff member is archived through the bare model', function (string $kind, string $column, mixed $value): void {
+    [$a, $record, $token] = boundRecord($kind);
+
+    inSchool($a, fn () => $record->update([$column => $value]));
+
+    assertForbidden(probe($token, $a->id));
+    expect(bindingsIn($a))->toBe([]);
+})->with([
+    'student left' => ['student', 'status', StudentStatus::Left],
+    'student login switched off' => ['student', 'login_enabled', false],
+    'staff archived' => ['staff', 'archived_at', '2026-11-13 00:00:00+00'],
+]);
 
 it('sets CurrentSchool and clears it on 403', function (): void {
     [$a, $b] = twoSchools();

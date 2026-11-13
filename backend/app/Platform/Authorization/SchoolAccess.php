@@ -5,24 +5,25 @@ declare(strict_types=1);
 namespace App\Platform\Authorization;
 
 use App\Platform\Authorization\Contracts\StaffRoleSource;
-use App\Platform\Identity\Models\SchoolLogin;
+use App\Platform\Identity\IdentityBinder;
 use App\Platform\Identity\Models\User;
 use App\Platform\Identity\SubjectKind;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
-use Illuminate\Support\Facades\DB;
 use LogicException;
 
 /**
- * Works out what a user is in a school, from the school's own data only: the user's school_logins rows, read
- * under RLS through the school scope (no bypass), and the records they bind. Called fresh on every request;
- * nothing is cached.
+ * Works out what a user is in a school, from the school's own data only: the user's live bindings
+ * (IdentityBinder::liveBindings, read under RLS with no bypass) and the records they bind. A binding whose
+ * record no longer carries the proved contact, or is no longer login-eligible, counts for nothing. Called
+ * fresh on every request; nothing is cached.
  */
 final readonly class SchoolAccess
 {
     public function __construct(
         private CurrentSchool $current,
         private StaffRoleSource $staffRoles,
+        private IdentityBinder $binder,
         private PermissionRegistry $permissions,
     ) {}
 
@@ -34,7 +35,7 @@ final readonly class SchoolAccess
         }
 
         if (! $school->is_active) {
-            return AccessContext::none($this->permissions);
+            return AccessContext::none($user->id, $this->permissions);
         }
 
         $roles = [];
@@ -42,12 +43,10 @@ final readonly class SchoolAccess
         $guardianIds = [];
         $studentId = null;
 
-        $logins = SchoolLogin::query()->where('user_id', $user->id)->orderBy('id')->get();
+        foreach ($this->binder->liveBindings($user) as $binding) {
+            $subjectId = $binding['subject_id'];
 
-        foreach ($logins as $login) {
-            $subjectId = $login->subjectId();
-
-            switch ($login->subject_kind) {
+            switch ($binding['kind']) {
                 case SubjectKind::Staff:
                     $staffRoles = $this->staffRoles->rolesFor($subjectId);
                     if ($staffRoles !== []) {
@@ -60,10 +59,8 @@ final readonly class SchoolAccess
                     $roles[] = Role::Parent;
                     break;
                 case SubjectKind::Student:
-                    if ($this->studentMaySignIn($subjectId)) {
-                        $studentId ??= $subjectId;
-                        $roles[] = Role::Student;
-                    }
+                    $studentId ??= $subjectId;
+                    $roles[] = Role::Student;
                     break;
             }
         }
@@ -71,21 +68,12 @@ final readonly class SchoolAccess
         // Role::Support comes from an active support grant for a platform owner (Task 15); none exist yet.
 
         return new AccessContext(
+            $user->id,
             array_values(array_filter(Role::cases(), fn (Role $role): bool => in_array($role, $roles, true))),
             $staffId,
             $guardianIds,
             $studentId,
             $this->permissions,
         );
-    }
-
-    /** The same rule as the identity lookups: login_enabled and still active (not left). */
-    private function studentMaySignIn(string $studentId): bool
-    {
-        return DB::table('students')
-            ->where('id', $studentId)
-            ->where('login_enabled', true)
-            ->where('status', 'active')
-            ->exists();
     }
 }

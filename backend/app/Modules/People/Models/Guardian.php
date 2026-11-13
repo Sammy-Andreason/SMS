@@ -8,6 +8,8 @@ use App\Modules\People\Database\Factories\GuardianFactory;
 use App\Platform\Audit\Auditable;
 use App\Platform\Database\Classified;
 use App\Platform\Database\DataClass;
+use App\Platform\Identity\ReconcilesLogins;
+use App\Platform\Identity\SubjectKind;
 use App\Platform\Tenancy\BelongsToSchool;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\UseFactory;
@@ -29,7 +31,12 @@ use Illuminate\Database\Eloquent\Model;
 class Guardian extends Model
 {
     /** @use HasFactory<GuardianFactory> */
-    use Auditable, BelongsToSchool, HasFactory;
+    use Auditable, BelongsToSchool, HasFactory, ReconcilesLogins;
 
     protected $table = 'guardians';
+
+    public function loginSubjectKind(): SubjectKind
+    {
+        return SubjectKind::Guardian;
+    }
 }

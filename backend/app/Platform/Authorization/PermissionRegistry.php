@@ -100,7 +100,7 @@ final class PermissionRegistry
 
     /**
      * Defines every permission as a Gate ability. It is allowed only while a school request has bound an
-     * AccessContext (ResolveSchool) whose roles are granted it; with none bound, it is denied.
+     * AccessContext (ResolveSchool) for that same user whose roles are granted it; otherwise it is denied.
      */
     public function defineGates(): void
     {
@@ -108,7 +108,8 @@ final class PermissionRegistry
             Gate::define($permission, static function (User $user) use ($permission): bool {
                 $access = app()->bound(AccessContext::class) ? app(AccessContext::class) : null;
 
-                return $access instanceof AccessContext && $access->can($permission);
+                // The context answers only for the user it was resolved for (Gate::forUser can ask about anyone).
+                return $access instanceof AccessContext && $access->userId === $user->id && $access->can($permission);
             });
         }
     }

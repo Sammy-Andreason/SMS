@@ -6,6 +6,7 @@ use App\Modules\People\Models\Guardian;
 use App\Modules\People\Models\Staff;
 use App\Modules\People\Models\StaffRole;
 use App\Modules\People\Models\Student;
+use App\Modules\People\StudentStatus;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Authorization\Role;
 use App\Platform\Authorization\SchoolAccess;
@@ -88,6 +89,16 @@ it('gives no student role once login_enabled is switched off', function (): void
 
     // Switched off directly: the binding is still there, the role must still go.
     inSchool($a, fn () => Student::query()->update(['login_enabled' => false]));
+
+    $access = accessIn($a, $user);
+    expect($access->roles)->toBe([])->and($access->studentId)->toBeNull();
+});
+
+it('gives no student role once the student has left, even with the binding left in place', function (): void {
+    [$a] = twoSchools();
+    $user = ActsInSchool::userWithRole($a, Role::Student);
+
+    inSchool($a, fn () => Student::query()->update(['status' => StudentStatus::Left]));
 
     $access = accessIn($a, $user);
     expect($access->roles)->toBe([])->and($access->studentId)->toBeNull();

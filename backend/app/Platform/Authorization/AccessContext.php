@@ -11,10 +11,12 @@ namespace App\Platform\Authorization;
 final readonly class AccessContext
 {
     /**
+     * @param  string  $userId  the user this was resolved for; the permission gates answer for nobody else
      * @param  list<Role>  $roles  in Role case order, no duplicates
      * @param  list<string>  $guardianIds  the guardian records the user is bound to
      */
     public function __construct(
+        public string $userId,
         public array $roles,
         public ?string $staffId,
         public array $guardianIds,
@@ -22,9 +24,9 @@ final readonly class AccessContext
         private PermissionRegistry $permissions,
     ) {}
 
-    public static function none(PermissionRegistry $permissions): self
+    public static function none(string $userId, PermissionRegistry $permissions): self
     {
-        return new self([], null, [], null, $permissions);
+        return new self($userId, [], null, [], null, $permissions);
     }
 
     public function hasAnyRole(): bool

@@ -13,7 +13,7 @@ use Illuminate\Support\Facades\DB;
  */
 final class ContactDirectory
 {
-    /** Is this a contact on any login-enabled record in any school? (Should a code be sent?) */
+    /** Is this a contact on a login-eligible record of any active school? (Should a code be sent?) */
     public function isKnown(Identifier $id): bool
     {
         return DB::scalar('select identity_contact_known(?, ?)', [$id->type->value, $id->value]) === true;
