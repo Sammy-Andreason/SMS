@@ -861,7 +861,7 @@ CI runs everything on every push; nothing merges red. That includes **Larastan (
   - **O8:** one guardian per phone and per email within a school stays the rule (sign-in binds by contact). `SaveGuardian` tells its caller when it reused a record (`wasRecentlyCreated` is false); the add-guardian screen confirms before reusing one.
   - **O9:** a student enrolled in the wrong class is corrected in place by `ChangeClass` (§3.6): same year only, refused once the enrolment has more than one placement. Everything else about an enrolment's identity is immutable.
   - **O10:** the CID is free text (a passport or permit number is accepted): spaces removed, at most 32 characters, no digit-format rule. Names and numbers are at most 255 characters.
-  - **O11:** a closed academic year can be reopened, by a school admin only (its own permission). The year that replaced it goes back to `upcoming`.
+  - **O11:** a closed academic year can be reopened, by a school admin only (its own permission). The year that replaced it goes back to `upcoming`, even if it already has enrolments (they are kept as they are).
   - **O12:** no delete button for anything; mistakes are voided (§3.4). A voided enrolment does not count towards one enrolment per student per year, so the student can be enrolled again that year.
   - **O13:** a leaver who already has an enrolment in the coming year: the leave screen offers to close it (`left`) or void it.
   - **O14:** a student who left and returns is re-admitted by a school admin, keeping history: the student becomes active again, the same year's enrolment returns to `active`, and a new placement starts on the return date. The gap between placements and the audit trail keep the leaving on record.

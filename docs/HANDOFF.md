@@ -70,7 +70,7 @@ The owner answered the open questions; they are in ARCHITECTURE §11 as O11–O1
   - no Action that a screen calls hard-deletes anything.
 - **Leaver with a coming-year enrolment (O13):** leaving offers to close that enrolment (`left`) or void it.
 - **Re-admission (O14):** a school admin re-admits a left student. The student becomes active again, the same year's enrolment returns to `active` (`left_on` cleared), and a new placement starts on the return date. Make it admin-only, with its own permission.
-- **Reopen a closed year (O11):** school admin only, with its own permission. The year that replaced it goes back to `upcoming`. Define what happens if that year already has enrolments: refuse is the safe default; record it as a ruling.
+- **Reopen a closed year (O11):** school admin only, with its own permission. The year that replaced it goes back to `upcoming`, **even if it already has enrolments** (owner, 2026-11-13: allow it; the enrolments are kept unchanged).
 - **O15:** `ChangeClass` into another section of the same class stays allowed; leaving dates are not limited. No code change, only tests if they're missing.
 
 ## 4. Carries into upcoming tasks
