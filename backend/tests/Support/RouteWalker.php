@@ -4,15 +4,20 @@ declare(strict_types=1);
 
 namespace Tests\Support;
 
+use App\Platform\Identity\Models\User;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
 use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Routing\Route;
 use Illuminate\Support\Facades\Route as RouteFacade;
+use Illuminate\Testing\TestResponse;
+use Laravel\Sanctum\Sanctum;
 use LogicException;
+use ReflectionMethod;
 use ReflectionNamedType;
 use ReflectionParameter;
+use Symfony\Component\HttpFoundation\Response;
 
 /**
  * Finds the routes that belong to one school: API `/api/v1/schools/{school}/...` and
@@ -20,8 +25,8 @@ use ReflectionParameter;
  */
 final class RouteWalker
 {
-    /** Middleware that sets the school and resolves access. Task 12 adds the web one (SetSchoolTenant). */
-    public const array TENANT_MIDDLEWARE = ['school'];
+    /** Middleware that sets the school and resolves access: the API's ResolveSchool and the web's SetSchoolTenant. */
+    public const array TENANT_MIDDLEWARE = ['school', 'school.web'];
 
     /**
      * @return list<Route>
@@ -82,6 +87,46 @@ final class RouteWalker
         return false;
     }
 
+    /** A web screen (`/s/{school:slug}/...`, session auth) rather than an API route (token auth, problem bodies). */
+    public static function isWeb(Route $route): bool
+    {
+        return str_starts_with($route->uri(), 's/');
+    }
+
+    /**
+     * Calls the route as $user the way its clients do: a web screen with a session, an API route with a token
+     * and a JSON request.
+     *
+     * @return TestResponse<Response>
+     */
+    public static function callAs(User $user, Route $route, string $path): TestResponse
+    {
+        if (self::isWeb($route)) {
+            http()->actingAs($user, 'web');
+
+            return http()->call(self::method($route), $path);
+        }
+
+        Sanctum::actingAs($user);
+
+        return http()->json(self::method($route), $path);
+    }
+
+    /**
+     * Whether the response is the refusal $status (403 or 404). An API route must also answer with its problem
+     * code (school.forbidden, resource.not_found); a web screen answers with the status alone.
+     *
+     * @param  TestResponse<Response>  $response
+     */
+    public static function refusedWith(Route $route, TestResponse $response, int $status): bool
+    {
+        if ($response->getStatusCode() !== $status) {
+            return false;
+        }
+
+        return self::isWeb($route) || $response->json('code') === ($status === 403 ? 'school.forbidden' : 'resource.not_found');
+    }
+
     /** The first method other than HEAD. */
     public static function method(Route $route): string
     {
@@ -103,7 +148,13 @@ final class RouteWalker
     {
         $models = [];
 
-        foreach ($route->signatureParameters(['subClass' => Model::class]) as $parameter) {
+        // A Livewire page route's action is Livewire's own controller; its parameters are the component's mount().
+        $component = $route->getAction('livewire_component');
+        $parameters = is_string($component) && method_exists($component, 'mount')
+            ? (new ReflectionMethod($component, 'mount'))->getParameters()
+            : $route->signatureParameters(['subClass' => Model::class]);
+
+        foreach ($parameters as $parameter) {
             $type = $parameter instanceof ReflectionParameter ? $parameter->getType() : null;
             $class = $type instanceof ReflectionNamedType ? $type->getName() : null;
 

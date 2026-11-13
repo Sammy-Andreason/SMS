@@ -1,0 +1,52 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Platform\Ui\Table;
+
+use Closure;
+use Illuminate\Database\Eloquent\Builder;
+
+/**
+ * A dropdown filter of a kit table. Only a value among its options is ever applied; anything else the client
+ * sends (the value is URL state) is ignored.
+ */
+final readonly class SelectFilter
+{
+    /**
+     * @param  Closure(): array<string, string>  $options  value => label translation key
+     * @param  Closure(Builder<*>, string): mixed  $apply
+     */
+    private function __construct(
+        public string $key,
+        public string $labelKey,
+        private Closure $options,
+        private Closure $apply,
+    ) {}
+
+    /**
+     * @param  Closure(): array<string, string>  $options  value => label translation key
+     * @param  Closure(Builder<*>, string): mixed  $apply  narrows the query to the chosen value
+     */
+    public static function make(string $key, string $labelKey, Closure $options, Closure $apply): self
+    {
+        return new self($key, $labelKey, $options, $apply);
+    }
+
+    /** @return array<string, string> value => label translation key */
+    public function options(): array
+    {
+        return ($this->options)();
+    }
+
+    public function allows(mixed $value): bool
+    {
+        return is_string($value) && array_key_exists($value, $this->options());
+    }
+
+    /** @param  Builder<*>  $query */
+    public function apply(Builder $query, string $value): void
+    {
+        ($this->apply)($query, $value);
+    }
+}

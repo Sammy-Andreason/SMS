@@ -11,6 +11,11 @@ use App\Platform\Tenancy\Models\School;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\MessageBag;
+use Livewire\Component;
+use Livewire\Features\SupportTesting\Testable;
+use Livewire\Livewire;
+use Livewire\LivewireManager;
 use Pest\TestSuite;
 use Tests\Support\FakeSmsSender;
 use Tests\Support\Fixtures;
@@ -210,6 +215,32 @@ function apiSignIn(string $identifier, string $deviceId, string $deviceName = 'T
     ])->assertOk()->json('token');
 
     return is_string($token) ? $token : throw new RuntimeException('verify-code returned no token');
+}
+
+/**
+ * A Livewire test component's error bag (Testable::errors() declares no return type).
+ *
+ * @param  Testable<covariant Component>  $component
+ */
+function livewireErrors(Testable $component): MessageBag
+{
+    $errors = $component->errors();
+
+    return $errors instanceof MessageBag ? $errors : throw new LogicException('The component has no error bag.');
+}
+
+/**
+ * Livewire::test() with cookies on its requests (LivewireManager::withCookies() declares no return type).
+ *
+ * @param  array<string, string>  $cookies
+ * @param  class-string<Component>  $component
+ * @return Testable<Component>
+ */
+function livewireWithCookies(array $cookies, string $component): Testable
+{
+    $manager = Livewire::withCookies($cookies);
+
+    return $manager instanceof LivewireManager ? $manager->test($component) : throw new LogicException('Not the Livewire manager.');
 }
 
 /** The running test case, typed, for HTTP calls (`$this` in a Pest closure is not typed as the TestCase). */

@@ -252,7 +252,11 @@ final class ArchitectureRules
     }
 
     /**
-     * Http and Livewire code stays thin: no DB facade, no Poster, no other module.
+     * Http and Livewire code stays thin: no DB facade, no Poster, no other module. The one exception is the
+     * ARCHITECTURE 1.2 rule moduleImports applies: a module's screens and controllers may read the Models\ and
+     * root enums of a core-tier module it declares in dependsOn (a section picker, a year column). Nothing wider:
+     * not that module's Actions or other internals, not an undeclared core module, not a feature module, and
+     * nothing at all from Platform code.
      *
      * @param  list<SourceFile>  $files
      * @param  list<array{key: string, namespace: string, directory: string, dependsOn: list<string>, tier?: string}>  $modules
@@ -270,10 +274,12 @@ final class ArchitectureRules
             }
 
             $own = null;
+            $ownModule = null;
 
             foreach ($modules as $module) {
                 if (str_starts_with($file->path, $module['directory'].'/')) {
                     $own = $module['key'];
+                    $ownModule = $module;
                 }
             }
 
@@ -285,7 +291,11 @@ final class ArchitectureRules
                     $problems[] = "{$file->path}:{$reference['line']} uses the DB facade";
                 } elseif (str_ends_with($short, 'Poster')) {
                     $problems[] = "{$file->path}:{$reference['line']} uses [{$reference['name']}]; posting belongs in an Action";
-                } elseif ($other !== null && $other['key'] !== $own) {
+                } elseif ($other !== null && $other['key'] !== $own && ! (
+                    $ownModule !== null
+                    && in_array($other['key'], $ownModule['dependsOn'], true)
+                    && self::isReadableCoreClass($reference['name'], $other)
+                )) {
                     $problems[] = "{$file->path}:{$reference['line']} uses [{$reference['name']}] from module [{$other['key']}]";
                 }
             }

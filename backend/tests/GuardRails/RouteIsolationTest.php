@@ -5,7 +5,6 @@ declare(strict_types=1);
 use App\Platform\Authorization\Role;
 use Illuminate\Routing\Route;
 use Illuminate\Support\Facades\Route as RouteFacade;
-use Laravel\Sanctum\Sanctum;
 use Tests\Fixtures\Http\FixtureThingController;
 use Tests\Fixtures\Models\FixtureParent;
 use Tests\Support\ActsInSchool;
@@ -44,12 +43,21 @@ const PROBED_FIXTURE_ROUTES = [
     'GET api/v1/schools/{school}/fixture/things',
     'GET api/v1/schools/{school}/fixture/things/{thing}',
     'POST api/v1/schools/{school}/fixture/things',
+    'GET s/{school}/fixture/things',
+];
+
+/**
+ * The real web screens that exist today. A floor, not the full list: the walker must find at least these, so a
+ * walker that stopped seeing `/s/{school:slug}` routes (or Livewire page routes) fails here.
+ */
+const KNOWN_WEB_SCREENS = [
+    'GET s/{school}',
 ];
 
 /** Whether the uri is one of the canary routes Tests\Support\Fixtures registers (their two prefixes, exactly). */
 function isFixtureRoute(string $uri): bool
 {
-    return $uri === 's/{school}/fixture' || str_starts_with($uri, 'api/v1/schools/{school}/fixture/');
+    return $uri === 's/{school}/fixture' || str_starts_with($uri, 's/{school}/fixture/') || str_starts_with($uri, 'api/v1/schools/{school}/fixture/');
 }
 
 /**
@@ -99,6 +107,7 @@ it('finds the fixture routes (the router reports `{school:slug}` as `{school}`) 
         'api/v1/schools/{school}/fixture/things/{thing}',
         'api/v1/schools/{school}/fixture/unguarded',
         's/{school}/fixture',
+        's/{school}/fixture/things',
     ]);
     // ... on top of the real school routes, none of which is a fixture.
     expect(array_values(array_diff($uris, $fixtures)))->toBe($before);
@@ -114,19 +123,32 @@ it('probes every real school route and every fixture route in the dynamic walks'
     }
 });
 
+it('finds the known web screens among the school routes it probes', function (): void {
+    $probed = probedUris();
+
+    foreach (KNOWN_WEB_SCREENS as $uri) {
+        expect(realSchoolRouteUris())->toContain($uri)
+            ->and($probed)->toContain($uri);
+    }
+});
+
 it('would notice a real school route the dynamic walks do not reach', function (): void {
     // Canary for the test above: a route on the real prefix that fails the static checks is not probeable.
     RouteFacade::get('api/v1/schools/{school}/canary/unprobed', fn (): string => 'x');
     // Only the two fixture prefixes are fixtures: a real route that merely contains the word still counts.
     RouteFacade::get('api/v1/schools/{school}/fixtures', fn (): string => 'x');
     RouteFacade::get('api/v1/schools/{school}/sports/fixture/list', fn (): string => 'x');
+    // A web screen outside the tenant group is a real route the walks cannot probe.
+    RouteFacade::get('s/{school:slug}/canary', fn (): string => 'x')->middleware('can:school.structure.view');
 
     expect(realSchoolRouteUris())->toContain(
         'GET api/v1/schools/{school}/canary/unprobed',
         'GET api/v1/schools/{school}/fixtures',
         'GET api/v1/schools/{school}/sports/fixture/list',
+        'GET s/{school}/canary',
     );
-    expect(probedUris())->not->toContain('GET api/v1/schools/{school}/canary/unprobed');
+    expect(probedUris())->not->toContain('GET api/v1/schools/{school}/canary/unprobed')
+        ->and(probedUris())->not->toContain('GET s/{school}/canary');
 });
 
 it('binds every other parameter of a school route to a typed model, so the 404 probe cannot be dodged', function (): void {
@@ -163,8 +185,8 @@ it('catches the fixture routes that skip the tenant middleware', function (): vo
     Fixtures::enable();
 
     expect(routesWithoutTenantMiddleware())->toBe([
-        '/api/v1/schools/{school}/fixture/guarded runs no tenant middleware (school)',
-        '/s/{school}/fixture runs no tenant middleware (school)',
+        '/api/v1/schools/{school}/fixture/guarded runs no tenant middleware (school, school.web)',
+        '/s/{school}/fixture runs no tenant middleware (school, school.web)',
     ]);
 });
 
@@ -181,15 +203,14 @@ it('answers 403 or 404 to a user of another school', function (): void {
         $path = RouteWalker::pathFor($route, $a);
         $method = RouteWalker::method($route);
 
-        // Positive control: A's own admin gets past the tenant and permission checks on the same path.
-        Sanctum::actingAs($insider);
-        $own = http()->json($method, $path)->getStatusCode();
-        if (in_array($own, [401, 403, 404], true)) {
+        // Positive control: A's own admin gets past the tenant and permission checks on the same path. (Each
+        // route is called the way its clients call it: a token for the API, a session for the web.)
+        $own = RouteWalker::callAs($insider, $route, $path)->getStatusCode();
+        if (in_array($own, [302, 401, 403, 404], true)) {
             $leaks[] = "{$method} {$path} answered {$own} to its own school's admin";
         }
 
-        Sanctum::actingAs($outsider);
-        $other = http()->json($method, $path)->getStatusCode();
+        $other = RouteWalker::callAs($outsider, $route, $path)->getStatusCode();
         if (! in_array($other, [403, 404], true)) {
             $leaks[] = "{$method} {$path} answered {$other} to another school's admin";
         }
@@ -201,7 +222,7 @@ it('answers 403 or 404 to a user of another school', function (): void {
 it('answers 404 when a model parameter belongs to another school', function (): void {
     Fixtures::enable();
     [$a, $b] = twoSchools();
-    Sanctum::actingAs(ActsInSchool::userWithRole($a, Role::SchoolAdmin));
+    $admin = ActsInSchool::userWithRole($a, Role::SchoolAdmin);
 
     $probed = [];
     $leaks = [];
@@ -216,14 +237,14 @@ it('answers 404 when a model parameter belongs to another school', function (): 
         $probed[] = "{$method} {$route->uri()}";
 
         // Positive control: A's own record is found under A's prefix.
-        $own = http()->json($method, RouteWalker::pathFor($route, $a))->getStatusCode();
+        $own = RouteWalker::callAs($admin, $route, RouteWalker::pathFor($route, $a))->getStatusCode();
         if ($own === 404) {
             $leaks[] = "{$method} {$route->uri()} did not find school A's own record";
         }
 
         // B's record under A's prefix: not found, as if it did not exist.
-        $response = http()->json($method, RouteWalker::pathFor($route, $a, $theirs));
-        if ($response->getStatusCode() !== 404 || $response->json('code') !== 'resource.not_found') {
+        $response = RouteWalker::callAs($admin, $route, RouteWalker::pathFor($route, $a, $theirs));
+        if (! RouteWalker::refusedWith($route, $response, 404)) {
             $leaks[] = "{$method} {$route->uri()} answered {$response->getStatusCode()} for another school's record";
         }
     }

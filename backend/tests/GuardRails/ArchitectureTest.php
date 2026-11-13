@@ -9,6 +9,8 @@ use Tests\Fixtures\Jobs\BadQueuedNotification;
 use Tests\Fixtures\Jobs\RecordsSchoolJob;
 use Tests\Fixtures\Jobs\SkipsParentConstructor;
 use Tests\Fixtures\Jobs\TouchesTenantPlatformJob;
+use Tests\Fixtures\Livewire\FixtureForm;
+use Tests\Fixtures\Livewire\FixtureTable;
 use Tests\Fixtures\Livewire\SavesModelDirectly;
 use Tests\Fixtures\Livewire\UnlockedId;
 use Tests\Support\ArchitectureRules;
@@ -239,6 +241,38 @@ it('reports DB, a Poster and another module used by Http and Livewire code', fun
     expect(ArchitectureRules::thinEntryPoints([], $modules))->toBe([]);
 });
 
+// ARCHITECTURE 1.2 in screens and controllers: a declared core module's Models\ (and root enums) may be read, the
+// same carve-out moduleImports gives. Nothing wider: not its Actions, not an undeclared core module, not a
+// declared feature module's models.
+it('lets Http and Livewire code read the models of a core module it declares, and nothing else of another module', function (): void {
+    $modules = [
+        ['key' => 'school', 'namespace' => 'App\Modules\School', 'directory' => 'app/Modules/School', 'dependsOn' => [], 'tier' => 'core'],
+        ['key' => 'people', 'namespace' => 'App\Modules\People', 'directory' => 'app/Modules/People', 'dependsOn' => ['school'], 'tier' => 'core'],
+        ['key' => 'fees', 'namespace' => 'App\Modules\Fees', 'directory' => 'app/Modules/Fees', 'dependsOn' => ['people'], 'tier' => 'feature'],
+        ['key' => 'library', 'namespace' => 'App\Modules\Library', 'directory' => 'app/Modules/Library', 'dependsOn' => [], 'tier' => 'feature'],
+    ];
+    $file = fn (string $module, string $use): SourceFile => SourceFile::snippet(
+        "app/Modules/{$module}/Livewire/Screen.php",
+        "namespace App\\Modules\\{$module}\\Livewire; use {$use}; class Screen { function f() { return X::class; } }",
+    );
+    $problems = fn (string $module, string $use): array => ArchitectureRules::thinEntryPoints([$file($module, $use)], $modules);
+
+    // Allowed: a declared core module's model and root enum.
+    expect($problems('People', 'App\Modules\School\Models\Section as X'))->toBe([])
+        ->and($problems('People', 'App\Modules\School\AcademicYearStatus as X'))->toBe([])
+        ->and($problems('Fees', 'App\Modules\People\Models\Student as X'))->toBe([]);
+
+    // Refused: the core module's Actions, a core module not declared, a declared feature module's models.
+    expect(implode("\n", $problems('People', 'App\Modules\School\Actions\SaveClass as X')))->toContain('from module [school]')
+        ->and(implode("\n", $problems('Fees', 'App\Modules\School\Models\Section as X')))->toContain('from module [school]')
+        ->and(implode("\n", $problems('Library', 'App\Modules\People\Models\Student as X')))->toContain('from module [people]')
+        ->and(implode("\n", $problems('Library', 'App\Modules\Fees\Models\Fee as X')))->toContain('from module [fees]');
+
+    // A Platform screen reads no module at all, core or not.
+    $platform = SourceFile::snippet('app/Platform/Ui/Livewire/Home.php', 'namespace App\Platform\Ui\Livewire; use App\Modules\School\Models\Section; class Home { function f() { return Section::class; } }');
+    expect(ArchitectureRules::thinEntryPoints([$platform], $modules))->toHaveCount(1);
+});
+
 it('keeps Eloquent relations inside one module', function (): void {
     expect(ArchitectureRules::modelsStayInModule(realModules()))->toBe([]);
 });
@@ -251,6 +285,19 @@ it('catches a model that reaches into another module, even one it depends on', f
 });
 
 // --- Livewire rules ------------------------------------------------------------------------
+
+/**
+ * Every directory of Blade views: resources/views, the kit's and every Platform or module Resources/views.
+ *
+ * @return list<string>
+ */
+function viewDirectories(): array
+{
+    $platform = glob(app_path('Platform/*/Resources/views')) ?: [];
+    $modules = glob(app_path('Modules/*/Resources/views')) ?: [];
+
+    return [resource_path('views'), ...$platform, ...$modules];
+}
 
 /**
  * Livewire components under app/ (none until Task 12) as parsed sources.
@@ -300,7 +347,19 @@ it('requires #[Locked] on every form of id property: id, *Id, *_id, id lists and
 it('has no single-file or multi-file Livewire component: class components only', function (): void {
     // LivewireWalker only sees classes, so a component written into a Blade file would dodge every Livewire rule.
     expect(config('livewire.make_command.type'))->toBe('class');
-    expect(ArchitectureRules::nonClassLivewireComponents([resource_path('views')]))->toBe([]);
+    expect(viewDirectories())->toContain(app_path('Platform/Ui/Resources/views'));
+    expect(ArchitectureRules::nonClassLivewireComponents(viewDirectories()))->toBe([]);
+});
+
+it('applies the Livewire rules to the kit traits that components use', function (): void {
+    $traits = array_values(array_filter(
+        SourceFile::cached(['app/Platform/Ui']),
+        fn (SourceFile $file): bool => str_contains($file->path, '/Table/') || str_contains($file->path, '/Forms/'),
+    ));
+
+    expect(array_map(fn (SourceFile $file): string => $file->path, $traits))->toContain('app/Platform/Ui/Table/WithDataTable.php');
+    expect(array_merge([], ...array_map(ArchitectureRules::livewireWrites(...), $traits)))->toBe([]);
+    expect(array_merge([], ...array_map(ArchitectureRules::livewireUnlockedIds(...), $traits)))->toBe([]);
 });
 
 it('catches single-file and multi-file Livewire components', function (): void {
@@ -336,9 +395,17 @@ it('catches single-file and multi-file Livewire components', function (): void {
 it('catches the fixture component that saves a model and the one with an unlocked id', function (): void {
     Fixtures::enable();
 
-    expect(LivewireWalker::components(Fixtures::livewireRoots()))->toBe([SavesModelDirectly::class, UnlockedId::class]);
+    $components = LivewireWalker::components(Fixtures::livewireRoots());
+    expect($components)->toBe([FixtureForm::class, FixtureTable::class, SavesModelDirectly::class, UnlockedId::class]);
 
-    $load = fn (string $class): SourceFile => livewireSources(['tests/Fixtures/Livewire' => 'Tests\\Fixtures\\Livewire\\'])[$class === SavesModelDirectly::class ? 0 : 1];
+    $sources = array_combine($components, livewireSources(Fixtures::livewireRoots()));
+    $load = fn (string $class): SourceFile => $sources[$class];
+
+    // The kit fixtures are the clean controls: they write through Actions and hold no unlocked id.
+    foreach ([FixtureForm::class, FixtureTable::class] as $clean) {
+        expect(ArchitectureRules::livewireWrites($load($clean)))->toBe([])
+            ->and(ArchitectureRules::livewireUnlockedIds($load($clean)))->toBe([]);
+    }
 
     $writes = implode("\n", ArchitectureRules::livewireWrites($load(SavesModelDirectly::class)));
 
@@ -689,9 +756,12 @@ it('catches the banned word in every identifier form, and skips missing director
 
 it('has every translation key the app uses in lang/en.json', function (): void {
     $files = SourceFile::cached(['app']);
+    $keys = ArchitectureRules::translationKeys($files, viewDirectories(), base_path('lang/en.json'));
 
-    expect(ArchitectureRules::translationKeys($files, [resource_path('views')], base_path('lang/en.json'))['used'])->not->toBeEmpty();
-    expect(ArchitectureRules::translationKeys($files, [resource_path('views')], base_path('lang/en.json'))['problems'])->toBe([]);
+    expect($keys['used'])->not->toBeEmpty()
+        // The kit's views are read too (a key used only in a kit view).
+        ->and($keys['used'])->toContain('ui.table.empty_title');
+    expect($keys['problems'])->toBe([]);
 });
 
 it('catches a missing translation key, in PHP, in a FieldError and in a Blade view', function (): void {

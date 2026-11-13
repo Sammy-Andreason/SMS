@@ -2,6 +2,7 @@
 
 use App\Platform\Audit\AssignRequestContext;
 use App\Platform\Authorization\Http\ResolveSchool;
+use App\Platform\Authorization\Http\SetSchoolTenant;
 use App\Platform\Http\RenderProblems;
 use App\Platform\Http\RequireAppVersion;
 use Illuminate\Foundation\Application;
@@ -26,12 +27,23 @@ return Application::configure(basePath: dirname(__DIR__))
 
         // The school API middleware. It must run after authentication and before route model binding, so model
         // parameters bind with the school (and its RLS setting) already in place: another school's id is a 404.
-        $middleware->alias(['school' => ResolveSchool::class]);
+        // The staff web's (school.web, for /s/{school:slug}/...) goes in the same place for the same reason. It is
+        // also Livewire persistent middleware (AppServiceProvider), so updates re-run it. (One alias() call: each
+        // call replaces the aliases set before it.)
+        $middleware->alias(['school' => ResolveSchool::class, 'school.web' => SetSchoolTenant::class]);
         $middleware->prependToPriorityList(SubstituteBindings::class, ResolveSchool::class);
+        $middleware->prependToPriorityList(SubstituteBindings::class, SetSchoolTenant::class);
+
+        // A signed-in user on /login goes to their schools; a guest on a staff page goes to /login.
+        $middleware->redirectUsersTo('/schools');
+        $middleware->redirectGuestsTo('/login');
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         // Every error under /api is application/problem+json.
         RenderProblems::register($exceptions);
+
+        // Secrets are never flashed back into the session with a failed form: login codes and CIDs.
+        $exceptions->dontFlash(['code', 'cid', 'otp']);
 
         $exceptions->shouldRenderJsonWhen(
             fn (Request $request) => $request->is('api/*') || $request->expectsJson(),

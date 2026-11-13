@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\People;
 
+use App\Modules\People\Authorization\StaffNames;
 use App\Modules\People\Authorization\StaffRoles;
 use App\Modules\People\Models\Enrolment;
 use App\Modules\People\Models\EnrolmentPlacement;
@@ -15,6 +16,7 @@ use App\Modules\People\Models\Student;
 use App\Modules\People\Support\CidHasher;
 use App\Modules\People\Support\PlacementsInSections;
 use App\Modules\School\Contracts\SectionPlacements;
+use App\Platform\Authorization\Contracts\StaffNames as StaffNamesContract;
 use App\Platform\Authorization\Contracts\StaffRoleSource;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\ServiceProvider;
@@ -24,6 +26,7 @@ class PeopleServiceProvider extends ServiceProvider
     public function register(): void
     {
         $this->app->bind(StaffRoleSource::class, StaffRoles::class);
+        $this->app->bind(StaffNamesContract::class, StaffNames::class);
         // School asks before it voids a section; People holds the placements.
         $this->app->bind(SectionPlacements::class, PlacementsInSections::class);
     }

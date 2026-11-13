@@ -10,6 +10,7 @@ use App\Platform\Modules\ModuleRegistry;
 use Illuminate\Support\Facades\Route;
 use LogicException;
 use Tests\Fixtures\Http\FixtureThingController;
+use Tests\Fixtures\Livewire\FixtureTable;
 use Tests\Fixtures\Modules\Good\GoodServiceProvider;
 
 /**
@@ -59,8 +60,8 @@ final class Fixtures
         Route::middleware(['api', 'auth:sanctum', 'school'])->get('api/v1/schools/{school}/fixture/unguarded', fn (): string => 'unguarded');
         // A permission nobody registered and no tenant middleware: both must be reported.
         Route::get('api/v1/schools/{school}/fixture/guarded', fn (): string => 'guarded')->middleware('can:fixture.view');
-        // The web `/s/{school:slug}` shape, so the walker is shown to see it. It has no tenant middleware until
-        // Task 12 adds the web one (SetSchoolTenant), so it is reported too.
+        // The web `/s/{school:slug}` shape with no tenant middleware (school.web) and an unregistered permission:
+        // the static checks must report both.
         Route::get('s/{school:slug}/fixture', fn (): string => 'web')->middleware('can:fixture.view');
         // Not a school route: the walker must leave it out.
         Route::get('api/v1/fixture/public', fn (): string => 'public');
@@ -71,6 +72,12 @@ final class Fixtures
             Route::get('things', [FixtureThingController::class, 'index'])->can('fixture.things.view');
             Route::post('things', [FixtureThingController::class, 'store'])->can('fixture.things.create');
             Route::get('things/{thing}', [FixtureThingController::class, 'show'])->can('fixture.things.view');
+        });
+
+        // A kit screen (FixtureTable) on the real web school stack: passes every static check, so the dynamic
+        // walks probe it, and the Livewire tenancy tests drive its updates.
+        Route::middleware(['web', 'auth', 'school.web'])->prefix('s/{school:slug}/fixture')->group(function (): void {
+            Route::livewire('things', FixtureTable::class)->middleware('can:fixture.things.view');
         });
     }
 

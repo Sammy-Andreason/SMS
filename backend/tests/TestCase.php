@@ -19,4 +19,12 @@ abstract class TestCase extends BaseTestCase
 
         ParallelDatabase::useFor($this->app);
     }
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        // Pages render without the built Vite manifest (a fresh checkout or CI has none).
+        $this->withoutVite();
+    }
 }

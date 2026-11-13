@@ -8,12 +8,15 @@ use App\Modules\People\Models\Guardian;
 use App\Modules\People\Models\Staff;
 use App\Modules\People\Models\StaffRole;
 use App\Modules\People\Models\Student;
+use App\Platform\Authorization\AccessContext;
 use App\Platform\Authorization\Role;
+use App\Platform\Authorization\SchoolAccess;
 use App\Platform\Identity\Identifier;
 use App\Platform\Identity\IdentityBinder;
 use App\Platform\Identity\Models\User;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use LogicException;
@@ -28,6 +31,21 @@ final class ActsInSchool
         app(CurrentSchool::class)->set($school);
 
         return $school;
+    }
+
+    /**
+     * Stands in for the web tenant middleware in a Livewire::test() (which runs no middleware): makes $school
+     * current, signs $user in and binds what they are there. Leave the school with none().
+     */
+    public static function signedIn(School $school, User $user): AccessContext
+    {
+        app(CurrentSchool::class)->set($school);
+        Auth::guard('web')->setUser($user);
+
+        $access = app(SchoolAccess::class)->resolve($user, $school);
+        app()->instance(AccessContext::class, $access);
+
+        return $access;
     }
 
     public static function none(): void

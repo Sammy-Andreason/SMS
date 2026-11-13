@@ -1,0 +1,169 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\People\Actions\ArchiveStaff;
+use App\Modules\People\Models\Staff;
+use App\Modules\People\Models\StaffRole;
+use App\Platform\Authorization\Role;
+use App\Platform\Identity\Models\User;
+use App\Platform\Tenancy\Models\School;
+use Tests\Fixtures\Models\FixtureParent;
+use Tests\Support\ActsInSchool;
+use Tests\Support\Fixtures;
+use Tests\Support\LivewireHttp;
+
+/**
+ * ARCHITECTURE 1.6 (Review Focus 6): every Livewire update re-applies the web tenant middleware and the route's
+ * `can:` permission against the page's original route. Driven over real HTTP: Livewire::test() skips persistent
+ * middleware, so only these requests prove it.
+ */
+beforeEach(function (): void {
+    Fixtures::enable();
+});
+
+/** An open fixture parent in $school. */
+function openThing(School $school, string $name = 'thing'): FixtureParent
+{
+    return inSchool($school, fn (): FixtureParent => FixtureParent::factory()->create(['name' => $name, 'status' => 'open']));
+}
+
+function thingStatus(School $school, FixtureParent $thing): ?string
+{
+    $status = inSchool($school, fn (): mixed => FixtureParent::query()->whereKey($thing->id)->value('status'));
+
+    return is_string($status) ? $status : null;
+}
+
+/** The staff record of $user in $school (the one userWithRole made). */
+function staffOf(School $school, string $email): Staff
+{
+    return inSchool($school, fn (): Staff => Staff::query()->where('email', $email)->firstOrFail());
+}
+
+/** The FixtureTable page for $school, opened as $user, and its component snapshot. */
+function openTable(User $user, School $school): string
+{
+    http()->actingAs($user);
+
+    return LivewireHttp::snapshot(http()->get("/s/{$school->slug}/fixture/things"));
+}
+
+it('returns 403 when a user opens another school\'s slug', function (): void {
+    [$a, $b] = twoSchools();
+    $user = ActsInSchool::userWithRole($a, Role::SchoolAdmin);
+    http()->actingAs($user);
+
+    // Positive control: the user's own school opens.
+    http()->get("/s/{$a->slug}/fixture/things")->assertOk();
+    http()->get("/s/{$a->slug}")->assertOk();
+
+    http()->get("/s/{$b->slug}/fixture/things")->assertForbidden();
+    http()->get("/s/{$b->slug}")->assertForbidden();
+    // An unknown slug looks exactly like a school the user is not in.
+    http()->get('/s/no-such-school')->assertForbidden();
+});
+
+it('returns 403 on a Livewire update after the staff member is archived mid-session', function (): void {
+    [$a] = twoSchools();
+    $user = ActsInSchool::userWithRole($a, Role::Facilitator, 'archived@example.com');
+    // Someone else stays school admin, so the facilitator can be archived.
+    ActsInSchool::userWithRole($a, Role::SchoolAdmin);
+    $snapshot = openTable($user, $a);
+
+    // Positive control: before the change, an update goes through.
+    $snapshot = LivewireHttp::nextSnapshot(LivewireHttp::call($snapshot, 'sortBy', ['name'])->assertOk());
+
+    inSchool($a, fn () => app(ArchiveStaff::class)->handle(staffOf($a, 'archived@example.com')));
+
+    LivewireHttp::call($snapshot, 'sortBy', ['name'])->assertForbidden();
+});
+
+it('returns 403 on a Livewire update after the school is deactivated mid-session', function (): void {
+    [$a] = twoSchools();
+    $user = ActsInSchool::userWithRole($a, Role::SchoolAdmin);
+    $snapshot = openTable($user, $a);
+    $snapshot = LivewireHttp::nextSnapshot(LivewireHttp::call($snapshot, 'sortBy', ['name'])->assertOk());
+
+    $a->forceFill(['is_active' => false])->save();
+
+    LivewireHttp::call($snapshot, 'sortBy', ['name'])->assertForbidden();
+});
+
+it('returns 403 on a Livewire update when the role behind the route permission is removed', function (): void {
+    [$a] = twoSchools();
+    // Facilitator gives the route's fixture.things.view; librarian gives a role here but not that permission.
+    $user = ActsInSchool::userWithRole($a, Role::Facilitator, 'roles@example.com');
+    $staff = staffOf($a, 'roles@example.com');
+    inSchool($a, fn () => StaffRole::factory()->create(['staff_id' => $staff->id, 'role' => Role::Librarian]));
+    $snapshot = openTable($user, $a);
+    $snapshot = LivewireHttp::nextSnapshot(LivewireHttp::call($snapshot, 'sortBy', ['name'])->assertOk());
+
+    inSchool($a, fn () => StaffRole::query()->where('staff_id', $staff->id)->where('role', Role::Facilitator->value)->firstOrFail()->delete());
+
+    // The tenant middleware still finds a role (librarian); the route's `can:` refuses the update.
+    LivewireHttp::call($snapshot, 'sortBy', ['name'])->assertForbidden();
+});
+
+it('rejects a Livewire update whose school was tampered to another school', function (): void {
+    [$a, $b] = twoSchools();
+    // Admin in both, so only the snapshot's integrity stands between a tampered path and a write in B.
+    $user = ActsInSchool::userWithRole($a, Role::SchoolAdmin, 'both@example.com');
+    ActsInSchool::userWithRole($b, Role::SchoolAdmin, 'both@example.com');
+    $theirs = openThing($b);
+    $snapshot = openTable($user, $a);
+
+    $tampered = LivewireHttp::withPath($snapshot, "s/{$b->slug}/fixture/things");
+    $response = LivewireHttp::call($tampered, 'runRowAction', ['close', $theirs->id, 'tampered school']);
+
+    expect($response->getStatusCode())->toBeGreaterThanOrEqual(400)
+        ->and(thingStatus($b, $theirs))->toBe('open');
+
+    // Untampered, the same call from A's page cannot reach B's row either: it is not in A.
+    LivewireHttp::call($snapshot, 'runRowAction', ['close', $theirs->id, 'from school A'])->assertNotFound();
+    expect(thingStatus($b, $theirs))->toBe('open');
+});
+
+it('rejects tampering with a #[Locked] id property', function (): void {
+    [$a] = twoSchools();
+    $user = ActsInSchool::userWithRole($a, Role::SchoolAdmin);
+    $asked = openThing($a, 'asked');
+    $other = openThing($a, 'other');
+    $snapshot = openTable($user, $a);
+    $snapshot = LivewireHttp::nextSnapshot(LivewireHttp::call($snapshot, 'askRowAction', ['close', $asked->id])->assertOk());
+
+    // The dialog was opened for $asked; the client swaps the locked row id for $other before confirming.
+    $response = LivewireHttp::call($snapshot, 'confirmRowAction', updates: ['confirmingRowId' => $other->id, 'reason' => 'swapped row']);
+
+    expect($response->getStatusCode())->toBeGreaterThanOrEqual(400)
+        ->and(thingStatus($a, $other))->toBe('open')
+        ->and(thingStatus($a, $asked))->toBe('open');
+});
+
+it('keeps two tabs on two schools writing to their own school', function (): void {
+    [$a, $b] = twoSchools();
+    $user = ActsInSchool::userWithRole($a, Role::SchoolAdmin, 'two-tabs@example.com');
+    ActsInSchool::userWithRole($b, Role::SchoolAdmin, 'two-tabs@example.com');
+    $a1 = openThing($a, 'a1');
+    $a2 = openThing($a, 'a2');
+    $b1 = openThing($b, 'b1');
+    $b2 = openThing($b, 'b2');
+
+    $tabA = openTable($user, $a);
+    $tabB = openTable($user, $b);
+
+    // Interleaved: A, B, A, B. Each update runs in the school of the page it came from.
+    $tabA = LivewireHttp::nextSnapshot(LivewireHttp::call($tabA, 'runRowAction', ['close', $a1->id, 'tab A first'])->assertOk());
+    $tabB = LivewireHttp::nextSnapshot(LivewireHttp::call($tabB, 'runRowAction', ['close', $b1->id, 'tab B first'])->assertOk());
+    // Each tab's other-school row is not found, even though the user is admin in both.
+    LivewireHttp::call($tabA, 'runRowAction', ['close', $b2->id, 'tab A reaching B'])->assertNotFound();
+    LivewireHttp::call($tabB, 'runRowAction', ['close', $a2->id, 'tab B reaching A'])->assertNotFound();
+    LivewireHttp::call($tabA, 'runRowAction', ['close', $a2->id, 'tab A second'])->assertOk();
+    LivewireHttp::call($tabB, 'runRowAction', ['close', $b2->id, 'tab B second'])->assertOk();
+
+    expect([thingStatus($a, $a1), thingStatus($a, $a2), thingStatus($b, $b1), thingStatus($b, $b2)])
+        ->toBe(['closed', 'closed', 'closed', 'closed'])
+        // And nothing leaked across: A sees only its two rows, B only its two.
+        ->and(inSchool($a, fn (): array => FixtureParent::query()->orderBy('name')->pluck('name')->all()))->toBe(['a1', 'a2'])
+        ->and(inSchool($b, fn (): array => FixtureParent::query()->orderBy('name')->pluck('name')->all()))->toBe(['b1', 'b2']);
+});

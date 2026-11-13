@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Providers;
 
 use App\Platform\Audit\AuditContext;
+use App\Platform\Authorization\Http\SetSchoolTenant;
 use App\Platform\Authorization\PermissionRegistry;
 use App\Platform\Database\BlueprintMacros;
 use App\Platform\Http\TrustedProxies;
@@ -16,11 +17,15 @@ use App\Platform\Identity\Sms\SmsSender;
 use App\Platform\Modules\ModuleRegistry;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Jobs\Queues;
+use App\Platform\Ui\Navigation;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Database\Events\ConnectionEstablished;
 use Illuminate\Foundation\DevCommands;
+use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\View;
 use Illuminate\Support\ServiceProvider;
+use Livewire\Livewire;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -37,6 +42,7 @@ class AppServiceProvider extends ServiceProvider
         $this->app->scoped(LoginCodeService::class);
         // Built once from the manifests (static data); tests bind their own with fixture manifests added.
         $this->app->singleton(PermissionRegistry::class, fn (): PermissionRegistry => new PermissionRegistry(ModuleRegistry::all()));
+        $this->app->singleton(Navigation::class, fn (): Navigation => new Navigation(ModuleRegistry::all()));
         $this->app->bind(SmsSender::class, fn (): SmsSender => match (config('sms.driver')) {
             // Log texts would put live login codes in storage/logs/sms.log.
             'log' => $this->app->isProduction()
@@ -70,6 +76,8 @@ class AppServiceProvider extends ServiceProvider
         // Every permission is a Gate ability answered by the request's AccessContext (ResolveSchool binds it).
         $this->app->make(PermissionRegistry::class)->defineGates();
 
+        $this->bootStaffWeb();
+
         if ($this->app->runningInConsole()) {
             $this->commands([MakePlatformOwner::class]);
 
@@ -82,6 +90,23 @@ class AppServiceProvider extends ServiceProvider
         Event::listen(ConnectionEstablished::class, function (ConnectionEstablished $event): void {
             $this->app->make(CurrentSchool::class)->reapplyTo($event);
         });
+    }
+
+    /**
+     * The staff web (ARCHITECTURE 1.6): the UI kit's views as the anonymous component namespace `ui`
+     * (`<x-ui::table>`, `<x-ui::field.text>`, ...) and the view namespaces `ui` and `identity`, and the web tenant
+     * middleware as Livewire persistent middleware. Livewire re-runs persistent middleware on every update against
+     * the page's original route; Authenticate and Authorize (the route's `can:`) are persistent by default.
+     */
+    private function bootStaffWeb(): void
+    {
+        $kit = app_path('Platform/Ui/Resources/views');
+
+        Blade::anonymousComponentPath($kit, 'ui');
+        View::addNamespace('ui', $kit);
+        View::addNamespace('identity', app_path('Platform/Identity/Resources/views'));
+
+        Livewire::addPersistentMiddleware([SetSchoolTenant::class]);
     }
 
     /**

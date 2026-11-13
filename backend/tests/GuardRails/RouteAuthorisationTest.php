@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 use App\Platform\Authorization\PermissionRegistry;
 use App\Platform\Authorization\Role;
-use Laravel\Sanctum\Sanctum;
 use Tests\Support\ActsInSchool;
 use Tests\Support\Fixtures;
 use Tests\Support\RouteWalker;
@@ -78,25 +77,25 @@ dataset('grantable roles', array_combine(
 it('allows and denies each role exactly as the role-permission map says', function (Role $role): void {
     Fixtures::enable();
     [$a] = twoSchools();
-    Sanctum::actingAs(ActsInSchool::userWithRole($a, $role));
+    $user = ActsInSchool::userWithRole($a, $role);
     $registry = app(PermissionRegistry::class);
 
     $routes = RouteWalker::probeableRoutes();
-    // The three fixture routes at least (a broken walker finds none), plus every real school route.
-    expect(count($routes))->toBeGreaterThanOrEqual(3);
+    // The four fixture routes at least (a broken walker finds none), plus every real school route.
+    expect(count($routes))->toBeGreaterThanOrEqual(4);
 
     $wrong = [];
     foreach ($routes as $route) {
         $method = RouteWalker::method($route);
         $permission = (string) RouteWalker::permissionOf($route);
-        $response = http()->json($method, RouteWalker::pathFor($route, $a));
+        $response = RouteWalker::callAs($user, $route, RouteWalker::pathFor($route, $a));
         $status = $response->getStatusCode();
 
         if ($registry->allows($role, $permission)) {
-            if (in_array($status, [401, 403, 404], true)) {
+            if (in_array($status, [302, 401, 403, 404], true)) {
                 $wrong[] = "{$method} {$route->uri()} ({$permission}) should allow {$role->value}, answered {$status}";
             }
-        } elseif ($status !== 403 || $response->json('code') !== 'school.forbidden') {
+        } elseif (! RouteWalker::refusedWith($route, $response, 403)) {
             $wrong[] = "{$method} {$route->uri()} ({$permission}) should deny {$role->value}, answered {$status}";
         }
     }

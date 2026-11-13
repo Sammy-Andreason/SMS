@@ -1,0 +1,59 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\People\Models\Staff;
+use App\Platform\Authorization\Role;
+use App\Platform\Identity\Models\User;
+use App\Platform\Tenancy\Models\School;
+use Tests\Support\ActsInSchool;
+
+/** A school admin in $school whose staff record is named $name; the user row is named something else. */
+function namedAdmin(School $school, string $email, string $name): User
+{
+    $user = ActsInSchool::userWithRole($school, Role::SchoolAdmin, $email);
+    inSchool($school, fn () => Staff::query()->where('email', $email)->firstOrFail()->forceFill(['name' => $name])->save());
+    $user->forceFill(['display_name' => 'Login Display Name'])->save();
+
+    return $user;
+}
+
+it('shows the school, its navigation and the staff record\'s name, never the login\'s display name', function (): void {
+    [$a] = twoSchools();
+    $user = namedAdmin($a, 'shell@example.com', 'Pema Dorji');
+    http()->actingAs($user);
+
+    http()->get("/s/{$a->slug}")->assertOk()
+        ->assertSee($a->name)
+        ->assertSee('Pema Dorji')
+        ->assertDontSee('Login Display Name')
+        ->assertSee(__('ui.nav.home'))
+        ->assertSee(__('ui.shell.sign_out'))
+        ->assertSee('action="'.url('/logout').'"', false)
+        // One school only: nothing to switch to.
+        ->assertDontSee(__('ui.shell.switch_school'));
+});
+
+it('offers Switch school only to someone who is staff in more than one school', function (): void {
+    [$a, $b] = twoSchools();
+    $user = namedAdmin($a, 'switch@example.com', 'Karma Wangmo');
+    ActsInSchool::userWithRole($b, Role::Facilitator, 'switch@example.com');
+    http()->actingAs($user);
+
+    http()->get("/s/{$a->slug}")->assertOk()
+        ->assertSee(__('ui.shell.switch_school'))
+        ->assertSee('href="'.url('/schools').'"', false);
+});
+
+it('loads its styles and fonts from the app itself, never from another host', function (): void {
+    [$a] = twoSchools();
+    http()->actingAs(ActsInSchool::userWithRole($a, Role::SchoolAdmin));
+
+    foreach (["/s/{$a->slug}", '/login'] as $path) {
+        $html = (string) http()->get($path)->getContent();
+
+        expect($html)->not->toMatch('#<link[^>]+href="https?://(?!localhost)#')
+            ->and($html)->not->toContain('fonts.googleapis')
+            ->and($html)->not->toContain('fonts.bunny');
+    }
+});
