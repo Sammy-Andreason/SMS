@@ -364,3 +364,96 @@ it('lets a student with no current enrolment leave, and ignores a leaving date o
             ->and(studentPlacements($s['enrolment']))->toBe([[$s['a']->id, '2026-03-01', null]]);
     });
 });
+
+/**
+ * enrolledStudent(), also enrolled ahead in VI-A of the upcoming 2027 year (from 1 March 2027).
+ *
+ * @return array{student: Student, enrolment: Enrolment, a: Section, b: Section, upcoming: Enrolment, y27: AcademicYear}
+ */
+function studentEnrolledAhead(): array
+{
+    $s = enrolledStudent();
+    $y27 = AcademicYear::factory()->create(['name' => '2027', 'starts_on' => '2027-03-01', 'ends_on' => '2027-12-15']);
+    $six = SchoolClass::factory()->create(['name' => 'VI', 'position' => 8]);
+    $via = Section::factory()->create(['academic_year_id' => $y27->id, 'class_id' => $six->id, 'name' => 'A']);
+
+    return [...$s, 'upcoming' => app(EnrolStudent::class)->handle($s['student'], $via, CarbonImmutable::parse('2027-03-01')), 'y27' => $y27];
+}
+
+it('refuses a leaver who is enrolled in the coming year until the caller says what to do with that enrolment', function (): void {
+    [$school] = twoSchools();
+
+    inSchool($school, function (): void {
+        $s = studentEnrolledAhead();
+
+        expect(refusedWith(fn () => app(SaveStudent::class)->handle(['status' => 'left', 'left_on' => '2026-08-20'], $s['student'])))->toBe('upcoming_enrolment|people.student.upcoming_enrolment_required')
+            ->and(refusedWith(fn () => app(SaveStudent::class)->handle(['status' => 'left', 'left_on' => '2026-08-20', 'upcoming_enrolment' => 'keep'], $s['student'])))->toBe('upcoming_enrolment|people.student.upcoming_enrolment_invalid');
+
+        // Nothing was written.
+        expect(Student::query()->findOrFail($s['student']->id)->status)->toBe(StudentStatus::Active)
+            ->and(Enrolment::query()->findOrFail($s['enrolment']->id)->status)->toBe(EnrolmentStatus::Active)
+            ->and(Enrolment::query()->findOrFail($s['upcoming']->id)->status)->toBe(EnrolmentStatus::Active);
+    });
+});
+
+it('closes a leaver\'s coming-year enrolment from the later of the leaving date and that year\'s start', function (): void {
+    [$school] = twoSchools();
+
+    inSchool($school, function (): void {
+        $s = studentEnrolledAhead();
+
+        app(SaveStudent::class)->handle(['status' => 'left', 'left_on' => '2026-08-20', 'upcoming_enrolment' => 'close'], $s['student']);
+
+        $upcoming = Enrolment::query()->findOrFail($s['upcoming']->id);
+        expect(Enrolment::query()->findOrFail($s['enrolment']->id)->left_on?->toDateString())->toBe('2026-08-20')
+            ->and($upcoming->status)->toBe(EnrolmentStatus::Left)
+            ->and($upcoming->left_on?->toDateString())->toBe('2027-03-01')
+            ->and(studentPlacements($upcoming)[0][1])->toBe('2027-03-01')
+            ->and(studentPlacements($upcoming)[0][2])->toBe('2027-03-01');
+    });
+});
+
+it('closes a coming-year enrolment on the leaving date when that is after the year starts', function (): void {
+    [$school] = twoSchools();
+
+    inSchool($school, function (): void {
+        $s = studentEnrolledAhead();
+
+        // O15: leaving dates are not limited to the current year.
+        app(SaveStudent::class)->handle(['status' => 'left', 'left_on' => '2027-04-10', 'upcoming_enrolment' => 'close'], $s['student']);
+
+        $upcoming = Enrolment::query()->findOrFail($s['upcoming']->id);
+        expect($upcoming->left_on?->toDateString())->toBe('2027-04-10')
+            ->and(studentPlacements($upcoming)[0][2])->toBe('2027-04-10');
+    });
+});
+
+it('voids a leaver\'s coming-year enrolment when asked to', function (): void {
+    [$school] = twoSchools();
+
+    inSchool($school, function (): void {
+        $s = studentEnrolledAhead();
+        Carbon::setTestNow('2026-08-20 03:00:00');
+
+        app(SaveStudent::class)->handle(['status' => 'left', 'upcoming_enrolment' => 'void'], $s['student']);
+
+        $upcoming = Enrolment::query()->findOrFail($s['upcoming']->id);
+        expect(Student::query()->findOrFail($s['student']->id)->status)->toBe(StudentStatus::Left)
+            ->and(Enrolment::query()->findOrFail($s['enrolment']->id)->status)->toBe(EnrolmentStatus::Left)
+            ->and($upcoming->status)->toBe(EnrolmentStatus::Void)
+            // Never before the placement started.
+            ->and(studentPlacements($upcoming)[0][2])->toBe('2027-03-01');
+    });
+});
+
+it('ignores upcoming_enrolment when the leaver has no coming-year enrolment', function (): void {
+    [$school] = twoSchools();
+
+    inSchool($school, function (): void {
+        $s = enrolledStudent();
+
+        app(SaveStudent::class)->handle(['status' => 'left', 'left_on' => '2026-08-20', 'upcoming_enrolment' => 'anything'], $s['student']);
+
+        expect(Student::query()->findOrFail($s['student']->id)->status)->toBe(StudentStatus::Left);
+    });
+});

@@ -6,11 +6,13 @@ use App\Modules\People\Actions\ChangeSection;
 use App\Modules\People\Actions\EnrolStudent;
 use App\Modules\People\Actions\PromoteYear;
 use App\Modules\People\Actions\SaveStudent;
+use App\Modules\People\Actions\VoidEnrolment;
 use App\Modules\People\EnrolmentStatus;
 use App\Modules\People\Models\Enrolment;
 use App\Modules\People\Models\EnrolmentPlacement;
 use App\Modules\People\Models\Student;
 use App\Modules\People\StudentStatus;
+use App\Modules\School\Actions\VoidSection;
 use App\Modules\School\Models\AcademicYear;
 use App\Modules\School\Models\SchoolClass;
 use App\Modules\School\Models\Section;
@@ -258,5 +260,41 @@ it('treats a malformed excepted id like an unknown one', function (): void {
         enrolIn($s['vb']);
 
         expect(app(PromoteYear::class)->handle($s['y26'], $s['y27'], promotionMap($s), ['x', '0198a000-0000-7000-8000-000000000000']))->toBe(2);
+    });
+});
+
+it('skips a voided enrolment, and is not held back by a voided one in the next year', function (): void {
+    [$school] = twoSchools();
+
+    inSchool($school, function (): void {
+        $s = promotionSetup();
+        $voided = enrolIn($s['va']);
+        $voidedEnrolment = enrolmentOf($voided, $s['y26']) ?? throw new LogicException;
+        app(VoidEnrolment::class)->handle($voidedEnrolment, CarbonImmutable::parse('2026-03-01'));
+
+        // Enrolled in 2027 by mistake, and voided: promotion still takes this one.
+        $ahead = enrolIn($s['va']);
+        $wrong = app(EnrolStudent::class)->handle($ahead, $s['vib'], CarbonImmutable::parse('2027-03-01'));
+        app(VoidEnrolment::class)->handle($wrong, CarbonImmutable::parse('2027-03-01'));
+
+        expect(app(PromoteYear::class)->handle($s['y26'], $s['y27'], promotionMap($s)))->toBe(1)
+            ->and(Enrolment::query()->findOrFail($voidedEnrolment->id)->status)->toBe(EnrolmentStatus::Void)
+            ->and(Enrolment::query()->where('student_id', $voided->id)->count())->toBe(1)
+            ->and(Enrolment::query()->where('student_id', $ahead->id)->where('academic_year_id', $s['y27']->id)->where('status', EnrolmentStatus::Active)->first()?->class_id)
+            ->toBe($s['six']->id);
+    });
+});
+
+it('refuses a map into a voided section, before any write', function (): void {
+    [$school] = twoSchools();
+
+    inSchool($school, function (): void {
+        $s = promotionSetup();
+        $student = enrolIn($s['va']);
+        app(VoidSection::class)->handle($s['via']);
+
+        expect(refusedWith(fn () => app(PromoteYear::class)->handle($s['y26'], $s['y27'], promotionMap($s))))->toBe('map|people.promotion.section_void')
+            ->and(enrolmentOf($student, $s['y26'])?->status)->toBe(EnrolmentStatus::Active)
+            ->and(enrolmentOf($student, $s['y27']))->toBeNull();
     });
 });

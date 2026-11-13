@@ -108,9 +108,18 @@
     "school.subject.archived_invalid": "Choose whether the subject is archived.",
     "school.section.year_invalid": "Choose an academic year of this school.",
     "school.section.class_invalid": "Choose a class of this school.",
-    "school.section.year_fixed": "A section stays in the academic year it was created for. Delete it and create it again in the right year.",
-    "school.section.class_fixed": "A section stays in the class it was created for. Delete it and create it again in the right class.",
+    "school.section.year_fixed": "A section stays in the academic year it was created for. Void it and create it again in the right year.",
+    "school.section.class_fixed": "A section stays in the class it was created for. Void it and create it again in the right class.",
     "school.section.name_required": "Enter the section name.",
     "school.section.name_taken": "This class already has a section with this name in this year.",
-    "school.section.facilitator_invalid": "Choose a facilitator who works at this school."
+    "school.section.facilitator_invalid": "Choose a facilitator who works at this school.",
+    "school.section.not_found": "This section was not found.",
+    "school.section.in_use": "Students are or were placed in this section. Void their enrolments or move them first.",
+    "school.section.void": "This section has been voided and can no longer be changed or used.",
+    "people.enrolment.not_found": "This enrolment was not found.",
+    "people.enrolment.section_not_found": "This section was not found.",
+    "people.enrolment.section_void": "This section has been voided. Choose another section.",
+    "people.promotion.section_void": "A section in the promotion map has been voided. Choose another section.",
+    "people.student.upcoming_enrolment_required": "This student is already enrolled in the coming year. Choose whether to close or void that enrolment.",
+    "people.student.upcoming_enrolment_invalid": "Choose whether to close or void the coming year's enrolment."
 }

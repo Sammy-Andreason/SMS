@@ -4,11 +4,13 @@ declare(strict_types=1);
 
 use App\Modules\People\Actions\ChangeSection;
 use App\Modules\People\Actions\EnrolStudent;
+use App\Modules\People\Actions\VoidEnrolment;
 use App\Modules\People\EnrolmentStatus;
 use App\Modules\People\Models\Enrolment;
 use App\Modules\People\Models\EnrolmentPlacement;
 use App\Modules\People\Models\Student;
 use App\Modules\People\StudentStatus;
+use App\Modules\School\Actions\VoidSection;
 use App\Modules\School\Models\AcademicYear;
 use App\Modules\School\Models\SchoolClass;
 use App\Modules\School\Models\Section;
@@ -78,7 +80,7 @@ it('refuses a second enrolment for the same student and year at the database', f
     inSchool($school, function (): void {
         $first = Enrolment::factory()->create();
 
-        expectViolation(fn () => Enrolment::factory()->create(['student_id' => $first->student_id, 'academic_year_id' => $first->academic_year_id]), 'enrolments_school_id_student_id_academic_year_id_unique');
+        expectViolation(fn () => Enrolment::factory()->create(['student_id' => $first->student_id, 'academic_year_id' => $first->academic_year_id]), 'enrolments_one_per_student_year');
     });
 });
 
@@ -270,5 +272,118 @@ it('rejects an enrolment pointing at another school\'s student', function (): vo
 
     inSchool($a, function () use ($foreign): void {
         expectViolation(fn () => Enrolment::factory()->create(['student_id' => $foreign->id]), 'enrolments_school_id_student_id_foreign');
+    });
+});
+
+it('voids an enrolment as an audited update: the row stays and its open placement ends on the void date', function (): void {
+    [$school] = twoSchools();
+
+    inSchool($school, function (): void {
+        $s = enrolmentSetup();
+        $enrolment = app(EnrolStudent::class)->handle(Student::factory()->create(), $s['a'], CarbonImmutable::parse('2026-03-01'));
+        app(ChangeSection::class)->handle($enrolment, $s['b'], CarbonImmutable::parse('2026-06-15'));
+
+        // 19:30 UTC on the 9th is already the 10th in Thimphu.
+        Carbon::setTestNow('2026-07-09 19:30:00');
+        app(VoidEnrolment::class)->handle($enrolment);
+
+        $stored = Enrolment::query()->findOrFail($enrolment->id);
+        expect($stored->status)->toBe(EnrolmentStatus::Void)
+            ->and($enrolment->status)->toBe(EnrolmentStatus::Void)
+            ->and($stored->left_on)->toBeNull()
+            ->and(placementDates($enrolment))->toBe([[$s['a']->id, '2026-03-01', '2026-06-14'], [$s['b']->id, '2026-06-15', '2026-07-10']])
+            ->and(dbStrings("select action from audit_events where subject_id = ? and action like 'people.enrolment.%' order by action", [$enrolment->id]))
+            ->toBe(['people.enrolment.created', 'people.enrolment.updated']);
+
+        // Voiding it again changes nothing.
+        app(VoidEnrolment::class)->handle($stored);
+        expect(placementDates($enrolment)[1][2])->toBe('2026-07-10');
+    });
+});
+
+it('ends the open placement of a voided enrolment no earlier than the placement starts', function (): void {
+    [$school] = twoSchools();
+
+    inSchool($school, function (): void {
+        $s = enrolmentSetup();
+        $enrolment = app(EnrolStudent::class)->handle(Student::factory()->create(), $s['a'], CarbonImmutable::parse('2026-05-01'));
+
+        app(VoidEnrolment::class)->handle($enrolment, CarbonImmutable::parse('2026-04-01'));
+
+        expect(placementDates($enrolment))->toBe([[$s['a']->id, '2026-05-01', '2026-05-01']]);
+    });
+});
+
+it('lets a student be enrolled again in a year whose enrolment was voided, and never takes the void one as current', function (): void {
+    [$school] = twoSchools();
+
+    inSchool($school, function (): void {
+        $s = enrolmentSetup();
+        $student = Student::factory()->create();
+        $mistake = app(EnrolStudent::class)->handle($student, $s['a'], CarbonImmutable::parse('2026-03-01'));
+        app(VoidEnrolment::class)->handle($mistake, CarbonImmutable::parse('2026-03-01'));
+
+        expect($student->currentEnrolment()->first())->toBeNull();
+
+        $right = app(EnrolStudent::class)->handle($student, $s['b'], CarbonImmutable::parse('2026-03-02'));
+
+        expect($student->currentEnrolment()->first()?->id)->toBe($right->id)
+            ->and(Enrolment::query()->where('student_id', $student->id)->count())->toBe(2)
+            // One enrolment per student and year still holds among those that are not void.
+            ->and(refusedWith(fn () => app(EnrolStudent::class)->handle($student, $s['a'], CarbonImmutable::parse('2026-03-03'))))->toBe('section_id|people.enrolment.already_enrolled');
+    });
+});
+
+it('counts only enrolments that are not void towards one per student and year at the database, and lets void keep a leaving date or none', function (): void {
+    [$school] = twoSchools();
+
+    inSchool($school, function (): void {
+        $s = enrolmentSetup();
+        $student = Student::factory()->create();
+        $row = fn (EnrolmentStatus $status, ?string $leftOn = null): Enrolment => Enrolment::factory()->create([
+            'student_id' => $student->id, 'academic_year_id' => $s['year']->id, 'class_id' => $s['five']->id, 'status' => $status, 'left_on' => $leftOn,
+        ]);
+
+        $row(EnrolmentStatus::Void);
+        $row(EnrolmentStatus::Void, '2026-04-01');
+        $row(EnrolmentStatus::Active);
+        expectViolation(fn () => $row(EnrolmentStatus::Left, '2026-04-01'), 'enrolments_one_per_student_year');
+        expect(Enrolment::query()->where('student_id', $student->id)->count())->toBe(3);
+    });
+});
+
+it('keeps a voided enrolment\'s student, year and placements tied to it at the database', function (): void {
+    [$school] = twoSchools();
+
+    inSchool($school, function (): void {
+        $s = enrolmentSetup();
+        $six = SchoolClass::factory()->create(['name' => 'VI', 'position' => 8]);
+        $enrolment = app(EnrolStudent::class)->handle(Student::factory()->create(), $s['a'], CarbonImmutable::parse('2026-03-01'));
+        app(VoidEnrolment::class)->handle($enrolment, CarbonImmutable::parse('2026-03-05'));
+        $load = fn (): Enrolment => Enrolment::query()->findOrFail($enrolment->id);
+
+        expectViolation(fn () => $load()->forceFill(['student_id' => Student::factory()->create()->id])->save(), 'enrolments_immutable');
+        expectViolation(fn () => $load()->forceFill(['class_id' => $six->id])->save(), 'enrolments_matching_placements', atCommit: true);
+    });
+});
+
+it('refuses to enrol into, or change section into, a voided section', function (): void {
+    [$school] = twoSchools();
+
+    inSchool($school, function (): void {
+        $s = enrolmentSetup();
+        $c = Section::factory()->create(['academic_year_id' => $s['year']->id, 'class_id' => $s['five']->id, 'name' => 'C']);
+        app(VoidSection::class)->handle($c);
+        $student = Student::factory()->create();
+
+        // Decided on the section as stored, not on the caller's copy.
+        $stale = Section::query()->findOrFail($c->id)->forceFill(['status' => 'active']);
+
+        expect(refusedWith(fn () => app(EnrolStudent::class)->handle($student, $stale, CarbonImmutable::parse('2026-03-01'))))->toBe('section_id|people.enrolment.section_void')
+            ->and(Enrolment::query()->where('student_id', $student->id)->exists())->toBeFalse();
+
+        $enrolment = app(EnrolStudent::class)->handle($student, $s['a'], CarbonImmutable::parse('2026-03-01'));
+        expect(refusedWith(fn () => app(ChangeSection::class)->handle($enrolment, $stale, CarbonImmutable::parse('2026-06-15'))))->toBe('section_id|people.enrolment.section_void')
+            ->and(placementDates($enrolment))->toBe([[$s['a']->id, '2026-03-01', null]]);
     });
 });

@@ -70,3 +70,16 @@ it('limits a column to the subset an enum method returns, and records the method
 it('reports an enum comment that names a method the enum does not have', function (): void {
     expect(fn () => EnumCases::of(Role::class, 'nope'))->toThrow(InvalidArgumentException::class, 'Role::nope');
 });
+
+it('rebuilds the CHECK of an existing enum column from the enum as it is now', function (): void {
+    $connection = DB::connection('pgsql_owner');
+    $connection->getSchemaBuilder(); // loads the schema grammar
+    $blueprint = new Blueprint($connection, 'quoted_things');
+    $blueprint->replaceEnumCheck('status', QuotedStatus::class);
+
+    expect(array_values(array_filter($blueprint->toSql(), is_string(...))))->toBe([
+        'alter table "quoted_things" drop constraint if exists "quoted_things_status_check"',
+        'alter table "quoted_things" add constraint "quoted_things_status_check" check ("status" in (\'it\'\'s\', \'plain\'))',
+        'comment on column "quoted_things"."status" is \'enum:QuotedStatus\'',
+    ]);
+});

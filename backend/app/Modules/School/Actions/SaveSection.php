@@ -7,6 +7,7 @@ namespace App\Modules\School\Actions;
 use App\Modules\School\Models\AcademicYear;
 use App\Modules\School\Models\SchoolClass;
 use App\Modules\School\Models\Section;
+use App\Modules\School\SectionStatus;
 use App\Platform\Database\Violation;
 use App\Platform\Http\FieldError;
 use App\Platform\Http\FieldInput;
@@ -21,11 +22,13 @@ use Illuminate\Support\Str;
  * optional on update):
  *  - academic_year_id, class_id: required on create, must be the school's own, and fixed from then on: students
  *    are placed in the section as a section of that year and class, so a change is refused (FieldError; the
- *    database refuses it too). A mistaken section is deleted and created again;
+ *    database refuses it too). A mistaken section is voided (VoidSection) and created again;
  *  - name: required on create, unique within the class and year;
  *  - class_facilitator_staff_id: a staff member of this school, or null for none. School keeps staff out of
  *    its imports (People is another module), so the database's composite foreign key is what refuses a
  *    staff member from another school; it comes back as a FieldError here.
+ * A voided section is never edited again (FieldError on section_id), decided on the section as stored; its name is
+ * free for a new section of the same class and year.
  */
 final readonly class SaveSection
 {
@@ -76,11 +79,17 @@ final readonly class SaveSection
 
         try {
             return DB::transaction(function () use ($section, $attributes): Section {
+                // VoidSection locks the row; this waits for it and decides on what it wrote.
+                if ($section->exists && Section::query()->whereKey($section->id)->lockForUpdate()->first()?->status !== SectionStatus::Active) {
+                    throw new FieldError('section_id', 'school.section.void');
+                }
+
                 $section->fill($attributes)->save();
 
                 return $section;
             });
         } catch (UniqueConstraintViolationException) {
+            // The only unique index a save can hit is the name's among the sections that are not void.
             throw new FieldError('name', 'school.section.name_taken');
         } catch (QueryException $e) {
             throw self::fieldErrorFor(Violation::constraint($e)) ?? $e;

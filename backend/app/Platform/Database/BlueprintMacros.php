@@ -361,5 +361,19 @@ final class BlueprintMacros
 
             return $definition;
         });
+
+        // Rebuilds the enum_check CHECK of an existing column from the enum's cases as they are now (after a case
+        // is added or removed). The old CHECK is dropped if it exists, so the migration gives the same result on
+        // a database built before the change and on one built from scratch after it.
+        Blueprint::macro('replaceEnumCheck', function (string $column, string $enum, ?string $cases = null): void {
+            /** @var Blueprint $this */
+            /** @var class-string<BackedEnum> $enum */
+            $this->addCommand('dropCheckConstraint', ['constraint' => "{$column}_check"]);
+            $this->addCommand('enumCheck', [
+                'column' => $column,
+                'enum' => $cases === null ? $enum : "{$enum}::{$cases}",
+                'values' => array_map(fn (BackedEnum $case): string => (string) $case->value, EnumCases::of($enum, $cases)),
+            ]);
+        });
     }
 }

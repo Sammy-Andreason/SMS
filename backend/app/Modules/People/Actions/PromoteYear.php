@@ -12,6 +12,7 @@ use App\Modules\People\StudentStatus;
 use App\Modules\School\AcademicYearStatus;
 use App\Modules\School\Models\AcademicYear;
 use App\Modules\School\Models\Section;
+use App\Modules\School\SectionStatus;
 use App\Platform\Http\FieldError;
 use App\Platform\Tenancy\CurrentSchool;
 use Illuminate\Database\Eloquent\Builder;
@@ -21,17 +22,19 @@ use Illuminate\Support\Str;
 /**
  * Promotes a year's students section by section, in one transaction. $map takes each $from section id to a $to
  * section id; every key must be a section of $from and every value a section of $to (FieldError 'map' before any
- * write, the same for an unknown, malformed or other-year id). $to must start after $from ends and must not be
+ * write, the same for an unknown, malformed or other-year id; a voided target section is refused on 'map' too, and
+ * checked again under a share lock inside the transaction, as the other placing Actions do). $to must start after
+ * $from ends and must not be
  * closed (FieldError 'to'): with the two years swapped this would otherwise complete the new year and enrol
  * everyone in the old one, and nothing undoes a promotion.
  *
- * For each active $from enrolment of an active student whose placement on $from's last day is in a mapped
+ * For each active $from enrolment (a voided one is never promoted) of an active student whose placement on $from's last day is in a mapped
  * section, and whose student is not in $exceptStudentIds (repeaters, which the caller handles; an id that is not
  * a uuid is ignored, like an unknown one), it:
  *  - completes the $from enrolment (left_on = $from's last day), ends that placement then, and ends any other
  *    placement still open (one that starts after the year's end, on its own first day);
  *  - enrols the student in $to, in the target section's class, from $to's first day, placed in that section.
- * A student who already has a $to enrolment is left alone, and so is a student who has left (leaving closes
+ * A student who already has a $to enrolment that is not void is left alone, and so is a student who has left (leaving closes
  * the enrolment, so this is a second guard). Last year's rows otherwise stay as they were. Returns how many
  * students were promoted; running it again promotes nobody.
  *
@@ -70,6 +73,11 @@ final readonly class PromoteYear
         }
 
         return DB::transaction(function () use ($from, $to, $map, $exceptStudentIds, $targetClass, $endsOn, $startsOn): int {
+            // Share locks: a section voided at the same moment is either seen here or waits for this run.
+            if (Section::query()->whereIn('id', array_keys($targetClass))->sharedLock()->get()->contains(fn (Section $section): bool => $section->status !== SectionStatus::Active)) {
+                throw new FieldError('map', 'people.promotion.section_void');
+            }
+
             $enrolments = Enrolment::query()
                 ->where('academic_year_id', $from->id)
                 ->where('status', EnrolmentStatus::Active)
@@ -79,7 +87,7 @@ final readonly class PromoteYear
                 ->get();
 
             $alreadyInTo = [];
-            foreach (Enrolment::query()->where('academic_year_id', $to->id)->whereIn('student_id', $enrolments->pluck('student_id'))->get() as $existing) {
+            foreach (Enrolment::query()->where('academic_year_id', $to->id)->where('status', '!=', EnrolmentStatus::Void)->whereIn('student_id', $enrolments->pluck('student_id'))->get() as $existing) {
                 $alreadyInTo[$existing->student_id] = true;
             }
             $notActive = [];
@@ -181,6 +189,10 @@ final readonly class PromoteYear
 
         $classes = [];
         foreach (Section::query()->where('academic_year_id', $to->id)->whereIn('id', $values)->get() as $section) {
+            if ($section->status !== SectionStatus::Active) {
+                throw new FieldError('map', 'people.promotion.section_void');
+            }
+
             $classes[$section->id] = $section->class_id;
         }
 

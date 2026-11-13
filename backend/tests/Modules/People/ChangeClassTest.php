@@ -9,6 +9,7 @@ use App\Modules\People\EnrolmentStatus;
 use App\Modules\People\Models\Enrolment;
 use App\Modules\People\Models\EnrolmentPlacement;
 use App\Modules\People\Models\Student;
+use App\Modules\School\Actions\VoidSection;
 use App\Modules\School\Models\AcademicYear;
 use App\Modules\School\Models\SchoolClass;
 use App\Modules\School\Models\Section;
@@ -140,5 +141,34 @@ it('refuses a class correction of an enrolment that is not active, is not placed
         expect(changeClassRefusal($there, $s['va']))->toBe('section_id|people.enrolment.same_section');
 
         expect(Enrolment::query()->where('class_id', $s['six']->id)->count())->toBe(0);
+    });
+});
+
+it('moves a student to another section of the same class as a correction (owner decision O15)', function (): void {
+    [$school] = twoSchools();
+
+    inSchool($school, function (): void {
+        $s = changeClassSetup();
+        $enrolment = app(EnrolStudent::class)->handle(Student::factory()->create(), $s['va'], CarbonImmutable::parse('2026-03-01'));
+
+        app(ChangeClass::class)->handle($enrolment, $s['vb']);
+        runDeferredChecks();
+
+        expect(Enrolment::query()->findOrFail($enrolment->id)->class_id)->toBe($s['five']->id)
+            ->and(placementsOf($enrolment))->toBe([[$s['vb']->id, '2026-03-01', null]]);
+    });
+});
+
+it('refuses a class correction into a voided section', function (): void {
+    [$school] = twoSchools();
+
+    inSchool($school, function (): void {
+        $s = changeClassSetup();
+        $enrolment = app(EnrolStudent::class)->handle(Student::factory()->create(), $s['va'], CarbonImmutable::parse('2026-03-01'));
+        app(VoidSection::class)->handle($s['via']);
+        $stale = Section::query()->findOrFail($s['via']->id)->forceFill(['status' => 'active']);
+
+        expect(changeClassRefusal($enrolment, $stale))->toBe('section_id|people.enrolment.section_void')
+            ->and(placementsOf($enrolment))->toBe([[$s['va']->id, '2026-03-01', null]]);
     });
 });

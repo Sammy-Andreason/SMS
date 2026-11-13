@@ -11,6 +11,7 @@ use App\Modules\People\Models\EnrolmentPlacement;
 use App\Modules\People\Models\Student;
 use App\Modules\People\StudentStatus;
 use App\Modules\People\Support\CidHasher;
+use App\Modules\People\UpcomingEnrolmentChoice;
 use App\Modules\School\AcademicYearStatus;
 use App\Platform\Database\Violation;
 use App\Platform\Http\FieldError;
@@ -19,6 +20,7 @@ use App\Platform\Identity\IdentityBinder;
 use App\Platform\Identity\SubjectKind;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
@@ -39,12 +41,17 @@ use Illuminate\Support\Facades\DB;
  *  - status: active|left;
  *  - left_on: Y-m-d or blank, the leaving date. A value that is not a date is refused on any save; the date is
  *    used only by a save that changes the status to left, where blank or absent means the school's today.
+ *  - upcoming_enrolment: close|void, read only when a save that changes the status to left finds the student
+ *    enrolled (and not void) in a year that is still upcoming; then it is required (owner decision O13).
  *
  * Leaving (owner decision O7): when the status becomes left, the same transaction closes the student's active
  * enrolment in the school's current year (status left, left_on) and ends its open placement on that date. The
  * date may not be before the enrolment's joined_on or the open placement's start (FieldError on left_on). An
- * active enrolment in another year (a student promoted ahead of the year switch) is not touched. Making a left
- * student active again reopens nothing.
+ * enrolment in a year that is still upcoming (enrolled or promoted ahead of the year switch) is closed or voided
+ * as upcoming_enrolment says (owner decision O13): close sets it left with left_on the later of the leaving date
+ * and the year's first day (and no earlier than it was joined or placed), ending its open placement then; void is
+ * VoidEnrolment on the leaving date. Without a choice the save is refused (FieldError on upcoming_enrolment);
+ * with no such enrolment the key is ignored. Making a left student active again reopens nothing.
  *
  * Every refusal is a FieldError naming the field, thrown before anything is written. None carries the CID.
  */
@@ -57,6 +64,7 @@ final readonly class SaveStudent
         private CurrentSchool $current,
         private IdentityBinder $binder,
         private SchoolClock $clock,
+        private VoidEnrolment $voidEnrolment,
     ) {}
 
     /**
@@ -69,9 +77,10 @@ final readonly class SaveStudent
         $student ??= new Student;
         $attributes = self::attributes($data, $student->exists);
         $leftOn = FieldInput::date($data['left_on'] ?? null, new FieldError('left_on', 'people.student.left_on_invalid'));
+        $upcomingChoice = $data['upcoming_enrolment'] ?? null;
 
         try {
-            return DB::transaction(fn (): Student => $this->save($student, $attributes, $leftOn));
+            return DB::transaction(fn (): Student => $this->save($student, $attributes, $leftOn, $upcomingChoice));
         } catch (UniqueConstraintViolationException $e) {
             // Another save took the number or the CID between this one's check and its write; the transaction has
             // rolled back. Answer as the check would have.
@@ -95,7 +104,7 @@ final readonly class SaveStudent
     /**
      * @param  array<string, mixed>  $attributes
      */
-    private function save(Student $student, array $attributes, ?string $leftOn): Student
+    private function save(Student $student, array $attributes, ?string $leftOn, mixed $upcomingChoice): Student
     {
         $admissionNo = $attributes['admission_no'] ?? null;
         if (is_string($admissionNo) && Student::query()->where('admission_no', $admissionNo)->whereKeyNot($student->getKey())->exists()) {
@@ -124,23 +133,84 @@ final readonly class SaveStudent
 
         // Checked and locked before the student is touched, so a refused leaving date changes nothing.
         $leaving = $student->exists && ($attributes['status'] ?? null) === StudentStatus::Left && $student->status !== StudentStatus::Left;
-        $closing = $leaving ? $this->enrolmentToClose($student, $leftOn ?? $this->clock->today()->toDateString()) : null;
+        $leavingOn = $leftOn ?? $this->clock->today()->toDateString();
+        $closing = $leaving ? $this->enrolmentToClose($student, $leavingOn) : null;
+        [$choice, $upcoming] = $leaving ? $this->upcomingEnrolments($student, $upcomingChoice) : [null, []];
 
         $student->fill($attributes)->save();
 
         if ($closing !== null) {
             [$enrolment, $placements, $on] = $closing;
+            self::close($enrolment, $placements, $on);
+        }
 
-            foreach ($placements as $placement) {
-                $placement->fill(['ends_on' => $on])->save();
+        foreach ($upcoming as [$enrolment, $placements, $earliest]) {
+            if ($choice === UpcomingEnrolmentChoice::Void) {
+                $this->voidEnrolment->handle($enrolment, CarbonImmutable::parse($leavingOn));
+            } else {
+                self::close($enrolment, $placements, max($leavingOn, $earliest));
             }
-
-            $enrolment->fill(['status' => EnrolmentStatus::Left, 'left_on' => $on])->save();
         }
 
         $this->binder->contactChanged(SubjectKind::Student, $student->id, null, null, $student->email, $student->phone);
 
         return $student;
+    }
+
+    /**
+     * Ends the placements on $on and closes the enrolment as left on that day.
+     *
+     * @param  list<EnrolmentPlacement>  $placements
+     */
+    private static function close(Enrolment $enrolment, array $placements, string $on): void
+    {
+        foreach ($placements as $placement) {
+            $placement->fill(['ends_on' => $on])->save();
+        }
+
+        $enrolment->fill(['status' => EnrolmentStatus::Left, 'left_on' => $on])->save();
+    }
+
+    /**
+     * The leaving student's active enrolments in years still upcoming, locked, each with its open placements and
+     * the earliest day it can be closed on (its year's first day, and no earlier than it was joined or placed),
+     * and what the caller chose to do with them. No enrolment, no choice needed: the key is then ignored.
+     *
+     * @return array{0: UpcomingEnrolmentChoice|null, 1: list<array{0: Enrolment, 1: list<EnrolmentPlacement>, 2: string}>}
+     */
+    private function upcomingEnrolments(Student $student, mixed $choice): array
+    {
+        $enrolments = Enrolment::query()
+            ->where('student_id', $student->id)
+            ->where('status', EnrolmentStatus::Active)
+            ->whereHas('academicYear', fn (Builder $year) => $year->where('status', AcademicYearStatus::Upcoming))
+            ->orderBy('id')
+            ->lockForUpdate()
+            ->get();
+
+        if ($enrolments->isEmpty()) {
+            return [null, []];
+        }
+
+        if ($choice === null || $choice === '') {
+            throw new FieldError('upcoming_enrolment', 'people.student.upcoming_enrolment_required');
+        }
+
+        $choice = FieldInput::enum($choice, UpcomingEnrolmentChoice::class, new FieldError('upcoming_enrolment', 'people.student.upcoming_enrolment_invalid'));
+
+        $upcoming = [];
+        foreach ($enrolments as $enrolment) {
+            $open = array_values(EnrolmentPlacement::query()->where('enrolment_id', $enrolment->id)->whereNull('ends_on')->lockForUpdate()->get()->all());
+            $earliest = max($enrolment->academicYear->starts_on->toDateString(), $enrolment->joined_on->toDateString());
+
+            foreach ($open as $placement) {
+                $earliest = max($earliest, $placement->starts_on->toDateString());
+            }
+
+            $upcoming[] = [$enrolment, $open, $earliest];
+        }
+
+        return [$choice, $upcoming];
     }
 
     /**

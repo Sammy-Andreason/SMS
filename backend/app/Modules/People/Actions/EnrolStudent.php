@@ -9,6 +9,7 @@ use App\Modules\People\Models\Enrolment;
 use App\Modules\People\Models\EnrolmentPlacement;
 use App\Modules\People\Models\Student;
 use App\Modules\People\StudentStatus;
+use App\Modules\People\Support\PlacementTarget;
 use App\Modules\School\Models\Section;
 use App\Platform\Http\FieldError;
 use App\Platform\Tenancy\CurrentSchool;
@@ -20,8 +21,9 @@ use Illuminate\Support\Facades\DB;
 /**
  * Enrols a student of the current school for the section's academic year, in the section's class, from $on (the
  * school's today by default), with an open placement in the section. One transaction. A student has one enrolment
- * per year: a second is refused with a FieldError (a DomainException), and the database's unique index is the
- * backstop when two enrolments race. A student who has left is refused (FieldError on student_id); the student
+ * per year among those that are not void: a second is refused with a FieldError (a DomainException), and the
+ * database's partial unique index is the backstop when two enrolments race. A voided section is refused
+ * (FieldError on section_id, decided on the section as stored). A student who has left is refused (FieldError on student_id); the student
  * row is read again under a share lock, so a leaving saved at the same moment is either seen here or closes this
  * enrolment itself.
  */
@@ -45,7 +47,9 @@ final readonly class EnrolStudent
                     throw new FieldError('student_id', 'people.enrolment.student_left');
                 }
 
-                if (Enrolment::query()->where('student_id', $student->id)->where('academic_year_id', $section->academic_year_id)->exists()) {
+                $section = PlacementTarget::lock($section);
+
+                if (Enrolment::query()->where('student_id', $student->id)->where('academic_year_id', $section->academic_year_id)->where('status', '!=', EnrolmentStatus::Void)->exists()) {
                     throw new FieldError('section_id', 'people.enrolment.already_enrolled');
                 }
 

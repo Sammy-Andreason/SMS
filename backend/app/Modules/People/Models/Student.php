@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\People\Models;
 
 use App\Modules\People\Database\Factories\StudentFactory;
+use App\Modules\People\EnrolmentStatus;
 use App\Modules\People\Gender;
 use App\Modules\People\StudentStatus;
 use App\Modules\People\Support\CidHasher;
@@ -79,13 +80,15 @@ class Student extends Model
     }
 
     /**
-     * The enrolment in the school's current academic year (none between years, or if not enrolled).
+     * The enrolment in the school's current academic year that is not void (none between years, or if not
+     * enrolled).
      *
      * @return HasOne<Enrolment, $this>
      */
     public function currentEnrolment(): HasOne
     {
         return $this->hasOne(Enrolment::class)
+            ->where('status', '!=', EnrolmentStatus::Void)
             ->whereHas('academicYear', fn (Builder $year) => $year->where('status', AcademicYearStatus::Current));
     }
 

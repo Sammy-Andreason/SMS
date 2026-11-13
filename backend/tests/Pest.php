@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Platform\Database\Violation;
+use App\Platform\Http\FieldError;
 use App\Platform\Identity\Identifier;
 use App\Platform\Identity\Sms\SmsSender;
 use App\Platform\Tenancy\CurrentSchool;
@@ -217,4 +218,23 @@ function http(): TestCase
     $test = TestSuite::getInstance()->test;
 
     return $test instanceof TestCase ? $test : throw new LogicException('http() is only available inside a running test.');
+}
+
+/**
+ * The "field|message key" an Action refused with, or null when it went through. The message key must have a
+ * translation.
+ *
+ * @param  Closure(): mixed  $action
+ */
+function refusedWith(Closure $action): ?string
+{
+    try {
+        $action();
+    } catch (FieldError $e) {
+        expect(__($e->messageKey))->not->toBe($e->messageKey);
+
+        return $e->field.'|'.$e->messageKey;
+    }
+
+    return null;
 }

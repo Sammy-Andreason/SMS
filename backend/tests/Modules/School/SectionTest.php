@@ -2,12 +2,17 @@
 
 declare(strict_types=1);
 
+use App\Modules\People\Actions\VoidEnrolment;
+use App\Modules\People\Models\Enrolment;
+use App\Modules\People\Models\EnrolmentPlacement;
 use App\Modules\People\Models\Staff;
 use App\Modules\School\Actions\CopySectionsForward;
 use App\Modules\School\Actions\SaveSection;
+use App\Modules\School\Actions\VoidSection;
 use App\Modules\School\Models\AcademicYear;
 use App\Modules\School\Models\SchoolClass;
 use App\Modules\School\Models\Section;
+use App\Modules\School\SectionStatus;
 use App\Platform\Http\FieldError;
 
 it('keeps 5A of 2026 and 5A of 2027 as different rows with their own class facilitator', function (): void {
@@ -28,7 +33,7 @@ it('keeps 5A of 2026 and 5A of 2027 as different rows with their own class facil
             ->and($s27->refresh()->class_facilitator_staff_id)->toBe($sonam->id);
 
         // The same name twice in one class and year is refused.
-        expectViolation(fn () => Section::factory()->create(['academic_year_id' => $y26->id, 'class_id' => $class->id, 'name' => 'A']), 'sections_school_id_academic_year_id_class_id_name_unique');
+        expectViolation(fn () => Section::factory()->create(['academic_year_id' => $y26->id, 'class_id' => $class->id, 'name' => 'A']), 'sections_unique_name');
     });
 });
 
@@ -169,5 +174,81 @@ it('refuses a section name longer than 255 characters', function (): void {
     inSchool($a, function (): void {
         expect(sectionFieldError(['name' => str_repeat('a', 256)], AcademicYear::factory()->create()->id, SchoolClass::factory()->create()->id))
             ->toBe('name|school.section.name_required');
+    });
+});
+
+it('voids a section that no enrolment is placed in, as an audited update that keeps the row', function (): void {
+    [$a] = twoSchools();
+
+    inSchool($a, function (): void {
+        $section = Section::factory()->create(['name' => 'A']);
+        expect($section->refresh()->status)->toBe(SectionStatus::Active);
+
+        app(VoidSection::class)->handle($section);
+
+        expect(Section::query()->findOrFail($section->id)->status)->toBe(SectionStatus::Void)
+            ->and($section->status)->toBe(SectionStatus::Void)
+            ->and(dbStrings('select action from audit_events where subject_id = ? order by action', [$section->id]))
+            ->toBe(['school.section.created', 'school.section.updated']);
+
+        // Voiding it again changes nothing.
+        app(VoidSection::class)->handle($section);
+        expect(dbStrings('select action from audit_events where subject_id = ?', [$section->id]))->toHaveCount(2);
+    });
+});
+
+it('refuses to void a section an enrolment is placed in, unless that enrolment is void', function (): void {
+    [$a] = twoSchools();
+
+    inSchool($a, function (): void {
+        $section = Section::factory()->create(['name' => 'A']);
+        $enrolment = Enrolment::factory()->create(['academic_year_id' => $section->academic_year_id, 'class_id' => $section->class_id]);
+        EnrolmentPlacement::factory()->create(['enrolment_id' => $enrolment->id, 'section_id' => $section->id, 'starts_on' => $enrolment->joined_on->toDateString(), 'ends_on' => $enrolment->joined_on->toDateString()]);
+
+        // An ended placement still counts: the enrolment was in this section.
+        expect(refusedWith(fn () => app(VoidSection::class)->handle($section)))->toBe('section_id|school.section.in_use')
+            ->and(Section::query()->findOrFail($section->id)->status)->toBe(SectionStatus::Active);
+
+        app(VoidEnrolment::class)->handle($enrolment);
+
+        expect(refusedWith(fn () => app(VoidSection::class)->handle($section)))->toBeNull()
+            ->and(Section::query()->findOrFail($section->id)->status)->toBe(SectionStatus::Void);
+    });
+});
+
+it('refuses to edit a voided section, and lets its name be used again', function (): void {
+    [$a] = twoSchools();
+
+    inSchool($a, function (): void {
+        $section = Section::factory()->create(['name' => 'A']);
+        app(VoidSection::class)->handle($section);
+
+        // Decided on the section as stored, not on the caller's copy.
+        $stale = Section::query()->findOrFail($section->id)->setRawAttributes(['status' => 'active'] + Section::query()->findOrFail($section->id)->getAttributes());
+        expect(refusedWith(fn () => app(SaveSection::class)->handle(['name' => 'B'], $stale)))->toBe('section_id|school.section.void')
+            ->and(Section::query()->findOrFail($section->id)->name)->toBe('A');
+
+        // A mistaken section is voided and created again (ARCHITECTURE 3.4): the name is free once it is void.
+        $again = app(SaveSection::class)->handle(['academic_year_id' => $section->academic_year_id, 'class_id' => $section->class_id, 'name' => 'A']);
+        expect($again->id)->not->toBe($section->id)
+            ->and(Section::query()->where('name', 'A')->count())->toBe(2);
+    });
+});
+
+it('does not copy a voided section forward, and does not count one as already there', function (): void {
+    [$a] = twoSchools();
+
+    inSchool($a, function (): void {
+        $five = SchoolClass::factory()->create(['name' => 'V', 'position' => 7]);
+        $y26 = AcademicYear::factory()->create(['starts_on' => '2026-03-01', 'ends_on' => '2026-12-15']);
+        $y27 = AcademicYear::factory()->create(['starts_on' => '2027-03-01', 'ends_on' => '2027-12-15']);
+
+        Section::factory()->create(['academic_year_id' => $y26->id, 'class_id' => $five->id, 'name' => 'A']);
+        app(VoidSection::class)->handle(Section::factory()->create(['academic_year_id' => $y26->id, 'class_id' => $five->id, 'name' => 'Z']));
+        app(VoidSection::class)->handle(Section::factory()->create(['academic_year_id' => $y27->id, 'class_id' => $five->id, 'name' => 'A']));
+
+        expect(app(CopySectionsForward::class)->handle($y26, $y27))->toBe(1)
+            ->and(Section::query()->where('academic_year_id', $y27->id)->where('status', SectionStatus::Active)->pluck('name')->all())->toBe(['A'])
+            ->and(Section::query()->where('name', 'Z')->count())->toBe(1);
     });
 });

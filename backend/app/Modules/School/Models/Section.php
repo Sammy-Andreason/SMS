@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\School\Models;
 
 use App\Modules\School\Database\Factories\SectionFactory;
+use App\Modules\School\SectionStatus;
 use App\Platform\Audit\Auditable;
 use App\Platform\Database\Classified;
 use App\Platform\Database\DataClass;
@@ -16,8 +17,9 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 /**
- * A class's section in one academic year ("5A of 2026" and "5A of 2027" are two rows). Saved by SaveSection.
- * The class facilitator is a staff member (People) held by id only; the database keeps it within the school.
+ * A class's section in one academic year ("5A of 2026" and "5A of 2027" are two rows). Saved by SaveSection,
+ * voided by VoidSection (owner decision O12; never deleted). The class facilitator is a staff member (People) held
+ * by id only; the database keeps it within the school.
  *
  * @property string $id
  * @property string $school_id
@@ -25,6 +27,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property string $class_id
  * @property string $name
  * @property string|null $class_facilitator_staff_id
+ * @property SectionStatus $status
  */
 #[Fillable(['academic_year_id', 'class_id', 'name', 'class_facilitator_staff_id'])]
 #[Classified(DataClass::Master)]
@@ -35,6 +38,9 @@ class Section extends Model
     use Auditable, BelongsToSchool, HasFactory;
 
     protected $table = 'sections';
+
+    /** The column's default, so a new model reads as the row will. */
+    protected $attributes = ['status' => 'active'];
 
     /**
      * @return BelongsTo<AcademicYear, $this>
@@ -50,5 +56,15 @@ class Section extends Model
     public function schoolClass(): BelongsTo
     {
         return $this->belongsTo(SchoolClass::class, 'class_id');
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    protected function casts(): array
+    {
+        return [
+            'status' => SectionStatus::class,
+        ];
     }
 }
