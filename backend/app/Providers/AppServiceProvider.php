@@ -15,8 +15,10 @@ use App\Platform\Identity\Sms\LogSmsSender;
 use App\Platform\Identity\Sms\SmsSender;
 use App\Platform\Modules\ModuleRegistry;
 use App\Platform\Tenancy\CurrentSchool;
+use App\Platform\Tenancy\Jobs\Queues;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Database\Events\ConnectionEstablished;
+use Illuminate\Foundation\DevCommands;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\ServiceProvider;
 
@@ -63,6 +65,10 @@ class AppServiceProvider extends ServiceProvider
 
         if ($this->app->runningInConsole()) {
             $this->commands([MakePlatformOwner::class]);
+
+            // `php artisan dev` (composer dev): the framework's worker serves `default` only, and login codes go
+            // to `notifications`. Replace it with one that serves every queue.
+            DevCommands::artisan('queue:listen --tries=1 --timeout=0 --queue='.Queues::WORKER_LIST, 'queue');
         }
 
         // A new database session starts without app.school_id; put the current school back.

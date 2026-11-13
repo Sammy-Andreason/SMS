@@ -159,8 +159,11 @@ it('audits staff and role changes, including a role removed by SaveStaff', funct
         ->and(AuditEvent::query()->where('action', 'people.staff.created')->count())->toBe(1);
 });
 
-it('does not audit when nothing about a guardian changes and names the guardian alias', function (): void {
+it('names a guardian by its morph alias, and writes nothing more when a save changes nothing', function (): void {
     $guardian = Guardian::factory()->create();
+    $guardian->save();
+    $guardian->update(['name' => $guardian->name]);
 
+    expect(AuditEvent::query()->where('subject_id', $guardian->id)->pluck('action')->all())->toBe(['people.guardian.created']);
     expect(AuditEvent::query()->where('subject_id', $guardian->id)->value('subject_type'))->toBe('people.guardian');
 });

@@ -20,15 +20,26 @@ final class Identifier
         $raw = trim($raw);
 
         if (str_contains($raw, '@')) {
-            $email = mb_strtolower($raw);
+            $email = self::normalizeEmail($raw);
 
-            return strlen($email) > self::MAX_EMAIL_LENGTH || filter_var($email, FILTER_VALIDATE_EMAIL) === false
-                ? null
-                : new self(IdentifierType::Email, $email);
+            return $email === null ? null : new self(IdentifierType::Email, $email);
         }
 
         $phone = Phone::normalize($raw);
 
         return $phone === null ? null : new self(IdentifierType::Phone, $phone);
+    }
+
+    /**
+     * The one way an email is normalised, for sign-in and for every school record (the Save actions, the import):
+     * trimmed and lowercase, or null when it is not a valid address of at most MAX_EMAIL_LENGTH. It must agree
+     * with the database CHECK on the contact columns, or a stored contact could never be matched. Phones have
+     * Phone::normalize.
+     */
+    public static function normalizeEmail(string $raw): ?string
+    {
+        $email = mb_strtolower(trim($raw));
+
+        return strlen($email) > self::MAX_EMAIL_LENGTH || filter_var($email, FILTER_VALIDATE_EMAIL) === false ? null : $email;
     }
 }

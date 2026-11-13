@@ -8,10 +8,12 @@ use App\Modules\People\Models\Staff;
 use App\Modules\People\Models\StaffRole;
 use App\Platform\Authorization\Role;
 use App\Platform\Http\FieldError;
+use App\Platform\Identity\Identifier;
 use App\Platform\Identity\IdentityBinder;
 use App\Platform\Identity\Phone;
 use App\Platform\Identity\SubjectKind;
 use App\Platform\Tenancy\CurrentSchool;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -47,6 +49,25 @@ final readonly class SaveStaff
         $attributes = self::attributes($data, $staff->exists);
         $roles = array_key_exists('roles', $data) ? self::roles($data['roles']) : null;
 
+        try {
+            return $this->save($staff, $attributes, $roles);
+        } catch (UniqueConstraintViolationException $e) {
+            // Two saves checked the staff number at the same moment and the other one won. The transaction has
+            // rolled back; answer as the check would have.
+            if (str_contains($e->getMessage(), 'staff_no')) {
+                throw new FieldError('staff_no', 'people.staff.staff_no_taken');
+            }
+
+            throw $e;
+        }
+    }
+
+    /**
+     * @param  array<string, string|null>  $attributes
+     * @param  list<Role>|null  $roles
+     */
+    private function save(Staff $staff, array $attributes, ?array $roles): Staff
+    {
         return DB::transaction(function () use ($staff, $attributes, $roles): Staff {
             if ($staff->exists && $roles !== null && ! in_array(Role::SchoolAdmin, $roles, true)) {
                 $this->lastAdmin->assertNotLast($staff);
@@ -80,7 +101,9 @@ final readonly class SaveStaff
         $values = array_map(fn (Role $role): string => $role->value, $roles);
 
         // One by one, so each removed role is audited (a query-level delete fires no model events).
-        $staff->roles()->whereNotIn('role', $values)->get()->each(fn (StaffRole $role): ?bool => $role->delete());
+        foreach ($staff->roles()->whereNotIn('role', $values)->get() as $role) {
+            $role->delete();
+        }
 
         foreach ($roles as $role) {
             StaffRole::query()->firstOrCreate(['staff_id' => $staff->id, 'role' => $role]);
@@ -137,13 +160,8 @@ final readonly class SaveStaff
             return null;
         }
 
-        $email = is_string($value) ? mb_strtolower(trim($value)) : '';
-
-        if (strlen($email) > 254 || filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
-            throw new FieldError('email', 'people.staff.email_invalid');
-        }
-
-        return $email;
+        return (is_string($value) ? Identifier::normalizeEmail($value) : null)
+            ?? throw new FieldError('email', 'people.staff.email_invalid');
     }
 
     private static function phone(mixed $value): ?string

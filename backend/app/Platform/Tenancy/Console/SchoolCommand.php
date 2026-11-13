@@ -8,12 +8,14 @@ use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
 use Illuminate\Console\Command;
 use Symfony\Component\Console\Input\InputOption;
+use Throwable;
 
 /**
  * A console command that works inside a school. Every subclass gets `--school=<slug>`
  * and `--all-schools`; exactly one is required. `handleForSchool()` runs once per
  * school inside `CurrentSchool::run` (active schools only for `--all-schools`).
- * An exception in one school stops the run: it is not swallowed.
+ * With `--school`, an exception is thrown as it is. With `--all-schools`, a school that throws is reported and
+ * the run carries on with the rest, then exits non-zero.
  */
 abstract class SchoolCommand extends Command
 {
@@ -47,7 +49,19 @@ abstract class SchoolCommand extends Command
         $exit = self::SUCCESS;
 
         foreach ($schools as $school) {
-            $result = $current->run($school, fn (School $s): int => $this->handleForSchool($s));
+            try {
+                $result = $current->run($school, fn (School $s): int => $this->handleForSchool($s));
+            } catch (Throwable $e) {
+                if (! $all) {
+                    throw $e;
+                }
+
+                // One school's failure must not stop a nightly run for every school after it.
+                report($e);
+                $this->components->error(__('console.school_failed', ['slug' => $school->slug, 'message' => $e->getMessage()]));
+                $result = self::FAILURE;
+            }
+
             $exit = max($exit, $result);
         }
 

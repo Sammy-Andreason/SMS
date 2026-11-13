@@ -13,6 +13,9 @@ final class Queues
 
     public const string IMPORTS = 'imports';
 
-    /** Value for `queue:work --queue=`. */
-    public const string WORKER_LIST = self::DEFAULT.','.self::NOTIFICATIONS.','.self::IMPORTS;
+    /**
+     * Value for `queue:work --queue=`, in priority order: a worker empties `notifications` (login codes) before
+     * anything else, and `imports` last. `php artisan dev` runs its worker with this list (AppServiceProvider).
+     */
+    public const string WORKER_LIST = self::NOTIFICATIONS.','.self::DEFAULT.','.self::IMPORTS;
 }

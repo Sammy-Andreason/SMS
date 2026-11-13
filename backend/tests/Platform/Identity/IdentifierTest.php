@@ -31,3 +31,15 @@ it('refuses an email longer than 254 characters and accepts one of exactly 254',
         ->and(Identifier::parse($email254.'c'))->toBeNull()
         ->and(Identifier::parse(str_repeat('a', 300).'@example.com'))->toBeNull();
 });
+
+it('normalises an email the one way every caller uses', function () {
+    expect(Identifier::normalizeEmail('  Pema@Example.COM '))->toBe('pema@example.com')
+        ->and(Identifier::normalizeEmail('not-an-email'))->toBeNull()
+        ->and(Identifier::normalizeEmail(''))->toBeNull()
+        ->and(Identifier::normalizeEmail("pema@example.com\t"))->toBe('pema@example.com')
+        ->and(Identifier::normalizeEmail('pe ma@example.com'))->toBeNull()
+        ->and(Identifier::normalizeEmail(str_repeat('a', 64).'@'.str_repeat('b', 63).'.'.str_repeat('b', 63).'.'.str_repeat('c', 62)))->toBeNull();
+
+    // parse() and the staff form agree, because both call it.
+    expect(Identifier::parse(' Pema@Example.com ')?->value)->toBe(Identifier::normalizeEmail(' Pema@Example.com '));
+});

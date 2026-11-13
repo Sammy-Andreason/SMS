@@ -15,6 +15,7 @@ use App\Platform\Identity\Models\UserIdentifier;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Context;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
@@ -204,4 +205,27 @@ it('answers 401, not 403, without a token', function (): void {
     [$a] = twoSchools();
 
     http()->getJson("/api/v1/schools/{$a->id}/probe")->assertStatus(401)->assertJsonPath('code', 'auth.unauthenticated');
+});
+
+it('hands a controller the resolved School when it type-hints one', function (): void {
+    // The route key of School is its slug (web routes); the API parameter is the uuid. Without the middleware
+    // putting the model on the route, implicit binding would look the uuid up as a slug and answer 404.
+    Route::middleware(['api', 'auth:sanctum', 'school'])
+        ->get('api/v1/schools/{school}/typed', fn (School $school): array => ['id' => $school->id, 'slug' => $school->slug]);
+    [$a] = twoSchools();
+    $token = ActsInSchool::userWithRole($a, Role::Principal)->createToken((string) Str::uuid())->plainTextToken;
+
+    http()->withToken($token)->getJson("/api/v1/schools/{$a->id}/typed")->assertOk()->assertExactJson(['id' => $a->id, 'slug' => $a->slug]);
+});
+
+it('puts the user into the log context for the request, and takes it out afterwards', function (): void {
+    Route::middleware(['api', 'auth:sanctum', 'school'])
+        ->get('api/v1/schools/{school}/context', fn (): array => ['user_id' => Context::get('user_id'), 'school_id' => Context::get('school_id')]);
+    [$a] = twoSchools();
+    $user = ActsInSchool::userWithRole($a, Role::Principal);
+    $token = $user->createToken((string) Str::uuid())->plainTextToken;
+
+    http()->withToken($token)->getJson("/api/v1/schools/{$a->id}/context")->assertOk()->assertExactJson(['user_id' => $user->id, 'school_id' => $a->id]);
+
+    expect(Context::has('user_id'))->toBeFalse()->and(Context::has('school_id'))->toBeFalse();
 });

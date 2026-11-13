@@ -18,8 +18,15 @@ final class FixtureSchoolCommand extends SchoolCommand
     /** @var list<array{slug: string, current: string|null}> */
     public static array $ran = [];
 
+    /** Slug of a school the command throws for (canary for --all-schools carrying on). */
+    public static ?string $failFor = null;
+
     protected function handleForSchool(School $school): int
     {
+        if ($school->slug === self::$failFor) {
+            throw new \RuntimeException("fixture failure for {$school->slug}");
+        }
+
         self::$ran[] = ['slug' => $school->slug, 'current' => app(CurrentSchool::class)->id()];
 
         return self::SUCCESS;

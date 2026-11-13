@@ -19,7 +19,8 @@ use LogicException;
 /**
  * Writes audit events. Actor, role, channel, request id and ip come from where the code is running, never from
  * the caller:
- *  - actor: the authenticated user (none in a job or command);
+ *  - actor: the authenticated user; in a queued job, the user whose school request dispatched it (the user_id
+ *    ResolveSchool puts in Context, which Laravel carries into the job); none in a command or a scheduled job;
  *  - actor_role: the first role of the request's AccessContext, which is in Role case order, i.e. highest privilege first;
  *  - via: job inside a queued job; support when the actor's only role in the school is Support; else api or web
  *    for a request (AssignRequestContext), console otherwise;
@@ -73,6 +74,8 @@ class AuditWriter
         $channel = Context::getHidden(AuditContext::CHANNEL_KEY);
         $requestId = Context::get('request_id');
         $user = $inJob ? null : Auth::user();
+        // In a job nobody is signed in: the actor is whoever's request dispatched it, carried in Context.
+        $starter = $inJob ? Context::get('user_id') : null;
 
         $via = match (true) {
             $inJob => AuditVia::Job,
@@ -84,7 +87,7 @@ class AuditWriter
 
         return [
             'occurred_at' => now(),
-            'actor_user_id' => $user instanceof User ? $user->id : null,
+            'actor_user_id' => $user instanceof User ? $user->id : (is_string($starter) ? $starter : null),
             'actor_role' => ($inJob ? null : $access?->roles[0] ?? null)?->value,
             'via' => $via,
             'request_id' => is_string($requestId) ? $requestId : null,

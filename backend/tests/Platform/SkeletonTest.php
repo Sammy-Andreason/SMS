@@ -3,14 +3,56 @@
 declare(strict_types=1);
 
 use App\Platform\Identity\Models\User;
+use App\Platform\Modules\ModuleManifest;
 use App\Platform\Modules\ModuleRegistry;
+use App\Platform\Tenancy\Jobs\Queues;
+use App\Providers\AppServiceProvider;
+use Illuminate\Foundation\DevCommands;
 use Illuminate\Support\Facades\DB;
 
 use function Pest\Laravel\get;
 
 it('boots', fn () => get('/up')->assertOk());
 
-it('runs in UTC', fn () => expect(config('app.timezone'))->toBe('UTC'));
+// Task 6 found timestamps 7 hours off: the app was UTC but the database session was the server's zone. CI's
+// container is UTC anyway, so only this assertion catches a regression on a developer machine.
+it('runs in UTC, in the app and in both database sessions', function () {
+    expect(config('app.timezone'))->toBe('UTC');
+
+    foreach (['pgsql', 'pgsql_owner'] as $connection) {
+        expect(DB::connection($connection)->scalar('show timezone'))->toBe('UTC');
+        expect(DB::connection($connection)->scalar("select to_char(timestamptz '2026-01-01 00:00:00+00', 'HH24:MI')"))->toBe('00:00');
+    }
+});
+
+it('serves every queue from the dev worker, login codes first', function () {
+    // SendLoginCode goes to `notifications`; a worker on `default` alone never delivers a code.
+    expect(Queues::WORKER_LIST)->toBe('notifications,default,imports');
+
+    $queue = collect(DevCommands::commands())->firstWhere('name', 'queue');
+    expect($queue['command'] ?? null)->toBe('php artisan queue:listen --tries=1 --timeout=0 --queue=notifications,default,imports');
+});
+
+it('refuses a malformed module manifest', function (array $change, string $message) {
+    $valid = ['key' => 'probe', 'tier' => 'feature', 'provider' => AppServiceProvider::class];
+
+    expect(ModuleManifest::fromArray($valid)->key)->toBe('probe');
+    expect(fn () => ModuleManifest::fromArray([...$valid, ...$change]))->toThrow(InvalidArgumentException::class, $message);
+})->with([
+    'no key' => [['key' => ''], 'non-empty string "key"'],
+    'key not a string' => [['key' => 7], 'non-empty string "key"'],
+    'unknown tier' => [['tier' => 'premium'], "tier must be 'core' or 'feature'"],
+    'provider not a class' => [['provider' => 'App\\Nope'], 'needs a "provider" class'],
+    'dependsOn not a list' => [['dependsOn' => 'school'], 'dependsOn must be a list of strings'],
+    'dependsOn of non-strings' => [['dependsOn' => [1]], 'dependsOn must be a list of strings'],
+    'permissions not a map' => [['permissions' => 'x'], 'permissions must be a map of strings'],
+    'permissions of non-strings' => [['permissions' => ['a.b.c' => 1]], 'permissions must be a map of strings'],
+    'roleGrants not a map' => [['roleGrants' => 'x'], 'roleGrants must be a map of lists'],
+    'roleGrants not keyed by role' => [['roleGrants' => [['a.b.c']]], 'roleGrants must be keyed by role'],
+    'nav not a list' => [['nav' => 'x'], 'nav must be a list of entries'],
+    'nav of non-entries' => [['nav' => ['x']], 'nav must be a list of entries'],
+    'nav entry keyed by number' => [['nav' => [[1 => 'x']]], 'nav entries must be keyed by string'],
+]);
 
 it('connects as sms_app', fn () => expect(DB::scalar('select current_user'))->toBe('sms_app'));
 

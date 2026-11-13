@@ -114,7 +114,8 @@ it('carries Context into the job (verify at build)', function () {
     [$a] = twoSchools();
     app(CurrentSchool::class)->set($a);
 
-    Context::add('school_id', $a->id);
+    // CurrentSchool::set put school_id into Context; a request adds its request id.
+    expect(Context::get('school_id'))->toBe($a->id);
     Context::add('request_id', 'req-123');
     RecordsSchoolJob::dispatch();
 
@@ -128,8 +129,11 @@ it('carries Context into the job (verify at build)', function () {
 
     runWorkerOnce();
 
-    expect(Context::get('school_id'))->toBe($a->id)
+    // While the job ran, the log context named its school; the request id is still there for the log lines after.
+    expect(RecordsSchoolJob::$contextSchool)->toBe($a->id)
         ->and(Context::get('request_id'))->toBe('req-123');
+    // The school_id entry mirrors the current school, and after the job the worker has none.
+    expect(Context::has('school_id'))->toBeFalse();
 });
 
 it('restores the caller\'s school after a SchoolJob runs inline on the sync connection', function (bool $fail) {
@@ -162,4 +166,26 @@ it('restores the caller\'s school after a PlatformJob runs inline on the sync co
     expect(TouchesTenantPlatformJob::$count)->toBe(0);
     expect(app(CurrentSchool::class)->id())->toBe($a->id);
     expect(dbSchoolSetting())->toBe($a->id);
+});
+
+it('leaves no job behind when the dispatching transaction rolls back', function () {
+    [$a] = twoSchools();
+    app(CurrentSchool::class)->set($a);
+
+    try {
+        DB::transaction(function (): never {
+            RecordsSchoolJob::dispatch();
+            TouchesTenantPlatformJob::dispatch();
+
+            throw new RuntimeException('rolled back');
+        });
+    } catch (RuntimeException) {
+        // expected
+    }
+
+    // afterCommit (set in both base constructors) held the jobs back, and the rollback dropped them.
+    expect(DB::table('jobs')->count())->toBe(0);
+
+    DB::transaction(fn () => RecordsSchoolJob::dispatch());
+    expect(DB::table('jobs')->count())->toBe(1);
 });

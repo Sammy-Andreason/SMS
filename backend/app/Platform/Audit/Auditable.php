@@ -18,7 +18,8 @@ use Illuminate\Database\Eloquent\Model;
  *  - `{morph}.deleted`  before = the row, for hard deletes (e.g. a role taken off a staff member).
  *
  * `{morph}` is the model's morph-map alias (requireMorphMap makes a class name impossible). Attributes named by
- * auditRedact(), and always cid, cid_encrypted and cid_hash, are written as "[redacted]".
+ * auditRedact(), and always cid, cid_encrypted and cid_hash, are written as "[redacted]". Every other value is
+ * written as the model serialises it (auditValues), the same on the before side and the after side.
  *
  * save() and delete() run inside a transaction (a savepoint when one is already open), so a change whose audit
  * row cannot be written is rolled back. Only model events are audited: query-builder updates and deletes
@@ -37,12 +38,13 @@ trait Auditable
     {
         static::created(function (Model $model): void {
             /** @var self $model */
-            $model->auditWrite('created', null, $model->auditRedacted($model->auditWithoutTimestamps($model->getAttributes())));
+            $model->auditWrite('created', null, $model->auditValues($model->auditWithoutTimestamps($model->getAttributes())));
         });
 
         static::updated(function (Model $model): void {
             /** @var self $model */
             $changes = $model->auditWithoutTimestamps($model->getChanges());
+
             if ($changes === []) {
                 return;
             }
@@ -54,14 +56,14 @@ trait Auditable
 
             $model->auditWrite(
                 $model->auditIsArchive($before, $changes) ? 'archived' : 'updated',
-                $model->auditRedacted($before),
-                $model->auditRedacted($changes),
+                $model->auditValues($before),
+                $model->auditValues($changes),
             );
         });
 
         static::deleted(function (Model $model): void {
             /** @var self $model */
-            $model->auditWrite('deleted', $model->auditRedacted($model->auditWithoutTimestamps($model->getAttributes())), null);
+            $model->auditWrite('deleted', $model->auditValues($model->auditWithoutTimestamps($model->getAttributes())), null);
         });
     }
 
@@ -123,18 +125,29 @@ trait Auditable
     }
 
     /**
+     * Raw attribute values as they are written to the log: redacted where the model says so, and every other
+     * value passed through the model's casts and serialised as the model serialises itself (dates as ISO 8601
+     * in UTC, enums as their value). `before` (raw from the database) and `after` (as just set) both come
+     * through here, so the same value always reads the same in the log.
+     *
      * @param  array<string, mixed>  $attributes
      * @return array<string, mixed>
      */
-    private function auditRedacted(array $attributes): array
+    private function auditValues(array $attributes): array
     {
-        foreach ([...self::ALWAYS_REDACTED, ...$this->auditRedact()] as $key) {
-            if (array_key_exists($key, $attributes)) {
-                $attributes[$key] = self::REDACTED;
-            }
+        $redacted = array_intersect([...self::ALWAYS_REDACTED, ...$this->auditRedact()], array_keys($attributes));
+        $plain = array_diff_key($attributes, array_flip($redacted));
+
+        // A bare instance of the same model: its casts and date format, none of this record's state.
+        $serialised = $this->newInstance()->setRawAttributes($plain)->makeVisible(array_keys($plain))->setAppends([])->attributesToArray();
+
+        $values = [];
+        foreach (array_keys($attributes) as $key) {
+            // Redaction never goes through a cast: an `encrypted` cast would decrypt the value first.
+            $values[$key] = in_array($key, $redacted, true) ? self::REDACTED : ($serialised[$key] ?? null);
         }
 
-        return $attributes;
+        return $values;
     }
 
     /**

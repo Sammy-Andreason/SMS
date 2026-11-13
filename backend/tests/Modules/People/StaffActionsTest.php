@@ -320,3 +320,36 @@ it('counts an admin archived by the transaction it waited for', function (): voi
         DB::purge('race_a');
     }
 });
+
+it('answers a staff number taken by a save that got in first with the field error, not a database error', function (): void {
+    [$a] = twoSchools();
+    $raced = false;
+
+    // The other request: it inserts the same staff number after this save has checked and before it writes.
+    Staff::creating(function (Staff $staff) use (&$raced): void {
+        if (! $raced && $staff->name === 'Second') {
+            $raced = true;
+            Staff::factory()->create(['name' => 'First', 'staff_no' => 'T-009']);
+        }
+    });
+
+    $error = fieldErrorOf(fn () => saveStaff($a, ['name' => 'Second', 'staff_no' => 'T-009', 'roles' => []]));
+
+    expect($raced)->toBeTrue()
+        ->and($error?->field)->toBe('staff_no')
+        ->and($error?->messageKey)->toBe('people.staff.staff_no_taken');
+    // (The stand-in for the other request ran inside this save's transaction, so its row went with the rollback.)
+    expect(inSchool($a, fn (): bool => Staff::query()->where('name', 'Second')->exists()))->toBeFalse();
+});
+
+it('can give every role but support through school records', function (): void {
+    // When Task 15 makes Support grantable, this fails until ActsInSchool and the role x route matrix cover it.
+    $expected = [];
+    foreach (Role::cases() as $role) {
+        if ($role->value !== 'support') {
+            $expected[] = $role;
+        }
+    }
+
+    expect(ActsInSchool::grantableRoles())->toBe($expected)->toHaveCount(count(Role::cases()) - 1);
+});
