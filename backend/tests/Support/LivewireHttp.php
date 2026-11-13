@@ -46,7 +46,8 @@ final class LivewireHttp
 
         $uri = app(HandleRequests::class)->getUpdateUri();
 
-        return http()->withHeaders(['X-Livewire' => '1'])->postJson(is_string($uri) ? $uri : throw new LogicException('No Livewire update route.'), [
+        // withCredentials: the browser sends its cookies with Livewire's fetch (a test JSON request would not).
+        return http()->withCredentials()->withHeaders(['X-Livewire' => '1'])->postJson(is_string($uri) ? $uri : throw new LogicException('No Livewire update route.'), [
             'components' => [[
                 'snapshot' => $snapshot,
                 'updates' => (object) $updates,

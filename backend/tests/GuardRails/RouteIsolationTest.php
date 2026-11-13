@@ -169,6 +169,15 @@ it('catches a route parameter that is not a typed model', function (): void {
     $string = new Route(['GET'], 'api/v1/schools/{school}/things/{thing}', fn (string $thing): string => $thing);
     $missing = new Route(['GET'], 'api/v1/schools/{school}/things/{thing}/{part}', fn (FixtureParent $thing): string => 'x');
 
+    // A Livewire page route: its parameters are the component's mount(), not Livewire's page controller.
+    $component = new class
+    {
+        public function mount(FixtureParent $thing, string $part): void {}
+    };
+    $livewire = new Route(['GET'], 's/{school}/things/{thing}/{part}', ['uses' => fn (): string => 'x', 'livewire_component' => $component::class]);
+    expect(RouteWalker::modelParameters($livewire))->toBe(['thing' => FixtureParent::class])
+        ->and(RouteWalker::untypedParameters($livewire))->toBe(['part']);
+
     expect(RouteWalker::untypedParameters($typed))->toBe([])
         ->and(RouteWalker::untypedParameters($string))->toBe(['thing'])
         ->and(RouteWalker::untypedParameters($missing))->toBe(['part']);

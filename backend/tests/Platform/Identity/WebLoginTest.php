@@ -20,10 +20,12 @@ use Illuminate\Support\Facades\Cookie;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Testing\TestResponse;
 use Illuminate\Validation\ValidationException;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
+use Tests\Support\LivewireHttp;
 
 beforeEach(function (): void {
     Mail::fake();
@@ -233,6 +235,46 @@ it('remembers the browser, so a second sign-in from it sends no new-device notic
         ->set('identifier', 'browser@example.com')->call('verify', '123456');
     Queue::assertPushed(SendNewDeviceNotice::class, 1);
     Queue::assertPushed(SendFirstSignInNotice::class, 1);
+});
+
+it('signs in over real HTTP, with every middleware, and keeps the browser in an encrypted cookie', function (): void {
+    Queue::fake();
+    [$a] = twoSchools();
+    staffIn($a, 'http@example.com');
+
+    // Both steps as the browser sends them: the page, then update requests through the web middleware group.
+    $signIn = function (?string $browserCookie): TestResponse {
+        if ($browserCookie !== null) {
+            http()->withCookie(KnownBrowsers::COOKIE, $browserCookie);
+        }
+        $snapshot = LivewireHttp::snapshot(http()->get('/login'));
+        $sent = LivewireHttp::call($snapshot, 'requestCode', updates: ['identifier' => 'http@example.com'])->assertOk();
+
+        return LivewireHttp::call(LivewireHttp::nextSnapshot($sent), 'verify', ['123456'])->assertOk();
+    };
+
+    $first = $signIn(null);
+    expect($first->json('components.0.effects.redirect'))->toBe(url("/s/{$a->slug}"))
+        ->and(Auth::guard('web')->id())->not->toBeNull();
+    // The cookie leaves encrypted (EncryptCookies); decrypted, it names the user and no contact.
+    $cookie = $first->getCookie(KnownBrowsers::COOKIE, decrypt: true)?->getValue();
+    expect($cookie)->toBeString();
+    expect((string) $cookie)->toContain((string) Auth::guard('web')->id());
+    expect((string) $cookie)->not->toContain('http@example.com');
+    expect($first->getCookie(KnownBrowsers::COOKIE, decrypt: false)?->getValue())->not->toBe($cookie);
+    http()->get("/s/{$a->slug}")->assertOk();
+    Queue::assertPushed(SendFirstSignInNotice::class, 1);
+
+    // The same browser signs in again (its encrypted cookie comes back): no new-device notice.
+    Auth::guard('web')->logout();
+    $signIn((string) $cookie);
+    Queue::assertNotPushed(SendNewDeviceNotice::class);
+
+    // A browser without the cookie: the new-device notice.
+    Auth::guard('web')->logout();
+    http()->withCookie(KnownBrowsers::COOKIE, '[]');
+    $signIn(null);
+    Queue::assertPushed(SendNewDeviceNotice::class, 1);
 });
 
 it('signs out with POST /logout and ends the session', function (): void {

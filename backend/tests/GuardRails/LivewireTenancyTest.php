@@ -8,6 +8,8 @@ use App\Modules\People\Models\StaffRole;
 use App\Platform\Authorization\Role;
 use App\Platform\Identity\Models\User;
 use App\Platform\Tenancy\Models\School;
+use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
+use Livewire\Mechanisms\HandleComponents\CorruptComponentPayloadException;
 use Tests\Fixtures\Models\FixtureParent;
 use Tests\Support\ActsInSchool;
 use Tests\Support\Fixtures;
@@ -116,7 +118,9 @@ it('rejects a Livewire update whose school was tampered to another school', func
     $tampered = LivewireHttp::withPath($snapshot, "s/{$b->slug}/fixture/things");
     $response = LivewireHttp::call($tampered, 'runRowAction', ['close', $theirs->id, 'tampered school']);
 
-    expect($response->getStatusCode())->toBeGreaterThanOrEqual(400)
+    // Refused by the snapshot checksum itself, not by some unrelated failure.
+    expect($response->exception)->toBeInstanceOf(CorruptComponentPayloadException::class)
+        ->and($response->getStatusCode())->toBeGreaterThanOrEqual(400)
         ->and(thingStatus($b, $theirs))->toBe('open');
 
     // Untampered, the same call from A's page cannot reach B's row either: it is not in A.
@@ -135,7 +139,8 @@ it('rejects tampering with a #[Locked] id property', function (): void {
     // The dialog was opened for $asked; the client swaps the locked row id for $other before confirming.
     $response = LivewireHttp::call($snapshot, 'confirmRowAction', updates: ['confirmingRowId' => $other->id, 'reason' => 'swapped row']);
 
-    expect($response->getStatusCode())->toBeGreaterThanOrEqual(400)
+    expect($response->exception)->toBeInstanceOf(CannotUpdateLockedPropertyException::class)
+        ->and($response->getStatusCode())->toBeGreaterThanOrEqual(400)
         ->and(thingStatus($a, $other))->toBe('open')
         ->and(thingStatus($a, $asked))->toBe('open');
 });

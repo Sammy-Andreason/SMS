@@ -47,10 +47,17 @@ it('offers Switch school only to someone who is staff in more than one school', 
 
 it('loads its styles and fonts from the app itself, never from another host', function (): void {
     [$a] = twoSchools();
-    http()->actingAs(ActsInSchool::userWithRole($a, Role::SchoolAdmin));
+    $admin = ActsInSchool::userWithRole($a, Role::SchoolAdmin);
 
-    foreach (["/s/{$a->slug}", '/login'] as $path) {
-        $html = (string) http()->get($path)->getContent();
+    // /login as a guest (a signed-in user is redirected away from it), then the school page signed in.
+    foreach (['/login' => null, "/s/{$a->slug}" => $admin] as $path => $user) {
+        if ($user !== null) {
+            http()->actingAs($user);
+        }
+        $html = (string) http()->get($path)->assertOk()->getContent();
+
+        // A real page (so the checks below are about something rendered).
+        expect($html)->toContain('<title>');
 
         expect($html)->not->toMatch('#<link[^>]+href="https?://(?!localhost)#')
             ->and($html)->not->toContain('fonts.googleapis')
