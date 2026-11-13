@@ -179,7 +179,7 @@ it('archives a staff member, removes the binding and refuses the old token on th
  * other, so this test commits real rows on two extra connections (race_a, race_b, copies of the default
  * connection, so they point at this process's database) and deletes them again at the end.
  */
-it('lets only one of two concurrent demotions of two admins succeed', function (): void {
+it('lets only one of two concurrent admin removals succeed', function (string $firstRemoval): void {
     $original = DB::getDefaultConnection();
     $config = config("database.connections.{$original}");
     config(['database.connections.race_a' => $config, 'database.connections.race_b' => $config]);
@@ -199,9 +199,14 @@ it('lets only one of two concurrent demotions of two admins succeed', function (
         $first = app(SaveStaff::class)->handle(['name' => 'Admin One', 'roles' => ['school_admin']]);
         $second = app(SaveStaff::class)->handle(['name' => 'Admin Two', 'roles' => ['school_admin']]);
 
-        // Connection A demotes the first admin and keeps its transaction open.
+        // Connection A removes the first admin (demotes or archives) and keeps its transaction open. Archiving
+        // leaves the admin's staff_roles row as it is, so only a fresh count after the lock sees it.
         DB::connection('race_a')->beginTransaction();
-        app(SaveStaff::class)->handle(['name' => 'Admin One', 'roles' => ['facilitator']], $first);
+        if ($firstRemoval === 'archive') {
+            app(ArchiveStaff::class)->handle($first);
+        } else {
+            app(SaveStaff::class)->handle(['name' => 'Admin One', 'roles' => ['facilitator']], $first);
+        }
 
         // Connection B tries to demote the second at the same time: it must wait for A's lock.
         $use('race_b', $school);
@@ -216,7 +221,8 @@ it('lets only one of two concurrent demotions of two admins succeed', function (
         $use('race_b', $school);
         $error = fieldErrorOf(fn () => app(SaveStaff::class)->handle(['name' => 'Admin Two', 'roles' => ['facilitator']], $second));
         expect($error?->messageKey)->toBe('people.staff.last_admin')
-            ->and(StaffRole::query()->where('role', Role::SchoolAdmin)->pluck('staff_id')->all())->toBe([$second->id]);
+            ->and(StaffRole::query()->where('role', Role::SchoolAdmin)->whereHas('staff', fn ($q) => $q->whereNull('archived_at'))->pluck('staff_id')->all())
+            ->toBe([$second->id]);
     } finally {
         foreach (['race_a', 'race_b'] as $connection) {
             while (DB::connection($connection)->transactionLevel() > 0) {
@@ -233,5 +239,81 @@ it('lets only one of two concurrent demotions of two admins succeed', function (
         DB::setDefaultConnection($original);
         DB::purge('race_a');
         DB::purge('race_b');
+    }
+})->with(['demote then demote' => ['demote'], 'archive then demote' => ['archive']]);
+
+/*
+ * The lock must be granted before the count's snapshot is taken. Here another process archives admin one and
+ * commits while this connection's demotion of admin two is already waiting inside the lock statement, so a
+ * check that counted in the same (old-snapshot) statement as it locked would still see admin one as active.
+ */
+it('counts an admin archived by the transaction it waited for', function (): void {
+    $original = DB::getDefaultConnection();
+    $config = config("database.connections.{$original}");
+    config(['database.connections.race_a' => $config]);
+    $current = app(CurrentSchool::class);
+    $school = null;
+    $holder = null;
+
+    try {
+        DB::setDefaultConnection('race_a');
+        $school = School::factory()->create();
+        $current->set($school);
+        $first = app(SaveStaff::class)->handle(['name' => 'Admin One', 'roles' => ['school_admin']]);
+        $second = app(SaveStaff::class)->handle(['name' => 'Admin Two', 'roles' => ['school_admin']]);
+
+        // The other process: lock the admin rows as LastSchoolAdmin does, archive admin one, hold for a second, commit.
+        $script = <<<'PHP'
+            $c = json_decode((string) getenv('RACE'), true);
+            $pdo = new PDO("pgsql:host={$c['host']};port={$c['port']};dbname={$c['database']}", $c['username'], $c['password'] ?: null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+            $pdo->prepare("select set_config('app.school_id', ?, false)")->execute([$c['school']]);
+            $pdo->beginTransaction();
+            $pdo->query("select id from staff_roles where role = 'school_admin' order by id for update")->fetchAll();
+            $pdo->prepare('update staff set archived_at = now() where id = ?')->execute([$c['staff']]);
+            $pdo->query("set application_name = 'staff_race_holder'");
+            $pdo->query('select pg_sleep(1)');
+            $pdo->commit();
+            PHP;
+        $db = is_array($config) ? $config : [];
+        $env = ['RACE' => (string) json_encode([
+            'host' => $db['host'] ?? '127.0.0.1', 'port' => $db['port'] ?? 5432, 'database' => $db['database'] ?? '',
+            'username' => $db['username'] ?? '', 'password' => $db['password'] ?? '',
+            'school' => $school->id, 'staff' => $first->id,
+        ])] + getenv();
+        $holder = proc_open([PHP_BINARY, '-r', $script], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $env);
+        expect($holder)->not->toBeFalse();
+
+        // Its pipes are only flushed at exit, so watch the database instead: once it is in the sleep, it holds
+        // the lock and the uncommitted archive.
+        $holding = false;
+        for ($i = 0; $i < 250 && ! $holding; $i++) {
+            usleep(20000);
+            $holding = DB::scalar("select count(*) from pg_stat_activity where application_name = 'staff_race_holder' and state = 'active' and query like '%pg_sleep%'") === 1;
+        }
+        expect($holding)->toBeTrue('the holder process never took the lock');
+        expect(Staff::query()->find($first->id)?->archived_at)->toBeNull(); // not committed yet
+        $started = microtime(true);
+
+        // Waits for the other process inside the lock statement, then must count with what it committed.
+        $error = fieldErrorOf(fn () => app(SaveStaff::class)->handle(['name' => 'Admin Two', 'roles' => ['facilitator']], $second));
+
+        expect(microtime(true) - $started)->toBeGreaterThan(0.3) // it waited for the holder's commit
+            ->and($error?->messageKey)->toBe('people.staff.last_admin')
+            ->and(Staff::query()->find($first->id)?->archived_at)->not->toBeNull()
+            ->and(StaffRole::query()->where('staff_id', $second->id)->pluck('role')->all())->toBe([Role::SchoolAdmin]);
+    } finally {
+        if (is_resource($holder)) {
+            proc_close($holder); // waits for it to finish
+        }
+        if ($school instanceof School) {
+            DB::setDefaultConnection('race_a');
+            $current->set($school);
+            StaffRole::query()->delete();
+            Staff::query()->delete();
+            $current->clear();
+            $school->delete();
+        }
+        DB::setDefaultConnection($original);
+        DB::purge('race_a');
     }
 });
