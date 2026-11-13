@@ -1,9 +1,297 @@
+/*
+ * The school web's look: tokens copied from the approved prototype (prototype/index.html :root). White theme,
+ * school blue. Tailwind 4 takes its theme from CSS (@theme), so the tokens live here and become utilities
+ * (bg-surface, text-ink, border-line, text-accent, font-display, rounded-ui, ...) and CSS variables.
+ *
+ * Fonts are self-hosted from @fontsource (bundled by Vite): the app makes no call to a font service or CDN.
+ */
+@import '@fontsource/figtree/400.css';
+@import '@fontsource/figtree/500.css';
+@import '@fontsource/figtree/600.css';
+@import '@fontsource/figtree/700.css';
+@import '@fontsource/bricolage-grotesque/600.css';
+@import '@fontsource/bricolage-grotesque/700.css';
+@import '@fontsource/jetbrains-mono/400.css';
+
 @import 'tailwindcss';
 
+@source '../../app/**/*.php';
 @source '../../vendor/laravel/framework/src/Illuminate/Pagination/resources/views/*.blade.php';
 @source '../../storage/framework/views/*.php';
 
 @theme {
-    --font-sans: 'Instrument Sans', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji',
-        'Segoe UI Symbol', 'Noto Color Emoji';
+    --color-bg: #ffffff;
+    --color-surface: #ffffff;
+    --color-surface-2: #f2f4f6;
+    --color-ink: #18212b;
+    --color-muted: #5a6672;
+    --color-line: #d9dfe3;
+    --color-brand: #00c4f8;
+    --color-accent: #0077a8;
+    --color-accent-soft: #e2f7fe;
+    --color-accent-ink: #ffffff;
+    --color-saffron: #d99a00;
+    --color-saffron-soft: #fbf0d3;
+    --color-good: #2e7a4e;
+    --color-good-soft: #e2f2e8;
+    --color-warn: #a86a12;
+    --color-warn-soft: #fbefd9;
+    --color-bad: #b42318;
+    --color-bad-soft: #fbe5e3;
+    --color-info: #2b5c8a;
+    --color-info-soft: #e3edf7;
+
+    --font-display: 'Bricolage Grotesque', 'Avenir Next', 'Segoe UI', sans-serif;
+    --font-body: 'Figtree', 'Helvetica Neue', 'Segoe UI', sans-serif;
+    --font-sans: 'Figtree', 'Helvetica Neue', 'Segoe UI', sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, monospace;
+
+    --radius-ui: 8px;
+}
+
+@layer base {
+    :root {
+        color-scheme: light;
+    }
+
+    body {
+        background: var(--color-bg);
+        color: var(--color-ink);
+        font-family: var(--font-body);
+        font-size: 14px;
+        line-height: 1.5;
+    }
+
+    button,
+    input,
+    select,
+    textarea {
+        font: inherit;
+        color: inherit;
+    }
+
+    :focus-visible {
+        outline: 2px solid var(--color-saffron);
+        outline-offset: 2px;
+    }
+
+    h1,
+    h2 {
+        font-family: var(--font-display);
+        font-weight: 700;
+    }
+}
+
+/* The kit's building blocks, after the prototype's classes. */
+@layer components {
+    .ui-panel {
+        background: var(--color-surface);
+        border: 1px solid var(--color-line);
+        border-radius: var(--radius-ui);
+        padding: 18px;
+        min-width: 0;
+    }
+
+    .ui-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        border: 1px solid var(--color-line);
+        background: var(--color-surface);
+        border-radius: 6px;
+        padding: 7px 12px;
+        font-weight: 600;
+        font-size: 13px;
+        white-space: nowrap;
+        cursor: pointer;
+        text-decoration: none;
+        color: inherit;
+    }
+
+    .ui-btn:hover {
+        background: var(--color-surface-2);
+    }
+
+    .ui-btn:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+    }
+
+    .ui-btn-primary {
+        background: var(--color-accent);
+        border-color: var(--color-accent);
+        color: var(--color-accent-ink);
+    }
+
+    .ui-btn-primary:hover {
+        background: var(--color-accent);
+        filter: brightness(1.07);
+    }
+
+    .ui-btn-ghost {
+        border-color: transparent;
+        background: transparent;
+    }
+
+    .ui-btn-sm {
+        padding: 4px 9px;
+        font-size: 12px;
+    }
+
+    .ui-btn-danger {
+        color: var(--color-bad);
+    }
+
+    .ui-btn-danger-solid {
+        background: var(--color-bad);
+        border-color: var(--color-bad);
+        color: #ffffff;
+    }
+
+    .ui-btn-danger-solid:hover {
+        background: var(--color-bad);
+        filter: brightness(1.07);
+    }
+
+    .ui-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        font-size: 12px;
+        font-weight: 600;
+        border-radius: 999px;
+        padding: 2px 9px;
+        white-space: nowrap;
+    }
+
+    .ui-pill::before {
+        content: '';
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: currentColor;
+    }
+
+    .ui-pill-good { background: var(--color-good-soft); color: var(--color-good); }
+    .ui-pill-warn { background: var(--color-warn-soft); color: var(--color-warn); }
+    .ui-pill-bad { background: var(--color-bad-soft); color: var(--color-bad); }
+    .ui-pill-info { background: var(--color-info-soft); color: var(--color-info); }
+    .ui-pill-mute { background: var(--color-surface-2); color: var(--color-muted); }
+
+    .ui-table-wrap {
+        overflow-x: auto;
+        border: 1px solid var(--color-line);
+        border-radius: var(--radius-ui);
+        background: var(--color-surface);
+    }
+
+    .ui-table {
+        border-collapse: collapse;
+        width: 100%;
+        font-size: 13px;
+    }
+
+    .ui-table th {
+        text-align: left;
+        font-weight: 600;
+        color: var(--color-muted);
+        font-size: 12px;
+        background: var(--color-surface-2);
+        padding: 9px 12px;
+        white-space: nowrap;
+    }
+
+    .ui-table td {
+        padding: 9px 12px;
+        border-top: 1px solid var(--color-line);
+        vertical-align: middle;
+    }
+
+    .ui-label {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        font-size: 12.5px;
+        font-weight: 600;
+        color: var(--color-muted);
+    }
+
+    .ui-input {
+        border: 1px solid var(--color-line);
+        background: var(--color-surface);
+        border-radius: 6px;
+        padding: 8px 10px;
+        font-size: 14px;
+        color: var(--color-ink);
+        min-width: 0;
+        width: 100%;
+    }
+
+    .ui-input:focus {
+        outline: 2px solid var(--color-saffron);
+        outline-offset: 0;
+        border-color: transparent;
+    }
+
+    .ui-input[aria-invalid='true'] {
+        border-color: var(--color-bad);
+    }
+
+    .ui-hint {
+        font-weight: 400;
+        font-size: 12px;
+        color: var(--color-muted);
+    }
+
+    .ui-error {
+        color: var(--color-bad);
+        font-size: 12.5px;
+        font-weight: 500;
+    }
+
+    .ui-note {
+        border-left: 3px solid var(--color-saffron);
+        background: var(--color-saffron-soft);
+        padding: 10px 14px;
+        border-radius: 0 6px 6px 0;
+        font-size: 13px;
+    }
+
+    .ui-note-good {
+        border-color: var(--color-good);
+        background: var(--color-good-soft);
+    }
+
+    .ui-note-bad {
+        border-color: var(--color-bad);
+        background: var(--color-bad-soft);
+    }
+
+    .ui-eyebrow {
+        font-size: 11.5px;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--color-accent);
+        font-weight: 600;
+    }
+
+    .ui-nav-link {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 7px 10px;
+        border-radius: 6px;
+        color: var(--color-ink);
+        text-decoration: none;
+        font-weight: 500;
+    }
+
+    .ui-nav-link:hover {
+        background: var(--color-surface-2);
+    }
+
+    .ui-nav-link[aria-current='page'] {
+        background: var(--color-accent-soft);
+        color: var(--color-accent);
+    }
 }

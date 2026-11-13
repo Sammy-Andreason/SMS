@@ -7,6 +7,9 @@
         "dev": "vite"
     },
     "devDependencies": {
+        "@fontsource/bricolage-grotesque": "^5.3.0",
+        "@fontsource/figtree": "^5.3.0",
+        "@fontsource/jetbrains-mono": "^5.3.0",
         "@tailwindcss/vite": "^4.0.0",
         "concurrently": "^10.0.3",
         "laravel-vite-plugin": "^3.1",
