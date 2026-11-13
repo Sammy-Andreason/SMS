@@ -1,7 +1,7 @@
 # Handoff: continue Stage 1 at Task 12
 
 **Written:** 2026-11-13 (evening), at the end of the session that built O1 and Tasks 10–11.
-**Next session's job:** build the owner-decisions task in §3, then **Task 12 (School web: UI kit, shell, tenancy and OTP sign-in)**, then continue as the owner directs. Ask the owner how far to go before starting. This session's instruction was "Tasks 10–11".
+**Next session's job:** build **Task 12 (School web: UI kit, shell, tenancy and OTP sign-in)**, then continue as the owner directs. Ask the owner how far to go before starting. This session did O1, Tasks 10–11, the batch review, and the owner-decisions task (§3).
 
 ## 0. Before anything else
 
@@ -13,11 +13,8 @@
    git log --oneline -3
    cd backend && composer test && composer test -- --parallel && composer analyse && vendor/bin/pint --test
    ```
-   At handoff there are **628 tests passing**, serial and parallel. PHPStan max: 0 errors. Pint: clean. The dev DB `sms` has every migration run.
-3. **CI fix needed before the first push (finding N1, Important; build it in the §3 task).** `.github/workflows/ci.yml` runs `composer install` before it creates `.env`. With no `APP_ENV`, Laravel assumes production, and `package:discover` boots `PeopleServiceProvider`, whose production CID-key check throws. So the first CI run would go red at install.
-   - **Smallest fix:** set `APP_ENV: testing` and a dummy `CID_HMAC_KEY` in the job's `env`, before install.
-   - The owner decided console commands do **not** skip the check (O16).
-   - Do the fix as its own small reviewed commit, before Task 12 or as its first commit.
+   At handoff there are **665 tests passing**, serial and parallel. PHPStan max: 0 errors. Pint: clean. The dev DB `sms` has every migration run.
+3. **The CI install fix is done** (`9ecb5c0`). The job sets `APP_ENV: testing` and a test `CID_HMAC_KEY` before `composer install`. The env-file and migrate steps use `APP_ENV: local`, so the plain migrate really targets `sms`.
 4. **CI has never run.** It needs one push and one green run on Postgres 17 *and* latest (18). Two guard-rail checks read text that Postgres prints, so watch the first run on `latest`.
 
 ## 1. Read these, in this order
@@ -60,19 +57,16 @@
   - latest packages, unpinned;
   - the dev DB `sms` is additive migrations only (`php artisan migrate --database=pgsql_owner`), never fresh or wipe.
 
-## 3. First task next session: build the owner decisions of 2026-11-13 (evening)
+## 3. Owner decisions of 2026-11-13 (evening): DONE
 
-The owner answered the open questions; they are in ARCHITECTURE §11 as O11–O16 and §3.4. Build them as **one small reviewed task, before Task 12**:
-- **CI fix (N1, O16):** set `APP_ENV: testing` and a test `CID_HMAC_KEY` in the CI job env, before `composer install`. The CID-key check is **not** skipped for console commands.
-- **Void, never delete (O12):**
-  - add a `void` status to sections and enrolments;
-  - a voided enrolment frees the one-enrolment-per-year rule (partial unique `WHERE status <> 'void'`), so the student can be enrolled again that year;
-  - voided rows are hidden from lists and pickers;
-  - no Action that a screen calls hard-deletes anything.
-- **Leaver with a coming-year enrolment (O13):** leaving offers to close that enrolment (`left`) or void it.
-- **Re-admission (O14):** a school admin re-admits a left student. The student becomes active again, the same year's enrolment returns to `active` (`left_on` cleared), and a new placement starts on the return date. Make it admin-only, with its own permission.
-- **Reopen a closed year (O11):** school admin only, with its own permission. The year that replaced it goes back to `upcoming`, **even if it already has enrolments** (owner, 2026-11-13: allow it; the enrolments are kept unchanged).
-- **O15:** `ChangeClass` into another section of the same class stays allowed; leaving dates are not limited. No code change, only tests if they're missing.
+Built and reviewed this session (commits `9ecb5c0..27f0f9c`):
+- the CI fix (N1);
+- voiding sections and enrolments (O12);
+- the leaver's coming-year enrolment, close or void (O13);
+- re-admission, admin only, keeping history (O14); a closed coming-year enrolment is voided on re-admission;
+- reopening a closed year, admin only, allowed even when the next year has enrolments (O11).
+
+Report: `.superpowers/sdd/2026-11-08-stage-1-foundation/task-od-report.md`. Three minors are deferred in the ledger. Laravel Boost is installed for its MCP tools (`e5e2d91`); don't run `boost:install`/`boost:update`.
 
 ## 4. Carries into upcoming tasks
 

@@ -35,8 +35,8 @@ Order rule: a stage starts only after the previous stage's exit criteria are met
   - owner decisions O1–O6 of 2026-11-13 (§3.12, §11);
   - owner decisions O7–O10 of 2026-11-13: leaving closes the enrolment; one guardian per phone per school, confirmed on screen; class correction allowed; CID as free text (§3.6, §11);
   - modules may read core-module models directly (§1.2; the guard rail now matches it).
+- **Also done (2026-11-13):** owner decisions O11–O16: voiding instead of deleting, re-admission, reopening a closed year, and the CI fix. 665 tests pass.
 - **Next: Task 12** (school web: UI kit, shell, sign-in), then 13–21. These are the staff web (setup, staff, student screens, owner area, Excel import), the mobile API, the Flutter app and the two-school demo.
-- **Before the first push:** fix the CI job so `composer install` doesn't boot as production without a CID key (see `docs/HANDOFF.md`).
 
 **Delivers**
 - Multi-school platform with strict isolation between schools.
