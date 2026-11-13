@@ -598,3 +598,44 @@ it('restores the student login on re-admission when login_enabled', function ():
     expect(bindingsIn($a))->toBe([['user_id' => $user->id, 'kind' => 'student', 'subject_id' => $s['student']->id, 'matched_on' => 'email']])
         ->and(hasStudentRole($a, $user))->toBeTrue();
 });
+
+it('re-admits a leaver whose coming-year enrolment the leave closed, voiding that enrolment so they can be enrolled there again', function (): void {
+    [$school] = twoSchools();
+
+    inSchool($school, function (): void {
+        $s = studentEnrolledAhead();
+        $nextSection = Section::query()->findOrFail(EnrolmentPlacement::query()->where('enrolment_id', $s['upcoming']->id)->firstOrFail()->section_id);
+        app(SaveStudent::class)->handle(['status' => 'left', 'left_on' => '2026-08-20', 'upcoming_enrolment' => 'close'], $s['student']);
+        expect(Enrolment::query()->findOrFail($s['upcoming']->id)->left_on?->toDateString())->toBe('2027-03-01');
+
+        // The closed coming-year placement (ended 2027-03-01) does not make an in-year return date "too early".
+        app(ReadmitStudent::class)->handle($s['student'], $s['b'], CarbonImmutable::parse('2026-09-01'));
+
+        expect(Student::query()->findOrFail($s['student']->id)->status)->toBe(StudentStatus::Active)
+            ->and(studentPlacements($s['enrolment']))->toBe([[$s['a']->id, '2026-03-01', '2026-08-20'], [$s['b']->id, '2026-09-01', null]])
+            ->and(Enrolment::query()->findOrFail($s['upcoming']->id)->status)->toBe(EnrolmentStatus::Void)
+            // Closed by the leave (archived), then voided by the re-admission (an audited update).
+            ->and(dbStrings("select after->>'status' from audit_events where subject_id = ? and action = 'people.enrolment.updated'", [$s['upcoming']->id]))->toBe(['void']);
+
+        // The coming year is open to the student again.
+        $again = app(EnrolStudent::class)->handle($s['student'], $nextSection, CarbonImmutable::parse('2027-03-01'));
+        expect($again->status)->toBe(EnrolmentStatus::Active)
+            ->and($again->id)->not->toBe($s['upcoming']->id);
+    });
+});
+
+it('leaves a coming-year enrolment alone on re-admission unless the leave closed it before it started', function (): void {
+    [$school] = twoSchools();
+
+    inSchool($school, function (): void {
+        $s = studentEnrolledAhead();
+        // Closed after the coming year started: a real leaving from that year, kept as it is.
+        app(SaveStudent::class)->handle(['status' => 'left', 'left_on' => '2026-08-20', 'upcoming_enrolment' => 'close'], $s['student']);
+        $upcoming = Enrolment::query()->findOrFail($s['upcoming']->id);
+        $upcoming->fill(['left_on' => '2027-04-01'])->save();
+
+        app(ReadmitStudent::class)->handle($s['student'], $s['b'], CarbonImmutable::parse('2026-09-01'));
+
+        expect(Enrolment::query()->findOrFail($s['upcoming']->id)->status)->toBe(EnrolmentStatus::Left);
+    });
+});

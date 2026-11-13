@@ -33,11 +33,17 @@ use Illuminate\Support\Facades\DB;
  * Then the student is active again; saving the status reconciles their login bindings (ReconcilesLogins), so a
  * student with login_enabled can sign in again.
  *
+ * A coming-year enrolment that the leave closed before it started (SaveStudent's upcoming_enrolment = close:
+ * status left, left_on on or before that year's first day) is voided through VoidEnrolment, audited, in the same
+ * transaction: the student never attended that year, and once it is void EnrolStudent and PromoteYear can enrol
+ * them in it again. A coming-year enrolment closed after its year started is a real leaving and stays as it is.
+ *
  * Refused with a FieldError before any write:
  *  - student_id: the student, as stored, has not left;
  *  - section_id: $to is void, is not of the current year, or is of another class than the year's enrolment;
- *  - on: $on is outside $to's year, or not after the day the student's last placement ended (placements of void
- *    enrolments do not count: they were mistakes).
+ *  - on: $on is outside $to's year, or not after the day the student's last placement ended. Only placements
+ *    that started on or before $on count (a coming-year placement the leave closed on that year's first day is
+ *    not one the student returns from), and placements of void enrolments never count (they were mistakes).
  *
  * The student row is locked first, then the enrolment and its placements (EnrolStudent's and SaveStudent's
  * order), and $to is read again under a share lock as the other placing Actions do.
@@ -48,6 +54,7 @@ final readonly class ReadmitStudent
         private CurrentSchool $current,
         private SchoolClock $clock,
         private EnrolStudent $enrol,
+        private VoidEnrolment $voidEnrolment,
     ) {}
 
     public function handle(Student $student, Section $to, ?CarbonImmutable $on = null): Enrolment
@@ -56,7 +63,7 @@ final readonly class ReadmitStudent
         $on ??= $this->clock->today();
         $day = $on->toDateString();
 
-        return DB::transaction(function () use ($student, $to, $on, $day): Enrolment {
+        [$fresh, $enrolment] = DB::transaction(function () use ($student, $to, $on, $day): array {
             $fresh = Student::query()->whereKey($student->id)->lockForUpdate()->first();
 
             if ($fresh === null || $fresh->status !== StudentStatus::Left) {
@@ -76,6 +83,7 @@ final readonly class ReadmitStudent
 
             $lastEnded = EnrolmentPlacement::query()
                 ->whereHas('enrolment', fn (Builder $enrolment) => $enrolment->where('student_id', $fresh->id)->where('status', '!=', EnrolmentStatus::Void))
+                ->where('starts_on', '<=', $day)
                 ->max('ends_on');
 
             if (is_string($lastEnded) && $day <= substr($lastEnded, 0, 10)) {
@@ -97,13 +105,23 @@ final readonly class ReadmitStudent
                 throw new FieldError('section_id', 'people.readmission.other_class');
             }
 
+            $closedAhead = Enrolment::query()
+                ->where('student_id', $fresh->id)
+                ->where('status', EnrolmentStatus::Left)
+                ->whereHas('academicYear', fn (Builder $next) => $next->where('starts_on', '>', $year->ends_on->toDateString())->whereColumn('enrolments.left_on', '<=', 'academic_years.starts_on'))
+                ->orderBy('id')
+                ->get();
+
+            foreach ($closedAhead as $ahead) {
+                $this->voidEnrolment->handle($ahead, $on);
+            }
+
             // Active first: EnrolStudent refuses a student who has left. The save reconciles the login bindings.
             $fresh->status = StudentStatus::Active;
             $fresh->save();
-            $student->setRawAttributes($fresh->getAttributes(), true);
 
             if ($enrolment === null) {
-                return $this->enrol->handle($fresh, $to, $on);
+                return [$fresh, $this->enrol->handle($fresh, $to, $on)];
             }
 
             $enrolment->fill(['status' => EnrolmentStatus::Active, 'left_on' => null])->save();
@@ -114,7 +132,12 @@ final readonly class ReadmitStudent
                 'starts_on' => $day,
             ]);
 
-            return $enrolment;
+            return [$fresh, $enrolment];
         });
+
+        // Only once committed: a refused or rolled-back re-admission leaves the caller's copy as it was.
+        $student->setRawAttributes($fresh->getAttributes(), true);
+
+        return $enrolment;
     }
 }
