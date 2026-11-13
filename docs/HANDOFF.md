@@ -1,7 +1,7 @@
-# Handoff: continue Stage 1 at Task 10
+# Handoff: continue Stage 1 at Task 12
 
-**Written:** 2026-11-13, at the end of the session that built Tasks 1–9.
-**Next session's job:** build **Task 10 (Academic structure)** of the Stage 1 plan, then keep going task by task as the owner directs. Ask the owner how far to go before starting; last time the instruction was "go till task 9".
+**Written:** 2026-11-13 (evening), at the end of the session that built O1 and Tasks 10–11.
+**Next session's job:** build **Task 12 (School web: UI kit, shell, tenancy and OTP sign-in)**, then continue as the owner directs. Ask the owner how far to go before starting. This session's instruction was "Tasks 10–11".
 
 ## 0. Before anything else
 
@@ -12,94 +12,100 @@
    git log --oneline -3
    cd backend && composer test && composer test -- --parallel && composer analyse && vendor/bin/pint --test
    ```
-   At handoff: **537 tests passing**, serial and parallel. PHPStan max: 0 errors. Pint: clean.
-3. **Stuck process:** a leftover shell from an old subagent may still be alive (PIDs 92350/92352, a `cat > tests/GuardRails/SchemaConventionsTest.php` heredoc). If `ps -p 92350` shows it, ask the owner to run `! kill 92352 92350`. If that test file ever shows as modified, restore it: `git restore backend/tests/GuardRails/SchemaConventionsTest.php`.
-4. **Two open items for the owner.** Raise these at the start; neither blocks Task 10's code.
-   - **CI has never run.** It needs one push and one green run on Postgres 17 *and* latest (18). Two guard-rail checks read text that Postgres prints: SchemaInspector check 1 (now normalised) and check 7 (parses `pg_get_constraintdef`). Watch the first `latest` run.
-   - **Inactive-school sign-in residual (O1).** A contact known only at inactive schools gets no code, but a *previously verified* identifier still does. The cause is that `SignIn::isKnown` short-circuits, and platform owners rely on that. The reviewer's proposed fix is in `.superpowers/sdd/2026-11-08-stage-1-foundation/final-rereview-report.md` (search "O1 residual"): a verified identifier counts only for a platform owner or a user with an active-school binding. Ask the owner yes/no, and if yes, build it as a small TDD change.
+   At handoff there are **628 tests passing**, serial and parallel. PHPStan max: 0 errors. Pint: clean. The dev DB `sms` has every migration run.
+3. **CI fix needed before the first push (finding N1, Important).** `.github/workflows/ci.yml` runs `composer install` before it creates `.env`. With no `APP_ENV`, Laravel assumes production, and `package:discover` boots `PeopleServiceProvider`, whose production CID-key check throws. So the first CI run would go red at install.
+   - **Smallest fix:** set `APP_ENV: testing` and a dummy `CID_HMAC_KEY` in the job's `env`, before install.
+   - **Owner question:** should console commands skip the CID check altogether?
+   - Do the fix as its own small reviewed commit, before Task 12 or as its first commit.
+4. **CI has never run.** It needs one push and one green run on Postgres 17 *and* latest (18). Two guard-rail checks read text that Postgres prints, so watch the first run on `latest`.
 
 ## 1. Read these, in this order
 
 | File | Why |
 |------|-----|
-| `docs/superpowers/plans/2026-11-08-stage-1-foundation.md` | **The plan.** Tasks 1–9 are ticked; Task 10 is next. Task 11 carries a note from Task 7, the co-guardian notice test. |
-| `docs/ARCHITECTURE.md` | Binding spec; ARCHITECTURE wins over the plan. Note the amendments: §2.2 adds the `sms_definer` role (2026-11-12); §3.12 and §11 record the owner decisions of 2026-11-13. |
-| `.superpowers/sdd/2026-11-08-stage-1-foundation/globals.md` | **Short summary of what exists in code** (classes, helpers, conventions) and the binding constraints. Give this to every implementer. |
-| `.superpowers/sdd/2026-11-08-stage-1-foundation/progress.md` | The ledger: every ruling, every deferred minor, and the carries. Its first line names the plan. Tasks 1–9 have `complete` lines. |
-| `.superpowers/sdd/2026-11-08-stage-1-foundation/final-fix-report.md` §7 | Carries for Task 12 and later. |
-| `docs/PRD.md`, `docs/ROADMAP.md` | Product scope and stage dates. The roadmap's Stage 1 now has a Progress block. |
+| `docs/superpowers/plans/2026-11-08-stage-1-foundation.md` | **The plan.** Tasks 1–11 are ticked; Task 12 is next. |
+| `docs/ARCHITECTURE.md` | Binding spec; ARCHITECTURE wins over the plan. Note §1.2 (modules may read core-module models), §3.6 (leaving, class correction) and §11 (owner decisions O1–O10). |
+| `.superpowers/sdd/2026-11-08-stage-1-foundation/globals.md` | Short summary of what exists in code, and the binding constraints. Give it to every implementer. It now covers Tasks 10–11. |
+| `.superpowers/sdd/2026-11-08-stage-1-foundation/progress.md` | The ledger: every ruling, every deferred minor, and the carries. Tasks 1–11 have `complete` lines. |
+| `.superpowers/sdd/2026-11-08-stage-1-foundation/final-review-2-report.md`, `final-fix-2-report.md`, `final-rereview-2-report.md` | The O1 + Tasks 10–11 batch review, its fixes, and what is left open. |
+| `docs/PRD.md`, `docs/ROADMAP.md` | Product scope and stage dates. The roadmap's Stage 1 Progress block is current. |
 
-`.superpowers/` is git-ignored scratch, so it isn't in commits. Don't delete it; it holds the ledger for Tasks 10–21.
+`.superpowers/` is git-ignored scratch, so it isn't in commits. Don't delete it; it holds the ledger for Tasks 12–21.
 
 ## 2. Decisions already made (don't re-ask)
 
 - **Execution method:** subagent-driven (`superpowers:subagent-driven-development`):
-  - one implementer per task, then a task review, then fix rounds, then a scoped re-review;
-  - the workspace scripts live in that skill's `scripts/` (`task-brief`, `review-package`);
-  - opus implementers and reviewers for security-heavy tasks, sonnet for the rest;
-  - write each task's controller rulings into the dispatch, and ledger them.
-- **Owner's extra rule:** after a batch of tasks, have **Claude Fable** (`model: fable`) do a whole-branch review and then fix all its findings.
-- **PHPStan/Larastan at max level** over `app`, `tests` and `bin`, with no baseline.
-- **Every task ends with all four commands green:** `composer test`, `composer test -- --parallel`, `composer analyse`, `vendor/bin/pint --test`.
+  - one implementer per task, then a task review, fix rounds and a scoped re-review;
+  - opus for security-heavy work, sonnet for the rest;
+  - rulings go in the dispatch and in the ledger.
+- **Owner's extra rule:** after a batch of tasks, **Claude Fable** (`model: fable`) does a whole-branch review, then a fixer fixes all its findings.
+- **Every task ends with all four commands green**, with PHPStan at max level and no baseline.
 - **Commit trailers, exactly:**
   ```
   Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
   Claude-Session: <the session link from that session's system reminder>
   ```
-  Sonnet and Fable subagents have twice written their own model's line instead. Check each commit and fix the message with a message-only rewrite, since the commits are local and unpushed.
-- **Owner decisions, 2026-11-13:**
-  - no code to contacts known only at inactive schools;
-  - a first-ever sign-in emails the other contact on the bound record;
-  - **tokens never expire**;
-  - per-identifier send exhaustion is accepted for Stage 1;
-  - `backend/AGENTS.md` and `backend/CLAUDE.md` are now project rules; **don't install Laravel Boost**.
+  Fable subagents write their own model's line, even when told not to: the fix wave of 2026-11-13 did it again. Check each commit, and fix it with a message-only rewrite (`git filter-branch --msg-filter` over the unpushed range; check the tree is identical). Also update the `Claude-Session` line in `globals.md` at the start of each session.
+- **Owner decisions, 2026-11-13** (ARCHITECTURE §11):
+  - **O1–O6:** no code for contacts known only at inactive schools, including previously verified identifiers (fixed this session); the first sign-in emails the other contact; tokens never expire; send exhaustion accepted; AGENTS.md and CLAUDE.md are project rules; don't install Laravel Boost.
+  - **O7:** marking a student as left closes the current enrolment (status `left`, `left_on`) and ends the placement.
+  - **O8:** one guardian per phone per school stays. The Task 14 screen must confirm before reusing a record (`SaveGuardian` exposes `wasRecentlyCreated`).
+  - **O9:** class correction is allowed: the `ChangeClass` Action, same year, single placement only. A section's year and class, and an enrolment's student and year, are immutable, with DB triggers as the backstop.
+  - **O10:** CID is free text: spaces stripped, at most 32 characters.
 - **Locked from earlier:**
-  - Postgres 17 stays locally for now;
-  - "facilitator", never "teacher", including in code (an arch test bans it);
+  - Postgres 17 locally;
+  - "facilitator", never "teacher" (an arch test bans it);
   - no Filament;
   - latest packages, unpinned;
   - the dev DB `sms` is additive migrations only (`php artisan migrate --database=pgsql_owner`), never fresh or wipe.
 
-## 3. What the code gives Task 10+ (details in globals.md)
+## 3. Owner questions still open (raise at the start; none blocks Task 12)
 
-- **Tenant tables:**
-  - `Schema::create` with `$table->tenant()`;
-  - FKs via `$table->tenantForeign()`;
-  - enums via `$table->enum_check()`;
-  - People contacts via `$table->contacts()`.
-- **Models:**
-  - `BelongsToSchool`;
-  - `#[Classified(DataClass::…)]`;
-  - a factory;
-  - `Auditable` if Master or Config;
-  - a morph alias registered in the module's provider.
-- **Guard rails that pick up new code automatically:** SchemaInspector, model isolation, route isolation and authorisation, architecture rules, audit coverage. **Migrations are discovered from the modules automatically now (I6);** no hand-edited path list.
-- **Writes go through module Actions.** Module code may not write past the models, because writes must be audited (I7 arch rule). Contact or eligibility changes on People records reconcile logins via the `ReconcilesLogins` trait (I1).
-- **Permissions:** declared in each `module.php` manifest. Routes use `->can('<permission>')`. API routes go under `/api/v1/schools/{school}` with the `school` middleware.
+- **O11:** may a mistakenly closed year be reopened? Recommended: yes, the most recently closed year, when its successor has no enrolments. Needed before Task 13's year screen.
+- A leaver who already has an enrolment in the coming year: delete it or close it?
+- Re-admission: a student who left and comes back. There is no path yet.
+- `ChangeClass` can also move a student to another section of the same class, with no date. Allow it, or force `ChangeSection`?
+- Leaving date: refuse dates in the future, or after the year ends?
+- Should console commands skip the production CID-key check (see §0.3)?
 
 ## 4. Carries into upcoming tasks
 
-- **Task 11:**
-  - add the real `NewDeviceTest` case "does not notify a co-guardian" (needs `guardian_students`);
-  - student and guardian Actions must keep login reconciliation working (`login_enabled`, `status`, contacts).
 - **Task 12 (web):**
+  - **the CI fix in §0.3, if not done already;**
   - add `SetSchoolTenant` to `RouteWalker::TENANT_MIDDLEWARE` and update the web-fixture canary;
   - add the "walker finds the known screens" floor;
   - put `user_id` into `Context` in the web middleware;
-  - use class-based Livewire components only (an arch test bans single-file and multi-file components);
+  - use class-based Livewire components only;
   - show each school's own record name, never `users.display_name`;
-  - `ContactDirectory::schoolsFor` and the sign-in notices still read raw `school_logins`, so they can lag after an event-less write until the next reconcile.
-- **Task 17:** the general API throttle (finding M14).
-- **Stage 1A:** after-response work relies on PHP-FPM `fastcgi_finish_request` (request-code timing). Don't deploy behind `artisan serve` or a buffering proxy.
+  - `ContactDirectory::schoolsFor` and the sign-in notices read raw `school_logins`;
+  - the Http/Livewire import rule must allow core-module models, the same §1.2 ruling as for modules;
+  - keep CID out of flashed input and Livewire state (`dontFlash` and similar; final-fix-2 M4).
+- **Task 13 (setup and staff screens):**
+  - the section facilitator picker offers only active staff (`SaveSection` accepts archived staff);
+  - O11 for the year screen;
+  - closed-year or archived-class enrolment rules (final-fix-2 M11).
+- **Task 14 (student and guardian screens):**
+  - confirm before reusing a guardian (O8);
+  - enrol and promotion screens pass an explicit date within the year;
+  - `PromoteYear` returns only a count, so the screen needs the skipped students (M12);
+  - the leave/enrol race: lock the student row (N2);
+  - test `SaveGuardian`'s update-collision branch (M10);
+  - a guardian with no remaining children keeps the parent role;
+  - several primary guardians per student (M11).
+- **Task 17:** the general API throttle (finding M14 of the first review).
+- **Stage 1A:**
+  - after-response work relies on PHP-FPM `fastcgi_finish_request`;
+  - production php.ini sets `zend.exception_ignore_args=On` (also set at boot now);
+  - `CID_HMAC_KEY` must be set in production (the app refuses to boot without it).
 
-## 5. Still open (not needed for Task 10)
+## 5. Still open (not needed for Task 12)
 
-- **Stage 2:** fee rules (PRD §8a), the accountant's answers (PRD §8b; letter in `docs/questions-for-accountant.md`, maybe not sent), and who pays for SMS.
+- **Stage 2:** fee rules (PRD §8a), the accountant's answers (PRD §8b; letter in `docs/questions-for-accountant.md`), and who pays for SMS.
 - **Stage 1A:** hosting provider, whether data must stay in Bhutan, the SMS provider, and when to upgrade local Postgres to 18.
 - Whether Nazhoen Pelri School is the pilot (assumed).
 
 ## 6. Useful context
 
-- The owner answers briefly, often mid-run, and may pause, resume or add scope. Update the PRD, roadmap and ARCHITECTURE when scope changes; docs come before code.
-- The owner pushes to GitHub themselves, later.
+- The owner answers briefly, often mid-run, and may pause, resume or add scope. When they pause, tell the running subagent to stop at a clean point and write its state to its report file.
+- Update the PRD, roadmap and ARCHITECTURE when scope changes; docs come before code.
 - Prototype for Task 12's look: `cd prototype && python3 -m http.server 8765 --bind 127.0.0.1`.

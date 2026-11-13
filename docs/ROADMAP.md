@@ -27,11 +27,16 @@ Order rule: a stage starts only after the previous stage's exit criteria are met
 
 **Plan:** `docs/superpowers/plans/2026-11-08-stage-1-foundation.md` (v2, approved 2026-11-12; uses "facilitator" throughout).
 
-**Progress (2026-11-13)**
-- **Done: Tasks 1–9** (repository and Postgres roles; three-layer tenancy; school context in jobs and console; guard-rail suites and CI file; identity and one-time codes; contact binding and the takeover guarantee; API conventions and sign-in endpoints; staff roles, permissions and per-request access; insert-only audit events). Each task was reviewed on its own, then the whole of Tasks 1–9 was reviewed by Claude Fable and its findings fixed (64 of 66; the other two wait on Task 17 and on the owner's "tokens never expire" decision). 537 tests pass; PHPStan max level clean; nothing pushed yet.
-- **Architecture changes approved during the build:** the read-only `sms_definer` role for the five cross-school lookups (ARCHITECTURE §2.2, 2026-11-12); owner decisions of 2026-11-13 on token lifetime, first-sign-in notices, inactive schools and accepted send-limit risk (ARCHITECTURE §3.12, §11).
-- **Next: Task 10** (academic structure), then 11–21: students and guardians, the staff web (UI kit, setup, staff, student screens, owner area, Excel import), mobile API, the Flutter app and the two-school demo. Plan estimate for 10–21: about 13 build days; Tasks 1–9 ran well ahead of their 9-day estimate, but the screen tasks (12–16) are the largest and least predictable.
-- **Before Task 10:** push to GitHub so CI runs once on Postgres 17 and latest; owner to decide the inactive-school sign-in residual (see `docs/HANDOFF.md`).
+**Progress (2026-11-13, evening)**
+- **Done: Tasks 1–11.** Tasks 1–9: repository and Postgres roles; three-layer tenancy; school context in jobs and console; guard-rail suites and CI file; identity and one-time codes; contact binding; API conventions and sign-in; staff roles and permissions; insert-only audit events. Task 10: academic years (no overlaps, one current), permanent classes, per-year sections with class facilitators, subjects. Task 11: students (CID encrypted with a per-school blind index), guardians, one enrolment per student per year with dated section placements, section changes, promotion, leaving, and a class-correction action.
+- Each task was reviewed on its own. Each batch (1–9, then O1 + 10–11) was reviewed whole by Claude Fable and its findings fixed. 628 tests pass, serial and parallel; PHPStan max level clean; nothing pushed yet.
+- **Architecture changes approved during the build:**
+  - the read-only `sms_definer` role (ARCHITECTURE §2.2);
+  - owner decisions O1–O6 of 2026-11-13 (§3.12, §11);
+  - owner decisions O7–O10 of 2026-11-13: leaving closes the enrolment; one guardian per phone per school, confirmed on screen; class correction allowed; CID as free text (§3.6, §11);
+  - modules may read core-module models directly (§1.2; the guard rail now matches it).
+- **Next: Task 12** (school web: UI kit, shell, sign-in), then 13–21. These are the staff web (setup, staff, student screens, owner area, Excel import), the mobile API, the Flutter app and the two-school demo.
+- **Before the first push:** fix the CI job so `composer install` doesn't boot as production without a CID key (see `docs/HANDOFF.md`).
 
 **Delivers**
 - Multi-school platform with strict isolation between schools.

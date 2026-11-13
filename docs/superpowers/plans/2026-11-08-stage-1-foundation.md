@@ -686,7 +686,7 @@ it('uses a morph-map alias, never a class name, in subject_type');
   - `MakeYearCurrent::handle(AcademicYear $y): void` runs in one transaction: it sets the previous current year to `closed` and this one to `current`.
   - `CopySectionsForward::handle(AcademicYear $from, AcademicYear $to): int` creates in `$to` each `(class, name)` of `$from` that is missing there, copying the class facilitator, and returns the number created.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```php
 // AcademicYearTest
@@ -702,10 +702,10 @@ it('copies sections forward without duplicating existing ones');
 it('assigns subjects to a class once');
 ```
 
-- [ ] **Step 2: Run** `composer test -- tests/Modules/School`. Expected: FAIL.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run** `composer test -- tests/Modules/School tests/GuardRails`. Expected: PASS.
-- [ ] **Step 5: Commit** `feat: academic years, permanent classes, per-year sections and subjects`.
+- [x] **Step 2: Run** `composer test -- tests/Modules/School`. Expected: FAIL.
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run** `composer test -- tests/Modules/School tests/GuardRails`. Expected: PASS.
+- [x] **Step 5: Commit** `feat: academic years, permanent classes, per-year sections and subjects`.
 
 ---
 
@@ -738,7 +738,7 @@ it('assigns subjects to a class once');
   - `ChangeSection::handle(Enrolment $e, Section $to, CarbonImmutable $on): EnrolmentPlacement` requires the same year and class. It closes the open placement at `$on - 1 day` and opens a new one from `$on`. The enrolment row is unchanged.
   - `PromoteYear::handle(AcademicYear $from, AcademicYear $to, array<string $fromSectionId => string $toSectionId> $map, list<string> $exceptStudentIds = []): int` runs in one transaction. For each active `$from` enrolment whose placement at `$from->ends_on` is in a mapped section, it sets the enrolment to `completed` with `left_on = $from->ends_on` and closes the placement. It then creates a `$to` enrolment for the target section's class with a placement from `$to->starts_on`. Excepted students are skipped (the caller handles repeaters and leavers). It returns the number promoted.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```php
 // StudentTest
@@ -763,10 +763,10 @@ it('promotes mapped sections and keeps last year intact');
 it('skips excepted students');
 ```
 
-- [ ] **Step 2: Run** `composer test -- tests/Modules/People`. Expected: FAIL.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run** `composer test -- tests/Modules tests/GuardRails`. Expected: PASS.
-- [ ] **Step 5: Commit** `feat: students, guardians, one enrolment per year with dated placements`.
+- [x] **Step 2: Run** `composer test -- tests/Modules/People`. Expected: FAIL.
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run** `composer test -- tests/Modules tests/GuardRails`. Expected: PASS.
+- [x] **Step 5: Commit** `feat: students, guardians, one enrolment per year with dated placements`.
 
 ---
 
