@@ -45,7 +45,7 @@ class Form extends Component
 
         $saved = $this->handleFieldErrors(fn (): SchoolClass => app(SaveClass::class)->handle([
             'name' => $this->name, 'position' => trim($this->position),
-        ], $class), '');
+        ], $class));
 
         if ($saved !== null) {
             session()->flash('status', __('school.setup.classes.saved', ['name' => $saved->name]));

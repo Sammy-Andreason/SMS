@@ -20,8 +20,6 @@ class Form extends Component
 {
     use HandlesFieldErrors, RequiresPermission;
 
-    private const array FIELDS = ['starts_on' => 'startsOn', 'ends_on' => 'endsOn'];
-
     #[Locked]
     public ?string $recordId = null;
 
@@ -50,7 +48,7 @@ class Form extends Component
 
         $saved = $this->handleFieldErrors(fn (): AcademicYear => app(SaveAcademicYear::class)->handle([
             'name' => $this->name, 'starts_on' => $this->startsOn, 'ends_on' => $this->endsOn,
-        ], $year), '', self::FIELDS);
+        ], $year));
 
         if ($saved !== null) {
             session()->flash('status', __('school.setup.years.saved', ['name' => $saved->name]));

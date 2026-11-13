@@ -45,7 +45,7 @@ class Form extends Component
 
         $saved = $this->handleFieldErrors(fn (): Subject => app(SaveSubject::class)->handle([
             'name' => $this->name, 'code' => $this->code,
-        ], $subject), '');
+        ], $subject));
 
         if ($saved !== null) {
             session()->flash('status', __('school.setup.subjects.saved', ['name' => $saved->name]));

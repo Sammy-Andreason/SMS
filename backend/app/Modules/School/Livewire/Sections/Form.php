@@ -29,7 +29,7 @@ class Form extends Component
 {
     use HandlesFieldErrors, RequiresPermission;
 
-    /** The Action's field names, as this form calls them. */
+    /** The Action's fields this form calls otherwise. */
     private const array FIELDS = [
         'academic_year_id' => 'year',
         'class_id' => 'schoolClass',
@@ -84,7 +84,7 @@ class Form extends Component
             $data += ['academic_year_id' => $this->year, 'class_id' => $this->schoolClass];
         }
 
-        $saved = $this->handleFieldErrors(fn (): Section => app(SaveSection::class)->handle($data, $section), '', self::FIELDS);
+        $saved = $this->handleFieldErrors(fn (): Section => app(SaveSection::class)->handle($data, $section), fields: self::FIELDS);
 
         if ($saved !== null) {
             session()->flash('status', __('school.setup.sections.saved', ['name' => $saved->name]));

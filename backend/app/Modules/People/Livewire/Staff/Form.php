@@ -25,8 +25,6 @@ class Form extends Component
 {
     use HandlesFieldErrors, RequiresPermission;
 
-    private const array FIELDS = ['staff_no' => 'staffNo'];
-
     #[Locked]
     public ?string $recordId = null;
 
@@ -69,7 +67,7 @@ class Form extends Component
             'email' => $this->email,
             'phone' => $this->phone,
             'roles' => $this->roles,
-        ], $staff), '', self::FIELDS);
+        ], $staff));
 
         if ($saved !== null) {
             session()->flash('status', __('people.staff.saved', ['name' => $saved->name]));

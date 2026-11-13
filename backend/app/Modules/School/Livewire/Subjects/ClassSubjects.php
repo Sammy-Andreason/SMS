@@ -55,7 +55,7 @@ class ClassSubjects extends Component
             app(SyncClassSubjects::class)->handle($class, [...$chosen, ...$kept]);
 
             return true;
-        }, '');
+        });
 
         if ($done === true) {
             session()->flash('status', __('school.setup.class_subjects.saved', ['class' => $class->name]));

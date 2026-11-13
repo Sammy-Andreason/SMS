@@ -20,7 +20,7 @@ class FixtureForm extends Component
     {
         $this->validate();
 
-        $this->handleFieldErrors(fn () => app(RenameFixtureThing::class)->handle($this->form->name));
+        $this->handleFieldErrors(fn () => app(RenameFixtureThing::class)->handle($this->form->name), 'form.');
     }
 
     public function render(): string

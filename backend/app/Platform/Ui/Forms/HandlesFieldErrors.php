@@ -6,31 +6,27 @@ namespace App\Platform\Ui\Forms;
 
 use App\Platform\Http\FieldError;
 use Closure;
+use Illuminate\Support\Str;
 
-/**
- * For a Livewire component whose form calls a module Action: a FieldError the Action throws is shown under the
- * field it names, like a validation error. The screen's data lives in a Livewire Form object (by default the
- * `form` property), so the error key is the field under that prefix (`form.name`).
- */
+/** For a Livewire component whose form calls a module Action: the Action's FieldError shows under its field. */
 trait HandlesFieldErrors
 {
     /**
-     * Runs the Action. Its FieldError becomes an error on `{$prefix}{field}` and the result is null. $fields maps
-     * an Action's field name to the screen's own where they differ (the Action's `class_facilitator_staff_id` is
-     * the form's `facilitator`), so every refusal shows under a field the screen renders.
+     * Runs the Action. Its FieldError becomes an error on `{$prefix}{field}`, the field in camelCase (`staff_no` is
+     * `staffNo`) unless $fields renames it, and the result is null.
      *
      * @template TResult
      *
      * @param  Closure(): TResult  $action
-     * @param  array<string, string>  $fields  Action field => screen field
+     * @param  array<string, string>  $fields  Action field => screen field, for the fields the screen calls otherwise
      * @return TResult|null
      */
-    protected function handleFieldErrors(Closure $action, string $prefix = 'form.', array $fields = []): mixed
+    protected function handleFieldErrors(Closure $action, string $prefix = '', array $fields = []): mixed
     {
         try {
             return $action();
         } catch (FieldError $e) {
-            $this->addError($prefix.($fields[$e->field] ?? $e->field), __($e->messageKey));
+            $this->addError($prefix.($fields[$e->field] ?? Str::camel($e->field)), __($e->messageKey));
 
             return null;
         }
