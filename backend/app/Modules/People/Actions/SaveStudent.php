@@ -37,8 +37,8 @@ use Illuminate\Support\Facades\DB;
  *    at most 32 characters; blank means none; stored encrypted with a blind index, unique within the school;
  *  - login_enabled: true only while the student has an email or a phone (PRD 6.2);
  *  - status: active|left;
- *  - left_on: Y-m-d, the leaving date; read only by a save that changes the status to left, where blank or
- *    absent means the school's today.
+ *  - left_on: Y-m-d or blank, the leaving date. A value that is not a date is refused on any save; the date is
+ *    used only by a save that changes the status to left, where blank or absent means the school's today.
  *
  * Leaving (owner decision O7): when the status becomes left, the same transaction closes the student's active
  * enrolment in the school's current year (status left, left_on) and ends its open placement on that date. The
