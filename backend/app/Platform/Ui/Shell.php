@@ -57,9 +57,7 @@ final readonly class Shell
             items: $items,
             personName: $person,
             personInitials: self::initials($person),
-            // Reads the user's bindings (raw school_logins, through ContactDirectory) for the candidates; each one
-            // is then confirmed with SchoolAccess in its own school.
-            canSwitchSchool: count($this->staffSchools->for($user)) > 1,
+            canSwitchSchool: $this->staffSchools->hasOtherThan($user, $school),
         );
     }
 
