@@ -295,3 +295,12 @@ it('renders the sign-in pages with the school\'s own name only on its own page',
     http()->get("/s/{$a->slug}/login")->assertOk()->assertSee($a->name);
     http()->get('/s/no-such-school/login')->assertNotFound();
 });
+
+it('keeps the school\'s id out of its public sign-in page and the component snapshot', function (): void {
+    [$a] = twoSchools();
+
+    $page = http()->get("/s/{$a->slug}/login")->assertOk();
+
+    expect((string) $page->getContent())->not->toContain($a->id)
+        ->and(LivewireHttp::snapshot($page))->not->toContain($a->id);
+});

@@ -31,15 +31,15 @@ final class OtpLogin extends Component
 
     public bool $codeSent = false;
 
-    /** The school whose own login page this is, if any (only its name and logo are shown). */
+    /** The slug of the school whose own login page this is, if any (public already; only its name and logo show). */
     #[Locked]
-    public ?string $schoolId = null;
+    public ?string $schoolSlug = null;
 
     public function mount(?string $schoolSlug = null): void
     {
         if ($schoolSlug !== null) {
-            $school = School::query()->where('slug', $schoolSlug)->where('is_active', true)->first() ?? abort(404);
-            $this->schoolId = $school->id;
+            $this->schoolSlug = $schoolSlug;
+            $this->school() ?? abort(404);
         }
     }
 
@@ -75,7 +75,7 @@ final class OtpLogin extends Component
         $browsers = app(KnownBrowsers::class);
 
         try {
-            $user = mb_strlen($code) > 32 ? null : app(SignIn::class)->verifyForWeb(
+            $user = mb_strlen($code) > SignIn::MAX_CODE_LENGTH ? null : app(SignIn::class)->verifyForWeb(
                 $id,
                 trim($code),
                 (string) request()->ip(),
@@ -109,15 +109,21 @@ final class OtpLogin extends Component
 
     public function render(): View
     {
-        $school = $this->schoolId === null ? null : School::query()->find($this->schoolId);
+        $school = $this->school();
 
         return view('identity::livewire.otp-login', ['school' => $school])
             ->title($school === null ? __('identity.web.sign_in_title') : __('identity.web.school_sign_in_title', ['school' => $school->name]));
     }
 
+    /** This page's school, while it is active. */
+    private function school(): ?School
+    {
+        return $this->schoolSlug === null ? null : School::query()->where('slug', $this->schoolSlug)->where('is_active', true)->first();
+    }
+
     private function parsedIdentifier(): ?Identifier
     {
-        $id = mb_strlen($this->identifier) > 300 ? null : Identifier::parse($this->identifier);
+        $id = mb_strlen($this->identifier) > Identifier::MAX_RAW_LENGTH ? null : Identifier::parse($this->identifier);
 
         if ($id === null) {
             $this->addError('identifier', __('auth.identifier_invalid'));
@@ -139,7 +145,7 @@ final class OtpLogin extends Component
         $schools = app(StaffSchools::class)->for($user);
 
         foreach ($schools as $school) {
-            if ($school->id === $this->schoolId) {
+            if ($school->slug === $this->schoolSlug) {
                 return route('school.home', ['school' => $school]);
             }
         }

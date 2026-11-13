@@ -36,7 +36,7 @@ final class AuthController
     {
         $request->validate([
             'identifier' => $this->identifierRules(),
-            'code' => ['required', 'string', 'max:32'],
+            'code' => ['required', 'string', 'max:'.SignIn::MAX_CODE_LENGTH],
             'device_id' => ['required', 'uuid'],
             'device_name' => ['required', 'string', 'max:100'],
         ]);
@@ -73,7 +73,7 @@ final class AuthController
      */
     private function identifierRules(): array
     {
-        return ['required', 'string', 'max:300', function (string $attribute, mixed $value, Closure $fail): void {
+        return ['required', 'string', 'max:'.Identifier::MAX_RAW_LENGTH, function (string $attribute, mixed $value, Closure $fail): void {
             if (! is_string($value) || Identifier::parse($value) === null) {
                 $fail(__('auth.identifier_invalid'));
             }

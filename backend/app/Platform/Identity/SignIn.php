@@ -12,12 +12,14 @@ use Closure;
 use Illuminate\Contracts\Foundation\Application;
 
 /**
- * The passwordless sign-in flow behind /api/v1/auth and the staff web's sign-in page (OtpLogin). Its answers never depend on whether an identifier is
- * known: request-code answers the same way and leaves the known/unknown decision until after the response
- * is sent, and every verify (live code or none) costs a counter hit, a locked lookup and an UPDATE.
+ * The passwordless sign-in behind /api/v1/auth and the staff web (OtpLogin). Its answers never depend on whether an
+ * identifier is known: request-code decides that after the response, and every verify costs the same work.
  */
 final class SignIn
 {
+    /** Longest code input either sign-in accepts; anything longer is refused before it is checked. */
+    public const int MAX_CODE_LENGTH = 32;
+
     public function __construct(
         private readonly Application $app,
         private readonly OtpLimiter $limiter,

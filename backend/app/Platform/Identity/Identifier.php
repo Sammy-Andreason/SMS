@@ -15,6 +15,9 @@ final class Identifier
     /** Longest email accepted: the RFC 5321 limit for an address. */
     public const int MAX_EMAIL_LENGTH = 254;
 
+    /** Longest raw input a sign-in form passes to parse(); anything longer is refused before parsing. */
+    public const int MAX_RAW_LENGTH = 300;
+
     public static function parse(string $raw): ?Identifier
     {
         $raw = trim($raw);

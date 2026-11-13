@@ -33,7 +33,7 @@
             <p class="ui-note ui-note-good m-0" role="status">{{ __('auth.code_sent_if_exists') }}</p>
             <div class="flex flex-col gap-1">
                 <label class="ui-label" for="code">{{ __('identity.web.code_label') }}</label>
-                <input id="code" x-ref="code" type="text" class="ui-input font-mono tracking-[0.3em]" inputmode="numeric" autocomplete="one-time-code" maxlength="32" autofocus
+                <input id="code" x-ref="code" type="text" class="ui-input font-mono tracking-[0.3em]" inputmode="numeric" autocomplete="one-time-code" maxlength="{{ \App\Platform\Identity\SignIn::MAX_CODE_LENGTH }}" autofocus
                     @error('code') aria-invalid="true" aria-describedby="code-error" @enderror>
                 @error('code')
                     <span id="code-error" class="ui-error">{{ $message }}</span>
