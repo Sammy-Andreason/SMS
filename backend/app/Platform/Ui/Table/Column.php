@@ -24,6 +24,8 @@ final class Column
 
     private ?Closure $badge = null;
 
+    private ?Closure $link = null;
+
     private function __construct(public readonly string $key, public readonly string $labelKey) {}
 
     /** @param  string  $labelKey  translation key of the header */
@@ -64,6 +66,29 @@ final class Column
         $this->badge = $tone;
 
         return $this;
+    }
+
+    /**
+     * Shows the cell as a link: a closure taking the row and returning its URL, or null for plain text (e.g. when
+     * the user may not open the row's form).
+     */
+    public function link(Closure $url): self
+    {
+        $this->link = $url;
+
+        return $this;
+    }
+
+    /** The cell's link for the row, or null. */
+    public function url(Model $row): ?string
+    {
+        if ($this->link === null) {
+            return null;
+        }
+
+        $url = ($this->link)($row);
+
+        return is_string($url) && $url !== '' ? $url : null;
     }
 
     public function isSortable(): bool

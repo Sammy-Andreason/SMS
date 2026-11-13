@@ -198,7 +198,7 @@ trait WithDataTable
             $query->orderBy($key, $direction);
         }
 
-        $page = $query->cursorPaginate(self::perPage(), ['*'], 'cursor', $this->validCursor([$sort, $key]));
+        $page = $query->cursorPaginate(self::perPage(), ['*'], 'cursor', $this->validCursor($query, [$sort, $key]));
         $permitted = $this->permittedActions();
 
         return new TableView(
@@ -265,11 +265,14 @@ trait WithDataTable
     }
 
     /**
-     * The client's cursor if it is one this sort could have produced; otherwise the first page.
+     * The client's cursor if it is one this sort could have produced; otherwise the first page. Each value must
+     * also be valid input for its column's type (Postgres's pg_input_is_valid, which reports instead of raising):
+     * a forged "not a date" on a date column would otherwise fail the query, and abort the request's transaction.
      *
+     * @param  Builder<covariant Model>  $query
      * @param  list<string>  $columns
      */
-    private function validCursor(array $columns): ?Cursor
+    private function validCursor(Builder $query, array $columns): ?Cursor
     {
         if ($this->cursor === null || $this->cursor === '') {
             return null;
@@ -298,7 +301,35 @@ trait WithDataTable
         $id = $parameters[$key] ?? null;
 
         // Postgres rejects a malformed uuid with an error, not an empty page.
-        return count($parameters) === count(array_unique($columns)) && is_string($id) && Str::isUuid($id) ? $cursor : null;
+        if (count($parameters) !== count(array_unique($columns)) || ! is_string($id) || ! Str::isUuid($id)) {
+            return null;
+        }
+
+        foreach (array_unique($columns) as $column) {
+            $value = $parameters[$column];
+
+            if (! is_scalar($value) || ! self::validInputFor($query, $column, is_bool($value) ? ($value ? 'true' : 'false') : (string) $value)) {
+                return null;
+            }
+        }
+
+        return $cursor;
+    }
+
+    /**
+     * Whether $value is valid input for the type of the query table's column (false for a column it lacks).
+     *
+     * @param  Builder<covariant Model>  $query
+     */
+    private static function validInputFor(Builder $query, string $column, string $value): bool
+    {
+        $row = $query->getConnection()->selectOne(
+            'select pg_input_is_valid(?, format_type(a.atttypid, a.atttypmod)) as valid from pg_attribute a '
+            .'where a.attrelid = to_regclass(?) and a.attname = ? and a.attnum > 0 and not a.attisdropped',
+            [$value, $query->getModel()->getTable(), $column],
+        );
+
+        return is_object($row) && ($row->valid ?? false) === true;
     }
 
     /** @return list<RowAction> the row actions the user's access here permits */

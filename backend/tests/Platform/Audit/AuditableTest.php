@@ -167,3 +167,20 @@ it('names a guardian by its morph alias, and writes nothing more when a save cha
     expect(AuditEvent::query()->where('subject_id', $guardian->id)->pluck('action')->all())->toBe(['people.guardian.created']);
     expect(AuditEvent::query()->where('subject_id', $guardian->id)->value('subject_type'))->toBe('people.guardian');
 });
+
+it('writes a reason given with withAuditReason on that write\'s event only, then forgets it', function (): void {
+    $thing = FixtureAudited::factory()->create(['name' => 'Alpha']);
+
+    $thing->archived_at = '2026-11-14 01:00:00+00';
+    $thing->withAuditReason('  Closed by the office  ')->save();
+    // The next write has no reason, and neither does a write that changed nothing.
+    $thing->withAuditReason('ignored: nothing changes')->save();
+    $thing->update(['name' => 'Beta']);
+    $other = FixtureAudited::factory()->create();
+
+    expect(array_map(fn (AuditEvent $event): array => [$event->action, $event->reason], eventsFor($thing)))->toBe([
+        ['fixture.audited.created', null],
+        ['fixture.audited.archived', 'Closed by the office'],
+        ['fixture.audited.updated', null],
+    ])->and(eventsFor($other)[0]->reason)->toBeNull();
+});

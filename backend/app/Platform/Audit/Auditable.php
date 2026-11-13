@@ -34,6 +34,9 @@ trait Auditable
     /** @var list<string> always redacted, whatever the model says */
     private const array ALWAYS_REDACTED = ['cid', 'cid_encrypted', 'cid_hash'];
 
+    /** The reason for this instance's next save or delete (withAuditReason), written on its audit event. */
+    private ?string $auditReason = null;
+
     public static function bootAuditable(): void
     {
         static::created(function (Model $model): void {
@@ -72,12 +75,33 @@ trait Auditable
      */
     public function save(array $options = []): bool
     {
-        return $this->getConnection()->transaction(fn (): bool => parent::save($options));
+        try {
+            return $this->getConnection()->transaction(fn (): bool => parent::save($options));
+        } finally {
+            $this->auditReason = null;
+        }
     }
 
     public function delete(): ?bool
     {
-        return $this->getConnection()->transaction(fn (): ?bool => parent::delete());
+        try {
+            return $this->getConnection()->transaction(fn (): ?bool => parent::delete());
+        } finally {
+            $this->auditReason = null;
+        }
+    }
+
+    /**
+     * Gives the next save() or delete() of this instance a reason, written in the `reason` column of the audit
+     * event that write produces (an archive's, say), and of no other event. Cleared once that write is done,
+     * whether or not it changed anything. Blank means none.
+     */
+    public function withAuditReason(?string $reason): static
+    {
+        $reason = $reason === null ? '' : trim($reason);
+        $this->auditReason = $reason === '' ? null : $reason;
+
+        return $this;
     }
 
     /**
@@ -106,7 +130,7 @@ trait Auditable
      */
     private function auditWrite(string $verb, ?array $before, ?array $after): void
     {
-        app(AuditWriter::class)->record($this->getMorphClass().'.'.$verb, $this, $before, $after);
+        app(AuditWriter::class)->record($this->getMorphClass().'.'.$verb, $this, $before, $after, $this->auditReason);
     }
 
     /**

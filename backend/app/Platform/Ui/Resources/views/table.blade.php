@@ -64,6 +64,8 @@
                                 <td>
                                     @if ($tone = $column->tone($row))
                                         <span class="ui-pill ui-pill-{{ $tone }}">{{ $column->text($row) }}</span>
+                                    @elseif ($url = $column->url($row))
+                                        <a href="{{ $url }}" class="font-semibold text-accent hover:underline">{{ $column->text($row) }}</a>
                                     @else
                                         {{ $column->text($row) }}
                                     @endif

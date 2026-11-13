@@ -15,19 +15,22 @@ use Closure;
 trait HandlesFieldErrors
 {
     /**
-     * Runs the Action. Its FieldError becomes an error on `{$prefix}{field}` and the result is null.
+     * Runs the Action. Its FieldError becomes an error on `{$prefix}{field}` and the result is null. $fields maps
+     * an Action's field name to the screen's own where they differ (the Action's `class_facilitator_staff_id` is
+     * the form's `facilitator`), so every refusal shows under a field the screen renders.
      *
      * @template TResult
      *
      * @param  Closure(): TResult  $action
+     * @param  array<string, string>  $fields  Action field => screen field
      * @return TResult|null
      */
-    protected function handleFieldErrors(Closure $action, string $prefix = 'form.'): mixed
+    protected function handleFieldErrors(Closure $action, string $prefix = 'form.', array $fields = []): mixed
     {
         try {
             return $action();
         } catch (FieldError $e) {
-            $this->addError($prefix.$e->field, __($e->messageKey));
+            $this->addError($prefix.($fields[$e->field] ?? $e->field), __($e->messageKey));
 
             return null;
         }
