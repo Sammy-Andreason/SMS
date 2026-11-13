@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\School\Actions;
 
+use App\Modules\School\AcademicYearStatus;
 use App\Modules\School\Models\AcademicYear;
 use App\Modules\School\Models\SchoolClass;
 use App\Modules\School\Models\Section;
@@ -20,7 +21,8 @@ use Illuminate\Support\Str;
 /**
  * Creates or updates a section (a class in one academic year) of the current school. Keys of $data (each
  * optional on update):
- *  - academic_year_id, class_id: required on create, must be the school's own, and fixed from then on: students
+ *  - academic_year_id, class_id: required on create, must be the school's own (a year that is not closed, a class
+ *    that is not archived), and fixed from then on: students
  *    are placed in the section as a section of that year and class, so a change is refused (FieldError; the
  *    database refuses it too). A mistaken section is voided (VoidSection) and created again;
  *  - name: required on create, unique within the class and year;
@@ -55,12 +57,20 @@ final readonly class SaveSection
             }
         } else {
             $id = $data['academic_year_id'] ?? null;
-            $attributes['academic_year_id'] = is_string($id) && Str::isUuid($id) && AcademicYear::query()->whereKey($id)->exists()
-                ? $id : throw new FieldError('academic_year_id', 'school.section.year_invalid');
+            $year = is_string($id) && Str::isUuid($id) ? AcademicYear::query()->find($id) : null;
+            $year ?? throw new FieldError('academic_year_id', 'school.section.year_invalid');
+            if ($year->status === AcademicYearStatus::Closed) {
+                throw new FieldError('academic_year_id', 'school.section.year_closed');
+            }
+            $attributes['academic_year_id'] = $year->id;
 
             $id = $data['class_id'] ?? null;
-            $attributes['class_id'] = is_string($id) && Str::isUuid($id) && SchoolClass::query()->whereKey($id)->exists()
-                ? $id : throw new FieldError('class_id', 'school.section.class_invalid');
+            $class = is_string($id) && Str::isUuid($id) ? SchoolClass::query()->find($id) : null;
+            $class ?? throw new FieldError('class_id', 'school.section.class_invalid');
+            if ($class->archived_at !== null) {
+                throw new FieldError('class_id', 'school.section.class_archived');
+            }
+            $attributes['class_id'] = $class->id;
         }
 
         if (array_key_exists('name', $data) || ! $section->exists) {

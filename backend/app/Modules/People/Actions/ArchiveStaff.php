@@ -13,7 +13,8 @@ use Illuminate\Support\Facades\DB;
 /**
  * Archives a staff member of the current school (never deletes: their history stays). Their login bindings go
  * in the same transaction, so their next request gets no role here. The school's last active admin cannot be
- * archived (LastSchoolAdmin). Archiving twice keeps the first date.
+ * archived (LastSchoolAdmin). Archiving twice keeps the first date. The reason, when given, is written on the
+ * `people.staff.archived` audit event.
  */
 final readonly class ArchiveStaff
 {
@@ -23,15 +24,15 @@ final readonly class ArchiveStaff
         private LastSchoolAdmin $lastAdmin,
     ) {}
 
-    public function handle(Staff $staff): Staff
+    public function handle(Staff $staff, ?string $reason = null): Staff
     {
         $this->current->require();
 
-        return DB::transaction(function () use ($staff): Staff {
+        return DB::transaction(function () use ($staff, $reason): Staff {
             $this->lastAdmin->assertNotLast($staff);
 
             $staff->archived_at ??= now();
-            $staff->save();
+            $staff->withAuditReason($reason)->save();
 
             $this->binder->subjectRemoved(SubjectKind::Staff, $staff->id);
 

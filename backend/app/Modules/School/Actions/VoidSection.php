@@ -13,7 +13,7 @@ use Illuminate\Support\Facades\DB;
 
 /**
  * Voids a section made by mistake (owner decision O12): the row stays, with status void, as an audited update;
- * nothing deletes it. Refused with a FieldError on section_id while an enrolment that is not void has, or had, a
+ * nothing deletes it; the reason, when given, is written on that audit event. Refused with a FieldError on section_id while an enrolment that is not void has, or had, a
  * placement in it (void that enrolment first, or move the student). A section that is already void is left alone.
  *
  * The section row is locked first. A placement written at the same moment either holds its own lock on the
@@ -27,11 +27,11 @@ final readonly class VoidSection
         private SectionPlacements $placements,
     ) {}
 
-    public function handle(Section $section): void
+    public function handle(Section $section, ?string $reason = null): void
     {
         $this->current->require();
 
-        DB::transaction(function () use ($section): void {
+        DB::transaction(function () use ($section, $reason): void {
             $fresh = Section::query()->whereKey($section->id)->lockForUpdate()->first()
                 ?? throw new FieldError('section_id', 'school.section.not_found');
 
@@ -46,7 +46,7 @@ final readonly class VoidSection
             }
 
             $fresh->status = SectionStatus::Void;
-            $fresh->save();
+            $fresh->withAuditReason($reason)->save();
             $section->setRawAttributes($fresh->getAttributes(), true);
         });
     }
