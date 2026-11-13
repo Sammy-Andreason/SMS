@@ -1,6 +1,6 @@
 # Roadmap — School Management System
 
-**Status:** Draft v2, 2026-11-12. Adds Accounting, HR and the Class diary, and reorders the stages. Not yet approved.
+**Status:** Draft v2, 2026-11-12; Stage 1 progress updated 2026-11-13. Adds Accounting, HR and the Class diary, and reorders the stages. Not yet approved.
 **Source:** `docs/PRD.md` v2. **Architecture:** `docs/ARCHITECTURE.md` v1 (approved 2026-11-12); every stage follows it. Code is written by Claude; the owner reviews, decides, tests on real devices, deploys and works with the school. No hard deadline.
 
 Each stage gets its own detailed design (where needed) and implementation plan in `docs/superpowers/plans/` when its turn comes. A stage is finished only when the pilot school is using it for real, not when the code is merged.
@@ -9,7 +9,7 @@ Each stage gets its own detailed design (where needed) and implementation plan i
 
 | Stage | Name | Main outcome | Code written | In real use by |
 |-------|------|--------------|--------------|----------------|
-| 1 | Foundation | Schools, logins, setup, staff, students, import, app shell, tenancy and safety guard rails (`docs/ARCHITECTURE.md`) | 4–5 weeks (21 tasks, ~22 build days) | — |
+| 1 | Foundation | Schools, logins, setup, staff, students, import, app shell, tenancy and safety guard rails (`docs/ARCHITECTURE.md`) | 4–5 weeks (21 tasks, ~22 build days). **Tasks 1–9 done 2026-11-13** | — |
 | 1A | Go-live | Hosted, backed up with point-in-time recovery, real email and SMS, pilot onboarded | a few days | ~week 7–8 |
 | 2 | Attendance, Fees and Ledger | Pilot drops the paper registers, the fee Excel sheet and the leave register; fees post to the books | 5–7 weeks | ~month 4½–5½ |
 | 3 | Accounting and Payroll | Books, bank reconciliation, month-end reports and payroll come from the system | 5–6 weeks | ~month 5 for accounts; ~month 7–8 for payroll, after its parallel run |
@@ -25,7 +25,13 @@ Order rule: a stage starts only after the previous stage's exit criteria are met
 
 ## Stage 1 — Foundation
 
-**Plan:** `docs/superpowers/plans/2026-11-08-stage-1-foundation.md` (written, not yet approved). The plan still says "teacher"; change it to "facilitator" before building.
+**Plan:** `docs/superpowers/plans/2026-11-08-stage-1-foundation.md` (v2, approved 2026-11-12; uses "facilitator" throughout).
+
+**Progress (2026-11-13)**
+- **Done: Tasks 1–9** (repository and Postgres roles; three-layer tenancy; school context in jobs and console; guard-rail suites and CI file; identity and one-time codes; contact binding and the takeover guarantee; API conventions and sign-in endpoints; staff roles, permissions and per-request access; insert-only audit events). Each task was reviewed on its own, then the whole of Tasks 1–9 was reviewed by Claude Fable and its findings fixed (64 of 66; the other two wait on Task 17 and on the owner's "tokens never expire" decision). 537 tests pass; PHPStan max level clean; nothing pushed yet.
+- **Architecture changes approved during the build:** the read-only `sms_definer` role for the five cross-school lookups (ARCHITECTURE §2.2, 2026-11-12); owner decisions of 2026-11-13 on token lifetime, first-sign-in notices, inactive schools and accepted send-limit risk (ARCHITECTURE §3.12, §11).
+- **Next: Task 10** (academic structure), then 11–21: students and guardians, the staff web (UI kit, setup, staff, student screens, owner area, Excel import), mobile API, the Flutter app and the two-school demo. Plan estimate for 10–21: about 13 build days; Tasks 1–9 ran well ahead of their 9-day estimate, but the screen tasks (12–16) are the largest and least predictable.
+- **Before Task 10:** push to GitHub so CI runs once on Postgres 17 and latest; owner to decide the inactive-school sign-in residual (see `docs/HANDOFF.md`).
 
 **Delivers**
 - Multi-school platform with strict isolation between schools.
