@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\People\Actions\ChangeClass;
 use App\Modules\People\Actions\ChangeSection;
 use App\Modules\People\Actions\EnrolStudent;
 use App\Modules\People\Actions\ReadmitStudent;
@@ -637,5 +638,47 @@ it('leaves a coming-year enrolment alone on re-admission unless the leave closed
         app(ReadmitStudent::class)->handle($s['student'], $s['b'], CarbonImmutable::parse('2026-09-01'));
 
         expect(Enrolment::query()->findOrFail($s['upcoming']->id)->status)->toBe(EnrolmentStatus::Left);
+    });
+});
+
+it('refuses a return date before the reopened enrolment\'s own earlier placements, even when it is inside the year', function (): void {
+    [$school] = twoSchools();
+
+    inSchool($school, function (): void {
+        // The year starts in January; the student joined in March and left in August.
+        $year = AcademicYear::factory()->current()->create(['name' => '2026', 'starts_on' => '2026-01-01', 'ends_on' => '2026-12-15']);
+        $five = SchoolClass::factory()->create(['name' => 'V', 'position' => 7]);
+        $a = Section::factory()->create(['academic_year_id' => $year->id, 'class_id' => $five->id, 'name' => 'A']);
+        $student = app(SaveStudent::class)->handle(pema());
+        $enrolment = app(EnrolStudent::class)->handle($student, $a, CarbonImmutable::parse('2026-03-01'));
+        app(SaveStudent::class)->handle(['status' => 'left', 'left_on' => '2026-08-20'], $student);
+
+        expect(refusedWith(fn () => app(ReadmitStudent::class)->handle($student, $a, CarbonImmutable::parse('2026-02-01'))))->toBe('on|people.readmission.too_early')
+            ->and(Student::query()->findOrFail($student->id)->status)->toBe(StudentStatus::Left)
+            ->and(studentPlacements($enrolment))->toBe([[$a->id, '2026-03-01', '2026-08-20']]);
+    });
+});
+
+it('refuses a return date before the earlier placements of an enrolment whose class was corrected and section changed', function (): void {
+    [$school] = twoSchools();
+
+    inSchool($school, function (): void {
+        $year = AcademicYear::factory()->current()->create(['name' => '2026', 'starts_on' => '2026-01-01', 'ends_on' => '2026-12-15']);
+        $five = SchoolClass::factory()->create(['name' => 'V', 'position' => 7]);
+        $six = SchoolClass::factory()->create(['name' => 'VI', 'position' => 8]);
+        $va = Section::factory()->create(['academic_year_id' => $year->id, 'class_id' => $five->id, 'name' => 'A']);
+        $via = Section::factory()->create(['academic_year_id' => $year->id, 'class_id' => $six->id, 'name' => 'A']);
+        $vib = Section::factory()->create(['academic_year_id' => $year->id, 'class_id' => $six->id, 'name' => 'B']);
+        $student = app(SaveStudent::class)->handle(pema());
+        $enrolment = app(EnrolStudent::class)->handle($student, $va, CarbonImmutable::parse('2026-03-01'));
+        app(ChangeClass::class)->handle($enrolment, $via);
+        app(ChangeSection::class)->handle($enrolment, $vib, CarbonImmutable::parse('2026-05-01'));
+        app(SaveStudent::class)->handle(['status' => 'left', 'left_on' => '2026-08-20'], $student);
+
+        foreach (['2026-02-01', '2026-04-01', '2026-08-20'] as $on) {
+            expect(refusedWith(fn () => app(ReadmitStudent::class)->handle($student, $via, CarbonImmutable::parse($on))))->toBe('on|people.readmission.too_early');
+        }
+
+        expect(studentPlacements($enrolment))->toBe([[$via->id, '2026-03-01', '2026-04-30'], [$vib->id, '2026-05-01', '2026-08-20']]);
     });
 });

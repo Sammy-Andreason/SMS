@@ -41,9 +41,11 @@ use Illuminate\Support\Facades\DB;
  * Refused with a FieldError before any write:
  *  - student_id: the student, as stored, has not left;
  *  - section_id: $to is void, is not of the current year, or is of another class than the year's enrolment;
- *  - on: $on is outside $to's year, or not after the day the student's last placement ended. Only placements
- *    that started on or before $on count (a coming-year placement the leave closed on that year's first day is
- *    not one the student returns from), and placements of void enrolments never count (they were mistakes).
+ *  - on: $on is outside $to's year, or not after the day the student's last placement ended. Every placement
+ *    of $to's year and of earlier years counts, so a return can never start before or inside a placement the
+ *    reopened enrolment already has. Placements of later years do not count (a coming-year placement the leave
+ *    closed on that year's first day is not one the student returns from), nor do those of void enrolments
+ *    (they were mistakes).
  *
  * The student row is locked first, then the enrolment and its placements (EnrolStudent's and SaveStudent's
  * order), and $to is read again under a share lock as the other placing Actions do.
@@ -82,8 +84,10 @@ final readonly class ReadmitStudent
             }
 
             $lastEnded = EnrolmentPlacement::query()
-                ->whereHas('enrolment', fn (Builder $enrolment) => $enrolment->where('student_id', $fresh->id)->where('status', '!=', EnrolmentStatus::Void))
-                ->where('starts_on', '<=', $day)
+                ->whereHas('enrolment', fn (Builder $enrolment) => $enrolment
+                    ->where('student_id', $fresh->id)
+                    ->where('status', '!=', EnrolmentStatus::Void)
+                    ->whereHas('academicYear', fn (Builder $earlier) => $earlier->where('starts_on', '<=', $year->ends_on->toDateString())))
                 ->max('ends_on');
 
             if (is_string($lastEnded) && $day <= substr($lastEnded, 0, 10)) {
