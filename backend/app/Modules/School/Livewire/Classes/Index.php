@@ -43,9 +43,7 @@ class Index extends Component
             Column::make('subjects', 'school.setup.classes.subjects')
                 ->format(fn (SchoolClass $row): string => __('school.setup.classes.subjects_link'))
                 ->link(fn (SchoolClass $row): ?string => $canAssign ? route('school.setup.class-subjects', ['school' => $school, 'class' => $row]) : null),
-            Column::make('archived_at', 'school.setup.status.label')
-                ->format(fn (SchoolClass $row): string => __($row->archived_at === null ? 'school.setup.status.active' : 'school.setup.status.archived'))
-                ->badge(fn (SchoolClass $row): string => $row->archived_at === null ? 'good' : 'mute'),
+            Column::archivedStatus('school.setup.status.label', 'school.setup.status.active', 'school.setup.status.archived'),
         ];
     }
 
@@ -53,12 +51,7 @@ class Index extends Component
     protected function filters(): array
     {
         return [
-            SelectFilter::make(
-                'status',
-                'school.setup.status.label',
-                fn (): array => ['active' => 'school.setup.status.active', 'archived' => 'school.setup.status.archived'],
-                fn (Builder $query, string $value) => $value === 'active' ? $query->whereNull('archived_at') : $query->whereNotNull('archived_at'),
-            ),
+            SelectFilter::archived('school.setup.status.label', 'school.setup.status.active', 'school.setup.status.archived'),
         ];
     }
 

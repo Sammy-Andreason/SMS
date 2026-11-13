@@ -40,9 +40,7 @@ class Index extends Component
                 ->link(fn (Subject $row): ?string => $canEdit ? route('school.setup.subjects.edit', ['school' => $school, 'subject' => $row]) : null),
             // Nullable, so searchable but not sortable (cursor paging needs NOT NULL sort columns).
             Column::make('code', 'school.setup.subjects.code')->searchable(),
-            Column::make('archived_at', 'school.setup.status.label')
-                ->format(fn (Subject $row): string => __($row->archived_at === null ? 'school.setup.status.active' : 'school.setup.status.archived'))
-                ->badge(fn (Subject $row): string => $row->archived_at === null ? 'good' : 'mute'),
+            Column::archivedStatus('school.setup.status.label', 'school.setup.status.active', 'school.setup.status.archived'),
         ];
     }
 
@@ -50,12 +48,7 @@ class Index extends Component
     protected function filters(): array
     {
         return [
-            SelectFilter::make(
-                'status',
-                'school.setup.status.label',
-                fn (): array => ['active' => 'school.setup.status.active', 'archived' => 'school.setup.status.archived'],
-                fn (Builder $query, string $value) => $value === 'active' ? $query->whereNull('archived_at') : $query->whereNotNull('archived_at'),
-            ),
+            SelectFilter::archived('school.setup.status.label', 'school.setup.status.active', 'school.setup.status.archived'),
         ];
     }
 

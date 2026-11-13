@@ -34,6 +34,17 @@ final readonly class SelectFilter
         return new self($key, $labelKey, $options, $apply);
     }
 
+    /** A `status` filter on `archived_at`: active (null) or archived. */
+    public static function archived(string $labelKey, string $activeKey, string $archivedKey): self
+    {
+        return self::make(
+            'status',
+            $labelKey,
+            fn (): array => ['active' => $activeKey, 'archived' => $archivedKey],
+            fn (Builder $query, string $value) => $value === 'active' ? $query->whereNull('archived_at') : $query->whereNotNull('archived_at'),
+        );
+    }
+
     /** The value applied when the URL names none for this filter (an explicit empty value still means all). */
     public function default(string $value): self
     {

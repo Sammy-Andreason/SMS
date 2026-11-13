@@ -28,13 +28,6 @@ class Index extends Component
 {
     use RequiresPermission, WithDataTable;
 
-    public function mount(): void
-    {
-        if (! array_key_exists('status', $this->filterValues) && ! array_key_exists('role', $this->filterValues)) {
-            $this->filterValues['status'] = 'active';
-        }
-    }
-
     /** @return Builder<Staff> */
     protected function query(): Builder
     {
@@ -59,9 +52,7 @@ class Index extends Component
                     fn (Role $role): string => __('role.'.$role->value),
                     array_values(array_filter(Role::staff(), fn (Role $role): bool => $row->roles->contains('role', $role))),
                 ))),
-            Column::make('archived_at', 'people.staff.status')
-                ->format(fn (Staff $row): string => __($row->archived_at === null ? 'people.staff.active' : 'people.staff.archived'))
-                ->badge(fn (Staff $row): string => $row->archived_at === null ? 'good' : 'mute'),
+            Column::archivedStatus('people.staff.status', 'people.staff.active', 'people.staff.archived'),
         ];
     }
 
@@ -80,12 +71,7 @@ class Index extends Component
                 fn (): array => $roles,
                 fn (Builder $query, string $value) => $query->whereHas('roles', fn (Builder $roles) => $roles->where('role', $value)),
             ),
-            SelectFilter::make(
-                'status',
-                'people.staff.status',
-                fn (): array => ['active' => 'people.staff.active', 'archived' => 'people.staff.archived'],
-                fn (Builder $query, string $value) => $value === 'active' ? $query->whereNull('archived_at') : $query->whereNotNull('archived_at'),
-            ),
+            SelectFilter::archived('people.staff.status', 'people.staff.active', 'people.staff.archived')->default('active'),
         ];
     }
 

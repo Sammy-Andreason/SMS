@@ -229,3 +229,21 @@ it('searches, filters by role and status, and pages the staff list', function ()
     $index->set('filterValues', ['status' => 'archived']);
     expect($rows($index))->toBe(['Gone Person']);
 });
+
+it('lists active staff for a role-only URL, and everyone for an explicit "All" status', function (): void {
+    [$a] = twoSchools();
+    ActsInSchool::setupAdmin($a);
+    foreach (['Kept Librarian' => null, 'Gone Librarian' => '2026-01-01 00:00:00'] as $name => $archivedAt) {
+        $staff = Staff::factory()->create(['name' => $name, 'archived_at' => $archivedAt]);
+        StaffRole::factory()->create(['staff_id' => $staff->id, 'role' => Role::Librarian]);
+    }
+
+    $names = function (array $filterValues): array {
+        $table = Livewire::withQueryParams(['filterValues' => $filterValues])->test(StaffIndex::class)->viewData('table');
+
+        return $table instanceof TableView ? array_map(fn ($row): string => $row instanceof Staff ? $row->name : '', $table->rows) : [];
+    };
+
+    expect($names(['role' => 'librarian']))->toBe(['Kept Librarian'])
+        ->and($names(['role' => 'librarian', 'status' => '']))->toBe(['Gone Librarian', 'Kept Librarian']);
+});

@@ -34,6 +34,14 @@ final class Column
         return new self($key, $labelKey);
     }
 
+    /** The `archived_at` column as a pill: $activeKey (good) while it is null, else $archivedKey (mute). */
+    public static function archivedStatus(string $labelKey, string $activeKey, string $archivedKey): self
+    {
+        return self::make('archived_at', $labelKey)
+            ->format(fn (Model $row): string => __($row->getAttribute('archived_at') === null ? $activeKey : $archivedKey))
+            ->badge(fn (Model $row): string => $row->getAttribute('archived_at') === null ? 'good' : 'mute');
+    }
+
     public function sortable(): self
     {
         $this->sortable = true;
