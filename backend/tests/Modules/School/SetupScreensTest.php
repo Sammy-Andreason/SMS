@@ -398,6 +398,21 @@ it('falls back to the first page for a forged cursor on a date or a number sort 
     }
 });
 
+it('falls back to the first page for a forged cursor in the URL of a full page load', function (): void {
+    // Found in the browser pass: on a page GET, a cursor the kit had refused was read again from the request's
+    // ?cursor= by Laravel's paginator, so the forged value still reached the query.
+    [$a] = twoSchools();
+    $admin = ActsInSchool::userWithRole($a, Role::SchoolAdmin);
+    $year = inSchool($a, fn (): AcademicYear => AcademicYear::factory()->create(['name' => 'Shown year']));
+    $forged = (new Cursor(['starts_on' => 'not a date', 'id' => '0198a000-0000-7000-8000-000000000000']))->encode();
+    http()->actingAs($admin, 'web');
+
+    http()->get("/s/{$a->slug}/setup/years?sort=starts_on&direction=desc&cursor={$forged}")->assertOk()->assertSee('Shown year');
+    // A cursor for another sort is refused the same way, not applied as it stands.
+    $otherSort = (new Cursor(['name' => 'Zzz', 'id' => $year->id]))->encode();
+    http()->get("/s/{$a->slug}/setup/years?sort=starts_on&cursor={$otherSort}")->assertOk()->assertSee('Shown year');
+});
+
 it('falls back to the current year for a sections year that is junk or another school\'s', function (): void {
     [$a, $b] = twoSchools();
     $theirs = inSchool($b, fn (): AcademicYear => AcademicYear::factory()->create());

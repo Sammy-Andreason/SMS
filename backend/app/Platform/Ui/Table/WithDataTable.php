@@ -198,7 +198,9 @@ trait WithDataTable
             $query->orderBy($key, $direction);
         }
 
-        $page = $query->cursorPaginate(self::perPage(), ['*'], 'cursor', $this->validCursor($query, [$sort, $key]));
+        // Never null: given null, Laravel's paginator reads the request's own ?cursor= instead (on a page load that
+        // is the raw URL value this method has just refused). An empty string decodes to no cursor: the first page.
+        $page = $query->cursorPaginate(self::perPage(), ['*'], 'cursor', $this->validCursor($query, [$sort, $key]) ?? '');
         $permitted = $this->permittedActions();
 
         return new TableView(
