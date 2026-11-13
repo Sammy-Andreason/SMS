@@ -8,10 +8,11 @@ use App\Platform\Identity\Jobs\SendFirstSignInNotice;
 use App\Platform\Identity\Jobs\SendNewDeviceNotice;
 use App\Platform\Identity\Models\User;
 use App\Platform\Identity\Models\UserIdentifier;
+use Closure;
 use Illuminate\Contracts\Foundation\Application;
 
 /**
- * The passwordless sign-in flow behind /api/v1/auth. Its answers never depend on whether an identifier is
+ * The passwordless sign-in flow behind /api/v1/auth and the staff web's sign-in page (OtpLogin). Its answers never depend on whether an identifier is
  * known: request-code answers the same way and leaves the known/unknown decision until after the response
  * is sent, and every verify (live code or none) costs a counter hit, a locked lookup and an UPDATE.
  */
@@ -63,6 +64,55 @@ final class SignIn
      */
     public function verify(Identifier $id, string $code, string $deviceId, string $deviceName, string $ip): ?SignedIn
     {
+        $proof = $this->prove($id, $code, $ip, fn (User $before): bool => $before->tokens()->where('name', $deviceId)->exists());
+
+        if ($proof === null) {
+            return null;
+        }
+
+        $user = $proof->user;
+        $user->tokens()->where('name', $deviceId)->delete();
+        $token = $user->createToken($deviceId, []);
+        // For the user's own device list only; never put into a message to anyone.
+        $token->accessToken->forceFill(['device_name' => $deviceName])->save();
+
+        $this->notify($proof, $id);
+
+        return new SignedIn($token->plainTextToken, $user);
+    }
+
+    /**
+     * The staff web's verify: the same counters, code check, binding and notices as verify(), without a token.
+     * The browser is the device: $knownBrowser says whether this browser has signed this user in before
+     * (KnownBrowsers), and a browser it has not is a new device. The caller signs the user into the session.
+     *
+     * @param  Closure(User): bool  $knownBrowser
+     *
+     * @throws TooManyCodeRequests
+     */
+    public function verifyForWeb(Identifier $id, string $code, string $ip, Closure $knownBrowser): ?User
+    {
+        $proof = $this->prove($id, $code, $ip, $knownBrowser);
+
+        if ($proof === null) {
+            return null;
+        }
+
+        $this->notify($proof, $id);
+
+        return $proof->user;
+    }
+
+    /**
+     * The part of a verify every client shares: the verify counter, the code check, what the user had before
+     * (for the notices), then binding the user's records (IdentityBinder::onVerified). Null for a wrong code.
+     *
+     * @param  Closure(User): bool  $knownDevice  whether the user (as they were before) has used this device
+     *
+     * @throws TooManyCodeRequests
+     */
+    private function prove(Identifier $id, string $code, string $ip, Closure $knownDevice): ?SignInProof
+    {
         $this->limiter->hitVerify($id, $ip);
 
         if (! $this->codes->verify($id, $code)) {
@@ -72,26 +122,24 @@ final class SignIn
         // Read before onVerified, which stamps last_login_at.
         $before = $this->verifiedOwner($id);
         $signedInBefore = $before !== null && ($before->last_login_at !== null || $before->tokens()->exists());
-        $newDevice = $signedInBefore && ! $before->tokens()->where('name', $deviceId)->exists();
+        $newDevice = $signedInBefore && ! $knownDevice($before);
 
         // Outside any transaction: it switches school per match.
         $user = $this->binder->onVerified($id);
 
-        $user->tokens()->where('name', $deviceId)->delete();
-        $token = $user->createToken($deviceId, []);
-        // For the user's own device list only; never put into a message to anyone.
-        $token->accessToken->forceFill(['device_name' => $deviceName])->save();
+        return new SignInProof($user, $signedInBefore, $newDevice);
+    }
 
+    private function notify(SignInProof $proof, Identifier $id): void
+    {
         $signedInAt = now('UTC')->format('Y-m-d H:i').' UTC';
 
-        if ($newDevice) {
-            SendNewDeviceNotice::dispatch($user->id, $id->type, $id->value, $signedInAt);
-        } elseif (! $signedInBefore) {
+        if ($proof->newDevice) {
+            SendNewDeviceNotice::dispatch($proof->user->id, $id->type, $id->value, $signedInAt);
+        } elseif (! $proof->signedInBefore) {
             // A first-ever sign-in: tell the other contact on each record it just bound (email only).
-            SendFirstSignInNotice::dispatch($user->id, $id->type, $id->value, $signedInAt);
+            SendFirstSignInNotice::dispatch($proof->user->id, $id->type, $id->value, $signedInAt);
         }
-
-        return new SignedIn($token->plainTextToken, $user);
     }
 
     private function isKnown(Identifier $id): bool
