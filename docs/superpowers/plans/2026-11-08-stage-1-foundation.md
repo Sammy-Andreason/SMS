@@ -598,7 +598,7 @@ it('does not notify a co-guardian');
     It is re-evaluated on every request with nothing cached, and every route declares `->can('<permission>')`.
   - `SaveStaff::handle(array $data, ?Staff $staff = null): Staff` (one transaction) normalises the email to lowercase and the phone via `Phone`, saves, syncs `staff_roles`, and calls `IdentityBinder::contactChanged`. It refuses to remove `school_admin` from the last admin by throwing `FieldError('roles', 'people.staff.last_admin')`. `ArchiveStaff` sets `archived_at` and calls `IdentityBinder::subjectRemoved(SubjectKind::Staff, $staff->id)`. The last-admin rule applies.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```php
 // SchoolAccessTest
@@ -626,10 +626,10 @@ it('binds an existing verified login when the staff email is already proven');  
 it('refuses to remove the last school admin');
 ```
 
-- [ ] **Step 2: Run** `composer test -- tests/Platform/Authorization tests/Modules/People/StaffActionsTest.php`. Expected: FAIL.
-- [ ] **Step 3: Implement.** Then run `tests/GuardRails`: the route-authorisation suite now walks real permissions.
-- [ ] **Step 4: Run** `composer test -- tests/Platform/Authorization tests/Modules/People tests/GuardRails`. Expected: PASS.
-- [ ] **Step 5: Commit** `feat: school-owned staff roles, permissions and per-request access`.
+- [x] **Step 2: Run** `composer test -- tests/Platform/Authorization tests/Modules/People/StaffActionsTest.php`. Expected: FAIL.
+- [x] **Step 3: Implement.** Then run `tests/GuardRails`: the route-authorisation suite now walks real permissions.
+- [x] **Step 4: Run** `composer test -- tests/Platform/Authorization tests/Modules/People tests/GuardRails`. Expected: PASS.
+- [x] **Step 5: Commit** `feat: school-owned staff roles, permissions and per-request access`.
 
 ---
 
