@@ -82,3 +82,32 @@ it('copies sections forward without duplicating existing ones', function (): voi
         expect(app(CopySectionsForward::class)->handle($y26, $y27))->toBe(0);
     });
 });
+
+/**
+ * @param  array<string, mixed>  $data
+ */
+function sectionFieldError(array $data, string $yearId, string $classId): ?string
+{
+    try {
+        app(SaveSection::class)->handle(array_merge(['name' => 'A', 'academic_year_id' => $yearId, 'class_id' => $classId], $data));
+    } catch (FieldError $e) {
+        return $e->field.'|'.$e->messageKey;
+    }
+
+    return null;
+}
+
+it('refuses malformed ids with the same field error as an unknown one', function (): void {
+    [$a] = twoSchools();
+
+    inSchool($a, function (): void {
+        $yearId = AcademicYear::factory()->create()->id;
+        $classId = SchoolClass::factory()->create()->id;
+        $unknown = '0198a000-0000-7000-8000-000000000000';
+
+        foreach (['academic_year_id' => 'school.section.year_invalid', 'class_id' => 'school.section.class_invalid', 'class_facilitator_staff_id' => 'school.section.facilitator_invalid'] as $key => $message) {
+            expect(sectionFieldError([$key => 'x'], $yearId, $classId))->toBe("{$key}|{$message}")
+                ->and(sectionFieldError([$key => $unknown], $yearId, $classId))->toBe("{$key}|{$message}");
+        }
+    });
+});

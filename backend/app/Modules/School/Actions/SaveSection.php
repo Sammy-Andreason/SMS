@@ -12,6 +12,7 @@ use App\Platform\Tenancy\CurrentSchool;
 use Illuminate\Database\QueryException;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 /**
  * Creates or updates a section (a class in one academic year) of the current school. Keys of $data (each
@@ -38,13 +39,13 @@ final readonly class SaveSection
 
         if (array_key_exists('academic_year_id', $data) || ! $section->exists) {
             $id = $data['academic_year_id'] ?? null;
-            $attributes['academic_year_id'] = is_string($id) && AcademicYear::query()->whereKey($id)->exists()
+            $attributes['academic_year_id'] = is_string($id) && Str::isUuid($id) && AcademicYear::query()->whereKey($id)->exists()
                 ? $id : throw new FieldError('academic_year_id', 'school.section.year_invalid');
         }
 
         if (array_key_exists('class_id', $data) || ! $section->exists) {
             $id = $data['class_id'] ?? null;
-            $attributes['class_id'] = is_string($id) && SchoolClass::query()->whereKey($id)->exists()
+            $attributes['class_id'] = is_string($id) && Str::isUuid($id) && SchoolClass::query()->whereKey($id)->exists()
                 ? $id : throw new FieldError('class_id', 'school.section.class_invalid');
         }
 
@@ -57,7 +58,7 @@ final readonly class SaveSection
             $staffId = $data['class_facilitator_staff_id'];
             $attributes['class_facilitator_staff_id'] = match (true) {
                 $staffId === null, $staffId === '' => null,
-                is_string($staffId) => $staffId,
+                is_string($staffId) && Str::isUuid($staffId) => $staffId,
                 default => throw new FieldError('class_facilitator_staff_id', 'school.section.facilitator_invalid'),
             };
         }

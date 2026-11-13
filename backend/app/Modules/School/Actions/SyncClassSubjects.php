@@ -10,6 +10,7 @@ use App\Modules\School\Models\Subject;
 use App\Platform\Http\FieldError;
 use App\Platform\Tenancy\CurrentSchool;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 /**
  * Sets exactly which subjects a class is taught, in one transaction. Duplicates in the list count once; a
@@ -28,6 +29,13 @@ final readonly class SyncClassSubjects
         $this->current->require();
 
         $wanted = array_values(array_unique($subjectIds));
+
+        // A malformed id answers like an unknown one: nothing says whether any subject exists.
+        foreach ($wanted as $id) {
+            if (! Str::isUuid($id)) {
+                throw new FieldError('subjects', 'school.class.subjects_invalid');
+            }
+        }
 
         DB::transaction(function () use ($class, $wanted): void {
             if (Subject::query()->whereKey($wanted)->count() !== count($wanted)) {
