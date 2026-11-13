@@ -79,7 +79,8 @@ final readonly class SaveStaff
     {
         $values = array_map(fn (Role $role): string => $role->value, $roles);
 
-        $staff->roles()->whereNotIn('role', $values)->delete();
+        // One by one, so each removed role is audited (a query-level delete fires no model events).
+        $staff->roles()->whereNotIn('role', $values)->get()->each(fn (StaffRole $role): ?bool => $role->delete());
 
         foreach ($roles as $role) {
             StaffRole::query()->firstOrCreate(['staff_id' => $staff->id, 'role' => $role]);

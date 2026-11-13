@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\People\Models;
 
 use App\Modules\People\Database\Factories\StaffRoleFactory;
+use App\Platform\Audit\Auditable;
 use App\Platform\Authorization\Role;
 use App\Platform\Database\Classified;
 use App\Platform\Database\DataClass;
@@ -29,7 +30,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 class StaffRole extends Model
 {
     /** @use HasFactory<StaffRoleFactory> */
-    use BelongsToSchool, HasFactory;
+    use Auditable, BelongsToSchool, HasFactory;
 
     protected $table = 'staff_roles';
 

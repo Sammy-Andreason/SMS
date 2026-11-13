@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\People\Models;
 
 use App\Modules\People\Database\Factories\StaffFactory;
+use App\Platform\Audit\Auditable;
 use App\Platform\Database\Classified;
 use App\Platform\Database\DataClass;
 use App\Platform\Tenancy\BelongsToSchool;
@@ -35,7 +36,7 @@ use Illuminate\Support\Carbon;
 class Staff extends Model
 {
     /** @use HasFactory<StaffFactory> */
-    use BelongsToSchool, HasFactory;
+    use Auditable, BelongsToSchool, HasFactory;
 
     protected $table = 'staff';
 

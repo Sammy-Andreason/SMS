@@ -1,5 +1,6 @@
 <?php
 
+use App\Platform\Audit\AssignRequestContext;
 use App\Platform\Authorization\Http\ResolveSchool;
 use App\Platform\Http\RenderProblems;
 use App\Platform\Http\RequireAppVersion;
@@ -17,6 +18,9 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
+        // Every request gets a request id and an api/web channel for the audit log.
+        $middleware->append(AssignRequestContext::class);
+
         // First in the group, so an outdated app is told to update before anything else answers.
         $middleware->api(prepend: [RequireAppVersion::class]);
 

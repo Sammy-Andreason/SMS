@@ -18,6 +18,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
+use Tests\Support\ActsInSchool;
 
 /**
  * @param  array<string, mixed>  $data
@@ -234,6 +235,7 @@ it('lets only one of two concurrent admin removals succeed', function (string $f
             StaffRole::query()->delete();
             Staff::query()->delete();
             $current->clear();
+            ActsInSchool::purgeAudit($school);
             $school->delete();
         }
         DB::setDefaultConnection($original);
@@ -311,6 +313,7 @@ it('counts an admin archived by the transaction it waited for', function (): voi
             StaffRole::query()->delete();
             Staff::query()->delete();
             $current->clear();
+            ActsInSchool::purgeAudit($school);
             $school->delete();
         }
         DB::setDefaultConnection($original);

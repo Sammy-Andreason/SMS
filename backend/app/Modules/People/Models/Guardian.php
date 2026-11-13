@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\People\Models;
 
 use App\Modules\People\Database\Factories\GuardianFactory;
+use App\Platform\Audit\Auditable;
 use App\Platform\Database\Classified;
 use App\Platform\Database\DataClass;
 use App\Platform\Tenancy\BelongsToSchool;
@@ -28,7 +29,7 @@ use Illuminate\Database\Eloquent\Model;
 class Guardian extends Model
 {
     /** @use HasFactory<GuardianFactory> */
-    use BelongsToSchool, HasFactory;
+    use Auditable, BelongsToSchool, HasFactory;
 
     protected $table = 'guardians';
 }

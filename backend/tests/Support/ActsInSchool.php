@@ -14,6 +14,7 @@ use App\Platform\Identity\IdentityBinder;
 use App\Platform\Identity\Models\User;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use LogicException;
 
@@ -32,6 +33,19 @@ final class ActsInSchool
     public static function none(): void
     {
         app(CurrentSchool::class)->clear();
+    }
+
+    /**
+     * Removes a school's audit events that a test really committed (race tests on extra connections). The app role
+     * cannot delete them, by design, and they block deleting the school; the owner connection can, as that school.
+     */
+    public static function purgeAudit(School $school): void
+    {
+        DB::connection('pgsql_owner')->transaction(function () use ($school): void {
+            $connection = DB::connection('pgsql_owner');
+            $connection->select("select set_config('app.school_id', ?, true)", [$school->id]);
+            $connection->table('audit_events')->delete();
+        });
     }
 
     /**

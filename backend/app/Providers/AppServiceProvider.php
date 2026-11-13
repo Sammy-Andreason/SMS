@@ -4,14 +4,17 @@ declare(strict_types=1);
 
 namespace App\Providers;
 
+use App\Platform\Audit\AuditContext;
 use App\Platform\Authorization\PermissionRegistry;
 use App\Platform\Database\BlueprintMacros;
 use App\Platform\Identity\Console\MakePlatformOwner;
 use App\Platform\Identity\LoginCodeService;
+use App\Platform\Identity\Models\User;
 use App\Platform\Identity\Sms\LogSmsSender;
 use App\Platform\Identity\Sms\SmsSender;
 use App\Platform\Modules\ModuleRegistry;
 use App\Platform\Tenancy\CurrentSchool;
+use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Database\Events\ConnectionEstablished;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\ServiceProvider;
@@ -40,6 +43,13 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         BlueprintMacros::register();
+
+        // Polymorphic references (audit subjects, Sanctum's tokenable) store stable aliases, never class names.
+        // Platform registers its own; each module's provider merges in its own with Relation::morphMap([...]).
+        Relation::requireMorphMap();
+        Relation::morphMap(['identity.user' => User::class]);
+
+        AuditContext::listen();
 
         // Every permission is a Gate ability answered by the request's AccessContext (ResolveSchool binds it).
         $this->app->make(PermissionRegistry::class)->defineGates();

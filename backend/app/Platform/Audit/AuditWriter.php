@@ -1,0 +1,100 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Platform\Audit;
+
+use App\Platform\Audit\Models\AuditEvent;
+use App\Platform\Audit\Models\PlatformAuditEvent;
+use App\Platform\Authorization\AccessContext;
+use App\Platform\Authorization\Role;
+use App\Platform\Identity\Models\User;
+use App\Platform\Tenancy\CurrentSchool;
+use App\Platform\Tenancy\MissingSchoolContext;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Context;
+use LogicException;
+
+/**
+ * Writes audit events. Actor, role, channel, request id and ip come from where the code is running, never from
+ * the caller:
+ *  - actor: the authenticated user (none in a job or command);
+ *  - actor_role: the first role of the request's AccessContext, which is in Role case order, i.e. highest privilege first;
+ *  - via: job inside a queued job; support when the actor's only role in the school is Support; else api or web
+ *    for a request (AssignRequestContext), console otherwise;
+ *  - request_id: from Context (carried into jobs by Laravel); ip: the request's, for api and web only.
+ *
+ * record() writes the school's log under the current school (row-level security applies) and throws when no
+ * school is set. Owner actions go to the global platform_audit_events through recordPlatform().
+ */
+class AuditWriter
+{
+    /**
+     * @param  array<string, mixed>|null  $before
+     * @param  array<string, mixed>|null  $after
+     */
+    public function record(string $action, ?Model $subject = null, ?array $before = null, ?array $after = null, ?string $reason = null): AuditEvent
+    {
+        $school = app(CurrentSchool::class)->id() ?? throw MissingSchoolContext::make('writing audit_events');
+
+        $subjectSchool = $subject?->getAttribute('school_id');
+        if ($subjectSchool !== null && $subjectSchool !== $school) {
+            throw new LogicException('An audit event cannot reference a subject of another school.');
+        }
+
+        // Created through the model so BelongsToSchool stamps school_id; the database checks it again.
+        return AuditEvent::query()->create($this->fields($action, $subject, $before, $after, $reason));
+    }
+
+    /**
+     * An owner action. $schoolId is the school it concerns, kept as a plain value.
+     *
+     * @param  array<string, mixed>|null  $before
+     * @param  array<string, mixed>|null  $after
+     */
+    public function recordPlatform(string $action, ?string $schoolId = null, ?Model $subject = null, ?array $before = null, ?array $after = null, ?string $reason = null): PlatformAuditEvent
+    {
+        return PlatformAuditEvent::query()->create([
+            ...$this->fields($action, $subject, $before, $after, $reason),
+            'school_id_ref' => $schoolId,
+        ]);
+    }
+
+    /**
+     * @param  array<string, mixed>|null  $before
+     * @param  array<string, mixed>|null  $after
+     * @return array<string, mixed>
+     */
+    private function fields(string $action, ?Model $subject, ?array $before, ?array $after, ?string $reason): array
+    {
+        $access = app()->bound(AccessContext::class) ? app(AccessContext::class) : null;
+        $inJob = AuditContext::inJob();
+        $channel = Context::getHidden(AuditContext::CHANNEL_KEY);
+        $requestId = Context::get('request_id');
+        $user = $inJob ? null : Auth::user();
+
+        $via = match (true) {
+            $inJob => AuditVia::Job,
+            $access !== null && $access->roles === [Role::Support] => AuditVia::Support,
+            $channel === 'api' => AuditVia::Api,
+            $channel === 'web' => AuditVia::Web,
+            default => AuditVia::Console,
+        };
+
+        return [
+            'occurred_at' => now(),
+            'actor_user_id' => $user instanceof User ? $user->id : null,
+            'actor_role' => ($inJob ? null : $access?->roles[0] ?? null)?->value,
+            'via' => $via,
+            'request_id' => is_string($requestId) ? $requestId : null,
+            'action' => $action,
+            'subject_type' => $subject?->getMorphClass(),
+            'subject_id' => $subject?->getKey(),
+            'before' => $before,
+            'after' => $after,
+            'reason' => $reason,
+            'ip' => ! $inJob && is_string($channel) ? request()->ip() : null,
+        ];
+    }
+}

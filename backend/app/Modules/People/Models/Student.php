@@ -6,6 +6,7 @@ namespace App\Modules\People\Models;
 
 use App\Modules\People\Database\Factories\StudentFactory;
 use App\Modules\People\StudentStatus;
+use App\Platform\Audit\Auditable;
 use App\Platform\Database\Classified;
 use App\Platform\Database\DataClass;
 use App\Platform\Tenancy\BelongsToSchool;
@@ -32,9 +33,17 @@ use Illuminate\Database\Eloquent\Model;
 class Student extends Model
 {
     /** @use HasFactory<StudentFactory> */
-    use BelongsToSchool, HasFactory;
+    use Auditable, BelongsToSchool, HasFactory;
 
     protected $table = 'students';
+
+    /**
+     * @return list<string>
+     */
+    protected function auditArchivedStatuses(): array
+    {
+        return [StudentStatus::Left->value];
+    }
 
     /**
      * @return array<string, string>

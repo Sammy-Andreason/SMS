@@ -1,0 +1,156 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Platform\Audit;
+
+use Illuminate\Database\Eloquent\Model;
+
+/**
+ * Required on every Master and Config model (AuditCoverageTest). Writes, through AuditWriter and in the same
+ * database transaction as the change:
+ *
+ *  - `{morph}.created`  after = the new row (created_at and updated_at left out);
+ *  - `{morph}.updated`  before/after = only the attributes that changed, never updated_at; a save that changes
+ *    nothing else writes no row;
+ *  - `{morph}.archived` instead of `.updated` (never both) when archived_at goes from null to set, or status
+ *    changes to one of auditArchivedStatuses(); before/after still carry the whole diff;
+ *  - `{morph}.deleted`  before = the row, for hard deletes (e.g. a role taken off a staff member).
+ *
+ * `{morph}` is the model's morph-map alias (requireMorphMap makes a class name impossible). Attributes named by
+ * auditRedact(), and always cid, cid_encrypted and cid_hash, are written as "[redacted]".
+ *
+ * save() and delete() run inside a transaction (a savepoint when one is already open), so a change whose audit
+ * row cannot be written is rolled back. Only model events are audited: query-builder updates and deletes
+ * bypass them, so code that changes audited rows must go through the models.
+ *
+ * @phpstan-require-extends Model
+ */
+trait Auditable
+{
+    private const string REDACTED = '[redacted]';
+
+    /** @var list<string> always redacted, whatever the model says */
+    private const array ALWAYS_REDACTED = ['cid', 'cid_encrypted', 'cid_hash'];
+
+    public static function bootAuditable(): void
+    {
+        static::created(function (Model $model): void {
+            /** @var self $model */
+            $model->auditWrite('created', null, $model->auditRedacted($model->auditWithoutTimestamps($model->getAttributes())));
+        });
+
+        static::updated(function (Model $model): void {
+            /** @var self $model */
+            $changes = $model->auditWithoutTimestamps($model->getChanges());
+            if ($changes === []) {
+                return;
+            }
+
+            $before = [];
+            foreach (array_keys($changes) as $key) {
+                $before[$key] = $model->getRawOriginal($key);
+            }
+
+            $model->auditWrite(
+                $model->auditIsArchive($before, $changes) ? 'archived' : 'updated',
+                $model->auditRedacted($before),
+                $model->auditRedacted($changes),
+            );
+        });
+
+        static::deleted(function (Model $model): void {
+            /** @var self $model */
+            $model->auditWrite('deleted', $model->auditRedacted($model->auditWithoutTimestamps($model->getAttributes())), null);
+        });
+    }
+
+    /**
+     * @param  array{touch?: bool|null}  $options
+     */
+    public function save(array $options = []): bool
+    {
+        return $this->getConnection()->transaction(fn (): bool => parent::save($options));
+    }
+
+    public function delete(): ?bool
+    {
+        return $this->getConnection()->transaction(fn (): ?bool => parent::delete());
+    }
+
+    /**
+     * Extra attributes to redact besides cid, cid_encrypted and cid_hash.
+     *
+     * @return list<string>
+     */
+    protected function auditRedact(): array
+    {
+        return [];
+    }
+
+    /**
+     * The status values that mean archived (a student's 'left'). archived_at needs no declaring.
+     *
+     * @return list<string>
+     */
+    protected function auditArchivedStatuses(): array
+    {
+        return [];
+    }
+
+    /**
+     * @param  array<string, mixed>|null  $before
+     * @param  array<string, mixed>|null  $after
+     */
+    private function auditWrite(string $verb, ?array $before, ?array $after): void
+    {
+        app(AuditWriter::class)->record($this->getMorphClass().'.'.$verb, $this, $before, $after);
+    }
+
+    /**
+     * @param  array<string, mixed>  $attributes
+     * @return array<string, mixed>
+     */
+    private function auditWithoutTimestamps(array $attributes): array
+    {
+        foreach ([$this->getUpdatedAtColumn(), $this->getCreatedAtColumn()] as $column) {
+            if ($column !== null) {
+                unset($attributes[$column]);
+            }
+        }
+
+        return $attributes;
+    }
+
+    /**
+     * @param  array<string, mixed>  $attributes
+     * @return array<string, mixed>
+     */
+    private function auditRedacted(array $attributes): array
+    {
+        foreach ([...self::ALWAYS_REDACTED, ...$this->auditRedact()] as $key) {
+            if (array_key_exists($key, $attributes)) {
+                $attributes[$key] = self::REDACTED;
+            }
+        }
+
+        return $attributes;
+    }
+
+    /**
+     * @param  array<string, mixed>  $before
+     * @param  array<string, mixed>  $changes
+     */
+    private function auditIsArchive(array $before, array $changes): bool
+    {
+        if (array_key_exists('archived_at', $changes) && $before['archived_at'] === null && $changes['archived_at'] !== null) {
+            return true;
+        }
+
+        $archived = $this->auditArchivedStatuses();
+
+        return array_key_exists('status', $changes)
+            && in_array($changes['status'], $archived, true)
+            && ! in_array($before['status'], $archived, true);
+    }
+}

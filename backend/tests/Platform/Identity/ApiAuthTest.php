@@ -32,7 +32,8 @@ beforeEach(function (): void {
 function headersBesidesDate(TestResponse $response): array
 {
     $headers = $response->headers->all();
-    unset($headers['date']);
+    // Date is the clock; X-Request-Id is a fresh id per request. Neither depends on the identifier.
+    unset($headers['date'], $headers['x-request-id']);
     ksort($headers);
 
     return $headers;
