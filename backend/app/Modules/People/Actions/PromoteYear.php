@@ -21,7 +21,8 @@ use Illuminate\Support\Str;
  * write, the same for an unknown, malformed or other-year id).
  *
  * For each active $from enrolment whose placement on $from's last day is in a mapped section, and whose student
- * is not in $exceptStudentIds (repeaters and leavers, which the caller handles), it:
+ * is not in $exceptStudentIds (repeaters and leavers, which the caller handles; an id that is not a uuid is
+ * ignored, like an unknown one), it:
  *  - completes the $from enrolment (left_on = $from's last day) and ends that placement then;
  *  - enrols the student in $to, in the target section's class, from $to's first day, placed in that section.
  * A student who already has a $to enrolment is left alone. Last year's rows otherwise stay as they were. Returns
@@ -32,14 +33,19 @@ final readonly class PromoteYear
     public function __construct(private CurrentSchool $current) {}
 
     /**
-     * @param  array<string, string>  $map  from-section id => to-section id
-     * @param  list<string>  $exceptStudentIds
+     * Typed loosely on purpose: the ids come from a screen, and each is checked before any query.
+     *
+     * @param  array<array-key, mixed>  $map  from-section id => to-section id
+     * @param  array<mixed>  $exceptStudentIds  student ids
      */
     public function handle(AcademicYear $from, AcademicYear $to, array $map, array $exceptStudentIds = []): int
     {
         $this->current->require();
 
+        $map = self::validMap($from, $to, $map);
         $targetClass = self::targetClasses($from, $to, $map);
+        // An excepted id that is not a uuid cannot be a student; it is ignored, as an unknown one is.
+        $exceptStudentIds = array_values(array_filter($exceptStudentIds, fn (mixed $id): bool => is_string($id) && Str::isUuid($id)));
         $endsOn = $from->ends_on->toDateString();
         $startsOn = $to->starts_on->toDateString();
 
@@ -97,6 +103,33 @@ final readonly class PromoteYear
     }
 
     /**
+     * The map with every key and value checked to be a uuid string, before any query, so a malformed id is refused
+     * like an unknown one (no database error).
+     *
+     * @param  array<array-key, mixed>  $map
+     * @return array<string, string>
+     */
+    private static function validMap(AcademicYear $from, AcademicYear $to, array $map): array
+    {
+        $invalid = new FieldError('map', 'people.promotion.map_invalid');
+
+        if ($from->id === $to->id || $map === []) {
+            throw $invalid;
+        }
+
+        $valid = [];
+        foreach ($map as $key => $value) {
+            if (! is_string($key) || ! Str::isUuid($key) || ! is_string($value) || ! Str::isUuid($value)) {
+                throw $invalid;
+            }
+
+            $valid[$key] = $value;
+        }
+
+        return $valid;
+    }
+
+    /**
      * The class of each target section, after checking the map belongs to the two years.
      *
      * @param  array<string, string>  $map
@@ -105,19 +138,8 @@ final readonly class PromoteYear
     private static function targetClasses(AcademicYear $from, AcademicYear $to, array $map): array
     {
         $invalid = new FieldError('map', 'people.promotion.map_invalid');
-
-        if ($from->id === $to->id || $map === []) {
-            throw $invalid;
-        }
-
-        $keys = array_map('strval', array_keys($map));
+        $keys = array_keys($map);
         $values = array_values(array_unique($map));
-
-        foreach ([...$keys, ...$values] as $id) {
-            if (! Str::isUuid($id)) {
-                throw $invalid;
-            }
-        }
 
         if (Section::query()->where('academic_year_id', $from->id)->whereIn('id', $keys)->count() !== count($keys)) {
             throw $invalid;

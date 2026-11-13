@@ -148,3 +148,15 @@ it('refuses a map whose sections are not of the two years, before any write', fu
             ->and(enrolmentOf($student, $s['y27']))->toBeNull();
     });
 });
+
+it('treats a malformed excepted id like an unknown one', function (): void {
+    [$school] = twoSchools();
+
+    inSchool($school, function (): void {
+        $s = promotionSetup();
+        enrolIn($s['va']);
+        enrolIn($s['vb']);
+
+        expect(app(PromoteYear::class)->handle($s['y26'], $s['y27'], promotionMap($s), ['x', '0198a000-0000-7000-8000-000000000000']))->toBe(2);
+    });
+});

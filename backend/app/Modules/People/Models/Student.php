@@ -27,6 +27,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Support\Carbon;
+use SensitiveParameter;
 
 /**
  * A student of one school. Saved by SaveStudent; enrolled by EnrolStudent.
@@ -107,7 +108,7 @@ class Student extends Model
 
                 return is_string($cid) ? $cid : null;
             },
-            set: function (?string $cid): array {
+            set: function (#[SensitiveParameter] ?string $cid): array {
                 $cid = $cid === null ? '' : CidHasher::normalize($cid);
 
                 if ($cid === '') {
