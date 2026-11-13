@@ -42,6 +42,11 @@ final class SchemaInspector
 
     private const string APP_ROLE = 'sms_app';
 
+    private const string DEFINER_ROLE = 'sms_definer';
+
+    /** Schemas Postgres owns. Everything else must be `public` (databaseViolations). */
+    private const string SYSTEM_SCHEMAS = "n.nspname not in ('pg_catalog', 'information_schema') and n.nspname not like 'pg\\_toast%' and n.nspname not like 'pg\\_temp%'";
+
     /**
      * @param  list<string>|null  $onlyTables  inspect exactly these tables; null inspects every table
      *                                         except the `fixture_*` test tables
@@ -81,6 +86,65 @@ final class SchemaInspector
         ksort($found);
 
         return $found;
+    }
+
+    /**
+     * Checks on the database as a whole, which the per-table checks cannot see because they read tables of the
+     * current schema only:
+     *  - no materialised view (it carries no row-level security);
+     *  - no table, view or sequence outside the `public` schema (the per-table checks never look there);
+     *  - sms_definer owns nothing but the allow-listed SECURITY DEFINER functions: a view or table it owned
+     *    would read every school through the definer_lookup policies.
+     *
+     * @param  bool  $includeFixtures  also report the `fixture_*` canaries (the real assertion leaves them out)
+     * @return list<string>
+     */
+    public static function databaseViolations(bool $includeFixtures = false): array
+    {
+        $problems = [];
+        $fixture = fn (string ...$names): bool => ! $includeFixtures
+            && array_any($names, fn (string $name): bool => str_starts_with($name, 'fixture_'));
+
+        foreach (self::rows(
+            "select n.nspname as schema, c.relname as name, c.relkind::text as kind, pg_get_userbyid(c.relowner) as owner
+             from pg_class c join pg_namespace n on n.oid = c.relnamespace
+             where c.relkind in ('r', 'p', 'v', 'm', 'f', 'S') and ".self::SYSTEM_SCHEMAS.'
+             order by n.nspname, c.relname'
+        ) as $row) {
+            $schema = self::text($row, 'schema');
+            $name = self::text($row, 'name');
+
+            if ($fixture($schema, $name)) {
+                continue;
+            }
+
+            if (self::text($row, 'kind') === 'm') {
+                $problems[] = "materialised view [{$schema}.{$name}]: materialised views carry no row-level security";
+            }
+
+            if ($schema !== 'public') {
+                $problems[] = "[{$schema}.{$name}] is outside the public schema, where no convention is checked";
+            }
+
+            if (self::text($row, 'owner') === self::DEFINER_ROLE) {
+                $problems[] = "[{$schema}.{$name}] is owned by ".self::DEFINER_ROLE.', which may own only the allow-listed functions';
+            }
+        }
+
+        foreach (self::rows(
+            'select n.nspname as schema, p.proname as name from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+             where pg_get_userbyid(p.proowner) = ? order by n.nspname, p.proname',
+            [self::DEFINER_ROLE],
+        ) as $row) {
+            $schema = self::text($row, 'schema');
+            $name = self::text($row, 'name');
+
+            if (! $fixture($name) && ($schema !== 'public' || ! in_array($name, DefinerFunctions::ALLOWED, true))) {
+                $problems[] = "function [{$schema}.{$name}] is owned by ".self::DEFINER_ROLE.' but is not on DefinerFunctions::ALLOWED';
+            }
+        }
+
+        return $problems;
     }
 
     /**
@@ -197,7 +261,7 @@ final class SchemaInspector
      * (e.g. school_logins.user_id): check 6 needs that index, and it cannot lead with school_id.
      *
      * @param  list<array{name: string, primary: bool, unique: bool, partial: bool, keys: list<string>}>  $indexes
-     * @param  list<array{name: string, columns: list<string>, target: string, targetColumns: list<string>}>  $foreignKeys
+     * @param  list<array{name: string, columns: list<string>, target: string, targetColumns: list<string>, onDelete: string}>  $foreignKeys
      * @param  callable(string, string): void  $report
      */
     private static function checkIndexesLeadWithSchool(string $table, array $indexes, array $foreignKeys, callable $report): void
@@ -287,9 +351,9 @@ final class SchemaInspector
     }
 
     /**
-     * Checks 2, 6 and 8.
+     * Checks 2, 6, 8 and 11.
      *
-     * @param  list<array{name: string, columns: list<string>, target: string, targetColumns: list<string>}>  $foreignKeys
+     * @param  list<array{name: string, columns: list<string>, target: string, targetColumns: list<string>, onDelete: string}>  $foreignKeys
      * @param  list<array{name: string, primary: bool, unique: bool, partial: bool, keys: list<string>}>  $indexes
      * @param  callable(string, string): void  $report
      */
@@ -298,9 +362,23 @@ final class SchemaInspector
         foreach ($foreignKeys as $foreignKey) {
             $target = $foreignKey['target'];
 
-            if (! in_array($target, GlobalTables::ALL, true)
-                && (! in_array('school_id', $foreignKey['columns'], true) || ! in_array('school_id', $foreignKey['targetColumns'], true))) {
-                $report($table, "check 2: foreign key [{$foreignKey['name']}] into tenant table [{$target}] must be composite and include school_id");
+            if (! in_array($target, GlobalTables::ALL, true)) {
+                $from = array_search('school_id', $foreignKey['columns'], true);
+                $to = array_search('school_id', $foreignKey['targetColumns'], true);
+
+                if ($from === false || $to === false) {
+                    $report($table, "check 2: foreign key [{$foreignKey['name']}] into tenant table [{$target}] must be composite and include school_id");
+                } elseif ($from !== $to) {
+                    // (parent_id, school_id) -> (school_id, id) includes school_id on both sides and enforces nothing.
+                    $report($table, "check 2: foreign key [{$foreignKey['name']}] into tenant table [{$target}] must pair school_id with school_id");
+                }
+            }
+
+            // Check 11: 'r' is RESTRICT and 'a' is NO ACTION (the same refusal, checked at the end of the statement).
+            // No exceptions today; if one is ever justified, add an allow-list of constraint names here with the reason.
+            if (! in_array($foreignKey['onDelete'], ['r', 'a'], true)) {
+                $action = ['c' => 'CASCADE', 'n' => 'SET NULL', 'd' => 'SET DEFAULT'][$foreignKey['onDelete']] ?? $foreignKey['onDelete'];
+                $report($table, "check 11: foreign key [{$foreignKey['name']}] is ON DELETE {$action}; foreign keys must be RESTRICT");
             }
 
             if (preg_match(self::LOG_TABLE_PATTERN, $target) === 1) {
@@ -446,14 +524,14 @@ final class SchemaInspector
     }
 
     /**
-     * @return array<string, list<array{name: string, columns: list<string>, target: string, targetColumns: list<string>}>>
+     * @return array<string, list<array{name: string, columns: list<string>, target: string, targetColumns: list<string>, onDelete: string}>>
      */
     private static function foreignKeys(): array
     {
         $foreignKeys = [];
 
         foreach (self::rows(
-            "select t.relname as tbl, k.conname as name, r.relname as target,
+            "select t.relname as tbl, k.conname as name, r.relname as target, k.confdeltype::text as on_delete,
                     (select string_agg(a.attname::text, ',' order by u.ord)
                      from unnest(k.conkey) with ordinality as u(attnum, ord)
                      join pg_attribute a on a.attrelid = k.conrelid and a.attnum = u.attnum) as cols,
@@ -470,6 +548,7 @@ final class SchemaInspector
                 'columns' => explode(',', self::text($row, 'cols')),
                 'target' => self::text($row, 'target'),
                 'targetColumns' => explode(',', self::text($row, 'target_cols')),
+                'onDelete' => self::text($row, 'on_delete'),
             ];
         }
 

@@ -7,6 +7,8 @@ use Tests\Fixtures\Jobs\BadQueuedJob;
 use Tests\Fixtures\Jobs\BadQueuedMailable;
 use Tests\Fixtures\Jobs\BadQueuedNotification;
 use Tests\Fixtures\Jobs\RecordsSchoolJob;
+use Tests\Fixtures\Jobs\SkipsParentConstructor;
+use Tests\Fixtures\Jobs\TouchesTenantPlatformJob;
 use Tests\Fixtures\Livewire\SavesModelDirectly;
 use Tests\Fixtures\Livewire\UnlockedId;
 use Tests\Support\ArchitectureRules;
@@ -86,8 +88,10 @@ it('finds no dependency cycle between feature modules', function (): void {
 it('catches the undeclared import in the Bad fixture module', function (): void {
     $problems = ArchitectureRules::moduleImports(fixtureModules());
 
-    expect($problems)->toHaveCount(1);
+    // Two files of Bad import Good: the provider, and the model that is the modelsStayInModule canary.
+    expect($problems)->toHaveCount(2);
     expect($problems[0])->toContain('BadServiceProvider.php')->toContain('does not declare a dependency on [good]');
+    expect($problems[1])->toContain('Models/BadThing.php');
 });
 
 it('requires imports to go through Contracts or Events even when declared', function (): void {
@@ -129,7 +133,14 @@ it('reports DB, a Poster and another module used by Http and Livewire code', fun
 });
 
 it('keeps Eloquent relations inside one module', function (): void {
-    expect(ArchitectureRules::modelsStayInModule(fixtureModules()))->toBe([]);
+    expect(ArchitectureRules::modelsStayInModule(realModules()))->toBe([]);
+});
+
+it('catches a model that reaches into another module, even one it depends on', function (): void {
+    $problems = ArchitectureRules::modelsStayInModule(withDependencies(fixtureModules(), [1 => ['good']]));
+
+    expect($problems)->toHaveCount(1);
+    expect($problems[0])->toContain('Models/BadThing.php')->toContain('model in [bad] uses [Tests\\Fixtures\\Modules\\Good\\Models\\Thing] from [good]');
 });
 
 // --- Livewire rules ------------------------------------------------------------------------
@@ -154,6 +165,58 @@ it('makes no model writes in Livewire components', function (): void {
 
 it('declares #[Locked] on every public property ending in Id or _id', function (): void {
     expect(array_merge([], ...array_map(ArchitectureRules::livewireUnlockedIds(...), livewireSources(LivewireWalker::APP))))->toBe([]);
+});
+
+it('requires #[Locked] on every form of id property: id, *Id, *_id, id lists and promoted ones', function (): void {
+    $code = 'namespace App\Livewire; use Livewire\Attributes\Locked; class C extends \Livewire\Component {
+        public string $id = "";
+        public string $studentId = "";
+        public string $student_id = "";
+        public array $studentIds = [];
+        public array $student_ids = [];
+        #[Locked] public string $lockedId = "";
+        #[Locked] public array $lockedIds = [];
+        public string $identity = "";
+        public string $paid = "";
+        protected string $hiddenId = "";
+        public function __construct(public string $promotedId, readonly string $readonlyId, #[Locked] public string $lockedPromotedId, private string $privateId, string $plainId) {}
+    }';
+
+    $names = array_map(
+        fn (string $problem): string => (string) preg_replace('/^.*\$(\w+) .*$/', '$1', $problem),
+        ArchitectureRules::livewireUnlockedIds(SourceFile::snippet('app/Livewire/C.php', $code)),
+    );
+
+    expect($names)->toBe(['id', 'studentId', 'student_id', 'studentIds', 'student_ids', 'promotedId', 'readonlyId']);
+});
+
+it('has no single-file or multi-file Livewire component: class components only', function (): void {
+    // LivewireWalker only sees classes, so a component written into a Blade file would dodge every Livewire rule.
+    expect(config('livewire.make_command.type'))->toBe('class');
+    expect(ArchitectureRules::nonClassLivewireComponents([resource_path('views')]))->toBe([]);
+});
+
+it('catches single-file and multi-file Livewire components', function (): void {
+    $directory = sys_get_temp_dir().'/sms-livewire-sfc-'.bin2hex(random_bytes(4));
+    mkdir($directory.'/components/counter', 0777, true);
+    mkdir($directory.'/mail', 0777, true);
+    file_put_contents($directory.'/components/⚡profile.blade.php', '<div></div>');
+    file_put_contents($directory.'/components/form.blade.php', "<?php\nuse Livewire\\Component;\nnew class extends Component { public string \$studentId = ''; };\n?>\n<div></div>");
+    file_put_contents($directory.'/components/counter/counter.php', "<?php\nnew class extends \\Livewire\\Component {};");
+    file_put_contents($directory.'/components/counter/counter.blade.php', '<div></div>');
+    file_put_contents($directory.'/mail/plain.blade.php', '{{ $code }}');
+    file_put_contents($directory.'/components/button.blade.php', '@props(["label"]) <button>{{ $label }}</button>');
+
+    try {
+        $problems = implode("\n", ArchitectureRules::nonClassLivewireComponents([$directory]));
+    } finally {
+        exec('rm -rf '.escapeshellarg($directory));
+    }
+
+    expect($problems)->toContain('⚡profile.blade.php')->toContain('form.blade.php')->toContain('counter/counter.php');
+    foreach (['plain.blade.php', 'button.blade.php', 'counter.blade.php'] as $innocent) {
+        expect($problems)->not->toContain($innocent);
+    }
 });
 
 it('catches the fixture component that saves a model and the one with an unlocked id', function (): void {
@@ -208,6 +271,84 @@ it('catches raw database access outside Platform and Queries', function (): void
     ]))->toHaveCount(4);
 });
 
+it('catches every DB facade method in a module except transaction and afterCommit', function (string $call): void {
+    $file = fn (string $use, string $body): SourceFile => SourceFile::snippet('app/Modules/Fees/Actions/A.php', "namespace App\\Modules\\Fees\\Actions; {$use} class A { function f() { {$body}; } }");
+
+    // Through the imported facade, and through the global \DB alias.
+    expect(ArchitectureRules::rawDatabaseAccess([$file('use Illuminate\Support\Facades\DB;', "DB::{$call}")]))->toHaveCount(1);
+    expect(ArchitectureRules::rawDatabaseAccess([$file('', "\\DB::{$call}")]))->toHaveCount(1);
+})->with([
+    'select("select 1")', 'selectOne("select 1")', 'scalar("select 1")', 'insert("insert into x values (1)")',
+    'update("update x set a = 1")', 'delete("delete from x")', 'affectingStatement("delete from x")',
+    'unprepared("drop table x")', 'statement("y")', 'table("x")', 'connection()', 'connection("pgsql_owner")',
+    'raw("now()")', 'cursor("select 1")',
+]);
+
+it('lets a module open a transaction and register an after-commit callback', function (): void {
+    $code = 'namespace App\Modules\Fees\Actions; use Illuminate\Support\Facades\DB; class A { function f() { DB::transaction(fn () => 1); DB::afterCommit(fn () => 1); } }';
+
+    expect(ArchitectureRules::rawDatabaseAccess([SourceFile::snippet('app/Modules/Fees/Actions/A.php', $code)]))->toBe([]);
+});
+
+// --- Writes that skip model events (audit, login reconciliation) -----------------------------
+
+it('makes no query-builder write to a model in a module outside Queries', function (): void {
+    expect(SourceFile::cached(['app/Modules']))->not->toBeEmpty();
+    expect(ArchitectureRules::queryWrites(SourceFile::cached(['app/Modules'])))->toBe([]);
+});
+
+it('catches a write that goes round the model, however the query is reached', function (string $statement): void {
+    $file = fn (string $path): SourceFile => SourceFile::snippet($path, "namespace App\\Modules\\People\\Actions; use App\\Modules\\People\\Models\\Student; class A { function f(\$staff, \$ids) { {$statement}; } }");
+
+    expect(ArchitectureRules::queryWrites([$file('app/Modules/People/Actions/A.php')]))->toHaveCount(1);
+    // Queries directories and Platform are where such writes may live.
+    expect(ArchitectureRules::queryWrites([$file('app/Modules/People/Queries/A.php'), $file('app/Platform/Identity/A.php')]))->toBe([]);
+})->with([
+    'Student::query()->update(["status" => "left"])',
+    'Student::query()->where("a", 1)->delete()',
+    'Student::where("a", 1)->update([])',
+    'Student::whereIn("id", $ids)->delete()',
+    'Student::query()->insert([])',
+    'Student::query()->upsert([], ["id"])',
+    'Student::query()->insertOrIgnore([])',
+    'Student::query()->where("a", 1)->increment("n")',
+    'Student::query()->where("a", 1)->decrement("n")',
+    'Student::query()->truncate()',
+    'Student::insert([])',
+    'Student::upsert([], ["id"])',
+    'Student::insertOrIgnore([])',
+    'Student::truncate()',
+    '$staff->roles()->delete()',
+    '$staff->roles()->where("role", "x")->update([])',
+    '$staff->newQuery()->whereKey(1)->update([])',
+    '$this->students()->increment("n")',
+]);
+
+it('lets a module write through a loaded model', function (): void {
+    $code = 'namespace App\Modules\People\Actions; use App\Modules\People\Models\Student; use Illuminate\Support\Facades\Storage; class A { function f($staff, $role) {
+        $role->delete(); $staff->update(["name" => "x"]); $staff->save(); $this->staff->delete(); $staff->increment("n");
+        $staff->roles()->whereNotIn("role", [])->get()->each(fn ($role) => $role->delete());
+        Student::query()->firstOrCreate(["a" => 1]); Student::create([]); $staff->roles()->create([]);
+        Storage::disk("local")->delete("a.txt"); parent::delete();
+    } }';
+
+    expect(ArchitectureRules::queryWrites([SourceFile::snippet('app/Modules/People/Actions/A.php', $code)]))->toBe([]);
+});
+
+it('uses one database connection: no model declares $connection and nothing names a connection', function (): void {
+    expect(ArchitectureRules::namedConnections(appFiles()))->toBe([]);
+});
+
+it('catches a model with its own connection and a named DB::connection call', function (): void {
+    $problems = implode("\n", ArchitectureRules::namedConnections([
+        SourceFile::snippet('app/Modules/Fees/Models/Fee.php', 'namespace App\Modules\Fees\Models; class Fee extends \Illuminate\Database\Eloquent\Model { protected $connection = "reports"; }'),
+        SourceFile::snippet('app/Platform/Reports/R.php', 'namespace App\Platform\Reports; use Illuminate\Support\Facades\DB; class R { function f() { DB::connection("pgsql_owner")->select("x"); DB::connection()->select("y"); } }'),
+    ]));
+
+    expect($problems)->toContain('Fee.php')->toContain('declares $connection')->toContain('R.php:1 names a database connection');
+    expect(substr_count($problems, "\n"))->toBe(1);
+});
+
 it('makes every ShouldQueue class extend SchoolJob or PlatformJob, and no Mailable or Notification is ShouldQueue', function (): void {
     expect(ClassFinder::classes(['app' => 'App\\']))->not->toBeEmpty();
     expect(ArchitectureRules::queuedClasses(ClassFinder::classes(['app' => 'App\\'])))->toBe([]);
@@ -219,6 +360,19 @@ it('catches a queued class that skips the base jobs and a self-queued mailable o
     expect($problems)->toHaveCount(3);
     expect(implode("\n", $problems))->toContain(BadQueuedJob::class)->toContain(BadQueuedMailable::class)->toContain(BadQueuedNotification::class);
     expect(implode("\n", $problems))->not->toContain(RecordsSchoolJob::class);
+});
+
+it('makes every job constructor call parent::__construct()', function (): void {
+    // SchoolJob captures the school there and both set afterCommit; a constructor that skips it dispatches a
+    // job with no school, or one that survives a rollback.
+    expect(ArchitectureRules::jobConstructors(ClassFinder::classes(['app' => 'App\\'])))->toBe([]);
+});
+
+it('catches a job whose constructor skips the parent', function (): void {
+    $problems = ArchitectureRules::jobConstructors([SkipsParentConstructor::class, RecordsSchoolJob::class, TouchesTenantPlatformJob::class]);
+
+    expect($problems)->toHaveCount(1);
+    expect($problems[0])->toContain(SkipsParentConstructor::class);
 });
 
 it('bans SoftDeletes everywhere, env() outside config, and the Cache facade in Modules', function (): void {
@@ -234,6 +388,10 @@ it('catches SoftDeletes, env() and the Cache facade', function (): void {
     ]))->toHaveCount(3);
     expect(ArchitectureRules::envOutsideConfig([SourceFile::snippet('app/A.php', 'namespace App; class A { function f() { return env("X"); } }')]))->toHaveCount(1);
     expect(ArchitectureRules::cacheFacadeInModules([SourceFile::snippet('app/Modules/Fees/A.php', 'namespace App\Modules\Fees; use Illuminate\Support\Facades\Cache; class A { function f() { Cache::get("x"); } }')]))->toHaveCount(1);
+    // The global alias and the helper are the same cache.
+    expect(ArchitectureRules::cacheFacadeInModules([SourceFile::snippet('app/Modules/Fees/B.php', 'namespace App\Modules\Fees; class B { function f() { \Cache::get("x"); } }')]))->toHaveCount(1);
+    expect(ArchitectureRules::cacheFacadeInModules([SourceFile::snippet('app/Modules/Fees/C.php', 'namespace App\Modules\Fees; class C { function f() { return cache("x"); } }')]))->toHaveCount(1);
+    expect(ArchitectureRules::cacheFacadeInModules([SourceFile::snippet('app/Modules/Fees/D.php', 'namespace App\Modules\Fees; class D { function f() { return cache()->get("x"); } }')]))->toHaveCount(1);
 });
 
 it('bans Carbon::today, today() and now()->toDateString() outside SchoolClock', function (): void {
@@ -249,24 +407,81 @@ it('catches the banned clock calls but not SchoolClock itself', function (): voi
     ]))->toHaveCount(4);
 });
 
+it('catches a date string taken from now() however the chain is written', function (string $expression): void {
+    $code = "namespace App; use Illuminate\\Support\\Carbon; class A { function f(\$tz) { return {$expression}; } }";
+
+    expect(ArchitectureRules::clockCalls([SourceFile::snippet('app/Modules/Fees/A.php', $code)]))->toHaveCount(1);
+})->with([
+    'now($tz)->toDateString()',
+    'now()->setTimezone($tz)->toDateString()',
+    'now("Asia/Thimphu")->startOfDay()->toDateString()',
+    'Carbon::now($tz)->toDateString()',
+]);
+
+it('still lets code format a timestamp or a stored date', function (): void {
+    // format() is left alone: the platform's UTC-day counters (OtpLimiter) legitimately format now('UTC').
+    $code = 'namespace App; class A { function f($m) { return [now("UTC")->format("Y-m-d H:i"), now("UTC")->format("Y-m-d"), $m->joined_on->toDateString(), $m->joined_on->format("Y-m-d"), now()->toDateTimeString()]; } }';
+
+    expect(ArchitectureRules::clockCalls([SourceFile::snippet('app/Modules/Fees/A.php', $code)]))->toBe([]);
+});
+
 // --- Identity and owner internals ----------------------------------------------------------
 
-it('keeps Modules away from UserIdentifier, SchoolLogin, ContactDirectory and the identity_* function names', function (): void {
-    $problems = array_filter(ArchitectureRules::identityAccess(SourceFile::cached(['app/Modules'])));
+/**
+ * The identity-rule findings for the app that mention any of the given words.
+ *
+ * @param  list<string>  $words
+ * @return list<string>
+ */
+function identityProblemsAbout(array $words): array
+{
+    return array_values(array_filter(
+        ArchitectureRules::identityAccess(appFiles()),
+        fn (string $problem): bool => array_any($words, fn (string $word): bool => str_contains($problem, $word)),
+    ));
+}
 
-    expect($problems)->toBe([]);
+it('keeps Modules away from UserIdentifier, SchoolLogin, ContactDirectory and the identity_* function names', function (): void {
+    expect(ArchitectureRules::identityAccess(SourceFile::cached(['app/Modules'])))->toBe([]);
 });
 
 it('lets only Platform\\Identity reference UserIdentifier and the identity_* function names', function (): void {
-    expect(ArchitectureRules::identityAccess(appFiles()))->toBe([]);
+    expect(identityProblemsAbout(['UserIdentifier', 'LoginCode', 'identity_*', 'user_identifiers', 'login_codes']))->toBe([]);
 });
 
 it('lets only Platform\\Identity and Platform\\Authorization reference SchoolLogin', function (): void {
-    expect(ArchitectureRules::identityAccess(appFiles()))->toBe([]);
+    expect(identityProblemsAbout(['SchoolLogin', 'school_logins']))->toBe([]);
 });
 
 it('lets only Platform\\Owner reference owner_usage_counts and support_grants_active', function (): void {
+    expect(identityProblemsAbout(['owner_usage_counts', 'support_grants_active']))->toBe([]);
+});
+
+it('keeps the school setting in Platform\\Tenancy and Platform\\Database', function (): void {
+    expect(identityProblemsAbout(['app.school_id', 'set_config']))->toBe([]);
+    // Nothing else is left over: the four filters above cover every finding the rule can make.
     expect(ArchitectureRules::identityAccess(appFiles()))->toBe([]);
+});
+
+it('catches the global identity tables, LoginCode and the school setting used in the wrong place', function (): void {
+    $problems = implode("\n", ArchitectureRules::identityAccess([
+        SourceFile::snippet('app/Modules/People/A.php', 'namespace App\Modules\People; use App\Platform\Identity\Models\LoginCode; class A { const Q = "select value from user_identifiers"; const R = "delete from login_codes"; }'),
+        SourceFile::snippet('app/Modules/People/B.php', 'namespace App\Modules\People; class B { const Q = "select set_config(\'app.school_id\', ?, false)"; }'),
+        SourceFile::snippet('app/Platform/Http/C.php', 'namespace App\Platform\Http; use App\Platform\Identity\Models\LoginCode; class C { const Q = "select current_setting(\'app.school_id\')"; }'),
+        SourceFile::snippet('app/Platform/Identity/Ok.php', 'namespace App\Platform\Identity; use App\Platform\Identity\Models\LoginCode; class Ok { const Q = "select * from user_identifiers join login_codes on true"; }'),
+        SourceFile::snippet('app/Platform/Tenancy/Ok.php', 'namespace App\Platform\Tenancy; class Ok { const Q = "select set_config(\'app.school_id\', ?, false)"; }'),
+        SourceFile::snippet('database/migrations/2026_01_01_000000_ok.php', 'return new class { const T = "user_identifiers"; const U = "login_codes"; };'),
+    ]));
+
+    expect($problems)
+        ->toContain('app/Modules/People/A.php:1 module code uses LoginCode')
+        ->toContain('app/Modules/People/A.php names the user_identifiers table')
+        ->toContain('app/Modules/People/A.php names the login_codes table')
+        ->toContain('app/Modules/People/B.php touches the app.school_id setting')
+        ->toContain('app/Platform/Http/C.php:1 only Platform\\Identity may use LoginCode')
+        ->toContain('app/Platform/Http/C.php touches the app.school_id setting');
+    expect($problems)->not->toContain('Ok.php');
+    expect($problems)->not->toContain('_ok.php');
 });
 
 it('catches identity and owner internals used in the wrong place', function (): void {
@@ -354,4 +569,50 @@ it('catches the banned word in every identifier form, and skips missing director
     }
 
     expect($problems)->toHaveCount(1);
+});
+
+// --- Translations --------------------------------------------------------------------------
+
+it('has every translation key the app uses in lang/en.json', function (): void {
+    $files = SourceFile::cached(['app']);
+
+    expect(ArchitectureRules::translationKeys($files, [resource_path('views')], base_path('lang/en.json'))['used'])->not->toBeEmpty();
+    expect(ArchitectureRules::translationKeys($files, [resource_path('views')], base_path('lang/en.json'))['problems'])->toBe([]);
+});
+
+it('catches a missing translation key, in PHP, in a FieldError and in a Blade view', function (): void {
+    $directory = sys_get_temp_dir().'/sms-lang-'.bin2hex(random_bytes(4));
+    mkdir($directory);
+    file_put_contents($directory.'/en.json', json_encode(['known.key' => 'Known', 'people.student.name_required' => 'Enter a name.']));
+    file_put_contents($directory.'/view.blade.php', "{{ __('known.key') }} {!! __('view.missing', ['a' => 1]) !!} @lang('view.also_missing')");
+
+    $files = [SourceFile::snippet('app/Modules/People/Actions/A.php', 'namespace App\Modules\People\Actions; use App\Platform\Http\FieldError; class A { function f($field) {
+        __("known.key"); __("php.missing"); trans("trans.missing"); __($field);
+        throw new FieldError("name", "people.student.name_required");
+        throw new FieldError("name", "people.student.x_invalid");
+        throw new FieldError($field, "people.student.{$field}_invalid");
+    } }')];
+
+    try {
+        $result = ArchitectureRules::translationKeys($files, [$directory], $directory.'/en.json');
+    } finally {
+        exec('rm -rf '.escapeshellarg($directory));
+    }
+
+    $problems = implode("\n", $result['problems']);
+
+    expect($result['problems'])->toHaveCount(6);
+    expect($problems)->toContain('[php.missing]')->toContain('[trans.missing]')->toContain('[people.student.x_invalid]')
+        ->toContain('[view.missing]')->toContain('[view.also_missing]')
+        ->toContain('FieldError with a key that is not a string literal');
+    expect($problems)->not->toContain('[known.key]');
+    expect($problems)->not->toContain('[people.student.name_required]');
+});
+
+// --- Class discovery -----------------------------------------------------------------------
+
+it('refuses a file whose class is not the one its path promises', function (): void {
+    // Such a class would silently drop out of every walker (models, components, jobs).
+    expect(fn () => ClassFinder::classes(['tests/Fixtures/Misnamed' => 'Tests\\Fixtures\\Misnamed\\']))
+        ->toThrow(LogicException::class, 'tests/Fixtures/Misnamed/Wrong.php declares [Tests\\Fixtures\\Misnamed\\Other]');
 });

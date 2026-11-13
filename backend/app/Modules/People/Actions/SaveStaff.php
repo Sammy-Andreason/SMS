@@ -96,7 +96,7 @@ final readonly class SaveStaff
         $attributes = [];
 
         if (array_key_exists('name', $data) || ! $exists) {
-            $name = self::text($data['name'] ?? null, 'name');
+            $name = self::text($data['name'] ?? null, new FieldError('name', 'people.staff.name_invalid'));
             $attributes['name'] = $name ?? throw new FieldError('name', 'people.staff.name_required');
         }
 
@@ -109,7 +109,7 @@ final readonly class SaveStaff
         }
 
         if (array_key_exists('staff_no', $data)) {
-            $attributes['staff_no'] = self::text($data['staff_no'], 'staff_no');
+            $attributes['staff_no'] = self::text($data['staff_no'], new FieldError('staff_no', 'people.staff.staff_no_invalid'));
         }
 
         if (array_key_exists('joined_on', $data)) {
@@ -119,11 +119,11 @@ final readonly class SaveStaff
         return $attributes;
     }
 
-    /** Trimmed, or null when blank. */
-    private static function text(mixed $value, string $field): ?string
+    /** Trimmed, or null when blank. Throws $invalid for anything that is not text. */
+    private static function text(mixed $value, FieldError $invalid): ?string
     {
         if ($value !== null && ! is_string($value)) {
-            throw new FieldError($field, "people.staff.{$field}_invalid");
+            throw $invalid;
         }
 
         $value = $value === null ? '' : trim($value);

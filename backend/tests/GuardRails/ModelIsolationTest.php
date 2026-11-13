@@ -2,7 +2,15 @@
 
 declare(strict_types=1);
 
+use App\Modules\People\Models\Guardian;
+use App\Modules\People\Models\Staff;
+use App\Modules\People\Models\StaffRole;
+use App\Modules\People\Models\Student;
+use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Database\Classified;
+use App\Platform\Database\GlobalTables;
+use App\Platform\Database\SchemaInspector;
+use App\Platform\Identity\Models\SchoolLogin;
 use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\QueryException;
@@ -103,6 +111,40 @@ function rejectsForeignSchoolInsert(string $class): bool
 }
 
 /**
+ * Tenant tables (not global, not fixtures) that are not the table of exactly one of the given models.
+ *
+ * @param  list<string>  $tables
+ * @param  list<class-string<Model>>  $models
+ * @return list<string>
+ */
+function tenantTablesWithoutOneModel(array $tables, array $models): array
+{
+    $byTable = [];
+    foreach ($models as $class) {
+        $byTable[(new $class)->getTable()][] = $class;
+    }
+
+    $problems = [];
+    foreach ($tables as $table) {
+        if (in_array($table, GlobalTables::ALL, true) || str_starts_with($table, 'fixture_')) {
+            continue;
+        }
+
+        $found = $byTable[$table] ?? [];
+
+        if ($found === []) {
+            $problems[] = "tenant table [{$table}] has no model, so the isolation checks never run on it";
+        } elseif (count($found) > 1) {
+            $problems[] = "tenant table [{$table}] has ".count($found).' models ('.implode(', ', $found).'); it needs exactly one';
+        }
+    }
+
+    sort($problems);
+
+    return $problems;
+}
+
+/**
  * The tenant models that fail a check. Discovered at run time; empty until the first tenant model
  * arrives, which is why the fixture controls below prove each check can fail. (A Pest dataset would
  * error on the empty set.)
@@ -133,6 +175,25 @@ it('rejects inserting it with school B\'s school_id while in school A', function
 
 it('carries a Classified attribute', function (): void {
     expect(tenantModelsFailing(modelIsClassified(...)))->toBe([]);
+});
+
+it('walks the tenant models that exist', function (): void {
+    // A floor: an empty or shrunken walk would pass every check above.
+    expect(ModelWalker::tenantModels())->toContain(Staff::class, Guardian::class, Student::class, StaffRole::class, SchoolLogin::class, AuditEvent::class);
+});
+
+it('has exactly one walked tenant model for every tenant table', function (): void {
+    // Without a model a tenant table gets the static schema checks but none of the isolation checks above.
+    expect(tenantTablesWithoutOneModel(SchemaInspector::tableNames(), ModelWalker::tenantModels()))->toBe([]);
+});
+
+it('catches a tenant table with no model, and one with two', function (): void {
+    $problems = tenantTablesWithoutOneModel(['schools', 'staff', 'guardians', 'orphans', 'fixture_parents'], [Staff::class, Guardian::class, Guardian::class]);
+
+    expect($problems)->toBe([
+        'tenant table [guardians] has 2 models ('.Guardian::class.', '.Guardian::class.'); it needs exactly one',
+        'tenant table [orphans] has no model, so the isolation checks never run on it',
+    ]);
 });
 
 it('finds no tenant-table model that is missing BelongsToSchool', function (): void {

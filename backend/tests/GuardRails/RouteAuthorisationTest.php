@@ -82,7 +82,8 @@ it('allows and denies each role exactly as the role-permission map says', functi
     $registry = app(PermissionRegistry::class);
 
     $routes = RouteWalker::probeableRoutes();
-    expect($routes)->toHaveCount(3); // the fixture routes; a broken walker finds none
+    // The three fixture routes at least (a broken walker finds none), plus every real school route.
+    expect(count($routes))->toBeGreaterThanOrEqual(3);
 
     $wrong = [];
     foreach ($routes as $route) {

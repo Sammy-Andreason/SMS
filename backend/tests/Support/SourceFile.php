@@ -150,6 +150,26 @@ final class SourceFile
     }
 
     /**
+     * Static calls with how many arguments each was given.
+     *
+     * @return list<array{class: string, method: string, line: int, arguments: int}>
+     */
+    public function staticCallsWithArguments(): array
+    {
+        $calls = [];
+
+        foreach ($this->find(StaticCall::class) as $call) {
+            if ($call instanceof StaticCall && $call->class instanceof Name && $call->name instanceof Identifier) {
+                $resolved = $call->class->getAttribute('resolvedName');
+                $class = $resolved instanceof Name ? $resolved->toString() : $call->class->toString();
+                $calls[] = ['class' => ltrim($class, '\\'), 'method' => $call->name->toString(), 'line' => $call->getStartLine(), 'arguments' => count($call->args)];
+            }
+        }
+
+        return $calls;
+    }
+
+    /**
      * Instance method calls, with the receiver when it is itself a call (to spot `now()->toDateString()`).
      *
      * @return list<array{method: string, line: int, receiver: string|null}>
@@ -173,6 +193,141 @@ final class SourceFile
         }
 
         return $calls;
+    }
+
+    /**
+     * Instance method calls with the root of the chain they hang off. `$a->b()->c()` gives, for `c`, root
+     * `variable` at depth 1; `Model::query()->where()->update()` gives, for `update`, root
+     * `static:App\...\Model::query` at depth 1; `now()->toDateString()` gives root `function:now` at depth 0.
+     *
+     * @return list<array{method: string, line: int, root: string, depth: int}> depth: calls between root and this one
+     */
+    public function chainedCalls(): array
+    {
+        $calls = [];
+
+        foreach ($this->find(Node\Expr\CallLike::class) as $call) {
+            if (! ($call instanceof MethodCall || $call instanceof NullsafeMethodCall) || ! $call->name instanceof Identifier) {
+                continue;
+            }
+
+            $node = $call->var;
+            $depth = 0;
+
+            while ($node instanceof MethodCall || $node instanceof NullsafeMethodCall) {
+                $depth++;
+                $node = $node->var;
+            }
+
+            if ($node instanceof StaticCall && $node->class instanceof Name && $node->name instanceof Identifier) {
+                $resolved = $node->class->getAttribute('resolvedName');
+                $class = $resolved instanceof Name ? $resolved->toString() : $node->class->toString();
+                $root = 'static:'.ltrim($class, '\\').'::'.$node->name->toString();
+            } elseif ($node instanceof FuncCall && $node->name instanceof Name) {
+                $root = 'function:'.$node->name->getLast();
+            } elseif ($node instanceof Node\Expr\Variable || $node instanceof Node\Expr\PropertyFetch || $node instanceof Node\Expr\StaticPropertyFetch) {
+                $root = 'variable';
+            } else {
+                $root = 'other';
+            }
+
+            $calls[] = ['method' => $call->name->toString(), 'line' => $call->getStartLine(), 'root' => $root, 'depth' => $depth];
+        }
+
+        return $calls;
+    }
+
+    /**
+     * Calls of `__()`, `trans()` and `trans_choice()`: the key when it is a string literal, else null.
+     *
+     * @return list<array{key: string|null, line: int}>
+     */
+    public function translationCalls(): array
+    {
+        $calls = [];
+
+        foreach ($this->find(FuncCall::class) as $call) {
+            if ($call instanceof FuncCall && $call->name instanceof Name && in_array($call->name->getLast(), ['__', 'trans', 'trans_choice'], true)) {
+                $first = $call->args[0] ?? null;
+                $value = $first instanceof Node\Arg ? $first->value : null;
+                $calls[] = ['key' => $value instanceof String_ ? $value->value : null, 'line' => $call->getStartLine()];
+            }
+        }
+
+        return $calls;
+    }
+
+    /**
+     * `new X(...)` and `X::make(...)`-free constructions of a class, with one argument's literal string value
+     * (null when that argument is missing or not a literal).
+     *
+     * @return list<array{literal: string|null, line: int}>
+     */
+    public function constructions(string $class, int $argument): array
+    {
+        $found = [];
+
+        foreach ($this->find(Node\Expr\New_::class) as $new) {
+            if (! $new instanceof Node\Expr\New_ || ! $new->class instanceof Name) {
+                continue;
+            }
+
+            $resolved = $new->class->getAttribute('resolvedName');
+            $name = $resolved instanceof Name ? $resolved->toString() : $new->class->toString();
+
+            if (ltrim($name, '\\') !== $class) {
+                continue;
+            }
+
+            $arg = $new->args[$argument] ?? null;
+            $value = $arg instanceof Node\Arg ? $arg->value : null;
+            $found[] = ['literal' => $value instanceof String_ ? $value->value : null, 'line' => $new->getStartLine()];
+        }
+
+        return $found;
+    }
+
+    /**
+     * Names of the properties the file's classes declare (not promoted ones).
+     *
+     * @return list<array{name: string, line: int}>
+     */
+    public function declaredProperties(): array
+    {
+        $found = [];
+
+        foreach ($this->find(Node\Stmt\Property::class) as $property) {
+            if ($property instanceof Node\Stmt\Property) {
+                foreach ($property->props as $item) {
+                    $found[] = ['name' => $item->name->toString(), 'line' => $property->getStartLine()];
+                }
+            }
+        }
+
+        return $found;
+    }
+
+    /** Whether the first class's constructor calls parent::__construct(); null when it declares no constructor. */
+    public function constructorCallsParent(): ?bool
+    {
+        foreach ($this->find(Class_::class) as $class) {
+            $constructor = $class instanceof Class_ ? $class->getMethod('__construct') : null;
+
+            if ($constructor === null) {
+                return null;
+            }
+
+            foreach ((new NodeFinder)->findInstanceOf($constructor->stmts ?? [], StaticCall::class) as $call) {
+                if ($call->class instanceof Name && $call->class->toString() === 'parent'
+                    && $call->name instanceof Identifier && $call->name->toString() === '__construct') {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        return null;
     }
 
     /**
@@ -241,7 +396,10 @@ final class SourceFile
             }
 
             foreach ($constructor->params as $param) {
-                if (($param->flags & Class_::MODIFIER_PUBLIC) !== 0 && $param->var instanceof Node\Expr\Variable && is_string($param->var->name)) {
+                // Promoted when it has any modifier; public unless marked private or protected (`readonly string $id` is public).
+                $hidden = ($param->flags & (Class_::MODIFIER_PRIVATE | Class_::MODIFIER_PROTECTED)) !== 0;
+
+                if ($param->flags !== 0 && ! $hidden && $param->var instanceof Node\Expr\Variable && is_string($param->var->name)) {
                     $found[] = ['name' => $param->var->name, 'locked' => self::hasAttribute($param->attrGroups, $attribute), 'line' => $param->getStartLine()];
                 }
             }

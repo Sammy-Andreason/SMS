@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Tests\Support;
 
+use LogicException;
+
 /**
  * Maps PHP files under a root directory to the classes they declare, by PSR-4 convention.
  */
@@ -32,6 +34,12 @@ final class ClassFinder
                 }
 
                 $class = $namespace.str_replace('/', '\\', substr($relative, 0, -4));
+                $declared = $file->className();
+
+                // A typo in a namespace or class name would otherwise drop the class from every walker, silently.
+                if ($declared !== null && $declared !== $class) {
+                    throw new LogicException("{$file->path} declares [{$declared}], but its path makes it [{$class}].");
+                }
 
                 if (class_exists($class)) {
                     $classes[] = $class;

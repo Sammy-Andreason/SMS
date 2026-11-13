@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 use App\Platform\Authorization\Role;
 use Illuminate\Routing\Route;
+use Illuminate\Support\Facades\Route as RouteFacade;
 use Laravel\Sanctum\Sanctum;
+use Tests\Fixtures\Http\FixtureThingController;
+use Tests\Fixtures\Models\FixtureParent;
 use Tests\Support\ActsInSchool;
 use Tests\Support\Fixtures;
 use Tests\Support\RouteWalker;
@@ -36,12 +39,34 @@ function probedUris(): array
     return $uris;
 }
 
-/** The fixture routes the dynamic walks must reach; if the walker breaks, this list does not match. */
+/** The fixture routes the dynamic walks must reach; if the walker breaks, these are missing from what it probes. */
 const PROBED_FIXTURE_ROUTES = [
     'GET api/v1/schools/{school}/fixture/things',
     'GET api/v1/schools/{school}/fixture/things/{thing}',
     'POST api/v1/schools/{school}/fixture/things',
 ];
+
+/**
+ * Every real (non-fixture) school route as "METHOD uri", worked out from the router alone and not from
+ * RouteWalker::probeableRoutes(), so a walker that skips a real route is caught. Empty until the first module
+ * adds a school route; from then on each one must be probed with no edit to these tests.
+ *
+ * @return list<string>
+ */
+function realSchoolRouteUris(): array
+{
+    $uris = [];
+
+    foreach (RouteFacade::getRoutes()->getRoutes() as $route) {
+        if (in_array('school', $route->parameterNames(), true) && ! str_contains($route->uri(), '/fixture')) {
+            $uris[] = RouteWalker::method($route).' '.$route->uri();
+        }
+    }
+
+    sort($uris);
+
+    return $uris;
+}
 
 it('puts every school route under the API or web school prefix', function (): void {
     $strays = array_values(array_filter(
@@ -52,13 +77,16 @@ it('puts every school route under the API or web school prefix', function (): vo
     expect($strays)->toBe([]);
 });
 
-it('finds the fixture routes (the router reports `{school:slug}` as `{school}`) with a school parameter and no others', function (): void {
+it('finds the fixture routes (the router reports `{school:slug}` as `{school}`) with a school parameter', function (): void {
+    $before = array_map(fn ($route): string => $route->uri(), RouteWalker::schoolRoutes());
     Fixtures::enable();
 
     $uris = array_map(fn ($route): string => $route->uri(), RouteWalker::schoolRoutes());
-    sort($uris);
+    $fixtures = array_values(array_filter($uris, fn (string $uri): bool => str_contains($uri, '/fixture')));
+    sort($fixtures);
 
-    expect($uris)->toBe([
+    // Exactly these fixtures (the public fixture route has no school parameter and must be left out) ...
+    expect($fixtures)->toBe([
         'api/v1/schools/{school}/fixture/guarded',
         'api/v1/schools/{school}/fixture/things',
         'api/v1/schools/{school}/fixture/things',
@@ -66,6 +94,52 @@ it('finds the fixture routes (the router reports `{school:slug}` as `{school}`) 
         'api/v1/schools/{school}/fixture/unguarded',
         's/{school}/fixture',
     ]);
+    // ... on top of the real school routes, none of which is a fixture.
+    expect(array_values(array_diff($uris, $fixtures)))->toBe($before);
+});
+
+it('probes every real school route and every fixture route in the dynamic walks', function (): void {
+    Fixtures::enable();
+
+    $probed = probedUris();
+
+    foreach ([...PROBED_FIXTURE_ROUTES, ...realSchoolRouteUris()] as $uri) {
+        expect($probed)->toContain($uri);
+    }
+});
+
+it('would notice a real school route the dynamic walks do not reach', function (): void {
+    // Canary for the test above: a route on the real prefix that fails the static checks is not probeable.
+    RouteFacade::get('api/v1/schools/{school}/canary/unprobed', fn (): string => 'x');
+
+    expect(realSchoolRouteUris())->toContain('GET api/v1/schools/{school}/canary/unprobed');
+    expect(probedUris())->not->toContain('GET api/v1/schools/{school}/canary/unprobed');
+});
+
+it('binds every other parameter of a school route to a typed model, so the 404 probe cannot be dodged', function (): void {
+    Fixtures::enable();
+
+    $untyped = [];
+    foreach (RouteWalker::schoolRoutes() as $route) {
+        foreach (RouteWalker::untypedParameters($route) as $name) {
+            $untyped[] = "/{$route->uri()} takes {{$name}} without a typed model";
+        }
+    }
+
+    expect($untyped)->toBe([]);
+});
+
+it('catches a route parameter that is not a typed model', function (): void {
+    $typed = new Route(['GET'], 'api/v1/schools/{school}/fixture/things/{thing}', [FixtureThingController::class, 'show']);
+    $string = new Route(['GET'], 'api/v1/schools/{school}/things/{thing}', fn (string $thing): string => $thing);
+    $missing = new Route(['GET'], 'api/v1/schools/{school}/things/{thing}/{part}', fn (FixtureParent $thing): string => 'x');
+
+    expect(RouteWalker::untypedParameters($typed))->toBe([])
+        ->and(RouteWalker::untypedParameters($string))->toBe(['thing'])
+        ->and(RouteWalker::untypedParameters($missing))->toBe(['part']);
+
+    [$a] = twoSchools();
+    expect(fn () => RouteWalker::pathFor($string, $a))->toThrow(LogicException::class, '{thing}');
 });
 
 it('runs every school route through a tenant middleware', function (): void {
@@ -86,7 +160,8 @@ it('answers 403 or 404 to a user of another school', function (): void {
     [$a, $b] = twoSchools();
     $insider = ActsInSchool::userWithRole($a, Role::SchoolAdmin);
     $outsider = ActsInSchool::userWithRole($b, Role::SchoolAdmin);
-    expect(probedUris())->toBe(PROBED_FIXTURE_ROUTES);
+    // What is probed is checked by 'probes every real school route and every fixture route'.
+    expect(RouteWalker::probeableRoutes())->not->toBeEmpty();
 
     $leaks = [];
     foreach (RouteWalker::probeableRoutes() as $route) {
@@ -140,6 +215,7 @@ it('answers 404 when a model parameter belongs to another school', function (): 
         }
     }
 
-    expect($probed)->toBe(['GET api/v1/schools/{school}/fixture/things/{thing}'])
+    // The fixture route with a model parameter proves the walk ran; real routes with one are probed too.
+    expect($probed)->toContain('GET api/v1/schools/{school}/fixture/things/{thing}')
         ->and($leaks)->toBe([]);
 });

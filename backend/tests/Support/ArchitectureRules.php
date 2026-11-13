@@ -30,7 +30,19 @@ final class ArchitectureRules
     private const array WRITE_STATIC_METHODS = ['create', 'forceCreate', 'insert', 'upsert', 'updateOrCreate', 'firstOrCreate', 'destroy'];
 
     /** @var list<string> */
-    private const array IDENTITY_CLASSES = ['UserIdentifier', 'SchoolLogin', 'ContactDirectory'];
+    private const array IDENTITY_CLASSES = ['UserIdentifier', 'SchoolLogin', 'ContactDirectory', 'LoginCode'];
+
+    /** Global identity tables with no RLS: a query on them from anywhere else is a cross-school contact lookup. */
+    private const array IDENTITY_TABLES = ['user_identifiers', 'login_codes'];
+
+    /** The only files outside Platform\Identity that may name those tables (the list of global tables). */
+    private const array IDENTITY_TABLE_LISTS = ['app/Platform/Database/GlobalTables.php'];
+
+    /** DB facade methods a module may call: neither reads nor writes a table. */
+    private const array DB_METHODS_ALLOWED_IN_MODULES = ['transaction', 'afterCommit'];
+
+    /** Query-builder writes: they fire no model events, so they skip the audit and the login reconciliation. */
+    private const array QUERY_WRITE_METHODS = ['update', 'delete', 'insert', 'upsert', 'insertOrIgnore', 'increment', 'decrement', 'truncate'];
 
     /** @var list<string> */
     private const array OWNER_FUNCTIONS = ['owner_usage_counts', 'support_grants_active'];
@@ -111,10 +123,13 @@ final class ArchitectureRules
 
         foreach ($modules as $module) {
             foreach (SourceFile::in([$module['directory'].'/Models']) as $file) {
+                $reported = [];
+
                 foreach ($file->references() as $reference) {
                     $other = self::moduleOf($reference['name'], $modules);
 
-                    if ($other !== null && $other['key'] !== $module['key']) {
+                    if ($other !== null && $other['key'] !== $module['key'] && ! isset($reported[$reference['name']])) {
+                        $reported[$reference['name']] = true;
                         $problems[] = "{$file->path}:{$reference['line']} model in [{$module['key']}] uses [{$reference['name']}] from [{$other['key']}]";
                     }
                 }
@@ -215,7 +230,9 @@ final class ArchitectureRules
     }
 
     /**
-     * DB::table, DB::statement and withoutGlobalScope only in Platform and the Queries directories.
+     * The DB facade (every method but transaction and afterCommit) and withoutGlobalScope only in Platform and
+     * the Queries directories. A module reads and writes through its models, so the school scope, the audit and
+     * the login reconciliation all apply.
      *
      * @param  list<SourceFile>  $files
      * @return list<string>
@@ -225,12 +242,12 @@ final class ArchitectureRules
         $problems = [];
 
         foreach ($files as $file) {
-            if (str_starts_with($file->path, 'app/Platform/') || in_array('Queries', explode('/', $file->path), true)) {
+            if (self::mayQueryDirectly($file)) {
                 continue;
             }
 
             foreach ($file->staticCalls() as $call) {
-                if (self::last($call['class']) === 'DB' && in_array($call['method'], ['table', 'statement', 'unprepared'], true)) {
+                if (self::last($call['class']) === 'DB' && ! in_array($call['method'], self::DB_METHODS_ALLOWED_IN_MODULES, true)) {
                     $problems[] = "{$file->path}:{$call['line']} calls DB::{$call['method']}() outside Platform and Queries";
                 }
             }
@@ -249,6 +266,92 @@ final class ArchitectureRules
         }
 
         return $problems;
+    }
+
+    /**
+     * No query-builder write outside Platform and the Queries directories: update, delete, insert, upsert,
+     * insertOrIgnore, increment, decrement or truncate reached through `Model::query()`, `Model::where...`, a
+     * static call on the model, or a relation or builder returned by another call. Such a write fires no model
+     * events. A call on a loaded model (`$staff->update()`, `$role->delete()`) is fine.
+     *
+     * Known limit: a builder kept in a variable or property first (`$query = Staff::query(); $query->update()`)
+     * looks like a loaded model and is not flagged.
+     *
+     * @param  list<SourceFile>  $files
+     * @return list<string>
+     */
+    public static function queryWrites(array $files): array
+    {
+        $problems = [];
+
+        foreach ($files as $file) {
+            if (self::mayQueryDirectly($file)) {
+                continue;
+            }
+
+            foreach ($file->chainedCalls() as $call) {
+                if (! in_array($call['method'], self::QUERY_WRITE_METHODS, true)) {
+                    continue;
+                }
+
+                $static = str_starts_with($call['root'], 'static:') ? substr($call['root'], strlen('static:')) : null;
+
+                // Facades (Storage::disk()->delete(), ...) are not models; the DB facade has its own rule.
+                if ($static !== null && str_starts_with($static, 'Illuminate\\Support\\Facades\\')) {
+                    continue;
+                }
+
+                if ($static !== null || $call['depth'] > 0) {
+                    $problems[] = "{$file->path}:{$call['line']} writes with ->{$call['method']}() on a query, which fires no model events; write through a loaded model, or move it to a Queries class";
+                }
+            }
+
+            foreach ($file->staticCalls() as $call) {
+                $class = self::last($call['class']);
+
+                if (in_array($call['method'], self::QUERY_WRITE_METHODS, true)
+                    && ! in_array($class, ['parent', 'self', 'static', 'DB'], true)
+                    && ! str_starts_with($call['class'], 'Illuminate\\Support\\Facades\\')) {
+                    $problems[] = "{$file->path}:{$call['line']} writes with {$class}::{$call['method']}(), which fires no model events; write through a loaded model, or move it to a Queries class";
+                }
+            }
+        }
+
+        return $problems;
+    }
+
+    /**
+     * One database connection: no class under app/ declares a `$connection` property (a model on another
+     * connection would carry no school setting), and nothing asks the DB facade for a connection by name.
+     *
+     * @param  list<SourceFile>  $files  files under app/
+     * @return list<string>
+     */
+    public static function namedConnections(array $files): array
+    {
+        $problems = [];
+
+        foreach ($files as $file) {
+            foreach ($file->declaredProperties() as $property) {
+                if ($property['name'] === 'connection') {
+                    $problems[] = "{$file->path}:{$property['line']} declares \$connection; every model uses the default connection";
+                }
+            }
+
+            foreach ($file->staticCallsWithArguments() as $call) {
+                if (self::last($call['class']) === 'DB' && $call['method'] === 'connection' && $call['arguments'] > 0) {
+                    $problems[] = "{$file->path}:{$call['line']} names a database connection; app code uses the default one";
+                }
+            }
+        }
+
+        return $problems;
+    }
+
+    /** Platform and the Queries directories may query the database directly. */
+    private static function mayQueryDirectly(SourceFile $file): bool
+    {
+        return str_starts_with($file->path, 'app/Platform/') || in_array('Queries', explode('/', $file->path), true);
     }
 
     /**
@@ -274,6 +377,35 @@ final class ArchitectureRules
                 $problems[] = "[{$class}] is a Mailable or Notification that implements ShouldQueue; queue a job that sends it";
             } elseif (! $reflection->isSubclassOf(SchoolJob::class) && ! $reflection->isSubclassOf(PlatformJob::class)) {
                 $problems[] = "[{$class}] is ShouldQueue but extends neither SchoolJob nor PlatformJob";
+            }
+        }
+
+        return $problems;
+    }
+
+    /**
+     * Every SchoolJob or PlatformJob subclass that declares a constructor calls parent::__construct() in it
+     * (that is where the school is captured and afterCommit is set).
+     *
+     * @param  list<class-string>  $classes
+     * @return list<string>
+     */
+    public static function jobConstructors(array $classes): array
+    {
+        $problems = [];
+
+        foreach ($classes as $class) {
+            $reflection = new ReflectionClass($class);
+
+            if (! $reflection->isSubclassOf(SchoolJob::class) && ! $reflection->isSubclassOf(PlatformJob::class)) {
+                continue;
+            }
+
+            $path = (string) $reflection->getFileName();
+            $source = new SourceFile(ltrim(substr($path, strlen(SourceFile::root())), '/'), (string) file_get_contents($path));
+
+            if ($source->constructorCallsParent() === false) {
+                $problems[] = "[{$class}] has a constructor that does not call parent::__construct()";
             }
         }
 
@@ -338,10 +470,17 @@ final class ArchitectureRules
 
         foreach ($files as $file) {
             foreach ($file->references() as $reference) {
-                if ($reference['name'] === 'Illuminate\Support\Facades\Cache') {
+                // The facade by its full name, or by the global `\Cache` alias.
+                if (in_array($reference['name'], ['Illuminate\\Support\\Facades\\Cache', 'Cache'], true)) {
                     $problems[] = "{$file->path}:{$reference['line']} uses the Cache facade in a module";
 
                     break;
+                }
+            }
+
+            foreach ($file->functionCalls() as $call) {
+                if ($call['name'] === 'cache') {
+                    $problems[] = "{$file->path}:{$call['line']} calls cache() in a module";
                 }
             }
         }
@@ -376,10 +515,11 @@ final class ArchitectureRules
                 }
             }
 
-            foreach ($file->methodCalls() as $call) {
-                if ($call['method'] === 'toDateString' && $call['receiver'] !== null
-                    && preg_match('/^(now\(\)|today\(\)|\w+::(now|today)\(\))$/', $call['receiver']) === 1) {
-                    $problems[] = "{$file->path}:{$call['line']} calls {$call['receiver']}->toDateString(); use SchoolClock::today()";
+            // Anywhere down a chain that starts at now() or today(): now($tz)->startOfDay()->toDateString().
+            foreach ($file->chainedCalls() as $call) {
+                if ($call['method'] === 'toDateString'
+                    && preg_match('/^(function:(now|today)|static:.*(Carbon|CarbonImmutable|Date)::(now|today))$/', $call['root']) === 1) {
+                    $problems[] = "{$file->path}:{$call['line']} takes a date string from the clock; use SchoolClock::today()";
                 }
             }
         }
@@ -414,8 +554,8 @@ final class ArchitectureRules
                     $problems[] = "{$file->path}:{$reference['line']} module code uses {$short}";
                 } elseif ($short === 'SchoolLogin' && ! $inIdentity && ! $inAuthorisation) {
                     $problems[] = "{$file->path}:{$reference['line']} only Platform\\Identity and Platform\\Authorization may use SchoolLogin";
-                } elseif ($short === 'UserIdentifier' && ! $inIdentity) {
-                    $problems[] = "{$file->path}:{$reference['line']} only Platform\\Identity may use UserIdentifier";
+                } elseif (in_array($short, ['UserIdentifier', 'LoginCode'], true) && ! $inIdentity) {
+                    $problems[] = "{$file->path}:{$reference['line']} only Platform\\Identity may use {$short}";
                 }
             }
 
@@ -426,7 +566,20 @@ final class ArchitectureRules
             // Migrations may name the table (they create it, or point a foreign key at it).
             $inMigrations = str_contains($file->path, '/Database/Migrations/') || str_starts_with($file->path, 'database/migrations/');
 
+            $inTenancy = str_starts_with($file->path, 'app/Platform/Tenancy/') || str_starts_with($file->path, 'app/Platform/Database/');
+
             foreach ($file->strings() as $string) {
+                foreach (self::IDENTITY_TABLES as $table) {
+                    if (preg_match('/\b'.$table.'\b/', $string) === 1 && ! $inIdentity && ! $inMigrations && ! in_array($file->path, self::IDENTITY_TABLE_LISTS, true)) {
+                        $problems[] = "{$file->path} names the {$table} table; only Platform\\Identity may";
+                    }
+                }
+
+                // The RLS setting is written by CurrentSchool and read by the policy the tenant() macro creates.
+                if ((str_contains($string, 'app.school_id') || preg_match('/\bset_config\b/', $string) === 1) && ! $inTenancy) {
+                    $problems[] = "{$file->path} touches the app.school_id setting; only Platform\\Tenancy and Platform\\Database may";
+                }
+
                 if (preg_match('/\bschool_logins\b/', $string) === 1 && ! $inIdentity && ! $inAuthorisation && ! $inMigrations) {
                     $problems[] = "{$file->path} names the school_logins table; only Platform\\Identity and Platform\\Authorization may";
                 }
@@ -490,7 +643,8 @@ final class ArchitectureRules
     }
 
     /**
-     * Public properties whose name ends in Id or _id must be #[Locked].
+     * Public properties that hold an id must be #[Locked]: `id`, `*Id`, `*_id`, and the list forms `*Ids` and
+     * `*_ids`, declared or promoted in the constructor.
      *
      * @return list<string>
      */
@@ -499,12 +653,113 @@ final class ArchitectureRules
         $problems = [];
 
         foreach ($file->publicProperties(Locked::class) as $property) {
-            if (! $property['locked'] && (str_ends_with($property['name'], 'Id') || str_ends_with($property['name'], '_id'))) {
+            if (! $property['locked'] && preg_match('/^id$|(Id|_id)s?$/', $property['name']) === 1) {
                 $problems[] = "{$file->path}:{$property['line']} public \${$property['name']} must be #[Locked]";
             }
         }
 
         return $problems;
+    }
+
+    /**
+     * Livewire components are classes (LivewireWalker finds only those). Reports single-file and multi-file
+     * components: a file with the ⚡ prefix, or one that declares an anonymous class extending Component.
+     *
+     * @param  list<string>  $directories  absolute view directories; missing ones are skipped
+     * @return list<string>
+     */
+    public static function nonClassLivewireComponents(array $directories): array
+    {
+        $problems = [];
+
+        foreach ($directories as $directory) {
+            if (! is_dir($directory)) {
+                continue;
+            }
+
+            $iterator = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($directory, \FilesystemIterator::SKIP_DOTS));
+
+            foreach ($iterator as $file) {
+                if (! $file instanceof \SplFileInfo || ! $file->isFile()) {
+                    continue;
+                }
+
+                $text = (string) file_get_contents($file->getPathname());
+                $relative = substr($file->getPathname(), strlen($directory) + 1);
+
+                if (str_contains($file->getFilename(), '⚡') || preg_match('/new\s+class\b[^{;]*\bextends\s+[\\\\\w]*Component\b/', $text) === 1) {
+                    $problems[] = "{$relative} is a single-file or multi-file Livewire component; write a class component under a Livewire directory";
+                }
+            }
+        }
+
+        sort($problems);
+
+        return $problems;
+    }
+
+    /**
+     * Every translation key the code uses exists in the language file: literal `__()`, `trans()` and
+     * `trans_choice()` keys in PHP, the same and `@lang()` in Blade views, and every FieldError message key
+     * (which must be a string literal so it can be checked). Keys built at run time by `__()` are not seen here;
+     * ProblemCodes and the permission labels have their own tests.
+     *
+     * @param  list<SourceFile>  $files
+     * @param  list<string>  $viewDirectories  absolute directories of Blade views
+     * @return array{used: list<string>, problems: list<string>}
+     */
+    public static function translationKeys(array $files, array $viewDirectories, string $languageFile): array
+    {
+        $known = json_decode((string) file_get_contents($languageFile), true);
+        $known = is_array($known) ? $known : [];
+        $used = [];
+        $problems = [];
+
+        $check = function (string $key, string $where) use ($known, &$used, &$problems): void {
+            $used[] = $key;
+
+            if (! is_string($known[$key] ?? null) || $known[$key] === '') {
+                $problems[] = "{$where} uses the translation key [{$key}], which is not in the language file";
+            }
+        };
+
+        foreach ($files as $file) {
+            foreach ($file->translationCalls() as $call) {
+                if ($call['key'] !== null) {
+                    $check($call['key'], "{$file->path}:{$call['line']}");
+                }
+            }
+
+            foreach ($file->constructions('App\\Platform\\Http\\FieldError', 1) as $error) {
+                if ($error['literal'] === null) {
+                    $problems[] = "{$file->path}:{$error['line']} throws a FieldError with a key that is not a string literal";
+                } else {
+                    $check($error['literal'], "{$file->path}:{$error['line']}");
+                }
+            }
+        }
+
+        foreach ($viewDirectories as $directory) {
+            if (! is_dir($directory)) {
+                continue;
+            }
+
+            $iterator = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($directory, \FilesystemIterator::SKIP_DOTS));
+
+            foreach ($iterator as $file) {
+                if (! $file instanceof \SplFileInfo || ! str_ends_with($file->getFilename(), '.blade.php')) {
+                    continue;
+                }
+
+                preg_match_all('/(?:__|trans|trans_choice|@lang)\(\s*([\'"])((?:(?!\1).)+)\1/', (string) file_get_contents($file->getPathname()), $found);
+
+                foreach ($found[2] as $key) {
+                    $check($key, $file->getFilename());
+                }
+            }
+        }
+
+        return ['used' => array_values(array_unique($used)), 'problems' => $problems];
     }
 
     /**

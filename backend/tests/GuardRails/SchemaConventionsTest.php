@@ -89,3 +89,33 @@ it('reports a misplaced, an ill-formed and an unknown policy', function (): void
 it('reports a weakened tenant_isolation policy', function (): void {
     expect(schemaProblems(['fixture_bad_weak_isolation']))->toContain('tenant_isolation must be PERMISSIVE FOR ALL TO public with the exact');
 });
+
+it('reports a nullable school_id and a missing unique(school_id, id)', function (): void {
+    expect(schemaProblems(['fixture_bad_nullable_school']))->toBe('check 1: needs school_id uuid NOT NULL');
+    expect(schemaProblems(['fixture_bad_no_unique']))->toBe('check 1: missing unique(school_id, id)');
+});
+
+it('reports a composite tenant foreign key that does not pair school_id with school_id', function (): void {
+    expect(schemaProblems(['fixture_bad_swapped_fk']))->toContain('check 2:')->toContain('must pair school_id with school_id');
+    // The control: the macro's own composite key passes.
+    expect(schemaProblems(['fixture_children']))->toBe('');
+});
+
+it('reports a foreign key that cascades or nulls on delete', function (): void {
+    expect(schemaProblems(['fixture_bad_cascade_fk']))->toBe('check 11: foreign key [fixture_bad_cascade_fk_school_id_parent_id_foreign] is ON DELETE CASCADE; foreign keys must be RESTRICT');
+});
+
+it('finds nothing outside the conventions in the database as a whole', function (): void {
+    expect(SchemaInspector::databaseViolations())->toBe([]);
+});
+
+it('reports a materialised view, a table in another schema and anything sms_definer owns beyond its functions', function (): void {
+    $problems = implode("\n", SchemaInspector::databaseViolations(includeFixtures: true));
+
+    expect($problems)
+        ->toContain('materialised view [public.fixture_bad_matview]')
+        ->toContain('[fixture_elsewhere.fixture_stray] is outside the public schema')
+        ->toContain('[public.fixture_bad_definer_view] is owned by sms_definer');
+    // The fixture definer function is the only function beyond the allow-list.
+    expect($problems)->toContain('function [public.fixture_all_parents] is owned by sms_definer but is not on DefinerFunctions::ALLOWED');
+});

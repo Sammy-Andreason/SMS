@@ -116,6 +116,26 @@ final class RouteWalker
     }
 
     /**
+     * Route parameters (other than the school) that the action does not bind to a typed model. The 404 probe
+     * can only make "another school's record" for a model parameter, so any other kind would go unprobed.
+     *
+     * @return list<string>
+     */
+    public static function untypedParameters(Route $route): array
+    {
+        $models = self::modelParameters($route);
+        $untyped = [];
+
+        foreach ($route->parameterNames() as $name) {
+            if (is_string($name) && $name !== 'school' && ! isset($models[$name])) {
+                $untyped[] = $name;
+            }
+        }
+
+        return $untyped;
+    }
+
+    /**
      * The path of the route for $school, with a fresh record of that school for every model parameter (or the
      * given records).
      *
@@ -124,6 +144,10 @@ final class RouteWalker
     public static function pathFor(Route $route, School $school, array $records = []): string
     {
         $path = '/'.$route->uri();
+
+        if (($untyped = self::untypedParameters($route)) !== []) {
+            throw new LogicException("/{$route->uri()} takes {".implode('}, {', $untyped).'} without a typed model; the route walkers cannot probe it.');
+        }
 
         foreach (self::modelParameters($route) as $name => $class) {
             $record = $records[$name] ?? self::makeIn($school, $class);
