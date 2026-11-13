@@ -83,23 +83,35 @@ final readonly class SaveSection
             $attributes['name'] = FieldInput::text($data['name'] ?? null, $required) ?? throw $required;
         }
 
+        // Parsed here; whether it may be chosen is decided on the stored row, inside the transaction.
+        $facilitator = false;
         if (array_key_exists('class_facilitator_staff_id', $data)) {
             $staffId = $data['class_facilitator_staff_id'];
-            $attributes['class_facilitator_staff_id'] = match (true) {
+            $facilitator = match (true) {
                 $staffId === null, $staffId === '' => null,
-                // The facilitator the section already has stays, even if archived since.
-                $section->exists && $staffId === $section->class_facilitator_staff_id => $staffId,
-                // An archived staff member answers like an unknown id: the same field error.
-                is_string($staffId) && Str::isUuid($staffId) && $this->facilitators->isChoosable($staffId) => $staffId,
+                is_string($staffId) && Str::isUuid($staffId) => $staffId,
                 default => throw new FieldError('class_facilitator_staff_id', 'school.section.facilitator_invalid'),
             };
         }
 
         try {
-            return DB::transaction(function () use ($section, $attributes): Section {
+            return DB::transaction(function () use ($section, $attributes, $facilitator): Section {
                 // VoidSection locks the row; this waits for it and decides on what it wrote.
-                if ($section->exists && Section::query()->whereKey($section->id)->lockForUpdate()->first()?->status !== SectionStatus::Active) {
+                $stored = $section->exists ? Section::query()->whereKey($section->id)->lockForUpdate()->first() : null;
+                if ($section->exists && $stored?->status !== SectionStatus::Active) {
                     throw new FieldError('section_id', 'school.section.void');
+                }
+
+                if ($facilitator !== false) {
+                    $attributes['class_facilitator_staff_id'] = match (true) {
+                        $facilitator === null => null,
+                        // The facilitator the section has as stored stays, even if archived since (never the
+                        // caller's copy of the model, which may be dirty or stale).
+                        $stored !== null && $facilitator === $stored->class_facilitator_staff_id => $facilitator,
+                        // An archived staff member answers like an unknown id: the same field error.
+                        $this->facilitators->isChoosable($facilitator) => $facilitator,
+                        default => throw new FieldError('class_facilitator_staff_id', 'school.section.facilitator_invalid'),
+                    };
                 }
 
                 $section->fill($attributes)->save();

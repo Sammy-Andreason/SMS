@@ -528,3 +528,26 @@ it('refuses an archived staff member as a new class facilitator with the same er
         ->and(refusedWith(fn () => app(SaveSection::class)->handle(['class_facilitator_staff_id' => $gone->id], $section)))
         ->toBe('class_facilitator_staff_id|school.section.facilitator_invalid');
 });
+
+it('decides "the facilitator it already has" on the stored row, not on the caller\'s model', function (): void {
+    [$a] = twoSchools();
+    setupAdmin($a);
+    $year = AcademicYear::factory()->current()->create();
+    $class = SchoolClass::factory()->create();
+    $active = Staff::factory()->create();
+    $gone = Staff::factory()->create(['archived_at' => '2026-01-01 00:00:00']);
+    $section = app(SaveSection::class)->handle(['academic_year_id' => $year->id, 'class_id' => $class->id, 'name' => 'A', 'class_facilitator_staff_id' => $active->id]);
+
+    // A caller's model with the archived id set but never saved (dirty), and a stale copy claiming it.
+    $dirty = Section::query()->findOrFail($section->id);
+    $dirty->class_facilitator_staff_id = $gone->id;
+    $stale = Section::query()->findOrFail($section->id);
+    $stale->setRawAttributes([...$stale->getAttributes(), 'class_facilitator_staff_id' => $gone->id], true);
+
+    foreach ([$dirty, $stale] as $model) {
+        expect(refusedWith(fn () => app(SaveSection::class)->handle(['class_facilitator_staff_id' => $gone->id], $model)))
+            ->toBe('class_facilitator_staff_id|school.section.facilitator_invalid');
+    }
+
+    expect(Section::query()->whereKey($section->id)->value('class_facilitator_staff_id'))->toBe($active->id);
+});
