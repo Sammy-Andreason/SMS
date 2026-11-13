@@ -10,7 +10,9 @@ use App\Modules\School\Models\SchoolClass;
 use App\Modules\School\Models\Section;
 use App\Modules\School\Models\Subject;
 use Illuminate\Database\Eloquent\Relations\Relation;
+use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\ServiceProvider;
+use Livewire\Livewire;
 
 class SchoolServiceProvider extends ServiceProvider
 {
@@ -21,6 +23,13 @@ class SchoolServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
+        // The setup screens' views (`school::livewire.*`) and components (`<x-school::setup.tabs>`).
+        $this->loadViewsFrom(__DIR__.'/Resources/views', 'school');
+        // Livewire names this module's screens `school::...`, so a folder's `Index` component maps back to its class
+        // (the name Livewire derives from the class alone drops `.index` and then cannot find it again).
+        Livewire::addNamespace('school', classNamespace: 'App\\Modules\\School\\Livewire');
+        Blade::anonymousComponentPath(__DIR__.'/Resources/views/components', 'school');
+
         // Stable audit subject names (merged into the map; never class names).
         Relation::morphMap([
             'school.academic_year' => AcademicYear::class,

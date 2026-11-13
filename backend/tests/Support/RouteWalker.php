@@ -158,7 +158,10 @@ final class RouteWalker
             $type = $parameter instanceof ReflectionParameter ? $parameter->getType() : null;
             $class = $type instanceof ReflectionNamedType ? $type->getName() : null;
 
-            if ($parameter instanceof ReflectionParameter && is_string($class) && is_subclass_of($class, Model::class) && $class !== School::class) {
+            // A mount() parameter the route does not have (a form's optional record, on its create route) is not
+            // a route parameter: it is never bound from the URL.
+            if ($parameter instanceof ReflectionParameter && is_string($class) && is_subclass_of($class, Model::class) && $class !== School::class
+                && in_array($parameter->getName(), $route->parameterNames(), true)) {
                 $models[$parameter->getName()] = $class;
             }
         }

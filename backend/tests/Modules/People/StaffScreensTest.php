@@ -1,0 +1,224 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\People\Livewire\Staff\Form as StaffForm;
+use App\Modules\People\Livewire\Staff\Index as StaffIndex;
+use App\Modules\People\Models\Staff;
+use App\Modules\People\Models\StaffRole;
+use App\Platform\Authorization\Role;
+use App\Platform\Tenancy\Models\School;
+use App\Platform\Ui\Table\TableView;
+use Livewire\Features\SupportTesting\Testable;
+use Livewire\Livewire;
+use Tests\Support\ActsInSchool;
+use Tests\Support\LivewireHttp;
+
+afterEach(function (): void {
+    ActsInSchool::none();
+});
+
+/** @return list<string> the staff member's roles, sorted */
+function staffScreenRoles(Staff $staff): array
+{
+    $roles = array_values(StaffRole::query()->where('staff_id', $staff->id)->get()->map(fn (StaffRole $row): string => $row->role->value)->all());
+    sort($roles);
+
+    return $roles;
+}
+
+/** The staff record userWithRole() made for $email in $school. */
+function staffScreenRecord(School $school, string $email): Staff
+{
+    return inSchool($school, fn (): Staff => Staff::query()->where('email', $email)->firstOrFail());
+}
+
+/**
+ * A rendered page or a Livewire update with what differs between two people taken out: their record id, name and
+ * email, and the per-request values (component ids, checksums, the CSRF token).
+ *
+ * @param  array<string, string>  $replace
+ */
+function staffScreenNormalised(string $content, array $replace): string
+{
+    $content = str_replace(array_keys($replace), array_values($replace), $content);
+
+    return (string) preg_replace([
+        '/wire:id=\\\\?"[^"\\\\]+\\\\?"/',
+        '/(&quot;|\\\\?")checksum(&quot;|\\\\?"):(&quot;|\\\\?")[0-9a-f]+/',
+        '/(&quot;|\\\\?")id(&quot;|\\\\?"):(&quot;|\\\\?")[A-Za-z0-9]+/',
+        '/name="_token" value="[^"]+"/',
+        '/<meta name="csrf-token" content="[^"]+"/',
+        '/data-csrf="[^"]+"/',
+    ], ['wire:id=X', 'checksum:X', 'id:X', '_token', 'csrf', 'data-csrf'], $content);
+}
+
+/** The table row of one staff member on the staff list page. */
+function staffScreenRow(string $page, string $id): string
+{
+    $start = strpos($page, '<tr wire:key="row-'.$id.'"');
+    $end = $start === false ? false : strpos($page, '</tr>', $start);
+
+    return $start === false || $end === false ? '' : substr($page, $start, $end - $start);
+}
+
+it('adds a staff member with facilitator and librarian roles', function (): void {
+    [$a] = twoSchools();
+    ActsInSchool::signedIn($a, ActsInSchool::userWithRole($a, Role::SchoolAdmin));
+
+    Livewire::test(StaffForm::class)
+        ->assertSee(__('role.facilitator'))
+        ->set('name', 'Karma Wangchuk')
+        ->set('staffNo', 'T-014')
+        ->set('email', 'Karma.W@Example.com')
+        ->set('phone', '17 12 34 56')
+        ->set('roles', ['facilitator', 'librarian'])
+        ->call('save')
+        ->assertRedirect(route('people.staff', ['school' => $a]));
+
+    $staff = Staff::query()->where('staff_no', 'T-014')->firstOrFail();
+    expect($staff->name)->toBe('Karma Wangchuk')
+        ->and($staff->email)->toBe('karma.w@example.com')
+        ->and($staff->phone)->toBe('+97517123456')
+        ->and(staffScreenRoles($staff))->toBe(['facilitator', 'librarian']);
+
+    // Only staff roles are offered (no parent, student or support).
+    $form = Livewire::test(StaffForm::class);
+    $roles = $form->viewData('roleOptions');
+    expect(is_array($roles) ? array_keys($roles) : [])->toBe(array_map(fn (Role $role): string => $role->value, Role::staff()));
+});
+
+it('shows the same result for a contact known elsewhere and an unknown one', function (): void {
+    [$a, $b] = twoSchools();
+    $admin = ActsInSchool::userWithRole($a, Role::SchoolAdmin);
+    // known@example.com already signs in at school B.
+    $known = ActsInSchool::userWithRole($b, Role::Facilitator, 'known@example.com');
+    http()->actingAs($admin, 'web');
+
+    $add = function (string $name, string $email) use ($a): array {
+        $snapshot = LivewireHttp::snapshot(http()->get("/s/{$a->slug}/staff/create"));
+        $saved = LivewireHttp::call($snapshot, 'save', [], ['name' => $name, 'email' => $email, 'roles' => ['facilitator']]);
+        $saved->assertOk();
+        $staff = staffScreenRecord($a, $email);
+        $replace = [$staff->id => 'STAFF', $name => 'NAME', $email => 'EMAIL'];
+
+        $edit = http()->get("/s/{$a->slug}/staff/{$staff->id}/edit");
+        $editSnapshot = LivewireHttp::snapshot($edit);
+        // Saving the edit form again, unchanged.
+        $again = LivewireHttp::call($editSnapshot, 'save');
+
+        return [
+            'saved' => staffScreenNormalised((string) $saved->getContent(), $replace),
+            'edit' => staffScreenNormalised((string) $edit->getContent(), $replace),
+            'snapshot' => staffScreenNormalised($editSnapshot, $replace),
+            'again' => staffScreenNormalised((string) $again->getContent(), $replace),
+            'row' => staffScreenNormalised(staffScreenRow((string) http()->get("/s/{$a->slug}/staff")->getContent(), $staff->id), $replace),
+        ];
+    };
+
+    $knownResult = $add('Known Person', 'known@example.com');
+    $unknownResult = $add('Unknown Person', 'nobody-yet@example.com');
+
+    // Positive control: the known contact really was bound to the new record in school A at once.
+    $knownStaff = staffScreenRecord($a, 'known@example.com');
+    expect(collect(bindingsIn($a))->contains(fn (array $row): bool => $row['user_id'] === $known->id && $row['subject_id'] === $knownStaff->id))->toBeTrue();
+    expect($knownResult['row'])->toContain('STAFF');
+
+    foreach (['saved', 'edit', 'snapshot', 'again', 'row'] as $part) {
+        expect($knownResult[$part])->toBe($unknownResult[$part], "The {$part} differs between a known and an unknown contact.");
+    }
+});
+
+it('shows the last-admin rule as a field error on roles', function (): void {
+    [$a] = twoSchools();
+    $admin = ActsInSchool::userWithRole($a, Role::SchoolAdmin, 'only.admin@example.com');
+    ActsInSchool::signedIn($a, $admin);
+    $staff = Staff::query()->where('email', 'only.admin@example.com')->firstOrFail();
+
+    $form = Livewire::test(StaffForm::class, ['staff' => $staff])
+        ->assertSet('roles', ['school_admin'])
+        ->set('roles', ['facilitator'])
+        ->call('save');
+    $form->assertSee(__('people.staff.last_admin'));
+    $form->assertNoRedirect();
+    $form->assertHasErrors(['roles']);
+
+    expect(livewireErrors($form)->first('roles'))->toBe(__('people.staff.last_admin'))
+        ->and(staffScreenRoles($staff))->toBe(['school_admin']);
+});
+
+it('archives a staff member with a reason recorded in the audit event, and their access ends on the next request', function (): void {
+    [$a] = twoSchools();
+    $admin = ActsInSchool::userWithRole($a, Role::SchoolAdmin);
+    $leaver = ActsInSchool::userWithRole($a, Role::Facilitator, 'leaver@example.com');
+    $staff = staffScreenRecord($a, 'leaver@example.com');
+
+    // Before: the leaver opens the school.
+    http()->actingAs($leaver, 'web')->get("/s/{$a->slug}")->assertOk();
+
+    ActsInSchool::signedIn($a, $admin);
+    $index = Livewire::test(StaffIndex::class)
+        ->call('askRowAction', 'archive', $staff->id)
+        ->assertSee(__('people.staff.archive_confirm'))
+        ->set('reason', '')
+        ->call('confirmRowAction');
+    $index->assertHasErrors(['reason']);
+    expect($staff->fresh()?->archived_at)->toBeNull();
+
+    $index->set('reason', '  Moved to another school  ')->call('confirmRowAction')->assertHasNoErrors();
+    expect($staff->fresh()?->archived_at)->not->toBeNull()
+        ->and(dbRows('select action, reason from audit_events where subject_id = ? and action = ?', [$staff->id, 'people.staff.archived']))
+        ->toBe([['action' => 'people.staff.archived', 'reason' => 'Moved to another school']]);
+    ActsInSchool::none();
+
+    http()->actingAs($leaver, 'web')->get("/s/{$a->slug}")->assertForbidden();
+});
+
+it('lets a principal view but not edit staff', function (): void {
+    [$a] = twoSchools();
+    $principal = ActsInSchool::userWithRole($a, Role::Principal);
+    $other = ActsInSchool::userWithRole($a, Role::Facilitator, 'colleague@example.com');
+    $staff = staffScreenRecord($a, 'colleague@example.com');
+    http()->actingAs($principal, 'web');
+
+    http()->get("/s/{$a->slug}/staff")->assertOk()->assertSee('colleague@example.com')
+        ->assertDontSee(__('people.staff.add'))
+        ->assertDontSee("askRowAction('archive'", false)
+        ->assertDontSee("/staff/{$staff->id}/edit");
+    http()->get("/s/{$a->slug}/staff/create")->assertForbidden();
+    http()->get("/s/{$a->slug}/staff/{$staff->id}/edit")->assertForbidden();
+
+    ActsInSchool::signedIn($a, $principal);
+    Livewire::test(StaffIndex::class)->call('runRowAction', 'archive', $staff->id, 'not allowed here')->assertForbidden();
+    Livewire::test(StaffForm::class, ['staff' => $staff])->assertForbidden();
+    expect($staff->fresh()?->archived_at)->toBeNull()
+        ->and($other->id)->toBeString();
+});
+
+it('searches, filters by role and status, and pages the staff list', function (): void {
+    [$a] = twoSchools();
+    ActsInSchool::signedIn($a, ActsInSchool::userWithRole($a, Role::SchoolAdmin));
+    foreach (range(1, 30) as $n) {
+        $staff = Staff::factory()->create(['name' => sprintf('Person %02d', $n)]);
+        StaffRole::factory()->create(['staff_id' => $staff->id, 'role' => $n % 3 === 0 ? Role::Librarian : Role::Facilitator]);
+    }
+    Staff::factory()->create(['name' => 'Gone Person', 'archived_at' => '2026-01-01 00:00:00']);
+
+    $rows = function (Testable $component): array {
+        $table = $component->viewData('table');
+
+        return $table instanceof TableView ? array_map(fn ($row): string => $row instanceof Staff ? $row->name : '', $table->rows) : [];
+    };
+
+    $index = Livewire::test(StaffIndex::class);
+    // Active staff by default; 32 with the admin, so two pages.
+    expect($rows($index))->toHaveCount(25);
+    expect($rows($index))->not->toContain('Gone Person');
+
+    $index->set('search', 'person 0');
+    expect($rows($index))->toHaveCount(9);
+    $index->set('search', '')->set('filterValues', ['role' => 'librarian']);
+    expect($rows($index))->toHaveCount(10);
+    $index->set('filterValues', ['status' => 'archived']);
+    expect($rows($index))->toBe(['Gone Person']);
+});

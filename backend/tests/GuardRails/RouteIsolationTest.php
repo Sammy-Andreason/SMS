@@ -177,6 +177,16 @@ it('catches a route parameter that is not a typed model', function (): void {
     $livewire = new Route(['GET'], 's/{school}/things/{thing}/{part}', ['uses' => fn (): string => 'x', 'livewire_component' => $component::class]);
     expect(RouteWalker::modelParameters($livewire))->toBe(['thing' => FixtureParent::class])
         ->and(RouteWalker::untypedParameters($livewire))->toBe(['part']);
+    // A form's create route shares the edit route's component: the optional record it never takes from the URL is
+    // not one of its parameters (and its edit route still is probed with it).
+    $form = new class
+    {
+        public function mount(?FixtureParent $thing = null): void {}
+    };
+    $create = new Route(['GET'], 's/{school}/things/create', ['uses' => fn (): string => 'x', 'livewire_component' => $form::class]);
+    $edit = new Route(['GET'], 's/{school}/things/{thing}/edit', ['uses' => fn (): string => 'x', 'livewire_component' => $form::class]);
+    expect(RouteWalker::modelParameters($create))->toBe([])
+        ->and(RouteWalker::modelParameters($edit))->toBe(['thing' => FixtureParent::class]);
 
     expect(RouteWalker::untypedParameters($typed))->toBe([])
         ->and(RouteWalker::untypedParameters($string))->toBe(['thing'])

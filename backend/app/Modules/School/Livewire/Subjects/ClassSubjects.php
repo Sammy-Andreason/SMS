@@ -1,0 +1,89 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\School\Livewire\Subjects;
+
+use App\Modules\School\Actions\SyncClassSubjects;
+use App\Modules\School\Models\ClassSubject;
+use App\Modules\School\Models\SchoolClass;
+use App\Modules\School\Models\Subject;
+use App\Platform\Tenancy\CurrentSchool;
+use App\Platform\Ui\Forms\HandlesFieldErrors;
+use App\Platform\Ui\Forms\RequiresPermission;
+use Illuminate\Contracts\View\View;
+use Livewire\Attributes\Layout;
+use Livewire\Attributes\Locked;
+use Livewire\Component;
+
+/**
+ * `/setup/classes/{class}/subjects`: which subjects a class is taught (SyncClassSubjects). The picker offers the
+ * subjects that are not archived; one the class already had before it was archived stays on the class (it is not
+ * offered, so it cannot be removed by accident or added again).
+ */
+#[Layout('ui::layouts.school')]
+class ClassSubjects extends Component
+{
+    use HandlesFieldErrors, RequiresPermission;
+
+    #[Locked]
+    public string $recordId = '';
+
+    /** @var list<string> the chosen subjects (checked by the Action) */
+    public array $subjects = [];
+
+    public function mount(SchoolClass $class): void
+    {
+        $this->requirePermission('school.subject.manage');
+
+        $this->recordId = $class->id;
+        $offered = $this->options();
+        $this->subjects = array_values(array_filter($this->assigned(), fn (string $id): bool => array_key_exists($id, $offered)));
+    }
+
+    public function save(): void
+    {
+        $this->requirePermission('school.subject.manage');
+        $class = SchoolClass::query()->whereKey($this->recordId)->firstOrFail();
+
+        $offered = $this->options();
+        $kept = array_values(array_filter($this->assigned(), fn (string $id): bool => ! array_key_exists($id, $offered)));
+        $chosen = array_values(array_filter($this->subjects, is_string(...)));
+
+        $done = $this->handleFieldErrors(function () use ($class, $chosen, $kept): true {
+            app(SyncClassSubjects::class)->handle($class, [...$chosen, ...$kept]);
+
+            return true;
+        }, '');
+
+        if ($done === true) {
+            session()->flash('status', __('school.setup.class_subjects.saved', ['class' => $class->name]));
+            $this->redirectRoute('school.setup.classes', ['school' => app(CurrentSchool::class)->require()]);
+        }
+    }
+
+    public function render(): View
+    {
+        $class = SchoolClass::query()->whereKey($this->recordId)->firstOrFail();
+
+        return view('school::livewire.class-subjects', [
+            'title' => __('school.setup.class_subjects.title', ['class' => $class->name]),
+            'options' => $this->options(),
+            'backUrl' => route('school.setup.classes', ['school' => app(CurrentSchool::class)->require()]),
+        ]);
+    }
+
+    /** @return array<string, string> subject id => name, the school's subjects that are not archived */
+    private function options(): array
+    {
+        /** @var array<string, string> */
+        return Subject::query()->whereNull('archived_at')->orderBy('name')->pluck('name', 'id')->all();
+    }
+
+    /** @return list<string> the subjects the class is taught now */
+    private function assigned(): array
+    {
+        /** @var list<string> */
+        return ClassSubject::query()->where('class_id', $this->recordId)->pluck('subject_id')->all();
+    }
+}

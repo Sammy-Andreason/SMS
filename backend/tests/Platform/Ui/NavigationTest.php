@@ -33,8 +33,10 @@ function navRoutes(array $roles): array
 }
 
 it('builds navigation only from items the user may see', function (): void {
-    expect(navRoutes([Role::SchoolAdmin]))->toBe(['school.home', 'fixture.things', 'fixture.things.new'])
-        ->and(navRoutes([Role::Facilitator]))->toBe(['school.home', 'fixture.things'])
+    // Home, then each module's entries in module order (People's staff, School's setup), then the fixture's.
+    expect(navRoutes([Role::SchoolAdmin]))->toBe(['school.home', 'people.staff', 'school.setup.years', 'fixture.things', 'fixture.things.new'])
+        ->and(navRoutes([Role::Facilitator]))->toBe(['school.home', 'school.setup.years', 'fixture.things'])
+        ->and(navRoutes([Role::Principal]))->toBe(['school.home', 'people.staff', 'school.setup.years', 'fixture.things'])
         // A parent may sign in to the school but holds none of these permissions.
         ->and(navRoutes([Role::Parent]))->toBe([])
         ->and(navRoutes([]))->toBe([]);
@@ -43,9 +45,9 @@ it('builds navigation only from items the user may see', function (): void {
 it('carries each entry\'s label, icon and permission from the manifest', function (): void {
     $manifests = [...ModuleRegistry::all(), navManifest()];
     $access = new AccessContext('user', [Role::SchoolAdmin], null, [], null, new PermissionRegistry($manifests));
-    $item = (new Navigation($manifests))->for($access)[1];
+    $item = collect((new Navigation($manifests))->for($access))->first(fn (NavItem $item): bool => $item->route === 'fixture.things');
 
-    expect([$item->route, $item->labelKey, $item->icon, $item->permission])
+    expect([$item?->route, $item?->labelKey, $item?->icon, $item?->permission])
         ->toBe(['fixture.things', 'fixture.nav.things', 'list', 'fixture.things.view']);
 });
 

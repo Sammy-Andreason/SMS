@@ -1,0 +1,427 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\People\Models\Staff;
+use App\Modules\School\AcademicYearStatus;
+use App\Modules\School\Actions\SaveSection;
+use App\Modules\School\Livewire\AcademicYears\Form as YearForm;
+use App\Modules\School\Livewire\AcademicYears\Index as YearIndex;
+use App\Modules\School\Livewire\Classes\Form as ClassForm;
+use App\Modules\School\Livewire\Classes\Index as ClassIndex;
+use App\Modules\School\Livewire\Sections\Form as SectionForm;
+use App\Modules\School\Livewire\Sections\Index as SectionIndex;
+use App\Modules\School\Livewire\Subjects\ClassSubjects;
+use App\Modules\School\Livewire\Subjects\Index as SubjectIndex;
+use App\Modules\School\Models\AcademicYear;
+use App\Modules\School\Models\ClassSubject;
+use App\Modules\School\Models\SchoolClass;
+use App\Modules\School\Models\Section;
+use App\Modules\School\Models\Subject;
+use App\Modules\School\SectionStatus;
+use App\Platform\Authorization\Role;
+use App\Platform\Identity\Models\User;
+use App\Platform\Tenancy\Models\School;
+use App\Platform\Ui\Table\TableView;
+use Illuminate\Pagination\Cursor;
+use Livewire\Component;
+use Livewire\Features\SupportTesting\Testable;
+use Livewire\Livewire;
+use Tests\Support\ActsInSchool;
+
+afterEach(function (): void {
+    ActsInSchool::none();
+});
+
+/** A school admin of $school, signed in for Livewire::test(). */
+function setupAdmin(School $school): User
+{
+    $user = ActsInSchool::userWithRole($school, Role::SchoolAdmin);
+    ActsInSchool::signedIn($school, $user);
+
+    return $user;
+}
+
+/**
+ * The ids of the rows a kit screen shows on its current page.
+ *
+ * @param  Testable<covariant Component>  $component
+ * @return list<string>
+ */
+function setupRowIds(Testable $component): array
+{
+    $table = $component->viewData('table');
+    if (! $table instanceof TableView) {
+        throw new LogicException('The component did not render a table.');
+    }
+
+    return array_map(fn ($row): string => is_string($key = $row->getKey()) ? $key : '', $table->rows);
+}
+
+/**
+ * A picker's options (value => label) as the component's view received them.
+ *
+ * @param  Testable<covariant Component>  $component
+ * @return array<string, string>
+ */
+function setupOptions(Testable $component, string $name): array
+{
+    $options = $component->viewData($name);
+    if (! is_array($options)) {
+        throw new LogicException("No [{$name}] options.");
+    }
+
+    $typed = [];
+    foreach ($options as $value => $label) {
+        $typed[(string) $value] = is_string($label) ? $label : '';
+    }
+
+    return $typed;
+}
+
+it('creates an academic year and makes it current', function (): void {
+    [$a] = twoSchools();
+    setupAdmin($a);
+
+    Livewire::test(YearForm::class)
+        ->set('name', '2027')
+        ->set('startsOn', '2027-02-01')
+        ->set('endsOn', '2027-12-15')
+        ->call('save')
+        ->assertRedirect(route('school.setup.years', ['school' => $a]));
+
+    $year = AcademicYear::query()->where('name', '2027')->firstOrFail();
+    expect($year->status)->toBe(AcademicYearStatus::Upcoming)
+        ->and($year->starts_on->toDateString())->toBe('2027-02-01');
+
+    // "Make current" asks first: nothing changes until it is confirmed.
+    $index = Livewire::test(YearIndex::class)
+        ->assertSee(__('school.setup.years.make_current'))
+        ->call('askRowAction', 'make_current', $year->id)
+        ->assertSee(__('school.setup.years.make_current_confirm'));
+    expect($year->fresh()?->status)->toBe(AcademicYearStatus::Upcoming);
+
+    $index->call('confirmRowAction')->assertHasNoErrors();
+    expect($year->fresh()?->status)->toBe(AcademicYearStatus::Current);
+});
+
+it('adds a class and a section in the current year with a class facilitator', function (): void {
+    [$a] = twoSchools();
+    setupAdmin($a);
+    $year = AcademicYear::factory()->current()->create(['name' => '2026']);
+    $karma = Staff::factory()->create(['name' => 'Karma Wangchuk']);
+
+    Livewire::test(ClassForm::class)
+        ->set('name', 'V')
+        ->set('position', '7')
+        ->call('save')
+        ->assertRedirect(route('school.setup.classes', ['school' => $a]));
+    $class = SchoolClass::query()->where('name', 'V')->firstOrFail();
+    expect($class->position)->toBe(7);
+
+    // The new-section form starts in the current year.
+    $form = Livewire::test(SectionForm::class)->assertSet('year', $year->id);
+    expect(setupOptions($form, 'facilitators'))->toHaveKey($karma->id);
+
+    $form->set('schoolClass', $class->id)
+        ->set('name', 'A')
+        ->set('facilitator', $karma->id)
+        ->call('save')
+        ->assertRedirect(route('school.setup.sections', ['school' => $a, 'year' => $year->id]));
+
+    $section = Section::query()->where('class_id', $class->id)->firstOrFail();
+    expect($section->academic_year_id)->toBe($year->id)
+        ->and($section->name)->toBe('A')
+        ->and($section->class_facilitator_staff_id)->toBe($karma->id);
+
+    // The list shows the class, the section and the facilitator's name.
+    Livewire::test(SectionIndex::class)->assertSee('Karma Wangchuk')->assertSee('V');
+});
+
+it('assigns subjects to a class', function (): void {
+    [$a] = twoSchools();
+    setupAdmin($a);
+    $class = SchoolClass::factory()->create(['name' => 'III']);
+    $english = Subject::factory()->create(['name' => 'English']);
+    $maths = Subject::factory()->create(['name' => 'Mathematics']);
+    Subject::factory()->create(['name' => 'Dzongkha']);
+
+    Livewire::test(ClassSubjects::class, ['class' => $class])
+        ->set('subjects', [$english->id, $maths->id])
+        ->call('save')
+        ->assertRedirect(route('school.setup.classes', ['school' => $a]));
+
+    expect(ClassSubject::query()->where('class_id', $class->id)->pluck('subject_id')->sort()->values()->all())
+        ->toBe(collect([$english->id, $maths->id])->sort()->values()->all());
+
+    // Opening it again shows what is assigned.
+    Livewire::test(ClassSubjects::class, ['class' => $class])->assertSet('subjects', fn (array $ids): bool => count($ids) === 2);
+});
+
+it('archives a subject and hides it from pickers', function (): void {
+    [$a] = twoSchools();
+    setupAdmin($a);
+    $class = SchoolClass::factory()->create();
+    $art = Subject::factory()->create(['name' => 'Arts']);
+    $music = Subject::factory()->create(['name' => 'Music']);
+    // Already taught to the class when it is archived: kept on the class, not silently dropped by the next save.
+    ClassSubject::factory()->create(['class_id' => $class->id, 'subject_id' => $music->id]);
+
+    expect(setupOptions(Livewire::test(ClassSubjects::class, ['class' => $class]), 'options'))->toHaveKeys([$art->id, $music->id]);
+
+    Livewire::test(SubjectIndex::class)
+        ->call('askRowAction', 'archive', $art->id)
+        ->assertSee(__('school.setup.subjects.archive_confirm'))
+        ->call('confirmRowAction');
+    Livewire::test(SubjectIndex::class)->call('runRowAction', 'archive', $music->id);
+
+    expect($art->fresh()?->archived_at)->not->toBeNull()
+        ->and($music->fresh()?->archived_at)->not->toBeNull();
+
+    $picker = Livewire::test(ClassSubjects::class, ['class' => $class]);
+    expect(setupOptions($picker, 'options'))->not->toHaveKey($art->id);
+    expect(setupOptions($picker, 'options'))->not->toHaveKey($music->id);
+
+    $picker->set('subjects', [])->call('save')->assertHasNoErrors();
+    expect(ClassSubject::query()->where('class_id', $class->id)->pluck('subject_id')->all())->toBe([$music->id]);
+
+    // The list still shows it, marked archived, with no second archive.
+    $list = Livewire::test(SubjectIndex::class)->set('search', 'Arts')->assertSee(__('school.setup.status.archived'));
+    expect($list->html())->not->toContain("askRowAction('archive'");
+});
+
+it('forbids a facilitator from the setup forms but lets them view the lists', function (): void {
+    [$a] = twoSchools();
+    $facilitator = ActsInSchool::userWithRole($a, Role::Facilitator);
+    [$year, $class, $section, $subject] = inSchool($a, fn (): array => [
+        AcademicYear::factory()->create(), SchoolClass::factory()->create(), Section::factory()->create(), Subject::factory()->create(),
+    ]);
+    http()->actingAs($facilitator, 'web');
+    $base = "/s/{$a->slug}/setup";
+
+    foreach (['years', 'classes', 'sections', 'subjects'] as $list) {
+        http()->get("{$base}/{$list}")->assertOk()->assertDontSee(__("school.setup.{$list}.add"));
+    }
+
+    foreach ([
+        "{$base}/years/create", "{$base}/years/{$year->id}/edit",
+        "{$base}/classes/create", "{$base}/classes/{$class->id}/edit", "{$base}/classes/{$class->id}/subjects",
+        "{$base}/sections/create", "{$base}/sections/{$section->id}/edit",
+        "{$base}/subjects/create", "{$base}/subjects/{$subject->id}/edit",
+    ] as $form) {
+        http()->get($form)->assertForbidden();
+    }
+
+    // The components refuse too, not only their routes, and the lists offer no row actions.
+    ActsInSchool::signedIn($a, $facilitator);
+    Livewire::test(YearForm::class)->assertForbidden();
+    Livewire::test(ClassIndex::class)->call('runRowAction', 'archive', $class->id)->assertForbidden();
+    Livewire::test(SectionIndex::class)->assertDontSee(__('school.setup.sections.void'));
+    expect($class->fresh()?->archived_at)->toBeNull();
+});
+
+it('offers only this school\'s staff in the class facilitator select', function (): void {
+    [$a, $b] = twoSchools();
+    $theirs = inSchool($b, fn (): Staff => Staff::factory()->create(['name' => 'Other School Person']));
+    setupAdmin($a);
+    $year = AcademicYear::factory()->current()->create();
+    $class = SchoolClass::factory()->create();
+    $ours = Staff::factory()->create(['name' => 'Pema Choden']);
+    $gone = Staff::factory()->create(['name' => 'Archived Person', 'archived_at' => '2026-01-01 00:00:00']);
+
+    $form = Livewire::test(SectionForm::class);
+    $facilitators = setupOptions($form, 'facilitators');
+    expect($facilitators)->toHaveKey($ours->id);
+    expect($facilitators)->not->toHaveKey($theirs->id);
+    expect($facilitators)->not->toHaveKey($gone->id);
+    $form->assertDontSee('Other School Person')->assertDontSee('Archived Person');
+
+    // Another school's staff id sent anyway is refused under the field, and nothing is saved.
+    $form->set('year', $year->id)->set('schoolClass', $class->id)->set('name', 'A')->set('facilitator', $theirs->id)
+        ->call('save')
+        ->assertSee(__('school.section.facilitator_invalid'));
+    $form->assertHasErrors(['facilitator']);
+    expect(Section::query()->count())->toBe(0);
+});
+
+it('answers 404 for another school\'s year id in the edit URL', function (): void {
+    [$a, $b] = twoSchools();
+    $admin = ActsInSchool::userWithRole($a, Role::SchoolAdmin);
+    $ours = inSchool($a, fn (): AcademicYear => AcademicYear::factory()->create(['name' => 'Our year']));
+    $theirs = inSchool($b, fn (): AcademicYear => AcademicYear::factory()->create(['name' => 'Their year']));
+    http()->actingAs($admin, 'web');
+
+    http()->get("/s/{$a->slug}/setup/years/{$ours->id}/edit")->assertOk()->assertSee('Our year');
+    http()->get("/s/{$a->slug}/setup/years/{$theirs->id}/edit")->assertNotFound()->assertDontSee('Their year');
+});
+
+it('saves through the Action, so an audit event is written', function (): void {
+    [$a] = twoSchools();
+    $user = setupAdmin($a);
+
+    Livewire::test(ClassForm::class)->set('name', 'PP')->set('position', '1')->call('save')->assertHasNoErrors();
+    $class = SchoolClass::query()->where('name', 'PP')->firstOrFail();
+
+    Livewire::test(ClassForm::class, ['class' => $class])->assertSet('name', 'PP')->set('name', 'Pre-primary')->call('save');
+
+    expect(dbRows('select action, actor_user_id from audit_events where subject_id = ? order by occurred_at, action', [$class->id]))->toBe([
+        ['action' => 'school.class.created', 'actor_user_id' => $user->id],
+        ['action' => 'school.class.updated', 'actor_user_id' => $user->id],
+    ]);
+});
+
+// --- Controller rulings ---------------------------------------------------------------------------------------
+
+it('offers Reopen only on the year ReopenYear would accept, to the school admin, after confirming', function (): void {
+    [$a] = twoSchools();
+    setupAdmin($a);
+    $older = AcademicYear::factory()->closed()->create(['name' => '2024', 'starts_on' => '2024-03-01', 'ends_on' => '2024-12-15']);
+    $latest = AcademicYear::factory()->closed()->create(['name' => '2025', 'starts_on' => '2025-03-01', 'ends_on' => '2025-12-15']);
+    $current = AcademicYear::factory()->current()->create(['name' => '2026', 'starts_on' => '2026-03-01', 'ends_on' => '2026-12-15']);
+
+    $index = Livewire::test(YearIndex::class);
+    $html = $index->html();
+    // One Reopen button (the latest closed year's) and no Make current (no upcoming year).
+    expect(substr_count($html, "askRowAction('reopen'"))->toBe(1)
+        ->and($html)->toContain("askRowAction('reopen', '{$latest->id}')")
+        ->and($html)->not->toContain("askRowAction('make_current'");
+
+    Livewire::test(YearIndex::class)->call('runRowAction', 'reopen', $older->id)->assertForbidden();
+    Livewire::test(YearIndex::class)->call('runRowAction', 'make_current', $current->id)->assertForbidden();
+
+    $index->call('askRowAction', 'reopen', $latest->id)->assertSee(__('school.setup.years.reopen_confirm'));
+    expect($latest->fresh()?->status)->toBe(AcademicYearStatus::Closed);
+    $index->call('confirmRowAction');
+
+    expect($latest->fresh()?->status)->toBe(AcademicYearStatus::Current)
+        ->and($current->fresh()?->status)->toBe(AcademicYearStatus::Upcoming)
+        ->and($older->fresh()?->status)->toBe(AcademicYearStatus::Closed);
+});
+
+it('does not offer Reopen to a role without school.year.reopen', function (): void {
+    [$a] = twoSchools();
+    $principal = ActsInSchool::userWithRole($a, Role::Principal);
+    ActsInSchool::signedIn($a, $principal);
+    $closed = AcademicYear::factory()->closed()->create();
+
+    Livewire::test(YearIndex::class)->assertDontSee(__('school.setup.years.reopen'))
+        ->call('runRowAction', 'reopen', $closed->id)->assertForbidden();
+    expect($closed->fresh()?->status)->toBe(AcademicYearStatus::Closed);
+});
+
+it('voids a section with a reason that reaches the audit event, and hides it from the list and pickers', function (): void {
+    [$a] = twoSchools();
+    setupAdmin($a);
+    $year = AcademicYear::factory()->current()->create();
+    $class = SchoolClass::factory()->create(['name' => 'IV']);
+    $mistake = Section::factory()->create(['academic_year_id' => $year->id, 'class_id' => $class->id, 'name' => 'Z']);
+    $kept = Section::factory()->create(['academic_year_id' => $year->id, 'class_id' => $class->id, 'name' => 'A']);
+
+    $index = Livewire::test(SectionIndex::class)->call('askRowAction', 'void', $mistake->id);
+    // A reason is required.
+    $index->set('reason', 'no')->call('confirmRowAction')->assertHasErrors(['reason']);
+    expect($mistake->fresh()?->status)->toBe(SectionStatus::Active);
+
+    $index->set('reason', 'Made by mistake')->call('confirmRowAction')->assertHasNoErrors();
+    expect($mistake->fresh()?->status)->toBe(SectionStatus::Void)
+        ->and(dbStrings('select reason from audit_events where subject_id = ? and action = ?', [$mistake->id, 'school.section.updated']))
+        ->toBe(['Made by mistake']);
+
+    expect(setupRowIds(Livewire::test(SectionIndex::class)))->toBe([$kept->id]);
+});
+
+it('refuses a section in a closed year or for an archived class, and leaves both out of the pickers', function (): void {
+    [$a] = twoSchools();
+    setupAdmin($a);
+    $closed = AcademicYear::factory()->closed()->create(['starts_on' => '2025-03-01', 'ends_on' => '2025-12-15']);
+    $open = AcademicYear::factory()->current()->create(['starts_on' => '2026-03-01', 'ends_on' => '2026-12-15']);
+    $archived = SchoolClass::factory()->create(['name' => 'Old class', 'archived_at' => '2026-01-01 00:00:00']);
+    $class = SchoolClass::factory()->create(['name' => 'VII']);
+
+    // The Action refuses both, with a field error, before writing anything.
+    expect(refusedWith(fn () => app(SaveSection::class)->handle(['academic_year_id' => $closed->id, 'class_id' => $class->id, 'name' => 'A'])))
+        ->toBe('academic_year_id|school.section.year_closed')
+        ->and(refusedWith(fn () => app(SaveSection::class)->handle(['academic_year_id' => $open->id, 'class_id' => $archived->id, 'name' => 'A'])))
+        ->toBe('class_id|school.section.class_archived')
+        ->and(Section::query()->count())->toBe(0);
+
+    $form = Livewire::test(SectionForm::class);
+    expect(setupOptions($form, 'years'))->toHaveKey($open->id)
+        ->and(setupOptions($form, 'classes'))->toHaveKey($class->id);
+    expect(setupOptions($form, 'years'))->not->toHaveKey($closed->id);
+    expect(setupOptions($form, 'classes'))->not->toHaveKey($archived->id);
+
+    // Sent anyway, the form shows the Action's refusal under its own field.
+    $form->set('year', $closed->id)->set('schoolClass', $class->id)->set('name', 'A')->call('save')
+        ->assertSee(__('school.section.year_closed'));
+    $form->assertHasErrors(['year']);
+    $form->set('year', $open->id)->set('schoolClass', $archived->id)->call('save')
+        ->assertSee(__('school.section.class_archived'));
+    $form->assertHasErrors(['schoolClass']);
+    expect(Section::query()->count())->toBe(0);
+});
+
+it('falls back to the first page for a forged cursor on a date or a number sort column', function (): void {
+    [$a] = twoSchools();
+    setupAdmin($a);
+    foreach (range(2000, 2029) as $y) {
+        AcademicYear::factory()->create(['name' => (string) $y, 'starts_on' => "{$y}-03-01", 'ends_on' => "{$y}-12-15"]);
+        SchoolClass::factory()->create(['name' => "Class {$y}", 'position' => $y - 2000]);
+    }
+    $uuid = '0198a000-0000-7000-8000-000000000000';
+    $forged = fn (string $column, mixed $value): string => (new Cursor([$column => $value, 'id' => $uuid]))->encode();
+
+    $years = Livewire::test(YearIndex::class)->call('sortBy', 'starts_on');
+    $first = setupRowIds($years);
+    expect($first)->toHaveCount(25);
+    foreach (['not a date', '2026-13-45', ['a' => 1]] as $value) {
+        $years->call('goToCursor', $forged('starts_on', $value))->assertOk();
+        expect(setupRowIds($years))->toBe($first);
+    }
+
+    $classes = Livewire::test(ClassIndex::class)->call('sortBy', 'position');
+    $first = setupRowIds($classes);
+    foreach (['seven', '99999999999999999999', '1.5'] as $value) {
+        $classes->call('goToCursor', $forged('position', $value))->assertOk();
+        expect(setupRowIds($classes))->toBe($first);
+    }
+
+    // A real cursor on each still pages: 25, then the other 5, none twice.
+    foreach ([[$years, 'starts_on'], [$classes, 'position']] as [$screen, $column]) {
+        $screen->call('goToCursor', null);
+        $page = setupRowIds($screen);
+        $table = $screen->viewData('table');
+        expect($table)->toBeInstanceOf(TableView::class);
+        $screen->call('goToCursor', $table instanceof TableView ? $table->nextCursor : null);
+        $next = setupRowIds($screen);
+        expect($next)->toHaveCount(5)->and(array_intersect($page, $next))->toBe([]);
+    }
+});
+
+it('falls back to the current year for a sections year that is junk or another school\'s', function (): void {
+    [$a, $b] = twoSchools();
+    $theirs = inSchool($b, fn (): AcademicYear => AcademicYear::factory()->create());
+    setupAdmin($a);
+    $current = AcademicYear::factory()->current()->create();
+    $section = Section::factory()->create(['academic_year_id' => $current->id]);
+
+    foreach (['', 'junk', $theirs->id, '0198a000-0000-7000-8000-000000000000'] as $year) {
+        $index = Livewire::withQueryParams(['year' => $year])->test(SectionIndex::class)->assertOk();
+        expect($index->get('year'))->toBe($current->id)
+            ->and(setupRowIds($index))->toBe([$section->id]);
+    }
+});
+
+it('archives a class after confirming and keeps it out of the section form', function (): void {
+    [$a] = twoSchools();
+    setupAdmin($a);
+    $class = SchoolClass::factory()->create(['name' => 'Retired']);
+
+    Livewire::test(ClassIndex::class)->call('askRowAction', 'archive', $class->id)
+        ->assertSee(__('school.setup.classes.archive_confirm'))
+        ->call('confirmRowAction');
+
+    expect($class->fresh()?->archived_at)->not->toBeNull()
+        ->and(dbStrings('select action from audit_events where subject_id = ?', [$class->id]))->toContain('school.class.archived')
+        ->and(setupOptions(Livewire::test(SectionForm::class), 'classes'))->not->toHaveKey($class->id);
+});

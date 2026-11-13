@@ -35,6 +35,8 @@ return [
         'parent' => ['app.children.view'],
         'student' => ['app.student.self'],
     ],
-    'nav' => [],
+    'nav' => [
+        ['route' => 'people.staff', 'labelKey' => 'people.nav.staff', 'icon' => 'users', 'permission' => 'people.staff.view'],
+    ],
     'provider' => PeopleServiceProvider::class,
 ];

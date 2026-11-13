@@ -14,12 +14,15 @@ use App\Modules\People\Models\Staff;
 use App\Modules\People\Models\StaffRole;
 use App\Modules\People\Models\Student;
 use App\Modules\People\Support\CidHasher;
+use App\Modules\People\Support\FacilitatorsFromStaff;
 use App\Modules\People\Support\PlacementsInSections;
+use App\Modules\School\Contracts\ClassFacilitators;
 use App\Modules\School\Contracts\SectionPlacements;
 use App\Platform\Authorization\Contracts\StaffNames as StaffNamesContract;
 use App\Platform\Authorization\Contracts\StaffRoleSource;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\ServiceProvider;
+use Livewire\Livewire;
 
 class PeopleServiceProvider extends ServiceProvider
 {
@@ -29,10 +32,18 @@ class PeopleServiceProvider extends ServiceProvider
         $this->app->bind(StaffNamesContract::class, StaffNames::class);
         // School asks before it voids a section; People holds the placements.
         $this->app->bind(SectionPlacements::class, PlacementsInSections::class);
+        // School's section form picks a class facilitator from People's staff.
+        $this->app->bind(ClassFacilitators::class, FacilitatorsFromStaff::class);
     }
 
     public function boot(): void
     {
+        // The staff screens' views (`people::livewire.*`).
+        $this->loadViewsFrom(__DIR__.'/Resources/views', 'people');
+        // Livewire names this module's screens `people::...`, so a folder's `Index` component maps back to its class
+        // (the name Livewire derives from the class alone drops `.index` and then cannot find it again).
+        Livewire::addNamespace('people', classNamespace: 'App\\Modules\\People\\Livewire');
+
         // A missing CID key would otherwise show only when the first CID is saved, as a failed student save.
         if ($this->app->isProduction()) {
             CidHasher::assertConfigured();

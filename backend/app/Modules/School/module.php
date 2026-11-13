@@ -29,6 +29,8 @@ return [
         'facilitator' => ['school.structure.view', 'app.sections.view'],
         'librarian' => ['school.structure.view'],
     ],
-    'nav' => [],
+    'nav' => [
+        ['route' => 'school.setup.years', 'labelKey' => 'school.nav.setup', 'icon' => 'settings', 'permission' => 'school.structure.view'],
+    ],
     'provider' => SchoolServiceProvider::class,
 ];
