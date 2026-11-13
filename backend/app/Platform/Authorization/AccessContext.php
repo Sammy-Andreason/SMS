@@ -24,6 +24,14 @@ final readonly class AccessContext
         private PermissionRegistry $permissions,
     ) {}
 
+    /** The access bound for this request (by the tenant middleware), or null outside a school. */
+    public static function current(): ?self
+    {
+        $access = app()->bound(self::class) ? app(self::class) : null;
+
+        return $access instanceof self ? $access : null;
+    }
+
     public static function none(string $userId, PermissionRegistry $permissions): self
     {
         return new self($userId, [], null, [], null, $permissions);

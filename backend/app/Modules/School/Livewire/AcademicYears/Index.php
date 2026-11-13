@@ -62,16 +62,8 @@ class Index extends Component
     /** @return list<RowAction> */
     protected function rowActions(): array
     {
-        // ReopenYear's own answer, looked up at most once per call of rowActions(): the kit calls it afresh to
-        // authorise an action and again to render after it ran, so a reopen never leaves a stale button behind.
-        $reopenable = false;
-        $isReopenable = function (AcademicYear $row) use (&$reopenable): bool {
-            if ($reopenable === false) {
-                $reopenable = ReopenYear::reopenableId();
-            }
-
-            return $row->id === $reopenable;
-        };
+        // The kit asks for these again after an action ran, so a reopen never leaves a stale button behind.
+        $reopenable = ReopenYear::reopenableId();
 
         return [
             RowAction::make('make_current', 'school.setup.years.make_current')
@@ -83,7 +75,7 @@ class Index extends Component
                 ->permission('school.year.reopen')
                 ->confirm('school.setup.years.reopen_confirm')
                 ->tone('danger')
-                ->visible($isReopenable)
+                ->visible(fn (AcademicYear $row): bool => $row->id === $reopenable)
                 ->handle(fn (AcademicYear $row) => app(ReopenYear::class)->handle($row)),
         ];
     }

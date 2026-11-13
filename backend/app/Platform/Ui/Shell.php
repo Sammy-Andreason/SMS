@@ -10,7 +10,6 @@ use App\Platform\Authorization\Role;
 use App\Platform\Identity\Models\User;
 use App\Platform\Identity\StaffSchools;
 use App\Platform\Tenancy\CurrentSchool;
-use Illuminate\Contracts\Container\Container;
 use Illuminate\Http\Request;
 use LogicException;
 
@@ -22,7 +21,6 @@ use LogicException;
 final readonly class Shell
 {
     public function __construct(
-        private Container $container,
         private CurrentSchool $current,
         private Navigation $navigation,
         private StaffNames $names,
@@ -33,7 +31,7 @@ final readonly class Shell
     public function current(): ShellView
     {
         $school = $this->current->require();
-        $access = $this->container->bound(AccessContext::class) ? $this->container->make(AccessContext::class) : null;
+        $access = AccessContext::current();
         $user = $this->request->user();
 
         if (! $access instanceof AccessContext || ! $user instanceof User || $access->userId !== $user->id) {

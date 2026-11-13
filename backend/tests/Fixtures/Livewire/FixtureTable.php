@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Fixtures\Livewire;
 
+use App\Platform\Ui\Forms\RequiresPermission;
 use App\Platform\Ui\Table\Column;
 use App\Platform\Ui\Table\RowAction;
 use App\Platform\Ui\Table\SelectFilter;
@@ -23,7 +24,7 @@ use Tests\Fixtures\Models\FixtureStatus;
 #[Layout('ui::layouts.school')]
 class FixtureTable extends Component
 {
-    use WithDataTable;
+    use RequiresPermission, WithDataTable;
 
     /** @return Builder<FixtureParent> */
     protected function query(): Builder

@@ -4,16 +4,15 @@ declare(strict_types=1);
 
 namespace App\Platform\Ui\Table;
 
-use App\Platform\Authorization\AccessContext;
+use App\Platform\Audit\AuditReason;
 use App\Platform\Http\FieldError;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
-use Illuminate\Pagination\Cursor;
 use Illuminate\Support\Str;
 use Livewire\Attributes\Locked;
 use Livewire\Attributes\Url;
-use Throwable;
+use ReflectionClass;
 
 /**
  * The kit's data table, for a Livewire component: search, select filters, sorting and cursor paging over a
@@ -21,7 +20,9 @@ use Throwable;
  * all URL state) is checked against what the component declares before it reaches the query.
  *
  * A component implements query() and columns() (and optionally filters(), rowActions(), defaultSort()) and
- * renders `<x-ui::table :table="$this->table()"/>` (or passes table() to its view).
+ * renders `<x-ui::table :table="$this->table()"/>` (or passes table() to its view). The kit reads columns(),
+ * filters() and rowActions() once per request, and rowActions() afresh after an action ran (the action may have
+ * changed what applies to which row). It needs may() (RequiresPermission).
  */
 trait WithDataTable
 {
@@ -49,6 +50,18 @@ trait WithDataTable
     public ?string $confirmingRowId = null;
 
     public string $reason = '';
+
+    /** @var list<Column>|null this request's columns() */
+    private ?array $tableColumns = null;
+
+    /** @var list<SelectFilter>|null this request's filters() */
+    private ?array $tableFilters = null;
+
+    /** @var list<RowAction>|null this request's rowActions(), until an action runs */
+    private ?array $tableRowActions = null;
+
+    /** Whether the request's access in this school grants $permission (RequiresPermission). */
+    abstract protected function may(string $permission): bool;
 
     /**
      * The rows this screen may show, already scoped (the school scope applies through the model).
@@ -79,7 +92,7 @@ trait WithDataTable
      */
     protected function defaultSort(): array
     {
-        foreach ($this->columns() as $column) {
+        foreach ($this->tableColumns() as $column) {
             if ($column->isSortable()) {
                 return [$column->key, 'asc'];
             }
@@ -88,14 +101,24 @@ trait WithDataTable
         return [$this->query()->getModel()->getKeyName(), 'asc'];
     }
 
-    public function updatedSearch(): void
+    /** A filter's default where the URL names none. */
+    public function mountWithDataTable(): void
     {
-        $this->cursor = null;
+        foreach ($this->tableFilters() as $filter) {
+            if ($filter->default !== null && ! array_key_exists($filter->key, $this->filterValues)) {
+                $this->filterValues[$filter->key] = $filter->default;
+            }
+        }
     }
 
-    public function updatedFilterValues(): void
+    /** A change to any URL state but the cursor (search, a filter, a screen's own) starts again at the first page. */
+    public function updatedWithDataTable(string $name): void
     {
-        $this->cursor = null;
+        $property = explode('.', $name)[0];
+
+        if ($property !== 'cursor' && in_array($property, self::urlProperties(), true)) {
+            $this->cursor = null;
+        }
     }
 
     /** Sorts by a sortable column; the same column again flips the direction. Anything else is ignored. */
@@ -139,7 +162,7 @@ trait WithDataTable
             return;
         }
 
-        if ($this->attemptRowAction($this->confirmingAction, $this->confirmingRowId, $this->reason)) {
+        if ($this->runRowAction($this->confirmingAction, $this->confirmingRowId, $this->reason)) {
             $this->cancelRowAction();
         }
     }
@@ -154,61 +177,54 @@ trait WithDataTable
     /**
      * Runs a row action: 403 unless the user's access here grants its permission (or it does not apply to the
      * row), 404 unless the row is in this table's scoped query (another school's id is not found), and a reason
-     * of at least MIN_REASON characters when the action asks for one.
+     * of at least minReason() characters when the action asks for one. False leaves the dialog open with its error.
      */
-    public function runRowAction(string $key, string $rowId, ?string $reason = null): void
+    public function runRowAction(string $key, string $rowId, ?string $reason = null): bool
     {
-        $this->attemptRowAction($key, $rowId, $reason);
+        [$action, $row] = $this->authorizeRowAction($key, $rowId);
+        $this->resetErrorBag(['reason', 'rowAction']);
+
+        $reason = AuditReason::normalise($reason);
+
+        if ($action->needsReason() && mb_strlen($reason ?? '') < self::minReason()) {
+            $this->addError('reason', __('ui.confirm.reason_required', ['min' => self::minReason()]));
+
+            return false;
+        }
+
+        $this->perform($action, $row, $reason);
+
+        return true;
     }
 
     /** What the table view renders. */
     protected function table(): TableView
     {
-        $columns = $this->columns();
-        $filters = $this->filters();
         $query = $this->query();
         $key = $query->getModel()->getKeyName();
         [$sort, $direction] = $this->currentSort();
+        $searchable = array_values(array_filter($this->tableColumns(), fn (Column $column): bool => $column->isSearchable()));
 
-        $term = mb_substr(trim($this->search), 0, 100);
-        $searchable = array_values(array_filter($columns, fn (Column $column): bool => $column->isSearchable()));
+        $this->applySearch($query, $searchable);
+        $this->applyFilters($query);
+        $this->applySort($query, $sort, $direction, $key);
 
-        if ($term !== '' && $searchable !== []) {
-            // Literal: a typed % or _ is not a wildcard (backslash is Postgres's default LIKE escape).
-            $pattern = '%'.str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $term).'%';
-
-            $query->where(function (Builder $inner) use ($searchable, $pattern): void {
-                foreach ($searchable as $column) {
-                    $inner->orWhere($column->key, 'ilike', $pattern);
-                }
-            });
-        }
-
-        foreach ($filters as $filter) {
-            $value = $this->filterValues[$filter->key] ?? null;
-
-            if (is_string($value) && $filter->allows($value)) {
-                $filter->apply($query, $value);
-            }
-        }
-
-        // The key breaks ties, so a sort column with repeated values still pages without gaps or repeats.
-        $query->reorder()->orderBy($sort, $direction);
-        if ($sort !== $key) {
-            $query->orderBy($key, $direction);
+        $cursor = CursorGuard::accept($this->cursor, $query, [$sort, $key]);
+        if ($cursor === null) {
+            $this->cursor = null;
         }
 
         // Never null: given null, Laravel's paginator reads the request's own ?cursor= instead (on a page load that
-        // is the raw URL value this method has just refused). An empty string decodes to no cursor: the first page.
-        $page = $query->cursorPaginate(self::perPage(), ['*'], 'cursor', $this->validCursor($query, [$sort, $key]) ?? '');
+        // is the raw URL value just refused). An empty string decodes to no cursor: the first page.
+        $page = $query->cursorPaginate(self::perPage(), ['*'], 'cursor', $cursor ?? '');
         $permitted = $this->permittedActions();
 
         return new TableView(
-            columns: $columns,
+            columns: $this->tableColumns(),
             rows: array_values($page->items()),
             nextCursor: $page->nextCursor()?->encode(),
             previousCursor: $page->previousCursor()?->encode(),
-            filters: $filters,
+            filters: $this->tableFilters(),
             searchable: $searchable !== [],
             sort: $sort,
             direction: $direction,
@@ -228,23 +244,89 @@ trait WithDataTable
         return 5;
     }
 
-    /** runRowAction, saying whether the reason was accepted (false leaves the dialog open with its error). */
-    private function attemptRowAction(string $key, string $rowId, ?string $reason): bool
+    /**
+     * @param  Builder<covariant Model>  $query
+     * @param  list<Column>  $searchable
+     */
+    private function applySearch(Builder $query, array $searchable): void
     {
-        [$action, $row] = $this->authorizeRowAction($key, $rowId);
-        $this->resetErrorBag(['reason', 'rowAction']);
+        $term = mb_substr(trim($this->search), 0, 100);
 
-        $reason = $reason === null ? '' : trim($reason);
-
-        if ($action->needsReason() && mb_strlen($reason) < self::minReason()) {
-            $this->addError('reason', __('ui.confirm.reason_required', ['min' => self::minReason()]));
-
-            return false;
+        if ($term === '' || $searchable === []) {
+            return;
         }
 
-        $this->perform($action, $row, $reason === '' ? null : $reason);
+        // Literal: a typed % or _ is not a wildcard (backslash is Postgres's default LIKE escape).
+        $pattern = '%'.str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $term).'%';
 
-        return true;
+        $query->where(function (Builder $inner) use ($searchable, $pattern): void {
+            foreach ($searchable as $column) {
+                $inner->orWhere($column->key, 'ilike', $pattern);
+            }
+        });
+    }
+
+    /**
+     * Each filter's value, or its default where the client sent none. An explicit empty value means all.
+     *
+     * @param  Builder<covariant Model>  $query
+     */
+    private function applyFilters(Builder $query): void
+    {
+        foreach ($this->tableFilters() as $filter) {
+            $value = array_key_exists($filter->key, $this->filterValues) ? $this->filterValues[$filter->key] : $filter->default;
+
+            if (is_string($value) && $filter->allows($value)) {
+                $filter->apply($query, $value);
+            }
+        }
+    }
+
+    /**
+     * The key breaks ties, so a sort column with repeated values still pages without gaps or repeats.
+     *
+     * @param  Builder<covariant Model>  $query
+     * @param  'asc'|'desc'  $direction
+     */
+    private function applySort(Builder $query, string $sort, string $direction, string $key): void
+    {
+        $query->reorder()->orderBy($sort, $direction);
+
+        if ($sort !== $key) {
+            $query->orderBy($key, $direction);
+        }
+    }
+
+    /** @return list<string> the component's #[Url] properties: this table's and any of the screen's own */
+    private static function urlProperties(): array
+    {
+        $names = [];
+
+        foreach ((new ReflectionClass(static::class))->getProperties() as $property) {
+            if ($property->getAttributes(Url::class) !== []) {
+                $names[] = $property->getName();
+            }
+        }
+
+        return $names;
+    }
+
+    /** @return list<Column> */
+    private function tableColumns(): array
+    {
+        return $this->tableColumns ??= $this->columns();
+    }
+
+    /** @return list<SelectFilter> */
+    private function tableFilters(): array
+    {
+        return $this->tableFilters ??= $this->filters();
+    }
+
+    /** @return list<RowAction> */
+    private function tableRowActions(): array
+    {
+        return $this->tableRowActions ??= $this->rowActions();
     }
 
     /** @return array{string, 'asc'|'desc'} */
@@ -262,93 +344,19 @@ trait WithDataTable
     {
         return array_values(array_map(
             fn (Column $column): string => $column->key,
-            array_filter($this->columns(), fn (Column $column): bool => $column->isSortable()),
+            array_filter($this->tableColumns(), fn (Column $column): bool => $column->isSortable()),
         ));
-    }
-
-    /**
-     * The client's cursor if it is one this sort could have produced; otherwise the first page. Each value must
-     * also be valid input for its column's type (Postgres's pg_input_is_valid, which reports instead of raising):
-     * a forged "not a date" on a date column would otherwise fail the query, and abort the request's transaction.
-     *
-     * @param  Builder<covariant Model>  $query
-     * @param  list<string>  $columns
-     */
-    private function validCursor(Builder $query, array $columns): ?Cursor
-    {
-        if ($this->cursor === null || $this->cursor === '') {
-            return null;
-        }
-
-        try {
-            $cursor = Cursor::fromEncoded($this->cursor);
-        } catch (Throwable) {
-            return null;
-        }
-
-        if (! $cursor instanceof Cursor) {
-            return null;
-        }
-
-        $parameters = $cursor->toArray();
-        unset($parameters['_pointsToNextItems']);
-
-        foreach (array_unique($columns) as $column) {
-            if (! array_key_exists($column, $parameters) || ! is_scalar($parameters[$column])) {
-                return null;
-            }
-        }
-
-        $key = end($columns);
-        $id = $parameters[$key] ?? null;
-
-        // Postgres rejects a malformed uuid with an error, not an empty page.
-        if (count($parameters) !== count(array_unique($columns)) || ! is_string($id) || ! Str::isUuid($id)) {
-            return null;
-        }
-
-        foreach (array_unique($columns) as $column) {
-            $value = $parameters[$column];
-
-            if (! is_scalar($value) || ! self::validInputFor($query, $column, is_bool($value) ? ($value ? 'true' : 'false') : (string) $value)) {
-                return null;
-            }
-        }
-
-        return $cursor;
-    }
-
-    /**
-     * Whether $value is valid input for the type of the query table's column (false for a column it lacks).
-     *
-     * @param  Builder<covariant Model>  $query
-     */
-    private static function validInputFor(Builder $query, string $column, string $value): bool
-    {
-        $row = $query->getConnection()->selectOne(
-            'select pg_input_is_valid(?, format_type(a.atttypid, a.atttypmod)) as valid from pg_attribute a '
-            .'where a.attrelid = to_regclass(?) and a.attname = ? and a.attnum > 0 and not a.attisdropped',
-            [$value, $query->getModel()->getTable(), $column],
-        );
-
-        return is_object($row) && ($row->valid ?? false) === true;
     }
 
     /** @return list<RowAction> the row actions the user's access here permits */
     private function permittedActions(): array
     {
-        $access = $this->access();
-
-        if ($access === null) {
-            return [];
-        }
-
-        return array_values(array_filter($this->rowActions(), fn (RowAction $action): bool => $access->can($action->requiredPermission())));
+        return array_values(array_filter($this->tableRowActions(), fn (RowAction $action): bool => $this->may($action->requiredPermission())));
     }
 
     private function findAction(string $key): ?RowAction
     {
-        foreach ($this->rowActions() as $action) {
+        foreach ($this->tableRowActions() as $action) {
             if ($action->key === $key) {
                 return $action;
             }
@@ -357,19 +365,12 @@ trait WithDataTable
         return null;
     }
 
-    private function access(): ?AccessContext
-    {
-        $access = app()->bound(AccessContext::class) ? app(AccessContext::class) : null;
-
-        return $access instanceof AccessContext ? $access : null;
-    }
-
     /** @return array{RowAction, Model} */
     private function authorizeRowAction(string $key, string $rowId): array
     {
         $action = $this->findAction($key) ?? abort(404);
 
-        if (! $this->access()?->can($action->requiredPermission())) {
+        if (! $this->may($action->requiredPermission())) {
             abort(403);
         }
 
@@ -397,6 +398,9 @@ trait WithDataTable
         } catch (FieldError $e) {
             // An Action's own refusal (a rule about this row), shown above the table.
             $this->addError('rowAction', __($e->messageKey));
+        } finally {
+            // What applies to which row may have changed: the render after this asks rowActions() again.
+            $this->tableRowActions = null;
         }
     }
 }

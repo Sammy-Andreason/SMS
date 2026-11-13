@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Fixtures\Ui;
 
+use App\Platform\Ui\Forms\RequiresPermission;
 use App\Platform\Ui\Table\Column;
 use App\Platform\Ui\Table\WithDataTable;
 use Illuminate\Contracts\View\View;
@@ -18,7 +19,7 @@ use Tests\Fixtures\Models\FixtureAudited;
  */
 class NullableSortTable extends Component
 {
-    use WithDataTable;
+    use RequiresPermission, WithDataTable;
 
     /** @return Builder<FixtureAudited> */
     protected function query(): Builder

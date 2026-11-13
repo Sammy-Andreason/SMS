@@ -98,8 +98,7 @@ trait Auditable
      */
     public function withAuditReason(?string $reason): static
     {
-        $reason = $reason === null ? '' : trim($reason);
-        $this->auditReason = $reason === '' ? null : $reason;
+        $this->auditReason = AuditReason::normalise($reason);
 
         return $this;
     }

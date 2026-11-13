@@ -90,6 +90,10 @@ it('searches, filters and pages with a cursor', function (): void {
     expect(rowNames($table))->toBe(['beta', 'beta', 'beta']);
     $table->set('filterValues', ['status' => 'bogus', 'nope' => 'x']);
     expect(rowIds($table))->toHaveCount(25);
+    // Changing one filter (a nested path) also starts again from the first page.
+    $table->call('goToCursor', tableOf($table)->nextCursor)->set('filterValues.status', 'open');
+    expect($table->get('cursor'))->toBeNull();
+    $table->set('filterValues', ['status' => 'bogus', 'nope' => 'x']);
 
     // Sorting is limited to sortable columns and still pages correctly the other way round.
     $table->call('sortBy', 'name');
@@ -99,7 +103,7 @@ it('searches, filters and pages with a cursor', function (): void {
 
     // A garbage cursor (it is URL state) is ignored, not an error.
     $table->call('goToCursor', 'not-a-cursor');
-    expect(rowIds($table))->toHaveCount(25);
+    expect(rowIds($table))->toHaveCount(25)->and($table->get('cursor'))->toBeNull();
 });
 
 it('keeps search, filters and the cursor in the URL', function (): void {

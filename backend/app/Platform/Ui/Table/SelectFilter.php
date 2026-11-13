@@ -22,6 +22,7 @@ final readonly class SelectFilter
         public string $labelKey,
         private Closure $options,
         private Closure $apply,
+        public ?string $default = null,
     ) {}
 
     /**
@@ -31,6 +32,12 @@ final readonly class SelectFilter
     public static function make(string $key, string $labelKey, Closure $options, Closure $apply): self
     {
         return new self($key, $labelKey, $options, $apply);
+    }
+
+    /** The value applied when the URL names none for this filter (an explicit empty value still means all). */
+    public function default(string $value): self
+    {
+        return new self($this->key, $this->labelKey, $this->options, $this->apply, $value);
     }
 
     /** @return array<string, string> value => label translation key */

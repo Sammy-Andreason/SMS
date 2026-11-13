@@ -1,0 +1,93 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Platform\Ui\Table;
+
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Pagination\Cursor;
+use Illuminate\Support\Str;
+use Throwable;
+
+/**
+ * Accepts a client's cursor for a kit table only if its sort could have produced it. Each value must also be valid
+ * input for its column's type (Postgres's pg_input_is_valid, which reports instead of raising): a forged "not a
+ * date" on a date column would otherwise fail the query, and abort the request's transaction.
+ */
+final class CursorGuard
+{
+    /** @var array<string, string|null> "table.column" => its type as format_type() names it (null: no such column) */
+    private static array $types = [];
+
+    /**
+     * The decoded cursor, or null for the first page.
+     *
+     * @param  Builder<covariant Model>  $query
+     * @param  list<string>  $columns  the sort columns, the key last
+     */
+    public static function accept(?string $encoded, Builder $query, array $columns): ?Cursor
+    {
+        if ($encoded === null || $encoded === '') {
+            return null;
+        }
+
+        try {
+            $cursor = Cursor::fromEncoded($encoded);
+        } catch (Throwable) {
+            return null;
+        }
+
+        if (! $cursor instanceof Cursor) {
+            return null;
+        }
+
+        $parameters = $cursor->toArray();
+        unset($parameters['_pointsToNextItems']);
+
+        $columns = array_values(array_unique($columns));
+        $id = $parameters[end($columns)] ?? null;
+
+        // Postgres rejects a malformed uuid with an error, not an empty page.
+        if (count($parameters) !== count($columns) || ! is_string($id) || ! Str::isUuid($id)) {
+            return null;
+        }
+
+        foreach ($columns as $column) {
+            $value = $parameters[$column] ?? null;
+
+            if (! is_scalar($value) || ! self::validInputFor($query, $column, is_bool($value) ? ($value ? 'true' : 'false') : (string) $value)) {
+                return null;
+            }
+        }
+
+        return $cursor;
+    }
+
+    /**
+     * Whether $value is valid input for the type of the query table's column (false for a column it lacks).
+     *
+     * @param  Builder<covariant Model>  $query
+     */
+    private static function validInputFor(Builder $query, string $column, string $value): bool
+    {
+        $connection = $query->getConnection();
+        $table = $query->getModel()->getTable();
+        $key = $table.'.'.$column;
+
+        if (! array_key_exists($key, self::$types)) {
+            $type = $connection->scalar(
+                'select format_type(a.atttypid, a.atttypmod) from pg_attribute a '
+                .'where a.attrelid = to_regclass(?) and a.attname = ? and a.attnum > 0 and not a.attisdropped',
+                [$table, $column],
+            );
+            self::$types[$key] = is_string($type) ? $type : null;
+        }
+
+        if (self::$types[$key] === null) {
+            return false;
+        }
+
+        return $connection->scalar('select pg_input_is_valid(?, ?)', [$value, self::$types[$key]]) === true;
+    }
+}

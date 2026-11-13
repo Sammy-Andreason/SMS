@@ -49,7 +49,6 @@ class Index extends Component
     public function updatedYear(): void
     {
         $this->year = $this->resolvedYear() ?? '';
-        $this->cursor = null;
     }
 
     /** @return Builder<Section> */
