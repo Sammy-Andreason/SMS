@@ -16,8 +16,5 @@
         </ul>
     @endif
 
-    <form method="POST" action="{{ url('/logout') }}">
-        @csrf
-        <button type="submit" class="ui-btn ui-btn-ghost ui-btn-sm">{{ __('ui.shell.sign_out') }}</button>
-    </form>
+    <x-ui::logout-button class="ui-btn-ghost" />
 </div>

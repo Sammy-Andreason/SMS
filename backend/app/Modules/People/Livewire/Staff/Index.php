@@ -90,9 +90,13 @@ class Index extends Component
 
     public function render(): View
     {
-        return view('people::livewire.staff-index', [
+        return view('ui::livewire.table-screen', [
+            'eyebrow' => 'people.staff.eyebrow',
+            'title' => 'people.staff.title',
+            'subtitle' => 'people.staff.subtitle',
             'table' => $this->table(),
             'addUrl' => $this->addUrlFor('people.staff.manage', 'people.staff.create'),
+            'addLabel' => 'people.staff.add',
         ]);
     }
 }

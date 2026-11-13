@@ -36,10 +36,7 @@
                 @endif
                 <span class="grid size-[30px] place-items-center rounded-full bg-accent-soft text-xs font-bold text-accent" aria-hidden="true">{{ $shell->personInitials }}</span>
                 <span>{{ $shell->personName }}</span>
-                <form method="POST" action="{{ url('/logout') }}">
-                    @csrf
-                    <button type="submit" class="ui-btn ui-btn-sm">{{ __('ui.shell.sign_out') }}</button>
-                </form>
+                <x-ui::logout-button />
             </div>
         </header>
         <main class="flex w-full max-w-[1240px] flex-col gap-5 px-4 pt-6 pb-16 md:px-7">

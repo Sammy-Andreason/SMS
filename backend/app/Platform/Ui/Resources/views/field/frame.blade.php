@@ -1,15 +1,20 @@
-@props(['name', 'label', 'hint' => null, 'required' => false, 'full' => false])
-{{-- The label, hint and error around one field. Used by the field components; not a field itself. --}}
-@php($id = \Illuminate\Support\Str::slug(str_replace(['.', '[', ']'], '-', $name)))
+@props(['name', 'label' => null, 'hint' => null, 'required' => false, 'full' => false, 'field' => null])
+{{--
+    The label, hint and error around one field. Used by the field components; not a field itself. $field is the
+    field's FieldId (computed here when not given). With no label, the slot brings its own (the toggle's).
+--}}
+@php($field ??= \App\Platform\Ui\FieldId::of($name, $hint, $errors))
 <div @class(['flex flex-col gap-1', 'md:col-span-2' => $full])>
-    <label class="ui-label" for="{{ $id }}">
-        <span>{{ $label }} @if ($required)<span class="text-bad" aria-hidden="true">*</span>@endif</span>
-    </label>
+    @if ($label !== null)
+        <label class="ui-label" for="{{ $field->id }}">
+            <span>{{ $label }} @if ($required)<span class="text-bad" aria-hidden="true">*</span>@endif</span>
+        </label>
+    @endif
     {{ $slot }}
     @if ($hint)
-        <span id="{{ $id }}-hint" class="ui-hint">{{ $hint }}</span>
+        <span id="{{ $field->id }}-hint" class="ui-hint">{{ $hint }}</span>
     @endif
     @error($name)
-        <span id="{{ $id }}-error" class="ui-error">{{ $message }}</span>
+        <span id="{{ $field->id }}-error" class="ui-error">{{ $message }}</span>
     @enderror
 </div>

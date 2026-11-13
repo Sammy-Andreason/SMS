@@ -11,20 +11,7 @@
             <x-ui::field.text name="staffNo" :label="__('people.staff.staff_no')" />
             <x-ui::field.email name="email" :label="__('people.staff.email')" />
             <x-ui::field.phone name="phone" :label="__('people.staff.phone')" :hint="__('people.staff.phone_hint')" />
-            <fieldset class="flex flex-col gap-2 md:col-span-2" @error('roles') aria-invalid="true" @enderror>
-                <legend class="ui-label mb-1">{{ __('people.staff.roles') }}</legend>
-                <div class="flex flex-wrap gap-x-5 gap-y-2">
-                    @foreach ($roleOptions as $value => $label)
-                        <label class="flex items-center gap-2 text-[13.5px]" wire:key="role-{{ $value }}">
-                            <input type="checkbox" class="size-4 accent-accent" value="{{ $value }}" wire:model="roles">
-                            {{ $label }}
-                        </label>
-                    @endforeach
-                </div>
-                @error('roles')
-                    <span class="ui-error" role="alert">{{ $message }}</span>
-                @enderror
-            </fieldset>
+            <x-ui::field.checkboxes name="roles" :label="__('people.staff.roles')" :options="$roleOptions" />
         </x-ui::form>
     </div>
 </div>

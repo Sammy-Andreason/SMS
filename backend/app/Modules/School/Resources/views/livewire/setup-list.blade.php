@@ -6,20 +6,11 @@
     <x-ui::page-header :eyebrow="__('school.setup.eyebrow')" :title="__('school.setup.title')" :subtitle="__('school.setup.subtitle')" />
     <x-school::setup.tabs :current="$tab" />
 
-    @if (session('status'))
-        <p class="ui-note m-0" role="status">{{ session('status') }}</p>
-    @endif
+    <x-ui::flash />
 
     <div class="flex flex-wrap items-end gap-2">
         @isset($years)
-            <label class="ui-label">
-                {{ __('school.setup.sections.year') }}
-                <select class="ui-input" wire:model.live="year">
-                    @foreach ($years as $value => $label)
-                        <option value="{{ $value }}">{{ $label }}</option>
-                    @endforeach
-                </select>
-            </label>
+            <x-ui::field.select name="year" :label="__('school.setup.sections.year')" :options="$years" :placeholder="false" live />
         @endisset
         <span class="flex-1"></span>
         @if ($addUrl !== null)
