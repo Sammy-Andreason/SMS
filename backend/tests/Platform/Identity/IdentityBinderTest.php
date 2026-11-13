@@ -69,19 +69,21 @@ it('names a student user from first and last name', function () {
     expect(binder()->onVerified(identifierOf('77200001'))->display_name)->toBe('Karma Dorji');
 });
 
-it('binds once when the same contact is on two guardian rows in one school', function () {
+it('binds once when the same contact is on two student rows in one school', function () {
+    // Guardians are unique per phone within a school (siblings share one record); two students may still carry
+    // the same contact.
     [$a] = twoSchools();
-    $first = inSchool($a, fn () => Guardian::factory()->create(['phone' => '+97517200001']));
-    $second = inSchool($a, fn () => Guardian::factory()->create(['phone' => '+97517200001']));
+    $first = inSchool($a, fn () => Student::factory()->create(['phone' => '+97517200001', 'login_enabled' => true]));
+    $second = inSchool($a, fn () => Student::factory()->create(['phone' => '+97517200001', 'login_enabled' => true]));
 
     $user = binder()->onVerified(identifierOf('17200001'));
     binder()->onVerified(identifierOf('17200001'));
-    inSchool($a, fn () => DB::transaction(fn () => binder()->contactChanged(SubjectKind::Guardian, $first->id, null, '+97517200001', null, '+97517200001')));
+    inSchool($a, fn () => DB::transaction(fn () => binder()->contactChanged(SubjectKind::Student, $first->id, null, '+97517200001', null, '+97517200001')));
 
     // One binding per record, each created once; the school is listed once.
     expect(collect(bindingsIn($a))->pluck('subject_id')->sort()->values()->all())
         ->toBe(collect([$first->id, $second->id])->sort()->values()->all());
-    expect(app(ContactDirectory::class)->schoolsFor($user))->toBe([['school_id' => $a->id, 'kind' => SubjectKind::Guardian]]);
+    expect(app(ContactDirectory::class)->schoolsFor($user))->toBe([['school_id' => $a->id, 'kind' => SubjectKind::Student]]);
 });
 
 it('creates a binding when a school saves a contact that is already a verified identifier', function () {

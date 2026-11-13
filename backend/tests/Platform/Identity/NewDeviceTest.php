@@ -2,7 +2,10 @@
 
 declare(strict_types=1);
 
+use App\Modules\People\Actions\LinkGuardian;
 use App\Modules\People\Models\Guardian;
+use App\Modules\People\Models\GuardianStudent;
+use App\Modules\People\Models\Student;
 use App\Platform\Identity\IdentifierType;
 use App\Platform\Identity\Jobs\SendNewDeviceNotice;
 use App\Platform\Identity\LoginCodeService;
@@ -90,8 +93,7 @@ it('notifies the user\'s other verified identifiers, by text for a phone', funct
     Mail::assertNotSent(NewDeviceMail::class);
 });
 
-// guardian_students (the guardian-student link) arrives in Task 11; until then this models an unrelated
-// guardian in the same school. The real co-guardian test (both linked to one student) is carried to Task 11.
+// An unrelated guardian of the same school; the linked co-guardian is the next test.
 it('does not notify another guardian of the same school', function (): void {
     [$a] = twoSchools();
     inSchool($a, function (): void {
@@ -108,6 +110,33 @@ it('does not notify another guardian of the same school', function (): void {
 
     Mail::assertSentCount(1);
     Mail::assertSent(NewDeviceMail::class, fn (NewDeviceMail $mail): bool => $mail->hasTo('mother@example.com'));
+    expect(noticeTexts())->toBe([]);
+});
+
+// ARCHITECTURE 3.12: the other contact on the same guardian record is told, never a co-guardian (they may be
+// separated parents).
+it('does not notify a co-guardian', function (): void {
+    [$a] = twoSchools();
+    inSchool($a, function (): void {
+        $mother = Guardian::factory()->create(['phone' => '+97517000001', 'email' => 'mother@example.com']);
+        $father = Guardian::factory()->create(['phone' => '+97517000002', 'email' => 'father@example.com']);
+        $child = Student::factory()->create();
+        app(LinkGuardian::class)->handle($mother, $child, true);
+        app(LinkGuardian::class)->handle($father, $child);
+        expect(GuardianStudent::query()->where('student_id', $child->id)->count())->toBe(2);
+    });
+    // The co-guardian has signed in before, so has a user, a verified identifier and a token.
+    apiSignIn('17000002', (string) Str::uuid());
+    apiSignIn('17000001', (string) Str::uuid());
+    fakeSmsInstall();
+    Mail::fake();
+
+    apiSignIn('17000001', (string) Str::uuid());
+
+    // Only the signing-in guardian's own other contact hears of it.
+    Mail::assertSentCount(1);
+    Mail::assertSent(NewDeviceMail::class, fn (NewDeviceMail $mail): bool => $mail->hasTo('mother@example.com'));
+    Mail::assertNotSent(NewDeviceMail::class, fn (NewDeviceMail $mail): bool => $mail->hasTo('father@example.com'));
     expect(noticeTexts())->toBe([]);
 });
 

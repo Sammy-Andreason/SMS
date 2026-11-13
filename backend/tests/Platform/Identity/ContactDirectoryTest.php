@@ -125,7 +125,7 @@ it('rejects contacts that are not stored normalised', function (string $table, a
         expect(DB::table($table)->count())->toBe(1);
     });
 })->with(function (): array {
-    $people = ['staff' => ['name' => 'N'], 'guardians' => ['name' => 'N'], 'students' => ['first_name' => 'F', 'last_name' => 'L']];
+    $people = ['staff' => ['name' => 'N'], 'guardians' => ['name' => 'N'], 'students' => ['first_name' => 'F', 'last_name' => 'L', 'admission_no' => 'A-1']];
     $cases = [];
 
     foreach ($people as $table => $row) {

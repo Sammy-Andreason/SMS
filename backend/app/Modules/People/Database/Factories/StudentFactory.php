@@ -23,6 +23,7 @@ class StudentFactory extends Factory
         return [
             'first_name' => fake()->firstName(),
             'last_name' => fake()->lastName(),
+            'admission_no' => 'ADM-'.fake()->unique()->numerify('######'),
             'email' => null,
             'phone' => null,
             'login_enabled' => false,

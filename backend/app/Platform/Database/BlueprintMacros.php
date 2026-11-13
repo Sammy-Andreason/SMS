@@ -66,12 +66,56 @@ final class BlueprintMacros
             return ["alter table {$this->wrapTable($blueprint)} add constraint {$this->wrap($blueprint->getTable().'_'.$command->string('constraint')->toString())} check ({$command->string('expression')->toString()})"];
         });
 
-        // One row's date range may not overlap another row's of the same school (needs the btree_gist extension).
+        // One row's date range may not overlap another row's of the same school, or of the same school and $keys
+        // (needs the btree_gist extension). A null end is open-ended.
         PostgresGrammar::macro('compileNoOverlappingDates', function (Blueprint $blueprint, Fluent $command): array {
             /** @var PostgresGrammar $this */
             $range = "daterange({$this->wrap($command->string('start')->toString())}, {$this->wrap($command->string('end')->toString())}, '[]')";
+            $keys = '';
+            foreach ((array) $command->get('keys') as $key) {
+                $keys .= ', '.$this->wrap(is_string($key) ? $key : throw new InvalidArgumentException('Overlap keys must be column names.')).' with =';
+            }
 
-            return ["alter table {$this->wrapTable($blueprint)} add constraint {$this->wrap($blueprint->getTable().'_no_overlap')} exclude using gist (school_id with =, {$range} with &&)"];
+            return ["alter table {$this->wrapTable($blueprint)} add constraint {$this->wrap($blueprint->getTable().'_no_overlap')} exclude using gist (school_id with ={$keys}, {$range} with &&)"];
+        });
+
+        // A row points at two parents that must agree on $columns (an enrolment placement's enrolment and section
+        // share year and class). A composite foreign key cannot say this, so a BEFORE INSERT OR UPDATE trigger
+        // does. It reads the parents as the writer does (SECURITY INVOKER, under RLS) and raises only when both
+        // are found and differ: a missing or other-school parent is left to the foreign keys and RLS, which give
+        // their own errors. The message names the constraint and columns, never a value. `create or replace`,
+        // because dropping the table (migrate:fresh) drops the trigger but not its function.
+        PostgresGrammar::macro('compileMatchingParents', function (Blueprint $blueprint, Fluent $command): array {
+            /** @var PostgresGrammar $this */
+            $text = fn (string $key): string => $command->string($key)->toString();
+            $name = $blueprint->getTable().'_'.$text('constraint');
+            $columns = array_map(fn (mixed $column): string => is_string($column) ? $column : throw new InvalidArgumentException('Matching columns must be column names.'), (array) $command->get('columns'));
+            $differs = implode(' or ', array_map(fn (string $column): string => "a.{$this->wrap($column)} is distinct from b.{$this->wrap($column)}", $columns));
+            // Grammar::quoteString does not escape, so double any single quote ourselves.
+            $message = str_replace("'", "''", "{$name}: the {$text('firstTable')} and the {$text('secondTable')} differ on ".implode(', ', $columns));
+            $function = $this->wrap($name);
+
+            return [
+                "create or replace function {$function}() returns trigger language plpgsql as \$body\$
+                begin
+                    if exists (
+                        select 1 from {$this->wrapTable($text('firstTable'))} a, {$this->wrapTable($text('secondTable'))} b
+                        where a.id = new.{$this->wrap($text('first'))} and b.id = new.{$this->wrap($text('second'))} and ({$differs})
+                    ) then
+                        raise exception using errcode = 'check_violation', message = '{$message}';
+                    end if;
+                    return new;
+                end
+                \$body\$",
+                "create trigger {$function} before insert or update on {$this->wrapTable($blueprint)} for each row execute function {$function}()",
+            ];
+        });
+
+        PostgresGrammar::macro('compileDropMatchingParents', function (Blueprint $blueprint, Fluent $command): array {
+            /** @var PostgresGrammar $this */
+            $function = $this->wrap($blueprint->getTable().'_'.$command->string('constraint')->toString());
+
+            return ["drop trigger if exists {$function} on {$this->wrapTable($blueprint)}", "drop function if exists {$function}()"];
         });
 
         PostgresGrammar::macro('compileUniqueWhere', function (Blueprint $blueprint, Fluent $command): array {
@@ -158,10 +202,26 @@ final class BlueprintMacros
             $this->addCommand('checkConstraint', ['constraint' => $name, 'expression' => $expression]);
         });
 
-        // Rows of one school may not have overlapping [start, end] dates.
-        Blueprint::macro('noOverlappingDates', function (string $start, string $end): void {
+        // Rows of one school (and of the same $keys, when given) may not have overlapping [start, end] dates.
+        Blueprint::macro('noOverlappingDates', function (string $start, string $end, array $keys = []): void {
             /** @var Blueprint $this */
-            $this->addCommand('noOverlappingDates', ['start' => $start, 'end' => $end]);
+            $this->addCommand('noOverlappingDates', ['start' => $start, 'end' => $end, 'keys' => $keys]);
+        });
+
+        // Each row's $first parent (in $firstTable) and $second parent (in $secondTable) must have equal $columns,
+        // checked by a trigger named {table}_{$name}. Table and column names are written in the migration.
+        Blueprint::macro('matchingParents', function (string $name, string $first, string $firstTable, string $second, string $secondTable, array $columns): void {
+            /** @var Blueprint $this */
+            $this->addCommand('matchingParents', [
+                'constraint' => $name, 'first' => $first, 'firstTable' => $firstTable,
+                'second' => $second, 'secondTable' => $secondTable, 'columns' => $columns,
+            ]);
+        });
+
+        // Removes what matchingParents created (for a migration's down()).
+        Blueprint::macro('dropMatchingParents', function (string $name): void {
+            /** @var Blueprint $this */
+            $this->addCommand('dropMatchingParents', ['constraint' => $name]);
         });
 
         // A unique index over $columns that only covers rows matching $where (SQL written in the migration).

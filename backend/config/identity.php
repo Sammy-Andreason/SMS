@@ -18,4 +18,9 @@ return [
     'verifies_per_15_min_per_ip' => 30,
     'sms_otp_daily_budget' => 1000,
     'sms_otp_budget_alarm_ratio' => 0.8,
+
+    // The key of the CID blind index (CidHasher), its own secret, not APP_KEY: rotating the app key must not
+    // break duplicate detection, and a leaked app key must not make CIDs guessable. Required: hashing refuses
+    // to run without it. Changing it means recomputing every cid_hash.
+    'cid_hmac_key' => env('CID_HMAC_KEY', ''),
 ];

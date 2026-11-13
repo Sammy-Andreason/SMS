@@ -5,7 +5,10 @@ declare(strict_types=1);
 namespace App\Modules\People;
 
 use App\Modules\People\Authorization\StaffRoles;
+use App\Modules\People\Models\Enrolment;
+use App\Modules\People\Models\EnrolmentPlacement;
 use App\Modules\People\Models\Guardian;
+use App\Modules\People\Models\GuardianStudent;
 use App\Modules\People\Models\Staff;
 use App\Modules\People\Models\StaffRole;
 use App\Modules\People\Models\Student;
@@ -28,6 +31,9 @@ class PeopleServiceProvider extends ServiceProvider
             'people.staff_role' => StaffRole::class,
             'people.guardian' => Guardian::class,
             'people.student' => Student::class,
+            'people.guardian_student' => GuardianStudent::class,
+            'people.enrolment' => Enrolment::class,
+            'people.enrolment_placement' => EnrolmentPlacement::class,
         ]);
     }
 }
