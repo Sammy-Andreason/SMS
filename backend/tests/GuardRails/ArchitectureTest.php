@@ -36,7 +36,7 @@ function codeFiles(): array
 }
 
 /**
- * @return list<array{key: string, namespace: string, directory: string, dependsOn: list<string>}>
+ * @return list<array{key: string, namespace: string, directory: string, dependsOn: list<string>, tier?: string}>
  */
 function realModules(): array
 {
@@ -44,7 +44,7 @@ function realModules(): array
 }
 
 /**
- * @return list<array{key: string, namespace: string, directory: string, dependsOn: list<string>}>
+ * @return list<array{key: string, namespace: string, directory: string, dependsOn: list<string>, tier?: string}>
  */
 function fixtureModules(): array
 {
@@ -60,9 +60,9 @@ afterEach(fn () => Fixtures::disable());
 /**
  * The modules with their dependsOn lists replaced, keyed by position.
  *
- * @param  list<array{key: string, namespace: string, directory: string, dependsOn: list<string>}>  $modules
+ * @param  list<array{key: string, namespace: string, directory: string, dependsOn: list<string>, tier?: string}>  $modules
  * @param  array<int, list<string>>  $dependencies
- * @return list<array{key: string, namespace: string, directory: string, dependsOn: list<string>}>
+ * @return list<array{key: string, namespace: string, directory: string, dependsOn: list<string>, tier?: string}>
  */
 function withDependencies(array $modules, array $dependencies): array
 {
@@ -104,6 +104,46 @@ it('catches a dependency cycle and an unknown dependency', function (): void {
     $modules = withDependencies(fixtureModules(), [0 => ['bad'], 1 => ['good', 'nowhere']]);
 
     expect(ArchitectureRules::dependencyCycles($modules))->toContain('dependency cycle: good -> bad -> good', 'unknown module [nowhere] in a dependsOn list');
+});
+
+/**
+ * The modules with some tiers replaced, keyed by position.
+ *
+ * @param  list<array{key: string, namespace: string, directory: string, dependsOn: list<string>, tier?: string}>  $modules
+ * @param  array<int, string>  $tiers
+ * @return list<array{key: string, namespace: string, directory: string, dependsOn: list<string>, tier?: string}>
+ */
+function withTiers(array $modules, array $tiers): array
+{
+    $result = [];
+
+    foreach ($modules as $index => $module) {
+        $result[] = [...$module, 'tier' => $tiers[$index] ?? $module['tier'] ?? 'feature'];
+    }
+
+    return $result;
+}
+
+// ARCHITECTURE 1.2: a declared core module's models may be read directly (and related to) by the modules above it.
+it('lets a module read and relate to the models of a core module it declares', function (): void {
+    $modules = withTiers(withDependencies(fixtureModules(), [1 => ['good']]), [0 => 'core']);
+
+    expect(ArchitectureRules::moduleImports($modules))->toBe([])
+        ->and(ArchitectureRules::modelsStayInModule($modules))->toBe([]);
+});
+
+it('still refuses a feature module\'s models, even when declared', function (): void {
+    $modules = withTiers(withDependencies(fixtureModules(), [1 => ['good']]), [0 => 'feature']);
+
+    expect(implode("\n", ArchitectureRules::moduleImports($modules)))->toContain('not under Contracts\\ or Events\\')
+        ->and(ArchitectureRules::modelsStayInModule($modules))->toHaveCount(1);
+});
+
+it('still refuses a core module\'s models when the dependency is not declared', function (): void {
+    $modules = withTiers(fixtureModules(), [0 => 'core']);
+
+    expect(implode("\n", ArchitectureRules::moduleImports($modules)))->toContain('does not declare a dependency on [good]')
+        ->and(ArchitectureRules::modelsStayInModule($modules))->toHaveCount(1);
 });
 
 it('keeps DB::, Poster and other modules out of Http and Livewire namespaces', function (): void {

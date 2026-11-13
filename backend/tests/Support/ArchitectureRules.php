@@ -53,7 +53,7 @@ final class ArchitectureRules
      * Module descriptors from manifests: the module's namespace and directory come from its provider.
      *
      * @param  list<ModuleManifest>  $manifests
-     * @return list<array{key: string, namespace: string, directory: string, dependsOn: list<string>}>
+     * @return list<array{key: string, namespace: string, directory: string, dependsOn: list<string>, tier?: string}>
      */
     public static function modules(array $manifests): array
     {
@@ -67,6 +67,7 @@ final class ArchitectureRules
                 'namespace' => $provider->getNamespaceName(),
                 'directory' => ltrim(substr(dirname((string) $provider->getFileName()), strlen(SourceFile::root())), '/'),
                 'dependsOn' => $manifest->dependsOn,
+                'tier' => $manifest->tier,
             ];
         }
 
@@ -74,9 +75,12 @@ final class ArchitectureRules
     }
 
     /**
-     * A module imports another only through Contracts\ or Events\, and only if it declares the dependency.
+     * A module imports another only through Contracts\ or Events\, and only if it declares the dependency. A
+     * declared core module (manifest tier 'core') may also be read directly: its Models\ classes and the enums at
+     * its root (ARCHITECTURE 1.2: "every feature module may read their models directly"). Writes still go through
+     * the owning module's Actions; its Actions and other internals stay off limits.
      *
-     * @param  list<array{key: string, namespace: string, directory: string, dependsOn: list<string>}>  $modules
+     * @param  list<array{key: string, namespace: string, directory: string, dependsOn: list<string>, tier?: string}>  $modules
      * @return list<string>
      */
     public static function moduleImports(array $modules): array
@@ -97,7 +101,8 @@ final class ArchitectureRules
                     $reported[$reference['name']] = true;
 
                     $inside = substr($reference['name'], strlen($other['namespace']) + 1);
-                    $public = in_array(explode('\\', $inside)[0], ['Contracts', 'Events'], true);
+                    $public = in_array(explode('\\', $inside)[0], ['Contracts', 'Events'], true)
+                        || self::isReadableCoreClass($reference['name'], $other);
 
                     if (! in_array($other['key'], $module['dependsOn'], true)) {
                         $problems[] = "{$file->path}:{$reference['line']} module [{$module['key']}] uses [{$reference['name']}] but does not declare a dependency on [{$other['key']}]";
@@ -112,9 +117,10 @@ final class ArchitectureRules
     }
 
     /**
-     * No Eloquent relation across modules: Models\ files may not import another module at all.
+     * No Eloquent relation across modules: Models\ files may not import another module at all, except the models
+     * and root enums of a declared core module (ARCHITECTURE 1.2), so a model may relate to a section or a year.
      *
-     * @param  list<array{key: string, namespace: string, directory: string, dependsOn: list<string>}>  $modules
+     * @param  list<array{key: string, namespace: string, directory: string, dependsOn: list<string>, tier?: string}>  $modules
      * @return list<string>
      */
     public static function modelsStayInModule(array $modules): array
@@ -128,7 +134,10 @@ final class ArchitectureRules
                 foreach ($file->references() as $reference) {
                     $other = self::moduleOf($reference['name'], $modules);
 
-                    if ($other !== null && $other['key'] !== $module['key'] && ! isset($reported[$reference['name']])) {
+                    $readable = $other !== null && in_array($other['key'], $module['dependsOn'], true)
+                        && self::isReadableCoreClass($reference['name'], $other);
+
+                    if ($other !== null && $other['key'] !== $module['key'] && ! $readable && ! isset($reported[$reference['name']])) {
                         $reported[$reference['name']] = true;
                         $problems[] = "{$file->path}:{$reference['line']} model in [{$module['key']}] uses [{$reference['name']}] from [{$other['key']}]";
                     }
@@ -142,7 +151,7 @@ final class ArchitectureRules
     /**
      * Dependency cycles and unknown dependencies in the manifests.
      *
-     * @param  list<array{key: string, namespace: string, directory: string, dependsOn: list<string>}>  $modules
+     * @param  list<array{key: string, namespace: string, directory: string, dependsOn: list<string>, tier?: string}>  $modules
      * @return list<string>
      */
     public static function dependencyCycles(array $modules): array
@@ -190,7 +199,7 @@ final class ArchitectureRules
      * Http and Livewire code stays thin: no DB facade, no Poster, no other module.
      *
      * @param  list<SourceFile>  $files
-     * @param  list<array{key: string, namespace: string, directory: string, dependsOn: list<string>}>  $modules
+     * @param  list<array{key: string, namespace: string, directory: string, dependsOn: list<string>, tier?: string}>  $modules
      * @return list<string>
      */
     public static function thinEntryPoints(array $files, array $modules): array
@@ -839,8 +848,25 @@ final class ArchitectureRules
     }
 
     /**
-     * @param  list<array{key: string, namespace: string, directory: string, dependsOn: list<string>}>  $modules
-     * @return array{key: string, namespace: string, directory: string, dependsOn: list<string>}|null
+     * A class other modules may read directly because its module is core (ARCHITECTURE 1.2): one under Models\,
+     * or an enum at the module's root. The caller checks that the dependency is declared.
+     *
+     * @param  array{key: string, namespace: string, directory: string, dependsOn: list<string>, tier?: string}  $owner
+     */
+    private static function isReadableCoreClass(string $name, array $owner): bool
+    {
+        if (($owner['tier'] ?? null) !== ModuleManifest::TIER_CORE) {
+            return false;
+        }
+
+        $inside = substr($name, strlen($owner['namespace']) + 1);
+
+        return str_starts_with($inside, 'Models\\') || (! str_contains($inside, '\\') && enum_exists($name));
+    }
+
+    /**
+     * @param  list<array{key: string, namespace: string, directory: string, dependsOn: list<string>, tier?: string}>  $modules
+     * @return array{key: string, namespace: string, directory: string, dependsOn: list<string>, tier?: string}|null
      */
     private static function moduleOf(string $name, array $modules): ?array
     {
