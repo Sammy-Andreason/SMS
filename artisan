@@ -1,0 +1,9 @@
+#!/usr/bin/env php
+<?php
+
+// Root shim: lets tools started at the repo root (e.g. the Laravel Boost MCP plugin)
+// run `php artisan ...`. The app lives in backend/, which becomes the working directory.
+
+chdir(__DIR__.'/backend');
+
+require __DIR__.'/backend/artisan';
