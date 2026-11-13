@@ -1,0 +1,50 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\School\Models;
+
+use App\Modules\School\AcademicYearStatus;
+use App\Modules\School\Database\Factories\AcademicYearFactory;
+use App\Platform\Audit\Auditable;
+use App\Platform\Database\Classified;
+use App\Platform\Database\DataClass;
+use App\Platform\Tenancy\BelongsToSchool;
+use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Attributes\UseFactory;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Carbon;
+
+/**
+ * One academic year of a school. Saved by SaveAcademicYear; MakeYearCurrent is the only way its status moves.
+ *
+ * @property string $id
+ * @property string $school_id
+ * @property string $name
+ * @property Carbon $starts_on
+ * @property Carbon $ends_on
+ * @property AcademicYearStatus $status
+ */
+#[Fillable(['name', 'starts_on', 'ends_on', 'status'])]
+#[Classified(DataClass::Master)]
+#[UseFactory(AcademicYearFactory::class)]
+class AcademicYear extends Model
+{
+    /** @use HasFactory<AcademicYearFactory> */
+    use Auditable, BelongsToSchool, HasFactory;
+
+    protected $table = 'academic_years';
+
+    /**
+     * @return array<string, string>
+     */
+    protected function casts(): array
+    {
+        return [
+            'starts_on' => 'date',
+            'ends_on' => 'date',
+            'status' => AcademicYearStatus::class,
+        ];
+    }
+}

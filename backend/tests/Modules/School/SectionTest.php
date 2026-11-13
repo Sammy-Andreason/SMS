@@ -1,0 +1,84 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\People\Models\Staff;
+use App\Modules\School\Actions\CopySectionsForward;
+use App\Modules\School\Actions\SaveSection;
+use App\Modules\School\Models\AcademicYear;
+use App\Modules\School\Models\SchoolClass;
+use App\Modules\School\Models\Section;
+use App\Platform\Http\FieldError;
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\DB;
+
+it('keeps 5A of 2026 and 5A of 2027 as different rows with their own class facilitator', function (): void {
+    [$a] = twoSchools();
+
+    inSchool($a, function (): void {
+        $class = SchoolClass::factory()->create(['name' => 'V', 'position' => 7]);
+        $y26 = AcademicYear::factory()->create(['name' => '2026', 'starts_on' => '2026-03-01', 'ends_on' => '2026-12-15']);
+        $y27 = AcademicYear::factory()->create(['name' => '2027', 'starts_on' => '2027-03-01', 'ends_on' => '2027-12-15']);
+        $karma = Staff::factory()->create();
+        $sonam = Staff::factory()->create();
+
+        $s26 = Section::factory()->create(['academic_year_id' => $y26->id, 'class_id' => $class->id, 'name' => 'A', 'class_facilitator_staff_id' => $karma->id]);
+        $s27 = Section::factory()->create(['academic_year_id' => $y27->id, 'class_id' => $class->id, 'name' => 'A', 'class_facilitator_staff_id' => $sonam->id]);
+
+        expect($s26->id)->not->toBe($s27->id)
+            ->and($s26->refresh()->class_facilitator_staff_id)->toBe($karma->id)
+            ->and($s27->refresh()->class_facilitator_staff_id)->toBe($sonam->id);
+
+        // The same name twice in one class and year is refused.
+        expect(fn () => DB::transaction(fn () => Section::factory()->create(['academic_year_id' => $y26->id, 'class_id' => $class->id, 'name' => 'A'])))
+            ->toThrow(QueryException::class);
+    });
+});
+
+it('rejects a class facilitator from another school', function (): void {
+    [$a, $b] = twoSchools();
+
+    $foreign = inSchool($b, fn (): Staff => Staff::factory()->create());
+
+    inSchool($a, function () use ($foreign): void {
+        expect(fn () => DB::transaction(fn () => Section::factory()->create(['class_facilitator_staff_id' => $foreign->id])))
+            ->toThrow(QueryException::class);
+
+        // The Action answers the same refusal as a field error.
+        $error = null;
+        try {
+            app(SaveSection::class)->handle(['academic_year_id' => AcademicYear::factory()->create()->id, 'class_id' => SchoolClass::factory()->create()->id, 'name' => 'A', 'class_facilitator_staff_id' => $foreign->id]);
+        } catch (FieldError $e) {
+            $error = $e;
+        }
+        expect($error?->field)->toBe('class_facilitator_staff_id');
+    });
+});
+
+it('copies sections forward without duplicating existing ones', function (): void {
+    [$a] = twoSchools();
+
+    inSchool($a, function (): void {
+        $five = SchoolClass::factory()->create(['name' => 'V', 'position' => 7]);
+        $six = SchoolClass::factory()->create(['name' => 'VI', 'position' => 8]);
+        $old = SchoolClass::factory()->create(['name' => 'Old', 'position' => 20, 'archived_at' => '2026-01-01 00:00:00']);
+        $y26 = AcademicYear::factory()->create(['starts_on' => '2026-03-01', 'ends_on' => '2026-12-15']);
+        $y27 = AcademicYear::factory()->create(['starts_on' => '2027-03-01', 'ends_on' => '2027-12-15']);
+        $karma = Staff::factory()->create();
+
+        Section::factory()->create(['academic_year_id' => $y26->id, 'class_id' => $five->id, 'name' => 'A', 'class_facilitator_staff_id' => $karma->id]);
+        Section::factory()->create(['academic_year_id' => $y26->id, 'class_id' => $five->id, 'name' => 'B']);
+        Section::factory()->create(['academic_year_id' => $y26->id, 'class_id' => $six->id, 'name' => 'A']);
+        Section::factory()->create(['academic_year_id' => $y26->id, 'class_id' => $old->id, 'name' => 'A']);
+        // Already there in the new year: not duplicated, and left as it is.
+        Section::factory()->create(['academic_year_id' => $y27->id, 'class_id' => $five->id, 'name' => 'B']);
+
+        expect(app(CopySectionsForward::class)->handle($y26, $y27))->toBe(2)
+            ->and(Section::query()->where('academic_year_id', $y27->id)->count())->toBe(3)
+            ->and(Section::query()->where('academic_year_id', $y27->id)->where('class_id', $five->id)->where('name', 'A')->value('class_facilitator_staff_id'))->toBe($karma->id)
+            ->and(Section::query()->where('academic_year_id', $y27->id)->where('class_id', $old->id)->exists())->toBeFalse();
+
+        // Running it again creates nothing.
+        expect(app(CopySectionsForward::class)->handle($y26, $y27))->toBe(0);
+    });
+});
