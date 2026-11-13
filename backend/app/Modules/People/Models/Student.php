@@ -31,7 +31,7 @@ use Illuminate\Support\Carbon;
 use SensitiveParameter;
 
 /**
- * A student of one school. Saved by SaveStudent; enrolled by EnrolStudent.
+ * A student of one school. Saved by SaveStudent; enrolled by EnrolStudent; re-admitted by ReadmitStudent.
  *
  * The CID is never stored in clear: `cid` is a virtual attribute whose setter writes `cid_encrypted` (Laravel's
  * encryption) and `cid_hash` (CidHasher's blind index, for duplicates). Both columns are hidden from

@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 use App\Modules\People\Actions\ChangeSection;
 use App\Modules\People\Actions\EnrolStudent;
+use App\Modules\People\Actions\ReadmitStudent;
 use App\Modules\People\Actions\SaveStudent;
+use App\Modules\People\Actions\VoidEnrolment;
 use App\Modules\People\EnrolmentStatus;
 use App\Modules\People\Models\Enrolment;
 use App\Modules\People\Models\EnrolmentPlacement;
@@ -12,6 +14,7 @@ use App\Modules\People\Models\Student;
 use App\Modules\People\PeopleServiceProvider;
 use App\Modules\People\StudentStatus;
 use App\Modules\People\Support\CidHasher;
+use App\Modules\School\Actions\VoidSection;
 use App\Modules\School\Models\AcademicYear;
 use App\Modules\School\Models\SchoolClass;
 use App\Modules\School\Models\Section;
@@ -456,4 +459,142 @@ it('ignores upcoming_enrolment when the leaver has no coming-year enrolment', fu
 
         expect(Student::query()->findOrFail($s['student']->id)->status)->toBe(StudentStatus::Left);
     });
+});
+
+/**
+ * enrolledStudent(), who left on 30 June 2026 (enrolment and placement closed then).
+ *
+ * @return array{student: Student, enrolment: Enrolment, a: Section, b: Section}
+ */
+function studentWhoLeft(): array
+{
+    $s = enrolledStudent();
+    app(SaveStudent::class)->handle(['status' => 'left', 'left_on' => '2026-06-30'], $s['student']);
+
+    return $s;
+}
+
+it('re-admits a student into the same year: the enrolment is active again and a new placement starts after the gap', function (): void {
+    [$school] = twoSchools();
+
+    inSchool($school, function (): void {
+        $s = studentWhoLeft();
+
+        app(ReadmitStudent::class)->handle($s['student'], $s['b'], CarbonImmutable::parse('2026-08-01'));
+
+        $enrolment = Enrolment::query()->findOrFail($s['enrolment']->id);
+        expect(Student::query()->findOrFail($s['student']->id)->status)->toBe(StudentStatus::Active)
+            ->and($s['student']->status)->toBe(StudentStatus::Active)
+            ->and($enrolment->status)->toBe(EnrolmentStatus::Active)
+            ->and($enrolment->left_on)->toBeNull()
+            ->and(Enrolment::query()->where('student_id', $s['student']->id)->count())->toBe(1)
+            ->and(studentPlacements($enrolment))->toBe([[$s['a']->id, '2026-03-01', '2026-06-30'], [$s['b']->id, '2026-08-01', null]])
+            ->and($s['student']->currentEnrolment()->first()?->id)->toBe($enrolment->id);
+    });
+});
+
+it('re-admits on the school\'s today by default', function (): void {
+    [$school] = twoSchools();
+
+    inSchool($school, function (): void {
+        $s = studentWhoLeft();
+        Carbon::setTestNow('2026-09-01 19:30:00');
+
+        app(ReadmitStudent::class)->handle($s['student'], $s['a']);
+
+        expect(studentPlacements($s['enrolment'])[1])->toBe([$s['a']->id, '2026-09-02', null]);
+    });
+});
+
+it('re-admits a student whose enrolment for the year was voided with a fresh enrolment', function (): void {
+    [$school] = twoSchools();
+
+    inSchool($school, function (): void {
+        $s = studentWhoLeft();
+        app(VoidEnrolment::class)->handle($s['enrolment']);
+
+        app(ReadmitStudent::class)->handle($s['student'], $s['b'], CarbonImmutable::parse('2026-08-01'));
+
+        $fresh = $s['student']->currentEnrolment()->first();
+        expect($fresh?->id)->not->toBe($s['enrolment']->id)
+            ->and($fresh?->status)->toBe(EnrolmentStatus::Active)
+            ->and($fresh?->joined_on->toDateString())->toBe('2026-08-01')
+            ->and($fresh === null ? [] : studentPlacements($fresh))->toBe([[$s['b']->id, '2026-08-01', null]])
+            ->and(Enrolment::query()->findOrFail($s['enrolment']->id)->status)->toBe(EnrolmentStatus::Void)
+            ->and(Student::query()->findOrFail($s['student']->id)->status)->toBe(StudentStatus::Active);
+    });
+});
+
+it('refuses to re-admit a student who has not left', function (): void {
+    [$school] = twoSchools();
+
+    inSchool($school, function (): void {
+        $s = enrolledStudent();
+
+        // Decided on the student as stored, not on the caller's copy.
+        $stale = Student::query()->findOrFail($s['student']->id)->forceFill(['status' => 'left']);
+
+        expect(refusedWith(fn () => app(ReadmitStudent::class)->handle($stale, $s['b'], CarbonImmutable::parse('2026-08-01'))))->toBe('student_id|people.readmission.not_left')
+            ->and(studentPlacements($s['enrolment']))->toBe([[$s['a']->id, '2026-03-01', null]]);
+    });
+});
+
+it('refuses a re-admission date on or before the day the last placement ended', function (): void {
+    [$school] = twoSchools();
+
+    inSchool($school, function (): void {
+        $s = studentWhoLeft();
+
+        foreach (['2026-06-30', '2026-05-01'] as $on) {
+            expect(refusedWith(fn () => app(ReadmitStudent::class)->handle($s['student'], $s['b'], CarbonImmutable::parse($on))))->toBe('on|people.readmission.too_early');
+        }
+
+        expect(Student::query()->findOrFail($s['student']->id)->status)->toBe(StudentStatus::Left)
+            ->and(Enrolment::query()->findOrFail($s['enrolment']->id)->status)->toBe(EnrolmentStatus::Left)
+            ->and(studentPlacements($s['enrolment']))->toHaveCount(1);
+    });
+});
+
+it('refuses a re-admission into another class of the same year, a voided section, a year that is not current, or a date outside the year', function (): void {
+    [$school] = twoSchools();
+
+    inSchool($school, function (): void {
+        $s = studentWhoLeft();
+        $year = AcademicYear::query()->findOrFail($s['a']->academic_year_id);
+        $six = SchoolClass::factory()->create(['name' => 'VI', 'position' => 8]);
+        $via = Section::factory()->create(['academic_year_id' => $year->id, 'class_id' => $six->id, 'name' => 'A']);
+        $c = Section::factory()->create(['academic_year_id' => $year->id, 'class_id' => $s['a']->class_id, 'name' => 'C']);
+        app(VoidSection::class)->handle($c);
+        $next = AcademicYear::factory()->create(['name' => '2027', 'starts_on' => '2027-03-01', 'ends_on' => '2027-12-15']);
+        $nextA = Section::factory()->create(['academic_year_id' => $next->id, 'class_id' => $s['a']->class_id, 'name' => 'A']);
+        $readmit = fn (Section $to, string $on = '2026-08-01'): ?string => refusedWith(fn () => app(ReadmitStudent::class)->handle($s['student'], $to, CarbonImmutable::parse($on)));
+
+        expect($readmit($via))->toBe('section_id|people.readmission.other_class')
+            ->and($readmit($c))->toBe('section_id|people.enrolment.section_void')
+            ->and($readmit($nextA, '2027-03-01'))->toBe('section_id|people.readmission.not_current_year')
+            ->and($readmit($s['b'], '2026-12-16'))->toBe('on|people.readmission.outside_year')
+            ->and(Student::query()->findOrFail($s['student']->id)->status)->toBe(StudentStatus::Left);
+    });
+});
+
+it('restores the student login on re-admission when login_enabled', function (): void {
+    [$a] = twoSchools();
+
+    $s = inSchool($a, function (): array {
+        $s = enrolledStudent();
+        app(SaveStudent::class)->handle(['email' => 'pema@example.com', 'login_enabled' => true], $s['student']);
+
+        return $s;
+    });
+    $user = app(IdentityBinder::class)->onVerified(identifierOf('pema@example.com'));
+    expect(hasStudentRole($a, $user))->toBeTrue();
+
+    inSchool($a, fn () => app(SaveStudent::class)->handle(['status' => 'left', 'left_on' => '2026-06-30'], $s['student']));
+    expect(bindingsIn($a))->toBe([])
+        ->and(hasStudentRole($a, $user))->toBeFalse();
+
+    inSchool($a, fn () => app(ReadmitStudent::class)->handle($s['student'], $s['a'], CarbonImmutable::parse('2026-08-01')));
+
+    expect(bindingsIn($a))->toBe([['user_id' => $user->id, 'kind' => 'student', 'subject_id' => $s['student']->id, 'matched_on' => 'email']])
+        ->and(hasStudentRole($a, $user))->toBeTrue();
 });

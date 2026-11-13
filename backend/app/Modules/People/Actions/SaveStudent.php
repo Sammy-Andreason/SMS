@@ -51,7 +51,8 @@ use Illuminate\Support\Facades\DB;
  * as upcoming_enrolment says (owner decision O13): close sets it left with left_on the later of the leaving date
  * and the year's first day (and no earlier than it was joined or placed), ending its open placement then; void is
  * VoidEnrolment on the leaving date. Without a choice the save is refused (FieldError on upcoming_enrolment);
- * with no such enrolment the key is ignored. Making a left student active again reopens nothing.
+ * with no such enrolment the key is ignored. Making a left student active again reopens nothing: that is
+ * ReadmitStudent (owner decision O14).
  *
  * Every refusal is a FieldError naming the field, thrown before anything is written. None carries the CID.
  */

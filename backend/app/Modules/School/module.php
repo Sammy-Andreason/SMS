@@ -15,11 +15,13 @@ return [
         'school.class.manage' => 'permission.school.class.manage',
         'school.subject.manage' => 'permission.school.subject.manage',
         'school.structure.view' => 'permission.school.structure.view',
+        // Owner decision O11: reopening a closed year is the school admin's alone (not support's).
+        'school.year.reopen' => 'permission.school.year.reopen',
         // The facilitator app's own sections (Stage 1: the app reads, the school web manages).
         'app.sections.view' => 'permission.app.sections.view',
     ],
     'roleGrants' => [
-        'school_admin' => $manage,
+        'school_admin' => [...$manage, 'school.year.reopen'],
         // Support acts for the school admin, except granting support access itself (a Platform permission).
         'support' => $manage,
         'principal' => ['school.structure.view'],

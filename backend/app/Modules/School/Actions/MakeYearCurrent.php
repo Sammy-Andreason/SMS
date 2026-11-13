@@ -13,7 +13,8 @@ use Illuminate\Support\Facades\DB;
 /**
  * Makes a year the school's current one and closes the previous current year, in one transaction. The school's
  * year rows are locked first, so two switches at once take turns (the partial unique index is the backstop).
- * A year that is already current is left alone; a closed year cannot be reopened (FieldError on status).
+ * A year that is already current is left alone; a closed year is refused (FieldError on status): reopening one is
+ * ReopenYear, under its own permission (owner decision O11).
  */
 final readonly class MakeYearCurrent
 {

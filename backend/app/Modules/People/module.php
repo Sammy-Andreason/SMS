@@ -20,12 +20,14 @@ return [
         'people.student.manage' => 'permission.people.student.manage',
         'people.student.import' => 'permission.people.student.import',
         'people.enrolment.promote' => 'permission.people.enrolment.promote',
+        // Owner decision O14: re-admitting a student who left is the school admin's alone (not support's).
+        'people.student.readmit' => 'permission.people.student.readmit',
         // The parent and student apps: their own children, their own record.
         'app.children.view' => 'permission.app.children.view',
         'app.student.self' => 'permission.app.student.self',
     ],
     'roleGrants' => [
-        'school_admin' => $manage,
+        'school_admin' => [...$manage, 'people.student.readmit'],
         // Support acts for the school admin, except granting support access itself (a Platform permission).
         'support' => $manage,
         'principal' => ['people.staff.view', 'people.student.view'],

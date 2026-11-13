@@ -31,8 +31,9 @@ it('grants facilitator app.sections.view and denies people.staff.manage', functi
 it('maps every role exactly as Stage 1 specifies', function (): void {
     $admin = [
         'people.enrolment.promote', 'people.staff.manage', 'people.staff.view', 'people.student.import',
-        'people.student.manage', 'people.student.view', 'platform.support.manage', 'school.class.manage',
-        'school.structure.view', 'school.subject.manage', 'school.year.manage',
+        'people.student.manage', 'people.student.readmit', 'people.student.view', 'platform.support.manage',
+        'school.class.manage', 'school.structure.view', 'school.subject.manage', 'school.year.manage',
+        'school.year.reopen',
     ];
 
     expect(registry()->map())->toBe([
@@ -43,15 +44,25 @@ it('maps every role exactly as Stage 1 specifies', function (): void {
         'librarian' => ['school.structure.view'],
         'parent' => ['app.children.view'],
         'student' => ['app.student.self'],
-        'support' => array_values(array_diff($admin, ['platform.support.manage'])),
+        // Reopening a year and re-admitting a student are the school admin's own (owner decisions O11, O14).
+        'support' => array_values(array_diff($admin, ['platform.support.manage', 'people.student.readmit', 'school.year.reopen'])),
     ]);
 
     expect(array_keys(registry()->permissions()))->toEqualCanonicalizing([
         'school.year.manage', 'school.class.manage', 'school.subject.manage', 'school.structure.view',
         'people.staff.view', 'people.staff.manage', 'people.student.view', 'people.student.manage',
         'people.student.import', 'people.enrolment.promote', 'platform.support.manage',
+        'school.year.reopen', 'people.student.readmit',
         'app.children.view', 'app.sections.view', 'app.student.self',
     ]);
+});
+
+it('grants reopening a year and re-admitting a student to the school admin only', function (): void {
+    foreach (['school.year.reopen', 'people.student.readmit'] as $permission) {
+        $granted = array_values(array_filter(Role::cases(), fn (Role $role): bool => registry()->allows($role, $permission)));
+
+        expect($granted)->toBe([Role::SchoolAdmin]);
+    }
 });
 
 it('has a translation for every permission label', function (): void {
