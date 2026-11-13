@@ -526,7 +526,7 @@ it('creates an owner with a verified identifier');
     - `POST /api/v1/auth/logout` returns 204 and deletes the current token.
   - New-device notice: on verify, if the user already had a token or a previous login and `device_id` matches none of their tokens, dispatch `SendNewDeviceNotice` (`PlatformJob`). It notifies the user's other verified identifiers and, for each bound guardian record, that record's *other* contact. It never notifies co-guardians. Push to other devices waits for FCM (not Stage 1).
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```php
 // ProblemTest
@@ -553,10 +553,10 @@ it('notifies the other contact on the guardian record when a new device signs in
 it('does not notify a co-guardian');
 ```
 
-- [ ] **Step 2: Run** `composer test -- tests/Platform/Http tests/Platform/Identity/ApiAuthTest.php tests/Platform/Identity/NewDeviceTest.php`. Expected: FAIL.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run** the same command. Expected: PASS.
-- [ ] **Step 5: Commit** `feat: API conventions and passwordless sign-in endpoints`.
+- [x] **Step 2: Run** `composer test -- tests/Platform/Http tests/Platform/Identity/ApiAuthTest.php tests/Platform/Identity/NewDeviceTest.php`. Expected: FAIL.
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run** the same command. Expected: PASS.
+- [x] **Step 5: Commit** `feat: API conventions and passwordless sign-in endpoints`.
 
 ---
 
@@ -712,6 +712,7 @@ it('assigns subjects to a class once');
 ### Task 11: Students, guardians, enrolments and placements
 
 **Files:**
+- Carried from Task 7 (2026-11-13): add the real `NewDeviceTest` case `does not notify a co-guardian` (two guardians linked to one student via `guardian_students`); Task 7 could only test an unrelated guardian.
 - Create in `app/Modules/People/`:
   - migrations extending `students` (`admission_no`, `date_of_birth date null`, `gender enum_check Gender male|female|other null`, `cid_encrypted text null`, `cid_hash text null`, with `unique(school_id, admission_no)` and partial `unique(school_id, cid_hash) where cid_hash is not null`) and `guardians` (`relation null`, with partial unique `(school_id, phone) where phone is not null` and `(school_id, email) where email is not null`);
   - new tables `guardian_students`, `enrolments`, `enrolment_placements`;
