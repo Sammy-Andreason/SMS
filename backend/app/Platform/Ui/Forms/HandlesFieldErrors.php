@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Platform\Ui\Forms;
 
 use App\Platform\Http\FieldError;
+use App\Platform\Tenancy\CurrentSchool;
 use Closure;
 use Illuminate\Support\Str;
 
@@ -30,5 +31,16 @@ trait HandlesFieldErrors
 
             return null;
         }
+    }
+
+    /**
+     * After a save: shows $status on the next page, which is $route in the current school.
+     *
+     * @param  array<string, mixed>  $parameters
+     */
+    protected function finishSave(string $status, string $route, array $parameters = []): void
+    {
+        session()->flash('status', $status);
+        $this->redirectRoute($route, ['school' => app(CurrentSchool::class)->require(), ...$parameters]);
     }
 }

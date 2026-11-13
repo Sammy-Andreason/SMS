@@ -48,6 +48,9 @@ class Form extends Component
 
     public string $facilitator = '';
 
+    /** @var array<string, string>|null this request's openYears() */
+    private ?array $openYears = null;
+
     public function mount(?Section $section = null): void
     {
         $this->requirePermission('school.class.manage');
@@ -64,7 +67,7 @@ class Form extends Component
         }
 
         // A new section starts in the year the list was showing, if it takes new sections, else the current year.
-        $years = self::openYears();
+        $years = $this->openYears();
         $asked = request()->query('year');
         $current = AcademicYear::query()->where('status', AcademicYearStatus::Current)->value('id');
         $this->year = match (true) {
@@ -87,8 +90,7 @@ class Form extends Component
         $saved = $this->handleFieldErrors(fn (): Section => app(SaveSection::class)->handle($data, $section), fields: self::FIELDS);
 
         if ($saved !== null) {
-            session()->flash('status', __('school.setup.sections.saved', ['name' => $saved->name]));
-            $this->redirectRoute('school.setup.sections', ['school' => app(CurrentSchool::class)->require(), 'year' => $saved->academic_year_id]);
+            $this->finishSave(__('school.setup.sections.saved', ['name' => $saved->name]), 'school.setup.sections', ['year' => $saved->academic_year_id]);
         }
     }
 
@@ -111,7 +113,7 @@ class Form extends Component
                 ? __('school.setup.sections.add')
                 : __('school.setup.sections.edit', ['class' => $section->schoolClass->name ?? '', 'name' => $section->name]),
             'fixed' => $section === null ? null : ['year' => $section->academicYear->name ?? '', 'class' => $section->schoolClass->name ?? ''],
-            'years' => self::openYears(),
+            'years' => $this->openYears(),
             'classes' => self::openClasses(),
             'facilitators' => $facilitators,
             'backUrl' => route('school.setup.sections', ['school' => $school, 'year' => $this->year]),
@@ -119,10 +121,10 @@ class Form extends Component
     }
 
     /** @return array<string, string> the school's years that take new sections (not closed), newest first */
-    private static function openYears(): array
+    private function openYears(): array
     {
         /** @var array<string, string> */
-        return AcademicYear::query()->open()->orderByDesc('starts_on')->pluck('name', 'id')->all();
+        return $this->openYears ??= AcademicYear::query()->open()->orderByDesc('starts_on')->pluck('name', 'id')->all();
     }
 
     /** @return array<string, string> the school's classes that are not archived, in display order */

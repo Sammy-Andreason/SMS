@@ -82,12 +82,10 @@ class Index extends Component
 
     public function render(): View
     {
-        $school = app(CurrentSchool::class)->require();
-
         return view('school::livewire.setup-list', [
             'tab' => 'years',
             'table' => $this->table(),
-            'addUrl' => $this->may('school.year.manage') ? route('school.setup.years.create', ['school' => $school]) : null,
+            'addUrl' => $this->addUrlFor('school.year.manage', 'school.setup.years.create'),
             'addLabel' => 'school.setup.years.add',
         ]);
     }

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Platform\Ui\Forms;
 
 use App\Platform\Authorization\AccessContext;
+use App\Platform\Tenancy\CurrentSchool;
 
 /**
  * For a Livewire screen: refuses (403) unless the request's access in this school grants a permission. The route's
@@ -21,5 +22,15 @@ trait RequiresPermission
     protected function may(string $permission): bool
     {
         return AccessContext::current()?->can($permission) === true;
+    }
+
+    /**
+     * The URL of $route in the current school, or null when the user lacks $permission (an Add button's link).
+     *
+     * @param  array<string, mixed>  $parameters
+     */
+    protected function addUrlFor(string $permission, string $route, array $parameters = []): ?string
+    {
+        return $this->may($permission) ? route($route, ['school' => app(CurrentSchool::class)->require(), ...$parameters]) : null;
     }
 }

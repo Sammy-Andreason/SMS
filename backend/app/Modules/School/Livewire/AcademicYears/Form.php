@@ -51,8 +51,7 @@ class Form extends Component
         ], $year));
 
         if ($saved !== null) {
-            session()->flash('status', __('school.setup.years.saved', ['name' => $saved->name]));
-            $this->redirectRoute('school.setup.years', ['school' => app(CurrentSchool::class)->require()]);
+            $this->finishSave(__('school.setup.years.saved', ['name' => $saved->name]), 'school.setup.years');
         }
     }
 

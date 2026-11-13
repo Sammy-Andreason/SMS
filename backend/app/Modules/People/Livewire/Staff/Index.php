@@ -90,11 +90,9 @@ class Index extends Component
 
     public function render(): View
     {
-        $school = app(CurrentSchool::class)->require();
-
         return view('people::livewire.staff-index', [
             'table' => $this->table(),
-            'addUrl' => $this->may('people.staff.manage') ? route('people.staff.create', ['school' => $school]) : null,
+            'addUrl' => $this->addUrlFor('people.staff.manage', 'people.staff.create'),
         ]);
     }
 }

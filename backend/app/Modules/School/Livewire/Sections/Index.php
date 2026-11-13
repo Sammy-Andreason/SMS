@@ -41,6 +41,9 @@ class Index extends Component
     /** @var array<string, string>|null staff id => name, for the page's facilitator column */
     private ?array $facilitatorNames = null;
 
+    /** @var array{?string}|null this request's resolvedYear(), until the year changes */
+    private ?array $resolved = null;
+
     public function mount(): void
     {
         $this->year = $this->resolvedYear() ?? '';
@@ -48,6 +51,7 @@ class Index extends Component
 
     public function updatedYear(): void
     {
+        $this->resolved = null;
         $this->year = $this->resolvedYear() ?? '';
     }
 
@@ -104,7 +108,6 @@ class Index extends Component
 
     public function render(): View
     {
-        $school = app(CurrentSchool::class)->require();
         $years = [];
         foreach (AcademicYear::query()->orderByDesc('starts_on')->get() as $year) {
             $years[$year->id] = $year->name.' · '.__('school.setup.years.status.'.$year->status->value);
@@ -114,7 +117,7 @@ class Index extends Component
             'tab' => 'sections',
             'table' => $this->table(),
             'years' => $years,
-            'addUrl' => $this->may('school.class.manage') ? route('school.setup.sections.create', ['school' => $school, 'year' => $this->year]) : null,
+            'addUrl' => $this->addUrlFor('school.class.manage', 'school.setup.sections.create', ['year' => $this->year]),
             'addLabel' => 'school.setup.sections.add',
         ]);
     }
@@ -122,14 +125,15 @@ class Index extends Component
     /** The requested year if it is one of the school's (scoped query); else the current year; else the latest. */
     private function resolvedYear(): ?string
     {
-        if (Str::isUuid($this->year) && AcademicYear::query()->whereKey($this->year)->exists()) {
-            return $this->year;
+        if ($this->resolved === null) {
+            $id = Str::isUuid($this->year) && AcademicYear::query()->whereKey($this->year)->exists()
+                ? $this->year
+                : AcademicYear::query()->where('status', AcademicYearStatus::Current)->value('id')
+                    ?? AcademicYear::query()->orderByDesc('starts_on')->value('id');
+            $this->resolved = [is_string($id) ? $id : null];
         }
 
-        $id = AcademicYear::query()->where('status', AcademicYearStatus::Current)->value('id')
-            ?? AcademicYear::query()->orderByDesc('starts_on')->value('id');
-
-        return is_string($id) ? $id : null;
+        return $this->resolved[0];
     }
 
     /** @return array<string, string> class id => name, every class of the school (a filter, not a picker) */

@@ -70,8 +70,7 @@ class Form extends Component
         ], $staff));
 
         if ($saved !== null) {
-            session()->flash('status', __('people.staff.saved', ['name' => $saved->name]));
-            $this->redirectRoute('people.staff', ['school' => app(CurrentSchool::class)->require()]);
+            $this->finishSave(__('people.staff.saved', ['name' => $saved->name]), 'people.staff');
         }
     }
 

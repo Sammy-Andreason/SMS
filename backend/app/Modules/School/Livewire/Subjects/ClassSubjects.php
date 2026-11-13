@@ -32,6 +32,15 @@ class ClassSubjects extends Component
     /** @var array<mixed> the chosen subject ids, as the client sent them (filtered on save, checked by the Action) */
     public array $subjects = [];
 
+    /** @var array<string, string>|null this request's options() */
+    private ?array $options = null;
+
+    /** @var list<string>|null this request's assigned() */
+    private ?array $assigned = null;
+
+    /** This request's class (its name is the title). */
+    private ?SchoolClass $class = null;
+
     public function mount(SchoolClass $class): void
     {
         $this->requirePermission('school.subject.manage');
@@ -44,7 +53,7 @@ class ClassSubjects extends Component
     public function save(): void
     {
         $this->requirePermission('school.subject.manage');
-        $class = SchoolClass::query()->whereKey($this->recordId)->firstOrFail();
+        $class = $this->schoolClass();
 
         $offered = $this->options();
         $kept = array_values(array_filter($this->assigned(), fn (string $id): bool => ! array_key_exists($id, $offered)));
@@ -58,14 +67,13 @@ class ClassSubjects extends Component
         });
 
         if ($done === true) {
-            session()->flash('status', __('school.setup.class_subjects.saved', ['class' => $class->name]));
-            $this->redirectRoute('school.setup.classes', ['school' => app(CurrentSchool::class)->require()]);
+            $this->finishSave(__('school.setup.class_subjects.saved', ['class' => $class->name]), 'school.setup.classes');
         }
     }
 
     public function render(): View
     {
-        $class = SchoolClass::query()->whereKey($this->recordId)->firstOrFail();
+        $class = $this->schoolClass();
 
         return view('school::livewire.class-subjects', [
             'title' => __('school.setup.class_subjects.title', ['class' => $class->name]),
@@ -74,17 +82,22 @@ class ClassSubjects extends Component
         ]);
     }
 
+    private function schoolClass(): SchoolClass
+    {
+        return $this->class ??= SchoolClass::query()->whereKey($this->recordId)->firstOrFail();
+    }
+
     /** @return array<string, string> subject id => name, the school's subjects that are not archived */
     private function options(): array
     {
         /** @var array<string, string> */
-        return Subject::query()->active()->orderBy('name')->pluck('name', 'id')->all();
+        return $this->options ??= Subject::query()->active()->orderBy('name')->pluck('name', 'id')->all();
     }
 
     /** @return list<string> the subjects the class is taught now */
     private function assigned(): array
     {
         /** @var list<string> */
-        return ClassSubject::query()->where('class_id', $this->recordId)->pluck('subject_id')->all();
+        return $this->assigned ??= ClassSubject::query()->where('class_id', $this->recordId)->pluck('subject_id')->all();
     }
 }

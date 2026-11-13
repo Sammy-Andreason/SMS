@@ -48,8 +48,7 @@ class Form extends Component
         ], $subject));
 
         if ($saved !== null) {
-            session()->flash('status', __('school.setup.subjects.saved', ['name' => $saved->name]));
-            $this->redirectRoute('school.setup.subjects', ['school' => app(CurrentSchool::class)->require()]);
+            $this->finishSave(__('school.setup.subjects.saved', ['name' => $saved->name]), 'school.setup.subjects');
         }
     }
 
