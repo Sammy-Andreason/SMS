@@ -288,7 +288,7 @@ Three classes of table; each table's class is stated in its migration docblock.
 | Class | Examples | Rule |
 |-------|----------|------|
 | Fact | journals, journal lines, attendance events, confirmed payments, receipts, locked payroll, audit events, approved results | Insert-only. Corrected by a new row (reversal, superseding event). The app role has no UPDATE or DELETE grant where that is absolute (ledger, audit). |
-| Master | students, staff, guardians, accounts, fee heads, classes, books | Never deleted once referenced (FK RESTRICT enforces it). `archived_at` or a `status` column removes it from pickers. |
+| Master | students, staff, guardians, accounts, fee heads, classes, books | Never deleted once referenced (FK RESTRICT enforces it). `archived_at` or a `status` column removes it from pickers; an archive can be undone (Restore, O17). |
 | Draft / config | draft journals, unpublished rule versions | Hard delete by code paths only (e.g. replacing a draft). Never from a screen. One exception: syncing a checkbox list of Config join rows (class subjects, staff roles) removes the unticked rows, each audited as `.deleted`; this is not a delete button. |
 
 **No delete button for anything (owner decision O12, 2026-11-13).** No screen deletes a row. A record made by mistake is **voided**: a `void` status that keeps the row, hides it from lists and pickers, and is audited. Sections and enrolments get `void` in Stage 1; later modules follow the same rule.
@@ -301,7 +301,7 @@ Three classes of table; each table's class is stated in its migration docblock.
 
 `id, school_id, occurred_at, actor_user_id, actor_role, via (web|api|job|console|support), request_id, action ('fees.payment.confirmed'), subject_type, subject_id, before jsonb, after jsonb, reason text null, ip inet null`
 
-- Config and master tables use an `Auditable` trait that writes create/update/archive diffs automatically.
+- Config and master tables use an `Auditable` trait that writes create/update/archive/restore diffs automatically (`.restored` when `archived_at` is cleared, O17).
 - Actions write named domain events explicitly (`ledger.period.reopened` with a required reason).
 - The plan's `support_access_logs` folds into this table with `via = support`.
 - `subject_type` uses a registered morph map of stable strings (`fees.payment`), never class names. This is one of only two places where a polymorphic reference is allowed (the other is `journals.source_*`); both are logs that reference by value, not relationships.
@@ -867,6 +867,9 @@ CI runs everything on every push; nothing merges red. That includes **Larastan (
   - **O14:** a student who left and returns is re-admitted by a school admin, keeping history: the student becomes active again, the same year's enrolment returns to `active`, and a new placement starts on the return date. The gap between placements and the audit trail keep the leaving on record.
   - **O15:** `ChangeClass` may also move a student to another section of the same class. Leaving dates are not limited (future or after year end are accepted).
   - **O16:** the production check that `CID_HMAC_KEY` is set applies to console commands too. CI and deploys must provide the key (and `APP_ENV`) before `composer install`.
+  - **O17 (2026-11-14):** an archive can be undone. Archived staff, classes and subjects get a Restore action on their lists, under the same manage permission as Archive and behind a confirm (with a reason for staff). It clears `archived_at`, is audited as `.restored`, and a restored staff member's login is bound again, so their roles answer on their next request.
+  - **O18 (2026-11-14):** the sections of a closed academic year can be renamed, given another class facilitator or voided by a school admin only (permission `school.section.edit_closed`, not support's, like O11 and O14). The Actions refuse anyone else, and a caller with no signed-in access; the screens show those rows read-only. Adding a section to a closed year stays refused for everyone.
+  - **O19 (2026-11-14):** a school admin may archive their own staff record or remove their own school admin role when another admin exists: the screen warns that they will lose access and asks them to confirm first. The last-admin rule is unchanged and still refuses the last admin.
   - **O6 (reversed 2026-11-13):** the owner first said not to install Laravel Boost, then reversed it the same day. Boost is installed as a dev package (`laravel/boost`, `--dev`) for its MCP tools. `backend/AGENTS.md` and `backend/CLAUDE.md` stay the project's own rules; Boost never regenerates them (do not run `boost:install` or `boost:update`). A root `artisan` shim forwards to `backend/artisan` so the Claude Code plugin's `php artisan boost:mcp` works from the repo root.
 - Uploads: type and size limits, images re-encoded on the server, documents served as downloads, never inline from the app's origin.
 - Support access: time-limited grant, `support` role, every request audited; the owner panel otherwise has no route to school data and no database path to it (§2.4).
