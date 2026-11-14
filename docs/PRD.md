@@ -101,6 +101,7 @@ Rules:
   - **Health and support:** learning support, health, medication, sensitivities and well-being, plus the admission form's allergies. Only the school admin, the principal and the student's class facilitator see it; it is encrypted and every view is logged.
   - **Partnership:** communication, expectations and feedback. The admin and the principal see it.
   - **Child profile:** goals, routines, comfort, food and the preschool routines. Anyone who can see the student sees it.
+- **Adding a student** is done in steps that follow the paper form: student, previous education, parents, address, emergency contacts, class and office use, questionnaire, then review and save. Each step is checked before moving on, and nothing is saved until the final step. The questionnaire can be skipped and filled in later.
 - **Later:**
   - Interests, the document checklist and uploads come with Admissions (Stage 5).
   - The enrolment period (full year or one term) comes with Fees (Stage 2).
