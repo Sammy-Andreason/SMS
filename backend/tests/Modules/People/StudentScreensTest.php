@@ -693,26 +693,73 @@ it('refuses one contact given for two parents of the same student, on the add fo
     expect(GuardianStudent::query()->where('student_id', $student->id)->get()->map(fn (GuardianStudent $link): ?string => $link->role?->value)->all())->toBe(['father']);
 });
 
-it('offers only the current year\'s sections on the add form, and refuses another year\'s if forged (fix I3)', function (): void {
+it('offers the current and upcoming years\' sections on the add form, labelled by year, and admits into an upcoming one (O24)', function (): void {
     [$a] = twoSchools();
     $s = studentScreenSetup($a);
-    $upcoming = inSchool($a, function () use ($s): Section {
+    [$upcoming, $past, $closed] = inSchool($a, function () use ($s): array {
         $next = AcademicYear::factory()->create(['name' => '2027', 'starts_on' => '2027-01-01', 'ends_on' => '2027-12-31']);
+        // Not closed, not current, but already over (never made current): not a year to admit into.
+        $over = AcademicYear::factory()->create(['name' => '2025', 'starts_on' => '2025-01-01', 'ends_on' => '2025-12-31']);
+        $shut = AcademicYear::factory()->closed()->create(['name' => '2024', 'starts_on' => '2024-01-01', 'ends_on' => '2024-12-31']);
 
-        return Section::factory()->create(['academic_year_id' => $next->id, 'class_id' => $s['five']->id, 'name' => 'Next']);
+        return array_map(fn (AcademicYear $year): Section => Section::factory()->create(['academic_year_id' => $year->id, 'class_id' => $s['five']->id, 'name' => 'Y'.$year->name]), [$next, $over, $shut]);
     });
     ActsInSchool::setupAdmin($a);
 
     $form = studentScreenWalk($s['va'])->call('next')
         ->set('emergencyContacts.0.name', 'Ugyen')->set('emergencyContacts.0.phone', '77112200')->call('next')->assertSet('step', 5);
     $sections = $form->viewData('sections');
-    $offered = is_array($sections) ? array_keys($sections) : [];
-    expect($offered)->toContain($s['va']->id);
-    expect($offered)->not->toContain($upcoming->id);
+    // The current year's first, then the upcoming year's; each labelled with its year.
+    expect(is_array($sections) ? $sections : [])->toBe([
+        $s['va']->id => '2026 · V · A', $s['vb']->id => '2026 · V · B', $s['via']->id => '2026 · VI · A', $upcoming->id => '2027 · V · Y2027',
+    ]);
 
-    $form->set('section', $upcoming->id)->set('joinedOn', '2027-03-01')->call('next')->assertSet('step', 5);
-    $form->assertHasErrors(['section']);
-    expect(Enrolment::query()->count())->toBe(0);
+    // A past or closed year's section, forged, is refused and enrols nobody.
+    foreach ([$past, $closed] as $forged) {
+        $form->set('section', $forged->id)->set('joinedOn', $forged->id === $past->id ? '2025-06-01' : '2024-06-01')->call('next')->assertSet('step', 5);
+        expect(livewireErrors($form)->first('section'))->toBe(__('people.admission.section_required'));
+    }
+
+    // Choosing the upcoming year's section moves today's date to the start of that year.
+    $form->set('section', $upcoming->id)->assertSet('joinedOn', '2027-01-01');
+    // A date outside the chosen section's year is refused under the date.
+    $form->set('joinedOn', '2026-11-14')->call('next')->assertSet('step', 5);
+    expect(livewireErrors($form)->first('joinedOn'))->toBe(__('people.enrolment.date_outside_year'));
+    $form->set('joinedOn', '2027-02-01')->call('next')->assertSet('step', 6)->call('next')->assertSet('step', 7)
+        ->call('save')->assertHasNoErrors();
+
+    $enrolment = Enrolment::query()->with('placements')->sole();
+    expect($enrolment->academic_year_id)->toBe($upcoming->academic_year_id)
+        ->and($enrolment->joined_on->toDateString())->toBe('2027-02-01')
+        ->and($enrolment->placements->sole()->section_id)->toBe($upcoming->id);
+});
+
+it('refuses an admission date outside the chosen section\'s year, current or upcoming, in the Action and its dry run (O24)', function (): void {
+    [$a] = twoSchools();
+    $s = studentScreenSetup($a);
+    ActsInSchool::setupAdmin($a);
+    $upcoming = inSchool($a, function () use ($s): Section {
+        $next = AcademicYear::factory()->create(['name' => '2027', 'starts_on' => '2027-01-01', 'ends_on' => '2027-12-31']);
+
+        return Section::factory()->create(['academic_year_id' => $next->id, 'class_id' => $s['five']->id, 'name' => 'A']);
+    });
+    $admission = fn (Section $section, string $on, string $no = 'A-201'): Admission => new Admission(
+        student: ['first_name' => 'Pema', 'last_name' => 'Dorji', 'admission_no' => $no],
+        emergencyContacts: [['name' => 'Ugyen', 'phone' => '77112200']],
+        enrolment: true,
+        section: $section,
+        joinedOn: $on,
+    );
+    $refusal = 'enrolment.joined_on|people.enrolment.date_outside_year';
+
+    foreach ([[$s['va'], '2027-01-05'], [$s['va'], '2025-12-31'], [$upcoming, '2026-11-14'], [$upcoming, '2028-01-01']] as [$section, $on]) {
+        expect(refusedWith(fn () => app(AdmitStudent::class)->check($admission($section, $on))))->toBe($refusal)
+            ->and(refusedWith(fn () => app(AdmitStudent::class)->handle($admission($section, $on))))->toBe($refusal);
+    }
+    expect(Student::query()->count())->toBe(0);
+
+    $student = app(AdmitStudent::class)->handle($admission($upcoming, '2027-01-01'));
+    expect(Enrolment::query()->where('student_id', $student->id)->sole()->academic_year_id)->toBe($upcoming->academic_year_id);
 });
 
 it('lists the students not enrolled in the year, and no other school\'s (fix I4)', function (): void {

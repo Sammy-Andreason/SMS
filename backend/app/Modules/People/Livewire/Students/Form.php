@@ -83,7 +83,7 @@ class Form extends Component
     #[Url]
     public string $tab = 'student';
 
-    /** The current year's section the student joins (add form): a section id among sectionOptions(); any other is refused. */
+    /** The section the student joins (add form), of the current or an upcoming year: a section id among sectionOptions(); any other is refused. */
     public string $section = '';
 
     public string $joinedOn = '';
@@ -195,6 +195,23 @@ class Form extends Component
         }
 
         $this->saveTab();
+    }
+
+    /** A section chosen whose year does not hold the joining date moves the date into that year (today, kept within it). */
+    public function updatedSection(): void
+    {
+        $year = $this->chosenSection()?->academicYear;
+
+        if ($year === null) {
+            return;
+        }
+
+        $start = $year->starts_on->toDateString();
+        $end = $year->ends_on->toDateString();
+
+        if ($this->joinedOn < $start || $this->joinedOn > $end) {
+            $this->joinedOn = min(max(app(SchoolClock::class)->today()->toDateString(), $start), $end);
+        }
     }
 
     /** O8: yes, the same person; then carries on with what was asked. */
@@ -457,23 +474,36 @@ class Form extends Component
     }
 
     /**
-     * Sections a new student can join: not void, in the school's current year (the owner's amendment to Task 14).
+     * Sections a new student can join (owner decision O24): not void, in the school's current year or in an upcoming
+     * one (not closed, starting after today: admission season before the year starts). A past or closed year's are
+     * not offered. The date joined must fall within the section's year (EnrolStudent's rule, on joined_on).
      *
      * @return Builder<Section>
      */
     private static function offeredSections(): Builder
     {
+        $today = app(SchoolClock::class)->today()->toDateString();
+
         return Section::query()
             ->where('status', SectionStatus::Active)
-            ->whereHas('academicYear', fn (Builder $year) => $year->where('status', AcademicYearStatus::Current));
+            ->whereHas('academicYear', fn (Builder $year) => $year->where(fn (Builder $open) => $open
+                ->where('status', AcademicYearStatus::Current)
+                ->orWhere(fn (Builder $upcoming) => $upcoming->where('status', '!=', AcademicYearStatus::Closed)->where('starts_on', '>', $today))));
     }
 
-    /** @return array<string, string> section id => "2026 · V · A", in the classes' order */
+    /** @return array<string, string> section id => "2026 · V · A": the current year's first, then by year, in the classes' order */
     private static function sectionOptions(): array
     {
         $options = [];
         $sections = self::offeredSections()->with(['academicYear', 'schoolClass'])->get()
-            ->sortBy(fn (Section $section): string => sprintf('%08d|%s|%s', $section->schoolClass->position ?? 0, $section->schoolClass->name ?? '', $section->name));
+            ->sortBy(fn (Section $section): string => sprintf(
+                '%d|%s|%08d|%s|%s',
+                $section->academicYear?->status === AcademicYearStatus::Current ? 0 : 1,
+                $section->academicYear?->starts_on->toDateString(),
+                $section->schoolClass->position ?? 0,
+                $section->schoolClass->name ?? '',
+                $section->name,
+            ));
 
         foreach ($sections as $section) {
             $options[$section->id] = implode(' · ', [$section->academicYear->name ?? '', $section->schoolClass->name ?? '', $section->name]);
