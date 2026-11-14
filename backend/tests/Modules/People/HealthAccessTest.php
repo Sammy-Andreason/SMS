@@ -135,6 +135,18 @@ it('lets a class facilitator read health answers only for students in their own 
     expect(healthReadAs($s['school'], $s['facilitatorA'], $s['student']))->toBeNull()
         ->and(healthReadAs($s['school'], $s['facilitatorB'], $s['student']))->toHaveKey(Nps2027::KEY);
 
+    // A section of a year that is not the current one gives its class facilitator nothing.
+    $ahead = inSchool($s['school'], function () use ($s): Student {
+        $staffA = Section::query()->findOrFail($s['a']->id)->class_facilitator_staff_id;
+        $next = AcademicYear::factory()->create(['name' => '2027', 'starts_on' => '2027-03-01', 'ends_on' => '2027-12-15']);
+        $section = Section::factory()->create(['academic_year_id' => $next->id, 'class_id' => $s['a']->class_id, 'name' => 'A', 'class_facilitator_staff_id' => $staffA]);
+        $student = Student::factory()->create();
+        app(EnrolStudent::class)->handle($student, $section, CarbonImmutable::parse('2027-03-01'));
+
+        return $student;
+    });
+    expect(healthReadAs($s['school'], $s['facilitatorA'], $ahead))->toBeNull();
+
     // A voided enrolment counts for nothing.
     inSchool($s['school'], function () use ($s): void {
         $enrolment = $s['student']->currentEnrolment()->firstOrFail();

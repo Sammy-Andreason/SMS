@@ -128,6 +128,13 @@ it('stores health answers encrypted, apart from the other answers, and redacts t
     [$a] = twoSchools();
     $student = inSchool($a, fn (): Student => Student::factory()->create());
 
+    // A blank allergy note for a student without one starts no questionnaire response.
+    inSchool($a, fn (): Student => app(SaveStudent::class)->handle(['allergies' => '  '], $student));
+    expect(questionnaireOf($a, $student))->toBeNull();
+
+    // The badge follows the stored row even when the caller's instance is stale.
+    $stale = inSchool($a, fn (): ?Student => Student::query()->find($student->id));
+
     $saved = saveAnswers($a, $student, [
         'health' => ['medication' => 'yes', 'medication_details' => 'Inhaler before games'],
         'learning_support' => ['need' => 'discuss'],
@@ -159,7 +166,8 @@ it('stores health answers encrypted, apart from the other answers, and redacts t
     saveAnswers($a, $student, ['health' => ['medication' => 'yes']]);
     expect(inSchool($a, fn (): array => dbStrings('select id from audit_events where subject_id = ?', [$saved->id])))->toHaveCount($before);
 
-    saveAnswers($a, $student, ['allergies' => ['details' => '']]);
+    expect($stale?->has_allergy_note)->toBeFalse();
+    saveAnswers($a, $stale ?? $student, ['allergies' => ['details' => '']]);
     expect(inSchool($a, fn (): ?bool => Student::query()->find($student->id)?->hasAllergyNote()))->toBeFalse()
         ->and(studentAllergyRefusal($a, $student))->toBe('people.student.allergies_invalid');
 

@@ -48,7 +48,8 @@ use LogicException;
  *    Dzongkhag value); passport_no (spaces kept, at most 32 characters, stored encrypted, never logged);
  *  - allergies: the admission form's allergy note, at most 2000 characters, blank means none. It is not a column:
  *    it is saved as the allergy answer of the current questionnaire definition (SaveQuestionnaire, in the same
- *    transaction, encrypted with the health answers), which keeps has_allergy_note in line;
+ *    transaction, encrypted with the health answers), which keeps has_allergy_note in line. A blank note for a
+ *    student without one writes nothing;
  *  - login_enabled: true only while the student has an email or a phone (PRD 6.2);
  *  - status: active|left;
  *  - left_on: Y-m-d or blank, the leaving date. A value that is not a date is refused on any save; the date is
@@ -106,7 +107,8 @@ final readonly class SaveStudent
             return DB::transaction(function () use ($student, $attributes, $leftOn, $upcomingChoice, $allergies): Student {
                 $student = $this->save($student, $attributes, $leftOn, $upcomingChoice);
 
-                if ($allergies !== null) {
+                // A blank note for a student with none changes nothing: no questionnaire response is started for it.
+                if ($allergies !== null && ($allergies['value'] !== null || $student->has_allergy_note)) {
                     $this->saveAllergies($student, $allergies['value']);
                 }
 

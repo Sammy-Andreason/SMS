@@ -107,10 +107,15 @@ final readonly class SaveQuestionnaire
         if ($allergy !== null && $definition->key() === Definition::current()->key()) {
             $hasNote = isset($health[$allergy[0]][$allergy[1]]);
 
-            if ($student->has_allergy_note !== $hasNote) {
-                $student->has_allergy_note = $hasNote;
-                $student->save();
+            // Decided on the stored row, not on the caller's instance, which may be stale.
+            $stored = Student::query()->lockForUpdate()->findOrFail($student->id);
+            if ($stored->has_allergy_note !== $hasNote) {
+                $stored->has_allergy_note = $hasNote;
+                $stored->save();
             }
+
+            $student->has_allergy_note = $hasNote;
+            $student->syncOriginalAttribute('has_allergy_note');
         }
 
         return $response;
