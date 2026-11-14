@@ -75,6 +75,8 @@ Three tiers with one-way dependencies:
 2. **Core modules** (`School`, `People`): depend on Platform. Every feature module may read their models directly, because almost everything points at a student, an enrolment, a staff member or a section, and wrapping those in interfaces would be ceremony.
 3. **Feature modules**: depend on Platform and Core. They may use another feature module only through that module's `Contracts/` and `Events/` namespaces, and only if the dependency is declared.
 
+A core module may define a contract in its `Contracts/` that a feature module implements and binds (amendment A7, O27). Example: `People\Contracts\EnrolmentChangeGate`, which `VoidEnrolment` calls and Fees binds so that an enrolment with money on it is not voided. People binds a default that allows. The dependency still points from feature to core.
+
 ### 1.3 Inside a module
 
 ```
@@ -215,7 +217,7 @@ There are exactly five named paths, and none uses a bypass role. No role availab
    - `identity_schools_for_user(user_id) -> (school_id, subject_kind)`: for `/me` and the school picker.
 
    Binding rows are then written school by school inside `CurrentSchool::run`, under RLS like any other write. **The complete list of cross-school reads is five `SECURITY DEFINER` functions:** `identity_contact_known`, `identity_matches_for_contact`, `identity_schools_for_user`, `support_grants_active`, `owner_usage_counts`. Each has a pinned `search_path` and is owned by `sms_definer`. Adding a sixth function, or a `definer_lookup` policy on a new table, is a migration the reviewer cannot miss, and tests assert both lists.
-3. **Owner usage counts.** A fifth definer function, `owner_usage_counts() -> (school_id, students, staff, active_users)`, returns counts only (`sms_sent` is added with Stage 1's fees and accounting plan, when SMS fee reminders and metering arrive). The owner panel can read nothing else about a school, so it cannot show student data.
+3. **Owner usage counts.** A fifth definer function, `owner_usage_counts() -> (school_id, students, staff, active_users, sms_sent)`, returns counts only (`sms_sent`, this month's SMS from `sms_usage_monthly`, arrives with Stage 1's fees and accounting plan, amendment A8). The owner panel can read nothing else about a school, so it cannot show student data.
 4. **Scheduled work across schools.** `ForEachSchool::dispatch(SomeSchoolJob::class)` reads the global `schools` table and queues one job per active school.
 
 5. **Which schools have granted support access right now.** (Paths 3 and 5 are callable only from the owner panel's namespace, `Platform\Owner`; arch test on the function names.) `support_grants_active() -> (school_id, expires_at)`, a fourth definer function, feeds the "Open school" link in the owner panel.
@@ -287,7 +289,7 @@ Three classes of table; each table's class is stated in its migration docblock.
 
 | Class | Examples | Rule |
 |-------|----------|------|
-| Fact | journals, journal lines, attendance events, confirmed payments, receipts, locked payroll, audit events, approved results | Insert-only. Corrected by a new row (reversal, superseding event). The app role has no UPDATE or DELETE grant where that is absolute (ledger, audit). |
+| Fact | journals, journal lines, attendance events, recorded payments, receipts, locked payroll, audit events, approved results | Insert-only. Corrected by a new row (reversal, superseding event). The app role has no UPDATE or DELETE grant where that is absolute (ledger, audit). **Voidable facts** (amendment A4, O27): recorded fee payments, approved bills and payments out keep an UPDATE grant, but a trigger freezes every column once written except the void columns (`voided_at`, `voided_by_user_id`, `void_reason`), which can be set once from null. A voided payment frees its bank journal number. Journals stay strictly insert-only. |
 | Master | students, staff, guardians, accounts, fee heads, classes, books | Never deleted once referenced (FK RESTRICT enforces it). `archived_at` or a `status` column removes it from pickers; an archive can be undone (Restore, O17). |
 | Draft / config | draft journals, unpublished rule versions | Hard delete by code paths only (e.g. replacing a draft). Never from a screen. Two exceptions, neither a delete button: syncing a checkbox list of Config join rows (class subjects, staff roles) removes the unticked rows, and saving a student's emergency contacts (`SaveEmergencyContacts`, Master rows nothing references, Task 14a) replaces the set, deleting the contacts left out; each removed row is audited as `.deleted`. |
 
@@ -299,7 +301,7 @@ Three classes of table; each table's class is stated in its migration docblock.
 
 `audit_events` (tenant, insert-only, partitioned by month once large):
 
-`id, school_id, occurred_at, actor_user_id, actor_role, via (web|api|job|console|support), request_id, action ('fees.payment.confirmed'), subject_type, subject_id, before jsonb, after jsonb, reason text null, ip inet null`
+`id, school_id, occurred_at, actor_user_id, actor_role, via (web|api|job|console|support), request_id, action ('fees.payment.recorded'), subject_type, subject_id, before jsonb, after jsonb, reason text null, ip inet null`
 
 - Config and master tables use an `Auditable` trait that writes create/update/archive/restore diffs automatically (`.restored` when `archived_at` is cleared, O17).
 - Actions write named domain events explicitly (`ledger.period.reopened` with a required reason).
@@ -464,7 +466,9 @@ Module `Ledger`. Depends only on Platform. Everything that moves money depends o
 ledger_accounts
   id, school_id, code, name, type (asset|liability|equity|income|expense),
   parent_id null, is_postable bool, is_control bool, party_kind (student|supplier|staff) null,
-  system_key null, archived_at null
+  system_key null, archived_at null,
+  money_kind (bank|cash|petty_cash) null,                           -- A1: a money account; only on postable asset accounts
+  cash_flow_activity (operating|investing|financing) null           -- A1: for the cash flow statement
   unique (school_id, code); unique (school_id, system_key)
 
 fiscal_years     id, school_id, name, starts_on, ends_on            exclusion: no overlap per school
@@ -522,7 +526,8 @@ Ledger\Contracts\Poster
 
 PostingRequest
   entryDate, description
-  sourceType ('fees.payment'), sourceId, sourceEvent ('confirmed')
+  sourceType ('fees.payment'), sourceId, sourceEvent ('recorded')
+  kind (normal|opening), default normal       -- A3: source modules post their own opening balances; manual and reversal stay internal to Ledger
   lines: list of PostingLine(account: AccountRef, side, Money, party?: PartyRef, memo?)
 
 AccountRef = byMappingKey('fees.receivable') | byId(uuid)
@@ -533,7 +538,8 @@ Rules:
 - Source modules never insert into ledger tables (arch test: only `Ledger\` may reference `Journal` and `JournalLine`; and nothing else has a model for those tables).
 - Each source event has one recipe class in the source module's `Posting/` folder, a pure function from the document to a `PostingRequest`. Pure recipes are unit-tested without a database.
 - `reverse()` creates a mirror journal (`kind = reversal`, sides swapped, same parties) linked by `reverses_journal_id`. Its date is the original date if that period is open, otherwise the caller must pass a date in an open period. Nothing is ever posted into a closed period to "fix" it.
-- A correction is always reverse plus re-post with a new `source_event` (for example `confirmed#2`), never an edit.
+- A correction is always reverse plus re-post with a new `source_event` (for example `recorded#2`), never an edit.
+- A fee payment's posting event is `recorded`, not `confirmed` (amendment A10, O27). In Stage 1 nothing is claimed; Stage 2's confirm step calls the same Action and posts the same event.
 
 ### 4.4 How each module plugs in
 
@@ -543,7 +549,7 @@ Each operational module keeps its own documents (it needs due dates, allocations
 |--------------|-------|--------|
 | Fees: charge issued (per student, per period) | Fees receivable (party: student) | Income account of each fee head |
 | Fees: concession applied | Concession account of the fee head | Fees receivable (student) |
-| Fees: payment confirmed | Bank or cash account | Fees receivable (student); any excess to Fees received in advance (student) |
+| Fees: payment recorded | Bank or cash account | Fees receivable (student); any excess to Fees received in advance (student) |
 | Fees: advance applied to a later charge | Fees received in advance (student) | Fees receivable (student) |
 | Fees: refund | Fees receivable or advance (student) | Bank |
 | Fees: write-off | Bad debts | Fees receivable (student) |
@@ -575,7 +581,10 @@ Close checklist run by the system before it allows closing: `ledger:verify` pass
 
 ### 4.7 Bank reconciliation
 
-Module `Banking`: `bank_accounts (ledger_account_id, ...)`, `bank_statements`, `bank_statement_lines`, `bank_matches (statement_line_id, journal_line_id, matched_by, matched_at)`.
+Module `Banking`: `bank_accounts (ledger_account_id, ...)`, `bank_statements`, `bank_statement_lines`, `bank_matches (statement_line_id, journal_line_id, amount, status (proposed|confirmed), matched_by, matched_at, voided_at, voided_by_user_id, void_reason)`.
+
+- **Money accounts are ledger accounts** (amendment A2, O27). A payment points at a `ledger_accounts` row with `money_kind` set (§4.1), not at `bank_accounts`. A `bank_accounts` row is the bank's details, attached one-to-one to a money account, so Fees and Payables can receive and pay money before Banking exists.
+- **A match has an amount and can be voided** (amendment A9, O27). One deposit can cover several receipts, each matched for its own amount. A wrong match is voided, not deleted. A line is cleared when its unvoided confirmed matches add up to its amount.
 
 Reconciliation never changes a journal. "Cleared" is the existence of a match row. A confirmed mBoB/MPay payment stores the bank journal number, so when the statement is imported the matcher pairs it automatically. An unmatched statement line is resolved by creating the missing document (a payment, a bank charge) through its normal Action, which posts, and then matching.
 
@@ -747,7 +756,8 @@ One entry point: `Notifier::send(type, recipients, data)`. Modules never call a 
 
 - Each notification type is registered in a module manifest with its default channels (PRD §6.3: push for routine, SMS for OTP and fee reminders, email where present).
 - Recipient resolution lives in Platform: "guardians of this student and the student if they have a login" is one function, so the PRD rule (§5) is implemented once.
-- `notifications` (inbox row per recipient), `notification_deliveries (channel, status, provider_ref, cost_amount, error)`, `sms_usage_monthly (school_id, month, count, cost_amount)` with an optional per-school cap in settings. The metering exists whichever way "who pays for SMS" is answered **(provisional, §8a)**.
+- `notification_deliveries (channel, status, provider_ref, cost_amount, error)` and `sms_usage_monthly (school_id, month, count, cost_amount)` arrive with Stage 1's fees and accounting plan. The `notifications` inbox (a row per recipient) arrives in Stage 2 with the app, since nobody can read an inbox before then (amendment A6, O27). The metering exists whichever way "who pays for SMS" is answered **(provisional, §8a)**.
+- The monthly SMS cap is on the global `schools` row (`sms_monthly_cap`), set by the platform owner, not in school settings: the owner cannot write tenant settings without a support grant (amendment A8, O27).
 - `SmsSender` stays an interface as in the plan; provider chosen at go-live.
 - Timed releases (diary at 15:30) are scheduled per school using the school's time zone.
 
@@ -903,6 +913,7 @@ CI runs everything on every push; nothing merges red. That includes **Larastan (
   - **O24 (2026-11-14):** the add-student form may enrol into a section of the current year or of an upcoming year (admission season before the year starts); the enrolment date must fall within the chosen section's year.
   - **O25 (2026-11-14):** the allergy badge (that a note exists, not what it says) is shown to every staff member who may view the student, so subject facilitators know too. The allergy details and the rest of the health answers keep the O21 rule.
   - **O26 (2026-11-15):** the stages change. The mobile app (the Stage 1 plan's Tasks 17–20) moves to Stage 2 with attendance, staff leave, parent payment proof and push. Fees, the ledger core and full accounting move into Stage 1, in their own plan after a design that drafts defaults for the open fee rules (PRD §8a, §8b) for the owner to confirm. Payroll alone stays in Stage 3. The architecture is unchanged; only when each part arrives moves (§13).
+  - **O27 (2026-11-15):** fees and accounting design amendments A1–A10 accepted (technical, asked of the technical reviewer per the owner); defaults D1–D53 of the design are built as data where possible and await owner confirmation. Design: `docs/superpowers/specs/2026-11-15-fees-and-accounting-design.md` §2.3 and §13. A1 is in §4.1; A3 and A10 in §4.3 and §4.4; A2 and A9 in §4.7; A4 in §3.4; A5 in §13; A6 and A8 in §8.3 and §2.4; A7 in §1.2.
   - **O6 (reversed 2026-11-13):** the owner first said not to install Laravel Boost, then reversed it the same day. Boost is installed as a dev package (`laravel/boost`, `--dev`) for its MCP tools. `backend/AGENTS.md` and `backend/CLAUDE.md` stay the project's own rules; Boost never regenerates them (do not run `boost:install` or `boost:update`). A root `artisan` shim forwards to `backend/artisan` so the Claude Code plugin's `php artisan boost:mcp` works from the repo root.
 - Uploads: type and size limits, images re-encoded on the server, documents served as downloads, never inline from the app's origin.
 - Support access: time-limited grant, `support` role, every request audited; the owner panel otherwise has no route to school data and no database path to it (§2.4).
@@ -988,7 +999,8 @@ CI runs everything on every push; nothing merges red. That includes **Larastan (
 | Item | Arrives in |
 |------|-----------|
 | `school_settings`, `school_modules` | Stage 1, day one of the fees and accounting plan |
-| `idempotency_keys`, `document_counters` (receipts, journals) | Stage 1, the fees and accounting plan |
+| `document_counters` (receipts, journals) | Stage 1, the fees and accounting plan |
+| `idempotency_keys` | Stage 2, with the first money endpoint in the API (amendment A5, O27). The fees plan has no API; its web forms are idempotent by an id the form makes |
 | `sync_counters`, Drift on the phone, attendance sync | Stage 2 (attendance) |
 | `ForEachSchool` fan-out for scheduled work | Stage 1, the fees and accounting plan (fee reminders) |
 | Mutation testing | Stage 1, the fees and accounting plan (money code) |
