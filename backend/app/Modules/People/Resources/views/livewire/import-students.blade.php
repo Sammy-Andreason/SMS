@@ -11,7 +11,7 @@
 
     <div class="ui-panel flex flex-col gap-3">
         <p class="m-0 text-muted">{{ __('people.import.template_hint') }}</p>
-        <x-ui::form submit="upload" :submit-label="__('people.import.upload')">
+        <x-ui::form submit="checkFile" :submit-label="__('people.import.upload')">
             @php($field = \App\Platform\Ui\FieldId::of('file', null, $errors))
             <x-ui::field.frame name="file" :label="__('people.import.file')" :field="$field" required full>
                 <input type="file" id="{{ $field->id }}" class="ui-input" wire:model="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -73,7 +73,7 @@
     @endif
 
     @if ($confirming && $ready)
-        <x-ui::confirm-dialog :message="__('people.import.commit_confirm', ['count' => $students])" confirm="commit" cancel="cancelCommit"
+        <x-ui::confirm-dialog :message="__('people.import.commit_confirm', ['count' => $students])" confirm="confirmImport" cancel="cancelCommit"
             :confirm-label="trans_choice('people.import.commit', $students, ['count' => $students])" />
     @endif
 </div>

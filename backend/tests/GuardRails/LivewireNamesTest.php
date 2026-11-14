@@ -35,3 +35,24 @@ it('names no public property of a screen like one of $wire\'s own methods', func
 
     expect($clashes)->toBe([]);
 });
+
+/**
+ * The same for an action: `wire:submit="upload"` or `wire:click="commit"` runs `$wire.upload` (the file-upload
+ * helper) or `$wire.commit`, never the screen's method, and nothing on the server says why. Livewire's own methods
+ * (declared in its classes) are not the screen's to rename.
+ */
+it('names no public method of a screen like one of $wire\'s own methods', function (): void {
+    $aliases = wireAliases();
+    expect($aliases)->toContain('upload', 'commit', 'call');
+
+    $clashes = [];
+    foreach (LivewireWalker::components() as $component) {
+        foreach ((new ReflectionClass($component))->getMethods(ReflectionMethod::IS_PUBLIC) as $method) {
+            if (! str_starts_with($method->getDeclaringClass()->getName(), 'Livewire\\') && in_array($method->getName(), $aliases, true)) {
+                $clashes[] = $component.'::'.$method->getName().'()';
+            }
+        }
+    }
+
+    expect($clashes)->toBe([]);
+});

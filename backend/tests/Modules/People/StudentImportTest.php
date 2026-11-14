@@ -43,9 +43,11 @@ use OpenSpout\Reader\XLSX\Reader;
 use OpenSpout\Writer\XLSX\Writer;
 use Tests\Support\ActsInSchool;
 
-// The school's today is held at 14 November 2026 (noon in Thimphu), inside the current 2026 year.
+// The school's today is held at 14 November 2026 (noon in Thimphu), inside the current 2026 year. Uploads are kept
+// on a fake of the private disk (one per parallel process), not in storage/app/private.
 beforeEach(function (): void {
     http()->travelTo(CarbonImmutable::parse('2026-11-14 12:00:00', 'Asia/Thimphu'));
+    Storage::fake(StartStudentImport::DISK);
 });
 
 afterEach(function (): void {
@@ -505,7 +507,7 @@ it('shows row errors on the screen and the import button only when error-free', 
 
     $screen = Livewire::test(ImportStudents::class);
     $screen->set('file', $upload(xlsxFile([importRow(['guardian1_phone' => '1234'])])));
-    $screen->call('upload');
+    $screen->call('checkFile');
     $screen->assertSee(columnError('guardian1_phone', 'people.guardian.phone_invalid'));
     $screen->assertDontSee(trans_choice('people.import.commit', 1, ['count' => 1]));
 
@@ -514,7 +516,7 @@ it('shows row errors on the screen and the import button only when error-free', 
 
     // Fixed, uploaded again: a new import, error-free, with its summary and the button.
     $screen->set('file', $upload(xlsxFile([importRow(['admission_no' => 'S-1', 'guardian1_phone' => '17123456'])])));
-    $screen->call('upload');
+    $screen->call('checkFile');
     $screen->assertDontSee(columnError('guardian1_phone', 'people.guardian.phone_invalid'));
     $screen->assertSee(trans_choice('people.import.commit', 1, ['count' => 1]));
     $screen->assertSee(__('people.import.summary', ['students' => 1, 'new' => 1, 'reused' => 0]));
@@ -525,7 +527,7 @@ it('shows row errors on the screen and the import button only when error-free', 
     $screen->assertSee(__('people.import.commit_confirm', ['count' => 1]));
     expect(inSchool($a, fn () => Student::query()->count()))->toBe(0);
 
-    $screen->call('commit');
+    $screen->call('confirmImport');
     $screen->assertSee(trans_choice('people.import.committed', 1, ['count' => 1]));
     expect(inSchool($a, fn () => Student::query()->where('admission_no', 'S-1')->count()))->toBe(1);
 });
@@ -747,9 +749,9 @@ it('refuses an upload that is not an .xlsx, and starts no import', function (): 
 
     $screen = Livewire::test(ImportStudents::class);
     $screen->set('file', UploadedFile::fake()->createWithContent('students.csv', 'admission_no,first_name'));
-    $screen->call('upload');
+    $screen->call('checkFile');
     $screen->assertHasErrors(['file']);
-    $screen->call('upload');
+    $screen->call('checkFile');
     $screen->assertSee(__('people.import.file_required'));
 
     expect($screen->get('importId'))->toBeNull()

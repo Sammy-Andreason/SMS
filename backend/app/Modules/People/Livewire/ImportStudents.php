@@ -26,6 +26,9 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
  * the students behind a confirm (ConfirmStudentImport). people.student.import, re-checked on every request (boot).
  * The import shown is the one this page uploaded ($importId, locked): another import is never reached from here.
  *
+ * Action names avoid Livewire's own `$wire` aliases (upload, commit, call, set, ...): `wire:submit="upload"` would
+ * run Livewire's file-upload helper instead of the method.
+ *
  * The errors table is the kit's table markup, not WithDataTable: the errors are one jsonb map on the import (row =>
  * messages), not rows of a table the kit's cursor paging can read. The first ERRORS_SHOWN rows are listed.
  */
@@ -41,7 +44,7 @@ class ImportStudents extends Component
 
     public ?TemporaryUploadedFile $file = null;
 
-    /** The import this page uploaded. Set only by upload(). */
+    /** The import this page uploaded. Set only by checkFile(). */
     #[Locked]
     public ?string $importId = null;
 
@@ -54,7 +57,7 @@ class ImportStudents extends Component
         $this->requirePermission(self::PERMISSION);
     }
 
-    public function upload(): void
+    public function checkFile(): void
     {
         $file = $this->file;
         $this->file = null;
@@ -84,7 +87,7 @@ class ImportStudents extends Component
         $this->confirming = false;
     }
 
-    public function commit(): void
+    public function confirmImport(): void
     {
         $this->confirming = false;
         $import = $this->import();
