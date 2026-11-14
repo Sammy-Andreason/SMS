@@ -131,9 +131,12 @@ it('creates a student enrolled in a section with a guardian who can then sign in
     ActsInSchool::setupAdmin($a);
 
     $form = studentScreenWalk($s['va'], ['mother' => ['name' => 'Dechen Wangmo', 'phone' => '17 11 22 33', 'occupation' => 'Nurse']]);
-    studentScreenFinish($form, $s['va'])
-        ->assertSee('Dechen Wangmo')->assertSee('2026 · V · A')
-        ->call('save');
+    $review = studentScreenFinish($form, $s['va'])->html();
+    // Review lists the sections in the form's order: the parents, the emergency contact, then the class joined.
+    $at = fn (string $text): int => strpos($review, $text) ?: throw new LogicException("[{$text}] is not on the review.");
+    expect($at('Dechen Wangmo'))->toBeLessThan($at('Ugyen · 77 11 22 00'))
+        ->and($at('Ugyen · 77 11 22 00'))->toBeLessThan($at('2026 · V · A'));
+    $form->call('save');
     $form->assertHasNoErrors();
 
     $student = Student::query()->where('admission_no', 'A-101')->firstOrFail();

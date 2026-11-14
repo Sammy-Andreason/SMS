@@ -386,7 +386,7 @@ class Form extends Component
         $summary['office'] = [
             ['label' => (string) __('people.students.field.section'), 'value' => self::sectionOptions()[$this->section] ?? ''],
             ['label' => (string) __('people.students.field.joined_on'), 'value' => $this->joinedOn],
-            ...$summary['office'] ?? [],
+            ...$summary['office'],
         ];
 
         return $summary;

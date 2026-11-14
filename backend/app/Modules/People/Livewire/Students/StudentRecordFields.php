@@ -238,11 +238,13 @@ trait StudentRecordFields
             ];
         }
 
-        foreach ($summary as $section => $rows) {
-            $summary[$section] = array_values(array_filter($rows, fn (array $row): bool => $row['value'] !== ''));
+        // In the form's order of sections, each without its blank rows.
+        $ordered = [];
+        foreach (array_keys(self::SECTION_LABELS) as $section) {
+            $ordered[$section] = array_values(array_filter($summary[$section] ?? [], fn (array $row): bool => $row['value'] !== ''));
         }
 
-        return $summary;
+        return $ordered;
     }
 
     /**
