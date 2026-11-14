@@ -83,30 +83,30 @@ class Promote extends Component
     #[Locked]
     public ?int $copied = null;
 
-    /** @var array{promoted: int, skipped: list<array{name: string, reason: string}>, kept: list<string>}|null the run's outcome */
+    /** @var array{count: int, skipped: list<array{name: string, reason: string}>, kept: list<string>}|null the run's outcome (summarise()) */
     #[Locked]
     public ?array $outcome = null;
+
+    /** @var array<int, PromotionResult> this request's previews, by with (1) or without (0) the exceptions (not state: private) */
+    private array $previewed = [];
+
+    /** @var array<string, Collection<int, Section>> this request's sections(), by year (not state: private) */
+    private array $sectionsOf = [];
 
     public function mount(): void
     {
         $this->requirePermission('people.enrolment.promote');
-
-        $from = AcademicYear::query()->where('status', AcademicYearStatus::Current)->first();
-        $this->fromYear = $from->id ?? '';
-        $this->toYear = $from === null ? '' : (self::yearAfter($from)->id ?? '');
-        $this->joinOn = $this->defaultDay();
+        $this->pickDefaults(AcademicYear::query()->where('status', AcademicYearStatus::Current)->first());
     }
 
     public function updatedFromYear(): void
     {
-        $from = $this->yearOf($this->fromYear);
-        $this->toYear = $from === null ? '' : (self::yearAfter($from)->id ?? '');
-        $this->joinOn = $this->defaultDay();
+        $this->pickDefaults($this->yearOf($this->fromYear));
     }
 
     public function updatedToYear(): void
     {
-        $this->joinOn = $this->defaultDay();
+        $this->joinOn = self::defaultDay($this->yearOf($this->toYear));
     }
 
     public function next(): void
@@ -114,24 +114,24 @@ class Promote extends Component
         $this->requirePermission('people.enrolment.promote');
 
         $passed = $this->handleFieldErrors(function (): bool {
-            if ($this->step === 0) {
+            if ($this->step === self::stepOf('years')) {
                 [$from, $to, $on] = $this->years();
                 PromoteYear::checkYears($from, $to);
                 PromoteYear::checkJoinDay($to, $on);
-            } elseif ($this->step >= 2) {
-                $this->preview($this->step >= 3);
+            } elseif ($this->step >= self::stepOf('map')) {
+                $this->preview($this->step >= self::stepOf('exceptions'));
             }
 
             return true;
         }, fields: self::FIELDS);
 
-        if ($passed !== true || $this->step >= 4) {
+        if ($passed !== true || $this->step >= self::stepOf('confirm')) {
             return;
         }
 
         $this->step++;
 
-        if ($this->step === 2 && $this->mappedFor !== $this->fromYear.'|'.$this->toYear) {
+        if ($this->step === self::stepOf('map') && $this->mappedFor !== $this->fromYear.'|'.$this->toYear) {
             $this->map = $this->suggestedMap();
             $this->except = [];
             $this->mappedFor = $this->fromYear.'|'.$this->toYear;
@@ -140,7 +140,7 @@ class Promote extends Component
 
     public function back(): void
     {
-        if ($this->step > 0 && $this->step < 5) {
+        if ($this->step > self::stepOf('years') && $this->step < self::stepOf('done')) {
             $this->step--;
             $this->resetErrorBag();
         }
@@ -169,7 +169,7 @@ class Promote extends Component
     {
         $this->requirePermission('people.enrolment.promote');
 
-        if ($this->step !== 4) {
+        if ($this->step !== self::stepOf('confirm')) {
             return;
         }
 
@@ -181,17 +181,13 @@ class Promote extends Component
 
         if ($result === null) {
             // Back to the step that owns the refused field.
-            $this->step = $this->refusedField === 'map' ? 2 : 0;
+            $this->step = self::stepOf($this->refusedField === 'map' ? 'map' : 'years');
 
             return;
         }
 
-        $this->outcome = [
-            'promoted' => $result->count(),
-            'skipped' => $this->skippedRows($result),
-            'kept' => array_values($this->namesOf($this->except)),
-        ];
-        $this->step = 5;
+        $this->outcome = $this->summarise($result);
+        $this->step = self::stepOf('done');
     }
 
     public function render(): View
@@ -202,27 +198,19 @@ class Promote extends Component
             'current' => $key,
             'stepLabels' => array_map(fn (array $keys): string => (string) __($keys[0]), self::STEP_LABELS),
             'stepIntro' => (string) __(self::STEP_LABELS[$key][1]),
-            'fromYears' => AcademicYear::query()->orderByDesc('starts_on')->pluck('name', 'id')->all(),
-            'toYears' => AcademicYear::query()->open()->orderByDesc('starts_on')->pluck('name', 'id')->all(),
-            'fromSections' => [],
-            'toSections' => [],
-            'candidates' => [],
-            'preview' => null,
         ];
 
-        if (in_array($key, ['sections', 'map'], true)) {
-            $data['fromSections'] = self::sectionLabels($this->fromYear);
-            $data['toSections'] = self::sectionLabels($this->toYear);
-        }
-
-        if ($key === 'exceptions') {
-            $data['candidates'] = $this->candidates();
-        }
-
-        if ($key === 'confirm') {
-            $preview = $this->previewOrNull(true);
-            $data['preview'] = $preview === null ? null : ['count' => $preview->count(), 'skipped' => $this->skippedRows($preview), 'kept' => array_values($this->namesOf($this->except))];
-        }
+        // Only the open step's data.
+        $data += match ($key) {
+            'years' => [
+                'fromYears' => AcademicYear::query()->orderByDesc('starts_on')->pluck('name', 'id')->all(),
+                'toYears' => AcademicYear::query()->open()->orderByDesc('starts_on')->pluck('name', 'id')->all(),
+            ],
+            'sections', 'map' => ['fromSections' => $this->sectionLabels($this->fromYear), 'toSections' => $this->sectionLabels($this->toYear)],
+            'exceptions' => ['candidates' => $this->candidates()],
+            'confirm' => ['preview' => ($preview = $this->previewOrNull(true)) === null ? null : $this->summarise($preview)],
+            default => [],
+        };
 
         return view('people::livewire.promotion', $data)->title(__('people.promotion.title'));
     }
@@ -253,18 +241,32 @@ class Promote extends Component
         return AcademicYear::query()->open()->where('starts_on', '>', $from->ends_on->toDateString())->orderBy('starts_on')->first();
     }
 
-    /** Today when it falls in the next year, else that year's first day (owner ruling: an explicit date, today by default). */
-    private function defaultDay(): string
+    /** The year being closed, the next year after it, and the day the students join that year. */
+    private function pickDefaults(?AcademicYear $from): void
     {
-        $to = $this->yearOf($this->toYear);
-        $today = app(SchoolClock::class)->today()->toDateString();
+        $to = $from === null ? null : self::yearAfter($from);
+        $this->fromYear = $from->id ?? '';
+        $this->toYear = $to->id ?? '';
+        $this->joinOn = self::defaultDay($to);
+    }
 
+    /** Today when it falls in the next year, else that year's first day (owner ruling: an explicit date, today by default). */
+    private static function defaultDay(?AcademicYear $to): string
+    {
         if ($to === null) {
             return '';
         }
 
+        $today = app(SchoolClock::class)->today()->toDateString();
+
         // Not clamp(): a day past the year's end falls back to its first day too.
         return $to->contains($today) ? $today : $to->starts_on->toDateString();
+    }
+
+    /** The index of a step in STEPS. */
+    private static function stepOf(string $step): int
+    {
+        return (int) array_search($step, self::STEPS, true);
     }
 
     /** @return array<string, mixed> the map's chosen pairs (the sections left out are not promoted) */
@@ -273,11 +275,15 @@ class Promote extends Component
         return array_filter($this->map, fn (mixed $to): bool => $to !== '' && $to !== null);
     }
 
+    /** PromoteYear's preview, once per request for each of with and without the exceptions. */
     private function preview(bool $withExceptions): PromotionResult
     {
-        [$from, $to, $on] = $this->years();
+        if (! isset($this->previewed[(int) $withExceptions])) {
+            [$from, $to, $on] = $this->years();
+            $this->previewed[(int) $withExceptions] = app(PromoteYear::class)->preview($from, $to, $this->chosenMap(), $withExceptions ? $this->except : [], $on);
+        }
 
-        return app(PromoteYear::class)->preview($from, $to, $this->chosenMap(), $withExceptions ? $this->except : [], $on);
+        return $this->previewed[(int) $withExceptions];
     }
 
     private function previewOrNull(bool $withExceptions): ?PromotionResult
@@ -296,19 +302,19 @@ class Promote extends Component
      */
     private function suggestedMap(): array
     {
-        $classes = SchoolClass::query()->active()->orderBy('position')->orderBy('name')->get()->values();
+        $classes = SchoolClass::query()->active()->inOrder()->get()->values();
         $nextClass = [];
         foreach ($classes as $index => $class) {
             $nextClass[$class->id] = $classes->get($index + 1)?->id;
         }
 
         $targets = [];
-        foreach (self::sections($this->toYear) as $section) {
+        foreach ($this->sections($this->toYear) as $section) {
             $targets[$section->class_id."\0".$section->name] = $section->id;
         }
 
         $map = [];
-        foreach (self::sections($this->fromYear) as $section) {
+        foreach ($this->sections($this->fromYear) as $section) {
             $next = $nextClass[$section->class_id] ?? null;
             $map[$section->id] = $next === null ? '' : ($targets[$next."\0".$section->name] ?? '');
         }
@@ -316,20 +322,20 @@ class Promote extends Component
         return $map;
     }
 
-    /** @return Collection<int, Section> a year's active sections, in the classes' order, then by name */
-    private static function sections(string $yearId): Collection
+    /** @return Collection<int, Section> a year's active sections, in the classes' order, then by name (read once per request) */
+    private function sections(string $yearId): Collection
     {
         if (! Str::isUuid($yearId)) {
             return new Collection;
         }
 
-        return Section::query()->where('academic_year_id', $yearId)->where('status', SectionStatus::Active)->with('schoolClass')->inClassOrder()->get();
+        return $this->sectionsOf[$yearId] ??= Section::query()->where('academic_year_id', $yearId)->where('status', SectionStatus::Active)->with('schoolClass')->inClassOrder()->get();
     }
 
     /** @return array<string, string> a year's active sections, id => "V · A" */
-    private static function sectionLabels(string $yearId): array
+    private function sectionLabels(string $yearId): array
     {
-        return self::sections($yearId)->mapWithKeys(fn (Section $section): array => [$section->id => $section->label()])->all();
+        return $this->sections($yearId)->mapWithKeys(fn (Section $section): array => [$section->id => $section->label()])->all();
     }
 
     /** @return array<string, string> the students who would be promoted, id => "Name (no) → VI · A" */
@@ -340,7 +346,7 @@ class Promote extends Component
             return [];
         }
 
-        $targets = self::sectionLabels($this->toYear);
+        $targets = $this->sectionLabels($this->toYear);
         $names = $this->namesOf(array_keys($preview->promoted));
         $options = [];
         foreach ($preview->promoted as $studentId => $sectionId) {
@@ -350,16 +356,27 @@ class Promote extends Component
         return $options;
     }
 
-    /** @return list<array{name: string, reason: string}> */
-    private function skippedRows(PromotionResult $result): array
+    /**
+     * A promotion (or its preview) to show: how many, who is skipped and why, and who is kept back (by name).
+     *
+     * @return array{count: int, skipped: list<array{name: string, reason: string}>, kept: list<string>}
+     */
+    private function summarise(PromotionResult $result): array
     {
-        $names = $this->namesOf(array_keys($result->skipped));
-        $rows = [];
+        $names = $this->namesOf([...array_keys($result->skipped), ...$this->except]);
+
+        $skipped = [];
         foreach ($result->skipped as $studentId => $reason) {
-            $rows[] = ['name' => $names[$studentId] ?? '', 'reason' => $reason->label()];
+            $skipped[] = ['name' => $names[$studentId] ?? '', 'reason' => $reason->label()];
         }
 
-        return $rows;
+        $except = array_flip(array_filter($this->except, is_string(...)));
+
+        return [
+            'count' => $result->count(),
+            'skipped' => $skipped,
+            'kept' => array_values(array_filter($names, fn (string $id): bool => isset($except[$id]), ARRAY_FILTER_USE_KEY)),
+        ];
     }
 
     /**
@@ -370,7 +387,7 @@ class Promote extends Component
     {
         $ids = array_values(array_filter($ids, fn (mixed $id): bool => is_string($id) && Str::isUuid($id)));
 
-        return Student::query()->whereIn('id', $ids)->orderBy('first_name')->orderBy('last_name')->get()
+        return Student::query()->whereIn('id', $ids)->orderBy('first_name')->orderBy('last_name')->get(['id', 'first_name', 'last_name', 'admission_no'])
             ->mapWithKeys(fn (Student $student): array => [$student->id => trim($student->fullName()).($student->admission_no === '' ? '' : ' ('.$student->admission_no.')')])
             ->all();
     }
