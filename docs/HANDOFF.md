@@ -95,7 +95,8 @@ Report: `.superpowers/sdd/2026-11-08-stage-1-foundation/task-od-report.md`. Thre
   - after-response work relies on PHP-FPM `fastcgi_finish_request`;
   - production php.ini sets `zend.exception_ignore_args=On` (also set at boot now);
   - `CID_HMAC_KEY` must be set in production (the app refuses to boot without it);
-  - a deploy-time check that Postgres is 16 or newer (the kit's cursor guard uses `pg_input_is_valid`).
+  - a deploy-time check that Postgres is 16 or newer (the kit's cursor guard uses `pg_input_is_valid`);
+  - on any database seeded before Task 14.1, clean up students with more than one primary guardian before running `2026_11_21_000001_allow_one_primary_guardian_per_student` (its unique index fails on such rows; there is no data step; final-review-4 N6).
 
 ## 5. Still open (not needed for Task 14)
 
