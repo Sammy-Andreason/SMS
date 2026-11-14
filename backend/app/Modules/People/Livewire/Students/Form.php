@@ -27,7 +27,6 @@ use App\Platform\Ui\Forms\RequiresPermission;
 use Closure;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Support\MessageBag;
 use Illuminate\Support\Str;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
@@ -392,10 +391,8 @@ class Form extends Component
             $this->openSection('parents');
         }
 
-        $errors = $this->getErrorBag();
-        $field = $errors instanceof MessageBag ? ($errors->keys()[0] ?? null) : null;
-        if (is_string($field)) {
-            $this->openSection($this->sectionOf($field));
+        if ($this->refusedField !== null) {
+            $this->openSection($this->sectionOf($this->refusedField));
         }
 
         return $result;

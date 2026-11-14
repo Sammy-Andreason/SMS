@@ -16,11 +16,15 @@ class FixtureForm extends Component
 
     public FixtureThingForm $form;
 
+    /** Where the last save's refusal went (HandlesFieldErrors::$refusedField), for the kit test. */
+    public ?string $refusedAt = null;
+
     public function save(): void
     {
         $this->validate();
 
         $this->handleFieldErrors(fn () => app(RenameFixtureThing::class)->handle($this->form->name), 'form.');
+        $this->refusedAt = $this->refusedField;
     }
 
     public function render(): string

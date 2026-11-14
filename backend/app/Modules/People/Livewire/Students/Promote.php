@@ -173,18 +173,19 @@ class Promote extends Component
             return;
         }
 
-        try {
+        $result = $this->handleFieldErrors(function (): PromotionResult {
             [$from, $to, $on] = $this->years();
-            $result = app(PromoteYear::class)->handle($from, $to, $this->chosenMap(), $this->except, $on);
-        } catch (FieldError $e) {
-            $this->handleFieldErrors(fn () => throw $e, fields: self::FIELDS);
+
+            return app(PromoteYear::class)->handle($from, $to, $this->chosenMap(), $this->except, $on);
+        }, fields: self::FIELDS);
+
+        if ($result === null) {
             // Back to the step that owns the refused field.
-            $this->step = $e->field === 'map' ? 2 : 0;
+            $this->step = $this->refusedField === 'map' ? 2 : 0;
 
             return;
         }
 
-        $this->resetErrorBag();
         $this->outcome = [
             'promoted' => $result->count(),
             'skipped' => $this->skippedRows($result),

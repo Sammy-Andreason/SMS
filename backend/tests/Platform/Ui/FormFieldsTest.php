@@ -101,3 +101,16 @@ it('drops an earlier refusal when the form is saved again', function (): void {
 
     $form->set('form.name', 'free name')->call('save')->assertHasNoErrors();
 });
+
+it('names where it showed the refusal, so a screen can open that field\'s step', function (): void {
+    app()->instance(RenameFixtureThing::class, new RenameFixtureThing);
+
+    $form = Livewire::test(FixtureForm::class)->set('form.name', 'taken')->call('save');
+    expect($form->get('refusedAt'))->toBe('form.name');
+
+    $form->set('form.name', 'elsewhere')->call('save');
+    expect($form->get('refusedAt'))->toBe('formError');
+
+    $form->set('form.name', 'free name')->call('save');
+    expect($form->get('refusedAt'))->toBeNull();
+});
