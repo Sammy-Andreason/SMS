@@ -52,6 +52,12 @@ class ChangeSection extends Component
     /** The first day in the new section (not `$on`: that name is Livewire's own `$wire.on()` in the browser). */
     public string $changeOn = '';
 
+    /** This request's student row (not state: private). */
+    private ?Student $student = null;
+
+    /** This request's enrolment, with its year, class and placements (not state: private). */
+    private ?Enrolment $enrolment = null;
+
     public function mount(Student $student): void
     {
         $this->requirePermission('people.student.manage');
@@ -68,7 +74,7 @@ class ChangeSection extends Component
         $this->requirePermission('people.student.manage');
 
         $changed = $this->handleFieldErrors(function (): EnrolmentPlacement {
-            $enrolment = $this->enrolmentId === '' ? null : Enrolment::query()->whereKey($this->enrolmentId)->first();
+            $enrolment = $this->enrolment();
             if ($enrolment === null) {
                 throw new FieldError('section_id', 'people.enrolment.not_placed');
             }
@@ -85,7 +91,7 @@ class ChangeSection extends Component
         }, fields: self::FIELDS);
 
         if ($changed !== null) {
-            $student = Student::query()->whereKey($this->studentId)->firstOrFail();
+            $student = $this->student();
             $this->finishSave(
                 __('people.change_section.saved', ['name' => $student->fullName()]),
                 'people.students.show',
@@ -96,9 +102,8 @@ class ChangeSection extends Component
 
     public function render(): View
     {
-        $student = Student::query()->whereKey($this->studentId)->firstOrFail();
-        $enrolment = $this->enrolmentId === '' ? null
-            : Enrolment::query()->with(['academicYear', 'schoolClass', 'placements.section'])->whereKey($this->enrolmentId)->first();
+        $student = $this->student();
+        $enrolment = $this->enrolment();
         $name = $student->fullName();
         $school = app(CurrentSchool::class)->require();
 
@@ -106,25 +111,25 @@ class ChangeSection extends Component
         $sections = [];
         if ($enrolment !== null) {
             $prefix = ($enrolment->academicYear->name).' · '.($enrolment->schoolClass->name ?? '');
-            foreach ($enrolment->placements->sortBy(fn (EnrolmentPlacement $p): string => $p->starts_on->toDateString()) as $placement) {
-                $history[] = [
+            $history = $enrolment->placements->sortBy(fn (EnrolmentPlacement $p): string => $p->starts_on->toDateString())
+                ->map(fn (EnrolmentPlacement $placement): array => [
                     'section' => $prefix.' · '.($placement->section->name ?? ''),
                     'from' => $placement->starts_on->toDateString(),
                     'to' => $placement->ends_on?->toDateString(),
-                ];
-            }
+                ])
+                ->values()
+                ->all();
 
             $current = $enrolment->placements->firstWhere('ends_on', null)?->section_id;
-            $others = Section::query()
+            $sections = Section::query()
                 ->where('academic_year_id', $enrolment->academic_year_id)
                 ->where('class_id', $enrolment->class_id)
                 ->where('status', SectionStatus::Active)
                 ->when($current !== null, fn (Builder $query) => $query->whereKeyNot($current))
                 ->inClassOrder()
-                ->get();
-            foreach ($others as $section) {
-                $sections[$section->id] = $prefix.' · '.$section->name;
-            }
+                ->get()
+                ->mapWithKeys(fn (Section $section): array => [$section->id => $prefix.' · '.$section->name])
+                ->all();
         }
 
         return view('people::livewire.student-change-section', [
@@ -133,5 +138,16 @@ class ChangeSection extends Component
             'sections' => $sections,
             'backUrl' => route('people.students.show', ['school' => $school, 'student' => $student, 'tab' => 'office']),
         ])->title(__('people.change_section.title_for', ['name' => $name]));
+    }
+
+    private function student(): Student
+    {
+        return $this->student ??= Student::query()->whereKey($this->studentId)->firstOrFail();
+    }
+
+    private function enrolment(): ?Enrolment
+    {
+        return $this->enrolment ??= $this->enrolmentId === '' ? null
+            : Enrolment::query()->with(['academicYear', 'schoolClass', 'placements.section'])->whereKey($this->enrolmentId)->first();
     }
 }
