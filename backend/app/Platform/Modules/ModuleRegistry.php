@@ -40,8 +40,9 @@ final class ModuleRegistry
     public static function routeFiles(string $name): array
     {
         $files = [];
+        $manifestFiles = self::manifestFiles();
         foreach (self::all() as $index => $manifest) {
-            $path = dirname(self::manifestFiles()[$index]).'/Routes/'.$name;
+            $path = dirname($manifestFiles[$index]).'/Routes/'.$name;
 
             if (is_file($path)) {
                 $files[$manifest->key] = $path;

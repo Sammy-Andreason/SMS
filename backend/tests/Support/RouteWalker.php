@@ -6,6 +6,8 @@ namespace Tests\Support;
 
 use App\Platform\Identity\Models\User;
 use App\Platform\Modules\ModuleManifest;
+use App\Platform\Settings\Models\SchoolModule;
+use App\Platform\Settings\SchoolModules;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
 use Illuminate\Database\Eloquent\Factories\Factory;
@@ -171,6 +173,61 @@ final class RouteWalker
         sort($problems);
 
         return $problems;
+    }
+
+    /**
+     * Routes that run a `module:` middleware before their `can:` one, as messages: the permission answers first
+     * (403), so whether a module is on is never told to someone who may not open the page anyway.
+     *
+     * @return list<string>
+     */
+    public static function moduleBeforePermissionProblems(): array
+    {
+        $problems = [];
+        foreach (self::schoolRoutes() as $route) {
+            $middleware = array_values(array_filter($route->gatherMiddleware(), is_string(...)));
+            $module = self::firstIndex($middleware, 'module:');
+
+            if ($module === null) {
+                continue;
+            }
+
+            $can = self::firstIndex($middleware, 'can:');
+            if ($can === null || $can > $module) {
+                $problems[] = "/{$route->uri()} runs {$middleware[$module]} before its `can:`";
+            }
+        }
+
+        sort($problems);
+
+        return $problems;
+    }
+
+    /**
+     * Switches every switchable module on in $school (as a starting state, past SwitchModule's rules), so the
+     * dynamic walks reach a module's routes instead of its 404. Call outside any school and transaction.
+     */
+    public static function switchModulesOn(School $school): void
+    {
+        app(CurrentSchool::class)->run($school, function (): void {
+            foreach (app(SchoolModules::class)->switchable() as $manifest) {
+                SchoolModule::query()->updateOrCreate(['module_key' => $manifest->key], ['enabled_at' => now()]);
+            }
+        });
+    }
+
+    /**
+     * @param  list<string>  $middleware
+     */
+    private static function firstIndex(array $middleware, string $prefix): ?int
+    {
+        foreach ($middleware as $index => $name) {
+            if (str_starts_with($name, $prefix)) {
+                return $index;
+            }
+        }
+
+        return null;
     }
 
     /** Whether the route declares a permission through a `can:` middleware. */

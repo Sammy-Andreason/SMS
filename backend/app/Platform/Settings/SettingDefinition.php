@@ -21,6 +21,7 @@ final readonly class SettingDefinition
 
     /**
      * @param  list<string>  $rules  Laravel validation rules the value must also pass
+     * @param  string|null  $permission  the permission SaveSetting requires of the request's access, if any
      */
     private function __construct(
         public string $key,
@@ -28,6 +29,7 @@ final readonly class SettingDefinition
         private mixed $default,
         private ?string $computed,
         public array $rules,
+        public ?string $permission,
     ) {}
 
     /**
@@ -45,7 +47,7 @@ final readonly class SettingDefinition
     }
 
     /**
-     * @param  array<array-key, mixed>  $data  a manifest entry: type, default, optional rules
+     * @param  array<array-key, mixed>  $data  a manifest entry: type, default, optional rules and permission
      */
     public static function fromArray(string $key, array $data): self
     {
@@ -67,6 +69,11 @@ final readonly class SettingDefinition
             $rules[] = is_string($rule) ? $rule : throw InvalidSettingValue::in($key, 'rules must be a list of strings');
         }
 
+        $permission = $data['permission'] ?? null;
+        if ($permission !== null && (! is_string($permission) || $permission === '')) {
+            throw InvalidSettingValue::in($key, 'permission must be a permission key');
+        }
+
         $default = $data['default'];
         $computed = is_array($default) && array_keys($default) === ['computed'] && is_string($default['computed']) ? $default['computed'] : null;
 
@@ -75,7 +82,7 @@ final readonly class SettingDefinition
             $default = null;
         }
 
-        $definition = new self($key, $type, $default, $computed, $rules);
+        $definition = new self($key, $type, $default, $computed, $rules, $permission);
 
         if ($computed === null && ! $definition->accepts($default)) {
             throw InvalidSettingValue::in($key, 'has a default that is not a valid '.$type->value);

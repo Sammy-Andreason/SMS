@@ -22,13 +22,16 @@ use App\Platform\Audit\Models\PlatformAuditEvent;
 use App\Platform\Authorization\Role;
 use App\Platform\Identity\Models\User;
 use App\Platform\Owner\Http\EnsurePlatformOwner;
+use App\Platform\Settings\Livewire\Modules;
 use App\Platform\Settings\Livewire\SchoolProfile;
+use App\Platform\Settings\SchoolModules;
 use App\Platform\Tenancy\Models\School;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
 use Tests\Fixtures\Livewire\FixtureTable;
 use Tests\Support\ActsInSchool;
+use Tests\Support\Fixtures;
 use Tests\Support\KitTables;
 use Tests\Support\LivewireWalker;
 use Tests\Support\RouteWalker;
@@ -190,6 +193,33 @@ it('refuses mount and save on every form screen without its permission', functio
         SubjectForm::class => 'school.subject.manage',
         SchoolProfile::class => 'settings.school.manage',
     ]);
+});
+
+it('refuses the module switches, mount and switch, to every role without settings.modules.manage', function (): void {
+    // The Modules screen is neither a kit table nor a form (its write is switch()), so it is pinned here.
+    Fixtures::enableSwitchableModules();
+    [$a] = twoSchools();
+    $admin = screenUser($a, Role::SchoolAdmin);
+
+    expect(ScreenPermissions::routePermission(Modules::class))->toBe('settings.modules.manage');
+
+    $outsiders = array_map(fn (Role $role): User => screenUser($a, $role), ScreenPermissions::rolesWithout('settings.modules.manage'));
+    expect($outsiders)->not->toBeEmpty();
+    $before = auditCount($a);
+
+    foreach ($outsiders as $outsider) {
+        ActsInSchool::signedIn($a, $outsider);
+        Livewire::test(Modules::class)->assertForbidden();
+
+        ActsInSchool::signedIn($a, $admin);
+        $mounted = Livewire::test(Modules::class)->assertOk();
+        ActsInSchool::signedIn($a, $outsider);
+        $mounted->call('switch', 'anchor', true)->assertForbidden();
+        ActsInSchool::none();
+    }
+
+    expect(auditCount($a))->toBe($before)
+        ->and(inSchool($a, fn (): bool => app(SchoolModules::class)->isOn('anchor')))->toBeFalse();
 });
 
 it('walks the known list screens (floor)', function (): void {

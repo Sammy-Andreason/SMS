@@ -12,7 +12,7 @@ use LogicException;
 
 /**
  * Reads the current school's settings (ARCHITECTURE "Plain settings"): the saved value, or the registered default
- * while none is saved. Only registered keys can be read; any other throws UnregisteredSetting. A school's values
+ * while none is saved (a saved value of the wrong type throws, see get()). Only registered keys can be read; any other throws UnregisteredSetting. A school's values
  * are loaded once per request (one query) and remembered per school; every write to school_settings forgets them
  * (SchoolSetting's saved event), so a read after SaveSetting sees the new value. Scoped in the container
  * (AppServiceProvider), built from PlatformSettings and every manifest's `settings`. Writes go through SaveSetting.
@@ -57,7 +57,10 @@ final class Settings
         return $this->definitions[$key] ?? throw UnregisteredSetting::key($key);
     }
 
-    /** The saved value, or the default. A saved value that no longer fits its definition reads as the default. */
+    /**
+     * The saved value, or the default while the key has no row. A saved value not of the setting's type throws: a
+     * money limit must never quietly fall back to its default. (Its rules are not re-run: they gate writes.)
+     */
     public function get(string $key): mixed
     {
         $definition = $this->definition($key);
@@ -69,7 +72,15 @@ final class Settings
 
         $values = $this->values[$school->id];
 
-        return array_key_exists($key, $values) && $definition->accepts($values[$key]) ? $values[$key] : $definition->defaultFor($school);
+        if (! array_key_exists($key, $values)) {
+            return $definition->defaultFor($school);
+        }
+
+        if (! $definition->type->accepts($values[$key])) {
+            throw new LogicException("The setting [{$key}] of school [{$school->id}] holds a value that is not a {$definition->type->value}.");
+        }
+
+        return $values[$key];
     }
 
     public function int(string $key): int

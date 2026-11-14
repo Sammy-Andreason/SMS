@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Platform\Modules;
 
+use App\Platform\Authorization\PermissionRegistry;
 use App\Platform\Settings\Contracts\ModuleReadiness;
 use App\Platform\Settings\SettingDefinition;
 use InvalidArgumentException;
@@ -91,15 +92,16 @@ final readonly class ModuleManifest
             roleGrants: self::roleGrants($data['roleGrants'] ?? [], $key),
             nav: self::navList($data['nav'] ?? [], $key),
             provider: $provider,
-            settings: self::settingsOf($data['settings'] ?? [], $key),
+            settings: self::settingsOf($data['settings'] ?? [], $key, $permissions),
             switch: $switch,
         );
     }
 
     /**
+     * @param  array<string, string>  $permissions  the module's own permissions (a setting's must be one, or a Platform one)
      * @return array<string, SettingDefinition>
      */
-    private static function settingsOf(mixed $value, string $key): array
+    private static function settingsOf(mixed $value, string $key, array $permissions): array
     {
         if (! is_array($value)) {
             throw new InvalidArgumentException("Module [{$key}] settings must be a map of setting definitions.");
@@ -110,7 +112,11 @@ final readonly class ModuleManifest
             if (! is_string($name) || ! str_starts_with($name, $key.'.') || ! is_array($data)) {
                 throw new InvalidArgumentException("Module [{$key}] settings must be keyed \"{$key}.<name>\" with a definition each.");
             }
-            $settings[$name] = SettingDefinition::fromArray($name, $data);
+            $definition = SettingDefinition::fromArray($name, $data);
+            if ($definition->permission !== null && ! isset($permissions[$definition->permission]) && ! isset(PermissionRegistry::PLATFORM_PERMISSIONS[$definition->permission])) {
+                throw new InvalidArgumentException("Module [{$key}] setting [{$name}] names [{$definition->permission}], neither its own permission nor a Platform one.");
+            }
+            $settings[$name] = $definition;
         }
 
         return $settings;

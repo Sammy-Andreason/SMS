@@ -47,6 +47,9 @@ final class Fixtures
         'provider' => GoodServiceProvider::class,
     ];
 
+    /** The container key of the fixture manifests bound in this application. */
+    private const string BOUND = 'tests.fixture_manifests';
+
     public static function enable(): void
     {
         if (! app()->runningUnitTests()) {
@@ -55,9 +58,7 @@ final class Fixtures
 
         putenv('FIXTURES=1');
 
-        $registry = new PermissionRegistry([...ModuleRegistry::all(), ModuleManifest::fromArray(self::THINGS_MANIFEST)]);
-        app()->instance(PermissionRegistry::class, $registry);
-        $registry->defineGates();
+        self::bindManifests([ModuleManifest::fromArray(self::THINGS_MANIFEST)]);
 
         // Canaries for the static route checks.
         // On the school stack but with no `can:` permission: the route authorisation suite must report it.
@@ -94,7 +95,9 @@ final class Fixtures
      * them, and Annex's three web routes are registered as a module's routes are (tagged with its key):
      *  - `annex.start`  /s/{school}/annex/start, its start route: annex.setup.manage and no `module:` (exempt);
      *  - `annex.things` /s/{school}/annex/things, a kit screen (FixtureTable) behind `module:annex`;
-     *  - `annex.stray`  /s/{school}/annex/stray, the canary: a module route without `module:annex`.
+     *  - `annex.stray`  /s/{school}/annex/stray, the canary: a module route without `module:annex`;
+     *  - `annex.backwards` /s/{school}/annex/backwards, the canary that runs `module:annex` before its `can:`.
+     * enable() and this one may both be called: the permission registry then holds both sets of fixture manifests.
      * Separate from enable(), so the canaries and the role x route matrix there never see them.
      */
     public static function enableSwitchableModules(): void
@@ -105,11 +108,7 @@ final class Fixtures
 
         putenv('FIXTURES=1');
 
-        $manifests = [...ModuleRegistry::all(), ...self::switchableModules()];
-
-        $registry = new PermissionRegistry($manifests);
-        app()->instance(PermissionRegistry::class, $registry);
-        $registry->defineGates();
+        $manifests = self::bindManifests(self::switchableModules());
         app()->instance(Navigation::class, new Navigation($manifests));
         app()->scoped(Settings::class, fn (): Settings => new Settings(Settings::definitionsFrom($manifests), app(CurrentSchool::class)));
         app()->scoped(SchoolModules::class, fn (): SchoolModules => new SchoolModules($manifests, app(CurrentSchool::class)));
@@ -118,9 +117,38 @@ final class Fixtures
             Route::get('start', fn (): string => 'start')->middleware('can:annex.setup.manage')->name('annex.start');
             Route::livewire('things', FixtureTable::class)->middleware(['can:annex.view', 'module:annex'])->name('annex.things');
             Route::get('stray', fn (): string => 'stray')->middleware('can:annex.view')->name('annex.stray');
+            // The second canary: `module:` before `can:`, so the module's state would answer before the permission.
+            Route::get('backwards', fn (): string => 'backwards')->middleware(['module:annex', 'can:annex.view'])->name('annex.backwards');
         });
         // Names given after a route is added are looked up only once the collection refreshes them.
         Route::getRoutes()->refreshNameLookups();
+    }
+
+    /**
+     * Binds, for this application, a permission registry of the real manifests plus every fixture manifest bound so
+     * far and $extra, and returns those manifests.
+     *
+     * @param  list<ModuleManifest>  $extra
+     * @return list<ModuleManifest>
+     */
+    private static function bindManifests(array $extra): array
+    {
+        $bound = app()->bound(self::BOUND) ? app(self::BOUND) : [];
+        // Keyed by module key, so enabling the same fixtures twice binds them once.
+        $byKey = [];
+        foreach ([...(is_array($bound) ? $bound : []), ...$extra] as $manifest) {
+            if ($manifest instanceof ModuleManifest) {
+                $byKey[$manifest->key] = $manifest;
+            }
+        }
+        $fixtures = array_values($byKey);
+        app()->instance(self::BOUND, $fixtures);
+
+        $registry = new PermissionRegistry([...ModuleRegistry::all(), ...$fixtures]);
+        app()->instance(PermissionRegistry::class, $registry);
+        $registry->defineGates();
+
+        return [...ModuleRegistry::all(), ...$fixtures];
     }
 
     /**

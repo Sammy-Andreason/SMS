@@ -80,6 +80,15 @@ it('gives every route of a switchable module the module middleware, except its s
         ->toBe(['/s/{school}/annex/stray is a route of the switchable module [annex] without `module:annex`']);
 });
 
+it('runs `can:` before `module:` on every route of a switchable module', function (): void {
+    expect(RouteWalker::moduleBeforePermissionProblems())->toBe([]);
+
+    Fixtures::enableSwitchableModules();
+
+    // annex/things runs can: then module:; annex/backwards is the canary.
+    expect(RouteWalker::moduleBeforePermissionProblems())->toBe(['/s/{school}/annex/backwards runs module:annex before its `can:`']);
+});
+
 // Role x route, every role: Support is a platform owner under a real support grant (O11/O14/O18: never wider than the map).
 dataset('grantable roles', array_combine(
     array_map(fn (Role $role): string => $role->value, ActsInSchool::testableRoles()),
@@ -88,8 +97,11 @@ dataset('grantable roles', array_combine(
 
 it('allows and denies each role exactly as the role-permission map says', function (Role $role): void {
     Fixtures::enable();
+    Fixtures::enableSwitchableModules();
     [$a] = twoSchools();
     $user = ActsInSchool::userWithRole($a, $role);
+    // Every switchable module on in the probed school, so its routes answer by permission, not with their 404.
+    RouteWalker::switchModulesOn($a);
     $registry = app(PermissionRegistry::class);
 
     $routes = RouteWalker::probeableRoutes();

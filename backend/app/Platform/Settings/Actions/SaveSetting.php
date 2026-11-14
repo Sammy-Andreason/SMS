@@ -4,19 +4,24 @@ declare(strict_types=1);
 
 namespace App\Platform\Settings\Actions;
 
+use App\Platform\Authorization\AccessContext;
 use App\Platform\Http\FieldError;
 use App\Platform\Settings\Models\SchoolSetting;
 use App\Platform\Settings\Settings;
 use App\Platform\Tenancy\CurrentSchool;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Saves one registered setting for the current school. The value must be of the setting's type exactly and pass
- * its rules, or it is refused as FieldError($key, 'settings.invalid'); an unregistered key throws
- * UnregisteredSetting. Written through the model, so the change is audited (with $reason), and a save of the
- * value already stored writes nothing. The permission is the screen's (each screen edits the keys its own
- * permission covers: settings.school.manage, settings.money.manage, a module's setup permission).
+ * Saves one registered setting for the current school. A setting that declares a `permission` needs it on the
+ * request's own access (AccessContext::currentCan, so a job or the console is refused), or AuthorizationException.
+ * The value must be of the setting's type exactly and pass its rules, or it is refused as
+ * FieldError($key, 'settings.invalid'); an unregistered key throws UnregisteredSetting. Written through the model,
+ * so the change is audited (with $reason), and a save of the value already stored writes nothing.
+ *
+ * $key is always the caller's own constant, never one taken from user input: a setting without a permission is
+ * guarded only by the screen that edits it.
  */
 final readonly class SaveSetting
 {
@@ -25,8 +30,13 @@ final readonly class SaveSetting
     public function handle(string $key, mixed $value, ?string $reason = null): void
     {
         $this->current->require();
+        $definition = $this->settings->definition($key);
 
-        if (! $this->settings->definition($key)->accepts($value)) {
+        if ($definition->permission !== null && ! AccessContext::currentCan($definition->permission)) {
+            throw new AuthorizationException;
+        }
+
+        if (! $definition->accepts($value)) {
             throw new FieldError($key, 'settings.invalid');
         }
 

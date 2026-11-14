@@ -20,7 +20,7 @@ use Livewire\Component;
 #[Layout('ui::layouts.school')]
 class Modules extends Component
 {
-    use HandlesFieldErrors, RequiresPermission;
+    use HandlesFieldErrors, RequiresPermission, SettingsTabs;
 
     public function mount(): void
     {
@@ -57,6 +57,6 @@ class Modules extends Component
             ];
         }
 
-        return view('settings::livewire.modules', ['modules' => $rows])->title(__('settings.modules.title'));
+        return view('settings::livewire.modules', ['modules' => $rows, 'tabs' => $this->settingsTabs()])->title(__('settings.modules.title'));
     }
 }

@@ -11,6 +11,9 @@ namespace App\Platform\Settings;
  */
 final class PlatformSettings
 {
+    /** Who may change them. */
+    public const string PERMISSION = 'settings.school.manage';
+
     public const string SHORT_NAME = 'school.short_name';
 
     public const string ADDRESS_LINES = 'school.address_lines';
@@ -28,11 +31,13 @@ final class PlatformSettings
                 'type' => SettingType::String->value,
                 'default' => SettingDefinition::computed(SettingDefinition::SCHOOL_NAME_SHORT),
                 'rules' => ['required', 'max:20'],
+                'permission' => self::PERMISSION,
             ],
             self::ADDRESS_LINES => [
                 'type' => SettingType::List->value,
                 'default' => [],
                 'rules' => ['max:'.self::ADDRESS_LINES_MAX],
+                'permission' => self::PERMISSION,
             ],
         ];
     }

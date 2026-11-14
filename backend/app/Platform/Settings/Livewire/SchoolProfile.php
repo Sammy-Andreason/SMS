@@ -20,7 +20,7 @@ use Livewire\Component;
 #[Layout('ui::layouts.school')]
 class SchoolProfile extends Component
 {
-    use HandlesFieldErrors, RequiresPermission;
+    use HandlesFieldErrors, RequiresPermission, SettingsTabs;
 
     public const string PERMISSION = 'settings.school.manage';
 
@@ -63,6 +63,6 @@ class SchoolProfile extends Component
 
     public function render(): View
     {
-        return view('settings::livewire.school-profile')->title(__('settings.school.title'));
+        return view('settings::livewire.school-profile', ['tabs' => $this->settingsTabs()])->title(__('settings.school.title'));
     }
 }

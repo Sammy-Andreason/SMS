@@ -3,6 +3,8 @@
 declare(strict_types=1);
 
 use App\Platform\Audit\Models\AuditEvent;
+use App\Platform\Authorization\Role;
+use App\Platform\Identity\Models\User;
 use App\Platform\Modules\ModuleManifest;
 use App\Platform\Settings\Actions\SaveSetting;
 use App\Platform\Settings\InvalidSettingValue;
@@ -10,7 +12,11 @@ use App\Platform\Settings\Models\SchoolSetting;
 use App\Platform\Settings\Settings;
 use App\Platform\Settings\SettingType;
 use App\Platform\Settings\UnregisteredSetting;
+use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Tests\Fixtures\Modules\Good\GoodServiceProvider;
 use Tests\Support\ActsInSchool;
 use Tests\Support\Fixtures;
@@ -19,16 +25,26 @@ afterEach(function (): void {
     ActsInSchool::none();
 });
 
+/** SaveSetting as a school admin of $school (the Platform's settings need settings.school.manage). */
 function saveSettingIn(School $school, string $key, mixed $value, ?string $reason = null): void
 {
-    inSchool($school, fn () => app(SaveSetting::class)->handle($key, $value, $reason));
+    /** @var array<string, User> $admins */
+    static $admins = [];
+    $admins[$school->id] ??= ActsInSchool::userWithRole($school, Role::SchoolAdmin);
+
+    try {
+        ActsInSchool::signedIn($school, $admins[$school->id]);
+        app(SaveSetting::class)->handle($key, $value, $reason);
+    } finally {
+        ActsInSchool::none();
+    }
 }
 
 it('reading an unregistered setting throws', function (): void {
     [$a] = twoSchools();
 
     expect(fn () => inSchool($a, fn () => app(Settings::class)->get('no.such.key')))->toThrow(UnregisteredSetting::class)
-        ->and(fn () => inSchool($a, fn () => app(SaveSetting::class)->handle('no.such.key', 'x')))->toThrow(UnregisteredSetting::class);
+        ->and(fn () => saveSettingIn($a, 'no.such.key', 'x'))->toThrow(UnregisteredSetting::class);
 });
 
 it('returns the registered default until a value is saved', function (): void {
@@ -139,4 +155,117 @@ it('keeps one school\'s settings from another', function (): void {
     saveSettingIn($b, 'school.short_name', 'School B');
     expect(inSchool($a, fn () => app(Settings::class)->string('school.short_name')))->toBe('School A')
         ->and(inSchool($b, fn () => app(Settings::class)->string('school.short_name')))->toBe('School B');
+});
+
+it('throws on a stored value of the wrong type, naming the key and the school', function (): void {
+    [$a] = twoSchools();
+    inSchool($a, fn () => SchoolSetting::factory()->create(['key' => 'school.short_name', 'value' => 12]));
+
+    expect(fn () => inSchool($a, fn () => app(Settings::class)->get('school.short_name')))
+        ->toThrow(LogicException::class, "The setting [school.short_name] of school [{$a->id}] holds a value that is not a string.");
+});
+
+it('reads a stored value of the right type as it is: the rules gate writes, not reads', function (): void {
+    [$a] = twoSchools();
+    inSchool($a, fn () => SchoolSetting::factory()->create(['key' => 'school.short_name', 'value' => str_repeat('x', 25)]));
+
+    expect(inSchool($a, fn () => app(Settings::class)->string('school.short_name')))->toBe(str_repeat('x', 25));
+});
+
+it('enforces a setting\'s own permission on save', function (): void {
+    [$a] = twoSchools();
+    $principal = ActsInSchool::userWithRole($a, Role::Principal);
+
+    $asPrincipal = function () use ($a, $principal): void {
+        try {
+            ActsInSchool::signedIn($a, $principal);
+            app(SaveSetting::class)->handle('school.short_name', 'Nope');
+        } finally {
+            ActsInSchool::none();
+        }
+    };
+
+    expect($asPrincipal)->toThrow(AuthorizationException::class)
+        // A job or the console has no signed-in access.
+        ->and(fn () => inSchool($a, fn () => app(SaveSetting::class)->handle('school.short_name', 'Nope')))->toThrow(AuthorizationException::class)
+        ->and(inSchool($a, fn () => SchoolSetting::query()->count()))->toBe(0);
+
+    saveSettingIn($a, 'school.short_name', 'Allowed');
+    expect(inSchool($a, fn () => app(Settings::class)->string('school.short_name')))->toBe('Allowed');
+
+    // A module's setting may name one of the module's own permissions or a Platform one, and nothing else.
+    $manifest = fn (string $permission): ModuleManifest => ModuleManifest::fromArray([
+        'key' => 'good', 'tier' => 'feature', 'provider' => GoodServiceProvider::class,
+        'settings' => ['good.limit' => ['type' => 'int', 'default' => 10, 'permission' => $permission]],
+    ]);
+    expect($manifest('settings.money.manage')->settings['good.limit']->permission)->toBe('settings.money.manage')
+        ->and(fn () => $manifest('good.nope'))->toThrow(InvalidArgumentException::class);
+});
+
+/*
+ * Two connections, as two requests: another process inserts the key's first row and holds it uncommitted while this
+ * connection's save, which found no row to lock, inserts too and waits on the unique index. Once the other commits,
+ * that insert fails as a duplicate, and SaveSetting updates the row the other one wrote: one row, this value.
+ */
+it('updates the row another request inserted first, when the two first saves race', function (): void {
+    Fixtures::enableSwitchableModules();
+    $original = DB::getDefaultConnection();
+    $config = config("database.connections.{$original}");
+    config(['database.connections.race_a' => $config]);
+    $current = app(CurrentSchool::class);
+    $school = null;
+    $holder = null;
+
+    try {
+        DB::setDefaultConnection('race_a');
+        $school = School::factory()->create();
+
+        $script = <<<'PHP'
+            $c = json_decode((string) getenv('RACE'), true);
+            $pdo = new PDO("pgsql:host={$c['host']};port={$c['port']};dbname={$c['database']}", $c['username'], $c['password'] ?: null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+            $pdo->prepare("select set_config('app.school_id', ?, false)")->execute([$c['school']]);
+            $pdo->beginTransaction();
+            $pdo->prepare("insert into school_settings (id, school_id, key, value, created_at, updated_at) values (?, ?, 'annex.ready', 'false', now(), now())")->execute([$c['id'], $c['school']]);
+            $pdo->query("set application_name = 'setting_race_holder'");
+            $pdo->query('select pg_sleep(1)');
+            $pdo->commit();
+            PHP;
+        $db = is_array($config) ? $config : [];
+        $env = ['RACE' => (string) json_encode([
+            'host' => $db['host'] ?? '127.0.0.1', 'port' => $db['port'] ?? 5432, 'database' => $db['database'] ?? '',
+            'username' => $db['username'] ?? '', 'password' => $db['password'] ?? '',
+            'school' => $school->id, 'id' => (string) Str::uuid7(),
+        ])] + getenv();
+        $holder = proc_open([PHP_BINARY, '-r', $script], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $env);
+        expect($holder)->not->toBeFalse();
+
+        $holding = false;
+        for ($i = 0; $i < 250 && ! $holding; $i++) {
+            usleep(20000);
+            $holding = DB::scalar("select count(*) from pg_stat_activity where application_name = 'setting_race_holder' and state = 'active' and query like '%pg_sleep%'") === 1;
+        }
+        expect($holding)->toBeTrue('the holder process never inserted its row');
+
+        $current->set($school);
+        $started = microtime(true);
+        app(SaveSetting::class)->handle('annex.ready', true);
+
+        expect(microtime(true) - $started)->toBeGreaterThan(0.3) // it waited for the holder's commit
+            ->and(SchoolSetting::query()->where('key', 'annex.ready')->count())->toBe(1)
+            ->and(app(Settings::class)->bool('annex.ready'))->toBeTrue();
+    } finally {
+        if (is_resource($holder)) {
+            proc_close($holder);
+        }
+        if ($school instanceof School) {
+            DB::setDefaultConnection('race_a');
+            $current->set($school);
+            SchoolSetting::query()->delete();
+            $current->clear();
+            ActsInSchool::purgeAudit($school);
+            $school->delete();
+        }
+        DB::setDefaultConnection($original);
+        DB::purge('race_a');
+    }
 });
