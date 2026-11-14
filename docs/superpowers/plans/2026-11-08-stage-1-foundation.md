@@ -1017,7 +1017,7 @@ it('refuses a librarian, an accountant and another section\'s facilitator');
 > - three guardian slots (Father, Mother, Guardian) instead of "up to 2";
 > - every Task 14a core field, grouped as on the paper form (Student, Previous education, Parents, Address, Emergency contact, Office use);
 > - a Questionnaire tab with three parts, Health and support (shown only when `HealthAccess::canView`, each open audited), Partnership (admin and principal) and Child profile;
-> - an allergy badge in the student list for those who may see health information.
+> - an allergy badge in the student list for every staff member who may view the student (O25; the details stay restricted).
 >
 > - **Adding a student is a stepped form (owner, 2026-11-14):**
 >   1. Student;
@@ -1025,12 +1025,12 @@ it('refuses a librarian, an accountant and another section\'s facilitator');
 >   3. Parents (Father, Mother and Guardian; each can be skipped; reusing a sibling's parent is offered and confirmed, O8);
 >   4. Address;
 >   5. Emergency contacts;
->   6. Class and office use (the current-year section, application date and no, remarks);
+>   6. Class and office use (a section of the current or an upcoming year (O24), application date and no, remarks);
 >   7. Questionnaire (can be skipped and filled in later from the student's Questionnaire tab);
 >   8. Review and save.
 >
 >   Each Next validates that step with the same rules the Actions use. Back keeps what was typed. Nothing is saved until Review and save, which runs SaveStudent, the guardian saves and links, SaveEmergencyContacts, EnrolStudent and, if filled, SaveQuestionnaire, all in one transaction. No drafts: half-done entries are not kept (drafts arrive with Stage 5 applications). Editing a student uses tabs with the same sections.
-> Extra tests: "validates each step before moving on and saves nothing until Review and save"; "saves the whole student, guardians, emergency contact, enrolment and questionnaire in one transaction, and rolls all of it back if one part is refused"; from a librarian and from another section's facilitator"; "shows the allergy badge only to those who may see health information".
+> Extra tests: "validates each step before moving on and saves nothing until Review and save"; "saves the whole student, guardians, emergency contact, enrolment and questionnaire in one transaction, and rolls all of it back if one part is refused"; from a librarian and from another section's facilitator"; "shows the allergy badge to every staff viewer but the details only to those who may see health information".
 
 **Files:**
 - Create in `app/Modules/People/Livewire/Students/`: `Index.php`, `Form.php`, `ChangeSection.php` and `Promote.php`, plus their views. Add routes and nav entries to `People/Routes/web.php` and `module.php`.

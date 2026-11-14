@@ -98,10 +98,10 @@ Rules:
   - the office's application date, application number and remarks.
 - **Parents:** up to three, as Father, Mother and Guardian. Each has a name, CID or passport, occupation, work address, phone and email; the Guardian also has their relationship. Siblings share the same parent records.
 - **Questionnaire:** the parent questionnaire is kept on the student in three parts:
-  - **Health and support:** learning support, health, medication, sensitivities and well-being, plus the admission form's allergies. Only the school admin, the principal and the student's class facilitator see it; it is encrypted and every view is logged.
+  - **Health and support:** learning support, health, medication, sensitivities and well-being, plus the admission form's allergies. Only the school admin, the principal and the student's class facilitator see it; it is encrypted and every view is logged. Every staff member who can see the student sees an allergy warning (that there is one, not what it says).
   - **Partnership:** communication, expectations and feedback. The admin and the principal see it.
   - **Child profile:** goals, routines, comfort, food and the preschool routines. Anyone who can see the student sees it.
-- **Adding a student** is done in steps that follow the paper form: student, previous education, parents, address, emergency contacts, class and office use, questionnaire, then review and save. Each step is checked before moving on, and nothing is saved until the final step. The questionnaire can be skipped and filled in later.
+- **Adding a student** is done in steps that follow the paper form: student, previous education, parents, address, emergency contacts, class and office use, questionnaire, then review and save. Each step is checked before moving on, and nothing is saved until the final step. The questionnaire can be skipped and filled in later. The class can be in the current year or in the coming year, so admissions can start before the year begins.
 - **Later:**
   - Interests, the document checklist and uploads come with Admissions (Stage 5).
   - The enrolment period (full year or one term) comes with Fees (Stage 2).
