@@ -52,7 +52,11 @@
             </section>
         @endif
 
-        @if (($summary[$current] ?? []) === [] && $current !== 'office')
+        @if ($questionnaire !== null)
+            <div class="grid gap-3">
+                @include('people::livewire.student-record.questionnaire', ['parts' => $questionnaire['parts'], 'details' => $questionnaire['details'], 'editable' => false, 'closable' => true])
+            </div>
+        @elseif (($summary[$current] ?? []) === [] && $current !== 'office')
             <p class="m-0 text-muted">{{ __('people.students.nothing_recorded') }}</p>
         @else
             @include('people::livewire.student-record.summary', ['summary' => $summary])

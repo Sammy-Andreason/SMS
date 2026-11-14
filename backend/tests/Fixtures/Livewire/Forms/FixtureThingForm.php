@@ -20,6 +20,8 @@ class FixtureThingForm extends Form
 
     public string $kind = '';
 
+    public string $notes = '';
+
     /** @var list<string> */
     public array $tags = [];
 

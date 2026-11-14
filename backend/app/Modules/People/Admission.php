@@ -15,7 +15,8 @@ use App\Modules\School\Models\Section;
  *    $primary is the primary guardian's slot, $confirmed the reused guardians agreed to (O8), slot => id;
  *  - $emergencyContacts: SaveEmergencyContacts' list (at least one at admission);
  *  - $section and $joinedOn: the enrolment (the date as typed: it must fall within the section's year);
- *  - $answers: SaveQuestionnaire's answers for the current questionnaire, [] or null when skipped.
+ *  - $answers: SaveQuestionnaire's answers for the current questionnaire, [] or null when skipped, and
+ *    $answerDetails its response's own fields (completed_on, acknowledged_by, acknowledged_on).
  */
 final readonly class Admission
 {
@@ -25,6 +26,7 @@ final readonly class Admission
      * @param  array<array-key, mixed>  $confirmed
      * @param  array<mixed>|null  $emergencyContacts
      * @param  array<array-key, mixed>|null  $answers
+     * @param  array<string, mixed>  $answerDetails
      */
     public function __construct(
         public array $student,
@@ -36,5 +38,6 @@ final readonly class Admission
         public ?Section $section = null,
         public mixed $joinedOn = null,
         public ?array $answers = null,
+        public array $answerDetails = [],
     ) {}
 }

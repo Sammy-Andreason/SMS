@@ -394,9 +394,12 @@ it('edits a student by tabs, each saved on its own', function (): void {
     expect(Guardian::query()->where('name', 'Dechen')->value('occupation'))->toBe('Nurse')
         ->and(GuardianStudent::query()->where('student_id', $student->id)->where('is_primary', true)->first()?->role?->value)->toBe('father');
 
-    // The questionnaire tab (Task 14.2) has nothing to save yet, so it offers no Save.
-    Livewire::test(StudentForm::class, ['student' => $student])->set('tab', 'questionnaire')
-        ->assertSee(__('people.students.questionnaire_later'))->assertDontSee(__('ui.form.save'));
+    // The questionnaire tab saves its answers; saving it blank keeps nothing and does not say it saved (M3).
+    $questionnaire = Livewire::test(StudentForm::class, ['student' => $student])->set('tab', 'questionnaire')
+        ->assertDontSee(__('people.students.questionnaire_later'))->assertSee(__('ui.form.save'))->call('save');
+    $questionnaire->assertHasNoErrors();
+    expect(session('status'))->toBe(__('people.students.questionnaire_unchanged'))
+        ->and(StudentQuestionnaire::query()->where('student_id', $student->id)->exists())->toBeFalse();
 
     // Emergency contacts: the set is replaced.
     Livewire::test(StudentForm::class, ['student' => $student])->set('tab', 'emergency')

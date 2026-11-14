@@ -35,6 +35,7 @@ class FixtureForm extends Component
                     <x-ui::field.select name="form.kind" label="Kind" :options="['a' => 'Kind A', 'b' => 'Kind B']" />
                     <x-ui::field.multiselect name="form.tags" label="Tags" :options="['x' => 'Tag X', 'y' => 'Tag Y']" />
                     <x-ui::field.toggle name="form.active" label="Active" />
+                    <x-ui::field.textarea name="form.notes" label="Notes" />
                 </x-ui::form>
             </div>
             BLADE;

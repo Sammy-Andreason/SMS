@@ -46,6 +46,7 @@ final readonly class AdmitStudent
         return DB::transaction(fn (): Student => $this->admit(new Admission(
             $admission->student, $admission->guardians ?? [], $admission->primary, $admission->confirmed,
             $admission->emergencyContacts ?? [], true, $admission->section, $admission->joinedOn, $admission->answers,
+            $admission->answerDetails,
         )));
     }
 
@@ -90,9 +91,10 @@ final readonly class AdmitStudent
             self::part('enrolment', fn () => $this->enrolStudent->handle($student, $section, CarbonImmutable::parse($on)));
         }
 
-        if ($admission->answers !== null && $admission->answers !== []) {
+        // The questionnaire may be skipped (filled in later from its tab): nothing given starts no response.
+        if ($admission->answers !== null && ($admission->answers !== [] || $admission->answerDetails !== [])) {
             $answers = $admission->answers;
-            self::part('questionnaire', fn () => $this->saveQuestionnaire->handle($student, Definition::current()->key(), $answers));
+            self::part('questionnaire', fn () => $this->saveQuestionnaire->handle($student, Definition::current()->key(), $answers, $admission->answerDetails));
         }
 
         return $student;

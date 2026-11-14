@@ -38,6 +38,17 @@ final readonly class HealthAccess
         private SchoolClock $clock,
     ) {}
 
+    /**
+     * Whether the signed-in user sees every student's health information here (holds the permission). For a
+     * student not saved yet (the add form), where there is no placement to decide by and nothing stored to read.
+     */
+    public function seesEveryStudent(): bool
+    {
+        $access = AccessContext::current();
+
+        return $access !== null && $access->userId === Auth::id() && $this->current->id() !== null && $access->can(self::PERMISSION);
+    }
+
     public function canView(Student $student): bool
     {
         return $this->viewableAmong([$student]) !== [];

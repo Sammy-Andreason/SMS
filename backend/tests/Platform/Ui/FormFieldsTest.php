@@ -37,7 +37,7 @@ it('shows a FieldError thrown by an Action under the named field', function (): 
 it('binds every field component with wire:model and a sticky submit bar', function (): void {
     $html = Livewire::test(FixtureForm::class)->html();
 
-    foreach (['form.name', 'form.phone', 'form.email', 'form.joined', 'form.kind', 'form.tags', 'form.active'] as $name) {
+    foreach (['form.name', 'form.phone', 'form.email', 'form.joined', 'form.kind', 'form.tags', 'form.active', 'form.notes'] as $name) {
         expect($html)->toContain('wire:model="'.$name.'"');
     }
 
@@ -47,6 +47,7 @@ it('binds every field component with wire:model and a sticky submit bar', functi
         ->toContain('type="date"')
         ->toContain('multiple')
         ->toContain('type="checkbox"')
+        ->toContain('<textarea id="form-notes"')
         ->toContain('At least three letters')
         ->toContain('sticky');
 });

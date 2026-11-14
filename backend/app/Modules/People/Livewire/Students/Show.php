@@ -8,6 +8,7 @@ use App\Modules\People\Authorization\HealthAccess;
 use App\Modules\People\EnrolmentStatus;
 use App\Modules\People\Models\Enrolment;
 use App\Modules\People\Models\Student;
+use App\Modules\People\Questionnaires\Definition;
 use App\Modules\People\StudentStatus;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
@@ -21,21 +22,34 @@ use Livewire\Component;
 /**
  * `/students/{student}`: the student's record to read, in the form's sections as tabs, for anyone who may view
  * students (principal and facilitator read; a manager also gets Edit). The CID and passport number show only to
- * those who may edit the student; the allergy badge only where HealthAccess allows (owner decision O21). The
- * questionnaire's tab is Task 14.2's. Nothing here says whether the student or a guardian has a login.
+ * those who may edit the student; the allergy badge only where HealthAccess allows (owner decision O21). Nothing
+ * here says whether the student or a guardian has a login.
+ *
+ * The Questionnaire tab (QuestionnaireParts) shows the parts the viewer may see. No answer is component state: each
+ * render reads the partnership and profile answers it shows. The health part starts closed; openHealth() reads it
+ * through HealthAccess (refused unless allowed, audited once) for that one render, and is never kept, so the next
+ * update shows the part closed again and nothing is re-read without asking.
  */
 #[Layout('ui::layouts.school')]
 class Show extends Component
 {
-    use RequiresPermission, StudentRecordFields;
+    use QuestionnaireParts, RequiresPermission, StudentRecordFields;
 
-    public const array TABS = ['student', 'previous', 'parents', 'address', 'emergency', 'office'];
+    public const array TABS = ['student', 'previous', 'parents', 'address', 'emergency', 'office', 'questionnaire'];
 
     #[Locked]
     public string $recordId = '';
 
     #[Url]
     public string $tab = 'student';
+
+    /**
+     * The health answers opened in this request (section => question => answer); not a public property, so never
+     * in the state sent to the browser, and gone by the next update.
+     *
+     * @var array<array-key, mixed>|null
+     */
+    private ?array $shownHealth = null;
 
     public function mount(Student $student): void
     {
@@ -47,6 +61,43 @@ class Show extends Component
         if (! $this->may('people.student.manage')) {
             $this->forgetIdentityNumbers();
         }
+    }
+
+    /** Opens the health part for this render: refused unless HealthAccess allows; the read is audited. */
+    public function openHealth(): void
+    {
+        $this->requirePermission('people.student.view');
+
+        $student = Student::query()->whereKey($this->recordId)->firstOrFail();
+        abort_unless(self::mayHealth($student), 403);
+
+        $this->shownHealth = app(HealthAccess::class)->read($student)[Definition::current()->key()] ?? [];
+    }
+
+    /** Closes the health part (it holds nothing to drop: the next render shows it closed). */
+    public function closeHealth(): void
+    {
+        $this->shownHealth = null;
+    }
+
+    /**
+     * The questionnaire tab: the parts the viewer may see, to read, and the response's own fields.
+     *
+     * @return array{parts: list<array{key: string, label: string, state: string, sections: list<array{label: string, questions: list<array{name: string, label: string, kind: string, options: array<string, string>, shown: string}>}>}>, details: list<array{name: string, label: string, kind: string, shown: string}>}
+     */
+    private function questionnaireTab(Student $student): array
+    {
+        $response = self::storedResponse($student->id);
+        $health = match (true) {
+            $this->shownHealth !== null => 'open',
+            self::mayHealth($student) => 'closed',
+            default => null,
+        };
+
+        return [
+            'parts' => self::questionnaireView($this->answerParts(), $response === null ? [] : $response->answers, $health, $this->shownHealth ?? [], editable: false),
+            'details' => self::detailsView(self::detailState($response), editable: false),
+        ];
     }
 
     /**
@@ -96,6 +147,7 @@ class Show extends Component
             'tabs' => self::TABS,
             'summary' => [$tab => $this->summary($managers)[$tab] ?? []],
             'enrolments' => $tab === 'office' ? $this->enrolments() : [],
+            'questionnaire' => $tab === 'questionnaire' ? $this->questionnaireTab($student) : null,
             'allergy' => $student->hasAllergyNote() && app(HealthAccess::class)->canView($student),
             'editUrl' => $managers ? route('people.students.edit', ['school' => $school, 'student' => $student, 'tab' => $tab]) : null,
             'backUrl' => route('people.students', ['school' => $school]),

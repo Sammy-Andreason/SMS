@@ -80,8 +80,8 @@ final readonly class SaveQuestionnaire
             ->lockForUpdate()
             ->first();
 
-        if ($response === null && $fields === [] && self::allBlank($given)) {
-            // Nothing to keep for a student with no response yet (a blank allergy note): none is started.
+        if ($response === null && self::allBlank($given) && array_filter($fields, fn (?string $value): bool => $value !== null) === []) {
+            // Nothing to keep for a student with no response yet (a blank allergy note, a blank form): none is started.
             return new StudentQuestionnaire(['student_id' => $student->id, 'definition' => $definition->key()]);
         }
 

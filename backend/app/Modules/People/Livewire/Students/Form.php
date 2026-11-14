@@ -6,12 +6,16 @@ namespace App\Modules\People\Livewire\Students;
 
 use App\Modules\People\Actions\AdmitStudent;
 use App\Modules\People\Actions\SaveEmergencyContacts;
+use App\Modules\People\Actions\SaveQuestionnaire;
 use App\Modules\People\Actions\SaveStudent;
 use App\Modules\People\Actions\SaveStudentGuardians;
 use App\Modules\People\Admission;
+use App\Modules\People\Authorization\HealthAccess;
 use App\Modules\People\GuardianReuseToConfirm;
 use App\Modules\People\Models\Student;
 use App\Modules\People\NestedFieldError;
+use App\Modules\People\Questionnaires\Definition;
+use App\Modules\People\Questionnaires\Sensitivity;
 use App\Modules\School\AcademicYearStatus;
 use App\Modules\School\Models\Section;
 use App\Modules\School\SectionStatus;
@@ -37,7 +41,14 @@ use Livewire\Component;
  * is saved until Review and save (AdmitStudent, one transaction). A refusal then opens the step of its field.
  *
  * `/students/{student}/edit`: the same sections as tabs, each saved on its own by its Action. Changing the class or
- * section is not here (ChangeSection's own screen), nor is the questionnaire yet (its tab, Task 14.2).
+ * section is not here (ChangeSection's own screen).
+ *
+ * The questionnaire (QuestionnaireParts): step 7 may be skipped; its answers are checked on Next and saved at the
+ * end with the rest. On the add form the health part is open at once for those who see every student's (nothing
+ * stored is read). On the edit tab it starts closed: openHealth() reads it through HealthAccess (one audited read
+ * per open) into $health, which is held only while the part is open and dropped on close, on leaving the tab and
+ * by the save's redirect. The state goes to the browser with the page, and only an editor who may see the
+ * student's health ever holds it.
  *
  * Owner decision O8: a guardian whose contacts or CID the school already has is linked only after the user agrees
  * it is the same person (GuardianReuseToConfirm); only this school's guardians are ever matched. Nothing here says
@@ -46,7 +57,7 @@ use Livewire\Component;
 #[Layout('ui::layouts.school')]
 class Form extends Component
 {
-    use HandlesFieldErrors, RequiresPermission, StudentRecordFields;
+    use HandlesFieldErrors, QuestionnaireParts, RequiresPermission, StudentRecordFields;
 
     /** The add form's steps, in order. */
     public const array STEPS = ['student', 'previous', 'parents', 'address', 'emergency', 'office', 'questionnaire', 'review'];
@@ -85,6 +96,19 @@ class Form extends Component
     #[Locked]
     public ?array $reuseQuestion = null;
 
+    /** @var array<string, array<string, string|list<string>>> the partnership and profile answers the user may see */
+    public array $questionnaire = [];
+
+    /** @var array<string, array<string, string|list<string>>> the health answers, only while that part is open */
+    public array $health = [];
+
+    /** @var array<string, string> the response's own fields (completedOn, acknowledgedBy, acknowledgedOn) */
+    public array $questionnaireDetails = [];
+
+    /** Whether the health part is open (and $health holds it): set only by mount (add form) and openHealth(). */
+    #[Locked]
+    public bool $healthOpen = false;
+
     public function mount(?Student $student = null): void
     {
         $this->requirePermission('people.student.manage');
@@ -93,11 +117,18 @@ class Form extends Component
             $this->recordId = $student->id;
             $this->fillRecord($student);
             $this->tab = in_array($this->tab, self::TABS, true) ? $this->tab : 'student';
+            $response = self::storedResponse($student->id);
+            $this->questionnaire = self::answerState($this->answerParts(), $response === null ? [] : $response->answers);
+            $this->questionnaireDetails = self::detailState($response);
 
             return;
         }
 
         $this->blankRecord();
+        $this->questionnaire = self::answerState($this->answerParts());
+        $this->questionnaireDetails = self::detailState(null);
+        $this->healthOpen = self::mayHealth(null);
+        $this->health = $this->healthOpen ? self::answerState([Sensitivity::Health]) : [];
         $this->joinedOn = app(SchoolClock::class)->today()->toDateString();
     }
 
@@ -176,6 +207,39 @@ class Form extends Component
         $this->reuseQuestion = null;
     }
 
+    /** Edit tab: opens the health part, reading it through HealthAccess (refused unless it may be seen; audited). */
+    public function openHealth(): void
+    {
+        $this->requirePermission('people.student.manage');
+
+        if ($this->recordId === null || $this->healthOpen) {
+            return;
+        }
+
+        $student = Student::query()->whereKey($this->recordId)->firstOrFail();
+        abort_unless(self::mayHealth($student), 403);
+
+        $this->health = self::answerState([Sensitivity::Health], app(HealthAccess::class)->read($student)[Definition::current()->key()] ?? []);
+        $this->healthOpen = true;
+    }
+
+    /** Edit tab: closes the health part and drops its answers from the state. */
+    public function closeHealth(): void
+    {
+        if ($this->recordId !== null) {
+            $this->health = [];
+            $this->healthOpen = false;
+        }
+    }
+
+    /** Leaving the questionnaire tab closes the health part. */
+    public function updatedTab(): void
+    {
+        if ($this->tab !== 'questionnaire') {
+            $this->closeHealth();
+        }
+    }
+
     /** One more emergency contact row (up to SaveEmergencyContacts::MAX). */
     public function addEmergencyContact(): void
     {
@@ -198,12 +262,12 @@ class Form extends Component
         $student = Student::query()->whereKey($this->recordId)->firstOrFail();
         $tab = in_array($this->tab, self::TABS, true) ? $this->tab : 'student';
 
-        $saved = $this->attempt(function () use ($student, $tab): bool {
+        $changed = true;
+        $saved = $this->attempt(function () use ($student, $tab, &$changed): bool {
             match ($tab) {
                 'parents' => app(SaveStudentGuardians::class)->handle($student, $this->guardianSlots(), $this->primarySlot(), $this->confirmedGuardians),
                 'emergency' => app(SaveEmergencyContacts::class)->handle($student, $this->contactRows()),
-                // Task 14.2: the questionnaire tab saves itself.
-                'questionnaire' => null,
+                'questionnaire' => $changed = $this->saveQuestionnaire($student),
                 default => $this->saveStudentFields($student, $tab),
             };
 
@@ -212,8 +276,59 @@ class Form extends Component
 
         if ($saved === true) {
             $this->confirmedGuardians = [];
-            $this->finishSave(__('people.students.saved', ['name' => $student->first_name.' '.$student->last_name]), 'people.students.edit', ['student' => $student, 'tab' => $tab]);
+            $this->finishSave(
+                $changed ? __('people.students.saved', ['name' => $student->first_name.' '.$student->last_name]) : __('people.students.questionnaire_unchanged'),
+                'people.students.edit',
+                ['student' => $student, 'tab' => $tab],
+            );
         }
+    }
+
+    /**
+     * The questionnaire tab: the parts the user may see (health only while open, and only if still allowed), blank
+     * answers removing stored ones. Whether anything was written (a response started or changed).
+     */
+    private function saveQuestionnaire(Student $student): bool
+    {
+        $parts = $this->answerParts();
+        if ($this->healthOpen) {
+            abort_unless(self::mayHealth($student), 403);
+            $parts[] = Sensitivity::Health;
+        }
+
+        $response = app(SaveQuestionnaire::class)->handle(
+            $student,
+            Definition::current()->key(),
+            self::answersPayload($this->questionnaire, $this->health, $parts, blanks: true),
+            self::detailsPayload($this->questionnaireDetails, blanks: true),
+        );
+
+        return $response->wasRecentlyCreated || $response->wasChanged();
+    }
+
+    /** How the health part shows: open, closed with its open button (edit tab), or not at all. */
+    private function healthState(): ?string
+    {
+        if ($this->healthOpen) {
+            return 'open';
+        }
+
+        return $this->recordId !== null && self::mayHealth(Student::query()->whereKey($this->recordId)->firstOrFail()) ? 'closed' : null;
+    }
+
+    /**
+     * The add form's questionnaire parts: those the user may see, health while it is open and still allowed.
+     *
+     * @return list<Sensitivity>
+     */
+    private function admissionParts(): array
+    {
+        $parts = $this->answerParts();
+        if ($this->healthOpen && self::mayHealth(null)) {
+            $parts[] = Sensitivity::Health;
+        }
+
+        return $parts;
     }
 
     /** One tab of the student's own fields; its refusals named as the add form names them (`student.{field}`). */
@@ -246,7 +361,7 @@ class Form extends Component
 
                 return null;
             }
-        }, '', [...self::FIELDS, ...self::detailFieldNames()]);
+        }, '', [...self::FIELDS, ...self::detailFieldNames(), ...self::questionnaireFieldNames()]);
 
         if ($this->reuseQuestion !== null) {
             $this->openSection('parents');
@@ -276,7 +391,8 @@ class Form extends Component
             enrolment: $reached('office'),
             section: $this->chosenSection(),
             joinedOn: $this->joinedOn,
-            answers: null,
+            answers: $reached('questionnaire') ? self::answersPayload($this->questionnaire, $this->health, $this->admissionParts(), blanks: false) : null,
+            answerDetails: $reached('questionnaire') ? self::detailsPayload($this->questionnaireDetails, blanks: false) : [],
         );
     }
 
@@ -300,7 +416,7 @@ class Form extends Component
             'guardians' => 'parents',
             'emergencyContacts' => 'emergency',
             'section', 'joinedOn' => 'office',
-            'questionnaire' => 'questionnaire',
+            'questionnaire', 'health', 'questionnaireDetails' => 'questionnaire',
             default => $this->recordId === null ? self::STEPS[$this->step] : $this->tab,
         };
     }
@@ -364,6 +480,10 @@ class Form extends Component
             ['label' => (string) __('people.students.field.joined_on'), 'value' => $this->joinedOn],
             ...$summary['office'],
         ];
+        $summary['questionnaire'] = self::questionnaireRows(
+            self::questionnaireView($this->answerParts(), $this->questionnaire, $this->healthOpen ? 'open' : null, $this->health, editable: false),
+            self::detailsView($this->questionnaireDetails, editable: false),
+        );
 
         return $summary;
     }
@@ -397,6 +517,10 @@ class Form extends Component
             'sections' => $this->recordId === null && in_array($current, ['office', 'review'], true) ? self::sectionOptions() : [],
             'summary' => $current === 'review' ? $this->reviewSummary() : [],
             'maxContacts' => SaveEmergencyContacts::MAX,
+            'questionnaireParts' => $current === 'questionnaire'
+                ? self::questionnaireView($this->answerParts(), $this->questionnaire, $this->healthState(), $this->health, editable: true)
+                : [],
+            'detailFields' => $current === 'questionnaire' ? self::detailsView($this->questionnaireDetails, editable: true) : [],
             'backUrl' => $this->recordId === null
                 ? route('people.students', ['school' => $school])
                 : route('people.students.show', ['school' => $school, 'student' => $this->recordId]),

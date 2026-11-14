@@ -25,15 +25,17 @@ return [
         // Owner decision O21: health and support answers. A class facilitator sees them for the students of their
         // own sections only, a per-student check (Authorization\HealthAccess), not this grant.
         'people.student.health.view' => 'permission.people.student.health.view',
+        // Owner decision O21: the questionnaire's partnership part (communication, expectations, feedback).
+        'people.student.partnership.view' => 'permission.people.student.partnership.view',
         // The parent and student apps: their own children, their own record.
         'app.children.view' => 'permission.app.children.view',
         'app.student.self' => 'permission.app.student.self',
     ],
     'roleGrants' => [
-        'school_admin' => [...$manage, 'people.student.readmit', 'people.student.health.view'],
+        'school_admin' => [...$manage, 'people.student.readmit', 'people.student.health.view', 'people.student.partnership.view'],
         // Support acts for the school admin, except granting support access itself (a Platform permission).
         'support' => $manage,
-        'principal' => ['people.staff.view', 'people.student.view', 'people.student.health.view'],
+        'principal' => ['people.staff.view', 'people.student.view', 'people.student.health.view', 'people.student.partnership.view'],
         'facilitator' => ['people.student.view'],
         'parent' => ['app.children.view'],
         'student' => ['app.student.self'],
