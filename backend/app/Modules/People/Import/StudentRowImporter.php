@@ -36,7 +36,7 @@ final readonly class StudentRowImporter
     public function import(ImportRow $row, ?Section $section, CarbonImmutable $on): Student
     {
         if ($section === null) {
-            throw new RowRefused($row->number, (string) __('people.import.error.unknown_section', ['class' => $row->get('class'), 'section' => $row->get('section')]));
+            throw new RowRefused($row->number, (string) __('people.import.error.unknown_section'));
         }
 
         try {

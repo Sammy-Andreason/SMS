@@ -7,14 +7,13 @@ namespace App\Modules\People\Jobs;
 use App\Modules\People\Actions\StartStudentImport;
 use App\Modules\People\Import\ImportContext;
 use App\Modules\People\Import\ImportRow;
+use App\Modules\People\Import\StoppedImport;
 use App\Modules\People\Import\StudentRowValidator;
 use App\Modules\People\Import\StudentSheetReader;
 use App\Modules\People\Models\StudentImport;
 use App\Modules\People\StudentImportStatus;
-use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Jobs\Queues;
 use App\Platform\Tenancy\Jobs\SchoolJob;
-use App\Platform\Tenancy\Models\School;
 use Illuminate\Support\Facades\Storage;
 use Throwable;
 
@@ -26,6 +25,12 @@ use Throwable;
 final class ValidateStudentImport extends SchoolJob
 {
     public int $tries = 1;
+
+    /** Below the database queue's retry_after (90 s), so a running import is never handed to a second worker. */
+    public int $timeout = 80;
+
+    /** A timeout fails the job, so failed() marks the import failed instead of leaving it in progress. */
+    public bool $failOnTimeout = true;
 
     public function __construct(public readonly string $importId)
     {
@@ -90,16 +95,7 @@ final class ValidateStudentImport extends SchoolJob
     /** Not left validating when the job dies (the screen would poll for ever). */
     public function failed(?Throwable $e): void
     {
-        $school = School::query()->find($this->schoolId);
-
-        if ($school !== null) {
-            app(CurrentSchool::class)->run($school, function (): void {
-                $import = StudentImport::query()->find($this->importId);
-                if ($import?->status === StudentImportStatus::Validating) {
-                    self::markFailed($import, [1 => [(string) __('people.import.error.stopped')]]);
-                }
-            });
-        }
+        StoppedImport::fail($this->schoolId, $this->importId, StudentImportStatus::Validating);
     }
 
     /**

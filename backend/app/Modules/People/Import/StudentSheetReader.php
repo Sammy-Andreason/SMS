@@ -21,8 +21,13 @@ use Throwable;
  */
 final class StudentSheetReader
 {
-    /** The most data rows one file may hold. */
-    public const int MAX_ROWS = 3000;
+    /**
+     * The most data rows one file may hold. The commit saves every row in one transaction, through Actions that each
+     * open savepoints, and its time per row grows with the transaction (measured 2026-11-15 on a laptop: 50 rows
+     * 0.8 s, 300 rows 4 to 13 s, 500 rows 16 to 60 s), so a file is kept within what CommitStudentImport's timeout allows. A larger school
+     * uploads one file per class or two.
+     */
+    public const int MAX_ROWS = 300;
 
     /**
      * @return array{errors: list<string>, rows: list<array{row: int, fields: array<string, string>}>}
@@ -124,7 +129,8 @@ final class StudentSheetReader
             }
 
             if (! in_array($column, ImportTemplate::COLUMNS, true)) {
-                $errors[] = (string) __('people.import.error.unknown_column', ['column' => mb_substr($cell, 0, 50)]);
+                // Named by its letter, never its text: a file with no header row has a student's CID here.
+                $errors[] = (string) __('people.import.error.unknown_column', ['column' => self::letter($index)]);
             } elseif (in_array($column, $columns, true)) {
                 $errors[] = (string) __('people.import.error.duplicate_column', ['column' => $column]);
             } else {
@@ -140,6 +146,17 @@ final class StudentSheetReader
         }
 
         return [$columns, [...$missing, ...$errors]];
+    }
+
+    /** The spreadsheet's letter for a 0-based column index: 0 is A, 26 is AA. */
+    private static function letter(int $index): string
+    {
+        $letter = '';
+        for ($n = $index + 1; $n > 0; $n = intdiv($n - 1, 26)) {
+            $letter = chr(65 + ($n - 1) % 26).$letter;
+        }
+
+        return $letter;
     }
 
     /** A cell as the import reads it: trimmed text, a whole number without ".0", a date as Y-m-d. */

@@ -61,7 +61,7 @@ final class StudentRowValidator
         array_push($messages, ...self::uniqueness($student, $rowNumber, $ctx));
 
         if ($row->get('class') !== '' && $row->get('section') !== '' && $ctx->section($row->get('class'), $row->get('section')) === null) {
-            $messages[] = (string) __('people.import.error.unknown_section', ['class' => $row->get('class'), 'section' => $row->get('section')]);
+            $messages[] = (string) __('people.import.error.unknown_section');
         }
 
         array_push($messages, ...self::guardians($row, $ctx));

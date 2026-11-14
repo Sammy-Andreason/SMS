@@ -8,6 +8,7 @@ use App\Modules\People\EnrolmentStatus;
 use App\Modules\People\Gender;
 use App\Modules\People\GuardianRole;
 use App\Modules\People\Import\ImportTemplate;
+use App\Modules\People\Import\StudentSheetReader;
 use App\Modules\People\Jobs\CommitStudentImport;
 use App\Modules\People\Jobs\ValidateStudentImport;
 use App\Modules\People\Livewire\ImportStudents;
@@ -39,6 +40,7 @@ use Illuminate\Support\Str;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Livewire;
 use OpenSpout\Common\Entity\Row;
+use OpenSpout\Common\Entity\Style\Style;
 use OpenSpout\Reader\XLSX\Reader;
 use OpenSpout\Writer\XLSX\Writer;
 use Tests\Support\ActsInSchool;
@@ -97,6 +99,23 @@ function importRow(array $fields = []): array
 }
 
 /**
+ * A row of cells, each date written as Excel writes one: a number with a date format.
+ *
+ * @param  array<int, string|int|float|DateTimeInterface|null>  $cells
+ */
+function styledRow(array $cells): Row
+{
+    $styles = [];
+    foreach ($cells as $index => $value) {
+        if ($value instanceof DateTimeInterface) {
+            $styles[$index] = (new Style)->withFormat('dd/mm/yyyy');
+        }
+    }
+
+    return Row::fromValuesWithStyles($cells, $styles);
+}
+
+/**
  * An .xlsx file (openspout's writer), the header row then each row's values in the header's order.
  *
  * @param  list<array<string, mixed>|list<mixed>>  $rows  a list row is written as given (cells in order)
@@ -109,12 +128,11 @@ function xlsxFile(array $rows, ?array $header = null): string
 
     $writer = new Writer;
     $writer->openToFile($path);
-    $cell = fn (mixed $value): string|int|float|null => is_string($value) || is_int($value) || is_float($value) ? $value : null;
-
+    $cell = fn (mixed $value): string|int|float|DateTimeInterface|null => is_string($value) || is_int($value) || is_float($value) || $value instanceof DateTimeInterface ? $value : null;
     $writer->addRow(Row::fromValues(array_map($cell, $header)));
     foreach ($rows as $row) {
         if (array_is_list($row)) {
-            $writer->addRow(Row::fromValues(array_map($cell, $row)));
+            $writer->addRow(styledRow(array_map($cell, $row)));
 
             continue;
         }
@@ -124,7 +142,7 @@ function xlsxFile(array $rows, ?array $header = null): string
             $key = strtolower((string) preg_replace('/\s+/', '_', trim($column)));
             $cells[] = $cell($row[$key] ?? null);
         }
-        $writer->addRow(Row::fromValues($cells));
+        $writer->addRow(styledRow($cells));
     }
     $writer->close();
 
@@ -264,7 +282,7 @@ it('reports a missing required column and an unknown column on the header row', 
     expect($import->status)->toBe(StudentImportStatus::Failed)
         ->and(importErrors($import))->toBe([1 => [
             __('people.import.error.missing_column', ['column' => 'last_name']),
-            __('people.import.error.unknown_column', ['column' => 'nickname']),
+            __('people.import.error.unknown_column', ['column' => 'G']),
         ]]);
 });
 
@@ -465,10 +483,8 @@ it('reports an unknown class or section', function (): void {
         importRow(['class' => 'VII', 'section' => 'A']),
     ]);
 
-    $unknown = fn (string $class, string $section): string => __('people.import.error.unknown_section', ['class' => $class, 'section' => $section]);
-    expect(importErrors($import))->toBe([
-        2 => [$unknown('IX', 'A')], 3 => [$unknown('V', 'Z')], 4 => [$unknown('V', 'B')], 5 => [$unknown('VI', 'A')], 6 => [$unknown('VII', 'A')],
-    ]);
+    $unknown = [__('people.import.error.unknown_section')];
+    expect(importErrors($import))->toBe([2 => $unknown, 3 => $unknown, 4 => $unknown, 5 => $unknown, 6 => $unknown]);
 });
 
 it('fails the whole file when the school has no current year', function (): void {
@@ -756,4 +772,74 @@ it('refuses an upload that is not an .xlsx, and starts no import', function (): 
 
     expect($screen->get('importId'))->toBeNull()
         ->and(inSchool($a, fn () => StudentImport::query()->count()))->toBe(0);
+});
+
+it('never quotes a cell in its errors, even in a shifted file or one with no header row', function (): void {
+    [$a] = twoSchools();
+    importSetup($a);
+
+    // No header row: the first student is read as the header.
+    $headerless = uploadImport($a, [['H-1', 'Tashi', 'Dorji', '', '', '11800000001', 'V', 'A', 'Karma', 'Father']], ['H-0', 'Pema', 'Dorji', '', '', '11800000009', 'V', 'A', 'Karma', 'Father']);
+    // A CID typed into the class column, and into the section column.
+    $shifted = uploadImport($a, [importRow(['class' => '11800000002']), importRow(['section' => '11800000003'])]);
+
+    foreach ([$headerless, $shifted] as $import) {
+        expect($import->status)->toBe(StudentImportStatus::Failed)
+            ->and((string) json_encode($import->errors))->not->toContain('1180000000');
+    }
+});
+
+it('reads a date of birth from an Excel date cell or a bare date serial', function (): void {
+    [$a] = twoSchools();
+    importSetup($a);
+
+    // 42065 is 2 March 2015 as Excel counts days (a date typed into a cell with no date format).
+    $import = uploadImport($a, [
+        importRow(['admission_no' => 'DT-1', 'date_of_birth' => new DateTimeImmutable('2015-03-02')]),
+        importRow(['admission_no' => 'DT-2', 'date_of_birth' => 42065]),
+    ]);
+    expect(importErrors($import))->toBe([]);
+    commitImport($a, $import);
+
+    expect(inSchool($a, fn () => Student::query()->orderBy('admission_no')->get()->map(fn (Student $student): ?string => $student->date_of_birth?->toDateString())->all()))
+        ->toBe(['2015-03-02', '2015-03-02']);
+});
+
+it('marks an import failed when its job dies, and leaves one another run finished', function (): void {
+    [$a] = twoSchools();
+    importSetup($a);
+
+    $stuck = fn (StudentImportStatus $status): StudentImport => inSchool($a, fn (): StudentImport => StudentImport::factory()->create(['status' => $status]));
+    $validating = $stuck(StudentImportStatus::Validating);
+    $committing = $stuck(StudentImportStatus::Committing);
+    $committed = $stuck(StudentImportStatus::Committed);
+    [$validate, $commit, $late] = inSchool($a, fn (): array => [
+        new ValidateStudentImport($validating->id), new CommitStudentImport($committing->id), new CommitStudentImport($committed->id),
+    ]);
+
+    // As the worker calls it: outside the job's middleware, with no school current.
+    app(CurrentSchool::class)->clear();
+    foreach ([$validate, $commit, $late] as $job) {
+        $job->failed(new RuntimeException('worker timed out'));
+    }
+
+    $status = fn (StudentImport $import): array => inSchool($a, fn (): array => [$import->refresh()->status, importErrors($import)]);
+    expect($status($validating))->toBe([StudentImportStatus::Failed, [1 => [__('people.import.error.stopped')]]])
+        ->and($status($committing))->toBe([StudentImportStatus::Failed, [1 => [__('people.import.error.stopped')]]])
+        ->and($status($committed)[0])->toBe(StudentImportStatus::Committed);
+    expect(app(CurrentSchool::class)->get())->toBeNull();
+});
+
+it('refuses a file with more rows than one commit can save in time', function (): void {
+    [$a] = twoSchools();
+    importSetup($a);
+
+    $rows = [];
+    for ($i = 0; $i <= StudentSheetReader::MAX_ROWS; $i++) {
+        $rows[] = importRow();
+    }
+    $import = uploadImport($a, $rows);
+
+    expect($import->status)->toBe(StudentImportStatus::Failed)
+        ->and(importErrors($import))->toBe([1 => [__('people.import.error.too_many_rows', ['max' => StudentSheetReader::MAX_ROWS])]]);
 });
