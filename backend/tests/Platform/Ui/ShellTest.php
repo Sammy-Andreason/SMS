@@ -87,3 +87,27 @@ it('highlights the navigation entry of the section a form or tab belongs to', fu
         ->and($current("/s/{$a->slug}/staff"))->toBe([$staff])
         ->and($current("/s/{$a->slug}/staff/create"))->toBe([$staff]);
 });
+
+it('names the screen and the school in each page title, so two tabs on two schools tell apart', function (): void {
+    [$a, $b] = twoSchools();
+    $user = ActsInSchool::userWithRole($a, Role::SchoolAdmin, 'titles@example.com');
+    ActsInSchool::userWithRole($b, Role::SchoolAdmin, 'titles@example.com');
+    http()->actingAs($user);
+
+    $title = function (string $path): string {
+        preg_match('#<title>(.*?)</title>#s', (string) http()->get($path)->assertOk()->getContent(), $m);
+
+        return html_entity_decode(trim($m[1] ?? ''), ENT_QUOTES | ENT_HTML5);
+    };
+
+    expect($title("/s/{$a->slug}"))->toBe(__('ui.nav.home').' · '.$a->name)
+        ->and($title("/s/{$a->slug}/setup/years"))->toBe(__('school.setup.tabs.years').' · '.$a->name)
+        ->and($title("/s/{$a->slug}/setup/classes"))->toBe(__('school.setup.tabs.classes').' · '.$a->name)
+        ->and($title("/s/{$a->slug}/setup/sections"))->toBe(__('school.setup.tabs.sections').' · '.$a->name)
+        ->and($title("/s/{$a->slug}/setup/subjects"))->toBe(__('school.setup.tabs.subjects').' · '.$a->name)
+        ->and($title("/s/{$a->slug}/setup/subjects/create"))->toBe(__('school.setup.subjects.add').' · '.$a->name)
+        ->and($title("/s/{$a->slug}/staff"))->toBe(__('people.staff.title').' · '.$a->name)
+        ->and($title("/s/{$a->slug}/staff/create"))->toBe(__('people.staff.add').' · '.$a->name)
+        // The same screen in the other school carries the other name.
+        ->and($title("/s/{$b->slug}/staff"))->toBe(__('people.staff.title').' · '.$b->name);
+});

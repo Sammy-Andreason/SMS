@@ -24,9 +24,11 @@ use App\Modules\School\SectionStatus;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Authorization\PermissionRegistry;
 use App\Platform\Authorization\Role;
+use App\Platform\Identity\Models\User;
 use App\Platform\Tenancy\Models\School;
 use App\Platform\Ui\Table\TableView;
 use Illuminate\Pagination\Cursor;
+use Illuminate\Support\Facades\DB;
 use Livewire\Component;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
@@ -581,4 +583,38 @@ it('starts the sections list again at the first page when the year changes', fun
 
     $index->set('year', $next->id);
     expect($index->get('cursor'))->toBeNull()->and(setupRowIds($index))->toBe([$other->id]);
+});
+
+it('shows a class named like a translation key by its name in the sections class filter', function (): void {
+    [$a] = twoSchools();
+    ActsInSchool::setupAdmin($a);
+    AcademicYear::factory()->current()->create();
+    $class = SchoolClass::factory()->create(['name' => 'ui.form.save']);
+
+    $html = Livewire::test(SectionIndex::class)->html();
+
+    expect($html)->toContain('<option value="'.$class->id.'">ui.form.save</option>')
+        ->and($html)->not->toContain('<option value="'.$class->id.'">'.__('ui.form.save').'</option>');
+});
+
+it('asks which year could be reopened only for someone who may reopen one', function (): void {
+    [$a] = twoSchools();
+    $facilitator = ActsInSchool::userWithRole($a, Role::Facilitator);
+    $admin = ActsInSchool::userWithRole($a, Role::SchoolAdmin);
+    inSchool($a, fn () => AcademicYear::factory()->closed()->create(['name' => '2025', 'starts_on' => '2025-03-01', 'ends_on' => '2025-12-15']));
+
+    /** @return int how many times rendering the list asked for the reopenable year */
+    $asked = function (User $user) use ($a): int {
+        ActsInSchool::signedIn($a, $user);
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        Livewire::test(YearIndex::class)->assertSee('2025');
+        DB::disableQueryLog();
+        ActsInSchool::none();
+
+        return count(array_filter(DB::getQueryLog(), fn (array $query): bool => str_contains($query['query'], 'order by "ends_on" desc')));
+    };
+
+    expect($asked($facilitator))->toBe(0)
+        ->and($asked($admin))->toBeGreaterThan(0);
 });

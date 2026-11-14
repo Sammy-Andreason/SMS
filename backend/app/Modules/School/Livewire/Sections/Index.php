@@ -90,7 +90,8 @@ class Index extends Component
                 'school.setup.sections.class',
                 fn (): array => self::classOptions(),
                 fn (Builder $query, string $value) => $query->where('class_id', $value),
-            ),
+                // The options are the classes' own names: text, not translation keys.
+            )->literalLabels(),
         ];
     }
 
@@ -119,7 +120,7 @@ class Index extends Component
             'years' => $years,
             'addUrl' => $this->addUrlFor('school.class.manage', 'school.setup.sections.create', ['year' => $this->year]),
             'addLabel' => 'school.setup.sections.add',
-        ]);
+        ])->title(__('school.setup.tabs.sections'));
     }
 
     /** The requested year if it is one of the school's (scoped query); else the current year; else the latest. */

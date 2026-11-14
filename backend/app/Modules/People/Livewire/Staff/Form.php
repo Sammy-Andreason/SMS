@@ -81,10 +81,12 @@ class Form extends Component
             $roles[$role->value] = __('role.'.$role->value);
         }
 
+        $title = $this->recordId === null ? __('people.staff.add') : __('people.staff.edit', ['name' => $this->name]);
+
         return view('people::livewire.staff-form', [
-            'title' => $this->recordId === null ? __('people.staff.add') : __('people.staff.edit', ['name' => $this->name]),
+            'title' => $title,
             'roleOptions' => $roles,
             'backUrl' => route('people.staff', ['school' => app(CurrentSchool::class)->require()]),
-        ]);
+        ])->title($title);
     }
 }

@@ -39,10 +39,8 @@ class Index extends Component
         return [
             Column::make('name', 'school.setup.years.name')->sortable()->searchable()
                 ->link(fn (AcademicYear $row): ?string => $canEdit ? route('school.setup.years.edit', ['school' => $school, 'year' => $row]) : null),
-            Column::make('starts_on', 'school.setup.years.starts_on')->sortable()
-                ->format(fn (AcademicYear $row): string => $row->starts_on->format('j M Y')),
-            Column::make('ends_on', 'school.setup.years.ends_on')->sortable()
-                ->format(fn (AcademicYear $row): string => $row->ends_on->format('j M Y')),
+            Column::date('starts_on', 'school.setup.years.starts_on')->sortable(),
+            Column::date('ends_on', 'school.setup.years.ends_on')->sortable(),
             Column::make('status', 'school.setup.status.label')
                 ->format(fn (AcademicYear $row): string => __('school.setup.years.status.'.$row->status->value))
                 ->badge(fn (AcademicYear $row): string => match ($row->status) {
@@ -63,7 +61,8 @@ class Index extends Component
     protected function rowActions(): array
     {
         // The kit asks for these again after an action ran, so a reopen never leaves a stale button behind.
-        $reopenable = ReopenYear::reopenableId();
+        // Asked only for someone who may reopen: nobody else is ever offered the button.
+        $reopenable = $this->may('school.year.reopen') ? ReopenYear::reopenableId() : null;
 
         return [
             RowAction::make('make_current', 'school.setup.years.make_current')
@@ -87,6 +86,6 @@ class Index extends Component
             'table' => $this->table(),
             'addUrl' => $this->addUrlFor('school.year.manage', 'school.setup.years.create'),
             'addLabel' => 'school.setup.years.add',
-        ]);
+        ])->title(__('school.setup.tabs.years'));
     }
 }

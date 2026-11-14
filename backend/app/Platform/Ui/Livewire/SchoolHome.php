@@ -15,6 +15,6 @@ final class SchoolHome extends Component
 {
     public function render(): View
     {
-        return view('ui::livewire.school-home', ['school' => app(CurrentSchool::class)->require()]);
+        return view('ui::livewire.school-home', ['school' => app(CurrentSchool::class)->require()])->title(__('ui.nav.home'));
     }
 }

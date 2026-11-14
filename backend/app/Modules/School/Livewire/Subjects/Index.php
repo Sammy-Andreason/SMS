@@ -72,6 +72,6 @@ class Index extends Component
             'table' => $this->table(),
             'addUrl' => $this->addUrlFor('school.subject.manage', 'school.setup.subjects.create'),
             'addLabel' => 'school.setup.subjects.add',
-        ]);
+        ])->title(__('school.setup.tabs.subjects'));
     }
 }

@@ -57,9 +57,11 @@ class Form extends Component
 
     public function render(): View
     {
+        $title = $this->recordId === null ? __('school.setup.years.add') : __('school.setup.years.edit', ['name' => $this->name]);
+
         return view('school::livewire.year-form', [
-            'title' => $this->recordId === null ? __('school.setup.years.add') : __('school.setup.years.edit', ['name' => $this->name]),
+            'title' => $title,
             'backUrl' => route('school.setup.years', ['school' => app(CurrentSchool::class)->require()]),
-        ]);
+        ])->title($title);
     }
 }

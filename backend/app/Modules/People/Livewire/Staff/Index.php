@@ -97,6 +97,6 @@ class Index extends Component
             'table' => $this->table(),
             'addUrl' => $this->addUrlFor('people.staff.manage', 'people.staff.create'),
             'addLabel' => 'people.staff.add',
-        ]);
+        ])->title(__('people.staff.title'));
     }
 }

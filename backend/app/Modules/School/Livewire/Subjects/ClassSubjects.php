@@ -75,11 +75,13 @@ class ClassSubjects extends Component
     {
         $class = $this->schoolClass();
 
+        $title = __('school.setup.class_subjects.title', ['class' => $class->name]);
+
         return view('school::livewire.class-subjects', [
-            'title' => __('school.setup.class_subjects.title', ['class' => $class->name]),
+            'title' => $title,
             'options' => $this->options(),
             'backUrl' => route('school.setup.classes', ['school' => app(CurrentSchool::class)->require()]),
-        ]);
+        ])->title($title);
     }
 
     private function schoolClass(): SchoolClass

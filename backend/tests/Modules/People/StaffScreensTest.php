@@ -8,6 +8,7 @@ use App\Modules\People\Models\Staff;
 use App\Modules\People\Models\StaffRole;
 use App\Platform\Authorization\Role;
 use App\Platform\Ui\Table\TableView;
+use Illuminate\Support\Str;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
@@ -184,7 +185,7 @@ it('shows the last-admin refusal above the list when the only admin is archived 
 it('lets a principal view but not edit staff', function (): void {
     [$a] = twoSchools();
     $principal = ActsInSchool::userWithRole($a, Role::Principal);
-    $other = ActsInSchool::userWithRole($a, Role::Facilitator, 'colleague@example.com');
+    ActsInSchool::userWithRole($a, Role::Facilitator, 'colleague@example.com');
     $staff = ActsInSchool::staffOf($a, 'colleague@example.com');
     http()->actingAs($principal, 'web');
 
@@ -198,8 +199,7 @@ it('lets a principal view but not edit staff', function (): void {
     ActsInSchool::signedIn($a, $principal);
     Livewire::test(StaffIndex::class)->call('runRowAction', 'archive', $staff->id, 'not allowed here')->assertForbidden();
     Livewire::test(StaffForm::class, ['staff' => $staff])->assertForbidden();
-    expect($staff->fresh()?->archived_at)->toBeNull()
-        ->and($other->id)->toBeString();
+    expect($staff->fresh()?->archived_at)->toBeNull();
 });
 
 it('searches, filters by role and status, and pages the staff list', function (): void {
@@ -218,9 +218,19 @@ it('searches, filters by role and status, and pages the staff list', function ()
     };
 
     $index = Livewire::test(StaffIndex::class);
-    // Active staff by default; 32 with the admin, so two pages.
-    expect($rows($index))->toHaveCount(25);
-    expect($rows($index))->not->toContain('Gone Person');
+    // Active staff by default; 31 with the admin, so two pages.
+    $first = $rows($index);
+    expect($first)->toHaveCount(25);
+    expect($first)->not->toContain('Gone Person');
+
+    $table = $index->viewData('table');
+    $index->call('goToCursor', $table instanceof TableView ? $table->nextCursor : null);
+    $second = $rows($index);
+    // The rest, none of them seen on the first page, and still no archived staff.
+    expect($second)->toHaveCount(6)
+        ->and(array_intersect($first, $second))->toBe([])
+        ->and($second)->not->toContain('Gone Person');
+    $index->call('goToCursor', null);
 
     $index->set('search', 'person 0');
     expect($rows($index))->toHaveCount(9);
@@ -245,5 +255,26 @@ it('lists active staff for a role-only URL, and everyone for an explicit "All" s
     };
 
     expect($names(['role' => 'librarian']))->toBe(['Kept Librarian'])
+        ->and($names(['role' => 'librarian', 'status' => 'all']))->toBe(['Gone Librarian', 'Kept Librarian'])
         ->and($names(['role' => 'librarian', 'status' => '']))->toBe(['Gone Librarian', 'Kept Librarian']);
+});
+
+it('keeps "All" statuses across a reload: the link carries a real value', function (): void {
+    [$a] = twoSchools();
+    $admin = ActsInSchool::userWithRole($a, Role::SchoolAdmin);
+    inSchool($a, function (): void {
+        Staff::factory()->create(['name' => 'Kept Person']);
+        Staff::factory()->create(['name' => 'Gone Person', 'archived_at' => '2026-01-01 00:00:00']);
+    });
+    http()->actingAs($admin, 'web');
+
+    // A plain load: active staff, and the status select's "All" option is the sentinel, not the empty value that
+    // Livewire would drop from the URL.
+    $page = http()->get("/s/{$a->slug}/staff")->assertOk()->assertSee('Kept Person')->assertDontSee('Gone Person');
+    $status = Str::betweenFirst((string) $page->getContent(), 'wire:model.live="filterValues.status"', '</select>');
+    expect($status)->toContain('<option value="all">')
+        ->and($status)->not->toContain('<option value="">');
+
+    // The reload (or a shared link) of the list with "All" chosen.
+    http()->get("/s/{$a->slug}/staff?filterValues[status]=all")->assertOk()->assertSee('Kept Person')->assertSee('Gone Person');
 });

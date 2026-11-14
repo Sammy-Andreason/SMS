@@ -54,9 +54,11 @@ class Form extends Component
 
     public function render(): View
     {
+        $title = $this->recordId === null ? __('school.setup.subjects.add') : __('school.setup.subjects.edit', ['name' => $this->name]);
+
         return view('school::livewire.subject-form', [
-            'title' => $this->recordId === null ? __('school.setup.subjects.add') : __('school.setup.subjects.edit', ['name' => $this->name]),
+            'title' => $title,
             'backUrl' => route('school.setup.subjects', ['school' => app(CurrentSchool::class)->require()]),
-        ]);
+        ])->title($title);
     }
 }

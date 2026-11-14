@@ -108,16 +108,18 @@ class Form extends Component
 
         $section = $this->recordId === null ? null : Section::query()->with(['academicYear', 'schoolClass'])->whereKey($this->recordId)->first();
 
+        $title = $section === null
+            ? __('school.setup.sections.add')
+            : __('school.setup.sections.edit', ['class' => $section->schoolClass->name ?? '', 'name' => $section->name]);
+
         return view('school::livewire.section-form', [
-            'title' => $section === null
-                ? __('school.setup.sections.add')
-                : __('school.setup.sections.edit', ['class' => $section->schoolClass->name ?? '', 'name' => $section->name]),
+            'title' => $title,
             'fixed' => $section === null ? null : ['year' => $section->academicYear->name ?? '', 'class' => $section->schoolClass->name ?? ''],
             'years' => $this->openYears(),
             'classes' => self::openClasses(),
             'facilitators' => $facilitators,
             'backUrl' => route('school.setup.sections', ['school' => $school, 'year' => $this->year]),
-        ]);
+        ])->title($title);
     }
 
     /** @return array<string, string> the school's years that take new sections (not closed), newest first */
