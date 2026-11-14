@@ -13,10 +13,15 @@ use App\Modules\School\Models\AcademicYear;
 use App\Modules\School\Models\SchoolClass;
 use App\Modules\School\Models\Section;
 use App\Platform\Audit\Models\AuditEvent;
+use App\Platform\Authorization\Role;
+use App\Platform\Authorization\SchoolAccess;
 use App\Platform\Database\Violation;
 use App\Platform\Http\FieldError;
 use App\Platform\Identity\Identifier;
+use App\Platform\Identity\Models\User;
+use App\Platform\Identity\Models\UserIdentifier;
 use App\Platform\Identity\Sms\SmsSender;
+use App\Platform\Support\Models\SupportGrant;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
 use Illuminate\Database\Events\QueryExecuted;
@@ -447,4 +452,48 @@ function raceEnrolmentInto(Section $section, Student $student): void
             'joined_on' => $section->academicYear()->firstOrFail()->starts_on->toDateString(),
         ]);
     });
+}
+
+// --- Shared helpers of the owner and support tests ---
+
+/** A platform owner; with $email, that email is a verified identifier of theirs (they sign in, a record binds). */
+function platformOwner(?string $email = null): User
+{
+    $owner = User::factory()->platformOwner()->create();
+
+    if ($email !== null) {
+        UserIdentifier::query()->create(['user_id' => $owner->id, 'type' => 'email', 'value' => $email, 'verified_at' => now()]);
+    }
+
+    return $owner;
+}
+
+/**
+ * A support grant in $school, active unless the attributes say otherwise.
+ *
+ * @param  array<string, mixed>  $attributes
+ */
+function grantSupport(School $school, array $attributes = []): SupportGrant
+{
+    return inSchool($school, fn (): SupportGrant => SupportGrant::factory()->create($attributes));
+}
+
+/**
+ * What SchoolAccess gives $user in $school.
+ *
+ * @return list<Role>
+ */
+function rolesOf(User $user, School $school): array
+{
+    return inSchool($school, fn (): array => app(SchoolAccess::class)->resolve($user, $school)->roles);
+}
+
+/**
+ * The school's support.request audit events, oldest first.
+ *
+ * @return list<AuditEvent>
+ */
+function supportRequests(School $school): array
+{
+    return inSchool($school, fn (): array => array_values(AuditEvent::query()->where('action', 'support.request')->orderBy('occurred_at')->orderBy('id')->get()->all()));
 }

@@ -23,4 +23,10 @@ class UserFactory extends Factory
             'display_name' => fake()->name(),
         ];
     }
+
+    /** The platform owner (is_platform_owner is never mass-assignable; the factory sets it directly). */
+    public function platformOwner(): static
+    {
+        return $this->state(['is_platform_owner' => true]);
+    }
 }

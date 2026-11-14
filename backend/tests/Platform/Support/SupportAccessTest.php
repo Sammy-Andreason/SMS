@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Authorization\Role;
-use App\Platform\Authorization\SchoolAccess;
 use App\Platform\Identity\Models\User;
 use App\Platform\Identity\StaffSchools;
 use App\Platform\Support\Actions\GrantSupport;
@@ -24,43 +23,11 @@ afterEach(function (): void {
     ActsInSchool::none();
 });
 
-/** A platform owner (no verified contact needed: support comes from the grant, not a binding). */
-function supportOwner(): User
-{
-    return User::factory()->create(['is_platform_owner' => true]);
-}
-
-/**
- * An active grant in $school, unless the attributes say otherwise.
- *
- * @param  array<string, mixed>  $attributes
- */
-function grantIn(School $school, array $attributes = []): SupportGrant
-{
-    return inSchool($school, fn (): SupportGrant => SupportGrant::factory()->create($attributes));
-}
-
-/** @return list<Role> */
-function rolesOf(User $user, School $school): array
-{
-    return inSchool($school, fn (): array => app(SchoolAccess::class)->resolve($user, $school)->roles);
-}
-
-/**
- * The school's support.request audit events, oldest first.
- *
- * @return list<AuditEvent>
- */
-function supportRequests(School $school): array
-{
-    return inSchool($school, fn (): array => array_values(AuditEvent::query()->where('action', 'support.request')->orderBy('occurred_at')->orderBy('id')->get()->all()));
-}
-
 it('allows the owner while a grant is active, as role support', function (): void {
     // Pins AccessContext::isStaff's Support branch (FINAL-3 N1): a real request under a real grant.
     [$a, $b] = twoSchools();
-    $owner = supportOwner();
-    grantIn($a);
+    $owner = platformOwner();
+    grantSupport($a);
 
     expect(rolesOf($owner, $a))->toBe([Role::Support])
         ->and(rolesOf($owner, $b))->toBe([]);
@@ -81,8 +48,8 @@ it('allows the owner while a grant is active, as role support', function (): voi
 
 it('denies the owner a school without a grant', function (): void {
     [$a, $b] = twoSchools();
-    $owner = supportOwner();
-    grantIn($b);
+    $owner = platformOwner();
+    grantSupport($b);
 
     http()->actingAs($owner);
     http()->get("/s/{$a->slug}")->assertForbidden();
@@ -100,8 +67,8 @@ it('denies the owner a school without a grant', function (): void {
 
 it('denies after the grant expires', function (): void {
     [$a] = twoSchools();
-    $owner = supportOwner();
-    grantIn($a, ['expires_at' => now()->addHour()]);
+    $owner = platformOwner();
+    grantSupport($a, ['expires_at' => now()->addHour()]);
 
     http()->actingAs($owner);
     http()->get("/s/{$a->slug}")->assertOk();
@@ -114,9 +81,9 @@ it('denies after the grant expires', function (): void {
 
 it('denies after the grant is revoked, including on the next Livewire update', function (): void {
     [$a] = twoSchools();
-    $owner = supportOwner();
+    $owner = platformOwner();
     $admin = ActsInSchool::userWithRole($a, Role::SchoolAdmin);
-    $grant = grantIn($a);
+    $grant = grantSupport($a);
 
     // The owner has the staff list open under support.
     http()->actingAs($owner);
@@ -138,9 +105,9 @@ it('denies after the grant is revoked, including on the next Livewire update', f
 
 it('writes an audit event with via=support for each request under support', function (): void {
     [$a] = twoSchools();
-    $owner = supportOwner();
+    $owner = platformOwner();
     $admin = ActsInSchool::userWithRole($a, Role::SchoolAdmin);
-    grantIn($a);
+    grantSupport($a);
 
     http()->actingAs($owner);
     $page = LivewireHttp::snapshot(http()->get("/s/{$a->slug}/staff"));
@@ -174,8 +141,8 @@ it('only lets school admins grant support', function (): void {
     [$a] = twoSchools();
     $admin = ActsInSchool::userWithRole($a, Role::SchoolAdmin);
     $principal = ActsInSchool::userWithRole($a, Role::Principal);
-    $owner = supportOwner();
-    grantIn($a);
+    $owner = platformOwner();
+    grantSupport($a);
 
     http()->actingAs($principal);
     http()->get("/s/{$a->slug}/support")->assertForbidden();
@@ -206,9 +173,9 @@ it('only lets school admins grant support', function (): void {
 it('lists current and past grants with the requests made under them', function (): void {
     [$a] = twoSchools();
     $admin = ActsInSchool::userWithRole($a, Role::SchoolAdmin);
-    $owner = supportOwner();
+    $owner = platformOwner();
     // A grant that ran out three days ago, then a new one given on the page.
-    $past = grantIn($a, ['created_at' => now()->subDays(3), 'expires_at' => now()->subDays(3)->addHour()]);
+    $past = grantSupport($a, ['created_at' => now()->subDays(3), 'expires_at' => now()->subDays(3)->addHour()]);
     http()->actingAs($admin);
     $support = LivewireHttp::snapshot(http()->get("/s/{$a->slug}/support"));
     LivewireHttp::call($support, 'grant', [], ['hours' => '1'])->assertOk();
@@ -248,7 +215,7 @@ it('keeps at most one unrevoked grant per school in the database', function (): 
 it('stamps every unrevoked grant, expired ones too, before granting, and still shows an expired one as expired', function (): void {
     [$a] = twoSchools();
     $admin = ActsInSchool::userWithRole($a, Role::SchoolAdmin);
-    $expired = grantIn($a, ['created_at' => now()->subHours(3), 'expires_at' => now()->subHours(2)]);
+    $expired = grantSupport($a, ['created_at' => now()->subHours(3), 'expires_at' => now()->subHours(2)]);
 
     ActsInSchool::signedIn($a, $admin);
     $new = app(GrantSupport::class)->handle(4);
@@ -287,8 +254,8 @@ it('answers a grant that loses a race to another as a field error, writing nothi
 it('audits a request to the API made under support too', function (): void {
     Fixtures::enable();
     [$a] = twoSchools();
-    $owner = supportOwner();
-    grantIn($a);
+    $owner = platformOwner();
+    grantSupport($a);
 
     Sanctum::actingAs($owner);
     http()->getJson("/api/v1/schools/{$a->id}/fixture/things")->assertOk();
@@ -337,8 +304,8 @@ it('re-checks the permission on every grant and revoke call, not only on mount',
 it('lists each grant\'s changes and pages opened with their own limits, so a busy grant crowds out nothing', function (): void {
     [$a] = twoSchools();
     $admin = ActsInSchool::userWithRole($a, Role::SchoolAdmin);
-    $older = grantIn($a, ['created_at' => now()->subDays(2), 'expires_at' => now()->subDays(2)->addHour(), 'revoked_at' => now()->subDays(2)->addHour()]);
-    $busy = grantIn($a, ['created_at' => now()->subHours(20)]);
+    $older = grantSupport($a, ['created_at' => now()->subDays(2), 'expires_at' => now()->subDays(2)->addHour(), 'revoked_at' => now()->subDays(2)->addHour()]);
+    $busy = grantSupport($a, ['created_at' => now()->subHours(20)]);
 
     inSchool($a, function () use ($a): void {
         $row = fn (string $action, mixed $at, array $after = []): array => [

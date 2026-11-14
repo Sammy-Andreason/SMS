@@ -51,13 +51,19 @@ final class ActsInSchool
     }
 
     /**
-     * Signs $user (by default a new principal) in to $school with the access a support grant resolves to, without
-     * the grant (userWithRole(Support) makes a real one): it holds the school admin's manage permissions, but not
+     * Signs in, for Livewire::test(), a platform owner under a real support grant in $school (userWithRole(Support)),
+     * or $user given the support access as it is: the school admin's manage permissions, but not
      * school.section.edit_closed, health or partnership.
      */
     public static function asSupport(School $school, ?User $user = null): User
     {
-        $user ??= self::userWithRole($school, Role::Principal);
+        if ($user === null) {
+            $user = self::userWithRole($school, Role::Support);
+            self::signedIn($school, $user);
+
+            return $user;
+        }
+
         self::signedIn($school, $user);
         app()->instance(AccessContext::class, AccessContext::support($user->id, app(PermissionRegistry::class)));
 
@@ -109,7 +115,7 @@ final class ActsInSchool
 
         if ($role === Role::Support) {
             // No school record gives Support: a platform owner holds it while the school has an active grant.
-            $owner = User::factory()->create(['is_platform_owner' => true]);
+            $owner = User::factory()->platformOwner()->create();
             // One open grant per school (support_grants_one_open): a second support user shares it.
             app(CurrentSchool::class)->run($school, fn (): SupportGrant => SupportGrant::query()->active()->first() ?? SupportGrant::factory()->create());
 

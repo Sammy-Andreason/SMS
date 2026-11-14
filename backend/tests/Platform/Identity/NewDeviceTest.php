@@ -80,7 +80,7 @@ it('notifies the other contact on the guardian record when a new device signs in
 });
 
 it('notifies the user\'s other verified identifiers, by text for a phone', function (): void {
-    $user = User::factory()->create(['is_platform_owner' => true, 'last_login_at' => now()->subDay()]);
+    $user = User::factory()->platformOwner()->create(['last_login_at' => now()->subDay()]);
     UserIdentifier::factory()->create(['user_id' => $user->id, 'type' => IdentifierType::Email, 'value' => 'pema@example.com', 'verified_at' => now()]);
     UserIdentifier::factory()->create(['user_id' => $user->id, 'type' => IdentifierType::Phone, 'value' => '+97577000002', 'verified_at' => now()]);
     // An unproved claim is not notified.

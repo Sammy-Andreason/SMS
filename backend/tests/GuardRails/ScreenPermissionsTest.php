@@ -207,7 +207,7 @@ it('refuses every owner screen, its row actions and its save to anyone but the p
     [$a] = twoSchools();
     $admin = screenUser($a, Role::SchoolAdmin);
     ActsInSchool::none();
-    $owner = User::factory()->create(['is_platform_owner' => true]);
+    $owner = platformOwner();
     $before = PlatformAuditEvent::query()->count();
     $schools = School::query()->count();
     $checked = [];

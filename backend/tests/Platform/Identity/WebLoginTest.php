@@ -13,7 +13,6 @@ use App\Platform\Identity\Livewire\OtpLogin;
 use App\Platform\Identity\LoginCodeService;
 use App\Platform\Identity\Models\LoginCode;
 use App\Platform\Identity\Models\User;
-use App\Platform\Identity\Models\UserIdentifier;
 use App\Platform\Tenancy\Models\School;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Config;
@@ -118,8 +117,7 @@ it('shows the chooser for a user with staff roles in two schools', function (): 
 
 it('sends a platform owner to /owner and a parent-only user to /not-linked', function (): void {
     [$a] = twoSchools();
-    $owner = User::factory()->create(['is_platform_owner' => true]);
-    UserIdentifier::query()->create(['user_id' => $owner->id, 'type' => 'email', 'value' => 'owner@example.com', 'verified_at' => now('UTC')]);
+    $owner = platformOwner('owner@example.com');
     inSchool($a, fn () => Guardian::factory()->create(['email' => 'parent@example.com']));
 
     webSignIn('owner@example.com')->assertRedirect('/owner');

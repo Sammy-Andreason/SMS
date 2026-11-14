@@ -128,7 +128,7 @@ it('sends a code to a verified identifier that is on no record, while its user s
 });
 
 it('still sends a code to a verified platform owner with no school', function (): void {
-    $owner = User::factory()->create(['is_platform_owner' => true]);
+    $owner = User::factory()->platformOwner()->create();
     UserIdentifier::query()->create(['user_id' => $owner->id, 'type' => 'email', 'value' => 'owner@example.com', 'verified_at' => now('UTC')]);
 
     http()->postJson('/api/v1/auth/request-code', ['identifier' => 'owner@example.com'])->assertStatus(202);
@@ -142,7 +142,7 @@ it('decides known-ness and issues the code only after the response is sent', fun
     match ($who) {
         'school contact' => inSchool($a, fn () => Guardian::factory()->create(['phone' => '+97517000001'])),
         'verified identifier' => UserIdentifier::factory()->create([
-            'user_id' => User::factory()->create(['is_platform_owner' => true])->id, 'type' => 'phone', 'value' => '+97517000001', 'verified_at' => now(),
+            'user_id' => User::factory()->platformOwner()->create()->id, 'type' => 'phone', 'value' => '+97517000001', 'verified_at' => now(),
         ]),
         // Not an owner: known only because the user is bound (by another contact) at an active school.
         'verified bound user' => UserIdentifier::factory()->create([

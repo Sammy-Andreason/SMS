@@ -10,13 +10,11 @@ use App\Platform\Authorization\Role;
 use App\Platform\Identity\Livewire\OtpLogin;
 use App\Platform\Identity\LoginCodeService;
 use App\Platform\Identity\Models\User;
-use App\Platform\Identity\Models\UserIdentifier;
 use App\Platform\Owner\Actions\CreateSchool;
 use App\Platform\Owner\Livewire\CreateSchool as CreateSchoolForm;
 use App\Platform\Owner\Livewire\Schools;
 use App\Platform\Owner\OwnerUsage;
 use App\Platform\Owner\SupportGrantsActive;
-use App\Platform\Support\Models\SupportGrant;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
 use Illuminate\Database\Events\QueryExecuted;
@@ -37,25 +35,6 @@ beforeEach(function (): void {
 afterEach(function (): void {
     ActsInSchool::none();
 });
-
-/** A platform owner with a verified email (they sign in like anyone else). */
-function platformOwner(string $email = 'owner@example.com'): User
-{
-    $owner = User::factory()->create(['is_platform_owner' => true]);
-    UserIdentifier::query()->create(['user_id' => $owner->id, 'type' => 'email', 'value' => $email, 'verified_at' => now()]);
-
-    return $owner;
-}
-
-/**
- * A support grant in $school, active unless the attributes say otherwise.
- *
- * @param  array<string, mixed>  $attributes
- */
-function supportGrantIn(School $school, array $attributes = []): SupportGrant
-{
-    return inSchool($school, fn (): SupportGrant => SupportGrant::factory()->create($attributes));
-}
 
 /** The owner's school list, rendered for $owner. */
 function ownerSchoolsPage(User $owner): string
@@ -98,7 +77,7 @@ it('forbids non-owners from /owner', function (): void {
 it('keeps no school set during owner requests', function (): void {
     [$a] = twoSchools();
     $owner = platformOwner();
-    supportGrantIn($a);
+    grantSupport($a);
 
     $seen = [];
     DB::listen(function (QueryExecuted $query) use (&$seen): void {
@@ -279,7 +258,7 @@ it('shows Open school only while a grant is active', function (): void {
 
     expect(ownerSchoolsPage($owner))->not->toContain($open);
 
-    $grant = supportGrantIn($a);
+    $grant = grantSupport($a);
     $page = ownerSchoolsPage($owner);
     expect(tableRowOf($page, $a->id))->toContain($open)->toContain(__('owner.schools.open'))
         ->and(tableRowOf($page, $b->id))->not->toContain("/s/{$b->slug}");
@@ -288,14 +267,14 @@ it('shows Open school only while a grant is active', function (): void {
     expect(ownerSchoolsPage($owner))->not->toContain($open);
 
     // Expired (the database's own clock decides which grants the owner list shows).
-    supportGrantIn($a, ['expires_at' => now()->subMinute()]);
+    grantSupport($a, ['expires_at' => now()->subMinute()]);
     expect(ownerSchoolsPage($owner))->not->toContain($open);
 });
 
 it('shows no Open school for a deactivated school, even with a live grant', function (): void {
     [$a] = twoSchools();
     $owner = platformOwner();
-    supportGrantIn($a);
+    grantSupport($a);
     expect(app(SupportGrantsActive::class)->all())->toHaveKey($a->id);
 
     $a->forceFill(['is_active' => false])->save();
