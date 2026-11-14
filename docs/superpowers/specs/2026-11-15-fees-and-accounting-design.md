@@ -218,7 +218,7 @@ fee_concessions                                                  Master, approva
   check: exactly one of rate, amount by method; rate between 0 and 1
 ```
 
-- A `fee_enrolment` is made **lazily**: the first time generation meets an active enrolment without one, it creates it with the defaults (billing period = the fee calendar's twelve months limited to start at the month of `joined_on`; plan = monthly, D5). People does not call Fees. The fee setup screen lists enrolments still on defaults so the office can set each one's plan.
+- A `fee_enrolment` is made **lazily**: the first time generation meets an active enrolment without one, it creates it with the defaults (billing period = the fee calendar's twelve months, starting no earlier than the month of `joined_on` and no earlier than the fees start month, D53; plan = monthly, D5). People does not call Fees. The fee setup screen lists enrolments still on defaults so the office can set each one's plan.
 - The undertaking's enrolment period (ARCHITECTURE §3.15 says it arrives with Fees) is `period_kind` with `billing_from` and `billing_to` (D7).
 - A concession applies from `from_month`. It never changes a charge already issued (D13).
 
@@ -296,17 +296,23 @@ How the pieces relate:
 
 **One Action**, `GenerateDues(feeEnrolmentId, asOf)`, in one transaction:
 1. Lock the enrolment row `FOR SHARE` and the `fee_enrolment` row `FOR UPDATE` (§5.5).
-2. Skip if the enrolment is `void`. If it is `left`, treat `left_on`'s month as the last billable month (D22).
+2. Decide the billable months from the enrolment's status:
+   - `void`: none.
+   - `left`: from `billing_from` to the month of `left_on` (D22).
+   - `active` **and `completed`**: the whole billing period, to `billing_to`. Promotion marks the old year's enrolment `completed`, and under D3 its last fee months can fall after that. They are still charged: a monthly payer pays the same twelve months as an annual payer.
+   - Never a month before the school's **fees start month** (`fees.start_month`, D53). What was owed before it comes in as an opening balance (§3.16), not as generated charges.
 3. Read inputs, run `ExpectedCharges` for every instalment with `issue_on <= asOf`.
 4. Insert the charges and their concession adjustments. For each charge, post one journal (§4.4).
 5. If the student holds advance, allocate it to the new charges, oldest first, and post "advance applied".
 
 **When it runs:**
-- Daily, by `GenerateDuesJob` (§9.1), for every active enrolment of the current and upcoming years.
+- Daily, by `GenerateDuesJob` (§9.1), for every enrolment that is not void and whose billing period has not ended more than sixty days ago, whatever its year's status.
 - At once, from the Fees screens, when the office saves a plan, a head assignment or a billing period.
 - On demand, "Generate now" on the fee setup screen, after a schedule is published.
 
-**The charge's date.** `issued_on` and the journal's `entry_date` are the instalment's `issue_on` when that period is open; otherwise today (a late joiner entered after the month was closed).
+**The charge's dates.** `issued_on` and the journal's `entry_date` are the instalment's `issue_on` when that period is open; otherwise today (a late joiner entered after the month was closed). `due_on` is the instalment's due date, or, when the charge is issued late (a joiner, a plan set late, the first run after switch-on), the later of that date and `issued_on` plus `fees.late_issue_due_days` (D53). So a charge is never overdue on the day it is created, and the first reminder run after go-live does not text every parent.
+
+**Once heads at switch-on.** `once_per_year` and `once_on_admission` charges are generated only for enrolments whose `joined_on` is on or after the fees start month. For students already at the school on that day, those fees were dealt with in the old books.
 
 **Idempotent by construction.** The pure function subtracts what exists. The exclusion constraint and the two partial unique indexes on `fee_charges` are the backstop. The journal's source key `('fees.charge', charge id, 'issued')` is a second backstop.
 
@@ -542,7 +548,25 @@ report_runs              report_key, params jsonb, format (xlsx|pdf), status, fi
 schools (global)         + sms_monthly_cap int null                                       (A8)
 ```
 
-Settings keys registered by this plan are listed with their defaults in §13.
+Settings keys registered by this plan (each typed, validated and audited; the defaults are the D items in §13):
+
+| Key | Default | D |
+|-----|---------|---|
+| `fees.start_month` | the switch-over month, set at switch-on | D53 |
+| `fees.late_issue_due_days` | 10 | D53 |
+| `fees.grace_days` | 0 | D4 |
+| `fees.default_plan` | monthly | D5 |
+| `fees.rounding` | half-up to the ngultrum | D2 |
+| `fees.receipt.format`, `ledger.journal.format`, `payables.voucher.format` | `RCT-{FY}-{000000}` and the like | D28 |
+| `fees.reminders.enabled`, `.days`, `.repeat_days`, `.send_at`, `.template` | on; 3, 10, 20; 30; 10:00; the text in §9.2 | D30 |
+| `payables.bill.approval_limit` | Nu. 10,000 | D40 |
+| `payables.bill.photo_required` | on | D40 |
+| `payables.petty_cash.float`, `.voucher_limit` | Nu. 10,000; Nu. 2,000 | D41 |
+| `ledger.manual_journal.needs_approval` | off | D42 |
+| `banking.match.date_window_days` | 3 | D45 |
+| `ledger.switch_over_date` | set in Books setup | D46 |
+
+The financial year's start month is not a setting: it is the first `fiscal_years` row.
 
 ---
 
@@ -563,7 +587,7 @@ People is a core module and cannot import Fees. Three mechanisms, by need:
 | Change in People or School | What Fees needs | Mechanism |
 |----------------------------|-----------------|-----------|
 | A student is enrolled | A fee enrolment and dues | Nothing is called. Generation creates the fee enrolment lazily (§3.5); the daily job and the Fees screens run it. |
-| An enrolment is **voided** (O12) | Must not happen while money hangs on it | `People\Contracts\EnrolmentChangeGate::refusalToVoid(Enrolment): ?FieldError`, called by `VoidEnrolment` after it locks the enrolment. People binds a default that allows. Fees binds one that refuses while the enrolment has any charge with an amount in force or any allocation in force. The accountant cancels the charges and voids or moves the payments first. |
+| An enrolment is **voided** (O12) | Must not happen while money hangs on it | `People\Contracts\EnrolmentChangeGate::refusalToVoid(Enrolment): ?FieldError`, called by `VoidEnrolment` after it locks the enrolment. People binds a default that allows. Fees binds one that locks the enrolment's `fee_enrolments` row and refuses while the enrolment has any charge with an amount in force or any allocation in force. The accountant cancels the charges and voids or moves the payments first. |
 | A student **leaves** (O7, O13) | Stop charging; settle what is open | Generation reads `status` and `left_on` and stops by itself. The **Needs attention** worklist (§7.1) lists leavers with charges covering months after the leaving month; the accountant runs `SettleLeaver`, which cancels the unpaid part (D22). A money decision is never a side effect of the admin's click. |
 | A student is **re-admitted** (O14) | Charge again from the return month | Generation sees the enrolment `active` again. Months cancelled at leaving are not re-issued automatically; the worklist offers "re-issue from <month>" (a reversing adjustment). |
 | **Class corrected** (`ChangeClass`, O9) | Price may differ by class | Worklist: charges priced for a class other than the enrolment's. The accountant cancels and regenerates, or accepts. |
@@ -600,7 +624,8 @@ One journal per document event. Party is given where the account is a control ac
 
 Notes:
 - P6 puts every line of one payment in **one** journal, so the bank side is one line of the full amount. That line is what a statement line matches.
-- A charge cancelled after a concession: the cancellation adjustment is for the net amount still in force, and the concession adjustment is reversed with it, so income and concessions both return to zero for that charge.
+- **Cancelling a charge that has a concession**, in one transaction. Whole charge: first reverse the concession adjustment (the reverse of P3), then cancel the **gross** amount (P4). Worked example: charge 100, concession 20. After P1 and P3: income 100, concessions 20, receivable 80. Reverse P3: concessions 0, receivable 100. P4 for 100: income 0, receivable 0. Part of a charge (a leaver's later months): reverse the concession, cancel the gross of the months dropped, then write a new concession for the months kept. The over-settlement trigger (§5.2) is satisfied at each step because the reversal comes first.
+- **Releases made by voiding a payment post nothing of their own.** Reversing the payment's journal already moves the receivable back. P9 is posted only when an allocation is released while its payment stands (a paid charge is cancelled). Later "advance applied" journals (P8) of a voided payment are each reversed.
 - **Income is recognised when the charge is issued (D27).** An annual plan therefore puts a year of tuition into the month of issue. If the accountant wants it spread, the change is: P1 credits a deferred income account, and a monthly scheduled source releases one month. That is a mapping and one more recipe, no schema change (ARCHITECTURE §4.4, provisional).
 - The amount received is never recognised as income by itself. A payment only moves receivable or advance.
 
@@ -648,7 +673,7 @@ All of ARCHITECTURE §4.2 applies as written. In summary, with the test that pro
 - The clerk types the number as it appears in mBoB or MPay. `bank_ref_key` is that text trimmed, upper-cased, with spaces and dashes removed.
 - On leaving the field, the form looks the key up and shows the existing receipt (number, date, student, amount, who recorded it) if there is one. It also warns, without blocking, if the key exists on **another** deposit account or on a **voided** payment.
 - The unique index is the real check. Two clerks saving the same number at the same moment: one insert wins, the other's Action catches the violation and returns `FieldError('bank_ref', 'fees.payment.duplicate_reference')` with the same details.
-- The index is per receiving account because a journal number is issued by the receiving bank's system. See §14, T6.
+- The index is per receiving account on the assumption that a journal number is unique within the receiving bank's system. That assumption is to be checked against real receipts and statements. See §14, T6.
 
 ### 5.3 Idempotent recording on the web
 
@@ -674,9 +699,9 @@ A money document has two dates when they can differ: the **fact date** (`receive
 Every Action takes its locks in this order. Because the order is one, two Actions cannot deadlock.
 
 ```
-1. student            (FOR SHARE)       only where status matters
-2. academic year      (FOR SHARE)       as People does today
-3. enrolment          (FOR SHARE by Fees; FOR UPDATE by People's own Actions)
+1. enrolment          (FOR SHARE by GenerateDues; People's own Actions take it FOR UPDATE, with their year and placement locks, before they call the gate)
+2. (Fees never locks student, academic year or placement rows, so its order cannot cross People's)
+3. (EnrolmentChangeGate, called by People after its own locks, takes step 4 and then reads)
 4. fee_enrolment      (FOR UPDATE)      every fee_enrolment of each student in the Action, in id order; serialises all fee work for a student
 5. (no row locks on fee_charges or other insert-only tables: the app role has no UPDATE grant on them, so it cannot lock them; step 4 covers them)
 6. fee_payment / fee_payment_lines, bills, bank account row
@@ -901,7 +926,7 @@ Every job extends `SchoolJob`. Scheduled work is a `ForEachSchool` fan-out (buil
 
 | Job | Schedule (school's local time) | What it does | Idempotent because |
 |-----|-------------------------------|--------------|--------------------|
-| `GenerateDuesJob` | daily, 02:00 | Runs `GenerateDues` for each active enrolment of the current and upcoming years, in chunks; one transaction per enrolment; writes one `fees.dues.generated` audit event with counts. | §3.7 |
+| `GenerateDuesJob` | daily, 02:00 | Runs `GenerateDues` for each enrolment that is not void and whose billing period ended no more than sixty days ago (so a completed enrolment's last fee months are charged), in chunks; one transaction per enrolment; writes one `fees.dues.generated` audit event with counts. | §3.7 |
 | `SendFeeRemindersJob` | daily, 10:00 | §9.2 | `fee_reminders` unique key |
 | `EnsureNextFiscalYear` | daily | Creates the next financial year and its periods sixty days before the current one ends. | Checks before creating; the no-overlap constraint |
 | `VerifyLedgerJob` | nightly | Runs `ledger:verify`; on failure raises an alert and shows a banner to the accountant. | Read-only |
@@ -930,6 +955,7 @@ Rule (D30):
 - Text, from a per-school template: "Dear parent, fees of Nu. {amount} for {first name} are overdue since {date}. Please pay and share the journal number with the accounts office. {school short name}". Kept under one SMS segment where the names allow.
 - Sent through `Notifier::send('fees.overdue_reminder', …)`. Fees never calls `SmsSender` directly. Nothing about the student beyond first name and amount goes in the text.
 - **Cap (D31).** Before each send the job checks `sms_usage_monthly` against `schools.sms_monthly_cap`. At the cap it records `skipped_cap`, stops, and the Needs attention screen says so. Login codes are metered to the platform and never count against a school.
+- Opening-balance charges take part only if the school ticks "remind for opening arrears" at switch-on (off by default), so go-live does not start with a wave of texts.
 - A payment recorded the same morning is seen: the job reads balances when it runs, not from a list made earlier.
 - From Stage 2 the same notification type also goes by push, and a parent with the app may then be sent push first; that is a change of the type's channels, not of this job.
 
@@ -1047,7 +1073,7 @@ For the plan that follows this design. Each task is sized for one implementer an
 | C2 | Fee schedule versions, lines, plan terms; publish; the schedule screen with the Nu. 14,000 default | `the default schedule gives 14,000, 84,000 and 168,000`; `a published version cannot be changed`; `a class price overrides the all-classes price`; `the price for a month comes from the latest version on or before it` |
 | C3 | Fee calendar and `CreateFeeCalendar` | `creates 12, 2 and 1 instalments covering the same twelve months`; `instalments of a plan cannot overlap`; `a used instalment cannot be edited` |
 | C4 | `fee_enrolments`, plans, per-student heads; fee setup by class; the student Fees tab (read side) | `a fee enrolment is created with defaults`; `a plan change applies from its month`; `a selected head is charged only when assigned` |
-| C5 | `ExpectedCharges` (pure), `GenerateDues`, recipe P1, `GenerateDuesJob` | `charges twelve monthly instalments as they fall due`; `a joiner in month five on half-yearly is charged two then six months`; `a move from monthly to annual charges only the uncovered months`; `running twice adds nothing`; `two runs at once add nothing twice`; `a voided enrolment is not charged`; `a leaver is not charged after the leaving month`; `the charge posts receivable against the head's income` |
+| C5 | `ExpectedCharges` (pure), `GenerateDues`, recipe P1, `GenerateDuesJob` | `charges twelve monthly instalments as they fall due`; `a joiner in month five on half-yearly is charged two then six months`; `a move from monthly to annual charges only the uncovered months`; `running twice adds nothing`; `two runs at once add nothing twice`; `a voided enrolment is not charged`; `a leaver is not charged after the leaving month`; `a completed enrolment is still charged its last fee months, so monthly totals 168,000`; `no month before the fees start month is charged`; `a late-issued charge is not overdue on the day it is made`; `the charge posts receivable against the head's income` |
 | C6 | Concessions with approval; recipe P3 | `a percent concession reduces each new charge`; `a concession does not change issued charges`; `an unapproved concession does nothing`; `the maker cannot approve` |
 | C7 | `Allocator` (pure), `RecordPayment`, recipes P6 and P8, the duplicate index, form-id idempotency, advance and its later application | `allocates oldest due first then by head order`; `splits one payment across siblings`; `an overpayment becomes advance`; `the same journal number on the same account is refused with the first receipt`; `the same number on a voided payment is allowed`; `a double submit returns the same receipt`; `two clerks, one wins`; `a payment dated in a closed month is refused, then posts on today's date`; `advance is applied to the next charge` |
 | C8 | Receipt numbering, the receipt PDF, the Record payment screen (§7.4), the payments list | `receipt numbers are gapless per financial year`; `a reprint is the stored file`; `records a payment by keyboard only`; `the form clears and refocuses after saving` |
@@ -1101,7 +1127,7 @@ For the plan that follows this design. Each task is sized for one implementer an
 | G5 | Month-end pack; the full property generator (every module); mutation scope complete | `the pack's figures equal the single reports`; `property: all operations`; `no mutant survives in the money namespaces` |
 | G6 | Demo data for two schools with a year of fees and books (feeds foundation Task 21); the exit checklist | `ledger:verify passes on the demo`; `no report shows another school's figures` |
 
-Estimated size: 43 tasks. Phases A–C about 30 build days, the rest about 17, in line with the roadmap's 6–8 weeks for this plan plus slack for review. An estimate, not a measurement.
+Estimated size: **49 tasks** (A 8, B 6, C 16, L 4, E 5, F 4, G 6). Phases A–C about 30 build days, the rest about 19: roughly **nine to ten weeks** of building. That is more than the roadmap's 6–8 weeks for this plan; the roadmap should be updated when this design is confirmed, or the later phases trimmed. Fees alone (A–C) is about six weeks. An estimate, not a measurement.
 
 ---
 
@@ -1123,6 +1149,7 @@ Each row is a drafted rule. Please mark each **confirm** or write the correction
 | D8 | Fee heads seeded | Tuition, Admission, Development, Hostel, Mess, Enrichment program, Miscellaneous. **Only Tuition has a price.** A head with no price is not charged. | Owner |
 | D9 | Fees for some students only | Hostel and Mess are assigned per student by the office, with a from-month and optional to-month, and billed with the student's plan. No "boarder" flag on the student. | Owner |
 | D10 | Admission fee | Charged once, on a student's first enrolment at the school; not charged again on promotion or re-admission. No amount set. | Owner |
+| D53 | Starting fees part-way through a year | The system bills from the **month the school switches over**. Earlier months are not billed again; what a student still owed comes in as an opening balance (D46). A charge created late (a joiner, or the first run after switch-over) is due **10 days** after it is created, never already overdue. Opening arrears get no SMS reminder unless the school asks. | Owner |
 
 ### Concessions
 
@@ -1201,7 +1228,7 @@ Each row is a drafted rule. Please mark each **confirm** or write the correction
 | D50 | Cash flow statement | Direct method (receipts and payments by kind). | Accountant |
 | D52 | Reports for the board and the auditor | A month-end pack: trial balance, income and expenditure, balance sheet, cash flow, bank reconciliations, fee outstanding summary. Year end: the same for the year, plus the general ledger and the receipt register. | Accountant |
 
-**52 defaults: D1 to D52.**
+**53 defaults: D1 to D53.**
 
 ---
 
@@ -1214,7 +1241,7 @@ Each row is a drafted rule. Please mark each **confirm** or write the correction
 | T3 | **A payment has lines per student and allocations per charge**; advance is whatever is unallocated. | One transfer for siblings and overpayments both fit, and the receivable and advance control accounts tie per student. Cost: more tables than "payment → student"; later use of advance posts its own small journal. |
 | T4 | **Money accounts are ledger accounts** (`money_kind`); Banking only decorates them. | Fees and Payables work with no Banking module and do not depend on it. Cost: an amendment to ARCHITECTURE §4.1 (A1, A2). |
 | T5 | **Payments and bills are voidable facts** (frozen columns, void set once), not strictly insert-only. | Meets O12 and frees a mistyped journal number through a partial unique index. Cost: these tables keep an UPDATE grant guarded by a trigger rather than by the absence of the grant. Journals stay strictly insert-only. |
-| T6 | **The duplicate journal number check is per receiving bank account**, with a soft warning across accounts. | Never blocks a genuine payment because another bank issued the same number. Cost: a clerk who picks the wrong account gets only the warning, not the hard stop. The alternative, one index across all accounts, is stricter but could block a real payment with no way through. |
+| T6 | **The duplicate journal number check is per receiving bank account**, with a soft warning across accounts. | Assumes the journal number is issued by the bank that receives the money and is unique there; **to check against real mBoB and MPay receipts and sample statements**. Never blocks a genuine payment because another bank issued the same number. Cost: a clerk who picks the wrong account gets only the warning, not the hard stop. The alternative, one index across all accounts, is stricter but could block a real payment with no way through. |
 | T7 | **Web idempotency by a form-made document id**, not an `Idempotency-Key` table. | Works with Livewire as it is; the database key does the work. Cost: `idempotency_keys` still has to be built in Stage 2 for the API (A5). |
 | T8 | **People asks Fees through a core-defined gate before voiding**; leaving and class changes go to a worklist, not automatic adjustments. | People never imports Fees; no money moves as a side effect of an admin's click. Cost: the accountant has a worklist to keep clear, and one People Action gains a call (A7). |
 | T9 | **Fee enrolments are created lazily by generation**, not when the student is enrolled. | No coupling from People to Fees, and it works for students enrolled before Fees was switched on. Cost: a new student has no fee record until the nightly job or the first visit to a fee screen. |
