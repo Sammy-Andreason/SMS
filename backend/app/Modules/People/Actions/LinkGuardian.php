@@ -81,9 +81,9 @@ final readonly class LinkGuardian
             }
 
             if ($isPrimary === true) {
-                // One primary guardian per student (the index is the backstop): the student's row is locked so two
-                // links made primary at once take turns, and the one before is no longer primary (audited).
-                Student::query()->whereKey($student->id)->lock('for no key update')->first();
+                // One primary guardian per student (the index is the backstop): two links made primary at once take
+                // turns on the student's row, and the one before is no longer primary (audited).
+                Student::lockForRelatedWrite($student->id);
 
                 foreach (GuardianStudent::query()->where('student_id', $student->id)->where('is_primary', true)->where('guardian_id', '!=', $guardian->id)->get() as $before) {
                     $before->fill(['is_primary' => false])->save();

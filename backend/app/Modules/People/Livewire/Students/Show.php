@@ -8,6 +8,7 @@ use App\Modules\People\Actions\ChangeSection;
 use App\Modules\People\Authorization\HealthAccess;
 use App\Modules\People\EnrolmentStatus;
 use App\Modules\People\Models\Enrolment;
+use App\Modules\People\Models\EnrolmentPlacement;
 use App\Modules\People\Models\Student;
 use App\Modules\People\Questionnaires\Definition;
 use App\Modules\People\StudentStatus;
@@ -117,8 +118,8 @@ class Show extends Component
             ->sortByDesc(fn (Enrolment $enrolment): string => $enrolment->academicYear->starts_on->toDateString());
 
         foreach ($enrolments as $enrolment) {
-            $placements = $enrolment->placements->sortBy(fn ($placement): string => $placement->starts_on->toDateString());
-            $placement = $placements->first(fn ($p): bool => $p->starts_on->toDateString() <= $today && ($p->ends_on === null || $p->ends_on->toDateString() >= $today))
+            $placements = $enrolment->placements->sortBy(fn (EnrolmentPlacement $placement): string => $placement->starts_on->toDateString());
+            $placement = $placements->first(fn (EnrolmentPlacement $p): bool => $p->covers($today))
                 ?? $placements->last();
 
             $rows[] = [
@@ -137,7 +138,7 @@ class Show extends Component
         $student = Student::query()->whereKey($this->recordId)->firstOrFail();
         $tab = in_array($this->tab, self::TABS, true) ? $this->tab : 'student';
         $managers = $this->may('people.student.manage');
-        $name = $student->first_name.' '.$student->last_name;
+        $name = $student->fullName();
         $school = app(CurrentSchool::class)->require();
 
         return view('people::livewire.student-show', [

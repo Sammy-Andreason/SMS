@@ -101,7 +101,7 @@ class Index extends Component
         $columns = [
             Column::make('admission_no', 'people.students.admission_no')->sortable()->searchable(),
             Column::make('first_name', 'people.students.name')->sortable()->searchable('last_name')
-                ->format(fn (Student $row): string => $row->first_name.' '.$row->last_name)
+                ->format(fn (Student $row): string => $row->fullName())
                 ->link(fn (Student $row): string => route('people.students.show', ['school' => $school, 'student' => $row])),
         ];
 
@@ -224,7 +224,7 @@ class Index extends Component
     {
         $on = $this->referenceDate();
 
-        return $row->enrolments->first()?->placements->first(fn (EnrolmentPlacement $p): bool => $p->starts_on->toDateString() <= $on && ($p->ends_on === null || $p->ends_on->toDateString() >= $on));
+        return $row->enrolments->first()?->placements->first(fn (EnrolmentPlacement $p): bool => $p->covers($on));
     }
 
     /** Today, kept within the year shown: a past year shows where students ended it, a coming year where they start. */

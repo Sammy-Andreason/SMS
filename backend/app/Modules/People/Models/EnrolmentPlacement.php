@@ -59,6 +59,14 @@ class EnrolmentPlacement extends Model
         return $this->belongsTo(Section::class);
     }
 
+    /** Whether the placement covers $day (coveringDate()'s rule, for placements already loaded). */
+    public function covers(string|CarbonInterface $day): bool
+    {
+        $day = $day instanceof CarbonInterface ? $day->toDateString() : $day;
+
+        return $this->starts_on->toDateString() <= $day && ($this->ends_on === null || $this->ends_on->toDateString() >= $day);
+    }
+
     /**
      * The placements covering $day: started on or before it, and not ended before it.
      *

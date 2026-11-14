@@ -87,7 +87,7 @@ class ChangeSection extends Component
         if ($changed !== null) {
             $student = Student::query()->whereKey($this->studentId)->firstOrFail();
             $this->finishSave(
-                __('people.change_section.saved', ['name' => $student->first_name.' '.$student->last_name]),
+                __('people.change_section.saved', ['name' => $student->fullName()]),
                 'people.students.show',
                 ['student' => $student, 'tab' => 'office'],
             );
@@ -99,7 +99,7 @@ class ChangeSection extends Component
         $student = Student::query()->whereKey($this->studentId)->firstOrFail();
         $enrolment = $this->enrolmentId === '' ? null
             : Enrolment::query()->with(['academicYear', 'schoolClass', 'placements.section'])->whereKey($this->enrolmentId)->first();
-        $name = $student->first_name.' '.$student->last_name;
+        $name = $student->fullName();
         $school = app(CurrentSchool::class)->require();
 
         $history = [];

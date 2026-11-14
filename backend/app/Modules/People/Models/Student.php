@@ -34,8 +34,7 @@ use Illuminate\Support\Carbon;
  * The CID is never stored in clear (HasEncryptedCid). The passport number is encrypted too (no index), hidden from
  * serialisation and redacted in the audit log. The fields of the admission form follow ARCHITECTURE 3.15; the
  * questionnaire's answers are a StudentQuestionnaire, the health part read only through HealthAccess.
- * has_allergy_note is kept by SaveQuestionnaire: true while the health answers hold an allergy. It is hidden from
- * serialisation: only those HealthAccess lets see health information may learn it.
+ * has_allergy_note is kept by SaveQuestionnaire: true while the health answers hold an allergy.
  *
  * @property string $id
  * @property string $school_id
@@ -134,10 +133,28 @@ class Student extends Model
         return $this->hasMany(StudentEmergencyContact::class);
     }
 
-    /** Whether the health answers hold an allergy: a badge for those who may see health information. */
+    /** Whether the health answers hold an allergy (the badge every viewer of the student sees, O25). */
     public function hasAllergyNote(): bool
     {
         return $this->has_allergy_note;
+    }
+
+    /** "First Last", as the screens name the student. */
+    public function fullName(): string
+    {
+        return $this->first_name.' '.$this->last_name;
+    }
+
+    /**
+     * Locks the student's row (FOR NO KEY UPDATE) before a write about the student, inside the caller's transaction.
+     *
+     * The lock order, for every Action that writes about a student: this row first, then the student's enrolments,
+     * then their placements. EnrolStudent's share lock on the row waits for such a write (and then sees it); no key
+     * update, so PromoteYear's foreign-key locks on the row, taken while it holds enrolment locks, do not wait for it.
+     */
+    public static function lockForRelatedWrite(string $id): void
+    {
+        self::query()->whereKey($id)->lock('for no key update')->first(['id']);
     }
 
     /**

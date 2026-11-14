@@ -282,7 +282,7 @@ class Form extends Component
         $student = $this->attempt(fn (): Student => app(AdmitStudent::class)->handle($this->admission('review')));
 
         if ($student instanceof Student) {
-            $this->finishSave(__('people.students.added', ['name' => $student->first_name.' '.$student->last_name]), 'people.students.show', ['student' => $student]);
+            $this->finishSave(__('people.students.added', ['name' => $student->fullName()]), 'people.students.show', ['student' => $student]);
         }
     }
 
@@ -306,7 +306,7 @@ class Form extends Component
         if ($saved === true) {
             $this->confirmedGuardians = [];
             $this->finishSave(
-                $changed ? __('people.students.saved', ['name' => $student->first_name.' '.$student->last_name]) : __('people.students.questionnaire_unchanged'),
+                $changed ? __('people.students.saved', ['name' => $student->fullName()]) : __('people.students.questionnaire_unchanged'),
                 'people.students.edit',
                 ['student' => $student, 'tab' => $tab],
             );

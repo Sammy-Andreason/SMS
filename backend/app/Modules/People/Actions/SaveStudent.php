@@ -170,10 +170,9 @@ final readonly class SaveStudent
         $leavingOn = $leftOn ?? $this->clock->today()->toDateString();
 
         if ($leaving) {
-            // The student row first: EnrolStudent's share lock on it waits for this leaving (and then sees it), or
-            // this waits for that enrolment's commit (and then closes it below). No key update, so PromoteYear's
-            // foreign-key locks on the student, taken while it holds enrolment locks, do not wait for it.
-            Student::query()->whereKey($student->id)->lock('for no key update')->first();
+            // The student row first (Student::lockForRelatedWrite): an enrolment saved at the same moment is waited
+            // for, and then closed below.
+            Student::lockForRelatedWrite($student->id);
         }
         $closing = $leaving ? $this->enrolmentToClose($student, $leavingOn) : null;
         [$choice, $upcoming] = $leaving ? $this->upcomingEnrolments($student, $upcomingChoice) : [null, []];

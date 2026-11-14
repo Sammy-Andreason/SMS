@@ -370,7 +370,7 @@ class Promote extends Component
         $ids = array_values(array_filter($ids, fn (mixed $id): bool => is_string($id) && Str::isUuid($id)));
 
         return Student::query()->whereIn('id', $ids)->orderBy('first_name')->orderBy('last_name')->get()
-            ->mapWithKeys(fn (Student $student): array => [$student->id => trim($student->first_name.' '.$student->last_name).($student->admission_no === '' ? '' : ' ('.$student->admission_no.')')])
+            ->mapWithKeys(fn (Student $student): array => [$student->id => trim($student->fullName()).($student->admission_no === '' ? '' : ' ('.$student->admission_no.')')])
             ->all();
     }
 }
