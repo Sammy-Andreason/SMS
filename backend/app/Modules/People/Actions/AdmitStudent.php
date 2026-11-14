@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Modules\People\Actions;
 
 use App\Modules\People\Admission;
-use App\Modules\People\GuardianReuseToConfirm;
 use App\Modules\People\Models\Student;
 use App\Modules\People\NestedFieldError;
 use App\Modules\People\Questionnaires\Definition;
@@ -43,11 +42,7 @@ final readonly class AdmitStudent
     {
         $this->current->require();
 
-        return DB::transaction(fn (): Student => $this->admit(new Admission(
-            $admission->student, $admission->guardians ?? [], $admission->primary, $admission->confirmed,
-            $admission->emergencyContacts ?? [], true, $admission->section, $admission->joinedOn, $admission->answers,
-            $admission->answerDetails,
-        )));
+        return DB::transaction(fn (): Student => $this->admit($admission->forSave()));
     }
 
     /** Runs the parts given, as handle() would, then rolls everything back. Throws the refusal handle() would. */
@@ -62,13 +57,12 @@ final readonly class AdmitStudent
                 throw new CheckedRollback;
             });
         } catch (CheckedRollback) {
-            // Checked, and nothing kept.
         }
     }
 
     private function admit(Admission $admission): Student
     {
-        $student = self::part('student', fn (): Student => $this->saveStudent->handle($admission->student));
+        $student = NestedFieldError::within('student', fn (): Student => $this->saveStudent->handle($admission->student));
 
         if ($admission->guardians !== null) {
             $this->saveGuardians->handle($student, $admission->guardians, $admission->primary, $admission->confirmed);
@@ -88,34 +82,15 @@ final readonly class AdmitStudent
             $on = FieldInput::date($admission->joinedOn, new FieldError('enrolment.joined_on', 'people.admission.joined_on_invalid'))
                 ?? throw new FieldError('enrolment.joined_on', 'people.admission.joined_on_required');
 
-            self::part('enrolment', fn () => $this->enrolStudent->handle($student, $section, CarbonImmutable::parse($on)));
+            NestedFieldError::within('enrolment', fn () => $this->enrolStudent->handle($student, $section, CarbonImmutable::parse($on)));
         }
 
         // The questionnaire may be skipped (filled in later from its tab): nothing given starts no response.
         if ($admission->answers !== null && ($admission->answers !== [] || $admission->answerDetails !== [])) {
             $answers = $admission->answers;
-            self::part('questionnaire', fn () => $this->saveQuestionnaire->handle($student, Definition::current()->key(), $answers, $admission->answerDetails));
+            NestedFieldError::within('questionnaire', fn () => $this->saveQuestionnaire->handle($student, Definition::current()->key(), $answers, $admission->answerDetails));
         }
 
         return $student;
-    }
-
-    /**
-     * Runs one part's Action; its FieldError comes back with the part's prefix.
-     *
-     * @template TResult
-     *
-     * @param  \Closure(): TResult  $action
-     * @return TResult
-     */
-    private static function part(string $part, \Closure $action): mixed
-    {
-        try {
-            return $action();
-        } catch (GuardianReuseToConfirm|NestedFieldError $e) {
-            throw $e;
-        } catch (FieldError $e) {
-            throw NestedFieldError::in($part, $e);
-        }
     }
 }

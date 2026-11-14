@@ -363,11 +363,7 @@ class Form extends Component
     /** One tab of the student's own fields; its refusals named as the add form names them (`student.{field}`). */
     private function saveStudentFields(Student $student, string $tab): Student
     {
-        try {
-            return app(SaveStudent::class)->handle($this->studentData([$tab]), $student);
-        } catch (FieldError $e) {
-            throw NestedFieldError::in('student', $e);
-        }
+        return NestedFieldError::within('student', fn (): Student => app(SaveStudent::class)->handle($this->studentData([$tab]), $student));
     }
 
     /**

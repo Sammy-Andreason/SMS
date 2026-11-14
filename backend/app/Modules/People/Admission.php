@@ -40,4 +40,21 @@ final readonly class Admission
         public ?array $answers = null,
         public array $answerDetails = [],
     ) {}
+
+    /** Every part as reached, for the save: a part not given is empty, and the enrolment is required. */
+    public function forSave(): self
+    {
+        return new self(
+            student: $this->student,
+            guardians: $this->guardians ?? [],
+            primary: $this->primary,
+            confirmed: $this->confirmed,
+            emergencyContacts: $this->emergencyContacts ?? [],
+            enrolment: true,
+            section: $this->section,
+            joinedOn: $this->joinedOn,
+            answers: $this->answers,
+            answerDetails: $this->answerDetails,
+        );
+    }
 }

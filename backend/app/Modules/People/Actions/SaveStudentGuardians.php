@@ -65,17 +65,19 @@ final readonly class SaveStudentGuardians
         }
 
         return DB::transaction(function () use ($student, $parsed, $primary, $confirmed): array {
-            // Who holds each slot: as stored, then as saved by this call.
+            // Who is in each slot, as stored (one read); then who holds each, as saved by this call.
+            $inSlots = GuardianStudent::query()->where('student_id', $student->id)->whereNotNull('role')->with('guardian')->get()
+                ->keyBy('role')->map(fn (GuardianStudent $link): ?Guardian => $link->guardian);
             $holders = [];
-            foreach (GuardianStudent::query()->where('student_id', $student->id)->whereNotNull('role')->get() as $link) {
-                if ($link->role !== null) {
-                    $holders[$link->role->value] = $link->guardian_id;
+            foreach ($inSlots as $slot => $guardian) {
+                if ($guardian !== null) {
+                    $holders[(string) $slot] = $guardian->id;
                 }
             }
 
             $saved = [];
             foreach ($parsed as [$role, $fields]) {
-                $saved[$role->value] = $this->saveSlot($student, $role, $fields, $primary, $confirmed[$role->value] ?? null, $holders);
+                $saved[$role->value] = $this->saveSlot($student, $role, $fields, $inSlots->get($role->value), $primary, $confirmed[$role->value] ?? null, $holders);
                 $holders[$role->value] = $saved[$role->value]->id;
             }
 
@@ -85,20 +87,20 @@ final readonly class SaveStudentGuardians
 
     /**
      * @param  array<array-key, mixed>  $fields
+     * @param  Guardian|null  $inSlot  the guardian stored in this slot, if any
      * @param  array<string, string>  $holders  slot => the guardian in it (stored, or saved earlier in this call)
      */
-    private function saveSlot(Student $student, GuardianRole $role, array $fields, ?string $primary, mixed $confirmed, array $holders): Guardian
+    private function saveSlot(Student $student, GuardianRole $role, array $fields, ?Guardian $inSlot, ?string $primary, mixed $confirmed, array $holders): Guardian
     {
         $relationship = $fields['relationship'] ?? null;
         unset($fields['relationship']);
+        // SaveGuardian's fields, keyed by name as it takes them.
         $data = [];
         foreach ($fields as $key => $value) {
             $data[(string) $key] = $value;
         }
 
-        $inSlot = GuardianStudent::query()->where('student_id', $student->id)->where('role', $role)->first()?->guardian;
-
-        try {
+        return NestedFieldError::within('guardians.'.$role->value, function () use ($student, $role, $data, $inSlot, $holders, $confirmed, $primary, $relationship): Guardian {
             $guardian = $this->saveGuardian->handle($data, $inSlot);
 
             // The contacts or CID given belong to the person in another of this student's slots (a slot filled in
@@ -120,13 +122,9 @@ final readonly class SaveStudentGuardians
                 $role,
                 is_string($relationship) ? $relationship : null,
             );
-        } catch (GuardianReuseToConfirm $e) {
-            throw $e;
-        } catch (FieldError $e) {
-            throw NestedFieldError::in('guardians.'.$role->value, $e);
-        }
 
-        return $guardian;
+            return $guardian;
+        });
     }
 
     /**
