@@ -18,10 +18,10 @@ final readonly class Money
     public const int CHHETRUM_PER_NGULTRUM = 100;
 
     /** What a person types: whole ngultrum, plain or grouped by thousands or by lakh, and up to two decimals. */
-    private const string TYPED = '/^(?<whole>\d+|\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})+,\d{3})(?:\.(?<fraction>\d{1,2}))?$/';
+    private const string TYPED = '/^(?<whole>\d+|\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})+,\d{3})(?:\.(?<fraction>\d{1,2}))?$/D';
 
     /** A rate as numeric(9,6) stores it: a plain decimal, at most three whole digits and six places. */
-    private const string RATE = '/^\d{1,3}(?:\.\d{1,6})?$/';
+    private const string RATE = '/^\d{1,3}(?:\.\d{1,6})?$/D';
 
     private function __construct(public int $chhetrum) {}
 

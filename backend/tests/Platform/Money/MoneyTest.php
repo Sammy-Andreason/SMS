@@ -72,7 +72,7 @@ it('rounds a percentage half-up to the ngultrum', function (): void {
         ->and(Money::chhetrum(-199)->roundTo(RoundingMode::DownNgultrum)->chhetrum)->toBe(-100);
 
     // A rate is a plain decimal of at most six places, never negative, never a float or an exponent.
-    foreach (['-0.1', '0.1234567', '1e3', '', 'abc', ' 0.5', '.5'] as $rate) {
+    foreach (['-0.1', '0.1234567', '1e3', '', 'abc', ' 0.5', '.5', "0.5\n"] as $rate) {
         expect(fn () => $tuition->percentage($rate, RoundingMode::HalfUpNgultrum))->toThrow(InvalidArgumentException::class, null, $rate);
     }
     expect(fn () => Money::chhetrum(PHP_INT_MAX)->percentage('2', RoundingMode::HalfUpChhetrum))->toThrow(OverflowException::class);
@@ -98,7 +98,7 @@ it('formats and parses ngultrum', function (): void {
         ->and(Money::parse('0')->isZero())->toBeTrue()
         ->and(Money::parse(Money::chhetrum(1_234_567_805)->formatPlain())->chhetrum)->toBe(1_234_567_805);
 
-    foreach (['', ' ', '-5', '14000.505', '14k', 'Nu. 14', '1,4,000', '14,0000', '1,400,00', ',14', '14,', '14.', '.5', '1e3', '99999999999999999'] as $typed) {
+    foreach (['', ' ', '-5', '14000.505', '14k', 'Nu. 14', '1,4,000', '14,0000', '1,400,00', ',14', '14,', '14.', '.5', '1e3', "14\n5", '99999999999999999'] as $typed) {
         expect(fn () => Money::parse($typed))->toThrow(InvalidAmount::class, null, $typed);
     }
 });
