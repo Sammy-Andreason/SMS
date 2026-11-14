@@ -15,6 +15,7 @@ use Illuminate\Database\Eloquent\Model;
  *    nothing else writes no row;
  *  - `{morph}.archived` instead of `.updated` (never both) when archived_at goes from null to set, or status
  *    changes to one of auditArchivedStatuses(); before/after still carry the whole diff;
+ *  - `{morph}.restored` instead of `.updated` when archived_at goes from set back to null (owner decision O17);
  *  - `{morph}.deleted`  before = the row, for hard deletes (e.g. a role taken off a staff member).
  *
  * `{morph}` is the model's morph-map alias (requireMorphMap makes a class name impossible). Attributes named by
@@ -58,7 +59,11 @@ trait Auditable
             }
 
             $model->auditWrite(
-                $model->auditIsArchive($before, $changes) ? 'archived' : 'updated',
+                match (true) {
+                    $model->auditIsArchive($before, $changes) => 'archived',
+                    $model->auditIsRestore($before, $changes) => 'restored',
+                    default => 'updated',
+                },
                 $model->auditValues($before),
                 $model->auditValues($changes),
             );
@@ -171,6 +176,18 @@ trait Auditable
         }
 
         return $values;
+    }
+
+    /**
+     * archived_at cleared. (A status leaving auditArchivedStatuses() stays `.updated`: a student's return is the
+     * re-admission Action's own event.)
+     *
+     * @param  array<string, mixed>  $before
+     * @param  array<string, mixed>  $changes
+     */
+    private function auditIsRestore(array $before, array $changes): bool
+    {
+        return array_key_exists('archived_at', $changes) && $before['archived_at'] !== null && $changes['archived_at'] === null;
     }
 
     /**

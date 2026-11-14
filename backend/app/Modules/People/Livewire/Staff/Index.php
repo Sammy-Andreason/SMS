@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\People\Livewire\Staff;
 
 use App\Modules\People\Actions\ArchiveStaff;
+use App\Modules\People\Actions\RestoreStaff;
 use App\Modules\People\Models\Staff;
 use App\Platform\Authorization\Role;
 use App\Platform\Tenancy\CurrentSchool;
@@ -20,7 +21,7 @@ use Livewire\Component;
 
 /**
  * `/staff`: the school's staff with their contacts and roles; active staff unless the status filter says
- * otherwise. Archive asks for a reason, which goes on the audit event. Nothing here says whether a person can sign
+ * otherwise. Archive and Restore (on an archived row, O17) ask for a reason, which goes on the audit event. Nothing here says whether a person can sign
  * in, or is known to any other school.
  */
 #[Layout('ui::layouts.school')]
@@ -85,6 +86,11 @@ class Index extends Component
                 ->tone('danger')
                 ->visible(fn (Staff $row): bool => $row->archived_at === null)
                 ->handle(fn (Staff $row, ?string $reason) => app(ArchiveStaff::class)->handle($row, $reason)),
+            RowAction::make('restore', 'people.staff.restore')
+                ->permission('people.staff.manage')
+                ->confirm('people.staff.restore_confirm', reason: true)
+                ->visible(fn (Staff $row): bool => $row->archived_at !== null)
+                ->handle(fn (Staff $row, ?string $reason) => app(RestoreStaff::class)->handle($row, $reason)),
         ];
     }
 

@@ -618,3 +618,62 @@ it('asks which year could be reopened only for someone who may reopen one', func
     expect($asked($facilitator))->toBe(0)
         ->and($asked($admin))->toBeGreaterThan(0);
 });
+
+// --- Owner decision O17: Restore --------------------------------------------------------------------------------
+
+it('restores an archived class and an archived subject after confirming, audited, and back in the pickers', function (): void {
+    [$a] = twoSchools();
+    ActsInSchool::setupAdmin($a);
+    AcademicYear::factory()->current()->create();
+    $class = SchoolClass::factory()->create(['name' => 'Retired', 'archived_at' => '2026-01-01 00:00:00']);
+    $subject = Subject::factory()->create(['name' => 'Latin', 'archived_at' => '2026-01-01 00:00:00']);
+    $target = SchoolClass::factory()->create();
+
+    $classes = Livewire::test(ClassIndex::class)->assertSee(__('school.setup.classes.restore'))
+        ->call('askRowAction', 'restore', $class->id)
+        ->assertSee(__('school.setup.classes.restore_confirm'));
+    // Nothing changes until it is confirmed.
+    expect($class->fresh()?->archived_at)->not->toBeNull();
+    $classes->call('confirmRowAction')->assertHasNoErrors();
+
+    Livewire::test(SubjectIndex::class)->call('askRowAction', 'restore', $subject->id)
+        ->assertSee(__('school.setup.subjects.restore_confirm'))
+        ->call('confirmRowAction')->assertHasNoErrors();
+
+    expect($class->fresh()?->archived_at)->toBeNull()
+        ->and($subject->fresh()?->archived_at)->toBeNull()
+        ->and(dbStrings('select action from audit_events where subject_id = ?', [$class->id]))->toContain('school.class.restored')
+        ->and(dbStrings('select action from audit_events where subject_id = ?', [$subject->id]))->toContain('school.subject.restored')
+        ->and(setupOptions(Livewire::test(SectionForm::class), 'classes'))->toHaveKey($class->id)
+        ->and(setupOptions(Livewire::test(ClassSubjects::class, ['class' => $target]), 'options'))->toHaveKey($subject->id);
+});
+
+it('offers Restore only on archived classes and subjects, refuses it on active ones and without the permission', function (): void {
+    [$a] = twoSchools();
+    $admin = ActsInSchool::userWithRole($a, Role::SchoolAdmin);
+    $facilitator = ActsInSchool::userWithRole($a, Role::Facilitator);
+    ActsInSchool::signedIn($a, $admin);
+    $rows = [
+        ClassIndex::class => [SchoolClass::factory()->create(), SchoolClass::factory()->create(['archived_at' => '2026-01-01 00:00:00'])],
+        SubjectIndex::class => [Subject::factory()->create(), Subject::factory()->create(['archived_at' => '2026-01-01 00:00:00'])],
+    ];
+
+    foreach ($rows as $screen => [$active, $archived]) {
+        ActsInSchool::signedIn($a, $admin);
+        $html = Livewire::test($screen)->html();
+        expect($html)->toContain("askRowAction('restore', '{$archived->id}')")
+            ->and($html)->not->toContain("askRowAction('restore', '{$active->id}')")
+            ->and($html)->toContain("askRowAction('archive', '{$active->id}')")
+            ->and($html)->not->toContain("askRowAction('archive', '{$archived->id}')");
+        Livewire::test($screen)->call('runRowAction', 'restore', $active->id)->assertForbidden();
+
+        // A facilitator sees the list, is offered nothing, and is refused on a row Restore applies to.
+        ActsInSchool::signedIn($a, $facilitator);
+        Livewire::test($screen)->assertDontSee("askRowAction('restore'", false);
+        Livewire::test($screen)->call('runRowAction', 'restore', $archived->id)->assertForbidden();
+        Livewire::test($screen)->call('askRowAction', 'restore', $archived->id)->assertForbidden();
+
+        expect($archived->fresh()?->archived_at)->not->toBeNull()
+            ->and($active->fresh()?->archived_at)->toBeNull();
+    }
+});

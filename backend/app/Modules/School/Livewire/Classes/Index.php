@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\School\Livewire\Classes;
 
 use App\Modules\School\Actions\ArchiveClass;
+use App\Modules\School\Actions\RestoreClass;
 use App\Modules\School\Models\SchoolClass;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Ui\Forms\RequiresPermission;
@@ -17,7 +18,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Livewire\Attributes\Layout;
 use Livewire\Component;
 
-/** `/setup/classes`: the school's permanent classes in display order, with Subjects and Archive. */
+/** `/setup/classes`: the school's permanent classes in display order, with Subjects, Archive and (on an archived row) Restore. */
 #[Layout('ui::layouts.school')]
 class Index extends Component
 {
@@ -65,6 +66,11 @@ class Index extends Component
                 ->tone('danger')
                 ->visible(fn (SchoolClass $row): bool => $row->archived_at === null)
                 ->handle(fn (SchoolClass $row) => app(ArchiveClass::class)->handle($row)),
+            RowAction::make('restore', 'school.setup.classes.restore')
+                ->permission('school.class.manage')
+                ->confirm('school.setup.classes.restore_confirm')
+                ->visible(fn (SchoolClass $row): bool => $row->archived_at !== null)
+                ->handle(fn (SchoolClass $row) => app(RestoreClass::class)->handle($row)),
         ];
     }
 

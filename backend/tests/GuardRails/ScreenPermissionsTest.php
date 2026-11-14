@@ -113,9 +113,12 @@ it('refuses every row action of every kit table to a role that may only view the
             'AcademicYears.make_current' => 'school.year.manage',
             'AcademicYears.reopen' => 'school.year.reopen',
             'Classes.archive' => 'school.class.manage',
+            'Classes.restore' => 'school.class.manage',
             'Sections.void' => 'school.class.manage',
             'Staff.archive' => 'people.staff.manage',
+            'Staff.restore' => 'people.staff.manage',
             'Subjects.archive' => 'school.subject.manage',
+            'Subjects.restore' => 'school.subject.manage',
         ]);
 });
 

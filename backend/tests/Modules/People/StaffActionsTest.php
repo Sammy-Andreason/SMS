@@ -3,10 +3,12 @@
 declare(strict_types=1);
 
 use App\Modules\People\Actions\ArchiveStaff;
+use App\Modules\People\Actions\RestoreStaff;
 use App\Modules\People\Actions\SaveStaff;
 use App\Modules\People\Models\Staff;
 use App\Modules\People\Models\StaffRole;
 use App\Platform\Authorization\Role;
+use App\Platform\Authorization\SchoolAccess;
 use App\Platform\Http\FieldError;
 use App\Platform\Identity\IdentityBinder;
 use App\Platform\Identity\LoginCodeService;
@@ -352,4 +354,27 @@ it('can give every role but support through school records', function (): void {
     }
 
     expect(ActsInSchool::grantableRoles())->toBe($expected)->toHaveCount(count(Role::cases()) - 1);
+});
+
+it('restores an archived staff member: the date is cleared, the login is bound again and it is audited', function (): void {
+    [$a] = twoSchools();
+    $user = ActsInSchool::userWithRole($a, Role::Facilitator, 'restored@example.com');
+    ActsInSchool::userWithRole($a, Role::SchoolAdmin);
+    $staff = ActsInSchool::staffOf($a, 'restored@example.com');
+
+    inSchool($a, fn () => app(ArchiveStaff::class)->handle($staff));
+    expect(bindingsIn($a))->not->toContain(['user_id' => $user->id, 'kind' => 'staff', 'subject_id' => $staff->id, 'matched_on' => 'email'])
+        ->and(inSchool($a, fn (): bool => app(SchoolAccess::class)->resolve($user, $a)->isStaff()))->toBeFalse();
+
+    $restored = inSchool($a, fn (): Staff => app(RestoreStaff::class)->handle($staff, 'Came back'));
+
+    expect($restored->archived_at)->toBeNull()
+        ->and(bindingsIn($a))->toContain(['user_id' => $user->id, 'kind' => 'staff', 'subject_id' => $staff->id, 'matched_on' => 'email'])
+        ->and(inSchool($a, fn (): bool => app(SchoolAccess::class)->resolve($user, $a)->has(Role::Facilitator)))->toBeTrue()
+        ->and(inSchool($a, fn (): array => dbRows('select action, reason from audit_events where subject_id = ? and action = ?', [$staff->id, 'people.staff.restored'])))
+        ->toBe([['action' => 'people.staff.restored', 'reason' => 'Came back']]);
+
+    // Restoring a staff member who is not archived changes nothing and writes no event.
+    inSchool($a, fn () => app(RestoreStaff::class)->handle($restored, 'Again'));
+    expect(inSchool($a, fn (): array => dbStrings('select action from audit_events where subject_id = ? and action = ?', [$staff->id, 'people.staff.restored'])))->toHaveCount(1);
 });

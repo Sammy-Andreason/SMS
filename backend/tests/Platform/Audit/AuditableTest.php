@@ -184,3 +184,20 @@ it('writes a reason given with withAuditReason on that write\'s event only, then
         ['fixture.audited.updated', null],
     ])->and(eventsFor($other)[0]->reason)->toBeNull();
 });
+
+it('writes restored, not updated, when archived_at is cleared, with the reason', function (): void {
+    $thing = FixtureAudited::factory()->create(['name' => 'Alpha']);
+    $thing->update(['archived_at' => now()]);
+    $thing->archived_at = null;
+    $thing->withAuditReason('Archived by mistake')->save();
+
+    $events = eventsFor($thing);
+    $restored = $events[2];
+
+    // Archive has its own verb; so has its undo (owner decision O17). One event, carrying the diff.
+    expect(array_map(fn (AuditEvent $event): string => $event->action, $events))
+        ->toBe(['fixture.audited.created', 'fixture.audited.archived', 'fixture.audited.restored'])
+        ->and($restored->before)->toHaveKey('archived_at')
+        ->and($restored->after)->toBe(['archived_at' => null])
+        ->and($restored->reason)->toBe('Archived by mistake');
+});

@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\People\Actions\ArchiveStaff;
 use App\Modules\People\Livewire\Staff\Form as StaffForm;
 use App\Modules\People\Livewire\Staff\Index as StaffIndex;
 use App\Modules\People\Models\Staff;
@@ -277,4 +278,69 @@ it('keeps "All" statuses across a reload: the link carries a real value', functi
 
     // The reload (or a shared link) of the list with "All" chosen.
     http()->get("/s/{$a->slug}/staff?filterValues[status]=all")->assertOk()->assertSee('Kept Person')->assertSee('Gone Person');
+});
+
+// --- Owner decision O17: Restore --------------------------------------------------------------------------------
+
+it('restores an archived staff member with a reason on the audit event, and they can open the school again', function (): void {
+    [$a] = twoSchools();
+    $admin = ActsInSchool::userWithRole($a, Role::SchoolAdmin);
+    $leaver = ActsInSchool::userWithRole($a, Role::Facilitator, 'back@example.com');
+    $staff = ActsInSchool::staffOf($a, 'back@example.com');
+    inSchool($a, fn () => app(ArchiveStaff::class)->handle($staff, 'Left the school'));
+
+    // Archived: the school is closed to them, over real HTTP with the tenant middleware.
+    http()->actingAs($leaver, 'web')->get("/s/{$a->slug}")->assertForbidden();
+
+    ActsInSchool::signedIn($a, $admin);
+    $index = Livewire::test(StaffIndex::class)->set('filterValues.status', 'archived')
+        ->assertSee(__('people.staff.restore'))
+        ->call('askRowAction', 'restore', $staff->id)
+        ->assertSee(__('people.staff.restore_confirm'))
+        // Restore asks for a reason, as Archive does.
+        ->call('confirmRowAction');
+    $index->assertHasErrors(['reason']);
+    expect($staff->fresh()?->archived_at)->not->toBeNull();
+
+    $index->set('reason', 'Archived by mistake')->call('confirmRowAction')->assertHasNoErrors();
+    expect($staff->fresh()?->archived_at)->toBeNull()
+        ->and(dbRows('select action, reason from audit_events where subject_id = ? order by occurred_at, id', [$staff->id]))->toBe([
+            ['action' => 'people.staff.created', 'reason' => null],
+            ['action' => 'people.staff.archived', 'reason' => 'Left the school'],
+            ['action' => 'people.staff.restored', 'reason' => 'Archived by mistake'],
+        ]);
+    ActsInSchool::none();
+
+    // Their login is bound again through the usual reconciliation: the same person opens the school.
+    http()->actingAs($leaver, 'web')->get("/s/{$a->slug}")->assertOk();
+});
+
+it('offers Restore only on archived staff, refuses it on an active one and without the permission', function (): void {
+    [$a] = twoSchools();
+    $admin = ActsInSchool::userWithRole($a, Role::SchoolAdmin);
+    $principal = ActsInSchool::userWithRole($a, Role::Principal);
+    [$active, $archived] = inSchool($a, fn (): array => [
+        Staff::factory()->create(['name' => 'Active Person']),
+        Staff::factory()->create(['name' => 'Archived Person', 'archived_at' => '2026-01-01 00:00:00']),
+    ]);
+
+    ActsInSchool::signedIn($a, $admin);
+    $html = Livewire::test(StaffIndex::class)->set('filterValues.status', 'all')->html();
+    expect($html)->toContain("askRowAction('restore', '{$archived->id}')")
+        ->and($html)->not->toContain("askRowAction('restore', '{$active->id}')")
+        // And Archive only on the active one.
+        ->and($html)->toContain("askRowAction('archive', '{$active->id}')")
+        ->and($html)->not->toContain("askRowAction('archive', '{$archived->id}')");
+
+    Livewire::test(StaffIndex::class)->call('runRowAction', 'restore', $active->id, 'not archived at all')->assertForbidden();
+    ActsInSchool::none();
+
+    // A principal sees the list but is not offered Restore, and is refused on a row it applies to.
+    ActsInSchool::signedIn($a, $principal);
+    Livewire::test(StaffIndex::class)->set('filterValues.status', 'archived')->assertSee('Archived Person')->assertDontSee(__('people.staff.restore'));
+    Livewire::test(StaffIndex::class)->call('runRowAction', 'restore', $archived->id, 'not allowed here')->assertForbidden();
+    Livewire::test(StaffIndex::class)->call('askRowAction', 'restore', $archived->id)->assertForbidden();
+
+    expect($archived->fresh()?->archived_at)->not->toBeNull()
+        ->and(dbStrings('select action from audit_events where subject_id = ? and action = ?', [$archived->id, 'people.staff.restored']))->toBe([]);
 });

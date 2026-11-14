@@ -217,6 +217,8 @@
     "school.setup.classes.edit": "Edit class :name",
     "school.setup.classes.saved": "Class :name saved.",
     "school.setup.classes.archive": "Archive",
+    "school.setup.classes.restore": "Restore",
+    "school.setup.classes.restore_confirm": "Restore this class? It can take new sections again.",
     "school.setup.classes.archive_confirm": "Archive this class? It stays in past years' records but no new sections can be added to it.",
     "school.setup.sections.year": "Academic year",
     "school.setup.sections.class": "Class",
@@ -239,6 +241,8 @@
     "school.setup.subjects.edit": "Edit :name",
     "school.setup.subjects.saved": "Subject :name saved.",
     "school.setup.subjects.archive": "Archive",
+    "school.setup.subjects.restore": "Restore",
+    "school.setup.subjects.restore_confirm": "Restore this subject? It is offered to classes again.",
     "school.setup.subjects.archive_confirm": "Archive this subject? Classes that have it keep it, but it is no longer offered for new choices.",
     "school.setup.class_subjects.title": "Subjects for class :class",
     "school.setup.class_subjects.label": "Subjects taught",
@@ -265,6 +269,8 @@
     "people.staff.edit": "Edit :name",
     "people.staff.saved": "Staff member :name saved.",
     "people.staff.archive": "Archive",
+    "people.staff.restore": "Restore",
+    "people.staff.restore_confirm": "Restore this staff member? They can sign in to this school again with the roles they had.",
     "people.staff.archive_confirm": "Archive this staff member? Their records stay, and they can no longer sign in to this school.",
     "school.class.subject_archived": "That subject is archived. Choose a subject that is still in use."
 }

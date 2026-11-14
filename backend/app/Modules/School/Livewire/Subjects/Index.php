@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\School\Livewire\Subjects;
 
 use App\Modules\School\Actions\ArchiveSubject;
+use App\Modules\School\Actions\RestoreSubject;
 use App\Modules\School\Models\Subject;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Ui\Forms\RequiresPermission;
@@ -17,7 +18,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Livewire\Attributes\Layout;
 use Livewire\Component;
 
-/** `/setup/subjects`: the school's subjects, with Archive. Which classes take each is set per class. */
+/** `/setup/subjects`: the school's subjects, with Archive and (on an archived row) Restore. Which classes take each is set per class. */
 #[Layout('ui::layouts.school')]
 class Index extends Component
 {
@@ -62,6 +63,11 @@ class Index extends Component
                 ->tone('danger')
                 ->visible(fn (Subject $row): bool => $row->archived_at === null)
                 ->handle(fn (Subject $row) => app(ArchiveSubject::class)->handle($row)),
+            RowAction::make('restore', 'school.setup.subjects.restore')
+                ->permission('school.subject.manage')
+                ->confirm('school.setup.subjects.restore_confirm')
+                ->visible(fn (Subject $row): bool => $row->archived_at !== null)
+                ->handle(fn (Subject $row) => app(RestoreSubject::class)->handle($row)),
         ];
     }
 
