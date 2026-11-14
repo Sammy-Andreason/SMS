@@ -4,11 +4,14 @@ declare(strict_types=1);
 
 namespace App\Modules\People\Actions;
 
+use App\Modules\People\Dzongkhag;
 use App\Modules\People\EnrolmentStatus;
 use App\Modules\People\Gender;
 use App\Modules\People\Models\Enrolment;
 use App\Modules\People\Models\EnrolmentPlacement;
 use App\Modules\People\Models\Student;
+use App\Modules\People\Questionnaires\Definition;
+use App\Modules\People\Questionnaires\Question;
 use App\Modules\People\StudentStatus;
 use App\Modules\People\Support\CidHasher;
 use App\Modules\People\UpcomingEnrolmentChoice;
@@ -24,6 +27,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
+use LogicException;
 
 /**
  * Creates or updates a student of the current school in one transaction, and brings their login bindings in
@@ -37,6 +41,14 @@ use Illuminate\Support\Facades\DB;
  *  - date_of_birth: Y-m-d or blank; gender: male|female|other or blank;
  *  - cid: free text (owner decision O10: a Bhutanese CID, a passport or a permit number alike), spaces ignored,
  *    at most 32 characters; blank means none; stored encrypted with a blind index, unique within the school;
+ *  - the admission form's fields (ARCHITECTURE 3.15), each text trimmed, blank means none: nationality, religion,
+ *    home_language, previous_school, previous_grade, present_village, present_gewog, permanent_village,
+ *    permanent_gewog (at most 255 characters); office_remarks (at most 2000); emis_code and application_no (at most
+ *    255, each unique within the school); application_date (Y-m-d); present_dzongkhag and permanent_dzongkhag (a
+ *    Dzongkhag value); passport_no (spaces kept, at most 32 characters, stored encrypted, never logged);
+ *  - allergies: the admission form's allergy note, at most 2000 characters, blank means none. It is not a column:
+ *    it is saved as the allergy answer of the current questionnaire definition (SaveQuestionnaire, in the same
+ *    transaction, encrypted with the health answers), which keeps has_allergy_note in line;
  *  - login_enabled: true only while the student has an email or a phone (PRD 6.2);
  *  - status: active|left;
  *  - left_on: Y-m-d or blank, the leaving date. A value that is not a date is refused on any save; the date is
@@ -61,11 +73,18 @@ final readonly class SaveStudent
     /** The longest CID stored, counted after spaces are removed. */
     public const int CID_MAX = 32;
 
+    /** The longest passport number stored. */
+    public const int PASSPORT_MAX = 32;
+
+    /** The longest office remark stored. */
+    public const int REMARKS_MAX = 2000;
+
     public function __construct(
         private CurrentSchool $current,
         private IdentityBinder $binder,
         private SchoolClock $clock,
         private VoidEnrolment $voidEnrolment,
+        private SaveQuestionnaire $saveQuestionnaire,
     ) {}
 
     /**
@@ -79,9 +98,20 @@ final readonly class SaveStudent
         $attributes = self::attributes($data, $student->exists);
         $leftOn = FieldInput::date($data['left_on'] ?? null, new FieldError('left_on', 'people.student.left_on_invalid'));
         $upcomingChoice = $data['upcoming_enrolment'] ?? null;
+        $allergies = array_key_exists('allergies', $data)
+            ? ['value' => FieldInput::text($data['allergies'], new FieldError('allergies', 'people.student.allergies_invalid'), Question::TEXT_MAX)]
+            : null;
 
         try {
-            return DB::transaction(fn (): Student => $this->save($student, $attributes, $leftOn, $upcomingChoice));
+            return DB::transaction(function () use ($student, $attributes, $leftOn, $upcomingChoice, $allergies): Student {
+                $student = $this->save($student, $attributes, $leftOn, $upcomingChoice);
+
+                if ($allergies !== null) {
+                    $this->saveAllergies($student, $allergies['value']);
+                }
+
+                return $student;
+            });
         } catch (UniqueConstraintViolationException $e) {
             // Another save took the number or the CID between this one's check and its write; the transaction has
             // rolled back. Answer as the check would have.
@@ -98,6 +128,8 @@ final readonly class SaveStudent
         return match ($constraint) {
             'students_school_id_cid_hash_unique' => new FieldError('cid', 'people.student.cid_taken'),
             'students_school_id_admission_no_unique' => new FieldError('admission_no', 'people.student.admission_no_taken'),
+            'students_school_id_emis_code_unique' => new FieldError('emis_code', 'people.student.emis_code_taken'),
+            'students_school_id_application_no_unique' => new FieldError('application_no', 'people.student.application_no_taken'),
             default => null,
         };
     }
@@ -110,6 +142,21 @@ final readonly class SaveStudent
         $admissionNo = $attributes['admission_no'] ?? null;
         if (is_string($admissionNo) && Student::query()->where('admission_no', $admissionNo)->whereKeyNot($student->getKey())->exists()) {
             throw new FieldError('admission_no', 'people.student.admission_no_taken');
+        }
+
+        $emisCode = $attributes['emis_code'] ?? null;
+        if (is_string($emisCode) && Student::query()->where('emis_code', $emisCode)->whereKeyNot($student->getKey())->exists()) {
+            throw new FieldError('emis_code', 'people.student.emis_code_taken');
+        }
+
+        $applicationNo = $attributes['application_no'] ?? null;
+        if (is_string($applicationNo) && Student::query()->where('application_no', $applicationNo)->whereKeyNot($student->getKey())->exists()) {
+            throw new FieldError('application_no', 'people.student.application_no_taken');
+        }
+
+        if (array_key_exists('passport_no', $attributes) && $student->exists && $attributes['passport_no'] === $student->passport_no) {
+            // Unchanged: keep the stored ciphertext rather than re-encrypt it.
+            unset($attributes['passport_no']);
         }
 
         if (array_key_exists('cid', $attributes)) {
@@ -156,6 +203,15 @@ final readonly class SaveStudent
         $this->binder->contactChanged(SubjectKind::Student, $student->id, null, null, $student->email, $student->phone);
 
         return $student;
+    }
+
+    /** The admission form's allergy note, as the current questionnaire's allergy answer. */
+    private function saveAllergies(Student $student, ?string $allergies): void
+    {
+        $definition = Definition::current();
+        [$section, $question] = $definition->allergyQuestion() ?? throw new LogicException("Questionnaire [{$definition->key()}] has no allergy question.");
+
+        $this->saveQuestionnaire->handle($student, $definition->key(), [$section => [$question => $allergies]]);
     }
 
     /**
@@ -296,6 +352,49 @@ final readonly class SaveStudent
             }
 
             $attributes['cid'] = $cid === '' ? null : $cid;
+        }
+
+        $texts = [
+            'nationality' => new FieldError('nationality', 'people.student.nationality_invalid'),
+            'religion' => new FieldError('religion', 'people.student.religion_invalid'),
+            'home_language' => new FieldError('home_language', 'people.student.home_language_invalid'),
+            'previous_school' => new FieldError('previous_school', 'people.student.previous_school_invalid'),
+            'previous_grade' => new FieldError('previous_grade', 'people.student.previous_grade_invalid'),
+            'emis_code' => new FieldError('emis_code', 'people.student.emis_code_invalid'),
+            'application_no' => new FieldError('application_no', 'people.student.application_no_invalid'),
+            'present_village' => new FieldError('present_village', 'people.student.village_invalid'),
+            'present_gewog' => new FieldError('present_gewog', 'people.student.gewog_invalid'),
+            'permanent_village' => new FieldError('permanent_village', 'people.student.village_invalid'),
+            'permanent_gewog' => new FieldError('permanent_gewog', 'people.student.gewog_invalid'),
+        ];
+        foreach ($texts as $field => $invalid) {
+            if (array_key_exists($field, $data)) {
+                $attributes[$field] = FieldInput::text($data[$field], $invalid);
+            }
+        }
+
+        if (array_key_exists('office_remarks', $data)) {
+            $attributes['office_remarks'] = FieldInput::text($data['office_remarks'], new FieldError('office_remarks', 'people.student.office_remarks_invalid'), self::REMARKS_MAX);
+        }
+
+        if (array_key_exists('passport_no', $data)) {
+            // Never echoed: the FieldError is built before the value is read.
+            $attributes['passport_no'] = FieldInput::text($data['passport_no'], new FieldError('passport_no', 'people.student.passport_no_invalid'), self::PASSPORT_MAX);
+        }
+
+        if (array_key_exists('application_date', $data)) {
+            $attributes['application_date'] = FieldInput::date($data['application_date'], new FieldError('application_date', 'people.student.application_date_invalid'));
+        }
+
+        $dzongkhags = [
+            'present_dzongkhag' => new FieldError('present_dzongkhag', 'people.student.dzongkhag_invalid'),
+            'permanent_dzongkhag' => new FieldError('permanent_dzongkhag', 'people.student.dzongkhag_invalid'),
+        ];
+        foreach ($dzongkhags as $field => $invalid) {
+            if (array_key_exists($field, $data)) {
+                $value = $data[$field];
+                $attributes[$field] = $value === null || $value === '' ? null : FieldInput::enum($value, Dzongkhag::class, $invalid);
+            }
         }
 
         if (array_key_exists('login_enabled', $data)) {

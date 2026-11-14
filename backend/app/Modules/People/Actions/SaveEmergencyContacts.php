@@ -1,0 +1,108 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\People\Actions;
+
+use App\Modules\People\Models\Student;
+use App\Modules\People\Models\StudentEmergencyContact;
+use App\Platform\Http\FieldError;
+use App\Platform\Http\FieldInput;
+use App\Platform\Tenancy\CurrentSchool;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * Sets exactly who a student's emergency contacts are (the admission form's section F), in one transaction: at
+ * most MAX, each with a name and a phone (normalised as every phone is) and optionally a relationship. A contact
+ * given twice counts once.
+ *
+ * The set is replaced the way SyncClassSubjects replaces a class's subjects (ARCHITECTURE 3.4, the one exception to
+ * "no deletes from a screen"): a row whose name, relationship and phone are all still given is kept, so its history
+ * is not rewritten; every other row is deleted through the model, so the audit records `.deleted`; the rest are
+ * created. These phones never become sign-in contacts (no identity lookup reads the table).
+ *
+ * Each $contacts entry: name (required), phone (required), relationship (blank means none). Refusals are
+ * FieldErrors on emergency_contacts (too many, or an entry that is not a list of fields) or on
+ * "emergency_contacts.{index}.{field}", thrown before anything is written.
+ */
+final readonly class SaveEmergencyContacts
+{
+    /** The most emergency contacts a student has (the paper form has room for one; screens offer a few). */
+    public const int MAX = 3;
+
+    public function __construct(private CurrentSchool $current) {}
+
+    /**
+     * Typed loosely on purpose: the contacts come from a screen, and each is checked before any query.
+     *
+     * @param  array<mixed>  $contacts
+     * @return list<StudentEmergencyContact> the student's contacts after the save, oldest first
+     */
+    public function handle(Student $student, array $contacts): array
+    {
+        $this->current->require();
+
+        $wanted = self::parse($contacts);
+
+        return DB::transaction(function () use ($student, $wanted): array {
+            $existing = StudentEmergencyContact::query()->where('student_id', $student->id)->orderBy('id')->lockForUpdate()->get();
+
+            $kept = [];
+            foreach ($existing as $row) {
+                $key = self::key($row->name, $row->relationship, $row->phone);
+
+                if (isset($wanted[$key]) && ! isset($kept[$key])) {
+                    $kept[$key] = true;
+                } else {
+                    $row->delete();
+                }
+            }
+
+            foreach ($wanted as $key => $contact) {
+                if (! isset($kept[$key])) {
+                    StudentEmergencyContact::query()->create(['student_id' => $student->id, ...$contact]);
+                }
+            }
+
+            return array_values(StudentEmergencyContact::query()->where('student_id', $student->id)->orderBy('id')->get()->all());
+        });
+    }
+
+    /**
+     * @param  array<mixed>  $contacts
+     * @return array<string, array{name: string, relationship: string|null, phone: string}> by key, in the given order
+     */
+    private static function parse(array $contacts): array
+    {
+        if (! array_is_list($contacts)) {
+            throw new FieldError('emergency_contacts', 'people.emergency_contact.invalid');
+        }
+
+        if (count($contacts) > self::MAX) {
+            throw new FieldError('emergency_contacts', 'people.emergency_contact.too_many');
+        }
+
+        $wanted = [];
+        foreach ($contacts as $index => $contact) {
+            if (! is_array($contact)) {
+                throw new FieldError('emergency_contacts', 'people.emergency_contact.invalid');
+            }
+
+            $nameMissing = new FieldError("emergency_contacts.{$index}.name", 'people.emergency_contact.name_required');
+            $phoneMissing = new FieldError("emergency_contacts.{$index}.phone", 'people.emergency_contact.phone_required');
+
+            $name = FieldInput::text($contact['name'] ?? null, $nameMissing) ?? throw $nameMissing;
+            $phone = FieldInput::phone($contact['phone'] ?? null, new FieldError("emergency_contacts.{$index}.phone", 'people.emergency_contact.phone_invalid')) ?? throw $phoneMissing;
+            $relationship = FieldInput::text($contact['relationship'] ?? null, new FieldError("emergency_contacts.{$index}.relationship", 'people.emergency_contact.relationship_invalid'));
+
+            $wanted[self::key($name, $relationship, $phone)] = ['name' => $name, 'relationship' => $relationship, 'phone' => $phone];
+        }
+
+        return $wanted;
+    }
+
+    private static function key(string $name, ?string $relationship, string $phone): string
+    {
+        return json_encode([$name, $relationship, $phone], JSON_THROW_ON_ERROR);
+    }
+}

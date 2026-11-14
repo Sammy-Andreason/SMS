@@ -30,30 +30,30 @@ it('grants facilitator app.sections.view and denies people.staff.manage', functi
 
 it('maps every role exactly as Stage 1 specifies', function (): void {
     $admin = [
-        'people.enrolment.promote', 'people.staff.manage', 'people.staff.view', 'people.student.import',
-        'people.student.manage', 'people.student.readmit', 'people.student.view', 'platform.support.manage',
+        'people.enrolment.promote', 'people.staff.manage', 'people.staff.view', 'people.student.health.view',
+        'people.student.import', 'people.student.manage', 'people.student.readmit', 'people.student.view', 'platform.support.manage',
         'school.class.manage', 'school.section.edit_closed', 'school.structure.view', 'school.subject.manage',
         'school.year.manage', 'school.year.reopen',
     ];
 
     expect(registry()->map())->toBe([
         'school_admin' => $admin,
-        'principal' => ['people.staff.view', 'people.student.view', 'school.structure.view'],
+        'principal' => ['people.staff.view', 'people.student.health.view', 'people.student.view', 'school.structure.view'],
         'accountant' => ['school.structure.view'],
         'facilitator' => ['app.sections.view', 'people.student.view', 'school.structure.view'],
         'librarian' => ['school.structure.view'],
         'parent' => ['app.children.view'],
         'student' => ['app.student.self'],
         // Reopening a year, re-admitting a student and changing a closed year's sections are the school admin's
-        // own (owner decisions O11, O14, O18).
-        'support' => array_values(array_diff($admin, ['platform.support.manage', 'people.student.readmit', 'school.year.reopen', 'school.section.edit_closed'])),
+        // own (owner decisions O11, O14, O18). Health information is not support's to see (O21).
+        'support' => array_values(array_diff($admin, ['platform.support.manage', 'people.student.readmit', 'school.year.reopen', 'school.section.edit_closed', 'people.student.health.view'])),
     ]);
 
     expect(array_keys(registry()->permissions()))->toEqualCanonicalizing([
         'school.year.manage', 'school.class.manage', 'school.subject.manage', 'school.structure.view',
         'people.staff.view', 'people.staff.manage', 'people.student.view', 'people.student.manage',
         'people.student.import', 'people.enrolment.promote', 'platform.support.manage',
-        'school.year.reopen', 'people.student.readmit', 'school.section.edit_closed',
+        'school.year.reopen', 'people.student.readmit', 'school.section.edit_closed', 'people.student.health.view',
         'app.children.view', 'app.sections.view', 'app.student.self',
     ]);
 });

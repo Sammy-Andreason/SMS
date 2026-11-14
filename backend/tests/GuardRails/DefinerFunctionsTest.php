@@ -148,6 +148,16 @@ it('creates the three identity functions owned by sms_definer', function () {
         ->toBe(['identity_contact_known', 'identity_matches_for_contact', 'identity_schools_for_user']);
 });
 
+it('keeps student emergency contacts out of every identity lookup', function () {
+    // Their phones are whom to call, never a sign-in contact (ARCHITECTURE 3.15): not on the lookup allow-list,
+    // no definer_lookup policy, and no SECURITY DEFINER function reads the table.
+    expect(DefinerFunctions::LOOKUP_TABLES)->not->toContain('student_emergency_contacts')
+        ->and(dbStrings("select policyname::text from pg_policies where tablename = 'student_emergency_contacts' order by 1"))->toBe(['tenant_isolation'])
+        ->and(dbStrings("select proname::text from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and prosecdef and prosrc ilike '%emergency%'"))->toBe([])
+        // The functions are there to search (the check above would pass on none).
+        ->and(dbStrings("select proname::text from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and prosecdef and prosrc ilike '%guardians%'"))->not->toBeEmpty();
+});
+
 /**
  * Runs the callback with DefinerFunctions working on the owner connection, as it does in a migration. What it
  * creates is really committed (the owner connection is outside the test's transaction), so callers clean up.

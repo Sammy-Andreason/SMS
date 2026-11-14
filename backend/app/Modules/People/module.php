@@ -22,15 +22,18 @@ return [
         'people.enrolment.promote' => 'permission.people.enrolment.promote',
         // Owner decision O14: re-admitting a student who left is the school admin's alone (not support's).
         'people.student.readmit' => 'permission.people.student.readmit',
+        // Owner decision O21: health and support answers. A class facilitator sees them for the students of their
+        // own sections only, a per-student check (Authorization\HealthAccess), not this grant.
+        'people.student.health.view' => 'permission.people.student.health.view',
         // The parent and student apps: their own children, their own record.
         'app.children.view' => 'permission.app.children.view',
         'app.student.self' => 'permission.app.student.self',
     ],
     'roleGrants' => [
-        'school_admin' => [...$manage, 'people.student.readmit'],
+        'school_admin' => [...$manage, 'people.student.readmit', 'people.student.health.view'],
         // Support acts for the school admin, except granting support access itself (a Platform permission).
         'support' => $manage,
-        'principal' => ['people.staff.view', 'people.student.view'],
+        'principal' => ['people.staff.view', 'people.student.view', 'people.student.health.view'],
         'facilitator' => ['people.student.view'],
         'parent' => ['app.children.view'],
         'student' => ['app.student.self'],

@@ -13,6 +13,8 @@ use App\Modules\People\Models\GuardianStudent;
 use App\Modules\People\Models\Staff;
 use App\Modules\People\Models\StaffRole;
 use App\Modules\People\Models\Student;
+use App\Modules\People\Models\StudentEmergencyContact;
+use App\Modules\People\Models\StudentQuestionnaire;
 use App\Modules\People\Support\CidHasher;
 use App\Modules\People\Support\FacilitatorsFromStaff;
 use App\Modules\People\Support\PlacementsInSections;
@@ -58,6 +60,8 @@ class PeopleServiceProvider extends ServiceProvider
             'people.guardian_student' => GuardianStudent::class,
             'people.enrolment' => Enrolment::class,
             'people.enrolment_placement' => EnrolmentPlacement::class,
+            'people.student_emergency_contact' => StudentEmergencyContact::class,
+            'people.student_questionnaire' => StudentQuestionnaire::class,
         ]);
     }
 }

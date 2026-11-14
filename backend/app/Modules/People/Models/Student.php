@@ -5,10 +5,10 @@ declare(strict_types=1);
 namespace App\Modules\People\Models;
 
 use App\Modules\People\Database\Factories\StudentFactory;
+use App\Modules\People\Dzongkhag;
 use App\Modules\People\EnrolmentStatus;
 use App\Modules\People\Gender;
 use App\Modules\People\StudentStatus;
-use App\Modules\People\Support\CidHasher;
 use App\Modules\School\AcademicYearStatus;
 use App\Platform\Audit\Auditable;
 use App\Platform\Database\Classified;
@@ -20,7 +20,6 @@ use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Attributes\UseFactory;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -28,14 +27,14 @@ use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Support\Carbon;
-use SensitiveParameter;
 
 /**
  * A student of one school. Saved by SaveStudent; enrolled by EnrolStudent; re-admitted by ReadmitStudent.
  *
- * The CID is never stored in clear: `cid` is a virtual attribute whose setter writes `cid_encrypted` (Laravel's
- * encryption) and `cid_hash` (CidHasher's blind index, for duplicates). Both columns are hidden from
- * serialisation and always redacted in the audit log.
+ * The CID is never stored in clear (HasEncryptedCid). The passport number is encrypted too (no index), hidden from
+ * serialisation and redacted in the audit log. The fields of the admission form follow ARCHITECTURE 3.15; the
+ * questionnaire's answers are a StudentQuestionnaire, the health part read only through HealthAccess.
+ * has_allergy_note is kept by SaveQuestionnaire: true while the health answers hold an allergy.
  *
  * @property string $id
  * @property string $school_id
@@ -49,22 +48,48 @@ use SensitiveParameter;
  * @property string|null $cid_hash
  * @property string|null $email normalised: lowercase, trimmed
  * @property string|null $phone normalised: E.164
+ * @property string|null $nationality
+ * @property string|null $passport_no decrypted
+ * @property string|null $emis_code unique within the school
+ * @property string|null $religion
+ * @property string|null $home_language
+ * @property string|null $previous_school
+ * @property string|null $previous_grade
+ * @property Carbon|null $application_date
+ * @property string|null $application_no unique within the school
+ * @property string|null $office_remarks
+ * @property string|null $present_village
+ * @property string|null $present_gewog
+ * @property Dzongkhag|null $present_dzongkhag
+ * @property string|null $permanent_village
+ * @property string|null $permanent_gewog
+ * @property Dzongkhag|null $permanent_dzongkhag
+ * @property bool $has_allergy_note
  * @property bool $login_enabled the school lets this student sign in (PRD 6.2)
  * @property StudentStatus $status
  * @property-read Enrolment|null $currentEnrolment
  * @property-read Collection<int, Enrolment> $enrolments
  * @property-read Collection<int, Guardian> $guardians
+ * @property-read Collection<int, StudentEmergencyContact> $emergencyContacts
  */
-#[Fillable(['first_name', 'last_name', 'admission_no', 'date_of_birth', 'gender', 'cid', 'email', 'phone', 'login_enabled', 'status'])]
-#[Hidden(['cid_encrypted', 'cid_hash'])]
+#[Fillable([
+    'first_name', 'last_name', 'admission_no', 'date_of_birth', 'gender', 'cid', 'email', 'phone', 'login_enabled', 'status',
+    'nationality', 'passport_no', 'emis_code', 'religion', 'home_language', 'previous_school', 'previous_grade',
+    'application_date', 'application_no', 'office_remarks', 'present_village', 'present_gewog', 'present_dzongkhag',
+    'permanent_village', 'permanent_gewog', 'permanent_dzongkhag',
+])]
+#[Hidden(['cid_encrypted', 'cid_hash', 'passport_no'])]
 #[Classified(DataClass::Master)]
 #[UseFactory(StudentFactory::class)]
 class Student extends Model
 {
     /** @use HasFactory<StudentFactory> */
-    use Auditable, BelongsToSchool, HasFactory, ReconcilesLogins;
+    use Auditable, BelongsToSchool, HasEncryptedCid, HasFactory, ReconcilesLogins;
 
     protected $table = 'students';
+
+    /** @var array<string, mixed> */
+    protected $attributes = ['has_allergy_note' => false];
 
     public function loginSubjectKind(): SubjectKind
     {
@@ -97,34 +122,29 @@ class Student extends Model
      */
     public function guardians(): BelongsToMany
     {
-        return $this->belongsToMany(Guardian::class, 'guardian_students')->withPivot('is_primary');
+        return $this->belongsToMany(Guardian::class, 'guardian_students')->withPivot('is_primary', 'role', 'relationship');
     }
 
     /**
-     * @return Attribute<string|null, string|null>
+     * @return HasMany<StudentEmergencyContact, $this>
      */
-    protected function cid(): Attribute
+    public function emergencyContacts(): HasMany
     {
-        return Attribute::make(
-            get: function (): ?string {
-                $cid = $this->getAttribute('cid_encrypted');
+        return $this->hasMany(StudentEmergencyContact::class);
+    }
 
-                return is_string($cid) ? $cid : null;
-            },
-            set: function (#[SensitiveParameter] ?string $cid): array {
-                $cid = $cid === null ? '' : CidHasher::normalize($cid);
+    /** Whether the health answers hold an allergy: a badge for those who may see health information. */
+    public function hasAllergyNote(): bool
+    {
+        return $this->has_allergy_note;
+    }
 
-                if ($cid === '') {
-                    return ['cid_encrypted' => null, 'cid_hash' => null];
-                }
-
-                // Hash first: with no key it throws before anything is set.
-                $hash = CidHasher::hash($cid);
-
-                // An Attribute setter's array bypasses casts, so encrypt as the encrypted cast would.
-                return ['cid_hash' => $hash, 'cid_encrypted' => $this->castAttributeAsEncryptedString('cid_encrypted', $cid)];
-            },
-        );
+    /**
+     * @return list<string>
+     */
+    protected function auditRedact(): array
+    {
+        return ['passport_no'];
     }
 
     /**
@@ -144,6 +164,11 @@ class Student extends Model
             'date_of_birth' => 'date',
             'gender' => Gender::class,
             'cid_encrypted' => 'encrypted',
+            'passport_no' => 'encrypted',
+            'application_date' => 'date',
+            'present_dzongkhag' => Dzongkhag::class,
+            'permanent_dzongkhag' => Dzongkhag::class,
+            'has_allergy_note' => 'boolean',
             'login_enabled' => 'boolean',
             'status' => StudentStatus::class,
         ];
