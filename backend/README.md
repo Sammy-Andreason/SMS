@@ -4,7 +4,7 @@ Laravel 13 + Livewire on PostgreSQL. The spec is `../docs/ARCHITECTURE.md`; the 
 
 ## Set up
 
-You need PHP 8.3 or newer, Composer, Node and a local PostgreSQL you can reach as a superuser.
+You need PHP 8.3 or newer, Composer, Node and a local PostgreSQL 16 or newer that you can reach as a superuser. (The list screens check a paging cursor with `pg_input_is_valid()`, which PostgreSQL 16 added; `composer test` refuses an older server.)
 
 ```sh
 cp .env.example .env

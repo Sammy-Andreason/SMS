@@ -12,12 +12,18 @@ use Throwable;
 
 /**
  * Accepts a client's cursor for a kit table only if its sort could have produced it. Each value must also be valid
- * input for its column's type (Postgres's pg_input_is_valid, which reports instead of raising): a forged "not a
- * date" on a date column would otherwise fail the query, and abort the request's transaction.
+ * input for its column's type (pg_input_is_valid, which reports instead of raising, and needs PostgreSQL 16 or
+ * newer): a forged "not a date" on a date column would otherwise fail the query, and abort the request's
+ * transaction.
  */
 final class CursorGuard
 {
-    /** @var array<string, string|null> "table.column" => its type as format_type() names it (null: no such column) */
+    /**
+     * Kept for the life of the process, with no flush: a column's type changes only in a migration, and a deploy
+     * restarts the workers (php-fpm, queue, Octane) that would hold the old one.
+     *
+     * @var array<string, string|null> "table.column" => its type as format_type() names it (null: no such column)
+     */
     private static array $types = [];
 
     /**

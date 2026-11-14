@@ -50,6 +50,14 @@ try {
             }
         }
     }
+
+    // The app needs PostgreSQL 16 or newer: the kit table checks a client's cursor with pg_input_is_valid().
+    $version = DB::connection('pgsql')->scalar('show server_version_num');
+
+    if (! is_numeric($version) || (int) $version < 160000) {
+        fwrite(STDERR, 'Refusing to run: PostgreSQL 16 or newer is required; this server reports '.var_export($version, true).".\n");
+        exit(1);
+    }
 } catch (Throwable $e) {
     fwrite(STDERR, 'Refusing to run: could not verify the test database: '.$e->getMessage()."\n");
     exit(1);
