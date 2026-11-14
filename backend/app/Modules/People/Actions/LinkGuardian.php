@@ -24,7 +24,7 @@ use Illuminate\Support\Facades\DB;
  *    one guardian per student: a slot another guardian of the student holds is refused (FieldError on role). Left
  *    as it is when null;
  *  - $relationship: how the person is related to the student (the Guardian slot's "relationship to student"),
- *    trimmed, at most 255 characters, blank for none; written only when a role is given.
+ *    trimmed, at most 255 characters. Left as it is when null; blank clears it.
  */
 final readonly class LinkGuardian
 {
@@ -37,7 +37,8 @@ final readonly class LinkGuardian
     {
         $this->current->require();
 
-        $relationship = FieldInput::text($relationship, new FieldError('relationship', 'people.guardian.relationship_invalid'));
+        // [value] when given (blank clears it), null to leave it as it is.
+        $relationship = $relationship === null ? null : [FieldInput::text($relationship, new FieldError('relationship', 'people.guardian.relationship_invalid'))];
 
         try {
             return $this->link($guardian, $student, $isPrimary, $role, $relationship);
@@ -52,7 +53,10 @@ final readonly class LinkGuardian
         }
     }
 
-    private function link(Guardian $guardian, Student $student, ?bool $isPrimary, ?GuardianRole $role, ?string $relationship): GuardianStudent
+    /**
+     * @param  array{0: string|null}|null  $relationship
+     */
+    private function link(Guardian $guardian, Student $student, ?bool $isPrimary, ?GuardianRole $role, ?array $relationship): GuardianStudent
     {
         return DB::transaction(function () use ($guardian, $student, $isPrimary, $role, $relationship): GuardianStudent {
             $link = GuardianStudent::query()->firstOrNew(['guardian_id' => $guardian->id, 'student_id' => $student->id]);
@@ -69,7 +73,10 @@ final readonly class LinkGuardian
                 }
 
                 $link->role = $role;
-                $link->relationship = $relationship;
+            }
+
+            if ($relationship !== null) {
+                $link->relationship = $relationship[0];
             }
 
             if ($isPrimary !== null || ! $link->exists) {

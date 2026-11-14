@@ -24,16 +24,29 @@ final readonly class Section
             throw new InvalidArgumentException("A section key must be snake_case: [{$key}].");
         }
 
+        $this->questions = self::byKey($questions, "Section [{$key}]");
+    }
+
+    /**
+     * $items by their key, in order; a key given twice is a mistake in the definition.
+     *
+     * @template T of Section|Question
+     *
+     * @param  list<T>  $items
+     * @return array<string, T>
+     */
+    public static function byKey(array $items, string $owner): array
+    {
         $byKey = [];
-        foreach ($questions as $question) {
-            if (isset($byKey[$question->key])) {
-                throw new InvalidArgumentException("Section [{$key}] has question [{$question->key}] twice.");
+        foreach ($items as $item) {
+            if (isset($byKey[$item->key])) {
+                throw new InvalidArgumentException("{$owner} has [{$item->key}] twice.");
             }
 
-            $byKey[$question->key] = $question;
+            $byKey[$item->key] = $item;
         }
 
-        $this->questions = $byKey;
+        return $byKey;
     }
 
     public function question(string $key): ?Question

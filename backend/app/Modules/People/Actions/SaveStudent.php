@@ -10,9 +10,7 @@ use App\Modules\People\Gender;
 use App\Modules\People\Models\Enrolment;
 use App\Modules\People\Models\EnrolmentPlacement;
 use App\Modules\People\Models\Student;
-use App\Modules\People\Models\StudentQuestionnaire;
 use App\Modules\People\Questionnaires\Definition;
-use App\Modules\People\Questionnaires\Question;
 use App\Modules\People\StudentStatus;
 use App\Modules\People\Support\CidHasher;
 use App\Modules\People\UpcomingEnrolmentChoice;
@@ -35,28 +33,14 @@ use LogicException;
  * line (ReconcilesLogins on save, and IdentityBinder::contactChanged, as SaveStaff does): a contact, login_enabled
  * or status change can add or remove the student's binding; leaving removes it.
  *
- * Keys of $data, each optional on update (an absent key leaves the value as it is):
- *  - first_name, last_name, admission_no: required on create, never blank, at most 255 characters; admission_no
- *    unique within the school;
- *  - email, phone: normalised as for staff; blank means none;
- *  - date_of_birth: Y-m-d or blank; gender: male|female|other or blank;
- *  - cid: free text (owner decision O10: a Bhutanese CID, a passport or a permit number alike), spaces ignored,
- *    at most 32 characters; blank means none; stored encrypted with a blind index, unique within the school;
- *  - the admission form's fields (ARCHITECTURE 3.15), each text trimmed, blank means none: nationality, religion,
- *    home_language, previous_school, previous_grade, present_village, present_gewog, permanent_village,
- *    permanent_gewog (at most 255 characters); office_remarks (at most 2000); emis_code and application_no (at most
- *    255, each unique within the school); application_date (Y-m-d); present_dzongkhag and permanent_dzongkhag (a
- *    Dzongkhag value); passport_no (spaces kept, at most 32 characters, stored encrypted, never logged);
- *  - allergies: the admission form's allergy note, at most 2000 characters, blank means none. It is not a column:
- *    it is saved as the allergy answer of the current questionnaire definition (SaveQuestionnaire, in the same
- *    transaction, encrypted with the health answers), which keeps has_allergy_note in line. A blank note for a
- *    student with no questionnaire response yet writes nothing;
- *  - login_enabled: true only while the student has an email or a phone (PRD 6.2);
- *  - status: active|left;
- *  - left_on: Y-m-d or blank, the leaving date. A value that is not a date is refused on any save; the date is
- *    used only by a save that changes the status to left, where blank or absent means the school's today.
- *  - upcoming_enrolment: close|void, read only when a save that changes the status to left finds the student
- *    enrolled (and not void) in a year that is still upcoming; then it is required (owner decision O13).
+ * Keys of $data are the fillable columns of Student (each optional on update; an absent key leaves the value as
+ * it is, blank means none) plus left_on, upcoming_enrolment and allergies. first_name, last_name and admission_no
+ * are required on create; admission_no, emis_code, application_no and the CID are unique within the school. The
+ * CID is free text (owner decision O10, CidHasher::parse); it and the passport number are stored encrypted and
+ * never logged. login_enabled needs an email or a phone (PRD 6.2). left_on is the leaving date (blank or absent:
+ * the school's today), upcoming_enrolment is close|void (owner decision O13, below). allergies is the admission
+ * form's allergy note: not a column, it is saved as the current questionnaire's allergy answer
+ * (SaveQuestionnaire, same transaction), which keeps has_allergy_note in line.
  *
  * Leaving (owner decision O7): when the status becomes left, the same transaction closes the student's active
  * enrolment in the school's current year (status left, left_on) and ends its open placement on that date. The
@@ -72,14 +56,13 @@ use LogicException;
  */
 final readonly class SaveStudent
 {
-    /** The longest CID stored, counted after spaces are removed. */
-    public const int CID_MAX = CidHasher::MAX;
-
-    /** The longest passport number stored. */
-    public const int PASSPORT_MAX = 32;
-
-    /** The longest office remark stored. */
-    public const int REMARKS_MAX = 2000;
+    /** The unique indexes of students, by the field each speaks for. */
+    private const array UNIQUE_INDEXES = [
+        'cid' => 'students_school_id_cid_hash_unique',
+        'admission_no' => 'students_school_id_admission_no_unique',
+        'emis_code' => 'students_school_id_emis_code_unique',
+        'application_no' => 'students_school_id_application_no_unique',
+    ];
 
     public function __construct(
         private CurrentSchool $current,
@@ -100,18 +83,15 @@ final readonly class SaveStudent
         $attributes = self::attributes($data, $student->exists);
         $leftOn = FieldInput::date($data['left_on'] ?? null, new FieldError('left_on', 'people.student.left_on_invalid'));
         $upcomingChoice = $data['upcoming_enrolment'] ?? null;
-        $allergies = array_key_exists('allergies', $data)
-            ? ['value' => FieldInput::text($data['allergies'], new FieldError('allergies', 'people.student.allergies_invalid'), Question::TEXT_MAX)]
-            : null;
+        $hasAllergies = array_key_exists('allergies', $data);
+        $allergies = $hasAllergies ? FieldInput::text($data['allergies'], new FieldError('allergies', 'people.student.allergies_invalid'), FieldInput::MAX_LONG_TEXT) : null;
 
         try {
-            return DB::transaction(function () use ($student, $attributes, $leftOn, $upcomingChoice, $allergies): Student {
+            return DB::transaction(function () use ($student, $attributes, $leftOn, $upcomingChoice, $hasAllergies, $allergies): Student {
                 $student = $this->save($student, $attributes, $leftOn, $upcomingChoice);
 
-                // A blank note changes nothing for a student with no response yet: none is started for it. Decided on
-                // the stored responses, not on the caller's instance, which may be stale.
-                if ($allergies !== null && ($allergies['value'] !== null || $this->hasCurrentResponse($student))) {
-                    $this->saveAllergies($student, $allergies['value']);
+                if ($hasAllergies) {
+                    $this->saveAllergies($student, $allergies);
                 }
 
                 return $student;
@@ -129,12 +109,19 @@ final readonly class SaveStudent
      */
     public static function fieldErrorFor(?string $constraint): ?FieldError
     {
-        return match ($constraint) {
-            'students_school_id_cid_hash_unique' => new FieldError('cid', 'people.student.cid_taken'),
-            'students_school_id_admission_no_unique' => new FieldError('admission_no', 'people.student.admission_no_taken'),
-            'students_school_id_emis_code_unique' => new FieldError('emis_code', 'people.student.emis_code_taken'),
-            'students_school_id_application_no_unique' => new FieldError('application_no', 'people.student.application_no_taken'),
-            default => null,
+        $field = array_search($constraint, self::UNIQUE_INDEXES, true);
+
+        return is_string($field) ? self::taken($field) : null;
+    }
+
+    private static function taken(string $field): FieldError
+    {
+        return match ($field) {
+            'cid' => new FieldError('cid', 'people.student.cid_taken'),
+            'admission_no' => new FieldError('admission_no', 'people.student.admission_no_taken'),
+            'emis_code' => new FieldError('emis_code', 'people.student.emis_code_taken'),
+            'application_no' => new FieldError('application_no', 'people.student.application_no_taken'),
+            default => throw new LogicException("No unique index speaks for [{$field}]."),
         };
     }
 
@@ -143,29 +130,31 @@ final readonly class SaveStudent
      */
     private function save(Student $student, array $attributes, ?string $leftOn, mixed $upcomingChoice): Student
     {
-        $admissionNo = $attributes['admission_no'] ?? null;
-        if (is_string($admissionNo) && Student::query()->where('admission_no', $admissionNo)->whereKeyNot($student->getKey())->exists()) {
-            throw new FieldError('admission_no', 'people.student.admission_no_taken');
+        foreach (['admission_no', 'emis_code', 'application_no'] as $column) {
+            $value = $attributes[$column] ?? null;
+
+            if (is_string($value) && $value !== $student->getAttribute($column)
+                && Student::query()->where($column, $value)->whereKeyNot($student->getKey())->exists()) {
+                throw self::taken($column);
+            }
         }
 
-        $emisCode = $attributes['emis_code'] ?? null;
-        if (is_string($emisCode) && Student::query()->where('emis_code', $emisCode)->whereKeyNot($student->getKey())->exists()) {
-            throw new FieldError('emis_code', 'people.student.emis_code_taken');
-        }
+        // An encrypted value given again unchanged is not written: re-encrypting it would audit a change.
+        $stored = [
+            'passport_no' => fn (string $passport): bool => $student->passport_no === $passport,
+            'cid' => fn (string $cid): bool => $student->cidIs($cid),
+        ];
+        foreach ($stored as $key => $isStored) {
+            $value = $attributes[$key] ?? null;
 
-        $applicationNo = $attributes['application_no'] ?? null;
-        if (is_string($applicationNo) && Student::query()->where('application_no', $applicationNo)->whereKeyNot($student->getKey())->exists()) {
-            throw new FieldError('application_no', 'people.student.application_no_taken');
-        }
-
-        if (array_key_exists('passport_no', $attributes) && $student->exists && $attributes['passport_no'] === $student->passport_no) {
-            // Unchanged: keep the stored ciphertext rather than re-encrypt it.
-            unset($attributes['passport_no']);
+            if (is_string($value) && $isStored($value)) {
+                unset($attributes[$key]);
+            }
         }
 
         $cid = $attributes['cid'] ?? null;
-        if (is_string($cid) && $student->keepsCid($cid, new FieldError('cid', 'people.student.cid_taken'))) {
-            unset($attributes['cid']);
+        if (is_string($cid) && $student->cidTakenByAnother($cid)) {
+            throw self::taken('cid');
         }
 
         $email = array_key_exists('email', $attributes) ? $attributes['email'] : $student->email;
@@ -200,14 +189,6 @@ final readonly class SaveStudent
         $this->binder->contactChanged(SubjectKind::Student, $student->id, null, null, $student->email, $student->phone);
 
         return $student;
-    }
-
-    private function hasCurrentResponse(Student $student): bool
-    {
-        return StudentQuestionnaire::query()
-            ->where('student_id', $student->id)
-            ->where('definition', Definition::current()->key())
-            ->exists();
     }
 
     /** The admission form's allergy note, as the current questionnaire's allergy answer. */
@@ -327,81 +308,53 @@ final readonly class SaveStudent
             }
         }
 
-        if (array_key_exists('email', $data)) {
-            $attributes['email'] = FieldInput::email($data['email'], new FieldError('email', 'people.student.email_invalid'));
-        }
-
-        if (array_key_exists('phone', $data)) {
-            $attributes['phone'] = FieldInput::phone($data['phone'], new FieldError('phone', 'people.student.phone_invalid'));
-        }
-
-        if (array_key_exists('date_of_birth', $data)) {
-            $attributes['date_of_birth'] = FieldInput::date($data['date_of_birth'], new FieldError('date_of_birth', 'people.student.date_of_birth_invalid'));
-        }
-
-        if (array_key_exists('gender', $data)) {
-            $gender = $data['gender'];
-            $attributes['gender'] = $gender === null || $gender === ''
-                ? null
-                : FieldInput::enum($gender, Gender::class, new FieldError('gender', 'people.student.gender_invalid'));
-        }
-
-        if (array_key_exists('cid', $data)) {
-            // Free text (CidHasher::parse). The FieldError is built before the value is read and never carries it.
-            $attributes['cid'] = CidHasher::parse($data['cid'], new FieldError('cid', 'people.student.cid_invalid'));
-        }
-
-        $texts = [
-            'nationality' => new FieldError('nationality', 'people.student.nationality_invalid'),
-            'religion' => new FieldError('religion', 'people.student.religion_invalid'),
-            'home_language' => new FieldError('home_language', 'people.student.home_language_invalid'),
-            'previous_school' => new FieldError('previous_school', 'people.student.previous_school_invalid'),
-            'previous_grade' => new FieldError('previous_grade', 'people.student.previous_grade_invalid'),
-            'emis_code' => new FieldError('emis_code', 'people.student.emis_code_invalid'),
-            'application_no' => new FieldError('application_no', 'people.student.application_no_invalid'),
-            'present_village' => new FieldError('present_village', 'people.student.village_invalid'),
-            'present_gewog' => new FieldError('present_gewog', 'people.student.gewog_invalid'),
-            'permanent_village' => new FieldError('permanent_village', 'people.student.village_invalid'),
-            'permanent_gewog' => new FieldError('permanent_gewog', 'people.student.gewog_invalid'),
+        // Each FieldError is built only for a field given, and before its value is read (none carries the value).
+        $parsers = [
+            'email' => fn (mixed $v) => FieldInput::email($v, new FieldError('email', 'people.student.email_invalid')),
+            'phone' => fn (mixed $v) => FieldInput::phone($v, new FieldError('phone', 'people.student.phone_invalid')),
+            'date_of_birth' => fn (mixed $v) => FieldInput::date($v, new FieldError('date_of_birth', 'people.student.date_of_birth_invalid')),
+            'gender' => fn (mixed $v) => self::optionalEnum($v, Gender::class, new FieldError('gender', 'people.student.gender_invalid')),
+            'cid' => fn (mixed $v) => CidHasher::parse($v, new FieldError('cid', 'people.student.cid_invalid')),
+            'nationality' => fn (mixed $v) => FieldInput::text($v, new FieldError('nationality', 'people.student.nationality_invalid')),
+            'religion' => fn (mixed $v) => FieldInput::text($v, new FieldError('religion', 'people.student.religion_invalid')),
+            'home_language' => fn (mixed $v) => FieldInput::text($v, new FieldError('home_language', 'people.student.home_language_invalid')),
+            'previous_school' => fn (mixed $v) => FieldInput::text($v, new FieldError('previous_school', 'people.student.previous_school_invalid')),
+            'previous_grade' => fn (mixed $v) => FieldInput::text($v, new FieldError('previous_grade', 'people.student.previous_grade_invalid')),
+            'emis_code' => fn (mixed $v) => FieldInput::text($v, new FieldError('emis_code', 'people.student.emis_code_invalid')),
+            'application_no' => fn (mixed $v) => FieldInput::text($v, new FieldError('application_no', 'people.student.application_no_invalid')),
+            'application_date' => fn (mixed $v) => FieldInput::date($v, new FieldError('application_date', 'people.student.application_date_invalid')),
+            'office_remarks' => fn (mixed $v) => FieldInput::text($v, new FieldError('office_remarks', 'people.student.office_remarks_invalid'), FieldInput::MAX_LONG_TEXT),
+            // A passport number is an identity document number like the CID, so it shares the CID's limit.
+            'passport_no' => fn (mixed $v) => FieldInput::text($v, new FieldError('passport_no', 'people.student.passport_no_invalid'), CidHasher::MAX),
+            'present_village' => fn (mixed $v) => FieldInput::text($v, new FieldError('present_village', 'people.student.village_invalid')),
+            'present_gewog' => fn (mixed $v) => FieldInput::text($v, new FieldError('present_gewog', 'people.student.gewog_invalid')),
+            'present_dzongkhag' => fn (mixed $v) => self::optionalEnum($v, Dzongkhag::class, new FieldError('present_dzongkhag', 'people.student.dzongkhag_invalid')),
+            'permanent_village' => fn (mixed $v) => FieldInput::text($v, new FieldError('permanent_village', 'people.student.village_invalid')),
+            'permanent_gewog' => fn (mixed $v) => FieldInput::text($v, new FieldError('permanent_gewog', 'people.student.gewog_invalid')),
+            'permanent_dzongkhag' => fn (mixed $v) => self::optionalEnum($v, Dzongkhag::class, new FieldError('permanent_dzongkhag', 'people.student.dzongkhag_invalid')),
+            'login_enabled' => fn (mixed $v) => FieldInput::bool($v, new FieldError('login_enabled', 'people.student.login_enabled_invalid')),
+            'status' => fn (mixed $v) => FieldInput::enum($v, StudentStatus::class, new FieldError('status', 'people.student.status_invalid')),
         ];
-        foreach ($texts as $field => $invalid) {
+
+        foreach ($parsers as $field => $parse) {
             if (array_key_exists($field, $data)) {
-                $attributes[$field] = FieldInput::text($data[$field], $invalid);
+                $attributes[$field] = $parse($data[$field]);
             }
-        }
-
-        if (array_key_exists('office_remarks', $data)) {
-            $attributes['office_remarks'] = FieldInput::text($data['office_remarks'], new FieldError('office_remarks', 'people.student.office_remarks_invalid'), self::REMARKS_MAX);
-        }
-
-        if (array_key_exists('passport_no', $data)) {
-            // Never echoed: the FieldError is built before the value is read.
-            $attributes['passport_no'] = FieldInput::text($data['passport_no'], new FieldError('passport_no', 'people.student.passport_no_invalid'), self::PASSPORT_MAX);
-        }
-
-        if (array_key_exists('application_date', $data)) {
-            $attributes['application_date'] = FieldInput::date($data['application_date'], new FieldError('application_date', 'people.student.application_date_invalid'));
-        }
-
-        $dzongkhags = [
-            'present_dzongkhag' => new FieldError('present_dzongkhag', 'people.student.dzongkhag_invalid'),
-            'permanent_dzongkhag' => new FieldError('permanent_dzongkhag', 'people.student.dzongkhag_invalid'),
-        ];
-        foreach ($dzongkhags as $field => $invalid) {
-            if (array_key_exists($field, $data)) {
-                $value = $data[$field];
-                $attributes[$field] = $value === null || $value === '' ? null : FieldInput::enum($value, Dzongkhag::class, $invalid);
-            }
-        }
-
-        if (array_key_exists('login_enabled', $data)) {
-            $attributes['login_enabled'] = FieldInput::bool($data['login_enabled'], new FieldError('login_enabled', 'people.student.login_enabled_invalid'));
-        }
-
-        if (array_key_exists('status', $data)) {
-            $attributes['status'] = FieldInput::enum($data['status'], StudentStatus::class, new FieldError('status', 'people.student.status_invalid'));
         }
 
         return $attributes;
+    }
+
+    /**
+     * A case of $enum, or null when blank.
+     *
+     * @template TEnum of \BackedEnum
+     *
+     * @param  class-string<TEnum>  $enum
+     * @return TEnum|null
+     */
+    private static function optionalEnum(mixed $value, string $enum, FieldError $invalid): ?\BackedEnum
+    {
+        return $value === null || $value === '' ? null : FieldInput::enum($value, $enum, $invalid);
     }
 }

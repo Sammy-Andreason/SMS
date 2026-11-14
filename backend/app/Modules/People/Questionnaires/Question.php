@@ -12,9 +12,6 @@ use InvalidArgumentException;
  */
 final readonly class Question
 {
-    /** The longest free-text answer stored. */
-    public const int TEXT_MAX = 2000;
-
     /** The answers of a yes/no question. */
     public const array YES_NO = ['yes', 'no'];
 

@@ -12,6 +12,8 @@ use App\Modules\People\Questionnaires\Nps2027;
 use App\Modules\People\Questionnaires\Sensitivity;
 use App\Platform\Http\FieldError;
 use App\Platform\Tenancy\Models\School;
+use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Support\Facades\DB;
 
 /**
  * @param  array<mixed>  $answers
@@ -204,4 +206,54 @@ it('clears a stored allergy note through SaveStudent even when the caller\'s stu
 
     expect(inSchool($a, fn (): ?bool => Student::query()->find($student->id)?->hasAllergyNote()))->toBeFalse()
         ->and(questionnaireOf($a, $student)?->health_answers)->toBeNull();
+});
+
+/**
+ * The SQL of every row-locking select $callback runs, in order.
+ *
+ * @return list<string>
+ */
+function lockingSelects(Closure $callback): array
+{
+    $locks = [];
+    DB::listen(function (QueryExecuted $query) use (&$locks): void {
+        if (str_contains($query->sql, 'for update')) {
+            $locks[] = $query->sql;
+        }
+    });
+
+    $callback();
+
+    return $locks;
+}
+
+it('stores an empty set of plain answers as a JSON object', function (): void {
+    [$a] = twoSchools();
+    $student = inSchool($a, fn (): Student => Student::factory()->create());
+
+    $saved = saveAnswers($a, $student, ['health' => ['medication' => 'no']]);
+
+    expect(inSchool($a, fn (): array => dbRow('select answers::text as answers from student_questionnaires where id = ?', [$saved->id]))['answers'])->toBe('{}');
+});
+
+it('locks the student before the response when the allergy is saved, and leaves the student alone otherwise', function (): void {
+    [$a] = twoSchools();
+    $student = inSchool($a, fn (): Student => Student::factory()->create());
+    saveAnswers($a, $student, ['learning_goals' => ['goals' => 'Reading']]);
+
+    $locks = lockingSelects(fn () => saveAnswers($a, $student, ['allergies' => ['details' => 'Dust']]));
+    expect($locks)->toHaveCount(2)
+        ->and($locks[0])->toContain('from "students"')
+        ->and($locks[1])->toContain('from "student_questionnaires"');
+
+    // No allergy among the answers: the student is neither locked nor written.
+    $before = inSchool($a, fn (): int => count(dbStrings('select id from audit_events where subject_id = ?', [$student->id])));
+    $locks = lockingSelects(fn () => saveAnswers($a, $student, ['learning_goals' => ['goals' => 'Writing']]));
+    expect($locks)->toHaveCount(1)
+        ->and($locks[0])->toContain('from "student_questionnaires"')
+        ->and(inSchool($a, fn (): int => count(dbStrings('select id from audit_events where subject_id = ?', [$student->id]))))->toBe($before);
+
+    // The allergy given again unchanged: the student is locked but not written.
+    saveAnswers($a, $student, ['allergies' => ['details' => 'Dust']]);
+    expect(inSchool($a, fn (): int => count(dbStrings('select id from audit_events where subject_id = ?', [$student->id]))))->toBe($before);
 });

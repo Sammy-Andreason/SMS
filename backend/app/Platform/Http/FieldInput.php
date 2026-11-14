@@ -17,6 +17,9 @@ final class FieldInput
     /** The longest free text stored for a name, a number or a code. */
     public const int MAX_TEXT = 255;
 
+    /** The longest free text stored for a remark, a note or a questionnaire answer. */
+    public const int MAX_LONG_TEXT = 2000;
+
     /** Trimmed, or null when blank. Refused when it is not text or is longer than $max characters. */
     public static function text(mixed $value, FieldError $invalid, int $max = self::MAX_TEXT): ?string
     {

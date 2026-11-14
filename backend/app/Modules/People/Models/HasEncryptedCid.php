@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Modules\People\Models;
 
 use App\Modules\People\Support\CidHasher;
-use App\Platform\Http\FieldError;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
 use SensitiveParameter;
@@ -19,24 +18,16 @@ use SensitiveParameter;
  */
 trait HasEncryptedCid
 {
-    /**
-     * Whether $cid is already this record's own (so saving it again should be skipped: re-encrypting would audit
-     * a change). Throws $taken when another record of the school holds it. Only the current school's rows are
-     * compared.
-     */
-    public function keepsCid(#[SensitiveParameter] string $cid, FieldError $taken): bool
+    /** Whether $cid is this record's own CID (by blind index, without decrypting). */
+    public function cidIs(#[SensitiveParameter] string $cid): bool
     {
-        $hash = CidHasher::hash($cid);
+        return CidHasher::hash($cid) === $this->getAttribute('cid_hash');
+    }
 
-        if ($hash === $this->getAttribute('cid_hash')) {
-            return true;
-        }
-
-        if (static::query()->where('cid_hash', $hash)->whereKeyNot($this->getKey())->exists()) {
-            throw $taken;
-        }
-
-        return false;
+    /** Whether another record of the current school holds $cid. */
+    public function cidTakenByAnother(#[SensitiveParameter] string $cid): bool
+    {
+        return static::query()->where('cid_hash', CidHasher::hash($cid))->whereKeyNot($this->getKey())->exists();
     }
 
     /**

@@ -45,26 +45,30 @@ final readonly class SaveEmergencyContacts
         $wanted = self::parse($contacts);
 
         return DB::transaction(function () use ($student, $wanted): array {
-            $existing = StudentEmergencyContact::query()->where('student_id', $student->id)->orderBy('id')->lockForUpdate()->get();
+            // The student first, so two first saves at once cannot both add up to MAX.
+            Student::query()->whereKey($student->id)->lockForUpdate()->firstOrFail();
 
+            $result = [];
             $kept = [];
-            foreach ($existing as $row) {
+            foreach (StudentEmergencyContact::query()->where('student_id', $student->id)->orderBy('id')->lockForUpdate()->get() as $row) {
                 $key = self::key($row->name, $row->relationship, $row->phone);
 
                 if (isset($wanted[$key]) && ! isset($kept[$key])) {
                     $kept[$key] = true;
+                    $result[] = $row;
                 } else {
                     $row->delete();
                 }
             }
 
+            // Created after the kept rows, so (uuid v7) the list stays oldest first.
             foreach ($wanted as $key => $contact) {
                 if (! isset($kept[$key])) {
-                    StudentEmergencyContact::query()->create(['student_id' => $student->id, ...$contact]);
+                    $result[] = StudentEmergencyContact::query()->create(['student_id' => $student->id, ...$contact]);
                 }
             }
 
-            return array_values(StudentEmergencyContact::query()->where('student_id', $student->id)->orderBy('id')->get()->all());
+            return $result;
         });
     }
 
@@ -88,12 +92,13 @@ final readonly class SaveEmergencyContacts
                 throw new FieldError('emergency_contacts', 'people.emergency_contact.invalid');
             }
 
-            $nameMissing = new FieldError("emergency_contacts.{$index}.name", 'people.emergency_contact.name_required');
-            $phoneMissing = new FieldError("emergency_contacts.{$index}.phone", 'people.emergency_contact.phone_required');
-
-            $name = FieldInput::text($contact['name'] ?? null, $nameMissing) ?? throw $nameMissing;
-            $phone = FieldInput::phone($contact['phone'] ?? null, new FieldError("emergency_contacts.{$index}.phone", 'people.emergency_contact.phone_invalid')) ?? throw $phoneMissing;
-            $relationship = FieldInput::text($contact['relationship'] ?? null, new FieldError("emergency_contacts.{$index}.relationship", 'people.emergency_contact.relationship_invalid'));
+            $name = FieldInput::text($contact['name'] ?? null, new FieldError("emergency_contacts.{$index}.name", 'people.emergency_contact.name_required'))
+                ?? throw new FieldError("emergency_contacts.{$index}.name", 'people.emergency_contact.name_required');
+            $phone = FieldInput::phone($contact['phone'] ?? null, new FieldError("emergency_contacts.{$index}.phone", 'people.emergency_contact.phone_invalid'))
+                ?? throw new FieldError("emergency_contacts.{$index}.phone", 'people.emergency_contact.phone_required');
+            $relationship = array_key_exists('relationship', $contact)
+                ? FieldInput::text($contact['relationship'], new FieldError("emergency_contacts.{$index}.relationship", 'people.emergency_contact.relationship_invalid'))
+                : null;
 
             $wanted[self::key($name, $relationship, $phone)] = ['name' => $name, 'relationship' => $relationship, 'phone' => $phone];
         }

@@ -12,10 +12,12 @@ use App\Platform\Tenancy\BelongsToSchool;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Attributes\UseFactory;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Carbon;
+use stdClass;
 
 /**
  * A student's answers to one questionnaire definition (Questionnaires\Definition::find), one row per student and
@@ -59,6 +61,23 @@ class StudentQuestionnaire extends Model
     }
 
     /**
+     * Plain JSON, cast by hand so that an empty set is stored as the object `{}` (the column's default), not `[]`.
+     *
+     * @return Attribute<array<string, array<string, string|list<string>>>, array<string, array<string, string|list<string>>>>
+     */
+    protected function answers(): Attribute
+    {
+        return Attribute::make(
+            get: function (mixed $value): array {
+                $decoded = is_string($value) ? json_decode($value, true, flags: JSON_THROW_ON_ERROR) : null;
+
+                return is_array($decoded) ? $decoded : [];
+            },
+            set: fn (array $value): string => json_encode($value === [] ? new stdClass : $value, JSON_THROW_ON_ERROR),
+        );
+    }
+
+    /**
      * @return list<string>
      */
     protected function auditRedact(): array
@@ -72,7 +91,6 @@ class StudentQuestionnaire extends Model
     protected function casts(): array
     {
         return [
-            'answers' => 'array',
             'health_answers' => 'encrypted:array',
             'completed_on' => 'date',
             'acknowledged_on' => 'date',

@@ -18,6 +18,7 @@ use App\Platform\Tenancy\Models\School;
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Tests\Support\ActsInSchool;
 
@@ -210,4 +211,19 @@ it('follows the placement of today, not one dated ahead or one that has ended', 
     } finally {
         Carbon::setTestNow();
     }
+});
+
+it('gives nothing through an open placement of a void enrolment or in a void section', function (): void {
+    $s = healthSetup();
+    expect(healthReadAs($s['school'], $s['facilitatorA'], $s['student']))->toHaveKey(Nps2027::KEY);
+
+    // Set directly, so the placement stays open: only the status conditions stand in the way.
+    inSchool($s['school'], fn () => DB::table('sections')->where('id', $s['a']->id)->update(['status' => 'void']));
+    expect(healthReadAs($s['school'], $s['facilitatorA'], $s['student']))->toBeNull();
+
+    inSchool($s['school'], function () use ($s): void {
+        DB::table('sections')->where('id', $s['a']->id)->update(['status' => 'active']);
+        DB::table('enrolments')->where('student_id', $s['student']->id)->update(['status' => 'void']);
+    });
+    expect(healthReadAs($s['school'], $s['facilitatorA'], $s['student']))->toBeNull();
 });

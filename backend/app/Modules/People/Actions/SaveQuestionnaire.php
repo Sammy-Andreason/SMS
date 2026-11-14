@@ -22,7 +22,7 @@ use Illuminate\Support\Facades\DB;
  *
  * $answers is nested section key => question key => answer, validated against the definition before anything is
  * written: an unknown section or question is refused (FieldError on answers), and so is an answer that is not a
- * choice of its question, or text longer than Question::TEXT_MAX (FieldError on "section.question"). A text answer
+ * choice of its question, or text longer than FieldInput::MAX_LONG_TEXT (FieldError on "section.question"). A text answer
  * is trimmed; a multi-choice answer is a list of its choices (kept once each, in the definition's order).
  *
  * Saving is a merge, as SaveStudent's absent keys are: a question not given keeps its answer, and a blank answer
@@ -67,20 +67,37 @@ final readonly class SaveQuestionnaire
      */
     private function save(Student $student, Definition $definition, array $given, array $fields): StudentQuestionnaire
     {
+        // The student first, then the response: SaveStudent's order, so the two paths cannot deadlock. Only when the
+        // allergy is among the answers, as only then can its badge change.
+        $allergy = $definition === Definition::current() ? $definition->allergyQuestion() : null;
+        $stored = $allergy !== null && array_key_exists($allergy[1], $given[$allergy[0]] ?? [])
+            ? Student::query()->lockForUpdate()->findOrFail($student->id)
+            : null;
+
         $response = StudentQuestionnaire::query()
             ->where('student_id', $student->id)
             ->where('definition', $definition->key())
             ->lockForUpdate()
-            ->first() ?? new StudentQuestionnaire(['student_id' => $student->id, 'definition' => $definition->key()]);
+            ->first();
 
-        $answers = $response->exists ? $response->answers : [];
-        $health = $response->health_answers ?? [];
+        if ($response === null && $fields === [] && self::allBlank($given)) {
+            // Nothing to keep for a student with no response yet (a blank allergy note): none is started.
+            return new StudentQuestionnaire(['student_id' => $student->id, 'definition' => $definition->key()]);
+        }
+
+        $response ??= new StudentQuestionnaire(['student_id' => $student->id, 'definition' => $definition->key()]);
+
+        // Read once each: health_answers decrypts on every read.
+        $storedAnswers = self::ordered($definition, $response->exists ? $response->answers : []);
+        $storedHealth = self::ordered($definition, $response->health_answers ?? []);
+        $answers = $storedAnswers;
+        $health = $storedHealth;
 
         foreach ($given as $sectionKey => $questions) {
-            $section = $definition->section($sectionKey);
+            $isHealth = $definition->sections()[$sectionKey]->sensitivity === Sensitivity::Health;
 
             foreach ($questions as $questionKey => $value) {
-                if ($section?->sensitivity === Sensitivity::Health) {
+                if ($isHealth) {
                     $health = self::put($health, $sectionKey, $questionKey, $value);
                 } else {
                     $answers = self::put($answers, $sectionKey, $questionKey, $value);
@@ -91,24 +108,19 @@ final readonly class SaveQuestionnaire
         $answers = self::ordered($definition, $answers);
         $health = self::ordered($definition, $health);
 
-        if (! $response->exists || $answers !== self::ordered($definition, $response->answers)) {
+        // jsonb keeps its own key order, so Eloquent would see a reordered but equal set as changed: compared here.
+        if (! $response->exists || $answers !== $storedAnswers) {
             $response->answers = $answers;
         }
 
-        $storedHealth = $response->health_answers === null ? null : self::ordered($definition, $response->health_answers);
-        $newHealth = $health === [] ? null : $health;
-        if ($newHealth !== $storedHealth) {
-            $response->health_answers = $newHealth;
-        }
+        // Stored as encrypted text, in this order: Eloquent finds an unchanged set clean by itself.
+        $response->health_answers = $health === [] ? null : $health;
 
         $response->fill($fields)->save();
 
-        $allergy = $definition->allergyQuestion();
-        if ($allergy !== null && $definition->key() === Definition::current()->key()) {
+        if ($stored !== null) {
             $hasNote = isset($health[$allergy[0]][$allergy[1]]);
 
-            // Decided on the stored row, not on the caller's instance, which may be stale.
-            $stored = Student::query()->lockForUpdate()->findOrFail($student->id);
             if ($stored->has_allergy_note !== $hasNote) {
                 $stored->has_allergy_note = $hasNote;
                 $stored->save();
@@ -119,6 +131,22 @@ final readonly class SaveQuestionnaire
         }
 
         return $response;
+    }
+
+    /**
+     * @param  array<string, array<string, string|list<string>|null>>  $given
+     */
+    private static function allBlank(array $given): bool
+    {
+        foreach ($given as $questions) {
+            foreach ($questions as $value) {
+                if ($value !== null) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -203,7 +231,7 @@ final readonly class SaveQuestionnaire
         }
 
         return match ($question->kind) {
-            QuestionKind::Text => FieldInput::text($value, $invalid, Question::TEXT_MAX),
+            QuestionKind::Text => FieldInput::text($value, $invalid, FieldInput::MAX_LONG_TEXT),
             QuestionKind::Choice => is_string($value) && in_array($value, $question->choices, true) ? $value : throw $invalid,
             QuestionKind::MultiChoice => self::choices($question, $value, $invalid),
         };

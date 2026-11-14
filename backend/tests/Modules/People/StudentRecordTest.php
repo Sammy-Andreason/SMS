@@ -18,6 +18,7 @@ use App\Platform\Http\FieldError;
 use App\Platform\Identity\ContactDirectory;
 use App\Platform\Identity\IdentityBinder;
 use App\Platform\Tenancy\Models\School;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -315,4 +316,33 @@ it('never offers an emergency contact phone to sign-in', function (): void {
 
     // An empty list clears them.
     expect($save([]))->toBe([]);
+});
+
+it('writes a guardian\'s relationship to the student whenever it is given, with or without a slot', function (): void {
+    [$a] = twoSchools();
+
+    inSchool($a, function (): void {
+        $student = Student::factory()->create();
+        $guardian = Guardian::factory()->create();
+        $link = app(LinkGuardian::class);
+
+        expect($link->handle($guardian, $student, null, null, ' Grandmother ')->relationship)->toBe('Grandmother')
+            ->and($link->handle($guardian, $student, null, GuardianRole::Guardian)->relationship)->toBe('Grandmother')
+            ->and(GuardianStudent::query()->where('student_id', $student->id)->value('relationship'))->toBe('Grandmother');
+    });
+});
+
+it('locks the student before reading its emergency contacts', function (): void {
+    [$a] = twoSchools();
+    $student = inSchool($a, fn (): Student => Student::factory()->create());
+
+    $locks = [];
+    DB::listen(function (QueryExecuted $query) use (&$locks): void {
+        if (str_contains($query->sql, 'for update')) {
+            $locks[] = $query->sql;
+        }
+    });
+    inSchool($a, fn (): array => app(SaveEmergencyContacts::class)->handle($student, [['name' => 'Ugyen', 'phone' => '77112200']]));
+
+    expect($locks[0] ?? '')->toContain('from "students"');
 });

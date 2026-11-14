@@ -15,7 +15,6 @@ use App\Modules\School\Models\Section;
 use App\Modules\School\SectionStatus;
 use App\Platform\Http\FieldError;
 use App\Platform\Tenancy\CurrentSchool;
-use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -103,8 +102,7 @@ final readonly class PromoteYear
 
                 $placement = EnrolmentPlacement::query()
                     ->where('enrolment_id', $enrolment->id)
-                    ->where('starts_on', '<=', $endsOn)
-                    ->where(fn (Builder $q) => $q->whereNull('ends_on')->orWhere('ends_on', '>=', $endsOn))
+                    ->coveringDate($endsOn)
                     ->first();
 
                 if ($placement === null || ! isset($map[$placement->section_id])) {

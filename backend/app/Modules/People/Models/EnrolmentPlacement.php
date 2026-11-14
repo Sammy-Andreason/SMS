@@ -10,8 +10,11 @@ use App\Platform\Audit\Auditable;
 use App\Platform\Database\Classified;
 use App\Platform\Database\DataClass;
 use App\Platform\Tenancy\BelongsToSchool;
+use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Attributes\Scope;
 use Illuminate\Database\Eloquent\Attributes\UseFactory;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -54,6 +57,20 @@ class EnrolmentPlacement extends Model
     public function section(): BelongsTo
     {
         return $this->belongsTo(Section::class);
+    }
+
+    /**
+     * The placements covering $day: started on or before it, and not ended before it.
+     *
+     * @param  Builder<self>  $query
+     */
+    #[Scope]
+    protected function coveringDate(Builder $query, string|CarbonInterface $day): void
+    {
+        $day = $day instanceof CarbonInterface ? $day->toDateString() : $day;
+
+        $query->where('starts_on', '<=', $day)
+            ->where(fn (Builder $placement) => $placement->whereNull('ends_on')->orWhere('ends_on', '>=', $day));
     }
 
     /**

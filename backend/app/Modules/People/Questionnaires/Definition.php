@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace App\Modules\People\Questionnaires;
 
-use InvalidArgumentException;
-
 /**
  * A versioned questionnaire, defined in code (ARCHITECTURE 3.15): sections of questions, each section tagged by
  * sensitivity. A student's answers to it are a StudentQuestionnaire whose `definition` is key(); a changed form is a
@@ -17,8 +15,11 @@ use InvalidArgumentException;
  */
 abstract class Definition
 {
-    /** Every definition, by class. The newest is current(). */
+    /** Every definition, by class, oldest first. The last is current(). */
     private const array ALL = [Nps2027::class];
+
+    /** @var array<string, self> one instance per class, so each definition is built once per process */
+    private static array $instances = [];
 
     /** @var array<string, Section>|null */
     private ?array $sectionsByKey = null;
@@ -50,18 +51,7 @@ abstract class Definition
      */
     public function sections(): array
     {
-        if ($this->sectionsByKey === null) {
-            $byKey = [];
-            foreach ($this->define() as $section) {
-                if (isset($byKey[$section->key])) {
-                    throw new InvalidArgumentException("Definition [{$this->key()}] has section [{$section->key}] twice.");
-                }
-
-                $byKey[$section->key] = $section;
-            }
-
-            $this->sectionsByKey = $byKey;
-        }
+        $this->sectionsByKey ??= Section::byKey($this->define(), "Definition [{$this->key()}]");
 
         return $this->sectionsByKey;
     }
@@ -113,7 +103,9 @@ abstract class Definition
     /** The definition new answers are given against (the admission form's allergies go here). */
     public static function current(): self
     {
-        return new Nps2027;
+        $all = self::all();
+
+        return $all[count($all) - 1];
     }
 
     /**
@@ -121,6 +113,6 @@ abstract class Definition
      */
     public static function all(): array
     {
-        return array_map(fn (string $class): self => new $class, self::ALL);
+        return array_map(fn (string $class): self => self::$instances[$class] ??= new $class, self::ALL);
     }
 }

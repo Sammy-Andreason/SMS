@@ -13,6 +13,7 @@ use App\Platform\Http\FieldInput;
 use App\Platform\Identity\IdentityBinder;
 use App\Platform\Identity\SubjectKind;
 use App\Platform\Tenancy\CurrentSchool;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 
@@ -32,10 +33,8 @@ use Illuminate\Support\Facades\DB;
  * this call created the record and false when it returned one the school already had. The add-guardian screen
  * (Task 14) reads it to ask "this number belongs to ...; use that record?" before linking a student.
  *
- * Keys of $data: name (required for a new guardian), email, phone (normalised; blank means none), relation and
- * occupation (text, at most 255 characters), work_address (at most 500), cid (a CID or passport number, free text:
- * spaces ignored, at most CidHasher::MAX characters, stored encrypted with a blind index, never in the audit
- * log or an error).
+ * Keys of $data are Guardian's fillable columns (name required for a new guardian, blank means none). The cid is a
+ * CID or passport number (CidHasher::parse), stored encrypted with a blind index, never logged.
  */
 final readonly class SaveGuardian
 {
@@ -85,7 +84,7 @@ final readonly class SaveGuardian
     private static function mismatchFor(UniqueConstraintViolationException $e): ?GuardianContactMismatch
     {
         return match (true) {
-            Violation::is($e, ...self::CONTACT_INDEXES) => new GuardianContactMismatch,
+            Violation::is($e, ...self::CONTACT_INDEXES) => GuardianContactMismatch::onContact(),
             Violation::is($e, self::CID_INDEX) => GuardianContactMismatch::onCid(),
             default => null,
         };
@@ -115,12 +114,28 @@ final readonly class SaveGuardian
         $email = $attributes['email'] ?? null;
         $cid = $attributes['cid'] ?? null;
         $cidHash = $cid === null ? null : CidHasher::hash($cid);
-        $byPhone = $phone === null ? null : Guardian::query()->where('phone', $phone)->lockForUpdate()->first();
-        $byEmail = $email === null ? null : Guardian::query()->where('email', $email)->lockForUpdate()->first();
-        $byCid = $cidHash === null ? null : Guardian::query()->where('cid_hash', $cidHash)->lockForUpdate()->first();
+
+        // One locked query for every guardian the given phone, email or CID points at; matched up below.
+        $given = array_filter(['phone' => $phone, 'email' => $email, 'cid_hash' => $cidHash], fn (?string $value): bool => $value !== null);
+        if ($given === []) {
+            return (new Guardian)->fill($attributes);
+        }
+
+        $found = Guardian::query()
+            ->where(function (Builder $query) use ($given): void {
+                foreach ($given as $column => $value) {
+                    $query->orWhere($column, $value);
+                }
+            })
+            ->lockForUpdate()
+            ->get();
+
+        $byPhone = $phone === null ? null : $found->firstWhere('phone', $phone);
+        $byEmail = $email === null ? null : $found->firstWhere('email', $email);
+        $byCid = $cidHash === null ? null : $found->firstWhere('cid_hash', $cidHash);
 
         if ($byPhone !== null && $byEmail !== null && $byPhone->id !== $byEmail->id) {
-            throw new GuardianContactMismatch;
+            throw GuardianContactMismatch::onContact();
         }
 
         $byContact = $byPhone ?? $byEmail;
@@ -137,7 +152,7 @@ final readonly class SaveGuardian
 
         if (($phone !== null && $match->phone !== null && $match->phone !== $phone)
             || ($email !== null && $match->email !== null && $match->email !== $email)) {
-            throw new GuardianContactMismatch;
+            throw GuardianContactMismatch::onContact();
         }
 
         if ($cidHash !== null && $match->cid_hash !== null && $match->cid_hash !== $cidHash) {
@@ -165,13 +180,16 @@ final readonly class SaveGuardian
             $value = $attributes[$column] ?? null;
 
             if ($value !== null && Guardian::query()->where($column, $value)->whereKeyNot($guardian->getKey())->exists()) {
-                throw new GuardianContactMismatch;
+                throw GuardianContactMismatch::onContact();
             }
         }
 
         $cid = $attributes['cid'] ?? null;
-        if (is_string($cid) && $guardian->keepsCid($cid, GuardianContactMismatch::onCid())) {
+        if (is_string($cid) && $guardian->cidIs($cid)) {
+            // Unchanged: re-encrypting it would audit a change.
             unset($attributes['cid']);
+        } elseif (is_string($cid) && $guardian->cidTakenByAnother($cid)) {
+            throw GuardianContactMismatch::onCid();
         }
 
         return $guardian->fill($attributes);
@@ -190,29 +208,20 @@ final readonly class SaveGuardian
                 ?? throw new FieldError('name', 'people.guardian.name_required');
         }
 
-        if (array_key_exists('email', $data)) {
-            $attributes['email'] = FieldInput::email($data['email'], new FieldError('email', 'people.guardian.email_invalid'));
-        }
+        // Each FieldError is built only for a field given, and before its value is read (none carries the value).
+        $parsers = [
+            'email' => fn (mixed $v) => FieldInput::email($v, new FieldError('email', 'people.guardian.email_invalid')),
+            'phone' => fn (mixed $v) => FieldInput::phone($v, new FieldError('phone', 'people.guardian.phone_invalid')),
+            'relation' => fn (mixed $v) => FieldInput::text($v, new FieldError('relation', 'people.guardian.relation_invalid')),
+            'occupation' => fn (mixed $v) => FieldInput::text($v, new FieldError('occupation', 'people.guardian.occupation_invalid')),
+            'work_address' => fn (mixed $v) => FieldInput::text($v, new FieldError('work_address', 'people.guardian.work_address_invalid'), self::WORK_ADDRESS_MAX),
+            'cid' => fn (mixed $v) => CidHasher::parse($v, new FieldError('cid', 'people.guardian.cid_invalid')),
+        ];
 
-        if (array_key_exists('phone', $data)) {
-            $attributes['phone'] = FieldInput::phone($data['phone'], new FieldError('phone', 'people.guardian.phone_invalid'));
-        }
-
-        if (array_key_exists('relation', $data)) {
-            $attributes['relation'] = FieldInput::text($data['relation'], new FieldError('relation', 'people.guardian.relation_invalid'));
-        }
-
-        if (array_key_exists('occupation', $data)) {
-            $attributes['occupation'] = FieldInput::text($data['occupation'], new FieldError('occupation', 'people.guardian.occupation_invalid'));
-        }
-
-        if (array_key_exists('work_address', $data)) {
-            $attributes['work_address'] = FieldInput::text($data['work_address'], new FieldError('work_address', 'people.guardian.work_address_invalid'), self::WORK_ADDRESS_MAX);
-        }
-
-        if (array_key_exists('cid', $data)) {
-            // Free text, as a student's (CidHasher::parse). The FieldError never carries the value.
-            $attributes['cid'] = CidHasher::parse($data['cid'], new FieldError('cid', 'people.guardian.cid_invalid'));
+        foreach ($parsers as $field => $parse) {
+            if (array_key_exists($field, $data)) {
+                $attributes[$field] = $parse($data[$field]);
+            }
         }
 
         return $attributes;
