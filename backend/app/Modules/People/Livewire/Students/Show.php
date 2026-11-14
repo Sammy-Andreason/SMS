@@ -10,6 +10,7 @@ use App\Modules\People\Models\Enrolment;
 use App\Modules\People\Models\Student;
 use App\Modules\People\Questionnaires\Definition;
 use App\Modules\People\StudentStatus;
+use App\Modules\People\Support\ChangeableEnrolment;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
 use App\Platform\Ui\Forms\RequiresPermission;
@@ -151,7 +152,7 @@ class Show extends Component
             'allergy' => $student->hasAllergyNote() && app(HealthAccess::class)->canView($student),
             'editUrl' => $managers ? route('people.students.edit', ['school' => $school, 'student' => $student, 'tab' => $tab]) : null,
             // A section change for a manager, when the student is in a section to change.
-            'changeSectionUrl' => $managers && $tab === 'office' && ChangeSection::enrolmentFor($student->id) !== null
+            'changeSectionUrl' => $managers && $tab === 'office' && ChangeableEnrolment::of($student->id) !== null
                 ? route('people.students.change-section', ['school' => $school, 'student' => $student]) : null,
             'backUrl' => route('people.students', ['school' => $school]),
         ])->title($name);

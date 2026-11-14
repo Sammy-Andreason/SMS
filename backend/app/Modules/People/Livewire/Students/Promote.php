@@ -156,6 +156,11 @@ class Promote extends Component
 
             return app(CopySectionsForPromotion::class)->handle($from, $to);
         }, fields: self::FIELDS);
+
+        // New sections: the map is suggested again on the way to it, so they are offered as targets.
+        if ($this->copied !== null && $this->copied > 0) {
+            $this->mappedFor = '';
+        }
     }
 
     /** Step 5: runs the promotion; the outcome stays on the page. */

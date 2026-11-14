@@ -914,3 +914,18 @@ it('sends a refused run back to the step that owns the field, having promoted no
     $page->call('save')->assertSet('step', 2)->assertSee(__('people.promotion.section_void'));
     expect(Enrolment::query()->where('academic_year_id', $next->id)->count())->toBe(0);
 });
+
+it('suggests the map again after sections are copied on a second visit to the sections step', function (): void {
+    [$a] = twoSchools();
+    $s = studentScreenSetup($a);
+    $next = inSchool($a, fn (): AcademicYear => AcademicYear::factory()->create(['name' => '2027', 'starts_on' => '2027-01-01', 'ends_on' => '2027-12-31']));
+    ActsInSchool::setupAdmin($a);
+
+    // To the map before copying: nothing to map to.
+    $page = Livewire::test(PromoteScreen::class)->call('next')->call('next')->assertSet('step', 2)
+        ->assertSet("map.{$s['va']->id}", '');
+    $page->call('back')->call('copySections')->call('next')->assertSet('step', 2);
+
+    $sixA = Section::query()->where('academic_year_id', $next->id)->where('class_id', $s['six']->id)->where('name', 'A')->firstOrFail();
+    $page->assertSet("map.{$s['va']->id}", $sixA->id);
+});

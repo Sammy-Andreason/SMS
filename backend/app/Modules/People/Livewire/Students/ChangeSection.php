@@ -5,11 +5,10 @@ declare(strict_types=1);
 namespace App\Modules\People\Livewire\Students;
 
 use App\Modules\People\Actions\ChangeSection as ChangeSectionAction;
-use App\Modules\People\EnrolmentStatus;
 use App\Modules\People\Models\Enrolment;
 use App\Modules\People\Models\EnrolmentPlacement;
 use App\Modules\People\Models\Student;
-use App\Modules\School\AcademicYearStatus;
+use App\Modules\People\Support\ChangeableEnrolment;
 use App\Modules\School\Models\Section;
 use App\Modules\School\SectionStatus;
 use App\Platform\Http\FieldError;
@@ -30,7 +29,7 @@ use Livewire\Component;
  * `/students/{student}/change-section`: moves the student to another section of the same year and class from a
  * date (ChangeSection: the current placement ends the day before, a new one starts that day; the enrolment is not
  * touched). The enrolment changed is the student's active one with an open placement, the current year's when
- * there is one (enrolmentFor()); a student with none gets a note, and a save is refused under the section.
+ * there is one (ChangeableEnrolment); a student with none gets a note, and a save is refused under the section.
  */
 #[Layout('ui::layouts.school')]
 class ChangeSection extends Component
@@ -56,26 +55,8 @@ class ChangeSection extends Component
     {
         $this->requirePermission('people.student.manage');
         $this->studentId = $student->id;
-        $this->enrolmentId = self::enrolmentFor($student->id)->id ?? '';
+        $this->enrolmentId = ChangeableEnrolment::of($student->id)->id ?? '';
         $this->changeOn = app(SchoolClock::class)->today()->toDateString();
-    }
-
-    /**
-     * The enrolment a section change applies to: an active one with an open placement, the current year's first,
-     * else the one of the latest year.
-     */
-    public static function enrolmentFor(string $studentId): ?Enrolment
-    {
-        $enrolments = Enrolment::query()
-            ->where('student_id', $studentId)
-            ->where('status', EnrolmentStatus::Active)
-            ->whereHas('currentPlacement')
-            ->with('academicYear')
-            ->get()
-            ->sortByDesc(fn (Enrolment $enrolment): string => $enrolment->academicYear->starts_on->toDateString());
-
-        return $enrolments->first(fn (Enrolment $enrolment): bool => $enrolment->academicYear->status === AcademicYearStatus::Current)
-            ?? $enrolments->first();
     }
 
     public function save(): void
