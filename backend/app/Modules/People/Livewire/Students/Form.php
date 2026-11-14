@@ -11,7 +11,10 @@ use App\Modules\People\Actions\SaveStudent;
 use App\Modules\People\Actions\SaveStudentGuardians;
 use App\Modules\People\Admission;
 use App\Modules\People\Authorization\HealthAccess;
+use App\Modules\People\Dzongkhag;
+use App\Modules\People\Gender;
 use App\Modules\People\GuardianReuseToConfirm;
+use App\Modules\People\GuardianRole;
 use App\Modules\People\Models\Student;
 use App\Modules\People\NestedFieldError;
 use App\Modules\People\Questionnaires\Definition;
@@ -536,9 +539,9 @@ class Form extends Component
             }),
             'steps' => self::STEPS,
             'tabs' => self::TABS,
-            'genders' => self::genderOptions(),
-            'dzongkhags' => self::dzongkhagOptions(),
-            'slotLabels' => self::slotOptions(),
+            'genders' => $this->optionsOf(Gender::class),
+            'dzongkhags' => $this->optionsOf(Dzongkhag::class),
+            'slotLabels' => $this->optionsOf(GuardianRole::class),
             'sections' => $this->recordId === null && in_array($current, ['office', 'review'], true) ? self::sectionOptions() : [],
             'summary' => $current === 'review' ? $this->reviewSummary() : [],
             'maxContacts' => SaveEmergencyContacts::MAX,

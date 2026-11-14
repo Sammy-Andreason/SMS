@@ -13,4 +13,10 @@ enum GuardianRole: string
     case Father = 'father';
     case Mother = 'mother';
     case Guardian = 'guardian';
+
+    /** The slot's name on the form. */
+    public function label(): string
+    {
+        return __('people.students.slot.'.$this->value);
+    }
 }

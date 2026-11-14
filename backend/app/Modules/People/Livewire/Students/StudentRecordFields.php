@@ -70,6 +70,9 @@ trait StudentRecordFields
     /** @var list<array{name: string, relationship: string, phone: string}> */
     public array $emergencyContacts = [];
 
+    /** @var array<string, array<string, string>> this request's optionsOf(), by enum (not state: private) */
+    private array $options = [];
+
     /** Every field blank, one emergency contact row. */
     protected function blankRecord(): void
     {
@@ -223,12 +226,12 @@ trait StudentRecordFields
                 if (! $managers && $field === 'cid') {
                     continue;
                 }
-                $summary['parents'][] = ['label' => __('people.students.slot.'.$slot).' · '.__('people.students.guardian.'.$field), 'value' => $value];
+                $summary['parents'][] = ['label' => ($this->optionsOf(GuardianRole::class)[$slot] ?? $slot).' · '.__('people.students.guardian.'.$field), 'value' => $value];
             }
         }
         $primary = $this->primarySlot();
         if ($primary !== null) {
-            $summary['parents'][] = ['label' => (string) __('people.students.guardian.primary'), 'value' => (string) __('people.students.slot.'.$primary)];
+            $summary['parents'][] = ['label' => (string) __('people.students.guardian.primary'), 'value' => $this->optionsOf(GuardianRole::class)[$primary] ?? $primary];
         }
 
         foreach ($this->contactRows() as $i => $row) {
@@ -270,37 +273,22 @@ trait StudentRecordFields
         return array_map(fn (string $key): string => (string) __($key), self::SECTION_LABELS);
     }
 
-    /** @return array<string, string> value => label */
-    protected static function genderOptions(): array
+    /**
+     * An enum's cases as a picker's options, built once per request.
+     *
+     * @param  class-string<Gender|Dzongkhag|GuardianRole>  $enum
+     * @return array<string, string> value => label
+     */
+    protected function optionsOf(string $enum): array
     {
-        $options = [];
-        foreach (Gender::cases() as $gender) {
-            $options[$gender->value] = (string) __('people.students.gender.'.$gender->value);
+        if (! isset($this->options[$enum])) {
+            $this->options[$enum] = [];
+            foreach ($enum::cases() as $case) {
+                $this->options[$enum][$case->value] = $case->label();
+            }
         }
 
-        return $options;
-    }
-
-    /** @return array<string, string> value => label */
-    protected static function dzongkhagOptions(): array
-    {
-        $options = [];
-        foreach (Dzongkhag::cases() as $dzongkhag) {
-            $options[$dzongkhag->value] = $dzongkhag->label();
-        }
-
-        return $options;
-    }
-
-    /** @return array<string, string> slot => label */
-    protected static function slotOptions(): array
-    {
-        $options = [];
-        foreach (GuardianRole::cases() as $role) {
-            $options[$role->value] = (string) __('people.students.slot.'.$role->value);
-        }
-
-        return $options;
+        return $this->options[$enum];
     }
 
     private function shownValue(string $field, string|bool $value): string
@@ -308,8 +296,8 @@ trait StudentRecordFields
         return match (true) {
             is_bool($value) => (string) __($value ? 'people.students.yes' : 'people.students.no'),
             $value === '' => '',
-            $field === 'gender' => self::genderOptions()[$value] ?? $value,
-            str_ends_with($field, '_dzongkhag') => self::dzongkhagOptions()[$value] ?? $value,
+            $field === 'gender' => $this->optionsOf(Gender::class)[$value] ?? $value,
+            str_ends_with($field, '_dzongkhag') => $this->optionsOf(Dzongkhag::class)[$value] ?? $value,
             default => $value,
         };
     }
