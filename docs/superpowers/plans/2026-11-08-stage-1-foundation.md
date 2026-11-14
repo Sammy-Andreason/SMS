@@ -844,7 +844,7 @@ This builds the shared kit (§1.6, §13 item 1) together with the first screens 
     It runs before `SubstituteBindings` (middleware priority) so model route parameters resolve under the school scope **(verify at build)**. It is registered, together with the route's `can:` middleware, as Livewire persistent middleware, so every update request re-applies both against the original route **(verify at build)**.
   - Every Livewire component holding a model id declares it `#[Locked]` (Task 4's architecture test enforces this).
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```php
 // DataTableTest — FixtureTable
@@ -875,10 +875,10 @@ it('rejects tampering with a #[Locked] id property');
 it('keeps two tabs on two schools writing to their own school');   // two components' updates interleaved -> each write lands in its own school
 ```
 
-- [ ] **Step 2: Run** `composer test -- tests/Platform/Ui tests/Platform/Identity/WebLoginTest.php tests/GuardRails/LivewireTenancyTest.php`. Expected: FAIL.
-- [ ] **Step 3: Implement** the kit, then the shell, middleware and sign-in screens on it. Run `npm install` and `npm run build`, adding `@fontsource/bricolage-grotesque @fontsource/figtree @fontsource/jetbrains-mono` with no version constraint.
-- [ ] **Step 4: Run** `composer test -- tests/Platform tests/GuardRails`. Expected: PASS. The route walkers now cover the `/s/{school:slug}` routes.
-- [ ] **Step 5: Commit** `feat: Livewire UI kit, school web shell with slug tenancy and OTP sign-in`.
+- [x] **Step 2: Run** `composer test -- tests/Platform/Ui tests/Platform/Identity/WebLoginTest.php tests/GuardRails/LivewireTenancyTest.php`. Expected: FAIL.
+- [x] **Step 3: Implement** the kit, then the shell, middleware and sign-in screens on it. Run `npm install` and `npm run build`, adding `@fontsource/bricolage-grotesque @fontsource/figtree @fontsource/jetbrains-mono` with no version constraint.
+- [x] **Step 4: Run** `composer test -- tests/Platform tests/GuardRails`. Expected: PASS. The route walkers now cover the `/s/{school:slug}` routes.
+- [x] **Step 5: Commit** `feat: Livewire UI kit, school web shell with slug tenancy and OTP sign-in`.
 
 ---
 
@@ -914,7 +914,7 @@ it('keeps two tabs on two schools writing to their own school');   // two compon
   - The class facilitator select lists the school's non-archived staff through a scoped query.
   - The staff form takes name, staff_no, email, phone and roles (multiselect of the staff cases of `Role`).
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```php
 // SetupScreensTest
@@ -934,10 +934,10 @@ it('archives a staff member with a reason recorded in the audit event, and their
 it('lets a principal view but not edit staff');
 ```
 
-- [ ] **Step 2: Run** `composer test -- tests/Modules/School/SetupScreensTest.php tests/Modules/People/StaffScreensTest.php`. Expected: FAIL.
-- [ ] **Step 3: Implement** on the kit (`WithDataTable` for every index, `<x-ui::form>` for every form).
-- [ ] **Step 4: Run** `composer test -- tests/Modules tests/GuardRails`. Expected: PASS.
-- [ ] **Step 5: Commit** `feat: school setup and staff screens`.
+- [x] **Step 2: Run** `composer test -- tests/Modules/School/SetupScreensTest.php tests/Modules/People/StaffScreensTest.php`. Expected: FAIL.
+- [x] **Step 3: Implement** on the kit (`WithDataTable` for every index, `<x-ui::form>` for every form).
+- [x] **Step 4: Run** `composer test -- tests/Modules tests/GuardRails`. Expected: PASS.
+- [x] **Step 5: Commit** `feat: school setup and staff screens`.
 
 ---
 

@@ -1,7 +1,7 @@
 # Handoff: continue Stage 1 at Task 12
 
 **Written:** 2026-11-13 (evening), at the end of the session that built O1 and Tasks 10–11.
-**Next session's job:** build **Task 12 (School web: UI kit, shell, tenancy and OTP sign-in)**, then continue as the owner directs. Ask the owner how far to go before starting. This session did O1, Tasks 10–11, the batch review, and the owner-decisions task (§3).
+**Next session's job:** build **Task 14 (student, guardian, section-change and promotion screens)**, then continue as the owner directs. Ask the owner how far to go before starting. This session did O1, Tasks 10–13, the owner-decisions task (§3), `/simplify` and two Fable batch reviews.
 
 ## 0. Before anything else
 
@@ -13,7 +13,7 @@
    git log --oneline -3
    cd backend && composer test && composer test -- --parallel && composer analyse && vendor/bin/pint --test
    ```
-   At handoff there are **665 tests passing**, serial and parallel. PHPStan max: 0 errors. Pint: clean. The dev DB `sms` has every migration run.
+   At handoff there are **795 tests passing**, serial and parallel. PHPStan max: 0 errors. Pint: clean. The dev DB `sms` has every migration run.
 3. **The CI install fix is done** (`9ecb5c0`). The job sets `APP_ENV: testing` and a test `CID_HMAC_KEY` before `composer install`. The env-file and migrate steps use `APP_ENV: local`, so the plain migrate really targets `sms`.
 4. **CI has never run.** It needs one push and one green run on Postgres 17 *and* latest (18). Two guard-rail checks read text that Postgres prints, so watch the first run on `latest`.
 
@@ -23,7 +23,7 @@
 |------|-----|
 | `docs/superpowers/plans/2026-11-08-stage-1-foundation.md` | **The plan.** Tasks 1–11 are ticked; Task 12 is next. |
 | `docs/ARCHITECTURE.md` | Binding spec; ARCHITECTURE wins over the plan. Note §1.2 (modules may read core-module models), §3.6 (leaving, class correction) and §11 (owner decisions O1–O10). |
-| `.superpowers/sdd/2026-11-08-stage-1-foundation/globals.md` | Short summary of what exists in code, and the binding constraints. Give it to every implementer. It now covers Tasks 10–11. |
+| `.superpowers/sdd/2026-11-08-stage-1-foundation/globals.md` | Short summary of what exists in code, and the binding constraints. Give it to every implementer. It now covers Tasks 10–13. |
 | `.superpowers/sdd/2026-11-08-stage-1-foundation/progress.md` | The ledger: every ruling, every deferred minor, and the carries. Tasks 1–11 have `complete` lines. |
 | `.superpowers/sdd/2026-11-08-stage-1-foundation/final-review-2-report.md`, `final-fix-2-report.md`, `final-rereview-2-report.md` | The O1 + Tasks 10–11 batch review, its fixes, and what is left open. |
 | `docs/PRD.md`, `docs/ROADMAP.md` | Product scope and stage dates. The roadmap's Stage 1 Progress block is current. |
@@ -50,6 +50,8 @@
   - **O8:** one guardian per phone per school stays. The Task 14 screen must confirm before reusing a record (`SaveGuardian` exposes `wasRecentlyCreated`).
   - **O9:** class correction is allowed: the `ChangeClass` Action, same year, single placement only. A section's year and class, and an enrolment's student and year, are immutable, with DB triggers as the backstop.
   - **O10:** CID is free text: spaces stripped, at most 32 characters.
+  - **O11–O16:** see §3 and ARCHITECTURE §11.
+  - **O17–O19 (2026-11-14):** Restore for archived staff, classes and subjects; closed-year sections are editable or voidable only by a school admin (`school.section.edit_closed`); archiving yourself or dropping your own admin role shows a warning, then is allowed (the last-admin rule still refuses).
 - **Locked from earlier:**
   - Postgres 17 locally;
   - "facilitator", never "teacher" (an arch test bans it);
@@ -70,20 +72,6 @@ Report: `.superpowers/sdd/2026-11-08-stage-1-foundation/task-od-report.md`. Thre
 
 ## 4. Carries into upcoming tasks
 
-- **Task 12 (web):**
-  - **the CI fix in §0.3, if not done already;**
-  - add `SetSchoolTenant` to `RouteWalker::TENANT_MIDDLEWARE` and update the web-fixture canary;
-  - add the "walker finds the known screens" floor;
-  - put `user_id` into `Context` in the web middleware;
-  - use class-based Livewire components only;
-  - show each school's own record name, never `users.display_name`;
-  - `ContactDirectory::schoolsFor` and the sign-in notices read raw `school_logins`;
-  - the Http/Livewire import rule must allow core-module models, the same §1.2 ruling as for modules;
-  - keep CID out of flashed input and Livewire state (`dontFlash` and similar; final-fix-2 M4).
-- **Task 13 (setup and staff screens):**
-  - the section facilitator picker offers only active staff (`SaveSection` accepts archived staff);
-  - the year screen's reopen button (O11, admin only);
-  - closed-year or archived-class enrolment rules (final-fix-2 M11).
 - **Task 14 (student and guardian screens):**
   - confirm before reusing a guardian (O8);
   - enrol and promotion screens pass an explicit date within the year;
@@ -91,14 +79,25 @@ Report: `.superpowers/sdd/2026-11-08-stage-1-foundation/task-od-report.md`. Thre
   - the leave/enrol race: lock the student row (N2);
   - test `SaveGuardian`'s update-collision branch (M10);
   - a guardian with no remaining children keeps the parent role;
-  - several primary guardians per student (M11).
+  - several primary guardians per student (M11);
+  - kit: sorting on a joined column; the first users are the student lists and sections ordered by class (final-review-3 M9);
+  - test tidy:
+    - WebLoginTest sends the guest session cookie (`withCookie`) and asserts the session id changed (final-rereview-3 M13/N4);
+    - the forms permission walk tries every role that lacks the permission (N2);
+    - the `s/*` route exemption matches the URI, not only the name (N3);
+  - the first table screen of Task 14 gets a browser pass (dedicated port, kill by pid).
+- **Task 15 (owner area and support access):**
+  - the first test pins the Support branch of `AccessContext::isStaff()`; without it, support gets 403 everywhere (final-rereview-3 N1);
+  - final-review-3 M12;
+  - schools reached only through a support grant must appear in the chooser and switcher (`StaffSchools`).
 - **Task 17:** the general API throttle (finding M14 of the first review).
 - **Stage 1A:**
   - after-response work relies on PHP-FPM `fastcgi_finish_request`;
   - production php.ini sets `zend.exception_ignore_args=On` (also set at boot now);
-  - `CID_HMAC_KEY` must be set in production (the app refuses to boot without it).
+  - `CID_HMAC_KEY` must be set in production (the app refuses to boot without it);
+  - a deploy-time check that Postgres is 16 or newer (the kit's cursor guard uses `pg_input_is_valid`).
 
-## 5. Still open (not needed for Task 12)
+## 5. Still open (not needed for Task 14)
 
 - **Stage 2:** fee rules (PRD §8a), the accountant's answers (PRD §8b; letter in `docs/questions-for-accountant.md`), and who pays for SMS.
 - **Stage 1A:** hosting provider, whether data must stay in Bhutan, the SMS provider, and when to upgrade local Postgres to 18.

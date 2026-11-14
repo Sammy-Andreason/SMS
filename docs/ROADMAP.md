@@ -28,15 +28,16 @@ Order rule: a stage starts only after the previous stage's exit criteria are met
 **Plan:** `docs/superpowers/plans/2026-11-08-stage-1-foundation.md` (v2, approved 2026-11-12; uses "facilitator" throughout).
 
 **Progress (2026-11-13, evening)**
-- **Done: Tasks 1–11.** Tasks 1–9: repository and Postgres roles; three-layer tenancy; school context in jobs and console; guard-rail suites and CI file; identity and one-time codes; contact binding; API conventions and sign-in; staff roles and permissions; insert-only audit events. Task 10: academic years (no overlaps, one current), permanent classes, per-year sections with class facilitators, subjects. Task 11: students (CID encrypted with a per-school blind index), guardians, one enrolment per student per year with dated section placements, section changes, promotion, leaving, and a class-correction action.
+- **Done: Tasks 1–13.** Tasks 1–9: repository and Postgres roles; three-layer tenancy; school context in jobs and console; guard-rail suites and CI file; identity and one-time codes; contact binding; API conventions and sign-in; staff roles and permissions; insert-only audit events. Task 10: academic years (no overlaps, one current), permanent classes, per-year sections with class facilitators, subjects. Task 11: students (CID encrypted with a per-school blind index), guardians, one enrolment per student per year with dated section placements, section changes, promotion, leaving, and a class-correction action.
 - Each task was reviewed on its own. Each batch (1–9, then O1 + 10–11) was reviewed whole by Claude Fable and its findings fixed. 628 tests pass, serial and parallel; PHPStan max level clean; nothing pushed yet.
 - **Architecture changes approved during the build:**
   - the read-only `sms_definer` role (ARCHITECTURE §2.2);
   - owner decisions O1–O6 of 2026-11-13 (§3.12, §11);
   - owner decisions O7–O10 of 2026-11-13: leaving closes the enrolment; one guardian per phone per school, confirmed on screen; class correction allowed; CID as free text (§3.6, §11);
   - modules may read core-module models directly (§1.2; the guard rail now matches it).
-- **Also done (2026-11-13):** owner decisions O11–O16: voiding instead of deleting, re-admission, reopening a closed year, and the CI fix. 665 tests pass.
-- **Next: Task 12** (school web: UI kit, shell, sign-in), then 13–21. These are the staff web (setup, staff, student screens, owner area, Excel import), the mobile API, the Flutter app and the two-school demo.
+- **Also done (2026-11-13):** owner decisions O11–O16: voiding instead of deleting, re-admission, reopening a closed year, and the CI fix.
+- **Done (2026-11-14): Tasks 12–13.** Task 12 is the school web: a shared UI kit, the shell, per-school web addresses, and sign-in with a one-time code. Task 13 is the setup and staff screens: years (make current, reopen), classes, sections (void), subjects, and staff (archive and restore). Also done: a `/simplify` cleanup pass, a Fable review and its fixes, and owner decisions O17–O19 (restore; closed years editable by admins only; a warning before archiving yourself). 795 tests pass.
+- **Next: Task 14** (student, guardian, section-change and promotion screens), then 15–21: the owner area, Excel import, the mobile API, the Flutter app and the two-school demo.
 
 **Delivers**
 - Multi-school platform with strict isolation between schools.
