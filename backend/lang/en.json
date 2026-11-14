@@ -783,7 +783,6 @@
     "settings.modules.switched_off": "Module switched off.",
     "settings.modules.none_title": "No optional modules yet",
     "settings.modules.none_body": "Modules such as Fees will appear here once they are available.",
-    "ui.money.prefix": "Nu.",
     "ui.money.required": "Enter an amount in ngultrum.",
     "ui.money.invalid": "Enter an amount in ngultrum, such as 14,000 or 14000.50."
 }

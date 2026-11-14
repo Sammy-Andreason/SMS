@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Platform\Ui\Forms;
 
 use App\Platform\Http\FieldError;
+use App\Platform\Money\InvalidAmount;
+use App\Platform\Money\Money;
 use App\Platform\Tenancy\CurrentSchool;
 use Closure;
 use Illuminate\Support\Str;
@@ -61,6 +63,30 @@ trait HandlesFieldErrors
 
             return true;
         }, $prefix, $fields) === true;
+    }
+
+    /**
+     * The amount typed in the money field bound to $property (dotted for a form object's field), which the screen
+     * holds as a string. The whitespace around it is trimmed first (a pasted amount often brings a tab or a line
+     * break; a NUL is not whitespace and is refused). Call it inside handleFieldErrors(): text it cannot read is a
+     * FieldError on $property, so the message shows under the field. The error names the whole property, so the
+     * handleFieldErrors() call around it takes no prefix (with one, the message would go to `formError` instead).
+     */
+    protected function money(string $property): Money
+    {
+        $typed = data_get($this, $property);
+        // trim()'s default list without the NUL byte.
+        $typed = is_string($typed) ? trim($typed, " \t\n\r\x0B") : '';
+
+        if ($typed === '') {
+            throw new FieldError($property, 'ui.money.required');
+        }
+
+        try {
+            return Money::parse($typed);
+        } catch (InvalidAmount) {
+            throw new FieldError($property, 'ui.money.invalid');
+        }
     }
 
     /** Whether $name (dotted for a form object's field) is a public property of this screen. */

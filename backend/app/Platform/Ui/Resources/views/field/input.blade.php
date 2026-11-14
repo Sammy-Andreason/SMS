@@ -1,10 +1,21 @@
-@props(['name', 'label', 'type' => 'text', 'hint' => null, 'required' => false, 'full' => false])
-{{-- One text-like input (text, email, date, tel) in its frame. The field.text/email/date/phone wrappers set the type. --}}
+@props(['name', 'label', 'type' => 'text', 'hint' => null, 'required' => false, 'full' => false, 'prefix' => null, 'inputClass' => null])
+{{--
+    One text-like input (text, email, date, tel) in its frame. The field.text/email/date/phone/money wrappers set the
+    type. $prefix is shown before the input and hidden from screen readers (the label names the unit); $inputClass is
+    added to ui-input.
+--}}
 @php($field = \App\Platform\Ui\FieldId::of($name, $hint, $errors))
 <x-ui::field.frame :name="$name" :label="$label" :hint="$hint" :required="$required" :full="$full" :field="$field">
-    <input type="{{ $type }}" id="{{ $field->id }}" class="ui-input" wire:model="{{ $name }}"
+    @if ($prefix !== null)
+        <div class="flex items-center gap-2">
+            <span class="ui-hint" aria-hidden="true">{{ $prefix }}</span>
+    @endif
+    <input type="{{ $type }}" id="{{ $field->id }}" @class(['ui-input', $inputClass => $inputClass !== null]) wire:model="{{ $name }}"
         @required($required)
         @if ($field->invalid) aria-invalid="true" @endif
         @if ($field->describedBy !== null) aria-describedby="{{ $field->describedBy }}" @endif
         {{ $attributes }}>
+    @if ($prefix !== null)
+        </div>
+    @endif
 </x-ui::field.frame>

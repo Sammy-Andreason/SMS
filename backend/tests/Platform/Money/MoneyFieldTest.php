@@ -49,7 +49,8 @@ it('renders the money field as a decimal text input in ngultrum, bound with wire
     expect($html)->toContain('wire:model="amount"')
         ->toContain('inputmode="decimal"')
         ->toContain('type="text"')
-        ->toContain(__('ui.money.prefix'))
+        ->toContain('<span class="ui-hint" aria-hidden="true">'.Money::SYMBOL.'</span>')
+        ->toContain('class="ui-input text-right tabular-nums"')
         ->toContain('aria-describedby="amount-hint"')
         ->toContain('required');
 });

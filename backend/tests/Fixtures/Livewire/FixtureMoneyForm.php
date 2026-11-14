@@ -5,11 +5,10 @@ declare(strict_types=1);
 namespace Tests\Fixtures\Livewire;
 
 use App\Platform\Ui\Forms\HandlesFieldErrors;
-use App\Platform\Ui\Forms\MoneyInput;
 use Livewire\Component;
 use Tests\Fixtures\Actions\RecordFixtureAmount;
 
-/** A kit form with one money field: the typed ngultrum is held as a string and becomes Money only on save. */
+/** A kit form with one money field: the typed ngultrum is held as a string and becomes Money only on save (HandlesFieldErrors::money). */
 class FixtureMoneyForm extends Component
 {
     use HandlesFieldErrors;
@@ -18,7 +17,7 @@ class FixtureMoneyForm extends Component
 
     public function save(): void
     {
-        $this->handleFieldErrors(fn () => app(RecordFixtureAmount::class)->handle(MoneyInput::toMoney($this->amount, 'amount')));
+        $this->handleFieldErrors(fn () => app(RecordFixtureAmount::class)->handle($this->money('amount')));
     }
 
     public function render(): string
