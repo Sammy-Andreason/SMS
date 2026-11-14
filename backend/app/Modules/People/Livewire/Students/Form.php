@@ -491,22 +491,11 @@ class Form extends Component
     /** @return array<string, string> section id => "2026 · V · A": the current year's first, then by year, in the classes' order */
     private static function sectionOptions(): array
     {
-        $options = [];
-        $sections = self::offeredSections()->with(['academicYear', 'schoolClass'])->get()
-            ->sortBy(fn (Section $section): string => sprintf(
-                '%d|%s|%08d|%s|%s',
-                $section->academicYear?->status === AcademicYearStatus::Current ? 0 : 1,
-                $section->academicYear?->starts_on->toDateString(),
-                $section->schoolClass->position ?? 0,
-                $section->schoolClass->name ?? '',
-                $section->name,
-            ));
-
-        foreach ($sections as $section) {
-            $options[$section->id] = implode(' · ', [$section->academicYear->name ?? '', $section->schoolClass->name ?? '', $section->name]);
-        }
-
-        return $options;
+        // The current year's first, then by year (a stable sort over the classes' order).
+        return self::offeredSections()->with(['academicYear', 'schoolClass'])->inClassOrder()->get()
+            ->sortBy(fn (Section $section): string => ($section->academicYear?->status === AcademicYearStatus::Current ? '0' : '1').$section->academicYear?->starts_on->toDateString())
+            ->mapWithKeys(fn (Section $section): array => [$section->id => $section->label(withYear: true)])
+            ->all();
     }
 
     /**

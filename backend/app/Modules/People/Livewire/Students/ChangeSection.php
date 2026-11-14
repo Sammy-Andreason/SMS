@@ -120,7 +120,7 @@ class ChangeSection extends Component
                 ->where('class_id', $enrolment->class_id)
                 ->where('status', SectionStatus::Active)
                 ->when($current !== null, fn (Builder $query) => $query->whereKeyNot($current))
-                ->orderBy('name')
+                ->inClassOrder()
                 ->get();
             foreach ($others as $section) {
                 $sections[$section->id] = $prefix.' · '.$section->name;

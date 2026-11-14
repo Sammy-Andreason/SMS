@@ -11,7 +11,9 @@ use App\Platform\Database\Classified;
 use App\Platform\Database\DataClass;
 use App\Platform\Tenancy\BelongsToSchool;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Attributes\Scope;
 use Illuminate\Database\Eloquent\Attributes\UseFactory;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -56,6 +58,27 @@ class Section extends Model
     public function schoolClass(): BelongsTo
     {
         return $this->belongsTo(SchoolClass::class, 'class_id');
+    }
+
+    /** "V · A", or with $withYear "2026 · V · A" (the class, and the year, loaded or read here). */
+    public function label(bool $withYear = false): string
+    {
+        $parts = [$this->schoolClass->name ?? '', $this->name];
+
+        return implode(' · ', $withYear ? [$this->academicYear->name ?? '', ...$parts] : $parts);
+    }
+
+    /**
+     * In the classes' order (position, then name, M9), then by the section's name.
+     *
+     * @param  Builder<self>  $query
+     */
+    #[Scope]
+    protected function inClassOrder(Builder $query): void
+    {
+        $class = fn (string $column): Builder => SchoolClass::query()->select($column)->whereColumn('classes.id', 'sections.class_id');
+
+        $query->orderBy($class('position'))->orderBy($class('name'))->orderBy('sections.name');
     }
 
     /**

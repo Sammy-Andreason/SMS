@@ -322,20 +322,13 @@ class Promote extends Component
             return new Collection;
         }
 
-        return Section::query()->where('academic_year_id', $yearId)->where('status', SectionStatus::Active)->with('schoolClass')->get()
-            ->sortBy(fn (Section $section): string => sprintf('%08d|%s|%s', $section->schoolClass->position ?? 0, $section->schoolClass->name ?? '', $section->name))
-            ->values();
+        return Section::query()->where('academic_year_id', $yearId)->where('status', SectionStatus::Active)->with('schoolClass')->inClassOrder()->get();
     }
 
     /** @return array<string, string> a year's active sections, id => "V · A" */
     private static function sectionLabels(string $yearId): array
     {
-        $labels = [];
-        foreach (self::sections($yearId) as $section) {
-            $labels[$section->id] = ($section->schoolClass->name ?? '').' · '.$section->name;
-        }
-
-        return $labels;
+        return self::sections($yearId)->mapWithKeys(fn (Section $section): array => [$section->id => $section->label()])->all();
     }
 
     /** @return array<string, string> the students who would be promoted, id => "Name (no) → VI · A" */

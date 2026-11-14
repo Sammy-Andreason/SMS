@@ -248,14 +248,8 @@ class Index extends Component
             return [];
         }
 
-        $options = [];
-        $sections = Section::query()->where('academic_year_id', $yearId)->where('status', SectionStatus::Active)->with('schoolClass')->get()
-            ->sortBy(fn (Section $section): string => sprintf('%08d|%s|%s', $section->schoolClass->position ?? 0, $section->schoolClass->name ?? '', $section->name));
-
-        foreach ($sections as $section) {
-            $options[$section->id] = ($section->schoolClass->name ?? '').' · '.$section->name;
-        }
-
-        return $options;
+        return Section::query()->where('academic_year_id', $yearId)->where('status', SectionStatus::Active)->with('schoolClass')->inClassOrder()->get()
+            ->mapWithKeys(fn (Section $section): array => [$section->id => $section->label()])
+            ->all();
     }
 }
