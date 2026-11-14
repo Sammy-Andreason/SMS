@@ -577,5 +577,10 @@
     "people.guardian.same_as_other_slot": "This is already given for another parent of this student. Each parent needs their own contact details.",
     "people.students.enrolment": "Show",
     "people.students.enrolled": "Enrolled in the year",
-    "people.students.not_enrolled": "Not enrolled in the year"
+    "people.students.not_enrolled": "Not enrolled in the year",
+    "people.promotion.date_outside_year": "The joining date must fall within the next academic year.",
+    "people.promotion.skip.not_active": "Has left the school",
+    "people.promotion.skip.already_enrolled": "Already enrolled in the next year",
+    "people.promotion.skip.not_placed": "In no section on the year's last day",
+    "people.promotion.skip.unmapped": "Their section is not promoted"
 }

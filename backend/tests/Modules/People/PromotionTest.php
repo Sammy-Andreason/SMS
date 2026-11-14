@@ -11,6 +11,7 @@ use App\Modules\People\EnrolmentStatus;
 use App\Modules\People\Models\Enrolment;
 use App\Modules\People\Models\EnrolmentPlacement;
 use App\Modules\People\Models\Student;
+use App\Modules\People\PromotionSkip;
 use App\Modules\People\StudentStatus;
 use App\Modules\School\Actions\VoidSection;
 use App\Modules\School\Models\AcademicYear;
@@ -78,7 +79,7 @@ it('promotes mapped sections and keeps last year intact', function (): void {
         expect($leftEnrolment->status)->toBe(EnrolmentStatus::Left);
         $unmapped = enrolIn($s['iva']);
 
-        expect(app(PromoteYear::class)->handle($s['y26'], $s['y27'], promotionMap($s)))->toBe(3);
+        expect(app(PromoteYear::class)->handle($s['y26'], $s['y27'], promotionMap($s))->count())->toBe(3);
 
         foreach ([[$inA, $s['via']], [$inB, $s['vib']], [$moved, $s['vib']]] as [$student, $target]) {
             $old = enrolmentOf($student, $s['y26']);
@@ -107,7 +108,7 @@ it('promotes mapped sections and keeps last year intact', function (): void {
             ->and(enrolmentOf($unmapped, $s['y26'])?->status)->toBe(EnrolmentStatus::Active);
 
         // Running it again promotes nobody.
-        expect(app(PromoteYear::class)->handle($s['y26'], $s['y27'], promotionMap($s)))->toBe(0);
+        expect(app(PromoteYear::class)->handle($s['y26'], $s['y27'], promotionMap($s))->count())->toBe(0);
     });
 });
 
@@ -121,7 +122,7 @@ it('does not promote a student who is not active, whatever their enrolment says'
         $gone = enrolIn($s['va']);
         Student::query()->findOrFail($gone->id)->forceFill(['status' => StudentStatus::Left])->save();
 
-        expect(app(PromoteYear::class)->handle($s['y26'], $s['y27'], promotionMap($s)))->toBe(1)
+        expect(app(PromoteYear::class)->handle($s['y26'], $s['y27'], promotionMap($s))->count())->toBe(1)
             ->and(enrolmentOf($stays, $s['y27']))->not->toBeNull()
             ->and(enrolmentOf($gone, $s['y27']))->toBeNull()
             ->and(enrolmentOf($gone, $s['y26'])?->status)->toBe(EnrolmentStatus::Active);
@@ -171,7 +172,7 @@ it('leaves a student who is already enrolled in the next year as they are', func
         app(EnrolStudent::class)->handle($ahead, $s['vib'], CarbonImmutable::parse('2027-03-01'));
         $other = enrolIn($s['va']);
 
-        expect(app(PromoteYear::class)->handle($s['y26'], $s['y27'], promotionMap($s)))->toBe(1)
+        expect(app(PromoteYear::class)->handle($s['y26'], $s['y27'], promotionMap($s))->count())->toBe(1)
             ->and(enrolmentOf($other, $s['y27'])?->currentPlacement?->section_id)->toBe($s['via']->id)
             ->and(enrolmentOf($ahead, $s['y26'])?->status)->toBe(EnrolmentStatus::Active)
             ->and(enrolmentOf($ahead, $s['y27'])?->currentPlacement?->section_id)->toBe($s['vib']->id)
@@ -190,7 +191,7 @@ it('ends every open placement of an enrolment it completes', function (): void {
         EnrolmentPlacement::query()->where('enrolment_id', $enrolment->id)->firstOrFail()->forceFill(['ends_on' => '2026-12-20'])->save();
         EnrolmentPlacement::factory()->create(['enrolment_id' => $enrolment->id, 'section_id' => $s['vb']->id, 'starts_on' => '2026-12-21']);
 
-        expect(app(PromoteYear::class)->handle($s['y26'], $s['y27'], promotionMap($s)))->toBe(1)
+        expect(app(PromoteYear::class)->handle($s['y26'], $s['y27'], promotionMap($s))->count())->toBe(1)
             ->and($enrolment->refresh()->status)->toBe(EnrolmentStatus::Completed)
             ->and(EnrolmentPlacement::query()->where('enrolment_id', $enrolment->id)->whereNull('ends_on')->count())->toBe(0)
             // The one covering the year's last day ends on it; the stray one cannot end before it starts, so it
@@ -210,7 +211,7 @@ it('skips excepted students', function (): void {
         $promoted = enrolIn($s['va']);
         $repeater = enrolIn($s['va']);
 
-        expect(app(PromoteYear::class)->handle($s['y26'], $s['y27'], promotionMap($s), [$repeater->id]))->toBe(1)
+        expect(app(PromoteYear::class)->handle($s['y26'], $s['y27'], promotionMap($s), [$repeater->id])->count())->toBe(1)
             ->and(enrolmentOf($promoted, $s['y27']))->not->toBeNull()
             ->and(enrolmentOf($repeater, $s['y27']))->toBeNull()
             ->and(enrolmentOf($repeater, $s['y26'])?->status)->toBe(EnrolmentStatus::Active)
@@ -259,7 +260,7 @@ it('treats a malformed excepted id like an unknown one', function (): void {
         enrolIn($s['va']);
         enrolIn($s['vb']);
 
-        expect(app(PromoteYear::class)->handle($s['y26'], $s['y27'], promotionMap($s), ['x', '0198a000-0000-7000-8000-000000000000']))->toBe(2);
+        expect(app(PromoteYear::class)->handle($s['y26'], $s['y27'], promotionMap($s), ['x', '0198a000-0000-7000-8000-000000000000'])->count())->toBe(2);
     });
 });
 
@@ -277,7 +278,7 @@ it('skips a voided enrolment, and is not held back by a voided one in the next y
         $wrong = app(EnrolStudent::class)->handle($ahead, $s['vib'], CarbonImmutable::parse('2027-03-01'));
         app(VoidEnrolment::class)->handle($wrong, CarbonImmutable::parse('2027-03-01'));
 
-        expect(app(PromoteYear::class)->handle($s['y26'], $s['y27'], promotionMap($s)))->toBe(1)
+        expect(app(PromoteYear::class)->handle($s['y26'], $s['y27'], promotionMap($s))->count())->toBe(1)
             ->and(Enrolment::query()->findOrFail($voidedEnrolment->id)->status)->toBe(EnrolmentStatus::Void)
             ->and(Enrolment::query()->where('student_id', $voided->id)->count())->toBe(1)
             ->and(Enrolment::query()->where('student_id', $ahead->id)->where('academic_year_id', $s['y27']->id)->where('status', EnrolmentStatus::Active)->first()?->class_id)
@@ -296,5 +297,120 @@ it('refuses a map into a voided section, before any write', function (): void {
         expect(refusedWith(fn () => app(PromoteYear::class)->handle($s['y26'], $s['y27'], promotionMap($s))))->toBe('map|people.promotion.section_void')
             ->and(enrolmentOf($student, $s['y26'])?->status)->toBe(EnrolmentStatus::Active)
             ->and(enrolmentOf($student, $s['y27']))->toBeNull();
+    });
+});
+
+it('returns the students it promoted and the ones it skipped, each with the reason (M12)', function (): void {
+    [$school] = twoSchools();
+
+    inSchool($school, function (): void {
+        $s = promotionSetup();
+        $promoted = enrolIn($s['va']);
+        $unmapped = enrolIn($s['iva']);
+        $ahead = enrolIn($s['va']);
+        app(EnrolStudent::class)->handle($ahead, $s['vib'], CarbonImmutable::parse('2027-03-01'));
+        $gone = enrolIn($s['vb']);
+        Student::query()->findOrFail($gone->id)->forceFill(['status' => StudentStatus::Left])->save();
+        // Placed until October only: no placement on the year's last day (older data; no Action leaves this).
+        $unplaced = enrolIn($s['va']);
+        EnrolmentPlacement::query()->where('enrolment_id', enrolmentOf($unplaced, $s['y26'])?->id)->firstOrFail()->forceFill(['ends_on' => '2026-10-31'])->save();
+        $repeater = enrolIn($s['va']);
+        // Left the school: their enrolment is closed, so they are not this year's to promote, nor skipped.
+        $left = enrolIn($s['va']);
+        app(SaveStudent::class)->handle(['status' => 'left', 'left_on' => '2026-05-31'], $left);
+
+        $result = app(PromoteYear::class)->handle($s['y26'], $s['y27'], promotionMap($s), [$repeater->id]);
+
+        expect($result->count())->toBe(1)
+            ->and($result->promoted)->toBe([$promoted->id => $s['via']->id]);
+        $skipped = $result->skipped;
+        ksort($skipped);
+        $expected = [
+            $unmapped->id => PromotionSkip::Unmapped,
+            $ahead->id => PromotionSkip::AlreadyEnrolled,
+            $gone->id => PromotionSkip::NotActive,
+            $unplaced->id => PromotionSkip::NotPlaced,
+        ];
+        ksort($expected);
+        expect($skipped)->toBe($expected);
+
+        // Every reason has a label.
+        foreach (PromotionSkip::cases() as $reason) {
+            expect(__($reason->labelKey()))->not->toBe($reason->labelKey());
+        }
+
+        // Run again: those promoted are done, the others are still skipped for the same reasons.
+        $again = app(PromoteYear::class)->handle($s['y26'], $s['y27'], promotionMap($s), [$repeater->id]);
+        expect($again->count())->toBe(0)
+            ->and(count($again->skipped))->toBe(4);
+    });
+});
+
+it('promotes from an explicit date within the next year, and refuses one outside it before any write', function (): void {
+    [$school] = twoSchools();
+
+    inSchool($school, function (): void {
+        $s = promotionSetup();
+        $student = enrolIn($s['va']);
+
+        foreach (['2027-02-28', '2027-12-16', '2026-12-15'] as $outside) {
+            expect(refusedWith(fn () => app(PromoteYear::class)->handle($s['y26'], $s['y27'], promotionMap($s), [], CarbonImmutable::parse($outside))))
+                ->toBe('on|people.promotion.date_outside_year');
+        }
+        expect(enrolmentOf($student, $s['y27']))->toBeNull()
+            ->and(enrolmentOf($student, $s['y26'])?->status)->toBe(EnrolmentStatus::Active);
+
+        expect(app(PromoteYear::class)->handle($s['y26'], $s['y27'], promotionMap($s), [], CarbonImmutable::parse('2027-03-10'))->count())->toBe(1)
+            ->and(enrolmentOf($student, $s['y27'])?->joined_on->toDateString())->toBe('2027-03-10')
+            ->and(enrolmentOf($student, $s['y27'])?->currentPlacement?->starts_on->toDateString())->toBe('2027-03-10')
+            // Last year still ends on its own last day.
+            ->and(enrolmentOf($student, $s['y26'])?->left_on?->toDateString())->toBe('2026-12-15');
+    });
+});
+
+it('checks the two years and the date on their own, as the promotion does', function (): void {
+    [$school] = twoSchools();
+
+    inSchool($school, function (): void {
+        $s = promotionSetup();
+        $closed = AcademicYear::factory()->closed()->create(['name' => '2028', 'starts_on' => '2028-03-01', 'ends_on' => '2028-12-15']);
+
+        expect(refusedWith(fn () => PromoteYear::checkYears($s['y27'], $s['y26'], CarbonImmutable::parse('2026-03-01'))))->toBe('to|people.promotion.to_not_later')
+            ->and(refusedWith(fn () => PromoteYear::checkYears($s['y26'], $s['y26'], CarbonImmutable::parse('2026-03-01'))))->toBe('to|people.promotion.to_not_later')
+            ->and(refusedWith(fn () => PromoteYear::checkYears($s['y26'], $closed, CarbonImmutable::parse('2028-03-01'))))->toBe('to|people.promotion.to_closed')
+            ->and(refusedWith(fn () => PromoteYear::checkYears($s['y26'], $s['y27'], CarbonImmutable::parse('2028-03-01'))))->toBe('on|people.promotion.date_outside_year')
+            ->and(refusedWith(fn () => PromoteYear::checkYears($s['y26'], $s['y27'], CarbonImmutable::parse('2027-12-15'))))->toBeNull();
+    });
+});
+
+it('previews the promotion by the same rule, writing nothing', function (): void {
+    [$school] = twoSchools();
+
+    inSchool($school, function (): void {
+        $s = promotionSetup();
+        $inA = enrolIn($s['va']);
+        $inB = enrolIn($s['vb']);
+        $unmapped = enrolIn($s['iva']);
+        $repeater = enrolIn($s['va']);
+        $before = [Enrolment::query()->count(), EnrolmentPlacement::query()->count(), count(dbRows('select id from audit_events'))];
+
+        $preview = app(PromoteYear::class)->preview($s['y26'], $s['y27'], promotionMap($s), [$repeater->id]);
+        $promoted = $preview->promoted;
+        ksort($promoted);
+        $expected = [$inA->id => $s['via']->id, $inB->id => $s['vib']->id];
+        ksort($expected);
+
+        expect([Enrolment::query()->count(), EnrolmentPlacement::query()->count(), count(dbRows('select id from audit_events'))])->toBe($before)
+            ->and($promoted)->toBe($expected)
+            ->and($preview->count())->toBe(2)
+            ->and($preview->skipped)->toBe([$unmapped->id => PromotionSkip::Unmapped]);
+
+        // The same refusals as the run.
+        expect(refusedWith(fn () => app(PromoteYear::class)->preview($s['y26'], $s['y27'], [])))->toBe('map|people.promotion.map_invalid')
+            ->and(refusedWith(fn () => app(PromoteYear::class)->preview($s['y26'], $s['y27'], promotionMap($s), [], CarbonImmutable::parse('2026-12-01'))))->toBe('on|people.promotion.date_outside_year');
+
+        $run = app(PromoteYear::class)->handle($s['y26'], $s['y27'], promotionMap($s), [$repeater->id]);
+        expect($run->promoted)->toBe($preview->promoted)
+            ->and($run->skipped)->toBe($preview->skipped);
     });
 });
