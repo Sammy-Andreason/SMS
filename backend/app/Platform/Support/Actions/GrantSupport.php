@@ -28,7 +28,7 @@ final readonly class GrantSupport
 
     public function __construct(private CurrentSchool $current) {}
 
-    public function handle(int|string $hours): SupportGrant
+    public function handle(int $hours): SupportGrant
     {
         $this->current->require();
         $user = Auth::user();
@@ -36,8 +36,7 @@ final readonly class GrantSupport
             throw new AuthorizationException;
         }
 
-        $hours = is_string($hours) && ctype_digit($hours) ? (int) $hours : $hours;
-        if (! is_int($hours) || ! in_array($hours, SupportGrant::DURATIONS, true)) {
+        if (! in_array($hours, SupportGrant::DURATIONS, true)) {
             throw new FieldError('hours', 'support.access.hours_invalid');
         }
 

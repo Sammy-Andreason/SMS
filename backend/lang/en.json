@@ -692,8 +692,6 @@
     "support.access.title": "Support access",
     "support.access.subtitle": "Let the platform's support team work in this school for a while, to help you. Everything they do is recorded here.",
     "support.access.duration": "For how long",
-    "support.access.hours_one": ":hours hour",
-    "support.access.hours_many": ":hours hours",
     "support.access.hours_invalid": "Choose 1, 4 or 24 hours.",
     "support.access.grant": "Grant support access",
     "support.access.granted": "Support access granted for :duration.",
@@ -711,5 +709,7 @@
     "support.access.grant_raced": "Someone else granted support access at the same moment. Look at the grants below, then try again if you need to.",
     "ui.shell.owner_area": "Owner area",
     "support.access.changes": "Changes made",
-    "support.access.requests": "Pages opened"
+    "support.access.requests": "Pages opened",
+    "support.access.hours": "{1} :hours hour|[2,*] :hours hours",
+    "support.access.show_activity": "Show what was done (:changes changes, :requests pages opened)"
 }

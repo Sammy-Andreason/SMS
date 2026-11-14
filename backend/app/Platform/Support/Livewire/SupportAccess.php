@@ -4,11 +4,12 @@ declare(strict_types=1);
 
 namespace App\Platform\Support\Livewire;
 
+use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Support\Actions\GrantSupport;
 use App\Platform\Support\Actions\RevokeSupport;
 use App\Platform\Support\Models\SupportGrant;
 use App\Platform\Support\SupportActivity;
-use App\Platform\Tenancy\CurrentSchool;
+use App\Platform\Tenancy\SchoolClock;
 use App\Platform\Ui\Forms\HandlesFieldErrors;
 use App\Platform\Ui\Forms\RequiresPermission;
 use Illuminate\Contracts\View\View;
@@ -39,6 +40,10 @@ class SupportAccess extends Component
     #[Locked]
     public ?string $revokingId = null;
 
+    /** The older grant whose activity is open. Set only by expand. */
+    #[Locked]
+    public ?string $expandedId = null;
+
     public function mount(): void
     {
         $this->requirePermission(GrantSupport::PERMISSION);
@@ -48,8 +53,11 @@ class SupportAccess extends Component
     {
         $this->requirePermission(GrantSupport::PERMISSION);
 
-        if ($this->handleFieldErrors(fn (): SupportGrant => app(GrantSupport::class)->handle($this->hours)) !== null) {
-            $this->showSaved(__('support.access.granted', ['duration' => self::durations()[(int) $this->hours] ?? '']));
+        // Anything but digits is no duration at all; the Action refuses it as it refuses 3 hours.
+        $hours = ctype_digit($this->hours) ? (int) $this->hours : 0;
+
+        if ($this->handleFieldErrors(fn (): SupportGrant => app(GrantSupport::class)->handle($hours)) !== null) {
+            $this->showSaved(__('support.access.granted', ['duration' => self::durations()[$hours] ?? '']));
         }
     }
 
@@ -58,6 +66,14 @@ class SupportAccess extends Component
         $this->requirePermission(GrantSupport::PERMISSION);
 
         $this->revokingId = $this->findGrant($grantId)->id;
+    }
+
+    /** Shows what was done under an older grant (the latest one's is always shown). */
+    public function expand(string $grantId): void
+    {
+        $this->requirePermission(GrantSupport::PERMISSION);
+
+        $this->expandedId = $this->findGrant($grantId)->id;
     }
 
     public function cancelRevoke(): void
@@ -87,17 +103,64 @@ class SupportAccess extends Component
 
     public function render(): View
     {
-        $grants = SupportGrant::query()->latest('created_at')->latest('id')->limit(self::GRANTS_SHOWN)->get();
-
-        $activity = app(SupportActivity::class)->of($grants, self::EVENTS_SHOWN);
-
         return view('support::livewire.support-access', [
-            'grants' => $grants,
-            'activity' => $activity,
+            'grants' => $this->rows(),
             'durations' => self::durations(),
-            // Times are shown in the school's own timezone.
-            'timezone' => app(CurrentSchool::class)->require()->timezone,
         ])->title(__('support.access.title'));
+    }
+
+    /**
+     * The grants as the page shows them, newest first: status, time window in the school's clock, how much was done,
+     * and, for the latest grant and the one expanded, what was done (two queries for those, one for every count).
+     *
+     * @return list<array{id: string, status: string, tone: string, window: string, active: bool, counts: array{changes: int, requests: int}, open: bool, changes: list<array{id: string, at: string, text: string}>, requests: list<array{id: string, at: string, text: string}>}>
+     */
+    private function rows(): array
+    {
+        $grants = SupportGrant::query()->latest('created_at')->latest('id')->limit(self::GRANTS_SHOWN)->get();
+        $activity = app(SupportActivity::class);
+        $counts = $activity->counts($grants);
+        $open = $grants->filter(fn (SupportGrant $grant, int $index): bool => $index === 0 || $grant->id === $this->expandedId)->values();
+        $events = $activity->of($open, self::EVENTS_SHOWN);
+        $clock = app(SchoolClock::class);
+
+        $time = fn (\DateTimeInterface $at, string $format): string => $clock->local($at)->format($format);
+        $rows = [];
+        foreach ($grants as $grant) {
+            [$status, $tone] = match (true) {
+                $grant->isActive() => [(string) __('support.access.active'), 'good'],
+                $grant->endedEarly() => [(string) __('support.access.revoked_status'), 'mute'],
+                default => [(string) __('support.access.expired'), 'mute'],
+            };
+
+            $rows[] = [
+                'id' => $grant->id,
+                'status' => $status,
+                'tone' => $tone,
+                'window' => (string) __('support.access.window', ['from' => $time($grant->created_at, 'j M Y H:i'), 'to' => $time($grant->endsAt(), 'j M Y H:i')]),
+                'active' => $grant->isActive(),
+                'counts' => $counts[$grant->id] ?? ['changes' => 0, 'requests' => 0],
+                'open' => isset($events[$grant->id]),
+                'changes' => $this->lines($events[$grant->id]['changes'] ?? [], $clock),
+                'requests' => $this->lines($events[$grant->id]['requests'] ?? [], $clock),
+            ];
+        }
+
+        return $rows;
+    }
+
+    /**
+     * @param  list<AuditEvent>  $events
+     * @return list<array{id: string, at: string, text: string}>
+     */
+    private function lines(array $events, SchoolClock $clock): array
+    {
+        $lines = [];
+        foreach ($events as $event) {
+            $lines[] = ['id' => $event->id, 'at' => $clock->local($event->occurred_at)->format('j M Y H:i:s'), 'text' => SupportActivity::label($event)];
+        }
+
+        return $lines;
     }
 
     /** @return array<int, string> hours => label */
@@ -105,7 +168,7 @@ class SupportAccess extends Component
     {
         $durations = [];
         foreach (SupportGrant::DURATIONS as $hours) {
-            $durations[$hours] = (string) __($hours === 1 ? 'support.access.hours_one' : 'support.access.hours_many', ['hours' => $hours]);
+            $durations[$hours] = trans_choice('support.access.hours', $hours, ['hours' => $hours]);
         }
 
         return $durations;

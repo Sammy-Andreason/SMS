@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Platform\Tenancy;
 
 use Carbon\CarbonImmutable;
+use DateTimeInterface;
 
 /**
  * The only place that may ask what "today" is. The application runs in UTC;
@@ -18,6 +19,12 @@ final class SchoolClock
     public function today(): CarbonImmutable
     {
         return CarbonImmutable::now($this->currentSchool->require()->timezone)->startOfDay();
+    }
+
+    /** An instant as the current school's wall clock shows it (for display). */
+    public function local(DateTimeInterface $at): CarbonImmutable
+    {
+        return CarbonImmutable::instance($at)->setTimezone($this->currentSchool->require()->timezone);
     }
 
     /** The current instant, in UTC. */

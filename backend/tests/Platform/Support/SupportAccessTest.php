@@ -191,7 +191,7 @@ it('only lets school admins grant support', function (): void {
     // Only the offered durations.
     LivewireHttp::call($support, 'grant', [], ['hours' => '3'])->assertOk()->assertSee(__('support.access.hours_invalid'));
 
-    LivewireHttp::call($support, 'grant', [], ['hours' => '4'])->assertOk()->assertSee(__('support.access.granted', ['duration' => __('support.access.hours_many', ['hours' => 4])]));
+    LivewireHttp::call($support, 'grant', [], ['hours' => '4'])->assertOk()->assertSee(__('support.access.granted', ['duration' => trans_choice('support.access.hours', 4, ['hours' => 4])]));
 
     $grants = inSchool($a, fn (): array => SupportGrant::query()->active()->orderBy('created_at')->get()->all());
     // Granting again replaces the grant that was active: one at a time.
@@ -308,7 +308,7 @@ it('re-checks the permission on every grant and revoke call, not only on mount',
     ActsInSchool::none();
 
     foreach ([$principal, $owner] as $outsider) {
-        foreach ([['grant', []], ['askRevoke', [$grant->id]]] as [$method, $params]) {
+        foreach ([['grant', []], ['askRevoke', [$grant->id]], ['expand', [$grant->id]]] as [$method, $params]) {
             // Mounted by the school admin, then called by someone who may not (the access is resolved per request).
             ActsInSchool::signedIn($a, $admin);
             $mounted = Livewire::test(SupportAccess::class)->assertOk();
@@ -358,7 +358,11 @@ it('lists each grant\'s changes and pages opened with their own limits, so a bus
     });
 
     http()->actingAs($admin);
-    $page = (string) http()->get("/s/{$a->slug}/support")->assertOk()->getContent();
+    $first = http()->get("/s/{$a->slug}/support")->assertOk();
+    // The older grant shows its counts until it is opened; then its change is listed.
+    expect((string) $first->getContent())->toContain(__('support.access.show_activity', ['changes' => 1, 'requests' => 0]));
+    $html = LivewireHttp::call(LivewireHttp::snapshot($first), 'expand', [$older->id])->assertOk()->json('components.0.effects.html');
+    $page = is_string($html) ? $html : '';
     $section = function (SupportGrant $grant) use ($page): string {
         $start = strpos($page, 'wire:key="grant-'.$grant->id.'"');
         $end = $start === false ? false : strpos($page, '</article>', $start);

@@ -59,10 +59,16 @@ class SupportGrant extends Model
         return $this->revoked_at === null && $this->expires_at->isFuture();
     }
 
+    /** Revoked before it ran out (a later grant stamping an expired one does not count). */
+    public function endedEarly(): bool
+    {
+        return $this->revoked_at !== null && $this->revoked_at->lessThan($this->expires_at);
+    }
+
     /** When it stopped (or will stop) counting: its revocation, or its expiry. */
     public function endsAt(): Carbon
     {
-        return $this->revoked_at !== null && $this->revoked_at->lessThan($this->expires_at) ? $this->revoked_at : $this->expires_at;
+        return $this->endedEarly() && $this->revoked_at !== null ? $this->revoked_at : $this->expires_at;
     }
 
     /**
