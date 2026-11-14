@@ -28,6 +28,14 @@ use RuntimeException;
  */
 final class SourceFile
 {
+    /** Functions that return a float, or (settype) can make one. */
+    private const array FLOAT_FUNCTIONS = [
+        'floatval', 'doubleval', 'settype', 'round', 'floor', 'ceil', 'fdiv', 'fmod', 'number_format', 'pow', 'sqrt',
+        'exp', 'expm1', 'log', 'log10', 'log1p', 'pi', 'hypot', 'sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'atan2',
+        'sinh', 'cosh', 'tanh', 'asinh', 'acosh', 'atanh', 'deg2rad', 'rad2deg', 'lcg_value', 'microtime',
+        'array_sum', 'array_product',
+    ];
+
     /** @var list<Node>|null */
     private ?array $ast = null;
 
@@ -349,14 +357,16 @@ final class SourceFile
     }
 
     /**
-     * Every way a float enters the code: a `float` type (on a property, parameter or return), a `(float)` cast, a
-     * float literal, the `/` and `/=` operators (whose result may be a float) and the functions that return one.
+     * The ways a float enters the code that the syntax tree shows: a `float` type (on a property, parameter or
+     * return), a `(float)` cast, a float literal, `/` and `/=`, `**` and `**=` (a negative power is a float), the
+     * functions and constants that give one, and any call through a variable function name (`$f = 'round'`).
+     * `is_float()` is allowed: it only asks. Not complete by construction: arithmetic on numeric-string operands
+     * (`'1' / '3'`) looks like any other expression here, and PHPStan's types are what catch it.
      *
      * @return list<array{what: string, line: int}>
      */
     public function floatUses(): array
     {
-        $functions = ['floatval', 'round', 'floor', 'ceil', 'fdiv', 'number_format'];
         $uses = [];
 
         foreach ($this->find(Node::class) as $node) {
@@ -365,7 +375,10 @@ final class SourceFile
                 $node instanceof Node\Expr\Cast\Double => 'a float cast',
                 $node instanceof Node\Scalar\Float_ => 'a float literal',
                 $node instanceof Node\Expr\BinaryOp\Div, $node instanceof Node\Expr\AssignOp\Div => 'division',
-                $node instanceof FuncCall && $node->name instanceof Name && in_array(strtolower($node->name->getLast()), $functions, true) => $node->name->getLast().'()',
+                $node instanceof Node\Expr\BinaryOp\Pow, $node instanceof Node\Expr\AssignOp\Pow => 'a power',
+                $node instanceof FuncCall && ! $node->name instanceof Name => 'a call through a variable function name',
+                $node instanceof FuncCall && in_array(strtolower($node->name->getLast()), self::FLOAT_FUNCTIONS, true) => $node->name->getLast().'()',
+                $node instanceof Node\Expr\ConstFetch && self::isFloatConstant($node->name->getLast()) => 'the '.$node->name->getLast().' constant',
                 default => null,
             };
 
@@ -375,6 +388,11 @@ final class SourceFile
         }
 
         return $uses;
+    }
+
+    private static function isFloatConstant(string $name): bool
+    {
+        return str_starts_with($name, 'M_') || str_starts_with($name, 'PHP_FLOAT_') || in_array($name, ['INF', 'NAN'], true);
     }
 
     /**

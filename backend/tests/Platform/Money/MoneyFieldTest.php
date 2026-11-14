@@ -20,8 +20,10 @@ function savedChhetrum(): array
 it('the money field stores chhetrum', function (): void {
     Livewire::test(FixtureMoneyForm::class)->set('amount', '14,000')->call('save')->assertHasNoErrors();
     Livewire::test(FixtureMoneyForm::class)->set('amount', '14000.50')->call('save')->assertHasNoErrors();
+    // The form trims whatever whitespace surrounds a pasted amount.
+    Livewire::test(FixtureMoneyForm::class)->set('amount', "\t14000\r\n")->call('save')->assertHasNoErrors();
 
-    expect(savedChhetrum())->toBe([1_400_000, 1_400_050]);
+    expect(savedChhetrum())->toBe([1_400_000, 1_400_050, 1_400_000]);
 });
 
 it('shows a typed amount it cannot read under the money field', function (string $typed, string $key): void {
@@ -36,6 +38,7 @@ it('shows a typed amount it cannot read under the money field', function (string
     'three decimals' => ['14000.505', 'ui.money.invalid'],
     'negative' => ['-5', 'ui.money.invalid'],
     'blank' => ['  ', 'ui.money.required'],
+    'a NUL byte' => ["14000\0", 'ui.money.invalid'],
     // The Action's own refusal lands under the same field.
     'zero, refused by the Action' => ['0', 'school.forbidden'],
 ]);

@@ -3,10 +3,12 @@
 declare(strict_types=1);
 
 use App\Platform\Database\SchemaInspector;
+use App\Platform\Money\Money;
 use App\Platform\Tenancy\Models\School;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Tests\Fixtures\Models\FixtureMoney;
 
 /** @param  array<string, int|null>  $amounts */
 function insertFixtureMoney(School $school, array $amounts): void
@@ -29,6 +31,22 @@ it('makes a bigint money column that refuses a negative amount, or zero when it 
     });
 
     expect(SchemaInspector::violations(['fixture_money']))->toBe([]);
+});
+
+it('round-trips Money through a bigint column with MoneyCast', function (): void {
+    [$school] = twoSchools();
+
+    $read = inSchool($school, function (): array {
+        $row = FixtureMoney::query()->create(['amount' => Money::chhetrum(1_400_050), 'paid_amount' => Money::ngultrum(14_000), 'refund_amount' => null]);
+        $fresh = FixtureMoney::query()->findOrFail($row->id);
+
+        return [$fresh->amount, $fresh->paid_amount, $fresh->refund_amount, DB::table('fixture_money')->where('id', $row->id)->value('amount')];
+    });
+
+    expect($read[0])->toEqual(Money::chhetrum(1_400_050))
+        ->and($read[1])->toEqual(Money::ngultrum(14_000))
+        ->and($read[2])->toBeNull()
+        ->and($read[3])->toBe(1_400_050);
 });
 
 it('names a money column amount or *_amount', function (): void {

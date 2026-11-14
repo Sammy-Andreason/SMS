@@ -10,8 +10,9 @@ use OverflowException;
 /**
  * An amount of money in chhetrum (1 Nu. = 100 chhetrum), the unit every money column stores (ARCHITECTURE 3.2).
  * Integer arithmetic only: anything that could pass PHP_INT_MAX is worked in bcmath strings and refused with an
- * OverflowException when the result does not fit, because PHP would silently turn it into a float. A Money is
- * negative only when asked for (minusAllowingNegative); columns never hold one (the sign is a kind or a side).
+ * OverflowException when the result does not fit, because PHP would silently turn it into a float. A Money may be
+ * negative (chhetrum(), minusAllowingNegative(), times() by a negative); minus() refuses a negative result. A money
+ * column cannot store one: its sign CHECK is the backstop, and the sign is carried by a kind or a side column.
  */
 final readonly class Money
 {
@@ -41,12 +42,14 @@ final readonly class Money
     }
 
     /**
-     * Typed ngultrum: `14000`, `14,000`, `1,40,000` or `14000.50` (surrounding spaces ignored). Refuses blank text,
-     * letters, a sign, more than two decimals, loose commas and an amount too large to hold.
+     * Typed ngultrum: `14000`, `14,000`, `1,40,000` or `14000.50`. Surrounding spaces are ignored and leading zeros
+     * accepted (`014000` is 14,000). Refuses blank text, any other whitespace or control character (a form trims
+     * surrounding whitespace before it parses), letters, a sign, more than two decimals, loose commas and an amount
+     * too large to hold.
      */
     public static function parse(string $typed): self
     {
-        if (preg_match(self::TYPED, trim($typed), $parts) !== 1) {
+        if (preg_match(self::TYPED, trim($typed, ' '), $parts) !== 1) {
             throw InvalidAmount::typed();
         }
 
@@ -200,7 +203,10 @@ final readonly class Money
         return "{$sign}Nu. {$grouped}.{$fraction}";
     }
 
-    /** `14000.00`: no symbol and no grouping, for a spreadsheet cell; Money::parse reads it back. */
+    /**
+     * `14000.00`: no symbol and no grouping, for a spreadsheet cell. Money::parse reads a non-negative one back;
+     * parse refuses a sign, so `-14000.00` does not.
+     */
     public function formatPlain(): string
     {
         [$sign, $whole, $fraction] = $this->parts();

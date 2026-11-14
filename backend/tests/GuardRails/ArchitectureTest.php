@@ -716,15 +716,23 @@ it('catches Platform importing a module', function (): void {
 it('bans float in the money namespaces', function (): void {
     expect(ArchitectureRules::floatInMoneyCode(appFiles()))->toBe([]);
 
-    // Each way a float gets in: a type, a cast, a literal, division and the float-returning functions.
+    // Each way a float gets in that the AST shows: a type, a cast, a literal, division, a negative power, the
+    // float-returning functions and constants, and a call through a variable function name.
     $caught = ArchitectureRules::floatInMoneyCode([
         SourceFile::snippet('app/Platform/Money/A.php', 'namespace App\Platform\Money; class A { public float $x; function f(?float $a): int|float { return (float) $a; } }'),
-        SourceFile::snippet('app/Modules/Fees/Calculation/B.php', 'namespace App\Modules\Fees\Calculation; class B { function f(int $a): int { $b = 1.5; $a /= 2; return $a / 2; } }'),
-        SourceFile::snippet('app/Modules/Fees/Posting/C.php', 'namespace App\Modules\Fees\Posting; class C { function f(int $a): mixed { return [floatval($a), round($a), floor($a), ceil($a), fdiv($a, 2), number_format($a)]; } }'),
-        SourceFile::snippet('app/Modules/Ledger/Models/D.php', 'namespace App\Modules\Ledger\Models; class D { const R = 0.25; }'),
+        SourceFile::snippet('app/Modules/Fees/Calculation/B.php', 'namespace App\Modules\Fees\Calculation; class B { function f(int $a): int { $b = 1.5; $a /= 2; $a **= -1; return $a / 2 + 2 ** -1; } }'),
+        SourceFile::snippet('app/Modules/Fees/Posting/C.php', 'namespace App\Modules\Fees\Posting; class C { function f(int $a, string $g): mixed { $f = "round"; settype($a, "float"); return [floatval($a), doubleval($a), round($a), floor($a), ceil($a), fdiv($a, 2), number_format($a), pow($a, 2), sqrt($a), fmod($a, 2), exp($a), log($a), log10($a), log1p($a), pi(), array_sum([$a]), array_product([$a]), $f($a), $g(...), is_float($a), intdiv($a, 2)]; } }'),
+        SourceFile::snippet('app/Modules/Ledger/Models/D.php', 'namespace App\Modules\Ledger\Models; class D { const R = 0.25; const P = M_PI; const E = \PHP_FLOAT_EPSILON; }'),
     ]);
-    expect($caught)->toHaveCount(14)
-        ->and($caught[0])->toBe('app/Platform/Money/A.php:1 uses the float type');
+    $what = array_map(fn (string $problem): string => preg_replace('/^\S+:\d+ uses /', '', $problem) ?? $problem, $caught);
+    expect($what)->toEqualCanonicalizing([
+        'the float type', 'the float type', 'the float type', 'a float cast',
+        'a float literal', 'division', 'a power', 'division', 'a power',
+        'settype()', 'floatval()', 'doubleval()', 'round()', 'floor()', 'ceil()', 'fdiv()', 'number_format()', 'pow()', 'sqrt()',
+        'fmod()', 'exp()', 'log()', 'log10()', 'log1p()', 'pi()', 'array_sum()', 'array_product()',
+        'a call through a variable function name', 'a call through a variable function name',
+        'a float literal', 'the M_PI constant', 'the PHP_FLOAT_EPSILON constant',
+    ])->and($caught[0])->toBe('app/Platform/Money/A.php:1 uses the float type');
 
     // Outside the money namespaces, a float is not this rule's business.
     expect(ArchitectureRules::floatInMoneyCode([

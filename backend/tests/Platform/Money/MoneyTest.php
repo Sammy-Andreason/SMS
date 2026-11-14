@@ -96,9 +96,12 @@ it('formats and parses ngultrum', function (): void {
         // Lakh grouping, as many Bhutanese clerks write it, reads the same.
         ->and(Money::parse('1,40,000')->chhetrum)->toBe(14_000_000)
         ->and(Money::parse('0')->isZero())->toBeTrue()
+        ->and(Money::parse('014000')->chhetrum)->toBe(1_400_000)
         ->and(Money::parse(Money::chhetrum(1_234_567_805)->formatPlain())->chhetrum)->toBe(1_234_567_805);
 
-    foreach (['', ' ', '-5', '14000.505', '14k', 'Nu. 14', '1,4,000', '14,0000', '1,400,00', ',14', '14,', '14.', '.5', '1e3', "14\n5", '99999999999999999'] as $typed) {
+    foreach (['', ' ', '-5', '14000.505', '14k', 'Nu. 14', '1,4,000', '14,0000', '1,400,00', ',14', '14,', '14.', '.5', '1e3', "14\n5", '99999999999999999',
+        // Only spaces are trimmed here; the form trims other whitespace before it parses, and a NUL is never text.
+        "14000\n", "14000\r\n", "\t14000\x0B", "14000\0", "\x0014000", "\f14000"] as $typed) {
         expect(fn () => Money::parse($typed))->toThrow(InvalidAmount::class, null, $typed);
     }
 });
