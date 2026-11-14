@@ -46,7 +46,9 @@ final class RouteWalker
 
     /**
      * Routes under the web school prefix `s/` that the school checks cannot see, as URIs: no `school` parameter,
-     * and not the one public page there (the route named school.login, which uses `{schoolSlug}` on purpose).
+     * and not the one public page there (the route named school.login at `s/{schoolSlug}/login`, which uses
+     * `{schoolSlug}` on purpose). The exemption takes the name and the URI together, so another route given that
+     * name is still reported (N3).
      *
      * @return list<string>
      */
@@ -55,7 +57,7 @@ final class RouteWalker
         $strays = [];
 
         foreach (RouteFacade::getRoutes()->getRoutes() as $route) {
-            if (self::isWeb($route) && ! in_array('school', $route->parameterNames(), true) && $route->getName() !== 'school.login') {
+            if (self::isWeb($route) && ! in_array('school', $route->parameterNames(), true) && ! self::isPublicSchoolLogin($route)) {
                 $strays[] = $route->uri();
             }
         }
@@ -63,6 +65,12 @@ final class RouteWalker
         sort($strays);
 
         return $strays;
+    }
+
+    /** The one public page under `s/`: the school's own sign-in page, by its name and its URI both. */
+    private static function isPublicSchoolLogin(Route $route): bool
+    {
+        return $route->getName() === 'school.login' && $route->uri() === 's/{schoolSlug}/login';
     }
 
     /**

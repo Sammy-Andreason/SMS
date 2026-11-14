@@ -133,7 +133,13 @@ it('refuses mount and save on every form screen without its permission', functio
 
     foreach (ScreenPermissions::forms(LivewireWalker::components()) as $form) {
         $permission = ScreenPermissions::routePermission($form);
-        $outsider = screenUser($a, ScreenPermissions::rolesWithout($permission)[0] ?? throw new LogicException("Every staff role holds [{$permission}]."));
+        // Every role without the permission, as the row-action walk does: a check swapped for a permission some
+        // other non-admin role holds is then caught too (N2).
+        // Their users are made first: making one writes audit events of its own.
+        $outsiders = array_map(fn (Role $role): User => screenUser($a, $role), ScreenPermissions::rolesWithout($permission));
+        if ($outsiders === []) {
+            throw new LogicException("Every staff role holds [{$permission}].");
+        }
 
         // The route with the fewest parameters (a create page where there is one), with a record for each.
         $routes = ScreenPermissions::routesOf($form);
@@ -145,15 +151,17 @@ it('refuses mount and save on every form screen without its permission', functio
         ActsInSchool::none();
         $before = auditCount($a);
 
-        ActsInSchool::signedIn($a, $outsider);
-        Livewire::test($form, $parameters)->assertForbidden();
+        foreach ($outsiders as $outsider) {
+            ActsInSchool::signedIn($a, $outsider);
+            Livewire::test($form, $parameters)->assertForbidden();
 
-        // Mounted by someone who may, then saved by someone who may not (the access is resolved per request).
-        ActsInSchool::signedIn($a, $admin);
-        $mounted = Livewire::test($form, $parameters)->assertOk();
-        ActsInSchool::signedIn($a, $outsider);
-        $mounted->call('save')->assertForbidden();
-        ActsInSchool::none();
+            // Mounted by someone who may, then saved by someone who may not (the access is resolved per request).
+            ActsInSchool::signedIn($a, $admin);
+            $mounted = Livewire::test($form, $parameters)->assertOk();
+            ActsInSchool::signedIn($a, $outsider);
+            $mounted->call('save')->assertForbidden();
+            ActsInSchool::none();
+        }
 
         expect(auditCount($a))->toBe($before);
         $checked[$form] = $permission;

@@ -16,6 +16,7 @@ use App\Platform\Identity\Models\User;
 use App\Platform\Identity\Models\UserIdentifier;
 use App\Platform\Tenancy\Models\School;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Cookie;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
@@ -253,13 +254,19 @@ it('signs in over real HTTP, with every middleware, and keeps the browser in an 
         return LivewireHttp::call(LivewireHttp::nextSnapshot($sent), 'verify', ['123456'])->assertOk();
     };
 
-    // The session a guest got before signing in is not the one they are signed in under (session fixation).
+    // The session a guest got before signing in is not the one they are signed in under (session fixation). The
+    // test client keeps no cookie jar, so the browser's session cookie is sent back by hand (encrypted, as
+    // EncryptCookies expects); without it every request would get a new id and this could not fail.
     http()->get('/login')->assertOk();
     $guestSession = session()->getId();
+    expect($guestSession)->not->toBe('');
+    http()->withCookie(Config::string('session.cookie'), $guestSession);
+    // Control: a guest request with the cookie stays in the guest's session.
+    http()->get('/login')->assertOk();
+    expect(session()->getId())->toBe($guestSession);
 
     $first = $signIn(null);
-    expect(session()->getId())->not->toBe($guestSession)
-        ->and($guestSession)->not->toBe('');
+    expect(session()->getId())->not->toBe($guestSession);
     expect($first->json('components.0.effects.redirect'))->toBe(url("/s/{$a->slug}"))
         ->and(Auth::guard('web')->id())->not->toBeNull();
     // The cookie leaves encrypted (EncryptCookies); decrypted, it names the user and no contact.
@@ -295,6 +302,11 @@ it('signs out with POST /logout and ends the session', function (): void {
     session()->put('kept', 'until sign-out');
     $session = session()->getId();
     $token = session()->token();
+    // The browser sends its session cookie back (the test client keeps none), so a new id after sign-out is the
+    // sign-out's doing. Control: a request with it stays in the same session.
+    http()->withCookie(Config::string('session.cookie'), $session);
+    http()->get("/s/{$a->slug}")->assertOk();
+    expect(session()->getId())->toBe($session);
 
     http()->post('/logout')->assertRedirect('/login');
     expect(Auth::guard('web')->check())->toBeFalse()

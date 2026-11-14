@@ -106,6 +106,13 @@ it('reports a route under /s/ whose parameter is not `school` (canary)', functio
     expect(RouteWalker::webRoutesOutsideTheSchoolChecks())->toBe(['s/{schoolSlug}/fixture/stray']);
 });
 
+it('reports a route under /s/ that only borrows the sign-in page\'s name (canary, N3)', function (): void {
+    RouteFacade::get('s/{schoolSlug}/borrowed', fn (): string => '')->name('school.login');
+    RouteFacade::getRoutes()->refreshNameLookups();
+
+    expect(RouteWalker::webRoutesOutsideTheSchoolChecks())->toBe(['s/{schoolSlug}/borrowed']);
+});
+
 it('finds the fixture routes (the router reports `{school:slug}` as `{school}`) with a school parameter', function (): void {
     $before = array_map(fn ($route): string => $route->uri(), RouteWalker::schoolRoutes());
     Fixtures::enable();
