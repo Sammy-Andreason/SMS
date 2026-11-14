@@ -14,8 +14,9 @@
     property; its error shows under it.
 
     Keyboard: while it is open, focus is held inside it (Alpine's x-trap, bundled with Livewire) and the page behind
-    is inert; it opens with focus on the reason box (or Cancel when there is none), Escape cancels, and closing
-    gives focus back to the button that opened it.
+    is hidden from assistive technology (x-trap.inert sets aria-hidden on everything else); it opens with focus on
+    the reason box (or Cancel when there is none), Escape cancels, and closing gives focus back to the button that
+    opened it.
 --}}
 <div class="fixed inset-0 z-30 grid place-items-center bg-[rgba(10,14,18,.38)] p-4" wire:key="confirm-dialog"
     x-data x-on:keydown.escape.window="$wire.{{ $cancel }}()">
