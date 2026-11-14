@@ -21,6 +21,9 @@ use Illuminate\Support\Str;
  */
 trait StudentRecordFields
 {
+    /** The record's sections as tabs (the edit form and the student page). */
+    public const array TABS = ['student', 'previous', 'parents', 'address', 'emergency', 'office', 'questionnaire'];
+
     /**
      * The student's own fields (SaveStudent's keys), by the section of the form they are on.
      *

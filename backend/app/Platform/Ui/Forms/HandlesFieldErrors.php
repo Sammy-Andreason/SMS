@@ -25,10 +25,10 @@ trait HandlesFieldErrors
      * @template TResult
      *
      * @param  Closure(): TResult  $action
-     * @param  array<string, string>  $fields  Action field => screen field, for the fields the screen calls otherwise
+     * @param  array<string, string>|Closure(): array<string, string>  $fields  Action field => screen field (a closure is built only on a refusal)
      * @return TResult|null
      */
-    protected function handleFieldErrors(Closure $action, string $prefix = '', array $fields = []): mixed
+    protected function handleFieldErrors(Closure $action, string $prefix = '', array|Closure $fields = []): mixed
     {
         // Livewire keeps the error bag between updates: an earlier refusal must not stay beside (or after) this one.
         $this->resetErrorBag();
@@ -37,6 +37,7 @@ trait HandlesFieldErrors
         try {
             return $action();
         } catch (FieldError $e) {
+            $fields = $fields instanceof Closure ? $fields() : $fields;
             $target = $prefix.($fields[$e->field] ?? Str::camel($e->field));
             $this->refusedField = $this->hasFormField($target) ? $target : 'formError';
 

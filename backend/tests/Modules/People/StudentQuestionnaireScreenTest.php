@@ -5,7 +5,8 @@ declare(strict_types=1);
 use App\Modules\People\Actions\EnrolStudent;
 use App\Modules\People\Actions\SaveQuestionnaire;
 use App\Modules\People\Authorization\HealthAccess;
-use App\Modules\People\Livewire\Students\Form as StudentForm;
+use App\Modules\People\Livewire\Students\Create as StudentCreate;
+use App\Modules\People\Livewire\Students\Edit as StudentEdit;
 use App\Modules\People\Livewire\Students\Show as StudentShow;
 use App\Modules\People\Models\Student;
 use App\Modules\People\Models\StudentQuestionnaire;
@@ -161,7 +162,7 @@ it('audits each open of health and support once, and not on every update', funct
 
     // The edit tab (an editor who may see health): open once, then type and re-render as often as needed.
     ActsInSchool::setupAdmin($s['school']);
-    $form = Livewire::test(StudentForm::class, ['student' => $s['student']])->set('tab', 'questionnaire');
+    $form = Livewire::test(StudentEdit::class, ['student' => $s['student']])->set('tab', 'questionnaire');
     expect($views())->toBe(2);
     $form->assertSet('health', []);
     questionnaireLacks(questionnaireState($form).$form->html(), QUESTIONNAIRE_HEALTH_MARK);
@@ -201,7 +202,7 @@ it('edits the questionnaire on its tab, health only once opened, and says saved 
     $stored = fn (): StudentQuestionnaire => StudentQuestionnaire::query()->where('student_id', $s['student']->id)->firstOrFail();
 
     // A profile and a partnership answer, health left closed: the stored health answers and the badge stay.
-    $form = Livewire::test(StudentForm::class, ['student' => $s['student']])->set('tab', 'questionnaire')
+    $form = Livewire::test(StudentEdit::class, ['student' => $s['student']])->set('tab', 'questionnaire')
         ->assertSet('questionnaire.learning_goals.goals', QUESTIONNAIRE_PROFILE_MARK)
         ->set('questionnaire.learning_goals.goals', 'Writing')->set('questionnaire.communication.methods', ['email', 'phone_calls'])
         ->set('questionnaireDetails.completedOn', '2026-11-10')
@@ -218,18 +219,18 @@ it('edits the questionnaire on its tab, health only once opened, and says saved 
     // M3: a save that changes nothing does not say it saved.
     session()->forget('status');
     $audit = count(auditTextIn($s['school'], $stored()->id));
-    Livewire::test(StudentForm::class, ['student' => $s['student']])->set('tab', 'questionnaire')->call('save')->assertHasNoErrors();
+    Livewire::test(StudentEdit::class, ['student' => $s['student']])->set('tab', 'questionnaire')->call('save')->assertHasNoErrors();
     expect(session('status'))->toBe(__('people.students.questionnaire_unchanged'))
         ->and(count(auditTextIn($s['school'], $stored()->id)))->toBe($audit);
 
     // A refused answer shows under its question, and saves nothing.
-    $refused = Livewire::test(StudentForm::class, ['student' => $s['student']])->set('tab', 'questionnaire')
+    $refused = Livewire::test(StudentEdit::class, ['student' => $s['student']])->set('tab', 'questionnaire')
         ->set('questionnaire.learning_goals.goals', str_repeat('x', 2001))->call('save');
     $refused->assertNoRedirect();
     $refused->assertHasErrors(['questionnaire.learning_goals.goals']);
 
     // Health opened: the allergy note cleared there takes the badge away.
-    Livewire::test(StudentForm::class, ['student' => $s['student']])->set('tab', 'questionnaire')
+    Livewire::test(StudentEdit::class, ['student' => $s['student']])->set('tab', 'questionnaire')
         ->call('openHealth')->set('health.allergies.details', '')->call('save')->assertHasNoErrors();
     expect($s['student']->fresh()?->hasAllergyNote())->toBeFalse()
         ->and($stored()->health_answers['health']['condition_details'] ?? null)->toBe(QUESTIONNAIRE_HEALTH_MARK);
@@ -248,13 +249,13 @@ it('lets support edit the child profile only, whatever the browser sends', funct
     expect(AccessContext::current()?->can('people.student.manage'))->toBeTrue()
         ->and(AccessContext::current()?->can(HealthAccess::PERMISSION))->toBeFalse();
 
-    $form = Livewire::test(StudentForm::class, ['student' => $s['student']])->set('tab', 'questionnaire');
+    $form = Livewire::test(StudentEdit::class, ['student' => $s['student']])->set('tab', 'questionnaire');
     questionnaireLacks($form->html().questionnaireState($form), e(__('people.questionnaire.part.health')), e(__('people.questionnaire.part.partnership')), QUESTIONNAIRE_PARTNER_MARK, QUESTIONNAIRE_ALLERGY_MARK);
     expect($form->get('questionnaire'))->not->toHaveKey('communication');
     expect($form->get('health'))->toBe([]);
     $form->call('openHealth')->assertForbidden();
 
-    Livewire::test(StudentForm::class, ['student' => $s['student']])->set('tab', 'questionnaire')
+    Livewire::test(StudentEdit::class, ['student' => $s['student']])->set('tab', 'questionnaire')
         ->set('questionnaire.learning_goals.goals', 'Counting')
         ->set('questionnaire.communication.same_day_concerns', 'forged')
         ->set('health.allergies.details', 'forged')
@@ -268,11 +269,11 @@ it('lets support edit the child profile only, whatever the browser sends', funct
 /**
  * The add form walked to the questionnaire step (index 6) for a student "Tashi Dema", $admissionNo, in $section.
  *
- * @return Testable<StudentForm>
+ * @return Testable<StudentCreate>
  */
 function questionnaireAddFormAtStep7(Section $section, string $admissionNo = 'Q-101'): Testable
 {
-    return Livewire::test(StudentForm::class)
+    return Livewire::test(StudentCreate::class)
         ->set('details.firstName', 'Tashi')->set('details.lastName', 'Dema')->set('details.admissionNo', $admissionNo)
         ->call('next')->call('next')->call('next')->call('next')
         ->set('emergencyContacts.0.name', 'Ugyen')->set('emergencyContacts.0.phone', '77112200')->call('next')
@@ -342,7 +343,7 @@ it('drops the health and partnership answers from the edit form\'s state once ac
     $admin = ActsInSchool::setupAdmin($s['school']);
 
     // Open health on the edit tab: both the health and the partnership answers are in the state.
-    $form = Livewire::test(StudentForm::class, ['student' => $s['student']])->set('tab', 'questionnaire')->call('openHealth');
+    $form = Livewire::test(StudentEdit::class, ['student' => $s['student']])->set('tab', 'questionnaire')->call('openHealth');
     expect(questionnaireState($form))->toContain(QUESTIONNAIRE_HEALTH_MARK)->toContain(QUESTIONNAIRE_PARTNER_MARK);
 
     // The user keeps the right to edit the student but loses health and partnership (bound as support would be).

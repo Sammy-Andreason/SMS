@@ -5,7 +5,8 @@ declare(strict_types=1);
 use App\Modules\People\Livewire\Staff\Form as StaffForm;
 use App\Modules\People\Livewire\Staff\Index as StaffIndex;
 use App\Modules\People\Livewire\Students\ChangeSection as ChangeSectionForm;
-use App\Modules\People\Livewire\Students\Form as StudentForm;
+use App\Modules\People\Livewire\Students\Create as StudentCreate;
+use App\Modules\People\Livewire\Students\Edit as StudentEdit;
 use App\Modules\People\Livewire\Students\Index as StudentIndex;
 use App\Modules\People\Livewire\Students\Promote as PromoteForm;
 use App\Modules\School\Livewire\AcademicYears\Form as YearForm;
@@ -173,7 +174,8 @@ it('refuses mount and save on every form screen without its permission', functio
     expect($checked)->toBe([
         StaffForm::class => 'people.staff.manage',
         ChangeSectionForm::class => 'people.student.manage',
-        StudentForm::class => 'people.student.manage',
+        StudentCreate::class => 'people.student.manage',
+        StudentEdit::class => 'people.student.manage',
         PromoteForm::class => 'people.enrolment.promote',
         YearForm::class => 'school.year.manage',
         ClassForm::class => 'school.class.manage',

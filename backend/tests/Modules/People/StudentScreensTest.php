@@ -15,7 +15,8 @@ use App\Modules\People\EnrolmentStatus;
 use App\Modules\People\Gender;
 use App\Modules\People\GuardianRole;
 use App\Modules\People\Livewire\Students\ChangeSection as ChangeSectionScreen;
-use App\Modules\People\Livewire\Students\Form as StudentForm;
+use App\Modules\People\Livewire\Students\Create as StudentCreate;
+use App\Modules\People\Livewire\Students\Edit as StudentEdit;
 use App\Modules\People\Livewire\Students\Index as StudentIndex;
 use App\Modules\People\Livewire\Students\Promote as PromoteScreen;
 use App\Modules\People\Livewire\Students\Show as StudentShow;
@@ -81,11 +82,11 @@ function studentScreenSetup(School $school): array
  *
  * @param  array<string, array<string, string>>  $parents
  * @param  array<string, mixed>  $student  extra student fields (camelCase)
- * @return Testable<StudentForm>
+ * @return Testable<StudentCreate>
  */
 function studentScreenWalk(Section $section, array $parents = [], array $student = [], string $admissionNo = 'A-101'): Testable
 {
-    $form = Livewire::test(StudentForm::class)
+    $form = Livewire::test(StudentCreate::class)
         ->set('details.firstName', 'Pema')->set('details.lastName', 'Dorji')->set('details.admissionNo', $admissionNo);
     foreach ($student as $field => $value) {
         $form->set('details.'.$field, $value);
@@ -105,8 +106,8 @@ function studentScreenWalk(Section $section, array $parents = [], array $student
 /**
  * After the parents step: address, emergency contact, section, questionnaire, to Review.
  *
- * @param  Testable<StudentForm>  $form
- * @return Testable<StudentForm>
+ * @param  Testable<StudentCreate>  $form
+ * @return Testable<StudentCreate>
  */
 function studentScreenFinish(Testable $form, Section $section): Testable
 {
@@ -244,7 +245,7 @@ it('gives a student their own login only with a contact', function (): void {
     $s = studentScreenSetup($a);
     ActsInSchool::setupAdmin($a);
 
-    $form = Livewire::test(StudentForm::class)
+    $form = Livewire::test(StudentCreate::class)
         ->set('details.firstName', 'Pema')->set('details.lastName', 'Dorji')->set('details.admissionNo', 'A-101')
         ->set('details.loginEnabled', true)->call('next');
     $form->assertSet('step', 0);
@@ -281,7 +282,7 @@ it('validates each step before moving on and saves nothing until Review and save
     $before = studentScreenCounts($a);
 
     // Step 1: the required fields, then the Action's own uniqueness rule (a read the check runs, then rolls back).
-    $form = Livewire::test(StudentForm::class)->call('next')->assertSet('step', 0);
+    $form = Livewire::test(StudentCreate::class)->call('next')->assertSet('step', 0);
 
     $form->assertHasErrors(['details.firstName']);
     $form->set('details.firstName', 'Pema')->set('details.lastName', 'Dorji')->set('details.admissionNo', 'TAKEN')->call('next')
@@ -389,7 +390,7 @@ it('edits a student by tabs, each saved on its own', function (): void {
         enrolment: true, section: $s['va'], joinedOn: '2026-11-14',
     ));
 
-    $form = Livewire::test(StudentForm::class, ['student' => $student])
+    $form = Livewire::test(StudentEdit::class, ['student' => $student])
         ->assertSet('details.firstName', 'Pema')->assertSet('guardians.mother.phone', '+97517112233')
         ->set('details.firstName', 'Pema Choden')->call('save');
     $form->assertHasNoErrors();
@@ -397,7 +398,7 @@ it('edits a student by tabs, each saved on its own', function (): void {
     expect($student->fresh()?->first_name)->toBe('Pema Choden');
 
     // Parents: the mother in her slot is updated, a father is added (and is now the main contact).
-    $form = Livewire::test(StudentForm::class, ['student' => $student])->set('tab', 'parents')
+    $form = Livewire::test(StudentEdit::class, ['student' => $student])->set('tab', 'parents')
         ->set('guardians.mother.occupation', 'Nurse')->set('guardians.father.name', 'Karma')->set('primaryGuardian', 'father')
         ->call('save');
     $form->assertHasNoErrors();
@@ -405,21 +406,21 @@ it('edits a student by tabs, each saved on its own', function (): void {
         ->and(GuardianStudent::query()->where('student_id', $student->id)->where('is_primary', true)->first()?->role?->value)->toBe('father');
 
     // The questionnaire tab saves its answers; saving it blank keeps nothing and does not say it saved (M3).
-    $questionnaire = Livewire::test(StudentForm::class, ['student' => $student])->set('tab', 'questionnaire')
+    $questionnaire = Livewire::test(StudentEdit::class, ['student' => $student])->set('tab', 'questionnaire')
         ->assertDontSee(__('people.students.questionnaire_later'))->assertSee(__('ui.form.save'))->call('save');
     $questionnaire->assertHasNoErrors();
     expect(session('status'))->toBe(__('people.students.questionnaire_unchanged'))
         ->and(StudentQuestionnaire::query()->where('student_id', $student->id)->exists())->toBeFalse();
 
     // Emergency contacts: the set is replaced.
-    Livewire::test(StudentForm::class, ['student' => $student])->set('tab', 'emergency')
+    Livewire::test(StudentEdit::class, ['student' => $student])->set('tab', 'emergency')
         ->set('emergencyContacts.0.name', 'Ugyen Wangdi')->call('addEmergencyContact')
         ->set('emergencyContacts.1.name', 'Sonam')->set('emergencyContacts.1.phone', '17223344')
         ->call('save')->assertHasNoErrors();
     expect(StudentEmergencyContact::query()->where('student_id', $student->id)->orderBy('id')->pluck('name')->all())->toBe(['Ugyen Wangdi', 'Sonam']);
 
     // A refusal shows under the field of the open tab, and saves nothing.
-    Livewire::test(StudentForm::class, ['student' => $student])->set('tab', 'address')
+    Livewire::test(StudentEdit::class, ['student' => $student])->set('tab', 'address')
         ->set('details.presentDzongkhag', 'atlantis')->call('save')->assertSet('tab', 'address')->assertHasErrors(['details.presentDzongkhag']);
 });
 
@@ -446,8 +447,8 @@ it('lets a facilitator view but not edit students', function (): void {
     http()->get("/s/{$a->slug}/students/{$student->id}/edit")->assertForbidden();
 
     ActsInSchool::signedIn($a, $facilitator);
-    Livewire::test(StudentForm::class)->assertForbidden();
-    Livewire::test(StudentForm::class, ['student' => $student])->assertForbidden();
+    Livewire::test(StudentCreate::class)->assertForbidden();
+    Livewire::test(StudentEdit::class, ['student' => $student])->assertForbidden();
 });
 
 it('returns no other school\'s students from list search', function (): void {
@@ -626,7 +627,7 @@ it('asks before linking an existing guardian on the edit form\'s parents tab too
     $before = studentScreenCounts($a);
 
     // The father's slot is empty; the number typed is a guardian the school has. Saving asks, and links no one.
-    $form = Livewire::test(StudentForm::class, ['student' => $student])->set('tab', 'parents')
+    $form = Livewire::test(StudentEdit::class, ['student' => $student])->set('tab', 'parents')
         ->set('guardians.father.name', 'Karma T.')->set('guardians.father.phone', '17445566')->call('save')
         ->assertSee(__('people.students.reuse_confirm', ['name' => 'Karma Tenzin']));
     $form->assertNoRedirect();
@@ -640,7 +641,7 @@ it('asks before linking an existing guardian on the edit form\'s parents tab too
 });
 
 it('has a label for every field, slot, choice and status the student screens name by key', function (): void {
-    $reflection = new ReflectionClass(StudentForm::class);
+    $reflection = new ReflectionClass(StudentCreate::class);
     /** @return list<string> the strings a constant of the form holds, at any depth */
     $leaves = function (string $constant) use ($reflection): array {
         $found = [];
@@ -701,7 +702,7 @@ it('refuses one contact given for two parents of the same student, on the add fo
         emergencyContacts: [['name' => 'Ugyen', 'phone' => '77112200']],
         enrolment: true, section: $s['va'], joinedOn: '2026-11-14',
     ));
-    $edit = Livewire::test(StudentForm::class, ['student' => $student])->set('tab', 'parents')
+    $edit = Livewire::test(StudentEdit::class, ['student' => $student])->set('tab', 'parents')
         ->set('guardians.mother.name', 'Sonam again')->set('guardians.mother.email', 'Sonam@Example.com')->call('save')
         ->assertSet('reuseQuestion', null);
     $edit->assertHasErrors(['guardians.mother.email']);

@@ -13,9 +13,9 @@ Route::livewire('/staff/create', Staff\Form::class)->middleware('can:people.staf
 Route::livewire('/staff/{staff}/edit', Staff\Form::class)->middleware('can:people.staff.manage')->name('people.staff.edit');
 
 Route::livewire('/students', Students\Index::class)->middleware('can:people.student.view')->name('people.students');
-Route::livewire('/students/create', Students\Form::class)->middleware('can:people.student.manage')->name('people.students.create');
+Route::livewire('/students/create', Students\Create::class)->middleware('can:people.student.manage')->name('people.students.create');
 Route::livewire('/students/{student}', Students\Show::class)->middleware('can:people.student.view')->name('people.students.show');
-Route::livewire('/students/{student}/edit', Students\Form::class)->middleware('can:people.student.manage')->name('people.students.edit');
+Route::livewire('/students/{student}/edit', Students\Edit::class)->middleware('can:people.student.manage')->name('people.students.edit');
 Route::livewire('/students/{student}/change-section', Students\ChangeSection::class)->middleware('can:people.student.manage')->name('people.students.change-section');
 
 Route::livewire('/promotion', Students\Promote::class)->middleware('can:people.enrolment.promote')->name('people.promotion');

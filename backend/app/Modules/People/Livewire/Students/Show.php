@@ -42,8 +42,6 @@ class Show extends Component
 {
     use QuestionnaireParts, RequiresPermission, StudentRecordFields;
 
-    public const array TABS = ['student', 'previous', 'parents', 'address', 'emergency', 'office', 'questionnaire'];
-
     #[Locked]
     public string $recordId = '';
 
