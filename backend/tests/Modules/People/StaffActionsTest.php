@@ -344,16 +344,16 @@ it('answers a staff number taken by a save that got in first with the field erro
     expect(inSchool($a, fn (): bool => Staff::query()->where('name', 'Second')->exists()))->toBeFalse();
 });
 
-it('can give every role but support through school records', function (): void {
-    // When Task 15 makes Support grantable, this fails until ActsInSchool and the role x route matrix cover it.
-    $expected = [];
-    foreach (Role::cases() as $role) {
-        if ($role->value !== 'support') {
-            $expected[] = $role;
-        }
-    }
+it('gives support only through a grant, never through a staff record', function (): void {
+    // Every role is testable (ActsInSchool gives Support through a real grant), but no staff role edit can give it.
+    expect(ActsInSchool::grantableRoles())->toBe(Role::cases())
+        ->and(Role::staff())->not->toContain(Role::Support)
+        ->and(Role::staff())->toHaveCount(count(Role::cases()) - 3);
 
-    expect(ActsInSchool::grantableRoles())->toBe($expected)->toHaveCount(count(Role::cases()) - 1);
+    [$a] = twoSchools();
+    expect(refusedWith(fn () => inSchool($a, fn () => app(SaveStaff::class)->handle(['name' => 'Sneaky', 'roles' => ['support']]))))
+        ->toBe('roles|people.staff.role_invalid');
+    expect(inSchool($a, fn (): int => Staff::query()->count()))->toBe(0);
 });
 
 it('restores an archived staff member: the date is cleared, the login is bound again and it is audited', function (): void {

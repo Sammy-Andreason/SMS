@@ -1,0 +1,289 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\People\Models\Staff;
+use App\Modules\People\Models\StaffRole;
+use App\Modules\People\Models\Student;
+use App\Platform\Audit\Models\PlatformAuditEvent;
+use App\Platform\Authorization\Role;
+use App\Platform\Identity\Livewire\OtpLogin;
+use App\Platform\Identity\LoginCodeService;
+use App\Platform\Identity\Models\User;
+use App\Platform\Identity\Models\UserIdentifier;
+use App\Platform\Owner\Actions\CreateSchool;
+use App\Platform\Owner\Livewire\CreateSchool as CreateSchoolForm;
+use App\Platform\Owner\Livewire\Schools;
+use App\Platform\Owner\OwnerUsage;
+use App\Platform\Support\Models\SupportGrant;
+use App\Platform\Tenancy\CurrentSchool;
+use App\Platform\Tenancy\Models\School;
+use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Mail;
+use Livewire\Features\SupportTesting\Testable;
+use Livewire\Livewire;
+use Tests\Support\ActsInSchool;
+use Tests\Support\LivewireHttp;
+
+beforeEach(function (): void {
+    Mail::fake();
+    fakeSmsInstall();
+    app(LoginCodeService::class)->generateCodeUsing(fn (): string => '123456');
+});
+
+afterEach(function (): void {
+    ActsInSchool::none();
+});
+
+/** A platform owner with a verified email (they sign in like anyone else). */
+function platformOwner(string $email = 'owner@example.com'): User
+{
+    $owner = User::factory()->create(['is_platform_owner' => true]);
+    UserIdentifier::query()->create(['user_id' => $owner->id, 'type' => 'email', 'value' => $email, 'verified_at' => now()]);
+
+    return $owner;
+}
+
+/**
+ * A support grant in $school, active unless the attributes say otherwise.
+ *
+ * @param  array<string, mixed>  $attributes
+ */
+function supportGrantIn(School $school, array $attributes = []): SupportGrant
+{
+    return inSchool($school, fn (): SupportGrant => SupportGrant::factory()->create($attributes));
+}
+
+/** The owner's school list, rendered for $owner. */
+function ownerSchoolsPage(User $owner): string
+{
+    http()->actingAs($owner);
+
+    return (string) http()->get('/owner')->assertOk()->getContent();
+}
+
+it('forbids non-owners from /owner', function (): void {
+    [$a] = twoSchools();
+    $admin = ActsInSchool::userWithRole($a, Role::SchoolAdmin);
+    $owner = platformOwner();
+
+    // A guest is sent to sign in.
+    http()->get('/owner')->assertRedirect('/login');
+    http()->get('/owner/schools/create')->assertRedirect('/login');
+
+    // A school admin is staff somewhere, but not the owner.
+    http()->actingAs($admin);
+    http()->get('/owner')->assertForbidden();
+    http()->get('/owner/schools/create')->assertForbidden();
+
+    // Positive control.
+    http()->actingAs($owner);
+    $snapshot = LivewireHttp::snapshot(http()->get('/owner'));
+    http()->get('/owner/schools/create')->assertOk();
+    LivewireHttp::call($snapshot, 'sortBy', ['name'])->assertOk();
+
+    // The owner flag is re-read on every Livewire update (EnsurePlatformOwner is persistent middleware).
+    $owner->forceFill(['is_platform_owner' => false])->save();
+    LivewireHttp::call($snapshot, 'sortBy', ['name'])->assertForbidden();
+
+    // The components refuse on their own too (mount and every write), wherever they are used.
+    Auth::guard('web')->setUser($admin);
+    Livewire::test(Schools::class)->assertForbidden();
+    Livewire::test(CreateSchoolForm::class)->assertForbidden();
+});
+
+it('keeps no school set during owner requests', function (): void {
+    [$a] = twoSchools();
+    $owner = platformOwner();
+    supportGrantIn($a);
+
+    $seen = [];
+    DB::listen(function (QueryExecuted $query) use (&$seen): void {
+        $seen[] = app(CurrentSchool::class)->id();
+    });
+
+    http()->actingAs($owner);
+    $snapshot = LivewireHttp::snapshot(http()->get('/owner'));
+    LivewireHttp::call($snapshot, 'sortBy', ['name'])->assertOk();
+    http()->get('/owner/schools/create')->assertOk();
+
+    expect($seen)->not->toBeEmpty()
+        ->and(array_values(array_unique($seen)))->toBe([null])
+        ->and(dbSchoolSetting())->toBe('');
+});
+
+it('creates a school whose first admin is a staff row and can sign in by OTP', function (): void {
+    $owner = platformOwner();
+    $users = User::query()->count();
+
+    http()->actingAs($owner);
+    $snapshot = LivewireHttp::snapshot(http()->get('/owner/schools/create'));
+    LivewireHttp::call($snapshot, 'save', [], [
+        'name' => 'Hill View School', 'slug' => 'hill-view', 'timezone' => 'Asia/Thimphu',
+        'adminName' => 'Sonam Choden', 'adminEmail' => 'Sonam.Admin@Example.com ', 'adminPhone' => '',
+    ])->assertOk()->assertSee('owner');
+
+    $school = School::query()->where('slug', 'hill-view')->sole();
+    expect($school->name)->toBe('Hill View School')
+        ->and($school->is_active)->toBeTrue()
+        ->and($school->timezone)->toBe('Asia/Thimphu');
+
+    // It never creates a user: the admin is a staff record, and the login comes when they prove the contact.
+    expect(User::query()->count())->toBe($users);
+
+    $admin = inSchool($school, fn (): Staff => Staff::query()->sole());
+    expect($admin->name)->toBe('Sonam Choden')
+        ->and($admin->email)->toBe('sonam.admin@example.com')
+        ->and(inSchool($school, fn (): array => StaffRole::query()->get()->map(fn (StaffRole $role): string => $role->role->value)->all()))->toBe(['school_admin']);
+
+    $event = PlatformAuditEvent::query()->where('action', 'owner.school.created')->sole();
+    expect($event->school_id_ref)->toBe($school->id)
+        ->and($event->actor_user_id)->toBe($owner->id)
+        ->and($event->after)->toMatchArray(['name' => 'Hill View School', 'slug' => 'hill-view']);
+
+    // The first admin signs in with a code sent to that email and lands in the new school.
+    Auth::guard('web')->logout();
+    $login = Livewire::test(OtpLogin::class)->set('identifier', 'sonam.admin@example.com')->call('requestCode');
+    app()->terminate();
+    $login->call('verify', '123456')->assertRedirect(route('school.home', ['school' => $school]));
+
+    expect(User::query()->count())->toBe($users + 1);
+});
+
+it('refuses a school without an admin contact, with a taken slug or a bad timezone, field by field', function (): void {
+    $owner = platformOwner();
+    $taken = School::factory()->create(['slug' => 'taken-slug']);
+    Auth::guard('web')->setUser($owner);
+
+    /** @param  array<string, string>  $fields */
+    $form = fn (array $fields): Testable => Livewire::test(CreateSchoolForm::class)
+        ->set(['name' => 'New School', 'slug' => 'new-school', 'timezone' => 'Asia/Thimphu', 'adminName' => 'Pema', 'adminEmail' => 'pema@example.com', ...$fields])
+        ->call('save');
+
+    $form(['adminEmail' => '', 'adminPhone' => ''])->assertHasErrors(['adminEmail' => [__('owner.school.admin_contact_required')]]);
+    $form(['adminPhone' => '12'])->assertHasErrors(['adminPhone']);
+    $form(['slug' => $taken->slug])->assertHasErrors(['slug' => [__('owner.school.slug_taken')]]);
+    $form(['slug' => 'Not A Slug!'])->assertHasErrors(['slug']);
+    $form(['timezone' => 'Mars/Olympus'])->assertHasErrors(['timezone']);
+    $form(['name' => ' '])->assertHasErrors(['name']);
+    $form(['adminName' => ''])->assertHasErrors(['adminName']);
+
+    // Nothing was written by any refusal.
+    expect(School::query()->where('slug', 'new-school')->exists())->toBeFalse()
+        ->and(PlatformAuditEvent::query()->count())->toBe(0);
+
+    // A phone alone is enough.
+    $saved = $form(['adminEmail' => '', 'adminPhone' => '17123456']);
+    $saved->assertHasNoErrors();
+    $saved->assertRedirect('/owner');
+    expect(School::query()->where('slug', 'new-school')->exists())->toBeTrue();
+});
+
+it('creates nothing when the first admin cannot be saved', function (): void {
+    $before = School::query()->count();
+    Auth::guard('web')->setUser(platformOwner());
+
+    // The school row is written first; a refused admin rolls it back with the audit event.
+    expect(refusedWith(fn () => app(CreateSchool::class)->handle('Rolled Back', 'rolled-back', 'Asia/Thimphu', 'Pema', 'not-an-email', null)))
+        ->toBe('admin_email|people.staff.email_invalid');
+
+    expect(School::query()->count())->toBe($before)
+        ->and(PlatformAuditEvent::query()->count())->toBe(0)
+        ->and(app(CurrentSchool::class)->get())->toBeNull();
+});
+
+it('shows usage counts but no student names', function (): void {
+    [$a, $b] = twoSchools();
+    $owner = platformOwner();
+
+    inSchool($a, function (): void {
+        Student::factory()->create(['first_name' => 'Zangmo', 'last_name' => 'Wangchuk-Unique']);
+        Student::factory()->create();
+        Student::factory()->create(['status' => 'left']);
+        Staff::factory()->create(['archived_at' => now()]);
+    });
+    // Two staff with logins, one of whom signed in lately; a staff record nobody has signed in to.
+    $recent = ActsInSchool::userWithRole($a, Role::SchoolAdmin);
+    $stale = ActsInSchool::userWithRole($a, Role::Facilitator);
+    inSchool($a, fn () => Staff::factory()->create());
+    $recent->forceFill(['last_login_at' => now()->subDays(2)])->save();
+    $stale->forceFill(['last_login_at' => now()->subDays(40)])->save();
+
+    $usage = app(OwnerUsage::class)->all();
+
+    expect($usage[$a->id])->toBe(['students' => 2, 'staff' => 3, 'active_users' => 1])
+        ->and($usage[$b->id])->toBe(['students' => 0, 'staff' => 0, 'active_users' => 0]);
+
+    $page = ownerSchoolsPage($owner);
+    // The row's cells as text: name, address, status, then students, staff and active users.
+    $row = trim((string) preg_replace('/\s+/', ' ', strip_tags(tableRowOf($page, $a->id))));
+
+    expect(str_starts_with($row, $a->name))->toBeTrue()
+        ->and($row)->toContain('Active 2 3 1');
+    expect($page)->not->toContain('Zangmo');
+    expect($page)->not->toContain('Wangchuk-Unique');
+});
+
+it('deactivates and reactivates a school, audited in platform_audit_events', function (): void {
+    [$a] = twoSchools();
+    $owner = platformOwner();
+    $staff = ActsInSchool::userWithRole($a, Role::SchoolAdmin);
+
+    http()->actingAs($owner);
+    $snapshot = LivewireHttp::snapshot(http()->get('/owner'));
+    $snapshot = LivewireHttp::nextSnapshot(LivewireHttp::call($snapshot, 'askRowAction', ['deactivate', $a->id])->assertOk());
+    LivewireHttp::call($snapshot, 'confirmRowAction')->assertOk();
+
+    expect($a->refresh()->is_active)->toBeFalse();
+    $event = PlatformAuditEvent::query()->where('action', 'owner.school.deactivated')->sole();
+    expect($event->school_id_ref)->toBe($a->id)
+        ->and($event->actor_user_id)->toBe($owner->id)
+        ->and($event->before)->toBe(['is_active' => true])
+        ->and($event->after)->toBe(['is_active' => false]);
+
+    // Its staff are refused while it is inactive.
+    http()->actingAs($staff);
+    http()->get("/s/{$a->slug}")->assertForbidden();
+
+    http()->actingAs($owner);
+    $snapshot = LivewireHttp::snapshot(http()->get('/owner'));
+    $snapshot = LivewireHttp::nextSnapshot(LivewireHttp::call($snapshot, 'askRowAction', ['activate', $a->id])->assertOk());
+    LivewireHttp::call($snapshot, 'confirmRowAction')->assertOk();
+
+    expect($a->refresh()->is_active)->toBeTrue()
+        ->and(PlatformAuditEvent::query()->where('action', 'owner.school.activated')->where('school_id_ref', $a->id)->count())->toBe(1);
+
+    http()->actingAs($staff);
+    http()->get("/s/{$a->slug}")->assertOk();
+});
+
+it('offers deactivate only on an active school and activate only on an inactive one', function (): void {
+    [$a] = twoSchools();
+    Auth::guard('web')->setUser(platformOwner());
+
+    Livewire::test(Schools::class)->call('runRowAction', 'activate', $a->id)->assertForbidden();
+    expect($a->refresh()->is_active)->toBeTrue()
+        ->and(PlatformAuditEvent::query()->count())->toBe(0);
+});
+
+it('shows Open school only while a grant is active', function (): void {
+    [$a, $b] = twoSchools();
+    $owner = platformOwner();
+    $open = "/s/{$a->slug}";
+
+    expect(ownerSchoolsPage($owner))->not->toContain($open);
+
+    $grant = supportGrantIn($a);
+    $page = ownerSchoolsPage($owner);
+    expect(tableRowOf($page, $a->id))->toContain($open)->toContain(__('owner.schools.open'))
+        ->and(tableRowOf($page, $b->id))->not->toContain("/s/{$b->slug}");
+
+    inSchool($a, fn () => $grant->forceFill(['revoked_at' => now()->subMinute()])->save());
+    expect(ownerSchoolsPage($owner))->not->toContain($open);
+
+    // Expired (the database's own clock decides which grants the owner list shows).
+    supportGrantIn($a, ['expires_at' => now()->subMinute()]);
+    expect(ownerSchoolsPage($owner))->not->toContain($open);
+});

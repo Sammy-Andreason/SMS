@@ -8,6 +8,7 @@ use App\Platform\Authorization\PermissionRegistry;
 use App\Platform\Authorization\Role;
 use App\Platform\Ui\Table\RowAction;
 use Illuminate\Routing\Route;
+use Illuminate\Support\Facades\Route as RouteFacade;
 use Livewire\Component;
 use LogicException;
 use ReflectionMethod;
@@ -29,6 +30,51 @@ final class ScreenPermissions
         return array_values(array_filter(
             RouteWalker::probeableRoutes(),
             fn (Route $route): bool => RouteWalker::isWeb($route) && $route->getAction('livewire_component') === $component,
+        ));
+    }
+
+    /**
+     * The owner area's routes that render $component (RouteWalker::isOwner).
+     *
+     * @param  class-string<Component>  $component
+     * @return list<Route>
+     */
+    public static function ownerRoutesOf(string $component): array
+    {
+        return array_values(array_filter(
+            RouteFacade::getRoutes()->getRoutes(),
+            fn (Route $route): bool => RouteWalker::isOwner($route) && $route->getAction('livewire_component') === $component,
+        ));
+    }
+
+    /**
+     * The screens of one area: those with a school web route ($owner false) or an owner route ($owner true).
+     *
+     * @param  list<class-string<Component>>  $components
+     * @return list<class-string<Component>>
+     */
+    public static function screensOf(array $components, bool $owner): array
+    {
+        return array_values(array_filter(
+            $components,
+            fn (string $class): bool => ($owner ? self::ownerRoutesOf($class) : self::routesOf($class)) !== [],
+        ));
+    }
+
+    /**
+     * The components that write or act (a kit table, or a public save()) but are on no school route and no owner
+     * route: a screen neither walk would check.
+     *
+     * @param  list<class-string<Component>>  $components
+     * @return list<class-string<Component>>
+     */
+    public static function unroutedScreens(array $components): array
+    {
+        return array_values(array_filter(
+            $components,
+            fn (string $class): bool => (in_array(KitTables::components([$class])[0] ?? null, [$class], true)
+                || (method_exists($class, 'save') && (new ReflectionMethod($class, 'save'))->isPublic()))
+                && self::routesOf($class) === [] && self::ownerRoutesOf($class) === [],
         ));
     }
 

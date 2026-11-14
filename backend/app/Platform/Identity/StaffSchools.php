@@ -6,6 +6,7 @@ namespace App\Platform\Identity;
 
 use App\Platform\Authorization\SchoolAccess;
 use App\Platform\Identity\Models\User;
+use App\Platform\Owner\SupportGrantsActive;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
 use Illuminate\Database\Eloquent\Collection;
@@ -13,7 +14,7 @@ use Illuminate\Database\Eloquent\Collection;
 /**
  * The schools whose staff web a user may open: active schools where SchoolAccess, resolved inside each school,
  * gives them a staff role (or support). The candidates come from the user's bindings (ContactDirectory, which
- * reads raw school_logins); the decision is SchoolAccess's, so an archived staff record or a stale binding does
+ * reads raw school_logins) and, for a platform owner, the active support grants (SupportGrantsActive); the decision is SchoolAccess's, so an archived staff record or a stale binding does
  * not count. Used for the redirect after sign-in, the school chooser and the shell's "Switch school"
  * (hasOtherThan). Must run outside any transaction (it switches school).
  */
@@ -23,6 +24,7 @@ final readonly class StaffSchools
         private ContactDirectory $directory,
         private CurrentSchool $current,
         private SchoolAccess $access,
+        private SupportGrantsActive $grants,
     ) {}
 
     /** @return list<School> by name */
@@ -44,18 +46,28 @@ final readonly class StaffSchools
     }
 
     /**
-     * Task 15: a platform owner under a support grant has no staff binding, so a granted school is not a candidate
-     * yet; the grants become a second source here when they exist.
+     * Two sources: the user's staff bindings, and, for a platform owner, the schools with an active support grant
+     * (who has no staff binding there). Either way SchoolAccess decides, school by school.
      *
-     * @return Collection<int, School> the active schools the user has a staff binding in, by name
+     * @return Collection<int, School> the active schools the user has a staff binding or a support grant in, by name
      */
     private function candidates(User $user, ?School $except = null): Collection
     {
         $ids = [];
         foreach ($this->directory->schoolsFor($user) as $binding) {
-            if ($binding['kind'] === SubjectKind::Staff && $binding['school_id'] !== $except?->id) {
+            if ($binding['kind'] === SubjectKind::Staff) {
                 $ids[$binding['school_id']] = true;
             }
+        }
+
+        if ($user->is_platform_owner) {
+            foreach (array_keys($this->grants->all()) as $schoolId) {
+                $ids[$schoolId] = true;
+            }
+        }
+
+        if ($except !== null) {
+            unset($ids[$except->id]);
         }
 
         if ($ids === []) {

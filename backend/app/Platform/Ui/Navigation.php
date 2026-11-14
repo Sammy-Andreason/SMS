@@ -9,7 +9,7 @@ use App\Platform\Modules\ModuleManifest;
 
 /**
  * The school web's left navigation: the Platform's home, then every module's manifest `nav` entries, in module
- * order. A user sees only the entries whose permission their access in this school grants. (Hiding modules a
+ * order, then the Platform's support access. A user sees only the entries whose permission their access in this school grants. (Hiding modules a
  * school has not switched on, from school_modules, arrives in Stage 2.) Bound as a singleton in
  * AppServiceProvider from ModuleRegistry.
  */
@@ -30,6 +30,9 @@ final readonly class Navigation
                 $items[] = NavItem::fromManifest($manifest->key, $entry);
             }
         }
+
+        // The Platform's own last entry: support access, for whoever may grant it (the school admin).
+        $items[] = new NavItem('platform.support', 'ui.nav.support', 'support', 'platform.support.manage');
 
         $this->items = $items;
     }

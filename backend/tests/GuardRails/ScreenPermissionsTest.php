@@ -18,11 +18,15 @@ use App\Modules\School\Livewire\Sections\Index as SectionIndex;
 use App\Modules\School\Livewire\Subjects\ClassSubjects;
 use App\Modules\School\Livewire\Subjects\Form as SubjectForm;
 use App\Modules\School\Livewire\Subjects\Index as SubjectIndex;
+use App\Platform\Audit\Models\PlatformAuditEvent;
 use App\Platform\Authorization\Role;
 use App\Platform\Identity\Models\User;
+use App\Platform\Owner\Http\EnsurePlatformOwner;
 use App\Platform\Tenancy\Models\School;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
+use Tests\Fixtures\Livewire\FixtureTable;
 use Tests\Support\ActsInSchool;
 use Tests\Support\KitTables;
 use Tests\Support\LivewireWalker;
@@ -62,7 +66,8 @@ it('refuses every row action of every kit table to a role that may only view the
     $problems = [];
     $declared = [];
 
-    foreach (KitTables::components(LivewireWalker::components()) as $table) {
+    // The school web's tables; the owner area's are walked below, by their own rule.
+    foreach (ScreenPermissions::screensOf(KitTables::components(LivewireWalker::components()), owner: false) as $table) {
         $view = ScreenPermissions::routePermission($table);
         ActsInSchool::signedIn($a, $admin);
 
@@ -188,4 +193,62 @@ it('refuses mount and save on every form screen without its permission', functio
 it('walks the known list screens (floor)', function (): void {
     expect(KitTables::components(LivewireWalker::components()))
         ->toContain(YearIndex::class, ClassIndex::class, SectionIndex::class, SubjectIndex::class, StaffIndex::class, StudentIndex::class);
+});
+
+it('puts every table and form screen on a school route or an owner route, so one of the walks checks it', function (): void {
+    expect(ScreenPermissions::unroutedScreens(LivewireWalker::components()))->toBe([]);
+});
+
+it('reports a kit table on no route (canary)', function (): void {
+    expect(ScreenPermissions::unroutedScreens([FixtureTable::class]))->toBe([FixtureTable::class]);
+});
+
+it('refuses every owner screen, its row actions and its save to anyone but the platform owner', function (): void {
+    [$a] = twoSchools();
+    $admin = screenUser($a, Role::SchoolAdmin);
+    ActsInSchool::none();
+    $owner = User::factory()->create(['is_platform_owner' => true]);
+    $before = PlatformAuditEvent::query()->count();
+    $schools = School::query()->count();
+    $checked = [];
+
+    foreach (ScreenPermissions::screensOf(LivewireWalker::components(), owner: true) as $screen) {
+        // A school admin (staff of a school, not the owner) is refused on mount.
+        Auth::guard('web')->setUser($admin);
+        Livewire::test($screen)->assertForbidden();
+
+        $actions = in_array($screen, KitTables::components([$screen]), true) ? ScreenPermissions::rowActions($screen) : [];
+        foreach ($actions as $action) {
+            // Mounted by the owner, then called by someone else (the owner check is made on every request).
+            foreach (['runRowAction', 'askRowAction'] as $method) {
+                Auth::guard('web')->setUser($owner);
+                $mounted = Livewire::test($screen)->assertOk();
+                Auth::guard('web')->setUser($admin);
+                $mounted->call($method, $action->key, $a->id)->assertForbidden();
+            }
+            // Positive control: the owner's own call gets past the check to the row lookup (no such school: 404).
+            Auth::guard('web')->setUser($owner);
+            Livewire::test($screen)->call('runRowAction', $action->key, (string) Str::uuid7())->assertNotFound();
+            $checked[class_basename($screen).'.'.$action->key] = $action->requiredPermission();
+        }
+
+        if (method_exists($screen, 'save')) {
+            Auth::guard('web')->setUser($owner);
+            $mounted = Livewire::test($screen)->assertOk();
+            Auth::guard('web')->setUser($admin);
+            $mounted->call('save')->assertForbidden();
+            $checked[class_basename($screen).'.save'] = EnsurePlatformOwner::ABILITY;
+        }
+    }
+
+    ksort($checked);
+
+    expect(PlatformAuditEvent::query()->count())->toBe($before)
+        ->and(School::query()->count())->toBe($schools)
+        // Pinned: a new owner screen, action or form is added here.
+        ->and($checked)->toBe([
+            'CreateSchool.save' => 'platform.owner',
+            'Schools.activate' => 'platform.owner',
+            'Schools.deactivate' => 'platform.owner',
+        ]);
 });

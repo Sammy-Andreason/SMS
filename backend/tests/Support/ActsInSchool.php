@@ -15,6 +15,7 @@ use App\Platform\Authorization\SchoolAccess;
 use App\Platform\Identity\Identifier;
 use App\Platform\Identity\IdentityBinder;
 use App\Platform\Identity\Models\User;
+use App\Platform\Support\Models\SupportGrant;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
 use Illuminate\Support\Facades\Auth;
@@ -50,8 +51,8 @@ final class ActsInSchool
     }
 
     /**
-     * Signs $user (by default a new principal) in to $school with the access a support grant would resolve to (Task
-     * 15; no school record gives it): it holds the school admin's manage permissions, but not
+     * Signs $user (by default a new principal) in to $school with the access a support grant resolves to, without
+     * the grant (userWithRole(Support) makes a real one): it holds the school admin's manage permissions, but not
      * school.section.edit_closed, health or partnership.
      */
     public static function asSupport(School $school, ?User $user = null): User
@@ -99,11 +100,20 @@ final class ActsInSchool
     /**
      * A user holding $role in $school, bound the real way: the school has a record carrying the email, then the
      * person proves it (IdentityBinder::onVerified). Call outside any school and transaction. Passing the same
-     * email for two schools gives one user with a binding in each.
+     * email for two schools gives one user with a binding in each. Support is a new platform owner and an active
+     * support grant in $school (the email is unused).
      */
     public static function userWithRole(School $school, Role $role, ?string $email = null): User
     {
         $email ??= 'u'.Str::lower(Str::random(12)).'@example.com';
+
+        if ($role === Role::Support) {
+            // No school record gives Support: a platform owner holds it while the school has an active grant.
+            $owner = User::factory()->create(['is_platform_owner' => true]);
+            app(CurrentSchool::class)->run($school, fn (): SupportGrant => SupportGrant::factory()->create());
+
+            return $owner;
+        }
 
         app(CurrentSchool::class)->run($school, function () use ($role, $email): void {
             if ($role->isStaff()) {
@@ -114,7 +124,6 @@ final class ActsInSchool
             } elseif ($role === Role::Student) {
                 Student::factory()->create(['email' => $email, 'login_enabled' => true]);
             } else {
-                // Support comes from a support grant (Task 15); there is no record that gives it.
                 throw new LogicException("No school record gives the [{$role->value}] role.");
             }
         });
@@ -125,19 +134,12 @@ final class ActsInSchool
     }
 
     /**
-     * The roles a test can give through school records (everything but Support, which needs a Task 15 grant).
+     * The roles userWithRole can give: every role, Support through a support grant to a platform owner.
      *
      * @return list<Role>
      */
     public static function grantableRoles(): array
     {
-        $roles = [];
-        foreach (Role::cases() as $role) {
-            if ($role !== Role::Support) {
-                $roles[] = $role;
-            }
-        }
-
-        return $roles;
+        return Role::cases();
     }
 }

@@ -67,6 +67,55 @@ final class RouteWalker
         return $strays;
     }
 
+    /** The owner area's middleware (EnsurePlatformOwner), and its prefix. */
+    public const string OWNER_MIDDLEWARE = 'owner';
+
+    public const string OWNER_PREFIX = 'owner';
+
+    /**
+     * What is wrong with the owner area's routes, as messages: every route under `owner/` (and `owner` itself) must
+     * run `auth` and `owner`, and no tenant middleware nor a `school` parameter (the owner area has no school); and
+     * a route running `owner` must be under that prefix (an owner screen elsewhere would dodge this check).
+     *
+     * @return list<string>
+     */
+    public static function ownerRouteProblems(): array
+    {
+        $problems = [];
+
+        foreach (RouteFacade::getRoutes()->getRoutes() as $route) {
+            $middleware = array_filter($route->gatherMiddleware(), is_string(...));
+            $underPrefix = self::isOwner($route);
+            $runsOwner = in_array(self::OWNER_MIDDLEWARE, $middleware, true);
+
+            if ($runsOwner && ! $underPrefix) {
+                $problems[] = "/{$route->uri()} runs owner outside /".self::OWNER_PREFIX;
+            }
+
+            if (! $underPrefix) {
+                continue;
+            }
+
+            if (! in_array('auth', $middleware, true) || ! $runsOwner) {
+                $problems[] = "/{$route->uri()} does not run auth and owner";
+            }
+
+            if (in_array('school', $route->parameterNames(), true) || self::runsTenantMiddleware($route)) {
+                $problems[] = "/{$route->uri()} is an owner route with a school";
+            }
+        }
+
+        sort($problems);
+
+        return $problems;
+    }
+
+    /** A route of the owner area: `owner` or under `owner/`. */
+    public static function isOwner(Route $route): bool
+    {
+        return $route->uri() === self::OWNER_PREFIX || str_starts_with($route->uri(), self::OWNER_PREFIX.'/');
+    }
+
     /** The one public page under `s/`: the school's own sign-in page, by its name and its URI both. */
     private static function isPublicSchoolLogin(Route $route): bool
     {

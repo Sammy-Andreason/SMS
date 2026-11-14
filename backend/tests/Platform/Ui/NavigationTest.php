@@ -33,8 +33,10 @@ function navRoutes(array $roles): array
 }
 
 it('builds navigation only from items the user may see', function (): void {
-    // Home, then each module's entries in module order (People's students, staff and promotion, School's setup), then the fixture's.
-    expect(navRoutes([Role::SchoolAdmin]))->toBe(['school.home', 'people.students', 'people.staff', 'people.promotion', 'school.setup.years', 'fixture.things', 'fixture.things.new'])
+    // Home, then each module's entries in module order (People's students, staff and promotion, School's setup), then
+    // the fixture's, then the Platform's support access (the school admin's alone: support may not grant itself).
+    expect(navRoutes([Role::SchoolAdmin]))->toBe(['school.home', 'people.students', 'people.staff', 'people.promotion', 'school.setup.years', 'fixture.things', 'fixture.things.new', 'platform.support'])
+        ->and(navRoutes([Role::Support]))->not->toContain('platform.support')
         ->and(navRoutes([Role::Facilitator]))->toBe(['school.home', 'people.students', 'school.setup.years', 'fixture.things'])
         ->and(navRoutes([Role::Principal]))->toBe(['school.home', 'people.students', 'people.staff', 'school.setup.years', 'fixture.things'])
         // A parent may sign in to the school but holds none of these permissions.

@@ -15,6 +15,8 @@ use App\Platform\Identity\Models\User;
 use App\Platform\Identity\Sms\LogSmsSender;
 use App\Platform\Identity\Sms\SmsSender;
 use App\Platform\Modules\ModuleRegistry;
+use App\Platform\Owner\Http\EnsurePlatformOwner;
+use App\Platform\Support\Models\SupportGrant;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Jobs\Queues;
 use App\Platform\Ui\Navigation;
@@ -63,7 +65,7 @@ class AppServiceProvider extends ServiceProvider
         // Polymorphic references (audit subjects, Sanctum's tokenable) store stable aliases, never class names.
         // Platform registers its own; each module's provider merges in its own with Relation::morphMap([...]).
         Relation::requireMorphMap();
-        Relation::morphMap(['identity.user' => User::class]);
+        Relation::morphMap(['identity.user' => User::class, 'platform.support_grant' => SupportGrant::class]);
 
         AuditContext::listen();
         TrustedProxies::apply();
@@ -94,8 +96,8 @@ class AppServiceProvider extends ServiceProvider
 
     /**
      * The staff web (ARCHITECTURE 1.6): the UI kit's views as the anonymous component namespace `ui`
-     * (`<x-ui::table>`, `<x-ui::field.text>`, ...) and the view namespaces `ui` and `identity`, and the web tenant
-     * middleware as Livewire persistent middleware. Livewire re-runs persistent middleware on every update against
+     * (`<x-ui::table>`, `<x-ui::field.text>`, ...) and the view namespaces `ui`, `identity`, `owner` and `support`, and the
+     * web tenant middleware and the owner guard as Livewire persistent middleware. Livewire re-runs persistent middleware on every update against
      * the page's original route; Authenticate and Authorize (the route's `can:`) are persistent by default.
      */
     private function bootStaffWeb(): void
@@ -105,8 +107,11 @@ class AppServiceProvider extends ServiceProvider
         Blade::anonymousComponentPath($kit, 'ui');
         View::addNamespace('ui', $kit);
         View::addNamespace('identity', app_path('Platform/Identity/Resources/views'));
+        View::addNamespace('owner', app_path('Platform/Owner/Resources/views'));
+        View::addNamespace('support', app_path('Platform/Support/Resources/views'));
 
-        Livewire::addPersistentMiddleware([SetSchoolTenant::class]);
+        // The owner area's guard is re-run on every update of an owner screen, as the school one is on a school's.
+        Livewire::addPersistentMiddleware([SetSchoolTenant::class, EnsurePlatformOwner::class]);
     }
 
     /**

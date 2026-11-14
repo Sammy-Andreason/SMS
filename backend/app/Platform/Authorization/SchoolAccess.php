@@ -8,6 +8,7 @@ use App\Platform\Authorization\Contracts\StaffRoleSource;
 use App\Platform\Identity\IdentityBinder;
 use App\Platform\Identity\Models\User;
 use App\Platform\Identity\SubjectKind;
+use App\Platform\Support\Models\SupportGrant;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
 use LogicException;
@@ -15,7 +16,8 @@ use LogicException;
 /**
  * Works out what a user is in a school, from the school's own data only: the user's live bindings
  * (IdentityBinder::liveBindings, read under RLS with no bypass) and the records they bind. A binding whose
- * record no longer carries the proved contact, or is no longer login-eligible, counts for nothing. Called
+ * record no longer carries the proved contact, or is no longer login-eligible, counts for nothing. A platform
+ * owner also holds Support while the school has an active support grant. Called
  * fresh on every request; nothing is cached.
  */
 final readonly class SchoolAccess
@@ -65,7 +67,11 @@ final readonly class SchoolAccess
             }
         }
 
-        // Role::Support comes from an active support grant for a platform owner (Task 15); none exist yet.
+        // A platform owner works here as support while the school has an active support grant (ARCHITECTURE 2.4):
+        // read under RLS in this school only, by the application's clock, on every request.
+        if ($user->is_platform_owner && SupportGrant::query()->active()->exists()) {
+            $roles[] = Role::Support;
+        }
 
         return new AccessContext(
             $user->id,

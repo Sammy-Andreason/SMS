@@ -28,6 +28,8 @@ Route::middleware('auth')->group(function (): void {
 // Livewire updates included; every route here declares its permission with `can:`.
 Route::middleware(['auth', 'school.web'])->prefix('s/{school:slug}')->group(function (): void {
     Route::livewire('/', SchoolHome::class)->middleware('can:school.structure.view')->name('school.home');
+    // Support access (the school admin grants the platform owner time-limited support).
+    Route::group([], app_path('Platform/Support/Routes/web.php'));
 
     // Each module's web screens (app/Modules/<Module>/Routes/web.php), in module order.
     $files = glob(app_path('Modules/*/Routes/web.php'));
@@ -38,3 +40,9 @@ Route::middleware(['auth', 'school.web'])->prefix('s/{school:slug}')->group(func
         Route::group([], $file);
     }
 });
+
+// The owner area (ARCHITECTURE 1.6, 2.4): the platform owner's own group, with no tenancy. `owner`
+// (EnsurePlatformOwner) refuses anyone else on every request, Livewire updates included; no school is ever current
+// here. Nothing in it reads a school's data: counts come from owner_usage_counts, and a school opens only under a
+// support grant, as support, through the school routes above.
+Route::middleware(['auth', 'owner'])->prefix('owner')->group(app_path('Platform/Owner/Routes/web.php'));

@@ -68,7 +68,7 @@ it('catches a route permission no manifest registers', function (): void {
     ]);
 });
 
-// Role x route. Support is left out: only a support grant (Task 15) gives it, and no school record can.
+// Role x route, every role: Support is a platform owner under a real support grant (O11/O14/O18: never wider than the map).
 dataset('grantable roles', array_combine(
     array_map(fn (Role $role): string => $role->value, ActsInSchool::grantableRoles()),
     array_map(fn (Role $role): array => [$role], ActsInSchool::grantableRoles()),

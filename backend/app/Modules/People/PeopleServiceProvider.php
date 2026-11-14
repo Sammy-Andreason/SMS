@@ -15,6 +15,7 @@ use App\Modules\People\Models\StaffRole;
 use App\Modules\People\Models\Student;
 use App\Modules\People\Models\StudentEmergencyContact;
 use App\Modules\People\Models\StudentQuestionnaire;
+use App\Modules\People\Owner\CreateFirstAdmin;
 use App\Modules\People\Support\CidHasher;
 use App\Modules\People\Support\FacilitatorsFromStaff;
 use App\Modules\People\Support\PlacementsInSections;
@@ -22,6 +23,7 @@ use App\Modules\School\Contracts\ClassFacilitators;
 use App\Modules\School\Contracts\SectionPlacements;
 use App\Platform\Authorization\Contracts\StaffNames as StaffNamesContract;
 use App\Platform\Authorization\Contracts\StaffRoleSource;
+use App\Platform\Owner\Contracts\FirstAdminCreator;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\ServiceProvider;
 use Livewire\Livewire;
@@ -36,6 +38,8 @@ class PeopleServiceProvider extends ServiceProvider
         $this->app->bind(SectionPlacements::class, PlacementsInSections::class);
         // School's section form picks a class facilitator from People's staff.
         $this->app->bind(ClassFacilitators::class, FacilitatorsFromStaff::class);
+        // The owner panel's new school gets its first admin as a staff record.
+        $this->app->bind(FirstAdminCreator::class, CreateFirstAdmin::class);
     }
 
     public function boot(): void

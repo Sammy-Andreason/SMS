@@ -7,6 +7,7 @@ namespace App\Platform\Authorization\Http;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Authorization\SchoolAccess;
 use App\Platform\Identity\Models\User;
+use App\Platform\Support\AuditSupportRequests;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
 use Closure;
@@ -29,6 +30,7 @@ use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
  *     neither), or an inactive school, answers 403;
  *  4. binds the AccessContext the permission gates read, and puts the School on the route and the user id into
  *     the log context;
+ *  4a. audits the request when its only role is Support (AuditSupportRequests), before anything else can refuse it;
  *  5. clears all of it when the request ends.
  *
  * It is also Livewire persistent middleware (AppServiceProvider), with the route's `can:`: every Livewire update
@@ -45,6 +47,7 @@ final readonly class SetSchoolTenant
         private Application $app,
         private CurrentSchool $current,
         private SchoolAccess $access,
+        private AuditSupportRequests $supportRequests,
     ) {}
 
     public function handle(Request $request, Closure $next): Response
@@ -79,7 +82,8 @@ final readonly class SetSchoolTenant
         // A route or component that type-hints School gets this one; SubstituteBindings leaves it alone.
         $request->route()?->setParameter('school', $school);
 
-        $response = $next($request);
+        // A request under support only is audited, whatever happens to it next.
+        $response = $this->supportRequests->handle($request, $next);
 
         return $response instanceof Response ? $response : throw new \LogicException('Expected a response.');
     }

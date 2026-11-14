@@ -113,6 +113,32 @@ it('reports a route under /s/ that only borrows the sign-in page\'s name (canary
     expect(RouteWalker::webRoutesOutsideTheSchoolChecks())->toBe(['s/{schoolSlug}/borrowed']);
 });
 
+it('runs every owner route through auth and owner, with no school, and owner nowhere else', function (): void {
+    expect(RouteWalker::ownerRouteProblems())->toBe([]);
+
+    // The owner area exists and is seen (a walker that found no owner route would pass the line above).
+    $owner = array_values(array_map(
+        fn ($route): string => $route->uri(),
+        array_filter(RouteFacade::getRoutes()->getRoutes(), RouteWalker::isOwner(...)),
+    ));
+    sort($owner);
+    expect($owner)->toBe(['owner', 'owner/schools/create']);
+});
+
+it('reports an owner route without the owner guard, one with a school, and the guard used elsewhere (canary)', function (): void {
+    RouteFacade::get('owner/stray', fn (): string => '')->middleware('auth');
+    RouteFacade::get('owner/{school:slug}/peek', fn (): string => '')->middleware(['auth', 'owner']);
+    RouteFacade::get('elsewhere', fn (): string => '')->middleware(['auth', 'owner']);
+    // Only the prefix itself counts: a route merely starting with the word is not the owner area.
+    RouteFacade::get('ownership', fn (): string => '');
+
+    expect(RouteWalker::ownerRouteProblems())->toBe([
+        '/elsewhere runs owner outside /owner',
+        '/owner/stray does not run auth and owner',
+        '/owner/{school}/peek is an owner route with a school',
+    ]);
+});
+
 it('finds the fixture routes (the router reports `{school:slug}` as `{school}`) with a school parameter', function (): void {
     $before = array_map(fn ($route): string => $route->uri(), RouteWalker::schoolRoutes());
     Fixtures::enable();

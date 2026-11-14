@@ -5,6 +5,7 @@ use App\Platform\Authorization\Http\ResolveSchool;
 use App\Platform\Authorization\Http\SetSchoolTenant;
 use App\Platform\Http\RenderProblems;
 use App\Platform\Http\RequireAppVersion;
+use App\Platform\Owner\Http\EnsurePlatformOwner;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -29,8 +30,8 @@ return Application::configure(basePath: dirname(__DIR__))
         // parameters bind with the school (and its RLS setting) already in place: another school's id is a 404.
         // The staff web's (school.web, for /s/{school:slug}/...) goes in the same place for the same reason. It is
         // also Livewire persistent middleware (AppServiceProvider), so updates re-run it. (One alias() call: each
-        // call replaces the aliases set before it.)
-        $middleware->alias(['school' => ResolveSchool::class, 'school.web' => SetSchoolTenant::class]);
+        // call replaces the aliases set before it.) `owner` guards the owner area (/owner), which has no school.
+        $middleware->alias(['school' => ResolveSchool::class, 'school.web' => SetSchoolTenant::class, 'owner' => EnsurePlatformOwner::class]);
         $middleware->prependToPriorityList(SubstituteBindings::class, ResolveSchool::class);
         $middleware->prependToPriorityList(SubstituteBindings::class, SetSchoolTenant::class);
 

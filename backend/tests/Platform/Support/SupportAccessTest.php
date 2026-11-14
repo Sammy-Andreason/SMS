@@ -1,0 +1,233 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Platform\Audit\Models\AuditEvent;
+use App\Platform\Authorization\Role;
+use App\Platform\Authorization\SchoolAccess;
+use App\Platform\Identity\Models\User;
+use App\Platform\Identity\StaffSchools;
+use App\Platform\Support\Actions\GrantSupport;
+use App\Platform\Support\Models\SupportGrant;
+use App\Platform\Tenancy\Models\School;
+use Illuminate\Auth\Access\AuthorizationException;
+use Laravel\Sanctum\Sanctum;
+use Tests\Support\ActsInSchool;
+use Tests\Support\Fixtures;
+use Tests\Support\LivewireHttp;
+
+afterEach(function (): void {
+    ActsInSchool::none();
+});
+
+/** A platform owner (no verified contact needed: support comes from the grant, not a binding). */
+function supportOwner(): User
+{
+    return User::factory()->create(['is_platform_owner' => true]);
+}
+
+/**
+ * An active grant in $school, unless the attributes say otherwise.
+ *
+ * @param  array<string, mixed>  $attributes
+ */
+function grantIn(School $school, array $attributes = []): SupportGrant
+{
+    return inSchool($school, fn (): SupportGrant => SupportGrant::factory()->create($attributes));
+}
+
+/** @return list<Role> */
+function rolesOf(User $user, School $school): array
+{
+    return inSchool($school, fn (): array => app(SchoolAccess::class)->resolve($user, $school)->roles);
+}
+
+/**
+ * The school's support.request audit events, oldest first.
+ *
+ * @return list<AuditEvent>
+ */
+function supportRequests(School $school): array
+{
+    return inSchool($school, fn (): array => array_values(AuditEvent::query()->where('action', 'support.request')->orderBy('occurred_at')->orderBy('id')->get()->all()));
+}
+
+it('allows the owner while a grant is active, as role support', function (): void {
+    // Pins AccessContext::isStaff's Support branch (FINAL-3 N1): a real request under a real grant.
+    [$a, $b] = twoSchools();
+    $owner = supportOwner();
+    grantIn($a);
+
+    expect(rolesOf($owner, $a))->toBe([Role::Support])
+        ->and(rolesOf($owner, $b))->toBe([]);
+
+    http()->actingAs($owner);
+    http()->get("/s/{$a->slug}")->assertOk();
+    http()->get("/s/{$a->slug}/staff")->assertOk();
+    // Support acts for the school admin, but not in what is the admin's alone: granting support is one of those.
+    http()->get("/s/{$a->slug}/support")->assertForbidden();
+
+    // The granted school is one the owner may open (FINAL-3 M12): the chooser and "Switch school" list it.
+    expect(array_map(fn (School $school): string => $school->id, app(StaffSchools::class)->for($owner)))->toBe([$a->id])
+        ->and(app(StaffSchools::class)->hasOtherThan($owner, $b))->toBeTrue()
+        ->and(app(StaffSchools::class)->hasOtherThan($owner, $a))->toBeFalse();
+    http()->get('/schools')->assertOk()->assertSee("/s/{$a->slug}")->assertDontSee("/s/{$b->slug}");
+});
+
+it('denies the owner a school without a grant', function (): void {
+    [$a, $b] = twoSchools();
+    $owner = supportOwner();
+    grantIn($b);
+
+    http()->actingAs($owner);
+    http()->get("/s/{$a->slug}")->assertForbidden();
+    http()->get("/s/{$a->slug}/staff")->assertForbidden();
+    expect(rolesOf($owner, $a))->toBe([]);
+
+    // A grant is for a platform owner only: anyone else stays as they were.
+    $other = User::factory()->create();
+    expect(rolesOf($other, $b))->toBe([]);
+
+    // An inactive school opens to nobody, a grant or not.
+    $b->forceFill(['is_active' => false])->save();
+    http()->get("/s/{$b->slug}")->assertForbidden();
+});
+
+it('denies after the grant expires', function (): void {
+    [$a] = twoSchools();
+    $owner = supportOwner();
+    grantIn($a, ['expires_at' => now()->addHour()]);
+
+    http()->actingAs($owner);
+    http()->get("/s/{$a->slug}")->assertOk();
+
+    http()->travel(61)->minutes();
+
+    http()->get("/s/{$a->slug}")->assertForbidden();
+    expect(rolesOf($owner, $a))->toBe([]);
+});
+
+it('denies after the grant is revoked, including on the next Livewire update', function (): void {
+    [$a] = twoSchools();
+    $owner = supportOwner();
+    $admin = ActsInSchool::userWithRole($a, Role::SchoolAdmin);
+    $grant = grantIn($a);
+
+    // The owner has the staff list open under support.
+    http()->actingAs($owner);
+    $page = LivewireHttp::snapshot(http()->get("/s/{$a->slug}/staff"));
+    $page = LivewireHttp::nextSnapshot(LivewireHttp::call($page, 'sortBy', ['name'])->assertOk());
+
+    // A school admin revokes it on the support page.
+    http()->actingAs($admin);
+    $support = LivewireHttp::snapshot(http()->get("/s/{$a->slug}/support")->assertSee(__('support.access.active')));
+    $support = LivewireHttp::nextSnapshot(LivewireHttp::call($support, 'askRevoke', [$grant->id])->assertOk()->assertSee(__('support.access.revoke_confirm')));
+    LivewireHttp::call($support, 'revoke')->assertOk()->assertSee(__('support.access.revoked'));
+    expect(inSchool($a, fn () => $grant->refresh()->revoked_at))->not->toBeNull();
+
+    // The owner's next update is refused, and so is a fresh page.
+    http()->actingAs($owner);
+    LivewireHttp::call($page, 'sortBy', ['name'])->assertForbidden();
+    http()->get("/s/{$a->slug}/staff")->assertForbidden();
+});
+
+it('writes an audit event with via=support for each request under support', function (): void {
+    [$a] = twoSchools();
+    $owner = supportOwner();
+    $admin = ActsInSchool::userWithRole($a, Role::SchoolAdmin);
+    grantIn($a);
+
+    http()->actingAs($owner);
+    $page = LivewireHttp::snapshot(http()->get("/s/{$a->slug}/staff"));
+    LivewireHttp::call($page, 'sortBy', ['name'])->assertOk();
+    // A refused request is a request under support too.
+    http()->get("/s/{$a->slug}/support")->assertForbidden();
+
+    $events = supportRequests($a);
+    expect($events)->toHaveCount(3);
+
+    foreach ($events as $event) {
+        expect($event->via->value)->toBe('support')
+            ->and($event->actor_user_id)->toBe($owner->id)
+            ->and($event->actor_role)->toBe('support');
+    }
+
+    // (jsonb keeps its own key order: compared as maps.)
+    expect($events[0]->after)->toEqual(['method' => 'GET', 'path' => "s/{$a->slug}/staff"])
+        // A Livewire update is the update endpoint, with the page it came from.
+        ->and($events[1]->after['method'] ?? null)->toBe('POST')
+        ->and($events[1]->after['page'] ?? null)->toBe("s/{$a->slug}/staff")
+        ->and($events[2]->after)->toEqual(['method' => 'GET', 'path' => "s/{$a->slug}/support"]);
+
+    // The school's own staff are not support: nothing is written for their requests.
+    http()->actingAs($admin);
+    http()->get("/s/{$a->slug}/staff")->assertOk();
+    expect(supportRequests($a))->toHaveCount(3);
+});
+
+it('only lets school admins grant support', function (): void {
+    [$a] = twoSchools();
+    $admin = ActsInSchool::userWithRole($a, Role::SchoolAdmin);
+    $principal = ActsInSchool::userWithRole($a, Role::Principal);
+    $owner = supportOwner();
+    grantIn($a);
+
+    http()->actingAs($principal);
+    http()->get("/s/{$a->slug}/support")->assertForbidden();
+    http()->actingAs($owner);
+    http()->get("/s/{$a->slug}/support")->assertForbidden();
+
+    // The Action refuses on its own, with no access bound (a job, the console).
+    expect(fn () => inSchool($a, fn () => app(GrantSupport::class)->handle(4)))->toThrow(AuthorizationException::class);
+
+    http()->actingAs($admin);
+    $support = LivewireHttp::snapshot(http()->get("/s/{$a->slug}/support")->assertOk());
+
+    // Only the offered durations.
+    LivewireHttp::call($support, 'grant', [], ['hours' => '3'])->assertOk()->assertSee(__('support.access.hours_invalid'));
+
+    LivewireHttp::call($support, 'grant', [], ['hours' => '4'])->assertOk();
+
+    $grants = inSchool($a, fn (): array => SupportGrant::query()->active()->orderBy('created_at')->get()->all());
+    // Granting again replaces the grant that was active: one at a time.
+    expect($grants)->toHaveCount(1)
+        ->and($grants[0]->granted_by_user_id)->toBe($admin->id)
+        ->and(abs($grants[0]->expires_at->diffInMinutes(now()->addHours(4))))->toBeLessThan(1);
+
+    $actions = inSchool($a, fn (): array => AuditEvent::query()->where('subject_type', 'platform.support_grant')->orderBy('occurred_at')->pluck('action')->all());
+    expect($actions)->toContain('platform.support_grant.created', 'platform.support_grant.updated');
+});
+
+it('lists current and past grants with the requests made under them', function (): void {
+    [$a] = twoSchools();
+    $admin = ActsInSchool::userWithRole($a, Role::SchoolAdmin);
+    $owner = supportOwner();
+    $past = grantIn($a, ['created_at' => now()->subDays(3), 'expires_at' => now()->subDays(3)->addHour()]);
+    grantIn($a);
+
+    http()->actingAs($owner);
+    http()->get("/s/{$a->slug}/staff")->assertOk();
+
+    http()->actingAs($admin);
+    http()->get("/s/{$a->slug}/support")->assertOk()
+        ->assertSee(__('support.access.active'))
+        ->assertSee(__('support.access.expired'))
+        ->assertSee("s/{$a->slug}/staff");
+
+    expect($past->id)->not->toBe('');
+});
+
+it('audits a request to the API made under support too', function (): void {
+    Fixtures::enable();
+    [$a] = twoSchools();
+    $owner = supportOwner();
+    grantIn($a);
+
+    Sanctum::actingAs($owner);
+    http()->getJson("/api/v1/schools/{$a->id}/fixture/things")->assertOk();
+
+    $events = supportRequests($a);
+    expect($events)->toHaveCount(1)
+        ->and($events[0]->via->value)->toBe('support')
+        ->and($events[0]->after)->toEqual(['method' => 'GET', 'path' => "api/v1/schools/{$a->id}/fixture/things"]);
+});

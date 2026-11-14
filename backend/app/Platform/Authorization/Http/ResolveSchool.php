@@ -9,6 +9,7 @@ use App\Platform\Authorization\SchoolAccess;
 use App\Platform\Http\Problem;
 use App\Platform\Http\ProblemCodes;
 use App\Platform\Identity\Models\User;
+use App\Platform\Support\AuditSupportRequests;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
 use Closure;
@@ -28,7 +29,8 @@ use Symfony\Component\HttpFoundation\Response;
  *  1. sets CurrentSchool to the requested school (outside any transaction);
  *  2. resolves the user's roles there (SchoolAccess); with none, answers 403 school.forbidden;
  *  3. binds the AccessContext the permission gates read, puts the School model on the route and the user id
- *     into the log context, then runs the request;
+ *     into the log context, audits a request made as Support only
+ *     (AuditSupportRequests), then runs the request;
  *  4. afterwards (and on the 403) forgets the context and puts the previous school back (none, in a request).
  *
  * A malformed id, an unknown school, an inactive one and one the user has no role in all get the same 403
@@ -43,6 +45,7 @@ final readonly class ResolveSchool
         private Container $container,
         private CurrentSchool $current,
         private SchoolAccess $access,
+        private AuditSupportRequests $supportRequests,
     ) {}
 
     public function handle(Request $request, Closure $next): Response
@@ -76,7 +79,8 @@ final readonly class ResolveSchool
 
                 $this->container->instance(AccessContext::class, $access);
 
-                $response = $next($request);
+                // A request under support only is audited, whatever happens to it next.
+                $response = $this->supportRequests->handle($request, $next);
 
                 return $response instanceof Response ? $response : throw new LogicException('Expected a response.');
             } finally {
