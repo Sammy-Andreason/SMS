@@ -715,8 +715,6 @@
     "people.import.error.invalid": ":column: :message",
     "people.import.error.duplicate_in_file": ":column is the same as in row :row.",
     "people.import.error.unknown_section": "The class and section are not a section of the current year that a student can be placed in.",
-    "people.import.error.relation_invalid": ":column must be Father, Mother or Guardian.",
-    "people.import.error.same_slot": "Both guardians are given as the same parent (Father, Mother or Guardian). Give each their own.",
     "people.import.error.too_long": ":column is longer than :max characters.",
     "people.import.error.no_current_year": "The school has no current academic year. Make a year current before importing.",
     "people.import.error.unreadable": "The file could not be read. Upload the .xlsx file made from the template.",
@@ -731,7 +729,7 @@
     "people.import.eyebrow": "Students",
     "people.import.subtitle": "Add many students at once from an Excel file. They are enrolled in the current year with their guardians. Nothing is saved until you confirm.",
     "people.import.template": "Download the template",
-    "people.import.template_hint": "Fill in one student per row. Required: admission_no, first_name, last_name, class, section, guardian1_name and guardian1_relation (Father, Mother or Guardian).",
+    "people.import.template_hint": "Fill in one student per row, at most :max students per file. Required: admission_no, first_name, last_name, class, section, and at least one of father, mother or guardian with a name and a mobile number or email. Dates may be YYYY-MM-DD or DD/MM/YYYY.",
     "people.import.file": "Excel file (.xlsx)",
     "people.import.upload": "Check the file",
     "people.import.file_required": "Choose the .xlsx file to import.",
@@ -748,5 +746,7 @@
     "people.import.row": "Row",
     "people.import.messages": "What to fix",
     "people.import.more": "…and :count more rows with errors.",
-    "people.students.import": "Import students"
+    "people.students.import": "Import students",
+    "people.import.error.guardian_required": "Give at least one parent or guardian (father, mother or guardian) with a name and a mobile number or email.",
+    "people.import.error.expired": "This import was not confirmed within 7 days, so its rows were deleted. Upload the file again."
 }

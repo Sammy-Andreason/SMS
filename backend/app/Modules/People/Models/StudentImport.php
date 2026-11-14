@@ -28,9 +28,10 @@ use Illuminate\Support\Carbon;
  * @property array<int, list<string>> $errors row number (1 is the header row) => messages
  * @property array<string, int> $summary students, guardians_new, guardians_reused
  * @property Carbon|null $committed_at
+ * @property Carbon|null $expired_at when it was expired, not committed in time (ExpireStudentImports)
  * @property Carbon $created_at
  */
-#[Fillable(['uploaded_by_user_id', 'status', 'rows', 'errors', 'summary', 'committed_at'])]
+#[Fillable(['uploaded_by_user_id', 'status', 'rows', 'errors', 'summary', 'committed_at', 'expired_at'])]
 #[Classified(DataClass::Draft)]
 #[UseFactory(StudentImportFactory::class)]
 class StudentImport extends Model
@@ -60,6 +61,7 @@ class StudentImport extends Model
             'errors' => 'array',
             'summary' => 'array',
             'committed_at' => 'datetime',
+            'expired_at' => 'datetime',
         ];
     }
 }

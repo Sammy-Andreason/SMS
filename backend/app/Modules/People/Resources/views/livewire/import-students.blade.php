@@ -10,7 +10,7 @@
     </x-ui::page-header>
 
     <div class="ui-panel flex flex-col gap-3">
-        <p class="m-0 text-muted">{{ __('people.import.template_hint') }}</p>
+        <p class="m-0 text-muted">{{ __('people.import.template_hint', ['max' => \App\Modules\People\Import\StudentSheetReader::MAX_ROWS]) }}</p>
         <x-ui::form submit="checkFile" :submit-label="__('people.import.upload')">
             @php($field = \App\Platform\Ui\FieldId::of('file', null, $errors))
             <x-ui::field.frame name="file" :label="__('people.import.file')" :field="$field" required full>

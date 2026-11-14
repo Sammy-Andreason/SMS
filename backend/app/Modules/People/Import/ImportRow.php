@@ -4,19 +4,18 @@ declare(strict_types=1);
 
 namespace App\Modules\People\Import;
 
+use App\Modules\People\Dzongkhag;
 use App\Modules\People\GuardianRole;
 use DateTimeImmutable;
 use DateTimeZone;
 
 /**
  * One data row of the student import, read the same way by the validator and by the commit: its cells by template
- * column, the student's fields as SaveStudent takes them, and its two guardians as SaveStudentGuardians' slots.
+ * column, the student's fields as SaveStudent takes them, the guardians as SaveStudentGuardians' slots, and the
+ * emergency contact as SaveEmergencyContacts takes one.
  */
 final readonly class ImportRow
 {
-    /** The columns of guardian 1 and 2, by the field each fills. */
-    private const array GUARDIAN_FIELDS = ['name', 'relation', 'email', 'phone'];
-
     /**
      * @param  array<string, string>  $fields  template column => cell text (a column missing from the file is blank)
      */
@@ -28,67 +27,72 @@ final readonly class ImportRow
     }
 
     /**
-     * SaveStudent's fields: the cells as given, except the date of birth as Y-m-d (DD/MM/YYYY is turned round, an
-     * Excel serial converted; anything else is left for FieldInput::date to refuse) and the gender in lower case.
+     * SaveStudent's fields: the cells as given, except dates as Y-m-d (DD/MM/YYYY turned round, an Excel serial
+     * converted; anything else is left for FieldInput::date to refuse), the gender in lower case, and a dzongkhag
+     * written as its name ("Samdrup Jongkhar") as its code.
      *
      * @return array<string, string>
      */
     public function student(): array
     {
-        return [
-            'admission_no' => $this->get('admission_no'),
-            'first_name' => $this->get('first_name'),
-            'last_name' => $this->get('last_name'),
-            'date_of_birth' => self::date($this->get('date_of_birth')),
-            'gender' => mb_strtolower($this->get('gender')),
-            'cid' => $this->get('cid'),
-        ];
+        $student = [];
+        foreach (ImportTemplate::STUDENT as $column) {
+            $student[$column] = $this->get($column);
+        }
+
+        $student['date_of_birth'] = self::date($this->get('date_of_birth'));
+        $student['application_date'] = self::date($this->get('application_date'));
+        $student['gender'] = mb_strtolower($this->get('gender'));
+        $student['present_dzongkhag'] = self::dzongkhag($this->get('present_dzongkhag'));
+        $student['permanent_dzongkhag'] = self::dzongkhag($this->get('permanent_dzongkhag'));
+
+        return $student;
     }
 
     /**
-     * The guardians whose columns are not all blank, in order: their number (1 or 2), slot (null when the relation
-     * is blank or not Father, Mother or Guardian) and SaveGuardian's fields.
+     * The guardian slots with any column filled in, in the template's order (Father, Mother, Guardian), each with
+     * SaveStudentGuardians' fields.
      *
-     * @return list<array{number: int, role: GuardianRole|null, fields: array{name: string, email: string, phone: string}}>
+     * @return list<array{role: GuardianRole, fields: array<string, string>}>
      */
     public function guardians(): array
     {
         $guardians = [];
 
-        foreach ([1, 2] as $number) {
-            if (! $this->hasGuardian($number)) {
-                continue;
+        foreach (GuardianRole::cases() as $role) {
+            $fields = [];
+            foreach (ImportTemplate::GUARDIAN_FIELDS as $field) {
+                $fields[$field] = $this->get("{$role->value}_{$field}");
             }
 
-            $guardians[] = [
-                'number' => $number,
-                'role' => GuardianRole::tryFrom(mb_strtolower($this->get("guardian{$number}_relation"))),
-                'fields' => [
-                    'name' => $this->get("guardian{$number}_name"),
-                    'email' => $this->get("guardian{$number}_email"),
-                    'phone' => $this->get("guardian{$number}_phone"),
-                ],
-            ];
+            if (implode('', $fields) !== '') {
+                $guardians[] = ['role' => $role, 'fields' => $fields];
+            }
         }
 
         return $guardians;
     }
 
-    public function hasGuardian(int $number): bool
+    /**
+     * The emergency contact, if any of its columns is filled in.
+     *
+     * @return array{name: string, relationship: string, phone: string}|null
+     */
+    public function emergency(): ?array
     {
-        foreach (self::GUARDIAN_FIELDS as $field) {
-            if ($this->get("guardian{$number}_{$field}") !== '') {
-                return true;
-            }
-        }
+        $contact = [
+            'name' => $this->get('emergency_name'),
+            'relationship' => $this->get('emergency_relationship'),
+            'phone' => $this->get('emergency_phone'),
+        ];
 
-        return false;
+        return implode('', $contact) === '' ? null : $contact;
     }
 
     /**
      * The column an Action's refused field stands for: a student field is its own column, a guardian slot's field
-     * that guardian's column (`guardians.mother.phone` is guardian2_phone when guardian 2 is the mother), and the
-     * enrolment's the section.
+     * its slot's column (`guardians.mother.phone` is mother_phone), an emergency contact's field its column, and
+     * the enrolment's the section.
      */
     public function columnFor(string $field): string
     {
@@ -97,19 +101,13 @@ final readonly class ImportRow
         }
 
         $parts = explode('.', $field);
-        if ($parts[0] === 'guardians') {
-            foreach ($this->guardians() as $guardian) {
-                if ($guardian['role']?->value === ($parts[1] ?? null)) {
-                    $column = 'guardian'.$guardian['number'].'_'.($parts[2] ?? 'name');
+        $column = match ($parts[0]) {
+            'guardians' => ($parts[1] ?? 'father').'_'.($parts[2] ?? 'name'),
+            'emergency_contacts' => 'emergency_'.($parts[2] ?? 'name'),
+            default => 'section',
+        };
 
-                    return in_array($column, ImportTemplate::COLUMNS, true) ? $column : 'guardian'.$guardian['number'].'_name';
-                }
-            }
-
-            return 'guardian1_relation';
-        }
-
-        return 'section';
+        return in_array($column, ImportTemplate::COLUMNS, true) ? $column : 'section';
     }
 
     /**
@@ -127,5 +125,13 @@ final readonly class ImportRow
         }
 
         return $value;
+    }
+
+    /** A dzongkhag's name or code as its code ("Samdrup Jongkhar" is samdrup_jongkhar); anything else as it is. */
+    private static function dzongkhag(string $value): string
+    {
+        $code = mb_strtolower((string) preg_replace('/[\s\-]+/u', '_', $value));
+
+        return Dzongkhag::tryFrom($code)->value ?? $value;
     }
 }

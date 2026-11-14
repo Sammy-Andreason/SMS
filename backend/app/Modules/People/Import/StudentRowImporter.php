@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\People\Import;
 
 use App\Modules\People\Actions\EnrolStudent;
+use App\Modules\People\Actions\SaveEmergencyContacts;
 use App\Modules\People\Actions\SaveStudent;
 use App\Modules\People\Actions\SaveStudentGuardians;
 use App\Modules\People\GuardianReuseToConfirm;
@@ -15,12 +16,16 @@ use Carbon\CarbonImmutable;
 
 /**
  * Saves one validated import row through the Actions the add-student form uses, inside the commit's transaction:
- * SaveStudent, then SaveStudentGuardians (guardian 1 and 2 in the slots their relation names, guardian 1 the
- * primary), then EnrolStudent into the row's section from $on. Every rule is the Actions' own. Not AdmitStudent:
- * it needs an emergency contact, which the template has no column for, and it stops for O8's confirmation.
+ * SaveStudent, SaveStudentGuardians (the Father, Mother and Guardian slots as the template's columns give them;
+ * the primary guardian is the first of them, in that order, with a phone or email), SaveEmergencyContacts when the
+ * row has one, then EnrolStudent into the row's section from $on. Every rule is the Actions' own.
  *
- * The import reuses a guardian the school already has by phone or email without asking (ruling for Task 16: the
- * screen cannot confirm per row; its summary says how many are reused): SaveStudentGuardians' confirmation is
+ * Not AdmitStudent, which composes the same Actions: it refuses an admission without an emergency contact, which
+ * the import does not require (owner ruling, 2026-11-15), and its O8 confirmation would re-run the whole admission
+ * per reused guardian rather than the guardians alone.
+ *
+ * The import reuses a guardian the school already has by phone, email or CID without asking (ruling for Task 16:
+ * the screen cannot confirm per row; its summary says how many are reused): SaveStudentGuardians' confirmation is
  * answered with the guardian it names, and the slots are saved again.
  *
  * A refusal is a RowRefused naming the row's column.
@@ -30,6 +35,7 @@ final readonly class StudentRowImporter
     public function __construct(
         private SaveStudent $saveStudent,
         private SaveStudentGuardians $saveGuardians,
+        private SaveEmergencyContacts $saveEmergencyContacts,
         private EnrolStudent $enrolStudent,
     ) {}
 
@@ -42,6 +48,12 @@ final readonly class StudentRowImporter
         try {
             $student = $this->saveStudent->handle($row->student());
             $this->guardians($row, $student);
+
+            $emergency = $row->emergency();
+            if ($emergency !== null) {
+                $this->saveEmergencyContacts->handle($student, [$emergency]);
+            }
+
             $this->enrolStudent->handle($student, $section, $on);
         } catch (FieldError $e) {
             throw new RowRefused($row->number, StudentRowValidator::invalid($row->columnFor($e->field), $e->messageKey));
@@ -55,9 +67,11 @@ final readonly class StudentRowImporter
         $slots = [];
         $primary = null;
         foreach ($row->guardians() as $guardian) {
-            $role = $guardian['role'] ?? throw new FieldError("guardians.guardian{$guardian['number']}", 'people.guardian.slot_invalid');
-            $slots[$role->value] = $guardian['fields'];
-            $primary ??= $role->value;
+            $slots[$guardian['role']->value] = $guardian['fields'];
+
+            if ($primary === null && ($guardian['fields']['phone'] !== '' || $guardian['fields']['email'] !== '')) {
+                $primary = $guardian['role']->value;
+            }
         }
 
         if ($slots === []) {
@@ -68,7 +82,7 @@ final readonly class StudentRowImporter
         $confirmed = [];
         while (true) {
             try {
-                $this->saveGuardians->handle($student, $slots, $primary, $confirmed);
+                $this->saveGuardians->handle($student, $slots, $primary ?? array_key_first($slots), $confirmed);
 
                 return;
             } catch (GuardianReuseToConfirm $e) {

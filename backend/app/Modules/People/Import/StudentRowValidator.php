@@ -4,24 +4,27 @@ declare(strict_types=1);
 
 namespace App\Modules\People\Import;
 
+use App\Modules\People\Dzongkhag;
 use App\Modules\People\Gender;
 use App\Modules\People\Support\CidHasher;
 use App\Platform\Http\FieldError;
 use App\Platform\Http\FieldInput;
+use Closure;
 
 /**
  * Checks one data row of the student import before anything is saved (Task 16), with the parsers the Actions
  * use (FieldInput, CidHasher; Phone through FieldInput) and against what ImportContext read from this school only:
  *
- *  - required fields (ImportTemplate::REQUIRED; a second guardian's name and relation once any of its columns is
- *    given), and text over FieldInput's limit;
- *  - a date of birth, gender or CID the student's record would refuse;
+ *  - required fields (ImportTemplate::REQUIRED), and text over FieldInput's limit;
+ *  - at least one parent or guardian with a name and a phone or email; a name for every slot given;
+ *  - a date, gender, dzongkhag, CID or passport number the student's record would refuse;
+ *  - an emergency contact without a name or phone, or with a bad phone;
  *  - a class and section that is not a section of the current year a student can be placed in;
- *  - a bad guardian phone or email; a relation that is not Father, Mother or Guardian (any case), or both guardians
- *    in one slot;
- *  - an admission number or CID given twice in the file, or already the school's;
- *  - a guardian phone and email that point at two different guardians (of the school, or of earlier rows), or at
- *    one guardian with another phone or email; the same person in both slots of the row.
+ *  - a bad guardian phone, email or CID;
+ *  - an admission number, EMIS code, application number or CID given twice in the file, or already a student's
+ *    in this school;
+ *  - a guardian whose phone, email and CID point at different guardians (of the school, or of earlier rows), or
+ *    at one guardian with another of them (SaveGuardian's rule); the same person in two slots of the row.
  *
  * Messages are translated and name the column; none quotes a cell's value, so a CID never reaches errors.
  */
@@ -42,14 +45,6 @@ final class StudentRowValidator
             }
         }
 
-        if ($row->hasGuardian(2)) {
-            foreach (['guardian2_name', 'guardian2_relation'] as $column) {
-                if ($row->get($column) === '') {
-                    $messages[] = self::required($column);
-                }
-            }
-        }
-
         foreach (ImportTemplate::COLUMNS as $column) {
             if (mb_strlen($row->get($column)) > FieldInput::MAX_TEXT) {
                 $messages[] = (string) __('people.import.error.too_long', ['column' => $column, 'max' => FieldInput::MAX_TEXT]);
@@ -64,6 +59,7 @@ final class StudentRowValidator
             $messages[] = (string) __('people.import.error.unknown_section');
         }
 
+        array_push($messages, ...self::emergency($row));
         array_push($messages, ...self::guardians($row, $ctx));
 
         return $messages;
@@ -75,21 +71,20 @@ final class StudentRowValidator
      */
     private static function studentFields(array $student): array
     {
+        $dzongkhag = fn (string $column): Closure => fn (): mixed => $student[$column] === '' ? null
+            : FieldInput::enum($student[$column], Dzongkhag::class, new FieldError($column, 'people.student.dzongkhag_invalid'));
+
         $checks = [
-            'date_of_birth' => fn (): mixed => FieldInput::date($student['date_of_birth'], new FieldError('date_of_birth', 'people.student.date_of_birth_invalid')),
-            'gender' => fn (): mixed => $student['gender'] === '' ? null : FieldInput::enum($student['gender'], Gender::class, new FieldError('gender', 'people.student.gender_invalid')),
-            'cid' => fn (): mixed => CidHasher::parse($student['cid'], new FieldError('cid', 'people.student.cid_invalid')),
+            fn (): mixed => FieldInput::date($student['date_of_birth'], new FieldError('date_of_birth', 'people.student.date_of_birth_invalid')),
+            fn (): mixed => FieldInput::date($student['application_date'], new FieldError('application_date', 'people.student.application_date_invalid')),
+            fn (): mixed => $student['gender'] === '' ? null : FieldInput::enum($student['gender'], Gender::class, new FieldError('gender', 'people.student.gender_invalid')),
+            fn (): mixed => CidHasher::parse($student['cid'], new FieldError('cid', 'people.student.cid_invalid')),
+            fn (): mixed => FieldInput::text($student['passport_no'], new FieldError('passport_no', 'people.student.passport_no_invalid'), CidHasher::MAX),
+            $dzongkhag('present_dzongkhag'),
+            $dzongkhag('permanent_dzongkhag'),
         ];
 
-        $messages = [];
-        foreach ($checks as $check) {
-            $message = self::refusal($check);
-            if ($message !== null) {
-                $messages[] = $message;
-            }
-        }
-
-        return $messages;
+        return self::refusals($checks);
     }
 
     /**
@@ -99,24 +94,27 @@ final class StudentRowValidator
     private static function uniqueness(array $student, int $rowNumber, ImportContext $ctx): array
     {
         $messages = [];
+        $taken = [
+            'admission_no' => 'people.student.admission_no_taken',
+            'emis_code' => 'people.student.emis_code_taken',
+            'application_no' => 'people.student.application_no_taken',
+            'cid' => 'people.student.cid_taken',
+        ];
 
-        $admissionNo = $student['admission_no'];
-        if ($admissionNo !== '' && mb_strlen($admissionNo) <= FieldInput::MAX_TEXT) {
-            $earlier = $ctx->earlierRowWithAdmissionNo($admissionNo, $rowNumber);
-            if ($earlier !== null) {
-                $messages[] = self::duplicate('admission_no', $earlier);
-            } elseif ($ctx->admissionNoTaken($admissionNo)) {
-                $messages[] = self::invalid('admission_no', 'people.student.admission_no_taken');
+        foreach ($taken as $column => $messageKey) {
+            $value = $column === 'cid'
+                ? self::value(fn (): ?string => CidHasher::parse($student['cid'], new FieldError('cid', 'people.student.cid_invalid')))
+                : $student[$column];
+
+            if ($value === null || $value === '' || mb_strlen($value) > FieldInput::MAX_TEXT) {
+                continue;
             }
-        }
 
-        $cid = self::value(fn (): ?string => CidHasher::parse($student['cid'], new FieldError('cid', 'people.student.cid_invalid')));
-        if ($cid !== null) {
-            $earlier = $ctx->earlierRowWithCid($cid, $rowNumber);
+            $earlier = $ctx->earlierRow($column, $value, $rowNumber);
             if ($earlier !== null) {
-                $messages[] = self::duplicate('cid', $earlier);
-            } elseif ($ctx->cidTaken($cid)) {
-                $messages[] = self::invalid('cid', 'people.student.cid_taken');
+                $messages[] = (string) __('people.import.error.duplicate_in_file', ['column' => $column, 'row' => $earlier]);
+            } elseif ($ctx->taken($column, $value)) {
+                $messages[] = self::invalid($column, $messageKey);
             }
         }
 
@@ -126,46 +124,89 @@ final class StudentRowValidator
     /**
      * @return list<string>
      */
+    private static function emergency(ImportRow $row): array
+    {
+        $contact = $row->emergency();
+        if ($contact === null) {
+            return [];
+        }
+
+        $messages = [];
+        foreach (['name', 'phone'] as $field) {
+            if ($contact[$field] === '') {
+                $messages[] = self::required("emergency_{$field}");
+            }
+        }
+
+        $phone = self::refusal(fn (): mixed => FieldInput::phone($contact['phone'], new FieldError('phone', 'people.emergency_contact.phone_invalid')), 'emergency_phone');
+
+        return $phone === null ? $messages : [...$messages, $phone];
+    }
+
+    /**
+     * @return list<string>
+     */
     private static function guardians(ImportRow $row, ImportContext $ctx): array
     {
         $messages = [];
-        $roles = [];
         $keys = [];
+        $reachable = false;
 
         foreach ($row->guardians() as $guardian) {
-            $number = $guardian['number'];
-            $relation = $row->get("guardian{$number}_relation");
+            $slot = $guardian['role']->value;
+            $fields = $guardian['fields'];
 
-            if ($guardian['role'] === null && $relation !== '') {
-                $messages[] = (string) __('people.import.error.relation_invalid', ['column' => "guardian{$number}_relation"]);
-            } elseif ($guardian['role'] !== null && in_array($guardian['role'], $roles, true)) {
-                $messages[] = (string) __('people.import.error.same_slot');
-            } elseif ($guardian['role'] !== null) {
-                $roles[] = $guardian['role'];
+            if ($fields['name'] === '') {
+                $messages[] = self::required("{$slot}_name");
             }
+            $reachable = $reachable || ($fields['name'] !== '' && ($fields['phone'] !== '' || $fields['email'] !== ''));
 
-            $phoneColumn = "guardian{$number}_phone";
-            $emailColumn = "guardian{$number}_email";
-            $phoneError = self::refusal(fn (): mixed => FieldInput::phone($guardian['fields']['phone'], new FieldError('phone', 'people.guardian.phone_invalid')), $phoneColumn);
-            $emailError = self::refusal(fn (): mixed => FieldInput::email($guardian['fields']['email'], new FieldError('email', 'people.guardian.email_invalid')), $emailColumn);
-
-            if ($phoneError !== null || $emailError !== null) {
-                array_push($messages, ...array_values(array_filter([$phoneError, $emailError])));
+            $refused = self::refusals([
+                fn (): mixed => FieldInput::phone($fields['phone'], new FieldError("{$slot}_phone", 'people.guardian.phone_invalid')),
+                fn (): mixed => FieldInput::email($fields['email'], new FieldError("{$slot}_email", 'people.guardian.email_invalid')),
+                fn (): mixed => CidHasher::parse($fields['cid'], new FieldError("{$slot}_cid", 'people.guardian.cid_invalid')),
+            ]);
+            if ($refused !== []) {
+                array_push($messages, ...$refused);
 
                 continue;
             }
 
-            $phone = FieldInput::phone($guardian['fields']['phone'], new FieldError('phone', 'people.guardian.phone_invalid'));
-            $email = FieldInput::email($guardian['fields']['email'], new FieldError('email', 'people.guardian.email_invalid'));
-            $contactColumn = $phone !== null || $email === null ? $phoneColumn : $emailColumn;
+            [$phone, $email, $cid] = ImportContext::contacts($fields);
+            $found = $ctx->guardian($phone, $email, $cid);
+            $contactColumn = $phone !== null || $email === null ? "{$slot}_phone" : "{$slot}_email";
 
-            $key = $ctx->guardian($phone, $email);
-            if ($key === false) {
+            if ($found['mismatch'] === 'phone') {
                 $messages[] = self::invalid($contactColumn, 'people.guardian.contact_mismatch');
-            } elseif (($phone !== null || $email !== null) && in_array($key, $keys, true)) {
-                $messages[] = self::invalid($contactColumn, 'people.guardian.same_as_other_slot');
+            } elseif ($found['mismatch'] === 'cid') {
+                $messages[] = self::invalid("{$slot}_cid", 'people.guardian.cid_mismatch');
+            } elseif (($phone !== null || $email !== null || $cid !== null) && in_array($found['key'], $keys, true)) {
+                $messages[] = self::invalid($phone !== null || $email !== null ? $contactColumn : "{$slot}_cid", 'people.guardian.same_as_other_slot');
             } else {
-                $keys[] = $key;
+                $keys[] = $found['key'];
+            }
+        }
+
+        if (! $reachable) {
+            $messages[] = (string) __('people.import.error.guardian_required');
+        }
+
+        return $messages;
+    }
+
+    /**
+     * Each parser's refusal as its field's message.
+     *
+     * @param  list<Closure(): mixed>  $parsers
+     * @return list<string>
+     */
+    private static function refusals(array $parsers): array
+    {
+        $messages = [];
+        foreach ($parsers as $parse) {
+            $message = self::refusal($parse);
+            if ($message !== null) {
+                $messages[] = $message;
             }
         }
 
@@ -173,7 +214,7 @@ final class StudentRowValidator
     }
 
     /** The parser's refusal as the column's message, or null when it accepts the value. */
-    private static function refusal(\Closure $parse, ?string $column = null): ?string
+    private static function refusal(Closure $parse, ?string $column = null): ?string
     {
         try {
             $parse();
@@ -185,7 +226,7 @@ final class StudentRowValidator
     }
 
     /** The parser's value, or null when it refuses it (reported elsewhere). */
-    private static function value(\Closure $parse): ?string
+    private static function value(Closure $parse): ?string
     {
         try {
             $value = $parse();
@@ -205,10 +246,5 @@ final class StudentRowValidator
     private static function required(string $column): string
     {
         return (string) __('people.import.error.required', ['column' => $column]);
-    }
-
-    private static function duplicate(string $column, int $row): string
-    {
-        return (string) __('people.import.error.duplicate_in_file', ['column' => $column, 'row' => $row]);
     }
 }

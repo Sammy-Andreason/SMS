@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 use App\Modules\People\Actions\ConfirmStudentImport;
 use App\Modules\People\Actions\StartStudentImport;
+use App\Modules\People\Dzongkhag;
 use App\Modules\People\EnrolmentStatus;
 use App\Modules\People\Gender;
 use App\Modules\People\GuardianRole;
 use App\Modules\People\Import\ImportTemplate;
 use App\Modules\People\Import\StudentSheetReader;
 use App\Modules\People\Jobs\CommitStudentImport;
+use App\Modules\People\Jobs\ExpireStudentImports;
 use App\Modules\People\Jobs\ValidateStudentImport;
 use App\Modules\People\Livewire\ImportStudents;
 use App\Modules\People\Models\Enrolment;
@@ -17,6 +19,7 @@ use App\Modules\People\Models\EnrolmentPlacement;
 use App\Modules\People\Models\Guardian;
 use App\Modules\People\Models\GuardianStudent;
 use App\Modules\People\Models\Student;
+use App\Modules\People\Models\StudentEmergencyContact;
 use App\Modules\People\Models\StudentImport;
 use App\Modules\People\StudentImportStatus;
 use App\Modules\School\Models\AcademicYear;
@@ -32,7 +35,10 @@ use App\Platform\Tenancy\Jobs\Queues;
 use App\Platform\Tenancy\Jobs\WithSchoolContext;
 use App\Platform\Tenancy\Models\School;
 use Carbon\CarbonImmutable;
+use Illuminate\Console\Scheduling\Event;
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
@@ -76,7 +82,8 @@ function importSetup(School $school): array
 }
 
 /**
- * One row of the template, by column name, with the required fields filled in; $fields overrides.
+ * One row of the template, by column name, with the required fields filled in (a father with a phone of his own);
+ * $fields overrides.
  *
  * @param  array<string, mixed>  $fields
  * @return array<string, mixed>
@@ -92,8 +99,8 @@ function importRow(array $fields = []): array
         'last_name' => 'Dorji',
         'class' => 'V',
         'section' => 'A',
-        'guardian1_name' => 'Karma Dorji',
-        'guardian1_relation' => 'Father',
+        'father_name' => 'Karma Dorji',
+        'father_phone' => sprintf('17%06d', $n),
         ...$fields,
     ];
 }
@@ -208,13 +215,18 @@ it('imports students, enrols them for the current year and links guardians', fun
     $import = uploadImport($a, [
         importRow([
             'admission_no' => 'A-001', 'first_name' => 'Pema', 'last_name' => 'Dorji', 'date_of_birth' => '2015-03-02',
-            'gender' => 'Female', 'cid' => '1120 3344 556', 'class' => 'v', 'section' => 'a',
-            'guardian1_name' => 'Karma Dorji', 'guardian1_relation' => 'Father', 'guardian1_email' => 'Karma@Example.com', 'guardian1_phone' => '17123456',
-            'guardian2_name' => 'Sonam Choden', 'guardian2_relation' => 'mother', 'guardian2_phone' => '77123456',
+            'gender' => 'Female', 'cid' => '1120 3344 556', 'nationality' => 'Bhutanese', 'emis_code' => 'EMIS-1',
+            'previous_school' => 'Hillside Primary', 'previous_grade' => 'IV', 'present_village' => 'Babesa', 'present_gewog' => 'Chang',
+            'present_dzongkhag' => 'Thimphu', 'permanent_dzongkhag' => 'Samdrup Jongkhar', 'application_date' => '03/01/2026', 'application_no' => 'APP-7',
+            'class' => 'v', 'section' => 'a',
+            'emergency_name' => 'Tandin Om', 'emergency_relationship' => 'aunt', 'emergency_phone' => '17 99 88 77',
+            'father_name' => 'Karma Dorji', 'father_email' => 'Karma@Example.com', 'father_phone' => '17123456', 'father_cid' => '1130 0000 001', 'father_occupation' => 'Farmer',
+            'mother_name' => 'Sonam Choden', 'mother_phone' => '77123456',
         ]),
         importRow([
             'admission_no' => 'A-002', 'first_name' => 'Tashi', 'last_name' => 'Wangmo', 'date_of_birth' => '14/02/2014',
-            'class' => 'VI', 'section' => 'A', 'guardian1_name' => 'Dechen Zam', 'guardian1_relation' => 'Guardian',
+            'class' => 'VI', 'section' => 'A', 'father_name' => '', 'father_phone' => '',
+            'guardian_name' => 'Dechen Zam', 'guardian_relationship' => 'Aunt', 'guardian_email' => 'dechen@example.com',
         ]),
     ]);
 
@@ -233,7 +245,20 @@ it('imports students, enrols them for the current year and links guardians', fun
             ->and($pema->last_name)->toBe('Dorji')
             ->and($pema->date_of_birth?->toDateString())->toBe('2015-03-02')
             ->and($pema->gender)->toBe(Gender::Female)
-            ->and($pema->cidIs('11203344556'))->toBeTrue();
+            ->and($pema->cidIs('11203344556'))->toBeTrue()
+            ->and($pema->nationality)->toBe('Bhutanese')
+            ->and($pema->emis_code)->toBe('EMIS-1')
+            ->and($pema->previous_school)->toBe('Hillside Primary')
+            ->and($pema->previous_grade)->toBe('IV')
+            ->and($pema->present_village)->toBe('Babesa')
+            ->and($pema->present_gewog)->toBe('Chang')
+            ->and($pema->present_dzongkhag)->toBe(Dzongkhag::Thimphu)
+            ->and($pema->permanent_dzongkhag)->toBe(Dzongkhag::SamdrupJongkhar)
+            ->and($pema->application_date?->toDateString())->toBe('2026-01-03')
+            ->and($pema->application_no)->toBe('APP-7');
+
+        $emergency = StudentEmergencyContact::query()->where('student_id', $pema->id)->sole();
+        expect([$emergency->name, $emergency->relationship, $emergency->phone])->toBe(['Tandin Om', 'aunt', '+97517998877']);
 
         $enrolment = Enrolment::query()->where('student_id', $pema->id)->sole();
         expect($enrolment->academic_year_id)->toBe($setup['year']->id)
@@ -249,7 +274,9 @@ it('imports students, enrols them for the current year and links guardians', fun
             ->and($guardian('father')->name)->toBe('Karma Dorji')
             ->and($guardian('father')->email)->toBe('karma@example.com')
             ->and($guardian('father')->phone)->toBe('+97517123456')
-            // guardian1 is the primary guardian.
+            ->and($guardian('father')->cidIs('11300000001'))->toBeTrue()
+            ->and($guardian('father')->occupation)->toBe('Farmer')
+            // The first slot with a phone or email is the primary guardian.
             ->and($link('father')->is_primary)->toBeTrue()
             ->and($link('mother')->is_primary)->toBeFalse()
             ->and($guardian('mother')->phone)->toBe('+97577123456');
@@ -257,7 +284,9 @@ it('imports students, enrols them for the current year and links guardians', fun
         $tashi = Student::query()->where('admission_no', 'A-002')->firstOrFail();
         expect($tashi->date_of_birth?->toDateString())->toBe('2014-02-14');
         expect(Enrolment::query()->where('student_id', $tashi->id)->sole()->class_id)->toBe($setup['six']->id);
-        expect(GuardianStudent::query()->where('student_id', $tashi->id)->sole()->role)->toBe(GuardianRole::Guardian);
+        $only = GuardianStudent::query()->where('student_id', $tashi->id)->sole();
+        expect([$only->role, $only->relationship, $only->is_primary])->toBe([GuardianRole::Guardian, 'Aunt', true])
+            ->and(StudentEmergencyContact::query()->where('student_id', $tashi->id)->count())->toBe(0);
     });
 });
 
@@ -265,8 +294,8 @@ it('normalizes header case and spacing', function (): void {
     [$a] = twoSchools();
     importSetup($a);
 
-    $header = [' Admission No ', 'First Name', 'LAST_NAME', 'Class', ' section', 'Guardian1  Name', 'guardian1 relation'];
-    $import = uploadImport($a, [['B-1', 'Pema', 'Dorji', 'V', 'A', 'Karma', 'Father']], $header);
+    $header = [' Admission No ', 'First Name', 'LAST_NAME', 'Class', ' section', 'Father  Name', 'father phone'];
+    $import = uploadImport($a, [['B-1', 'Pema', 'Dorji', 'V', 'A', 'Karma', '17123456']], $header);
 
     expect(importErrors($import))->toBe([])
         ->and($import->status)->toBe(StudentImportStatus::Validated)
@@ -277,12 +306,12 @@ it('reports a missing required column and an unknown column on the header row', 
     [$a] = twoSchools();
     importSetup($a);
 
-    $import = uploadImport($a, [['B-1', 'Pema', 'V', 'A', 'Karma', 'Father', 'x']], ['admission_no', 'first_name', 'class', 'section', 'guardian1_name', 'guardian1_relation', 'nickname']);
+    $import = uploadImport($a, [['B-1', 'Pema', 'V', 'A', 'Karma', 'x']], ['admission_no', 'first_name', 'class', 'section', 'father_name', 'nickname']);
 
     expect($import->status)->toBe(StudentImportStatus::Failed)
         ->and(importErrors($import))->toBe([1 => [
             __('people.import.error.missing_column', ['column' => 'last_name']),
-            __('people.import.error.unknown_column', ['column' => 'G']),
+            __('people.import.error.unknown_column', ['column' => 'F']),
         ]]);
 });
 
@@ -349,7 +378,7 @@ it('normalizes mixed phone formats and numeric cells', function (): void {
     $rows = [];
     foreach ($phones as $i => $phone) {
         // A numeric admission number and section cell too: 1001 is "1001", not "1001.0".
-        $rows[] = importRow(['admission_no' => 1001 + $i, 'guardian1_phone' => $phone]);
+        $rows[] = importRow(['admission_no' => 1001 + $i, 'father_phone' => $phone]);
     }
 
     $import = uploadImport($a, $rows);
@@ -370,11 +399,12 @@ it('reports a bad phone as a row error', function (): void {
     [$a] = twoSchools();
     importSetup($a);
 
-    $import = uploadImport($a, [importRow(['guardian1_phone' => '1234']), importRow(['guardian2_name' => 'Sonam', 'guardian2_relation' => 'Mother', 'guardian2_email' => 'not-an-email'])]);
+    $import = uploadImport($a, [importRow(['father_phone' => '1234']), importRow(['mother_name' => 'Sonam', 'mother_email' => 'not-an-email']), importRow(['emergency_name' => 'Tandin', 'emergency_phone' => '99'])]);
 
     expect(importErrors($import))->toBe([
-        2 => [columnError('guardian1_phone', 'people.guardian.phone_invalid')],
-        3 => [columnError('guardian2_email', 'people.guardian.email_invalid')],
+        2 => [columnError('father_phone', 'people.guardian.phone_invalid')],
+        3 => [columnError('mother_email', 'people.guardian.email_invalid')],
+        4 => [columnError('emergency_phone', 'people.emergency_contact.phone_invalid')],
     ]);
 });
 
@@ -385,10 +415,10 @@ it('creates one guardian for siblings on different rows', function (): void {
     $known = inSchool($a, fn () => Guardian::factory()->create(['name' => 'Sonam Choden', 'email' => 'sonam@example.com', 'phone' => null]));
 
     $import = uploadImport($a, [
-        importRow(['guardian1_phone' => '17111111', 'guardian1_email' => 'karma@example.com', 'guardian2_name' => 'Sonam', 'guardian2_relation' => 'Mother', 'guardian2_email' => 'sonam@example.com']),
+        importRow(['father_phone' => '17111111', 'father_email' => 'karma@example.com', 'mother_name' => 'Sonam', 'mother_email' => 'sonam@example.com']),
         // The sibling's father by phone only, then by email only.
-        importRow(['guardian1_phone' => '+975 17111111']),
-        importRow(['guardian1_email' => 'KARMA@example.com', 'guardian2_name' => 'Sonam', 'guardian2_relation' => 'Mother', 'guardian2_email' => 'sonam@example.com']),
+        importRow(['father_phone' => '+975 17111111']),
+        importRow(['father_phone' => '', 'father_email' => 'KARMA@example.com', 'mother_name' => 'Sonam', 'mother_email' => 'sonam@example.com']),
     ]);
 
     expect(importErrors($import))->toBe([])
@@ -415,39 +445,76 @@ it('reports a guardian whose phone matches one guardian and email another', func
     });
 
     $import = uploadImport($a, [
-        importRow(['guardian1_phone' => '17222222', 'guardian1_email' => 'other@example.com']),
+        importRow(['father_phone' => '17222222', 'father_email' => 'other@example.com']),
         // One guardian, whose email differs from the one given.
-        importRow(['guardian1_phone' => '17333333', 'guardian1_email' => 'new@example.com']),
+        importRow(['father_phone' => '17333333', 'father_email' => 'new@example.com']),
         // Within the file: row 5 says the same phone as row 4 with another email.
-        importRow(['guardian1_phone' => '17444444', 'guardian1_email' => 'four@example.com']),
-        importRow(['guardian1_phone' => '17444444', 'guardian1_email' => 'five@example.com']),
+        importRow(['father_phone' => '17444444', 'father_email' => 'four@example.com']),
+        importRow(['father_phone' => '17444444', 'father_email' => 'five@example.com']),
     ]);
 
-    $mismatch = columnError('guardian1_phone', 'people.guardian.contact_mismatch');
+    $mismatch = columnError('father_phone', 'people.guardian.contact_mismatch');
     expect(importErrors($import))->toBe([2 => [$mismatch], 3 => [$mismatch], 5 => [$mismatch]]);
 });
 
-it('maps guardian relations onto the fixed slots and refuses anything else', function (): void {
+it('needs one parent or guardian with a name and a contact, a name for each one given, and one person per slot', function (): void {
     [$a] = twoSchools();
     importSetup($a);
 
     $import = uploadImport($a, [
-        importRow(['guardian1_relation' => ' FATHER ']),
-        importRow(['guardian1_relation' => 'uncle']),
-        importRow(['guardian1_relation' => '']),
-        importRow(['guardian2_name' => 'Sonam', 'guardian2_relation' => 'father']),
-        // The same person in two places on one row.
-        importRow(['guardian1_phone' => '17555555', 'guardian2_name' => 'Sonam', 'guardian2_relation' => 'Mother', 'guardian2_phone' => '17555555']),
-        // A second guardian's details without a name.
-        importRow(['guardian2_phone' => '17666666']),
+        // A father with no phone or email, and nobody else.
+        importRow(['father_phone' => '']),
+        // A mother's phone without her name.
+        importRow(['mother_phone' => '17666666']),
+        // The same person as father and mother.
+        importRow(['father_phone' => '17555555', 'mother_name' => 'Sonam', 'mother_phone' => '17555555']),
+        // Only the Guardian slot, by email: enough.
+        importRow(['father_name' => '', 'father_phone' => '', 'guardian_name' => 'Dechen', 'guardian_email' => 'dechen@example.com']),
     ]);
 
     expect(importErrors($import))->toBe([
-        3 => [__('people.import.error.relation_invalid', ['column' => 'guardian1_relation'])],
-        4 => [__('people.import.error.required', ['column' => 'guardian1_relation'])],
-        5 => [__('people.import.error.same_slot')],
-        6 => [columnError('guardian2_phone', 'people.guardian.same_as_other_slot')],
-        7 => [__('people.import.error.required', ['column' => 'guardian2_name']), __('people.import.error.required', ['column' => 'guardian2_relation'])],
+        2 => [__('people.import.error.guardian_required')],
+        3 => [__('people.import.error.required', ['column' => 'mother_name'])],
+        4 => [columnError('mother_phone', 'people.guardian.same_as_other_slot')],
+    ]);
+});
+
+it('reuses a parent by CID across siblings, and reports a CID that belongs to another guardian', function (): void {
+    [$a] = twoSchools();
+    importSetup($a);
+    saveGuardian($a, ['name' => 'Known', 'phone' => '17400003', 'cid' => '11400000003']);
+
+    $import = uploadImport($a, [
+        importRow(['father_cid' => '11400000001', 'father_phone' => '17400001']),
+        // The same father by his CID alone; the mother is the contact for this sibling.
+        importRow(['father_cid' => '114 0000 0001', 'father_phone' => '', 'mother_name' => 'Sonam', 'mother_phone' => '17400002']),
+    ]);
+    expect(importErrors($import))->toBe([])
+        ->and($import->summary)->toMatchArray(['guardians_new' => 2, 'guardians_reused' => 0]);
+    commitImport($a, $import);
+    expect(inSchool($a, fn () => GuardianStudent::query()->where('guardian_id', Guardian::query()->where('phone', '+97517400001')->sole()->id)->count()))->toBe(2);
+
+    $refused = uploadImport($a, [importRow(['father_phone' => '17400003', 'father_cid' => '11400000009'])]);
+    expect(importErrors($refused))->toBe([2 => [columnError('father_cid', 'people.guardian.cid_mismatch')]]);
+});
+
+it('flags an EMIS code or application number given twice or already the school\'s', function (): void {
+    [$a] = twoSchools();
+    importSetup($a);
+    saveStudent($a, ['first_name' => 'Old', 'last_name' => 'One', 'admission_no' => 'U-0', 'emis_code' => 'EM-0', 'application_no' => 'AP-0']);
+
+    $import = uploadImport($a, [
+        importRow(['emis_code' => 'EM-0', 'application_no' => 'AP-0']),
+        importRow(['emis_code' => 'EM-1', 'application_no' => 'AP-1']),
+        importRow(['emis_code' => 'EM-1', 'application_no' => 'AP-1']),
+    ]);
+
+    expect(importErrors($import))->toBe([
+        2 => [columnError('emis_code', 'people.student.emis_code_taken'), columnError('application_no', 'people.student.application_no_taken')],
+        4 => [
+            __('people.import.error.duplicate_in_file', ['column' => 'emis_code', 'row' => 3]),
+            __('people.import.error.duplicate_in_file', ['column' => 'application_no', 'row' => 3]),
+        ],
     ]);
 });
 
@@ -455,12 +522,12 @@ it('reports missing required fields', function (): void {
     [$a] = twoSchools();
     importSetup($a);
 
-    $import = uploadImport($a, [importRow(['admission_no' => '', 'first_name' => ' ', 'last_name' => null, 'class' => '', 'section' => '', 'guardian1_name' => '', 'guardian1_relation' => '', 'gender' => 'male'])]);
+    $import = uploadImport($a, [importRow(['admission_no' => '', 'first_name' => ' ', 'last_name' => null, 'class' => '', 'section' => '', 'father_name' => '', 'father_phone' => '', 'gender' => 'male'])]);
 
     $required = fn (string $column): string => __('people.import.error.required', ['column' => $column]);
     expect(importErrors($import))->toBe([2 => [
         $required('admission_no'), $required('first_name'), $required('last_name'), $required('class'), $required('section'),
-        $required('guardian1_name'), $required('guardian1_relation'),
+        __('people.import.error.guardian_required'),
     ]]);
 });
 
@@ -522,18 +589,18 @@ it('shows row errors on the screen and the import button only when error-free', 
     $upload = fn (string $path): UploadedFile => UploadedFile::fake()->createWithContent('students.xlsx', (string) file_get_contents($path));
 
     $screen = Livewire::test(ImportStudents::class);
-    $screen->set('file', $upload(xlsxFile([importRow(['guardian1_phone' => '1234'])])));
+    $screen->set('file', $upload(xlsxFile([importRow(['father_phone' => '1234'])])));
     $screen->call('checkFile');
-    $screen->assertSee(columnError('guardian1_phone', 'people.guardian.phone_invalid'));
+    $screen->assertSee(columnError('father_phone', 'people.guardian.phone_invalid'));
     $screen->assertDontSee(trans_choice('people.import.commit', 1, ['count' => 1]));
 
     $failedId = $screen->get('importId');
     expect($failedId)->toBeString();
 
     // Fixed, uploaded again: a new import, error-free, with its summary and the button.
-    $screen->set('file', $upload(xlsxFile([importRow(['admission_no' => 'S-1', 'guardian1_phone' => '17123456'])])));
+    $screen->set('file', $upload(xlsxFile([importRow(['admission_no' => 'S-1', 'father_phone' => '17123456'])])));
     $screen->call('checkFile');
-    $screen->assertDontSee(columnError('guardian1_phone', 'people.guardian.phone_invalid'));
+    $screen->assertDontSee(columnError('father_phone', 'people.guardian.phone_invalid'));
     $screen->assertSee(trans_choice('people.import.commit', 1, ['count' => 1]));
     $screen->assertSee(__('people.import.summary', ['students' => 1, 'new' => 1, 'reused' => 0]));
     expect($screen->get('importId'))->not->toBe($failedId);
@@ -588,9 +655,14 @@ it('serves the template with the exact header row', function (): void {
     $reader->close();
 
     expect($header)->toBe([
-        'admission_no', 'first_name', 'last_name', 'date_of_birth', 'gender', 'cid', 'class', 'section',
-        'guardian1_name', 'guardian1_relation', 'guardian1_email', 'guardian1_phone',
-        'guardian2_name', 'guardian2_relation', 'guardian2_email', 'guardian2_phone',
+        'admission_no', 'first_name', 'last_name', 'date_of_birth', 'gender', 'cid', 'nationality', 'emis_code',
+        'passport_no', 'previous_school', 'previous_grade',
+        'present_village', 'present_gewog', 'present_dzongkhag', 'permanent_village', 'permanent_gewog', 'permanent_dzongkhag',
+        'application_date', 'application_no', 'class', 'section',
+        'emergency_name', 'emergency_relationship', 'emergency_phone',
+        'father_name', 'father_relationship', 'father_cid', 'father_occupation', 'father_phone', 'father_email',
+        'mother_name', 'mother_relationship', 'mother_cid', 'mother_occupation', 'mother_phone', 'mother_email',
+        'guardian_name', 'guardian_relationship', 'guardian_cid', 'guardian_occupation', 'guardian_phone', 'guardian_email',
     ]);
 });
 
@@ -598,7 +670,7 @@ it('saves nothing until commit and refuses to commit with errors', function (): 
     [$a] = twoSchools();
     importSetup($a);
 
-    $clean = uploadImport($a, [importRow(['guardian1_phone' => '17123456'])]);
+    $clean = uploadImport($a, [importRow(['father_phone' => '17123456'])]);
     $failed = uploadImport($a, [importRow(), importRow(['class' => 'IX'])]);
 
     inSchool($a, function (): void {
@@ -741,7 +813,7 @@ it('gives the import\'s guardian phone a login only in this school', function ()
     $u = $binder->onVerified(identifierOf('e@example.com'));
 
     // A imports a guardian with email E and a new phone P.
-    commitImport($a, uploadImport($a, [importRow(['guardian1_email' => 'e@example.com', 'guardian1_phone' => '17900002'])]));
+    commitImport($a, uploadImport($a, [importRow(['father_email' => 'e@example.com', 'father_phone' => '17900002'])]));
     $guardianA = inSchool($a, fn () => Guardian::query()->sole());
 
     // U is bound in A through the email U proved; P was never added to U.
@@ -842,4 +914,73 @@ it('refuses a file with more rows than one commit can save in time', function ()
 
     expect($import->status)->toBe(StudentImportStatus::Failed)
         ->and(importErrors($import))->toBe([1 => [__('people.import.error.too_many_rows', ['max' => StudentSheetReader::MAX_ROWS])]]);
+});
+
+it('expires an import not committed within 7 days, purging its rows, in its own school only', function (): void {
+    [$a, $b] = twoSchools();
+    importSetup($a);
+    importSetup($b);
+
+    $old = uploadImport($a, [importRow(['cid' => '11900000001'])]);
+    $oldFailed = uploadImport($a, [importRow(['class' => 'IX'])]);
+    $committed = commitImport($a, uploadImport($a, [importRow()]));
+    $otherSchool = uploadImport($b, [importRow()]);
+
+    // Eight days on, one more upload that is still fresh.
+    http()->travel(8)->days();
+    $fresh = uploadImport($a, [importRow()]);
+
+    inSchool($a, fn () => ExpireStudentImports::dispatch());
+
+    $state = fn (School $school, StudentImport $import): array => inSchool($school, function () use ($import): array {
+        $import->refresh();
+
+        return [$import->status, $import->rows === null, $import->expired_at !== null];
+    });
+    $expired = [StudentImportStatus::Failed, true, true];
+    expect($state($a, $old))->toBe($expired)
+        ->and(inSchool($a, fn () => importErrors($old->refresh())))->toBe([1 => [__('people.import.error.expired')]])
+        ->and($state($a, $oldFailed))->toBe($expired)
+        ->and($state($a, $committed))->toBe([StudentImportStatus::Committed, true, false])
+        ->and($state($a, $fresh))->toBe([StudentImportStatus::Validated, false, false])
+        ->and($state($b, $otherSchool))->toBe([StudentImportStatus::Validated, false, false]);
+
+    // An expired import can no longer be confirmed.
+    expect(refusedWith(fn () => commitImport($a, $old)))->toBe('import|people.import.not_ready');
+});
+
+it('queues the expiry daily, once in every active school', function (): void {
+    [$a, $b] = twoSchools();
+    $inactive = School::factory()->create(['is_active' => false]);
+    Queue::fake();
+
+    $event = collect(app(Schedule::class)->events())->first(fn (Event $event): bool => str_contains((string) $event->command, 'people:expire-imports'));
+    expect($event)->toBeInstanceOf(Event::class);
+    assert($event instanceof Event);
+    expect((string) $event->command)->toContain('--all-schools')
+        ->and($event->expression)->toBe('0 0 * * *');
+
+    expect(Artisan::call('people:expire-imports', ['--all-schools' => true]))->toBe(0);
+
+    $schools = [];
+    foreach (Queue::pushed(ExpireStudentImports::class) as $job) {
+        assert($job instanceof ExpireStudentImports);
+        $schools[] = $job->schoolId;
+    }
+    sort($schools);
+    $expected = [$a->id, $b->id];
+    sort($expected);
+    expect($schools)->toBe($expected)
+        ->and($schools)->not->toContain($inactive->id);
+    Queue::assertPushedOn(Queues::IMPORTS, ExpireStudentImports::class);
+});
+
+it('says how many students a file may hold before anything is uploaded', function (): void {
+    [$a] = twoSchools();
+    importSetup($a);
+    ActsInSchool::setupAdmin($a);
+
+    $screen = Livewire::test(ImportStudents::class);
+    $screen->assertSee(__('people.import.template_hint', ['max' => StudentSheetReader::MAX_ROWS]));
+    expect(__('people.import.template_hint', ['max' => StudentSheetReader::MAX_ROWS]))->toContain((string) StudentSheetReader::MAX_ROWS);
 });

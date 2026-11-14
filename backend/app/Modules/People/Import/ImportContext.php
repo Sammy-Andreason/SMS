@@ -19,44 +19,39 @@ use Illuminate\Database\Eloquent\Builder;
 /**
  * What the validation of one import file needs to know, read once for the whole file and only from the current
  * school (every query is scoped, and RLS stands behind the scope): the current year and its sections that can be
- * chosen, which of the file's admission numbers and CIDs the school already has, and the school's guardians the
- * file's phones and emails point at. It also remembers the file as it is read, so a number or CID given twice is
- * caught, and siblings' guardians on different rows resolve to one guardian.
+ * chosen, which of the file's admission numbers, EMIS codes, application numbers and CIDs the school's students
+ * already have, and the school's guardians the file's phones, emails and CIDs point at. It also remembers the file
+ * as it is read, so a value given twice is caught, and siblings' parents on different rows resolve to one guardian.
  */
 final class ImportContext
 {
-    /** @var array<string, int> admission number => the first row that gave it */
-    private array $admissionRows = [];
+    /** The student columns unique within a school (SaveStudent), compared as typed; the CID by its blind index. */
+    public const array UNIQUE = ['admission_no', 'emis_code', 'application_no', 'cid'];
 
-    /** @var array<string, int> CID hash => the first row that gave it */
-    private array $cidRows = [];
+    /** @var array<string, array<string, int>> column => value (the CID's hash) => the first row that gave it */
+    private array $firstRows = [];
 
     /**
      * Guardians by key: a school guardian's id, or "new:N" for one the file adds.
      *
-     * @var array<string, array{phone: string|null, email: string|null, existing: bool}>
+     * @var array<string, array{phone: string|null, email: string|null, cid_hash: string|null, existing: bool}>
      */
     private array $guardians = [];
 
-    /** @var array<string, string> phone => guardian key */
-    private array $byPhone = [];
-
-    /** @var array<string, string> email => guardian key */
-    private array $byEmail = [];
+    /** @var array<string, array<string, string>> phone|email|cid_hash => value => guardian key */
+    private array $byContact = ['phone' => [], 'email' => [], 'cid_hash' => []];
 
     /** @var array<string, true> the guardian keys some row uses */
     private array $used = [];
 
     /**
      * @param  array<string, Section>  $sections
-     * @param  array<string, true>  $takenAdmissionNos
-     * @param  array<string, true>  $takenCidHashes
+     * @param  array<string, array<string, true>>  $taken  column => values the school's students have
      */
     private function __construct(
         public readonly ?AcademicYear $year,
         private readonly array $sections,
-        private readonly array $takenAdmissionNos,
-        private readonly array $takenCidHashes,
+        private readonly array $taken,
     ) {}
 
     /**
@@ -67,59 +62,46 @@ final class ImportContext
     public static function forRows(array $rows): self
     {
         $year = self::currentYear();
-        $admissionNos = $hashes = $phones = $emails = [];
+        $values = array_fill_keys(self::UNIQUE, []);
+        $contacts = ['phone' => [], 'email' => [], 'cid_hash' => []];
 
         foreach ($rows as $row) {
-            $admissionNos[] = $row->get('admission_no');
-            $cid = self::cid($row->get('cid'));
-            if ($cid !== null) {
-                $hashes[] = CidHasher::hash($cid);
+            foreach (['admission_no', 'emis_code', 'application_no'] as $column) {
+                $values[$column][] = $row->get($column);
             }
+            $values['cid'][] = self::cidHash($row->get('cid'));
+
             foreach ($row->guardians() as $guardian) {
-                $phones[] = self::parsed(fn (FieldError $e) => FieldInput::phone($guardian['fields']['phone'], $e));
-                $emails[] = self::parsed(fn (FieldError $e) => FieldInput::email($guardian['fields']['email'], $e));
+                [$phone, $email, $cidHash] = self::contacts($guardian['fields']);
+                $contacts['phone'][] = $phone;
+                $contacts['email'][] = $email;
+                $contacts['cid_hash'][] = $cidHash;
             }
         }
 
-        $phones = array_values(array_filter(array_unique($phones)));
-        $emails = array_values(array_filter(array_unique($emails)));
+        $taken = [];
+        foreach ($values as $column => $given) {
+            $taken[$column] = self::takenIn($column === 'cid' ? 'cid_hash' : $column, $given);
+        }
 
-        $context = new self(
-            $year,
-            $year === null ? [] : self::sectionsOf($year),
-            self::taken('admission_no', $admissionNos),
-            self::taken('cid_hash', $hashes),
-        );
+        $context = new self($year, $year === null ? [] : self::sectionsOf($year), $taken);
 
-        if ($phones !== [] || $emails !== []) {
+        $contacts = array_map(fn (array $given): array => array_values(array_unique(array_filter($given))), $contacts);
+        if (array_merge(...array_values($contacts)) !== []) {
             $found = Guardian::query()
-                ->where(fn (Builder $query) => $query->whereIn('phone', $phones)->orWhereIn('email', $emails))
-                ->get(['id', 'phone', 'email']);
+                ->where(function (Builder $query) use ($contacts): void {
+                    foreach ($contacts as $column => $given) {
+                        $query->orWhereIn($column, $given);
+                    }
+                })
+                ->get(['id', 'phone', 'email', 'cid_hash']);
 
             foreach ($found as $guardian) {
-                $context->remember($guardian->id, $guardian->phone, $guardian->email, true);
+                $context->remember($guardian->id, ['phone' => $guardian->phone, 'email' => $guardian->email, 'cid_hash' => $guardian->cid_hash], true);
             }
         }
 
         return $context;
-    }
-
-    /**
-     * Which of $values this school's students already have in $column.
-     *
-     * @param  list<string>  $values
-     * @return array<string, true>
-     */
-    private static function taken(string $column, array $values): array
-    {
-        $taken = [];
-        foreach (Student::query()->whereIn($column, array_values(array_unique(array_filter($values))))->pluck($column) as $value) {
-            if (is_string($value)) {
-                $taken[$value] = true;
-            }
-        }
-
-        return $taken;
     }
 
     /** The school's current academic year, if it has one. */
@@ -161,61 +143,78 @@ final class ImportContext
         return $this->sections[self::sectionKey($class, $section)] ?? null;
     }
 
-    /** The earlier row of the file with this admission number (null: none, and this row is remembered). */
-    public function earlierRowWithAdmissionNo(string $admissionNo, int $row): ?int
+    /**
+     * For a UNIQUE column's value (the CID as stored): the earlier row of the file with it, else null and this row
+     * is remembered.
+     */
+    public function earlierRow(string $column, string $value, int $row): ?int
     {
-        return $this->earlierRow($this->admissionRows, $admissionNo, $row);
+        $key = $column === 'cid' ? CidHasher::hash($value) : $value;
+
+        if (isset($this->firstRows[$column][$key])) {
+            return $this->firstRows[$column][$key];
+        }
+
+        $this->firstRows[$column][$key] = $row;
+
+        return null;
     }
 
-    /** The earlier row of the file with this CID (null: none, and this row is remembered). */
-    public function earlierRowWithCid(string $cid, int $row): ?int
+    /** Whether a student of this school already has this UNIQUE column's value (the CID as stored). */
+    public function taken(string $column, string $value): bool
     {
-        return $this->earlierRow($this->cidRows, CidHasher::hash($cid), $row);
-    }
-
-    public function admissionNoTaken(string $admissionNo): bool
-    {
-        return isset($this->takenAdmissionNos[$admissionNo]);
-    }
-
-    public function cidTaken(string $cid): bool
-    {
-        return isset($this->takenCidHashes[CidHasher::hash($cid)]);
+        return isset($this->taken[$column][$column === 'cid' ? CidHasher::hash($value) : $value]);
     }
 
     /**
-     * The guardian a row's phone and email (normalised, null when blank) stand for, as SaveGuardian will find
-     * them: a school guardian or one an earlier row adds, matched by phone or email, or else a new one. False
-     * when they point at two different guardians, or the match has another phone or email. A contact the match
-     * lacks is filled in (SaveGuardian does the same), so a later row can match on it.
+     * The guardian a slot's phone, email and CID (as stored, null when blank) stand for, as SaveGuardian will find
+     * them: a school guardian, or one an earlier row adds, matched by phone, email or CID, or else a new one. The
+     * key, or the field the mismatch is on: phone when the phone and email point at two guardians or the match
+     * has another phone or email, cid when the CID points at another guardian than they do or the match has
+     * another CID. Whatever the match lacks is filled in (SaveGuardian does the same), so a later row can match it.
+     *
+     * @return array{key: string|null, mismatch: 'phone'|'cid'|null}
      */
-    public function guardian(?string $phone, ?string $email): string|false
+    public function guardian(?string $phone, ?string $email, ?string $cid): array
     {
-        $byPhone = $phone === null ? null : ($this->byPhone[$phone] ?? null);
-        $byEmail = $email === null ? null : ($this->byEmail[$email] ?? null);
-
-        if ($byPhone !== null && $byEmail !== null && $byPhone !== $byEmail) {
-            return false;
+        $given = ['phone' => $phone, 'email' => $email, 'cid_hash' => $cid === null ? null : CidHasher::hash($cid)];
+        $by = [];
+        foreach ($given as $column => $value) {
+            $by[$column] = $value === null ? null : ($this->byContact[$column][$value] ?? null);
         }
 
-        $key = $byPhone ?? $byEmail;
+        if ($by['phone'] !== null && $by['email'] !== null && $by['phone'] !== $by['email']) {
+            return ['key' => null, 'mismatch' => 'phone'];
+        }
+
+        $byContact = $by['phone'] ?? $by['email'];
+        if ($by['cid_hash'] !== null && $byContact !== null && $by['cid_hash'] !== $byContact) {
+            return ['key' => null, 'mismatch' => 'cid'];
+        }
+
+        $key = $byContact ?? $by['cid_hash'];
 
         if ($key === null) {
             $key = 'new:'.count($this->guardians);
-            $this->remember($key, $phone, $email, false);
+            $this->remember($key, $given, false);
         } else {
             $match = $this->guardians[$key];
-            if (($phone !== null && $match['phone'] !== null && $match['phone'] !== $phone)
-                || ($email !== null && $match['email'] !== null && $match['email'] !== $email)) {
-                return false;
+            foreach (['phone' => 'phone', 'email' => 'phone', 'cid_hash' => 'cid'] as $column => $field) {
+                if ($given[$column] !== null && $match[$column] !== null && $match[$column] !== $given[$column]) {
+                    return ['key' => null, 'mismatch' => $field];
+                }
             }
 
-            $this->remember($key, $match['phone'] ?? $phone, $match['email'] ?? $email, $match['existing']);
+            $this->remember($key, [
+                'phone' => $match['phone'] ?? $given['phone'],
+                'email' => $match['email'] ?? $given['email'],
+                'cid_hash' => $match['cid_hash'] ?? $given['cid_hash'],
+            ], $match['existing']);
         }
 
         $this->used[$key] = true;
 
-        return $key;
+        return ['key' => $key, 'mismatch' => null];
     }
 
     /**
@@ -230,36 +229,63 @@ final class ImportContext
         return ['guardians_new' => count($this->used) - $reused, 'guardians_reused' => $reused];
     }
 
-    private function remember(string $key, ?string $phone, ?string $email, bool $existing): void
+    /**
+     * A slot's phone, email and CID as stored, each null when blank or not valid (the validator reports those).
+     *
+     * @param  array<string, string>  $fields
+     * @return array{string|null, string|null, string|null}
+     */
+    public static function contacts(array $fields): array
     {
-        $this->guardians[$key] = ['phone' => $phone, 'email' => $email, 'existing' => $existing];
+        return [
+            self::parsed(fn (FieldError $e): ?string => FieldInput::phone($fields['phone'] ?? '', $e)),
+            self::parsed(fn (FieldError $e): ?string => FieldInput::email($fields['email'] ?? '', $e)),
+            self::parsed(fn (FieldError $e): ?string => CidHasher::parse($fields['cid'] ?? '', $e)),
+        ];
+    }
 
-        if ($phone !== null) {
-            $this->byPhone[$phone] = $key;
-        }
-        if ($email !== null) {
-            $this->byEmail[$email] = $key;
+    /**
+     * @param  array{phone: string|null, email: string|null, cid_hash: string|null}  $contacts
+     */
+    private function remember(string $key, array $contacts, bool $existing): void
+    {
+        $this->guardians[$key] = [...$contacts, 'existing' => $existing];
+
+        foreach ($contacts as $column => $value) {
+            if ($value !== null) {
+                $this->byContact[$column][$value] = $key;
+            }
         }
     }
 
     /**
-     * @param  array<string, int>  $seen
+     * Which of $values this school's students already have in $column.
+     *
+     * @param  list<string|null>  $values
+     * @return array<string, true>
      */
-    private function earlierRow(array &$seen, string $value, int $row): ?int
+    private static function takenIn(string $column, array $values): array
     {
-        if (isset($seen[$value])) {
-            return $seen[$value];
+        $values = array_values(array_unique(array_filter($values, fn (?string $value): bool => $value !== null && $value !== '')));
+        if ($values === []) {
+            return [];
         }
 
-        $seen[$value] = $row;
+        $taken = [];
+        foreach (Student::query()->whereIn($column, $values)->pluck($column) as $value) {
+            if (is_string($value)) {
+                $taken[$value] = true;
+            }
+        }
 
-        return null;
+        return $taken;
     }
 
-    /** The CID as stored, or null when blank or not one. */
-    private static function cid(string $value): ?string
+    private static function cidHash(string $value): ?string
     {
-        return self::parsed(fn (FieldError $e): ?string => CidHasher::parse($value, $e));
+        $cid = self::parsed(fn (FieldError $e): ?string => CidHasher::parse($value, $e));
+
+        return $cid === null ? null : CidHasher::hash($cid);
     }
 
     /**

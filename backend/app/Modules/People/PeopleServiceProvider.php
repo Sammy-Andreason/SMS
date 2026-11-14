@@ -6,6 +6,7 @@ namespace App\Modules\People;
 
 use App\Modules\People\Authorization\StaffNames;
 use App\Modules\People\Authorization\StaffRoles;
+use App\Modules\People\Console\ExpireStudentImportsCommand;
 use App\Modules\People\Models\Enrolment;
 use App\Modules\People\Models\EnrolmentPlacement;
 use App\Modules\People\Models\Guardian;
@@ -41,6 +42,8 @@ class PeopleServiceProvider extends ServiceProvider
         $this->app->bind(ClassFacilitators::class, FacilitatorsFromStaff::class);
         // The owner panel's new school gets its first admin as a staff record.
         $this->app->bind(FirstAdminCreator::class, CreateFirstAdmin::class);
+
+        $this->commands([ExpireStudentImportsCommand::class]);
     }
 
     public function boot(): void

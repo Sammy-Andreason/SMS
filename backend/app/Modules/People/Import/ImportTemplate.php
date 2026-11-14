@@ -12,19 +12,38 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 /** The student import's template (Task 16): its columns, and the .xlsx with just the header row. */
 final class ImportTemplate
 {
-    /** The header row, in order. */
+    /** The student's own columns: SaveStudent's field names. */
+    public const array STUDENT = [
+        'admission_no', 'first_name', 'last_name', 'date_of_birth', 'gender', 'cid', 'nationality', 'emis_code',
+        'passport_no', 'previous_school', 'previous_grade',
+        'present_village', 'present_gewog', 'present_dzongkhag', 'permanent_village', 'permanent_gewog', 'permanent_dzongkhag',
+        'application_date', 'application_no',
+    ];
+
+    /** Each guardian slot's fields (SaveGuardian's, plus the link's relationship); a column is `{slot}_{field}`. */
+    public const array GUARDIAN_FIELDS = ['name', 'relationship', 'cid', 'occupation', 'phone', 'email'];
+
+    /** The one emergency contact (SaveEmergencyContacts' fields); a column is `emergency_{field}`. */
+    public const array EMERGENCY_FIELDS = ['name', 'relationship', 'phone'];
+
+    /**
+     * The header row, in order (the brief as amended 2026-11-14, O20 to O23): the student, the class and section of
+     * the current year, one emergency contact, then the Father, Mother and Guardian slots. The questionnaire is
+     * not imported.
+     */
     public const array COLUMNS = [
-        'admission_no', 'first_name', 'last_name', 'date_of_birth', 'gender', 'cid', 'class', 'section',
-        'guardian1_name', 'guardian1_relation', 'guardian1_email', 'guardian1_phone',
-        'guardian2_name', 'guardian2_relation', 'guardian2_email', 'guardian2_phone',
+        ...self::STUDENT, 'class', 'section',
+        'emergency_name', 'emergency_relationship', 'emergency_phone',
+        'father_name', 'father_relationship', 'father_cid', 'father_occupation', 'father_phone', 'father_email',
+        'mother_name', 'mother_relationship', 'mother_cid', 'mother_occupation', 'mother_phone', 'mother_email',
+        'guardian_name', 'guardian_relationship', 'guardian_cid', 'guardian_occupation', 'guardian_phone', 'guardian_email',
     ];
 
     /**
-     * The columns a row must fill in. The brief names admission_no, first_name, class, section and guardian1_name;
-     * last_name is SaveStudent's (a student needs one), and guardian1_relation is the first guardian's slot
-     * (father, mother or guardian), without which SaveStudentGuardians cannot place them.
+     * The columns every row fills in (last_name is SaveStudent's). A row also needs at least one guardian with a
+     * name and a phone or email (StudentRowValidator).
      */
-    public const array REQUIRED = ['admission_no', 'first_name', 'last_name', 'class', 'section', 'guardian1_name', 'guardian1_relation'];
+    public const array REQUIRED = ['admission_no', 'first_name', 'last_name', 'class', 'section'];
 
     public const string FILENAME = 'student-import-template.xlsx';
 
