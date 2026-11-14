@@ -176,7 +176,7 @@ instalment amount for a plan head = monthly amount × months charged × (1 − p
 | Half-yearly | 2 | 6 | Nu. 84,000 | Nu. 168,000 |
 | Annual | 1 | 12 | Nu. 168,000 | Nu. 168,000 |
 
-The numbers 12, 2 and 1, and the six and twelve months, are the rows of `fee_plan_instalments`. They are not derived from the length of the academic year. A `CreateFeeCalendar` Action writes the default rows for a year (D3, D4) and the school can edit them until the first charge is issued.
+The numbers 12, 2 and 1, and the six and twelve months, are the rows of `fee_plan_instalments`. They are not derived from the length of the academic year. A `CreateFeeCalendar` Action writes the default rows for a year (D3, D4) and the school can move a row's issue and due dates until a charge points at that row, and replace the whole calendar while the year has no charge (D3).
 
 **Which price applies.** For a charge that covers months starting on date M, the price is taken from the published version of that year with the greatest `effective_from <= M`. A mid-year price change is a new published version; it applies to months not yet charged. Charges already issued keep the amount they were issued at.
 
@@ -197,7 +197,8 @@ Fees hang on the per-year enrolment (PRD §6.1a). People's `enrolments` table is
 ```
 fee_enrolments                                                   Master
   id, school_id, enrolment_id (unique), billing_from date, billing_to date,
-  period_kind (full_year|first_term|second_term|custom), confirmed_by_user_id null, note null
+  period_kind (full_year|first_term|second_term|custom|not_billed), confirmed_by_user_id null, note null
+  -- not_billed: the row is kept for locking and opening arrears; nothing is generated (a leaver carried for arrears, §3.16)
   check: billing_from <= billing_to, both month-aligned
 
 fee_enrolment_plans                                              Config
@@ -234,6 +235,7 @@ fee_charges                                                      Fact (insert-on
   unit_amount bigint null, amount bigint > 0,
   issued_on date, due_on date, description,
   origin_type text null, origin_id uuid null                    -- for source = module (value reference, like journals.source_*)
+  -- enrolment_id is required for every source, opening included (ruling 2026-11-15, §3.16)
   exclusion: where source = 'schedule' and basis in (plan, once_per_year):
              no two rows of one (enrolment_id, fee_head_id) overlap in [covers_from, covers_to]
   unique (school_id, student_id, fee_head_id) where source = 'schedule' and basis = 'once_on_admission'
@@ -243,8 +245,16 @@ fee_charges                                                      Fact (insert-on
 fee_charge_adjustments                                           Fact (insert-only)
   id, school_id, fee_charge_id, kind (concession|cancellation|write_off),
   amount bigint > 0, effective_on date, reason text, fee_concession_id null,
-  reverses_adjustment_id null, by_user_id, + approvable columns (used for write_off and cancellation)
+  fee_adjustment_request_id null, reverses_adjustment_id null, by_user_id
   unique (school_id, reverses_adjustment_id)                    -- reversed at most once, whole
+  unique (school_id, fee_adjustment_request_id) where reverses_adjustment_id is null   -- a request is applied once
+  -- no approval columns: an insert-only row cannot move from submitted to approved (ruling 2026-11-15)
+
+fee_adjustment_requests                                          Master, approvable (frozen once decided)
+  id, school_id, fee_charge_id, kind (cancellation|write_off), amount bigint > 0, months_from date null,
+  reason text, status (submitted|approved|rejected), + approvable columns
+  unique (school_id, fee_charge_id) where status = 'submitted'  -- one open request per charge
+  -- approval inserts the adjustment and posts; a pending or rejected request never touches the fact table
 
 fee_payments                                                     Fact, voidable (A4)
   id (made by the form, §5.3), school_id, receipt_no, receipt_file_id null,
@@ -255,6 +265,7 @@ fee_payments                                                     Fact, voidable 
   recorded_by_user_id, recorded_at, payload_hash,
   voided_at null, voided_by_user_id null, void_reason null
   unique (school_id, deposit_account_id, bank_ref_key) where voided_at is null and bank_ref_key is not null
+                                                                and method <> 'cheque'   -- a cheque number only warns (T6)
   unique (school_id, receipt_no)
   check: bank_ref required for mbob, mpay, bank_transfer, cheque; null for cash
 
@@ -527,7 +538,7 @@ Ledger runs every registered `CloseChecks` for the month. Blocking unless marked
 The school switches over on the first day of a month (D46). On that day:
 
 - **General ledger.** One `opening` journal, entered on its own screen, for every account except the three control accounts. It balances against Opening balance equity (3900).
-- **Students who owe.** One `fee_charges` row per student, `source = opening`, under the system head `opening_balance`, with its original due date. Posted by Fees with `kind = opening`: debit Fees receivable (student), credit Opening balance equity. Typed in or imported from Excel.
+- **Students who owe.** One `fee_charges` row per student, `source = opening`, under the system head `opening_balance`, with its original due date. The charge sits on an enrolment like any other. A leaver who still owes and has no enrolment in the system is given one first, in People, and marked left; its fee enrolment is `not_billed` (ruling 2026-11-15). Posted by Fees with `kind = opening`: debit Fees receivable (student), credit Opening balance equity. Typed in or imported from Excel.
 - **Students in credit.** One `fee_payments` row, `method = opening`, with no deposit account: debit Opening balance equity, credit Fees received in advance (student).
 - **Suppliers owed.** One approved bill per unpaid supplier bill, flagged opening: debit Opening balance equity, credit Accounts payable (supplier).
 
@@ -673,7 +684,7 @@ All of ARCHITECTURE §4.2 applies as written. In summary, with the test that pro
 - The clerk types the number as it appears in mBoB or MPay. `bank_ref_key` is that text trimmed, upper-cased, with spaces and dashes removed.
 - On leaving the field, the form looks the key up and shows the existing receipt (number, date, student, amount, who recorded it) if there is one. It also warns, without blocking, if the key exists on **another** deposit account or on a **voided** payment.
 - The unique index is the real check. Two clerks saving the same number at the same moment: one insert wins, the other's Action catches the violation and returns `FieldError('bank_ref', 'fees.payment.duplicate_reference')` with the same details.
-- The index is per receiving account on the assumption that a journal number is unique within the receiving bank's system. That assumption is to be checked against real receipts and statements. See §14, T6.
+- The index is per receiving account on the assumption that a journal number is unique within the receiving bank's system. That assumption is to be checked against real receipts and statements. See §14, T6. A cheque number is outside the index and only warns: it comes from the payer's cheque book, so two parents' cheques can carry the same number.
 
 ### 5.3 Idempotent recording on the web
 
@@ -762,7 +773,7 @@ Code checks permissions; each module's manifest maps roles to them (ARCHITECTURE
 | `banking.report.view` | ✓ | ✓ | ✓ | ✓ |
 | `settings.money.manage` (approval limit, petty cash limits, reminder schedule, receipt format) | | ✓ | ✓ | |
 
-- **Accountant** does the work. **Principal** approves and sees everything, and holds the few powers that undo something (void later, reopen, override). **School admin** switches the modules on, sets the limits and sees reports, but records no money. **Support** sees, never writes money: a support session must not be able to record or void a payment.
+- **Accountant** does the work. **Principal** approves and sees everything, and holds the few powers that undo something (void later, reopen, override). **School admin** switches the modules on and off (the accountant's setup permission also switches its own module on, the first time only, at the end of setup; ruling 2026-11-15), sets the limits and sees reports, but records no money. **Support** sees, never writes money: a support session must not be able to record or void a payment.
 - **Facilitator, librarian, parent, student:** nothing in this plan. A class facilitator does not see who has paid (D33).
 - The accountant may void a payment **on the school day it was recorded** under `fees.payment.record` (a typing mistake noticed at once). After that day only `fees.payment.void` can (D20). The Action enforces this, not the screen.
 - Navigation shows a module's items only if `school_modules` has it and the user holds a permission in it.
@@ -812,7 +823,7 @@ The kit gains three pieces in this plan, each built with its first screen: a **m
 
 | Screen | Permission | What it needs |
 |--------|------------|---------------|
-| **Books setup** (Ledger; first run) | `ledger.setup.manage` | Three steps: financial year start month; apply the chart template; name the bank account(s) and confirm Cash on hand and Petty cash. Ends by switching `ledger` and `fees` on. |
+| **Books setup** (Ledger; first run) | `ledger.setup.manage` | Three steps: financial year start month; apply the chart template; name the bank account(s) and confirm Cash on hand and Petty cash. Ends by switching `ledger` on and linking to the page that switches `fees` on. |
 | Fee heads | `fees.setup.manage` | Kit table; form: name, basis, applies to, income account. Archive and restore. |
 | Fee schedule | `fees.setup.manage` | Per academic year: a grid of heads by class with the monthly or one-off amount; plan discounts; the three plan totals shown as calculated (12 × and 6 ×). Draft, then Publish with an effective month. Earlier versions read-only. |
 | Fee calendar | `fees.setup.manage` | Per year and plan: the instalment rows (months covered, issue date, due date). "Create default calendar". Read-only once used. |
@@ -954,7 +965,7 @@ Rule (D30):
 - One SMS per student per run, to the student's **primary guardian**; if none is marked, Father, then Mother, then Guardian; the first with a phone.
 - Text, from a per-school template: "Dear parent, fees of Nu. {amount} for {first name} are overdue since {date}. Please pay and share the journal number with the accounts office. {school short name}". Kept under one SMS segment where the names allow.
 - Sent through `Notifier::send('fees.overdue_reminder', …)`. Fees never calls `SmsSender` directly. Nothing about the student beyond first name and amount goes in the text.
-- **Cap (D31).** Before each send the job checks `sms_usage_monthly` against `schools.sms_monthly_cap`. At the cap it records `skipped_cap`, stops, and the Needs attention screen says so. Login codes are metered to the platform and never count against a school.
+- **Cap (D31).** Before each send the job checks `sms_usage_monthly` against the school's cap: `schools.sms_monthly_cap` when the owner has set a number, else 3 × the school's active students, worked out at that moment (ruling 2026-11-15). At the cap it records `skipped_cap`, stops, and the Needs attention screen says so. Login codes are metered to the platform and never count against a school.
 - Opening-balance charges take part only if the school ticks "remind for opening arrears" at switch-on (off by default), so go-live does not start with a wave of texts.
 - A payment recorded the same morning is seen: the job reads balances when it runs, not from a list made earlier.
 - From Stage 2 the same notification type also goes by push, and a parent with the app may then be sent push first; that is a change of the type's channels, not of this job.
@@ -1141,7 +1152,7 @@ Each row is a drafted rule. Please mark each **confirm** or write the correction
 |---|------|---------|-----|
 | D1 | Tuition price | **Nu. 14,000 a month**, the same for every class from ELC to Grade 7. The schedule can hold a different price per class. | Owner |
 | D2 | Plans | Monthly Nu. 14,000 × 12; half-yearly **Nu. 84,000** × 2 (6 × 14,000); annual **Nu. 168,000** × 1 (12 × 14,000). **No plan discount** (controller ruling, 2026-11-15). Calculated amounts round half-up to the ngultrum. | Owner |
-| D3 | The fee year | **Twelve fee months**, starting from the first month of the academic year. Note: the pilot's undertaking gives the session as March to December (ten months), while the annual fee is twelve times the monthly. So under this default the last two monthly instalments fall in January and February. Alternatives: twelve fee months on the calendar year; or ten instalments covering the same Nu. 168,000. | Owner |
+| D3 | The fee year | **Twelve fee months**, starting from the first month of the academic year. Note: the pilot's undertaking gives the session as March to December (ten months), while the annual fee is twelve times the monthly. So under this default the last two monthly instalments fall in January and February. **Ruling 2026-11-15, still a default for the owner to confirm:** this is kept because it is the safest to change. Those two instalments are the last to be issued, and each can be moved until its own issue day. The school changes it as data: the setting `fees.calendar.last_issue_month` (12 bills January and February with December), recreating the calendar while the year has no charge, or a row's own dates. Twelve fee months on the calendar year is not offered: a month before the joining month is never billed, so a March joiner would pay for ten. **To confirm before the first calendar row is used:** are the eleventh and twelfth monthly fees billed in January and February, or with December's? | Owner |
 | D4 | Issue and due dates | A charge is issued on the 1st of the instalment's first month and is due on the **10th**. Half-yearly: the 10th of months 1 and 7. Annual: the 10th of month 1. No grace days. | Owner |
 | D5 | Plan for a new student | **Monthly**, until the office sets another. | Owner |
 | D6 | Changing plan mid-year | Allowed. The new plan applies to months not yet charged; months already charged stay as they are. | Owner |
@@ -1197,7 +1208,7 @@ Each row is a drafted rule. Please mark each **confirm** or write the correction
 | # | Rule | Default | Ask |
 |---|------|---------|-----|
 | D30 | Reminder schedule | 3, 10 and 20 days after the due date, then every 30 days while overdue. Sent at 10:00. One SMS per student, to the primary guardian (else Father, Mother, Guardian). The text names the child by first name and gives the amount. The school can change the days and the text, or switch reminders off. | Owner |
-| D31 | Who pays for SMS, and the cap | Included in the platform's price up to a monthly cap of **3 messages per active student**, counted per school and set by the platform owner. At the cap, reminders stop for the month and the accountant is told. Login codes do not count. | Owner |
+| D31 | Who pays for SMS, and the cap | Included in the platform's price up to a monthly cap of **3 messages per active student**, counted per school and set by the platform owner. At the cap, reminders stop for the month and the accountant is told. Login codes do not count. Until the owner sets a fixed number for a school, its cap follows its roll: 3 × its active students. | Owner |
 
 ### Who may do what
 
@@ -1241,7 +1252,7 @@ Each row is a drafted rule. Please mark each **confirm** or write the correction
 | T3 | **A payment has lines per student and allocations per charge**; advance is whatever is unallocated. | One transfer for siblings and overpayments both fit, and the receivable and advance control accounts tie per student. Cost: more tables than "payment → student"; later use of advance posts its own small journal. |
 | T4 | **Money accounts are ledger accounts** (`money_kind`); Banking only decorates them. | Fees and Payables work with no Banking module and do not depend on it. Cost: an amendment to ARCHITECTURE §4.1 (A1, A2). |
 | T5 | **Payments and bills are voidable facts** (frozen columns, void set once), not strictly insert-only. | Meets O12 and frees a mistyped journal number through a partial unique index. Cost: these tables keep an UPDATE grant guarded by a trigger rather than by the absence of the grant. Journals stay strictly insert-only. |
-| T6 | **The duplicate journal number check is per receiving bank account**, with a soft warning across accounts. | Assumes the journal number is issued by the bank that receives the money and is unique there; **to check against real mBoB and MPay receipts and sample statements**. Never blocks a genuine payment because another bank issued the same number. Cost: a clerk who picks the wrong account gets only the warning, not the hard stop. The alternative, one index across all accounts, is stricter but could block a real payment with no way through. |
+| T6 | **The duplicate journal number check is per receiving bank account**, with a soft warning across accounts. | Assumes the journal number is issued by the bank that receives the money and is unique there; **to check against real mBoB and MPay receipts and sample statements**. Never blocks a genuine payment because another bank issued the same number. Cost: a clerk who picks the wrong account gets only the warning, not the hard stop. The alternative, one index across all accounts, is stricter but could block a real payment with no way through. **Ruling 2026-11-15:** kept for mBoB, MPay and bank transfers; cheque numbers only warn. The plan's dry run (C16) records who issues the number and whether numbers repeat, and names the index each finding gives, before go-live. |
 | T7 | **Web idempotency by a form-made document id**, not an `Idempotency-Key` table. | Works with Livewire as it is; the database key does the work. Cost: `idempotency_keys` still has to be built in Stage 2 for the API (A5). |
 | T8 | **People asks Fees through a core-defined gate before voiding**; leaving and class changes go to a worklist, not automatic adjustments. | People never imports Fees; no money moves as a side effect of an admin's click. Cost: the accountant has a worklist to keep clear, and one People Action gains a call (A7). |
 | T9 | **Fee enrolments are created lazily by generation**, not when the student is enrolled. | No coupling from People to Fees, and it works for students enrolled before Fees was switched on. Cost: a new student has no fee record until the nightly job or the first visit to a fee screen. |
