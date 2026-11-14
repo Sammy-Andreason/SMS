@@ -34,7 +34,8 @@ use Illuminate\Support\Carbon;
  * The CID is never stored in clear (HasEncryptedCid). The passport number is encrypted too (no index), hidden from
  * serialisation and redacted in the audit log. The fields of the admission form follow ARCHITECTURE 3.15; the
  * questionnaire's answers are a StudentQuestionnaire, the health part read only through HealthAccess.
- * has_allergy_note is kept by SaveQuestionnaire: true while the health answers hold an allergy.
+ * has_allergy_note is kept by SaveQuestionnaire: true while the health answers hold an allergy. It is hidden from
+ * serialisation: only those HealthAccess lets see health information may learn it.
  *
  * @property string $id
  * @property string $school_id
@@ -78,7 +79,7 @@ use Illuminate\Support\Carbon;
     'application_date', 'application_no', 'office_remarks', 'present_village', 'present_gewog', 'present_dzongkhag',
     'permanent_village', 'permanent_gewog', 'permanent_dzongkhag',
 ])]
-#[Hidden(['cid_encrypted', 'cid_hash', 'passport_no'])]
+#[Hidden(['cid_encrypted', 'cid_hash', 'passport_no', 'has_allergy_note'])]
 #[Classified(DataClass::Master)]
 #[UseFactory(StudentFactory::class)]
 class Student extends Model

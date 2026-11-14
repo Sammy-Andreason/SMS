@@ -19,7 +19,8 @@ use Illuminate\Support\Facades\DB;
  * Makes $guardian a guardian of $student in the current school; linking the same pair again changes nothing but
  * what is given. Both must be of this school (the composite foreign keys refuse otherwise).
  *
- *  - $isPrimary: left as it is when null (false on a new link);
+ *  - $isPrimary: left as it is when null (false on a new link). A student has at most one primary guardian: making
+ *    this one primary makes the student's previous primary guardian not primary, in the same transaction;
  *  - $role: the guardian's slot on the student's form, Father, Mother or Guardian (owner decision O22), each held by
  *    one guardian per student: a slot another guardian of the student holds is refused (FieldError on role). Left
  *    as it is when null;
@@ -77,6 +78,16 @@ final readonly class LinkGuardian
 
             if ($relationship !== null) {
                 $link->relationship = $relationship[0];
+            }
+
+            if ($isPrimary === true) {
+                // One primary guardian per student (the index is the backstop): the student's row is locked so two
+                // links made primary at once take turns, and the one before is no longer primary (audited).
+                Student::query()->whereKey($student->id)->lock('for no key update')->first();
+
+                foreach (GuardianStudent::query()->where('student_id', $student->id)->where('is_primary', true)->where('guardian_id', '!=', $guardian->id)->get() as $before) {
+                    $before->fill(['is_primary' => false])->save();
+                }
             }
 
             if ($isPrimary !== null || ! $link->exists) {

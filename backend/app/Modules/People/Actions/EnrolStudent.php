@@ -20,7 +20,8 @@ use Illuminate\Support\Facades\DB;
 
 /**
  * Enrols a student of the current school for the section's academic year, in the section's class, from $on (the
- * school's today by default), with an open placement in the section. One transaction. A student has one enrolment
+ * school's today by default; it must fall within that year, else FieldError on joined_on), with an open placement
+ * in the section. One transaction. A student has one enrolment
  * per year among those that are not void: a second is refused with a FieldError (a DomainException), and the
  * database's partial unique index is the backstop when two enrolments race. A voided section is refused
  * (FieldError on section_id, decided on the section as stored). A student who has left is refused (FieldError on student_id); the student
@@ -48,6 +49,11 @@ final readonly class EnrolStudent
                 }
 
                 $section = PlacementTarget::lock($section);
+                $year = $section->academicYear()->firstOrFail();
+
+                if ($on->toDateString() < $year->starts_on->toDateString() || $on->toDateString() > $year->ends_on->toDateString()) {
+                    throw new FieldError('joined_on', 'people.enrolment.date_outside_year');
+                }
 
                 if (Enrolment::query()->where('student_id', $student->id)->where('academic_year_id', $section->academic_year_id)->where('status', '!=', EnrolmentStatus::Void)->exists()) {
                     throw new FieldError('section_id', 'people.enrolment.already_enrolled');

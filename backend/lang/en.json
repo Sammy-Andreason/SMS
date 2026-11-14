@@ -443,5 +443,6 @@
     "people.questionnaire.nps_2027.eccd.rest_preference.discuss": "Would like to discuss with the school",
     "people.questionnaire.nps_2027.eccd.rest_routine": "Your child's usual rest routine",
     "people.questionnaire.nps_2027.anything_else": "Anything else we should know?",
-    "people.questionnaire.nps_2027.anything_else.anything_else": "Anything else about your child's personality, routines, emotional needs, learning preferences or comfort that would help us support them"
+    "people.questionnaire.nps_2027.anything_else.anything_else": "Anything else about your child's personality, routines, emotional needs, learning preferences or comfort that would help us support them",
+    "people.enrolment.date_outside_year": "The date must fall within the academic year of the chosen section."
 }

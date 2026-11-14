@@ -168,6 +168,13 @@ final readonly class SaveStudent
         // Checked and locked before the student is touched, so a refused leaving date changes nothing.
         $leaving = $student->exists && ($attributes['status'] ?? null) === StudentStatus::Left && $student->status !== StudentStatus::Left;
         $leavingOn = $leftOn ?? $this->clock->today()->toDateString();
+
+        if ($leaving) {
+            // The student row first: EnrolStudent's share lock on it waits for this leaving (and then sees it), or
+            // this waits for that enrolment's commit (and then closes it below). No key update, so PromoteYear's
+            // foreign-key locks on the student, taken while it holds enrolment locks, do not wait for it.
+            Student::query()->whereKey($student->id)->lock('for no key update')->first();
+        }
         $closing = $leaving ? $this->enrolmentToClose($student, $leavingOn) : null;
         [$choice, $upcoming] = $leaving ? $this->upcomingEnrolments($student, $upcomingChoice) : [null, []];
 

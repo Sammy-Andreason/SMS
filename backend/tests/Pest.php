@@ -351,7 +351,7 @@ function lockingSelects(Closure $callback): array
 {
     $locks = [];
     DB::listen(function (QueryExecuted $query) use (&$locks): void {
-        if (str_contains($query->sql, 'for update')) {
+        if (str_contains($query->sql, 'for update') || str_contains($query->sql, 'for no key update')) {
             $locks[] = $query->sql;
         }
     });
