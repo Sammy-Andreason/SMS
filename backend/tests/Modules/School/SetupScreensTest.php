@@ -214,6 +214,26 @@ it('forbids a facilitator from the setup forms but lets them view the lists', fu
     expect($class->fresh()?->archived_at)->toBeNull();
 });
 
+it('refuses Archive on a subject, Void on a section and Make current to a facilitator, and changes nothing', function (): void {
+    [$a] = twoSchools();
+    $facilitator = ActsInSchool::userWithRole($a, Role::Facilitator);
+    ActsInSchool::signedIn($a, $facilitator);
+    $upcoming = AcademicYear::factory()->create(['name' => '2027', 'starts_on' => '2027-03-01', 'ends_on' => '2027-12-15']);
+    $current = AcademicYear::factory()->current()->create(['name' => '2026', 'starts_on' => '2026-03-01', 'ends_on' => '2026-12-15']);
+    $section = Section::factory()->create(['academic_year_id' => $current->id]);
+    $subject = Subject::factory()->create();
+
+    // Each row is one the action applies to, so the refusal is the permission's.
+    Livewire::test(SubjectIndex::class)->call('runRowAction', 'archive', $subject->id)->assertForbidden();
+    Livewire::test(SubjectIndex::class)->call('askRowAction', 'archive', $subject->id)->assertForbidden();
+    Livewire::test(SectionIndex::class)->call('runRowAction', 'void', $section->id, 'made by mistake')->assertForbidden();
+    Livewire::test(YearIndex::class)->call('runRowAction', 'make_current', $upcoming->id)->assertForbidden();
+
+    expect($subject->fresh()?->archived_at)->toBeNull()
+        ->and($section->fresh()?->status)->toBe(SectionStatus::Active)
+        ->and($upcoming->fresh()?->status)->toBe(AcademicYearStatus::Upcoming);
+});
+
 it('offers only this school\'s staff in the class facilitator select', function (): void {
     [$a, $b] = twoSchools();
     $theirs = inSchool($b, fn (): Staff => Staff::factory()->create(['name' => 'Other School Person']));

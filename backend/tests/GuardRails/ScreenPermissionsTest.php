@@ -1,0 +1,171 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\People\Livewire\Staff\Form as StaffForm;
+use App\Modules\People\Livewire\Staff\Index as StaffIndex;
+use App\Modules\School\Livewire\AcademicYears\Form as YearForm;
+use App\Modules\School\Livewire\AcademicYears\Index as YearIndex;
+use App\Modules\School\Livewire\Classes\Form as ClassForm;
+use App\Modules\School\Livewire\Classes\Index as ClassIndex;
+use App\Modules\School\Livewire\Sections\Form as SectionForm;
+use App\Modules\School\Livewire\Sections\Index as SectionIndex;
+use App\Modules\School\Livewire\Subjects\ClassSubjects;
+use App\Modules\School\Livewire\Subjects\Form as SubjectForm;
+use App\Modules\School\Livewire\Subjects\Index as SubjectIndex;
+use App\Platform\Authorization\Role;
+use App\Platform\Identity\Models\User;
+use App\Platform\Tenancy\Models\School;
+use Illuminate\Support\Str;
+use Livewire\Livewire;
+use Tests\Support\ActsInSchool;
+use Tests\Support\KitTables;
+use Tests\Support\LivewireWalker;
+use Tests\Support\RouteWalker;
+use Tests\Support\ScreenPermissions;
+
+/**
+ * A list screen's route needs only its view permission, so a row action's permission is the whole write check; and
+ * a form's own check (mount and save) is what holds wherever the component is used. Every real screen is walked,
+ * so a new row action or form is covered with no edit here.
+ */
+afterEach(function (): void {
+    ActsInSchool::none();
+});
+
+/** A user holding $role in $school, made once per role. Leaves no school set. */
+function screenUser(School $school, Role $role): User
+{
+    /** @var array<string, User> $users */
+    static $users = [];
+
+    ActsInSchool::none();
+
+    return $users[$school->id.$role->value] ??= ActsInSchool::userWithRole($school, $role);
+}
+
+/** The number of audit events $school has: every write a screen can make is audited. */
+function auditCount(School $school): int
+{
+    return inSchool($school, fn (): int => count(dbRows('select id from audit_events')));
+}
+
+it('refuses every row action of every kit table to a role that may only view the screen', function (): void {
+    [$a] = twoSchools();
+    $admin = screenUser($a, Role::SchoolAdmin);
+    $checked = [];
+    $problems = [];
+    $declared = [];
+
+    foreach (KitTables::components(LivewireWalker::components()) as $table) {
+        $view = ScreenPermissions::routePermission($table);
+        ActsInSchool::signedIn($a, $admin);
+
+        foreach (ScreenPermissions::rowActions($table) as $action) {
+            $name = class_basename(Str::beforeLast($table, '\\')).'.'.$action->key;
+            $needs = $action->requiredPermission();
+            $declared[$name] = $needs;
+
+            if ($needs === $view) {
+                $problems[] = "{$name} needs only the permission of its screen's route [{$view}]";
+
+                continue;
+            }
+
+            $viewers = ScreenPermissions::rolesWithout($needs, has: $view);
+            if ($viewers === []) {
+                $problems[] = "{$name}: no staff role may view the screen without [{$needs}], so its refusal cannot be probed";
+
+                continue;
+            }
+
+            // A row that does not exist. The permission is checked before the row is loaded: 403 means the
+            // permission refused; the admin's 404 shows the call reaches the row lookup otherwise.
+            $rowId = (string) Str::uuid7();
+
+            foreach ($viewers as $role) {
+                $viewer = screenUser($a, $role);
+                $before = auditCount($a);
+                ActsInSchool::signedIn($a, $viewer);
+                Livewire::test($table)->call('runRowAction', $action->key, $rowId, 'a reason long enough')->assertForbidden();
+                Livewire::test($table)->call('askRowAction', $action->key, $rowId)->assertForbidden();
+                ActsInSchool::none();
+
+                if (auditCount($a) !== $before) {
+                    $problems[] = "{$name} wrote something for a {$role->value}";
+                }
+            }
+
+            ActsInSchool::signedIn($a, $admin);
+            Livewire::test($table)->call('runRowAction', $action->key, $rowId, 'a reason long enough')->assertNotFound();
+
+            $checked[] = $name;
+        }
+    }
+
+    ksort($declared);
+
+    expect($problems)->toBe([])
+        ->and(count($checked))->toBe(count($declared))
+        // The permission each action is written under, pinned: the walk above shows a viewer is refused, this shows
+        // the permission was not swapped for another one some viewer also holds. A new row action is added here.
+        ->and($declared)->toBe([
+            'AcademicYears.make_current' => 'school.year.manage',
+            'AcademicYears.reopen' => 'school.year.reopen',
+            'Classes.archive' => 'school.class.manage',
+            'Sections.void' => 'school.class.manage',
+            'Staff.archive' => 'people.staff.manage',
+            'Subjects.archive' => 'school.subject.manage',
+        ]);
+});
+
+it('refuses mount and save on every form screen without its permission', function (): void {
+    [$a] = twoSchools();
+    $admin = screenUser($a, Role::SchoolAdmin);
+    $checked = [];
+
+    foreach (ScreenPermissions::forms(LivewireWalker::components()) as $form) {
+        $permission = ScreenPermissions::routePermission($form);
+        $outsider = screenUser($a, ScreenPermissions::rolesWithout($permission)[0] ?? throw new LogicException("Every staff role holds [{$permission}]."));
+
+        // The route with the fewest parameters (a create page where there is one), with a record for each.
+        $routes = ScreenPermissions::routesOf($form);
+        usort($routes, fn ($x, $y): int => count($x->parameterNames()) <=> count($y->parameterNames()));
+        $parameters = [];
+        foreach (RouteWalker::modelParameters($routes[0]) as $name => $class) {
+            $parameters[$name] = RouteWalker::makeIn($a, $class);
+        }
+        ActsInSchool::none();
+        $before = auditCount($a);
+
+        ActsInSchool::signedIn($a, $outsider);
+        Livewire::test($form, $parameters)->assertForbidden();
+
+        // Mounted by someone who may, then saved by someone who may not (the access is resolved per request).
+        ActsInSchool::signedIn($a, $admin);
+        $mounted = Livewire::test($form, $parameters)->assertOk();
+        ActsInSchool::signedIn($a, $outsider);
+        $mounted->call('save')->assertForbidden();
+        ActsInSchool::none();
+
+        expect(auditCount($a))->toBe($before);
+        $checked[$form] = $permission;
+    }
+
+    ksort($checked);
+
+    // Pinned, as the row actions' are: a new form is added here with the permission its Action is written under.
+    expect($checked)->toBe([
+        StaffForm::class => 'people.staff.manage',
+        YearForm::class => 'school.year.manage',
+        ClassForm::class => 'school.class.manage',
+        SectionForm::class => 'school.class.manage',
+        ClassSubjects::class => 'school.subject.manage',
+        SubjectForm::class => 'school.subject.manage',
+    ]);
+});
+
+it('walks the known list screens (floor)', function (): void {
+    expect(KitTables::components(LivewireWalker::components()))
+        ->toContain(YearIndex::class, ClassIndex::class, SectionIndex::class, SubjectIndex::class, StaffIndex::class);
+});
