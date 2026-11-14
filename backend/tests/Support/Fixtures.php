@@ -63,6 +63,9 @@ final class Fixtures
         // The web `/s/{school:slug}` shape with no tenant middleware (school.web) and an unregistered permission:
         // the static checks must report both.
         Route::get('s/{school:slug}/fixture', fn (): string => 'web')->middleware('can:fixture.view');
+        // Under the web school prefix but with another parameter name, so no school check sees it: the route
+        // isolation suite must report it.
+        Route::get('s/{schoolSlug}/fixture/stray', fn (): string => 'stray');
         // Not a school route: the walker must leave it out.
         Route::get('api/v1/fixture/public', fn (): string => 'public');
 

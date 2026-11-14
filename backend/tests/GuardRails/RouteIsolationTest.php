@@ -91,6 +91,21 @@ it('puts every school route under the API or web school prefix', function (): vo
     expect($strays)->toBe([]);
 });
 
+it('keeps every route under /s/ a school route, but for the one public sign-in page', function (): void {
+    // The school checks find a route by its `school` parameter. A route under s/ named otherwise would skip the
+    // tenant middleware check, the permission check and every probe.
+    expect(RouteWalker::webRoutesOutsideTheSchoolChecks())->toBe([]);
+
+    $login = RouteFacade::getRoutes()->getByName('school.login');
+    expect($login?->uri())->toBe('s/{schoolSlug}/login');
+});
+
+it('reports a route under /s/ whose parameter is not `school` (canary)', function (): void {
+    Fixtures::enable();
+
+    expect(RouteWalker::webRoutesOutsideTheSchoolChecks())->toBe(['s/{schoolSlug}/fixture/stray']);
+});
+
 it('finds the fixture routes (the router reports `{school:slug}` as `{school}`) with a school parameter', function (): void {
     $before = array_map(fn ($route): string => $route->uri(), RouteWalker::schoolRoutes());
     Fixtures::enable();

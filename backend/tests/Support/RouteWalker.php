@@ -45,6 +45,27 @@ final class RouteWalker
     }
 
     /**
+     * Routes under the web school prefix `s/` that the school checks cannot see, as URIs: no `school` parameter,
+     * and not the one public page there (the route named school.login, which uses `{schoolSlug}` on purpose).
+     *
+     * @return list<string>
+     */
+    public static function webRoutesOutsideTheSchoolChecks(): array
+    {
+        $strays = [];
+
+        foreach (RouteFacade::getRoutes()->getRoutes() as $route) {
+            if (self::isWeb($route) && ! in_array('school', $route->parameterNames(), true) && $route->getName() !== 'school.login') {
+                $strays[] = $route->uri();
+            }
+        }
+
+        sort($strays);
+
+        return $strays;
+    }
+
+    /**
      * The school routes the dynamic suites probe: those passing the static checks (a `can:` permission and a
      * tenant middleware). The rest are reported by the static checks, so nothing is silently skipped.
      *
