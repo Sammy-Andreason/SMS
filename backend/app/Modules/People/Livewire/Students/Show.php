@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\People\Livewire\Students;
 
+use App\Modules\People\Actions\ChangeSection;
 use App\Modules\People\Authorization\HealthAccess;
 use App\Modules\People\EnrolmentStatus;
 use App\Modules\People\Models\Enrolment;
@@ -151,8 +152,8 @@ class Show extends Component
             'questionnaire' => $tab === 'questionnaire' ? $this->questionnaireTab($student) : null,
             'allergy' => $student->hasAllergyNote(),
             'editUrl' => $managers ? route('people.students.edit', ['school' => $school, 'student' => $student, 'tab' => $tab]) : null,
-            // A section change for a manager, when the student is in a section to change.
-            'changeSectionUrl' => $managers && $tab === 'office' && ChangeableEnrolment::of($student->id) !== null
+            // A section change for a manager, when the student is in a section they may change (a closed year's: O18).
+            'changeSectionUrl' => $managers && $tab === 'office' && ($changeable = ChangeableEnrolment::of($student->id)) !== null && ChangeSection::mayChangeIn($changeable)
                 ? route('people.students.change-section', ['school' => $school, 'student' => $student]) : null,
             'backUrl' => route('people.students', ['school' => $school]),
         ])->title($name);

@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\People\Actions\AdmitStudent;
+use App\Modules\People\Actions\ChangeSection;
 use App\Modules\People\Actions\EnrolStudent;
 use App\Modules\People\Actions\LinkGuardian;
 use App\Modules\People\Actions\SaveGuardian;
@@ -32,6 +33,8 @@ use App\Modules\School\Actions\VoidSection;
 use App\Modules\School\Models\AcademicYear;
 use App\Modules\School\Models\SchoolClass;
 use App\Modules\School\Models\Section;
+use App\Platform\Authorization\AccessContext;
+use App\Platform\Authorization\PermissionRegistry;
 use App\Platform\Authorization\Role;
 use App\Platform\Identity\LoginCodeService;
 use App\Platform\Identity\Models\User;
@@ -861,6 +864,66 @@ it('changes section from the screen as a dated placement', function (): void {
     http()->actingAs($facilitator, 'web');
     http()->get("/s/{$a->slug}/students/{$student->id}?tab=office")->assertOk()->assertDontSee("/students/{$student->id}/change-section");
     http()->get("/s/{$a->slug}/students/{$student->id}/change-section")->assertForbidden();
+});
+
+/**
+ * Binds the access a support grant would resolve to (Task 15; no school record gives it): it holds
+ * people.student.manage, as the school admin does, but not school.section.edit_closed.
+ */
+function studentScreenActAsSupport(School $school): void
+{
+    $user = ActsInSchool::userWithRole($school, Role::Principal);
+    ActsInSchool::signedIn($school, $user);
+    app()->instance(AccessContext::class, new AccessContext($user->id, [Role::Support], null, [], null, app(PermissionRegistry::class)));
+}
+
+it('lets only a school admin change a student\'s section in a closed year, at the Action and on the screen (O18)', function (): void {
+    [$a] = twoSchools();
+    $s = studentScreenSetup($a);
+    $admin = ActsInSchool::userWithRole($a, Role::SchoolAdmin);
+    [$closedA, $closedB, $student, $enrolment, $current] = inSchool($a, function () use ($s): array {
+        $year = AcademicYear::factory()->closed()->create(['name' => '2025', 'starts_on' => '2025-01-01', 'ends_on' => '2025-12-31']);
+        $ca = Section::factory()->create(['academic_year_id' => $year->id, 'class_id' => $s['five']->id, 'name' => 'A']);
+        $cb = Section::factory()->create(['academic_year_id' => $year->id, 'class_id' => $s['five']->id, 'name' => 'B']);
+        // Still active in last year's section (not promoted), so the closed year's enrolment is the one to change.
+        $student = Student::factory()->create(['first_name' => 'Last', 'last_name' => 'Year']);
+        $enrolment = app(EnrolStudent::class)->handle($student, $ca, CarbonImmutable::parse('2025-03-01'));
+        $now = app(EnrolStudent::class)->handle(Student::factory()->create(), $s['va'], CarbonImmutable::parse('2026-03-01'));
+
+        return [$ca, $cb, $student, $enrolment, $now];
+    });
+    $refusal = 'section_id|people.change_section.closed_year';
+    $placements = fn (): int => EnrolmentPlacement::query()->where('enrolment_id', $enrolment->id)->count();
+
+    // Support manages students, but not a closed year's sections: refused at the Action, before anything else.
+    studentScreenActAsSupport($a);
+    expect(refusedWith(fn () => app(ChangeSection::class)->handle($enrolment, $closedB, CarbonImmutable::parse('2025-06-01'))))->toBe($refusal)
+        ->and($placements())->toBe(1)
+        // Positive control: the same access changes a current year's section.
+        ->and(refusedWith(fn () => app(ChangeSection::class)->handle($current, $s['vb'], CarbonImmutable::parse('2026-11-20'))))->toBeNull();
+
+    // On the screen: no link from the student page, and the screen itself is refused.
+    Livewire::test(StudentShow::class, ['student' => $student])->set('tab', 'office')->assertDontSee("/students/{$student->id}/change-section");
+    Livewire::test(ChangeSectionScreen::class, ['student' => $student])->assertForbidden();
+
+    // With no access bound at all (a job, the console), it stays as it is.
+    app()->forgetInstance(AccessContext::class);
+    expect(refusedWith(fn () => app(ChangeSection::class)->handle($enrolment, $closedB, CarbonImmutable::parse('2025-06-01'))))->toBe($refusal);
+    ActsInSchool::none();
+
+    // The school admin may, from the screen.
+    ActsInSchool::signedIn($a, $admin);
+    Livewire::test(StudentShow::class, ['student' => $student])->set('tab', 'office')->assertSee("/students/{$student->id}/change-section");
+    $screen = Livewire::test(ChangeSectionScreen::class, ['student' => $student])->assertSet('enrolmentId', $enrolment->id);
+    $sections = $screen->viewData('sections');
+    expect(is_array($sections) ? array_keys($sections) : [])->toBe([$closedB->id]);
+    $screen->set('section', $closedB->id)->set('changeOn', '2025-06-01')->call('save')
+        ->assertRedirect(route('people.students.show', ['school' => $a, 'student' => $student, 'tab' => 'office']));
+    ActsInSchool::none();
+
+    $rows = inSchool($a, fn () => EnrolmentPlacement::query()->where('enrolment_id', $enrolment->id)->orderBy('starts_on')->get());
+    expect($rows->map(fn (EnrolmentPlacement $p): array => [$p->section_id, $p->starts_on->toDateString(), $p->ends_on?->toDateString()])->all())
+        ->toBe([[$closedA->id, '2025-03-01', '2025-05-31'], [$closedB->id, '2025-06-01', null]]);
 });
 
 it('promotes a year from the screen with sections copied forward and repeaters excluded', function (): void {

@@ -574,6 +574,7 @@
     "people.students.enrolments": "Enrolments",
     "people.students.no_enrolments": "Not enrolled in any year.",
     "people.students.nothing_recorded": "Nothing recorded.",
+    "people.change_section.closed_year": "This student's enrolment is in a closed academic year. Only a school admin can change its section.",
     "people.guardian.same_as_other_slot": "This is already given for another parent of this student. Each parent needs their own contact details.",
     "people.students.enrolment": "Show",
     "people.students.enrolled": "Enrolled in the year",

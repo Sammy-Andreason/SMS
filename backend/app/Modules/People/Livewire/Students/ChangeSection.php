@@ -30,6 +30,7 @@ use Livewire\Component;
  * date (ChangeSection: the current placement ends the day before, a new one starts that day; the enrolment is not
  * touched). The enrolment changed is the student's active one with an open placement, the current year's when
  * there is one (ChangeableEnrolment); a student with none gets a note, and a save is refused under the section.
+ * An enrolment in a closed year is changed by a school admin only (O18): anyone else is refused the screen.
  */
 #[Layout('ui::layouts.school')]
 class ChangeSection extends Component
@@ -55,7 +56,10 @@ class ChangeSection extends Component
     {
         $this->requirePermission('people.student.manage');
         $this->studentId = $student->id;
-        $this->enrolmentId = ChangeableEnrolment::of($student->id)->id ?? '';
+        $enrolment = ChangeableEnrolment::of($student->id);
+        // A closed year's sections are the school admin's alone (O18); the Action refuses the save too.
+        abort_if($enrolment !== null && ! ChangeSectionAction::mayChangeIn($enrolment), 403);
+        $this->enrolmentId = $enrolment->id ?? '';
         $this->changeOn = app(SchoolClock::class)->today()->toDateString();
     }
 
