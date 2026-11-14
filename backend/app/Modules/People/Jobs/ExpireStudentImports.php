@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Modules\People\Jobs;
 
-use App\Modules\People\Actions\StartStudentImport;
 use App\Modules\People\Models\StudentImport;
 use App\Modules\People\StudentImportStatus;
 use App\Platform\Tenancy\Jobs\Queues;
@@ -40,7 +39,7 @@ final class ExpireStudentImports extends SchoolJob
             ->where('created_at', '<', now()->subDays(self::DAYS))
             ->pluck('id');
 
-        $disk = Storage::disk(StartStudentImport::DISK);
+        $disk = Storage::disk(StudentImport::UPLOAD_DISK);
 
         foreach ($ids as $id) {
             DB::transaction(function () use ($id, $disk): void {
@@ -50,20 +49,12 @@ final class ExpireStudentImports extends SchoolJob
                     return;
                 }
 
-                $path = StartStudentImport::path($import);
-                $holdsFile = $disk->exists($path);
-
-                if ($import->rows === null && ! $holdsFile && ! $import->status->inProgress()) {
+                if ($import->rows === null && ! $disk->exists($import->uploadPath()) && ! $import->status->inProgress()) {
                     return;
                 }
 
-                $disk->delete($path);
-                $import->fill([
-                    'status' => StudentImportStatus::Failed,
-                    'rows' => null,
-                    'errors' => [1 => [(string) __('people.import.error.expired')]],
-                    'expired_at' => now(),
-                ])->save();
+                StudentImport::discardUpload($import->school_id, $import->id);
+                $import->fail([1 => [(string) __('people.import.error.expired')]], ['expired_at' => now()]);
             });
         }
     }

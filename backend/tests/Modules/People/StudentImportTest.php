@@ -59,7 +59,7 @@ use Tests\Support\ActsInSchool;
 // on a fake of the private disk (one per parallel process), not in storage/app/private.
 beforeEach(function (): void {
     http()->travelTo(CarbonImmutable::parse('2026-11-14 12:00:00', 'Asia/Thimphu'));
-    Storage::fake(StartStudentImport::DISK);
+    Storage::fake(StudentImport::UPLOAD_DISK);
 });
 
 afterEach(function (): void {
@@ -606,7 +606,7 @@ it('fails a file that is not a workbook, and deletes every upload once parsed', 
 
     $good = uploadImport($a, [importRow()]);
     foreach ([$import, $good] as $done) {
-        expect(Storage::disk('local')->exists(StartStudentImport::path($done)))->toBeFalse();
+        expect(Storage::disk(StudentImport::UPLOAD_DISK)->exists($done->uploadPath()))->toBeFalse();
     }
 });
 
@@ -1029,7 +1029,7 @@ it('expires a stuck import too, deleting its rows and any upload left on disk', 
         return inSchool($a, function () use ($status, $rows, $file): StudentImport {
             $import = StudentImport::factory()->create(['status' => $status, 'rows' => $rows]);
             if ($file) {
-                Storage::disk(StartStudentImport::DISK)->put(StartStudentImport::path($import), 'the upload');
+                Storage::disk(StudentImport::UPLOAD_DISK)->put($import->uploadPath(), 'the upload');
             }
 
             return $import;
@@ -1047,7 +1047,7 @@ it('expires a stuck import too, deleting its rows and any upload left on disk', 
         inSchool($a, fn () => $import->refresh());
         expect([$import->status, $import->rows, $import->expired_at !== null, importErrors($import)])
             ->toBe([StudentImportStatus::Failed, null, true, [1 => [__('people.import.error.expired')]]])
-            ->and(Storage::disk(StartStudentImport::DISK)->exists(StartStudentImport::path($import)))->toBeFalse();
+            ->and(Storage::disk(StudentImport::UPLOAD_DISK)->exists($import->uploadPath()))->toBeFalse();
     }
     inSchool($a, fn () => $failed->refresh());
     expect([importErrors($failed), $failed->expired_at])->toBe([[2 => ['a row error']], null]);
@@ -1056,14 +1056,14 @@ it('expires a stuck import too, deleting its rows and any upload left on disk', 
 it('deletes the upload when a validation job dies or finds its import no longer validating', function (): void {
     [$a] = twoSchools();
     importSetup($a);
-    $disk = Storage::disk(StartStudentImport::DISK);
+    $disk = Storage::disk(StudentImport::UPLOAD_DISK);
 
     [$dying, $done] = inSchool($a, fn (): array => [
         StudentImport::factory()->create(['status' => StudentImportStatus::Validating, 'rows' => null]),
         StudentImport::factory()->create(['status' => StudentImportStatus::Failed, 'rows' => null]),
     ]);
     foreach ([$dying, $done] as $import) {
-        $disk->put(StartStudentImport::path($import), 'the upload');
+        $disk->put($import->uploadPath(), 'the upload');
     }
     [$dyingJob, $doneJob] = inSchool($a, fn (): array => [new ValidateStudentImport($dying->id), new ValidateStudentImport($done->id)]);
 
@@ -1071,8 +1071,8 @@ it('deletes the upload when a validation job dies or finds its import no longer 
     $dyingJob->failed(new RuntimeException('worker killed'));
     inSchool($a, fn () => app()->call($doneJob->handle(...)));
 
-    expect($disk->exists(StartStudentImport::path($dying)))->toBeFalse()
-        ->and($disk->exists(StartStudentImport::path($done)))->toBeFalse()
+    expect($disk->exists($dying->uploadPath()))->toBeFalse()
+        ->and($disk->exists($done->uploadPath()))->toBeFalse()
         ->and(inSchool($a, fn () => $dying->refresh()->status))->toBe(StudentImportStatus::Failed);
 });
 

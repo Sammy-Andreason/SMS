@@ -10,19 +10,17 @@ use App\Modules\People\StudentImportStatus;
 use App\Platform\Http\FieldError;
 use App\Platform\Tenancy\CurrentSchool;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
 use RuntimeException;
 
 /**
  * Starts a student import in the current school (Task 16): records it as validating, keeps the uploaded file at
- * imports/{school_id}/{import_id}.xlsx on the private local disk until ValidateStudentImport has read it (the job
- * deletes it), and queues that job. Refuses anything but an .xlsx of at most MAX_KB (FieldError file,
+ * StudentImport::uploadPath() until ValidateStudentImport has read it (the job deletes it), and queues that job. Refuses anything but an .xlsx of at most MAX_KB (FieldError file,
  * people.import.file_invalid). A Livewire upload's own temporary copy is deleted either way: it holds CIDs too.
  */
 final readonly class StartStudentImport
 {
-    public const string DISK = 'local';
-
     /** The largest upload accepted, in kilobytes. */
     public const int MAX_KB = 5120;
 
@@ -37,35 +35,27 @@ final readonly class StartStudentImport
                 throw new FieldError('file', 'people.import.file_invalid');
             }
 
-            $import = StudentImport::query()->create([
-                'uploaded_by_user_id' => $uploadedByUserId,
-                'status' => StudentImportStatus::Validating,
-            ]);
+            // One transaction: a file that cannot be stored leaves no import behind, and the job is queued after
+            // the commit (SchoolJob), so it never runs before the row exists.
+            return DB::transaction(function () use ($file, $uploadedByUserId): StudentImport {
+                $import = StudentImport::query()->create([
+                    'uploaded_by_user_id' => $uploadedByUserId,
+                    'status' => StudentImportStatus::Validating,
+                ]);
 
-            $path = self::path($import);
-            if ($file->storeAs(dirname($path), basename($path), self::DISK) === false) {
-                throw new RuntimeException('The uploaded import file could not be stored.');
-            }
+                $path = $import->uploadPath();
+                if ($file->storeAs(dirname($path), basename($path), StudentImport::UPLOAD_DISK) === false) {
+                    throw new RuntimeException('The uploaded import file could not be stored.');
+                }
+
+                ValidateStudentImport::dispatch($import->id);
+
+                return $import;
+            });
         } finally {
             if ($file instanceof TemporaryUploadedFile) {
                 $file->delete();
             }
         }
-
-        ValidateStudentImport::dispatch($import->id);
-
-        return $import;
-    }
-
-    /** Where the import's upload waits for validation, on DISK. */
-    public static function path(StudentImport $import): string
-    {
-        return self::pathFor($import->school_id, $import->id);
-    }
-
-    /** The same path from the ids alone (a job whose import may be gone). */
-    public static function pathFor(string $schoolId, string $importId): string
-    {
-        return "imports/{$schoolId}/{$importId}.xlsx";
     }
 }

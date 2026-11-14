@@ -14,6 +14,7 @@ use Illuminate\Database\Eloquent\Attributes\UseFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Storage;
 
 /**
  * One upload of the student import (Task 16), written by StartStudentImport, ConfirmStudentImport and the two
@@ -43,6 +44,39 @@ class StudentImport extends Model
 
     /** The columns' defaults, so a new model reads as the row will. */
     protected $attributes = ['errors' => '{}', 'summary' => '{}'];
+
+    /** The private disk an upload waits on until its validation has read it. */
+    public const string UPLOAD_DISK = 'local';
+
+    /** Where this import's upload waits: imports/{school_id}/{import_id}.xlsx on UPLOAD_DISK. */
+    public function uploadPath(): string
+    {
+        return self::uploadPathFor($this->school_id, $this->id);
+    }
+
+    /** The same path from the ids alone (a job whose import may be gone). */
+    public static function uploadPathFor(string $schoolId, string $importId): string
+    {
+        return "imports/{$schoolId}/{$importId}.xlsx";
+    }
+
+    /** Deletes the upload, if it is still there (it holds CIDs). */
+    public static function discardUpload(string $schoolId, string $importId): void
+    {
+        Storage::disk(self::UPLOAD_DISK)->delete(self::uploadPathFor($schoolId, $importId));
+    }
+
+    /**
+     * Fails it with $errors (row number => messages; 1 is the header row) and purges its rows, plus any $extra
+     * attributes (expired_at). The one way an import becomes failed.
+     *
+     * @param  array<int, list<string>>  $errors
+     * @param  array<string, mixed>  $extra
+     */
+    public function fail(array $errors, array $extra = []): void
+    {
+        $this->fill(['status' => StudentImportStatus::Failed, 'rows' => null, 'errors' => $errors, ...$extra])->save();
+    }
 
     /** Whether it may be confirmed: validated, error-free, its rows still held. */
     public function isReady(): bool
