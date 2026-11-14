@@ -1,9 +1,14 @@
 {{-- The students of one academic year: page header, the year picker, the kit table. --}}
 <div class="flex flex-col gap-5">
     <x-ui::page-header :eyebrow="__('people.students.eyebrow')" :title="__('people.students.title')" :subtitle="__('people.students.subtitle')">
-        @if ($addUrl !== null)
+        @if ($addUrl !== null || $importUrl !== null)
             <x-slot:actions>
-                <a href="{{ $addUrl }}" class="ui-btn ui-btn-primary">{{ __('people.students.add') }}</a>
+                @if ($importUrl !== null)
+                    <a href="{{ $importUrl }}" class="ui-btn">{{ __('people.students.import') }}</a>
+                @endif
+                @if ($addUrl !== null)
+                    <a href="{{ $addUrl }}" class="ui-btn ui-btn-primary">{{ __('people.students.add') }}</a>
+                @endif
             </x-slot:actions>
         @endif
     </x-ui::page-header>

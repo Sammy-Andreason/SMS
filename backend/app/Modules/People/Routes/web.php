@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\People\Livewire\ImportStudents;
 use App\Modules\People\Livewire\Staff;
 use App\Modules\People\Livewire\Students;
 use Illuminate\Support\Facades\Route;
@@ -14,6 +15,8 @@ Route::livewire('/staff/{staff}/edit', Staff\Form::class)->middleware('can:peopl
 
 Route::livewire('/students', Students\Index::class)->middleware('can:people.student.view')->name('people.students');
 Route::livewire('/students/create', Students\Create::class)->middleware('can:people.student.manage')->name('people.students.create');
+// Before /students/{student}, which would otherwise take "import" for a student.
+Route::livewire('/students/import', ImportStudents::class)->middleware('can:people.student.import')->name('people.students.import');
 Route::livewire('/students/{student}', Students\Show::class)->middleware('can:people.student.view')->name('people.students.show');
 Route::livewire('/students/{student}/edit', Students\Edit::class)->middleware('can:people.student.manage')->name('people.students.edit');
 Route::livewire('/students/{student}/change-section', Students\ChangeSection::class)->middleware('can:people.student.manage')->name('people.students.change-section');

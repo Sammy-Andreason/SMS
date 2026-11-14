@@ -162,6 +162,7 @@ class Index extends Component
             'years' => AcademicYear::pickerOptions(),
             'enrolmentChoices' => ['' => __('people.students.enrolled'), self::NOT_ENROLLED => __('people.students.not_enrolled')],
             'addUrl' => $this->addUrlFor('people.student.manage', 'people.students.create'),
+            'importUrl' => $this->addUrlFor('people.student.import', 'people.students.import'),
         ])->title(__('people.students.title'));
     }
 
