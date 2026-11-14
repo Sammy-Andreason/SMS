@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Platform\Settings;
 
+use App\Platform\Money\Money;
 use App\Platform\Settings\Models\SchoolSetting;
 use App\Platform\Tenancy\CurrentSchool;
 use Carbon\CarbonImmutable;
@@ -63,12 +64,12 @@ final class Settings implements RequestMemo
         return is_string($value) ? CarbonImmutable::parse($value) : throw self::notType($key);
     }
 
-    /** Chhetrum. (A2 makes this a Money.) */
-    public function money(string $key): int
+    /** Stored as chhetrum (an int), read as Money. */
+    public function money(string $key): Money
     {
         $value = $this->read($key, SettingType::Money);
 
-        return is_int($value) ? $value : throw self::notType($key);
+        return is_int($value) ? Money::chhetrum($value) : throw self::notType($key);
     }
 
     /**

@@ -490,6 +490,30 @@ final class ArchitectureRules
     }
 
     /**
+     * No float in the money namespaces (ARCHITECTURE 3.2): Platform\Money, any Posting or Calculation directory, and
+     * the Ledger module. Amounts there are int chhetrum and rates are decimal strings.
+     *
+     * @param  list<SourceFile>  $files
+     * @return list<string>
+     */
+    public static function floatInMoneyCode(array $files): array
+    {
+        $problems = [];
+
+        foreach ($files as $file) {
+            if (preg_match('#^app/(Platform/Money/|Modules/Ledger/|.*/(Posting|Calculation)/)#', $file->path) !== 1) {
+                continue;
+            }
+
+            foreach ($file->floatUses() as $use) {
+                $problems[] = "{$file->path}:{$use['line']} uses {$use['what']}";
+            }
+        }
+
+        return $problems;
+    }
+
+    /**
      * SoftDeletes everywhere.
      *
      * @param  list<SourceFile>  $files

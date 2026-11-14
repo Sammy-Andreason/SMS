@@ -1,0 +1,52 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Platform\Money\Money;
+use Livewire\Livewire;
+use Tests\Fixtures\Actions\RecordFixtureAmount;
+use Tests\Fixtures\Livewire\FixtureMoneyForm;
+
+beforeEach(function (): void {
+    app()->instance(RecordFixtureAmount::class, new RecordFixtureAmount);
+});
+
+/** @return list<int> */
+function savedChhetrum(): array
+{
+    return array_map(fn (Money $amount): int => $amount->chhetrum, app(RecordFixtureAmount::class)->saved);
+}
+
+it('the money field stores chhetrum', function (): void {
+    Livewire::test(FixtureMoneyForm::class)->set('amount', '14,000')->call('save')->assertHasNoErrors();
+    Livewire::test(FixtureMoneyForm::class)->set('amount', '14000.50')->call('save')->assertHasNoErrors();
+
+    expect(savedChhetrum())->toBe([1_400_000, 1_400_050]);
+});
+
+it('shows a typed amount it cannot read under the money field', function (string $typed, string $key): void {
+    $form = Livewire::test(FixtureMoneyForm::class)->set('amount', $typed)->call('save');
+
+    $form->assertHasErrors(['amount']);
+    expect(livewireErrors($form)->first('amount'))->toBe(__($key));
+    $form->assertSeeInOrder(['Amount', __($key), 'Other'])->assertSeeHtml('id="amount-error"');
+    expect(savedChhetrum())->toBe([]);
+})->with([
+    'letters' => ['14k', 'ui.money.invalid'],
+    'three decimals' => ['14000.505', 'ui.money.invalid'],
+    'negative' => ['-5', 'ui.money.invalid'],
+    'blank' => ['  ', 'ui.money.required'],
+    // The Action's own refusal lands under the same field.
+    'zero, refused by the Action' => ['0', 'school.forbidden'],
+]);
+
+it('renders the money field as a decimal text input in ngultrum, bound with wire:model', function (): void {
+    $html = Livewire::test(FixtureMoneyForm::class)->html();
+
+    expect($html)->toContain('wire:model="amount"')
+        ->toContain('inputmode="decimal"')
+        ->toContain('type="text"')
+        ->toContain(__('ui.money.prefix'))
+        ->toContain('aria-describedby="amount-hint"')
+        ->toContain('required');
+});

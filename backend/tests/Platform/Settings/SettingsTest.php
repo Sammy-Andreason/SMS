@@ -6,6 +6,7 @@ use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Authorization\Role;
 use App\Platform\Identity\Models\User;
 use App\Platform\Modules\ModuleManifest;
+use App\Platform\Money\Money;
 use App\Platform\Settings\Actions\SaveSetting;
 use App\Platform\Settings\InvalidSettingValue;
 use App\Platform\Settings\Models\SchoolSetting;
@@ -139,6 +140,16 @@ it('reads a module\'s own registered setting', function (): void {
     expect(inSchool($a, fn () => app(Settings::class)->bool('annex.ready')))->toBeFalse();
     saveSettingIn($a, 'annex.ready', true);
     expect(inSchool($a, fn () => app(Settings::class)->bool('annex.ready')))->toBeTrue();
+});
+
+it('reads a money setting as Money, stored as chhetrum', function (): void {
+    Fixtures::enableSwitchableModules();
+    [$a] = twoSchools();
+
+    expect(inSchool($a, fn () => app(Settings::class)->money('annex.fee_cap')))->toEqual(Money::ngultrum(14_000));
+    saveSettingIn($a, 'annex.fee_cap', 1_400_050);
+    expect(inSchool($a, fn () => app(Settings::class)->money('annex.fee_cap')))->toEqual(Money::chhetrum(1_400_050))
+        ->and(inSchool($a, fn () => SchoolSetting::query()->where('key', 'annex.fee_cap')->value('value')))->toBe(1_400_050);
 });
 
 it('keeps one school\'s settings from another', function (): void {

@@ -25,6 +25,7 @@ return [
     ],
     'settings' => [
         'annex.ready' => ['type' => 'bool', 'default' => false],
+        'annex.fee_cap' => ['type' => 'money', 'default' => 1_400_000],
     ],
     'switch' => [
         'requires' => ['anchor'],

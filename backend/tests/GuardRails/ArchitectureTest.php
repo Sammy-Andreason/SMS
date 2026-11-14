@@ -10,6 +10,7 @@ use Tests\Fixtures\Jobs\RecordsSchoolJob;
 use Tests\Fixtures\Jobs\SkipsParentConstructor;
 use Tests\Fixtures\Jobs\TouchesTenantPlatformJob;
 use Tests\Fixtures\Livewire\FixtureForm;
+use Tests\Fixtures\Livewire\FixtureMoneyForm;
 use Tests\Fixtures\Livewire\FixtureTable;
 use Tests\Fixtures\Livewire\SavesModelDirectly;
 use Tests\Fixtures\Livewire\UnlockedId;
@@ -396,13 +397,13 @@ it('catches the fixture component that saves a model and the one with an unlocke
     Fixtures::enable();
 
     $components = LivewireWalker::components(Fixtures::livewireRoots());
-    expect($components)->toBe([FixtureForm::class, FixtureTable::class, SavesModelDirectly::class, UnlockedId::class]);
+    expect($components)->toBe([FixtureForm::class, FixtureMoneyForm::class, FixtureTable::class, SavesModelDirectly::class, UnlockedId::class]);
 
     $sources = array_combine($components, livewireSources(Fixtures::livewireRoots()));
     $load = fn (string $class): SourceFile => $sources[$class];
 
     // The kit fixtures are the clean controls: they write through Actions and hold no unlocked id.
-    foreach ([FixtureForm::class, FixtureTable::class] as $clean) {
+    foreach ([FixtureForm::class, FixtureMoneyForm::class, FixtureTable::class] as $clean) {
         expect(ArchitectureRules::livewireWrites($load($clean)))->toBe([])
             ->and(ArchitectureRules::livewireUnlockedIds($load($clean)))->toBe([]);
     }
@@ -708,6 +709,27 @@ it('catches Platform importing a module', function (): void {
     expect(ArchitectureRules::platformImportsModules([
         SourceFile::snippet('app/Platform/X.php', 'namespace App\Platform; use App\Modules\People\Models\Student; class X {}'),
     ]))->toHaveCount(1);
+});
+
+// --- Money -----------------------------------------------------------------------------------
+
+it('bans float in the money namespaces', function (): void {
+    expect(ArchitectureRules::floatInMoneyCode(appFiles()))->toBe([]);
+
+    // Each way a float gets in: a type, a cast, a literal, division and the float-returning functions.
+    $caught = ArchitectureRules::floatInMoneyCode([
+        SourceFile::snippet('app/Platform/Money/A.php', 'namespace App\Platform\Money; class A { public float $x; function f(?float $a): int|float { return (float) $a; } }'),
+        SourceFile::snippet('app/Modules/Fees/Calculation/B.php', 'namespace App\Modules\Fees\Calculation; class B { function f(int $a): int { $b = 1.5; $a /= 2; return $a / 2; } }'),
+        SourceFile::snippet('app/Modules/Fees/Posting/C.php', 'namespace App\Modules\Fees\Posting; class C { function f(int $a): mixed { return [floatval($a), round($a), floor($a), ceil($a), fdiv($a, 2), number_format($a)]; } }'),
+        SourceFile::snippet('app/Modules/Ledger/Models/D.php', 'namespace App\Modules\Ledger\Models; class D { const R = 0.25; }'),
+    ]);
+    expect($caught)->toHaveCount(14)
+        ->and($caught[0])->toBe('app/Platform/Money/A.php:1 uses the float type');
+
+    // Outside the money namespaces, a float is not this rule's business.
+    expect(ArchitectureRules::floatInMoneyCode([
+        SourceFile::snippet('app/Modules/People/E.php', 'namespace App\Modules\People; class E { public float $x = 1.5; }'),
+    ]))->toBe([]);
 });
 
 // --- Naming --------------------------------------------------------------------------------

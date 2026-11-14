@@ -42,6 +42,12 @@ it('reports a naive timestamp, a float column and a non-composite tenant FK', fu
     expect(schemaProblems(['fixture_bad_simple_fk']))->toContain('check 2:');
 });
 
+it('fails a bare amount column that is not bigint', function (): void {
+    // The design names its money columns `amount` and `unit_amount` (N8): both spellings must be bigint.
+    expect(schemaProblems(['fixture_bad_amount']))->toBe('check 4: money column [amount] is integer; it must be bigint');
+    expect(SchemaInspector::violations(['fixture_money']))->toBe([]);
+});
+
 it('reports an index that does not lead with school_id', function (): void {
     expect(schemaProblems(['fixture_bad_index']))->toContain('check 5:');
 });

@@ -349,6 +349,35 @@ final class SourceFile
     }
 
     /**
+     * Every way a float enters the code: a `float` type (on a property, parameter or return), a `(float)` cast, a
+     * float literal, the `/` and `/=` operators (whose result may be a float) and the functions that return one.
+     *
+     * @return list<array{what: string, line: int}>
+     */
+    public function floatUses(): array
+    {
+        $functions = ['floatval', 'round', 'floor', 'ceil', 'fdiv', 'number_format'];
+        $uses = [];
+
+        foreach ($this->find(Node::class) as $node) {
+            $what = match (true) {
+                $node instanceof Identifier && strtolower($node->name) === 'float' => 'the float type',
+                $node instanceof Node\Expr\Cast\Double => 'a float cast',
+                $node instanceof Node\Scalar\Float_ => 'a float literal',
+                $node instanceof Node\Expr\BinaryOp\Div, $node instanceof Node\Expr\AssignOp\Div => 'division',
+                $node instanceof FuncCall && $node->name instanceof Name && in_array(strtolower($node->name->getLast()), $functions, true) => $node->name->getLast().'()',
+                default => null,
+            };
+
+            if ($what !== null) {
+                $uses[] = ['what' => $what, 'line' => $node->getStartLine()];
+            }
+        }
+
+        return $uses;
+    }
+
+    /**
      * Text of every string literal (including the literal parts of heredocs and interpolated strings).
      *
      * @return list<string>

@@ -8,7 +8,8 @@ use App\Platform\Http\FieldInput;
 
 /**
  * The type of a registered setting, and so of the JSON value stored for it. `date` is an ISO `Y-m-d` string;
- * `money` is chhetrum as an int, never negative; `list` is a list of strings.
+ * `money` is stored as chhetrum, an int never negative, and Settings::money() reads it as a Money; `list` is a list
+ * of strings.
  */
 enum SettingType: string
 {

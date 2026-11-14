@@ -349,7 +349,7 @@ final class SchemaInspector
                 $report($table, "check 3: column [{$name}] is a naive timestamp; use timestampTz");
             }
 
-            if (str_ends_with($name, '_amount') && $column['type'] !== 'bigint') {
+            if (($name === 'amount' || str_ends_with($name, '_amount')) && $column['type'] !== 'bigint') {
                 $report($table, "check 4: money column [{$name}] is {$column['type']}; it must be bigint");
             }
 
