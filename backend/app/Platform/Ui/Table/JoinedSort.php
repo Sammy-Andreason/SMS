@@ -57,7 +57,8 @@ final readonly class JoinedSort
     /** Sorts next on $column of the screen's own table (NOT NULL), before the key. */
     public function then(string $column): self
     {
-        return clone ($this, ['then' => $column]);
+        // Not clone-with: that is PHP 8.5 syntax, and composer.json allows 8.3.
+        return new self($this->alias, $this->rows, $this->rowKey, $this->localKey, $this->table, $this->column, $column);
     }
 
     /**
