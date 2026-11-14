@@ -7,9 +7,4 @@
 @endif
 <x-ui::field.date name="details.applicationDate" :label="__('people.students.field.application_date')" />
 <x-ui::field.text name="details.applicationNo" :label="__('people.students.field.application_no')" />
-@php($remarks = \App\Platform\Ui\FieldId::of('details.officeRemarks', null, $errors))
-<x-ui::field.frame name="details.officeRemarks" :label="__('people.students.field.office_remarks')" :field="$remarks" full>
-    <textarea id="{{ $remarks->id }}" class="ui-input resize-y" rows="3" wire:model="details.officeRemarks"
-        @if ($remarks->invalid) aria-invalid="true" @endif
-        @if ($remarks->describedBy !== null) aria-describedby="{{ $remarks->describedBy }}" @endif></textarea>
-</x-ui::field.frame>
+<x-ui::field.textarea name="details.officeRemarks" :label="__('people.students.field.office_remarks')" class="resize-y" />
