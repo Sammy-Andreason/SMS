@@ -1,14 +1,16 @@
 # Stage 1: Platform Foundation Implementation Plan (v2)
 
+> **Note, 2026-11-15 (owner decision O26).** Tasks 17–20 (the mobile API and the Flutter app) moved to Stage 2, unchanged; their text stays below for that stage. This plan is now Tasks 1–16 and 21, and Task 21 drops its checks that need Task 17 (controller ruling). Fees and accounting join Stage 1 in their own plan, written after its design. See `docs/ROADMAP.md`.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** A multi-school Laravel platform with passwordless login, school setup, staff, students, guardians, per-year enrolments and Excel import, isolated between schools at three layers. It comes with a Flutter app shell where parents, students and facilitators sign in and see their schools.
+**Goal:** A multi-school Laravel platform with passwordless login, school setup, staff, students, guardians, per-year enrolments and Excel import, isolated between schools at three layers. The Flutter app shell where parents, students and facilitators sign in and see their schools (Tasks 17–20) moved to Stage 2 (O26).
 
 **Architecture:** This is a modular monolith: `app/Platform` (kernel) plus core modules `app/Modules/School` and `app/Modules/People`, with one Postgres database. Tenancy has three layers: a fail-closed Eloquent scope, Postgres row-level security (FORCE, non-owner app role, no bypass role), and composite foreign keys `(school_id, id)`. Staff use a plain Livewire web app at `/s/{slug}`, with every screen hand-written on a small in-house UI kit (`app/Platform/Ui`), plus a separate owner route group with no tenancy. The Flutter app uses a versioned JSON API under `/api/v1/schools/{school}` with Sanctum tokens. Logins are global but are bound to school records only by a contact the person has proved by OTP. Schools never write to global identity.
 
 **Tech Stack:** PHP, Laravel, Livewire, Blade, Tailwind (Laravel's default Vite setup), `@fontsource` fonts, Pest with the Laravel and Livewire plugins, Larastan (PHPStan for Laravel) at the maximum level, Sanctum, openspout/openspout, PostgreSQL. Flutter/Dart with flutter_riverpod, dio, go_router, flutter_secure_storage, package_info_plus, flutter_localizations + intl, mocktail. Use the latest stable release of each. The builder checks current versions at install time; this plan lists none.
 
-**Spec:** `docs/ARCHITECTURE.md` (approved 2026-11-12; §13 is the change list this plan implements) and `docs/PRD.md` (Stage 1 = §5, §6, §8 row 1). Read both before starting. Section references below like "§2.2" mean ARCHITECTURE unless prefixed "PRD".
+**Spec:** `docs/ARCHITECTURE.md` (approved 2026-11-12; §13 is the change list this plan implements) and `docs/PRD.md` (Stage 1 = §5, §6, and the foundation part of §8 row 1). Read both before starting. Section references below like "§2.2" mean ARCHITECTURE unless prefixed "PRD".
 
 ## What changed from v1
 
@@ -146,12 +148,12 @@ mobile/
 | 14 | Student, guardian, section-change and promotion screens | 1.5 |
 | 15 | Owner area and support access | 1.25 |
 | 16 | Excel import (jobs and screen) | 1.75 |
-| 17 | Mobile API | 0.5 |
-| 18 | Flutter skeleton | 0.5 |
-| 19 | Flutter sign-in | 0.5 |
-| 20 | Flutter home and role screens | 0.5 |
+| 17 | Mobile API (moved to Stage 2 — O26) | 0.5 |
+| 18 | Flutter skeleton (moved to Stage 2 — O26) | 0.5 |
+| 19 | Flutter sign-in (moved to Stage 2 — O26) | 0.5 |
+| 20 | Flutter home and role screens (moved to Stage 2 — O26) | 0.5 |
 | 21 | Two-school demo seed and end-to-end check | 0.5 |
-| | **Total** | **21.75** (about 4½ weeks; includes half a day for Larastan setup at five days a week; above ARCHITECTURE §13's 2–3 weeks, mostly because every screen is hand-written) |
+| | **Total** | **21.75** (about 4½ weeks; includes half a day for Larastan setup at five days a week; above ARCHITECTURE §13's 2–3 weeks, mostly because every screen is hand-written). After O26, without Tasks 17–20: **19.75** for 17 tasks (Task 14a, added later, is not in this table) |
 
 ---
 
@@ -985,7 +987,7 @@ Spec: ARCHITECTURE §3.15 and owner decisions O20–O23. Source forms: `docs/adm
   - `HealthAccess::read(Student $s): array` checks `canView`, writes the audit event `people.student.health.viewed`, then returns the decrypted answers.
 - **Allergies** live in the health answers. `Student::hasAllergyNote()` is a boolean the list can show as a badge without decrypting. It is set by `SaveQuestionnaire` and SaveStudent.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```php
 // StudentRecordTest
@@ -1004,10 +1006,10 @@ it('lets a class facilitator read health answers only for students in their own 
 it('refuses a librarian, an accountant and another section\'s facilitator');
 ```
 
-- [ ] **Step 2: Run** `composer test -- tests/Modules/People`. Expected: FAIL.
-- [ ] **Step 3: Implement.** Use additive migrations only, and migrate the dev DB additively.
-- [ ] **Step 4: Run** `composer test -- tests/Modules tests/GuardRails`. Expected: PASS.
-- [ ] **Step 5: Commit** `feat: the student record from the admission form, with a restricted health questionnaire`.
+- [x] **Step 2: Run** `composer test -- tests/Modules/People`. Expected: FAIL.
+- [x] **Step 3: Implement.** Use additive migrations only, and migrate the dev DB additively.
+- [x] **Step 4: Run** `composer test -- tests/Modules tests/GuardRails`. Expected: PASS.
+- [x] **Step 5: Commit** `feat: the student record from the admission form, with a restricted health questionnaire`.
 
 ---
 
@@ -1057,7 +1059,7 @@ it('refuses a librarian, an accountant and another section\'s facilitator');
   - Roles: `school_admin` edits; `principal` and `facilitator` read.
   - No screen shows whether a guardian or student "has a login" (`SchoolLogin` is unreachable from `Modules\`; Task 4 architecture test).
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```php
 it('creates a student enrolled in a section with a guardian who can then sign in');   // then API verify for the guardian phone -> bound as parent
@@ -1072,10 +1074,10 @@ it('returns no other school\'s students from list search');          // §1.6 se
 it('never renders login status for a guardian or student');
 ```
 
-- [ ] **Step 2: Run** `composer test -- tests/Modules/People/StudentScreensTest.php`. Expected: FAIL.
-- [ ] **Step 3: Implement** on the kit.
-- [ ] **Step 4: Run** `composer test -- tests/Modules tests/GuardRails`. Expected: PASS.
-- [ ] **Step 5: Commit** `feat: student, guardian, section change and promotion screens`.
+- [x] **Step 2: Run** `composer test -- tests/Modules/People/StudentScreensTest.php`. Expected: FAIL.
+- [x] **Step 3: Implement** on the kit.
+- [x] **Step 4: Run** `composer test -- tests/Modules tests/GuardRails`. Expected: PASS.
+- [x] **Step 5: Commit** `feat: student, guardian, section change and promotion screens`.
 
 ---
 
@@ -1196,7 +1198,7 @@ it('gives the import\'s guardian phone a login only in this school');        // 
 
 ---
 
-### Task 17: Mobile API: me, children, sections, student self
+### Task 17: Mobile API: me, children, sections, student self (moved to Stage 2 — O26)
 
 **Files:**
 - Create: `app/Platform/Identity/Http/MeController.php`; in `app/Modules/People/Http/Api/V1/`: `ChildrenController`, `MySectionsController`, `StudentSelfController`, `Resources/{ChildResource,SectionSummaryResource,StudentSelfResource}`; `app/Modules/People/Routes/api_v1.php`
@@ -1233,7 +1235,7 @@ it('pages children with next_cursor');
 
 ---
 
-### Task 18: Flutter app skeleton
+### Task 18: Flutter app skeleton (moved to Stage 2 — O26)
 
 **Files:**
 - Create: `mobile/` (via `flutter create`), `lib/{main,app,router}.dart`, `lib/core/api/{api_client,api_problem,cursor_page}.dart`, `lib/core/{token_store,device_id,providers}.dart`, `lib/features/update/presentation/update_required_screen.dart`, `lib/l10n/app_en.arb`, `l10n.yaml`
@@ -1278,7 +1280,7 @@ test('parses the cursor envelope', ...);
 
 ---
 
-### Task 19: Flutter sign-in
+### Task 19: Flutter sign-in (moved to Stage 2 — O26)
 
 **Files:**
 - Create: `lib/features/auth/data/auth_repository.dart`, `lib/features/auth/application/auth_controller.dart`, `lib/features/auth/presentation/{request_code_screen,verify_code_screen}.dart`
@@ -1311,7 +1313,7 @@ testWidgets('routes to the update screen on 426', ...);
 
 ---
 
-### Task 20: Flutter home: school switcher and role screens
+### Task 20: Flutter home: school switcher and role screens (moved to Stage 2 — O26)
 
 **Files:**
 - Create: `lib/features/home/data/{me_repository,models}.dart`, `lib/features/home/application/selected_school.dart`, `lib/features/home/presentation/{home_screen,school_switcher,parent_home,facilitator_home,student_home,no_schools}.dart`
@@ -1346,7 +1348,7 @@ testWidgets('shows the contact-office message with no schools', ...);
 ### Task 21: Two-school demo seed and end-to-end check
 
 **Files:**
-- Create: `backend/database/seeders/DemoSeeder.php`, `README.md` (root: how to set up the database roles, run the backend, the queue worker and mobile)
+- Create: `backend/database/seeders/DemoSeeder.php`, `README.md` (root: how to set up the database roles, run the backend and the queue worker; the mobile part is added with Stage 2's Task 18)
 - Test: `tests/DemoSeedTest.php`
 
 **Interfaces:**
@@ -1355,25 +1357,23 @@ testWidgets('shows the contact-office message with no schools', ...);
   - two schools, "Demo Pilot School" and "Second Demo School", each created through `CreateSchool` and each seeded inside its own `CurrentSchool::run`, so the seeder never switches inside a transaction;
   - in each school: classes ELC, PP, I–VII, one section `A` per class in a current academic year, 1 admin, 3 facilitators as class facilitators, and 20 students with guardians (two sibling pairs sharing a guardian);
   - one student with `login_enabled`;
-  - one guardian whose phone is on a child record in both schools (one login, two schools).
+  - one guardian whose phone is on a child record in both schools (one login, two schools). The seed keeps this guardian; the check that they see one child in each school through `/me` and `/children` moves to Stage 2 with Task 17 (O26).
 
 - [ ] **Step 1: Write the failing tests**
 
 ```php
-it('seeds two usable schools');                                     // counts above per school
-it('lets the shared guardian see one child in each school via /me and /children');
+it('seeds two usable schools');                                     // counts above per school, including the shared guardian
 it('passes the schema, model-isolation and route-isolation suites on the seeded data');  // re-run SchemaInspector::violations() === [], and per tenant model: raw count in A excludes B
 it('has exactly the five definer functions and sms_app cannot bypass RLS');
 ```
 
 - [ ] **Step 2: Run** `composer test -- tests/DemoSeedTest.php`. Expected: FAIL.
 - [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run** the full suites: `cd backend && composer test` and `cd ../mobile && flutter test && flutter analyze`. Expected: all PASS. Check that CI is green.
+- [ ] **Step 4: Run** the full suite: `cd backend && composer test && composer analyse`. Expected: all PASS. Check that CI is green. (The `flutter test && flutter analyze` run moves to Stage 2 with Tasks 18–20, O26.)
 - [ ] **Step 5: Manual check:**
   1. Run `php artisan serve` and `php artisan queue:work --queue=notifications,imports,default`.
   2. Sign in on the web as the demo admin; the code is in `storage/logs/laravel.log` via the mail log driver.
   3. Import the template with 3 rows.
   4. While signed in as the demo admin of Demo Pilot School, open `/s/second-demo-school` in a second tab and confirm a 403.
-  5. Run the Flutter app on an emulator and sign in as one imported guardian by phone; the code is in `storage/logs/sms.log`.
-  6. The child appears on the home screen.
+  (Signing in to the Flutter app as an imported guardian and seeing the child on the home screen moves to Stage 2 with Tasks 17–20, O26.)
 - [ ] **Step 6: Commit** `chore: two-school demo seed and run instructions`.

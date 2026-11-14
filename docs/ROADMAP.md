@@ -1,6 +1,6 @@
 # Roadmap — School Management System
 
-**Status:** Draft v2, 2026-11-12; Stage 1 progress updated 2026-11-13. Adds Accounting, HR and the Class diary, and reorders the stages. Not yet approved.
+**Status:** Draft v3, 2026-11-15, after owner decision O26: the mobile app moves to Stage 2, and fees, the ledger and full accounting move into Stage 1. Payroll alone stays in Stage 3. v2 (2026-11-12) added Accounting, HR and the Class diary and reordered the stages. The stage order is the owner's; the timings are estimates, not yet approved.
 **Source:** `docs/PRD.md` v2. **Architecture:** `docs/ARCHITECTURE.md` v1 (approved 2026-11-12); every stage follows it. Code is written by Claude; the owner reviews, decides, tests on real devices, deploys and works with the school. No hard deadline.
 
 Each stage gets its own detailed design (where needed) and implementation plan in `docs/superpowers/plans/` when its turn comes. A stage is finished only when the pilot school is using it for real, not when the code is merged.
@@ -9,37 +9,39 @@ Each stage gets its own detailed design (where needed) and implementation plan i
 
 | Stage | Name | Main outcome | Code written | In real use by |
 |-------|------|--------------|--------------|----------------|
-| 1 | Foundation | Schools, logins, setup, staff, students, import, app shell, tenancy and safety guard rails (`docs/ARCHITECTURE.md`) | 4–5 weeks (21 tasks, ~22 build days). **Tasks 1–9 done 2026-11-13** | — |
-| 1A | Go-live | Hosted, backed up with point-in-time recovery, real email and SMS, pilot onboarded | a few days | ~week 7–8 |
-| 2 | Attendance, Fees and Ledger | Pilot drops the paper registers, the fee Excel sheet and the leave register; fees post to the books | 5–7 weeks | ~month 4½–5½ |
-| 3 | Accounting and Payroll | Books, bank reconciliation, month-end reports and payroll come from the system | 5–6 weeks | ~month 5 for accounts; ~month 7–8 for payroll, after its parallel run |
-| 4 | Timetable, Assignments, Diary, Results | Teaching workflow, the paper diary replaced, term report cards | 4–5 weeks | ~month 8–9 |
-| 5 | Library, Admissions, Enrichment, Appraisal | Barcode lending, online applications, after-school programs, staff appraisal and hiring | 3 weeks | ~month 10–11 |
+| 1 | Foundation, Fees and Accounting | Schools, logins, setup, staff, students, import, tenancy and safety guard rails (`docs/ARCHITECTURE.md`); then fees, the ledger and full accounting on the staff web. The pilot drops the fee Excel sheet, and the books, bank reconciliation and month-end reports come from the system | 10–13 weeks: the foundation plan 4–5 weeks (17 tasks, ~20 build days; **Tasks 1–14 done 2026-11-14**), then the fees and accounting plan about 6–8 weeks | foundation: go-live in 1A; fees and accounts ~month 4½–5½ |
+| 1A | Go-live | Hosted, backed up with point-in-time recovery, real email and SMS, pilot onboarded on the staff web | a few days | ~week 7–8 |
+| 2 | Attendance, Staff leave and the Mobile app | Pilot drops the paper registers and the leave register; parents, students and facilitators use the app; parents send payment proof in the app | 4–6 weeks | ~month 7–8, after app-store review |
+| 3 | Payroll | Payroll comes from the system | 2–3 weeks | ~month 10–11, after its parallel run |
+| 4 | Timetable, Assignments, Diary, Results | Teaching workflow, the paper diary replaced, term report cards | 4–5 weeks | ~month 10–11 |
+| 5 | Library, Admissions, Enrichment, Appraisal | Barcode lending, online applications, after-school programs, staff appraisal and hiring | 3 weeks | ~month 12–13 |
 | 6 | Wider rollout | More schools, government schools, Dzongkha | ongoing | — |
 
-**About the timings.** Estimates made on 2026-11-12, counted from the start of Stage 1. They assume the owner spends about 2–3 hours a day starting sessions, answering questions and reviewing, five days a week; less time stretches them proportionally. "Code written" is building time. "In real use by" adds review, owner and school decisions, pilot use until each stage's exit criteria are met, and fixes from pilot feedback. The biggest risks to the dates: fee rules and the accountant's answers arriving late (PRD §8a, §8b), report-card variation between schools, and app-store review.
+**About the timings.** Estimates first made on 2026-11-12 and redone on 2026-11-15 for O26, counted from the start of Stage 1. They assume the owner spends about 2–3 hours a day starting sessions, answering questions and reviewing, five days a week; less time stretches them proportionally. "Code written" is building time. "In real use by" adds review, owner and school decisions, pilot use until each stage's exit criteria are met, and fixes from pilot feedback. The foundation plan is running ahead of its estimate; the dates above do not count on that. O26 adds money work to Stage 1, so Stage 1 grows and Stage 2 shrinks. Because Stage 2 now waits for Stage 1's fee and month-close exit criteria, the app and attendance arrive about two to three months later than in v2, and Stages 3–5 about two months later. The biggest risks to the dates: fee rules and the accountant's answers arriving late (PRD §8a, §8b), which are now on Stage 1's critical path; report-card variation between schools; and app-store review, now in Stage 2.
 
-Order rule: a stage starts only after the previous stage's exit criteria are met, with two exceptions. Design work for the next stage can run while the pilot tries the current one. Stage 4 can start while Stage 3's payroll is in its parallel run, because that run is waiting time, not build time.
+Order rule: a stage starts only after the previous stage's exit criteria are met, with three exceptions. Design work for the next stage can run while the pilot tries the current one. Stage 1A go-live can follow the foundation plan, while the fees and accounting plan is still being built; fees and accounting go live when they are built (controller ruling, 2026-11-15). Stage 4 can start while Stage 3's payroll is in its parallel run, because that run is waiting time, not build time.
 
 ---
 
-## Stage 1 — Foundation
+## Stage 1 — Foundation, Fees and Accounting
 
-**Plan:** `docs/superpowers/plans/2026-11-08-stage-1-foundation.md` (v2, approved 2026-11-12; uses "facilitator" throughout).
+Stage 1 has two plans (controller ruling, 2026-11-15):
+- **The foundation plan:** `docs/superpowers/plans/2026-11-08-stage-1-foundation.md` (v2, approved 2026-11-12; uses "facilitator" throughout). Tasks 1–16 and 21. Its Tasks 17–20 (the mobile API and the Flutter app) moved to Stage 2 unchanged (O26).
+- **The fees and accounting plan:** written after its own design. Claude drafts the design with sensible defaults and marks each open rule from PRD §8a and §8b for the owner to confirm before any code (O26).
 
-**Progress (2026-11-13, evening)**
-- **Done: Tasks 1–13.** Tasks 1–9: repository and Postgres roles; three-layer tenancy; school context in jobs and console; guard-rail suites and CI file; identity and one-time codes; contact binding; API conventions and sign-in; staff roles and permissions; insert-only audit events. Task 10: academic years (no overlaps, one current), permanent classes, per-year sections with class facilitators, subjects. Task 11: students (CID encrypted with a per-school blind index), guardians, one enrolment per student per year with dated section placements, section changes, promotion, leaving, and a class-correction action.
-- Each task was reviewed on its own. Each batch (1–9, then O1 + 10–11) was reviewed whole by Claude Fable and its findings fixed. 628 tests pass, serial and parallel; PHPStan max level clean; nothing pushed yet.
+Order (O26): finish the foundation plan's Tasks 15, 16 and 21 first; then the fees and accounting design; then its plan.
+
+**Progress (2026-11-15)**
+- **Done: Tasks 1–14 (with 14a), 2026-11-14.** Tasks 1–9: repository and Postgres roles; three-layer tenancy; school context in jobs and console; guard-rail suites and CI file; identity and one-time codes; contact binding; API conventions and sign-in; staff roles and permissions; insert-only audit events. Task 10: academic years (no overlaps, one current), permanent classes, per-year sections with class facilitators, subjects. Task 11: students (CID encrypted with a per-school blind index), guardians, one enrolment per student per year with dated section placements, section changes, promotion, leaving, and a class-correction action. Task 12: the school web: a shared UI kit, the shell, per-school web addresses, and sign-in with a one-time code. Task 13: the setup and staff screens. Task 14a: the student record from the pilot's admission form. Task 14: the student, guardian, section-change and promotion screens.
+- Each task was reviewed on its own and given a `/simplify` pass; each batch was reviewed whole by Claude Fable and its findings fixed. 875 tests pass, serial and parallel; PHPStan max level clean; nothing pushed yet.
 - **Architecture changes approved during the build:**
   - the read-only `sms_definer` role (ARCHITECTURE §2.2);
-  - owner decisions O1–O6 of 2026-11-13 (§3.12, §11);
-  - owner decisions O7–O10 of 2026-11-13: leaving closes the enrolment; one guardian per phone per school, confirmed on screen; class correction allowed; CID as free text (§3.6, §11);
-  - modules may read core-module models directly (§1.2; the guard rail now matches it).
-- **Also done (2026-11-13):** owner decisions O11–O16: voiding instead of deleting, re-admission, reopening a closed year, and the CI fix.
-- **Done (2026-11-14): Tasks 12–13.** Task 12 is the school web: a shared UI kit, the shell, per-school web addresses, and sign-in with a one-time code. Task 13 is the setup and staff screens: years (make current, reopen), classes, sections (void), subjects, and staff (archive and restore). Also done: a `/simplify` cleanup pass, a Fable review and its fixes, and owner decisions O17–O19 (restore; closed years editable by admins only; a warning before archiving yourself). 795 tests pass.
-- **Next: Task 14** (student, guardian, section-change and promotion screens), then 15–21: the owner area, Excel import, the mobile API, the Flutter app and the two-school demo.
+  - owner decisions O1–O25 of 2026-11-13 and 2026-11-14 (ARCHITECTURE §11), among them voiding instead of deleting, re-admission, reopening a closed year, the student record from the admission form, and who sees health information;
+  - modules may read core-module models directly (§1.2; the guard rail now matches it);
+  - owner decision O26 of 2026-11-15: this stage order.
+- **In progress: Task 15** (the owner area and support access). **Next:** Task 16 (Excel import), Task 21 (the two-school demo seed), then the fees and accounting design and its plan.
 
-**Delivers**
+**Delivers — Foundation**
 - Multi-school platform with strict isolation between schools.
 - Passwordless login: email code, SMS code fallback. One login across schools.
 - Fixed roles: school admin, principal, accountant, facilitator, librarian; parent and student derived from records.
@@ -47,26 +49,69 @@ Order rule: a stage starts only after the previous stage's exit criteria are met
 - School setup: academic years, classes, sections, class facilitators, subjects, staff.
 - Students, guardians, per-year enrolments, section changes, year-end promotion.
 - Validated Excel import of existing students and guardians.
-- Flutter app: sign-in, school switcher, simple parent, facilitator and student home screens.
+- No mobile app yet: the sign-in API exists, and the app comes in Stage 2.
+
+**Delivers — Fees (PRD §7.2), on the staff web**
+- Configurable fee heads per school, including heads that apply to selected students only; fee plans per student (annual, half-yearly, monthly); generated dues.
+- Paid / due / overdue at a glance by student, class and school.
+- Accounts staff record payments: cash, and mBoB/MPay transfers with the journal number. Duplicate journal number check; receipts.
+- Automatic overdue reminders by SMS on a schedule per school.
+- Reports: collections, outstanding by class, student statements.
+- Every due, concession, payment, refund and write-off posts to the ledger automatically.
+- Parent payment proof in the app (journal number and screenshot) comes with the app in Stage 2.
+
+**Delivers — Ledger core (PRD §7.10)**
+- Chart of accounts per school, from a standard school template; financial year per school.
+- Double-entry journals that always balance; manual journals for the accountant; corrections by reversing entry only; full audit trail.
+- Bank and cash accounts; opening balances brought in from the school's current books.
+- Trial balance and general ledger reports.
+
+**Delivers — Expenses and payables (PRD §7.10)**
+- Suppliers, bills with a photo, payments out by transfer, cheque or cash; principal approval above a set amount.
+- Petty cash float and running balance; amounts owed to each supplier.
+
+**Delivers — Bank reconciliation (PRD §7.10)**
+- Import statements from the school's banks; automatic matching to receipts and payments; the accountant confirms or fixes. Payroll payments join the matching when payroll arrives (Stage 3).
+- mBoB/MPay fee payments recorded with their journal number arrive already matched; unmatched items stay listed until resolved.
+
+**Delivers — Financial reports and month-end close (PRD §7.10)**
+- Income and expenditure, balance sheet, cash flow, budget against actual, fee income tied back to the ledger.
+- Month close and logged reopening; Excel and PDF export for the board and auditor.
+
+**Must be answered before the fees and accounting design** (PRD §8a, and the accounting items of §8b from the school's accountant). Claude drafts the design with a sensible default for each and marks it for the owner to confirm before any code (O26).
+- Plan pricing: separate prices per plan or the annual amount split.
+- Per-student fee heads (e.g. hostel only for boarders).
+- Scholarships, concessions, sibling discounts.
+- Partial payments, mid-year joiners and leavers, arrears into next year, refunds.
+- Receipt numbering rules.
+- Enrichment fees are monthly (decided). Open: whether joining or leaving mid-month is charged in full, in part, or not at all.
+- Who pays for SMS, and whether there's a per-school cap.
+- Chart of accounts and financial year, from the school's accountant.
+- Banks and sample statements; what the auditor and board expect; approval rules and limits.
 
 **Exit criteria**
 - Pilot school's real student list imported without hand-fixing in the database.
-- Every pilot staff member and most guardians can sign in.
+- Every pilot staff member can sign in.
 - No test or manual check shows any data crossing between two schools.
+- Pilot runs a full month of fees with no fee Excel sheet.
+- The fee outstanding report takes under a minute.
+- Accounts records an mBoB/MPay payment, with the duplicate check and the receipt, in under 30 seconds on average.
+- The trial balance from the system agrees with the accountant's figures for that month.
+- The accountant closes a month within three working days of month-end with no spreadsheet.
 
 ---
 
 ## Stage 1A — Go-live
 
-Short stage, can overlap the end of Stage 1.
+Short stage. It can follow the foundation plan, so the pilot uses setup, staff and students on the live system while fees and accounting are built (controller ruling, 2026-11-15).
 
 **Delivers**
 - Production hosting on a single cloud server (Docker Compose), HTTPS, continuous database backup with point-in-time recovery, versioned file storage, and a scheduled automated restore drill (ARCHITECTURE §11).
 - Real email delivery for login codes.
 - SMS provider chosen and integrated behind the existing `SmsSender` interface, verified on Bhutan Telecom and TashiCell numbers.
 - Error monitoring and basic uptime alerts.
-- Android build distributed to the pilot (Play Store internal testing or direct APK); iOS via TestFlight if pilot parents use iPhones.
-- Onboarding pack for the pilot: Excel template, a one-page guide for parents to sign in.
+- Onboarding pack for the pilot: the Excel template and a short guide for staff to sign in.
+- The app's distribution and the parents' sign-in guide move to Stage 2 (O26).
 
 **Decisions needed from the owner**
 - Hosting provider, and whether data must be hosted in Bhutan.
@@ -77,15 +122,26 @@ Short stage, can overlap the end of Stage 1.
 
 ---
 
-## Stage 2 — Attendance, Fees and Ledger
+## Stage 2 — Attendance, Staff leave and the Mobile app
 
-The pain the product was started for, plus the base of the books, so nothing has to be back-filled later. Needs its own design document before planning.
+The pain the product was started for. Attendance needs the app, so the app arrives here, and parent payment proof, push notifications and absence alerts arrive with it (O26). Needs its own design document before planning.
+
+**Delivers — Mobile app** (the foundation plan's Tasks 17–20, unchanged)
+- Mobile API: the signed-in user and their schools (`/me`), a parent's children, a facilitator's sections, a student's own record. The general API throttle.
+- Flutter app: skeleton, sign-in, school switcher, simple parent, facilitator and student home screens.
+- Android build distributed to the pilot (Play Store internal testing or direct APK); iOS via TestFlight if pilot parents use iPhones. A one-page guide for parents to sign in.
+- The foundation plan's checks that need the mobile API (the shared guardian sees one child in each school through `/me` and `/children`) run here, with Task 17.
+
+**Delivers — Parent payment proof and push (PRD §7.2, §6.3)**
+- Parent payment proof in the app: child, amount, mBoB/MPay journal number, screenshot.
+- Accounts verification queue for claimed payments, with the duplicate journal number check from Stage 1; a confirmed claim posts like any other payment.
+- Push notifications set up in the app; overdue fee reminders also by push.
 
 **Delivers — Student attendance (PRD §7.3)**
 - Morning roll call by the class facilitator in the app: everyone present by default, tap exceptions (absent, on leave).
 - Period attendance by subject facilitators, switchable per school. Mid-day departures with the period recorded. Until timetables exist (Stage 4), the facilitator picks the class and period by hand.
 - Offline marking with later sync. Later-recorded mark wins, changes logged.
-- Push notifications set up in the app; parents notified when their child is marked absent.
+- Parents notified when their child is marked absent.
 - Automatic reports: student days present, class percentages, absentee lists, leave summaries, by day, month and term. Facilitator, principal and parent views.
 
 **Delivers — Staff records, attendance and leave (PRD §7.11)**
@@ -93,69 +149,33 @@ The pain the product was started for, plus the base of the books, so nothing has
 - Daily staff attendance; who is present and on leave today on the school overview.
 - School-set leave types, entitlements and carry-forward; leave requests in the app, approval by the principal, automatic balances.
 
-**Delivers — Fees (PRD §7.2)**
-- Configurable fee heads per school; fee plans per student (annual, half-yearly, monthly); generated dues.
-- Paid / due / overdue at a glance by student, class and school.
-- Parent payment proof in the app: child, amount, mBoB/MPay journal number, screenshot.
-- Accounts verification queue, duplicate journal number check, direct recording of cash payments, receipts.
-- Automatic overdue reminders by SMS and push on a schedule per school.
-- Reports: collections, outstanding by class, student statements.
-- Every due, concession, confirmed payment, refund and write-off posts to the ledger automatically.
-
-**Delivers — Ledger core (PRD §7.10)**
-- Chart of accounts per school, from a standard school template; financial year per school.
-- Double-entry journals that always balance; manual journals for the accountant; corrections by reversing entry only; full audit trail.
-- Bank and cash accounts; opening balances brought in from the school's current books.
-- Trial balance and general ledger reports.
-
-**Must be answered before the Stage 2 design** (PRD §8a, plus the first two items of §8b from the school's accountant)
-- Plan pricing: separate prices per plan or the annual amount split.
-- Per-student fee heads (e.g. hostel only for boarders).
-- Scholarships, concessions, sibling discounts.
-- Partial payments, mid-year joiners and leavers, arrears into next year, refunds.
-- Receipt numbering rules.
-- Enrichment fees are monthly (decided). Open: whether joining or leaving mid-month is charged in full, in part, or not at all.
-- Who pays for SMS, and whether there's a per-school cap.
-- Chart of accounts and financial year, from the school's accountant.
+**Must be answered before the Stage 2 design** (PRD §8b)
 - Leave types, entitlements and carry-forward rules.
 
 **Exit criteria**
-- Pilot runs a full month of attendance and fees with no parallel log book totals or Excel sheet.
-- Month-end attendance report and fee outstanding report each take under a minute.
+- Most guardians can sign in to the app.
+- Pilot runs a full month of attendance with no parallel log book totals.
+- The month-end attendance report takes under a minute.
 - Accounts verifies a claimed payment in under 30 seconds on average.
 - Morning roll call for a class of 30 takes under a minute.
 - The leave register is dropped; staff leave balances are right in the system.
-- The trial balance from the system agrees with the accountant's figures for that month.
 
 ---
 
-## Stage 3 — Accounting and Payroll
+## Stage 3 — Payroll
 
-Turns the ledger into the school's complete books and moves payroll in. Needs a design document before planning, reviewed by the school's accountant. Payroll must be right to the ngultrum before anyone relies on it.
-
-**Delivers — Expenses and payables (PRD §7.10)**
-- Suppliers, bills with a photo, payments out by transfer, cheque or cash; principal approval above a set amount.
-- Petty cash float and running balance; amounts owed to each supplier.
-
-**Delivers — Bank reconciliation (PRD §7.10)**
-- Import statements from the school's banks; automatic matching to receipts, payments and payroll; the accountant confirms or fixes.
-- Verified mBoB/MPay fee payments arrive already matched; unmatched items stay listed until resolved.
-
-**Delivers — Financial reports and month-end close (PRD §7.10)**
-- Income and expenditure, balance sheet, cash flow, budget against actual, fee income tied back to the ledger.
-- Month close and logged reopening; Excel and PDF export for the board and auditor.
+Moves payroll in. Needs a design document before planning, reviewed by the school's accountant. Payroll must be right to the ngultrum before anyone relies on it.
 
 **Delivers — Payroll (PRD §7.11)**
 - Salary structures, allowances and deductions; every rate, slab and ceiling set in settings with an effective date.
 - Monthly run: calculate, review, approve, lock; unpaid leave from Stage 2; prorating for joiners and leavers.
-- Payslips in the app, bank transfer list, deduction reports for the accountant to file; the approved payroll posts to the ledger.
+- Payslips in the app, bank transfer list, deduction reports for the accountant to file; the approved payroll posts to the ledger, and its bank payments join Stage 1's reconciliation.
 
 **Must be answered before the Stage 3 design** (PRD §8b)
-- Banks and sample statements; what the auditor and board expect; approval rules and limits.
 - Current deduction rates and slabs, how often they change, and one real month of payroll to test against.
+- Who approves payroll, and above what amounts.
 
 **Exit criteria**
-- The accountant closes a month within three working days of month-end with no spreadsheet.
 - Payroll matches the school's existing payroll to the ngultrum for two to three months in parallel, then replaces it.
 
 ---
@@ -218,7 +238,7 @@ The largest teaching stage. Could ship in releases in this order, because each o
 **Enrichment programs (PRD §7.8)**
 - Programs with instructor, schedule, eligible classes, places and a monthly fee.
 - Office enrolment and parent sign-up requests from the app, with a waiting list for full programs.
-- Enrolment adds the program's monthly fee to the student's dues each month under the Enrichment program fee head (Stage 2 fee heads must support "applies to selected students only").
+- Enrolment adds the program's monthly fee to the student's dues each month under the Enrichment program fee head (Stage 1 fee heads must support "applies to selected students only").
 - Session registers taken by the instructor in the app.
 
 **Appraisal and recruitment (PRD §7.11)**
@@ -248,8 +268,8 @@ The largest teaching stage. Could ship in releases in this order, because each o
 These run through every stage rather than living in one.
 
 - **Isolation between schools:** every new table uses the school scope, and every stage adds isolation tests for its models.
-- **Notifications:** push set up in Stage 2 and reused after; SMS only where the PRD calls for it (codes, fee reminders).
-- **Money integrity:** from Stage 2 on, anything that moves money posts a balanced ledger entry, and tests check that the trial balance always balances. Posted entries are never edited.
+- **Notifications:** SMS from Stage 1, only where the PRD calls for it (codes, fee reminders); push set up with the app in Stage 2 and reused after.
+- **Money integrity:** from Stage 1 on (the fees and accounting plan), anything that moves money posts a balanced ledger entry, and tests check that the trial balance always balances. Posted entries are never edited.
 - **Facilitator, not teacher:** all interface text and documents say "facilitator".
 - **Translation:** every new string goes into translation files.
 - **Pilot feedback:** after each stage ships, collect pilot feedback before designing the next stage, and update the PRD if the feedback changes it.

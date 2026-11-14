@@ -215,7 +215,7 @@ There are exactly five named paths, and none uses a bypass role. No role availab
    - `identity_schools_for_user(user_id) -> (school_id, subject_kind)`: for `/me` and the school picker.
 
    Binding rows are then written school by school inside `CurrentSchool::run`, under RLS like any other write. **The complete list of cross-school reads is five `SECURITY DEFINER` functions:** `identity_contact_known`, `identity_matches_for_contact`, `identity_schools_for_user`, `support_grants_active`, `owner_usage_counts`. Each has a pinned `search_path` and is owned by `sms_definer`. Adding a sixth function, or a `definer_lookup` policy on a new table, is a migration the reviewer cannot miss, and tests assert both lists.
-3. **Owner usage counts.** A fifth definer function, `owner_usage_counts() -> (school_id, students, staff, active_users)`, returns counts only (`sms_sent` is added in Stage 2, when SMS metering arrives). The owner panel can read nothing else about a school, so it cannot show student data.
+3. **Owner usage counts.** A fifth definer function, `owner_usage_counts() -> (school_id, students, staff, active_users)`, returns counts only (`sms_sent` is added with Stage 1's fees and accounting plan, when SMS fee reminders and metering arrive). The owner panel can read nothing else about a school, so it cannot show student data.
 4. **Scheduled work across schools.** `ForEachSchool::dispatch(SomeSchoolJob::class)` reads the global `schools` table and queues one job per active school.
 
 5. **Which schools have granted support access right now.** (Paths 3 and 5 are callable only from the owner panel's namespace, `Platform\Owner`; arch test on the function names.) `support_grants_active() -> (school_id, expires_at)`, a fourth definer function, feeds the "Open school" link in the owner panel.
@@ -335,7 +335,7 @@ No generic `lookups` table.
 
 **Plain settings.** `school_settings (school_id, key, value jsonb)`. Each module registers its keys with a type, default and validator in `module.php`; reading an unregistered key throws. Changes are audited. Use for switches and simple values: period attendance on/off, diary release time, loan period, expense approval threshold.
 
-**Module switches.** `school_modules (school_id, module_key, enabled_at)`, a tenant table, with a `module:fees` route middleware. Introduced on Stage 2's first day, with `school_settings`.
+**Module switches.** `school_modules (school_id, module_key, enabled_at)`, a tenant table, with a `module:fees` route middleware. Introduced on the first day of Stage 1's fees and accounting plan, with `school_settings` (O26).
 
 **Effective-dated rules.** Never in `school_settings`. One pattern, reused:
 
@@ -452,7 +452,7 @@ The pilot school's 2027 admission form and questionnaire (`docs/admission/`) set
   - **Health and support**: the admission form's allergies and questionnaire Part A (learning support, health, medication, sensitivities, emotional well-being). Stored **encrypted** (encrypted cast on its own column, `health_answers`, not in `answers`). Seen only with `people.student.health.view`: school admin, principal, and a facilitator **for the students of the sections they are class facilitator of**. Every read is audited (`people.student.health.viewed`). Allergies show as a warning badge (yes/no only, never the details) on the student for every staff member who may view the student (O25); the details stay health information.
   - **Partnership** (Part B: communication, expectations, feedback, contributions): school admin and principal (`people.student.partnership.view`).
   - **Child profile** (Part C: goals, comfort, routines, food, ECCD toileting and rest): anyone who may view the student.
-- Interests, the document checklist and uploads, and the undertaking's enrolment period are **not** in Stage 1: interests and documents arrive with Admissions (Stage 5), the enrolment period with Fees (Stage 2).
+- Interests, the document checklist and uploads, and the undertaking's enrolment period are **not** in the foundation plan: interests and documents arrive with Admissions (Stage 5), the enrolment period with Fees (Stage 1's fees and accounting plan, O26).
 
 ## 4. The accounting ledger
 
@@ -711,7 +711,7 @@ Check: a table-driven test of the conflict rule (clock skew, ties, replays, late
 
 - **Shape**: `/api/v1/schools/{school}/<module>/...`, the school id in the path, plus the school-less `/api/v1/auth/*` and `/api/v1/me`. The path makes the tenant explicit in every log line and makes switching schools stateless.
 - **Versioning**: major version in the URL. Within `v1` only additive changes. The app sends `X-App-Version`; the server can answer `426` with a minimum version, so an old app is told to update instead of misbehaving. A `v2` route file is added per module only when a breaking change is unavoidable, and `v1` stays until usage stops.
-- **Contract** (from Stage 2, or earlier if the API outgrows Stage 1's handful of endpoints): an OpenAPI document generated from the Laravel routes, requests and resources, committed to the repo; the Dart API client is generated from it. CI fails if the generated spec differs from the committed one, which turns an accidental API change into a visible diff **(verify the generator at build)**.
+- **Contract** (from Stage 2, when the mobile app's endpoints arrive under O26, or earlier if the API outgrows its first handful of endpoints): an OpenAPI document generated from the Laravel routes, requests and resources, committed to the repo; the Dart API client is generated from it. CI fails if the generated spec differs from the committed one, which turns an accidental API change into a visible diff **(verify the generator at build)**.
 - **Auth**: Sanctum personal access tokens, one per device, obtained by OTP. Tokens carry no roles; roles and school status are recomputed per request (as the plan already requires). Users can list and revoke devices. Rate limits on OTP per identifier and per IP.
 - **Authorisation**: every route declares a permission (`->can('fees.payment.verify')`). A route-walking test fails on any route under `/schools/{school}` that has none.
 - **Ids**: UUIDs everywhere. Creates accept a client-supplied `id`; repeating the request returns the existing resource. That covers idempotency for creates.
@@ -859,7 +859,7 @@ A new module passes or fails these without anyone writing a test for it. That is
 - **`ledger:verify`** is the same checker used by tests, nightly in production, and the close checklist.
 - **Posting recipes** are pure and unit-tested with worked examples that the accountant can read (given this invoice, expect these lines).
 - **Payroll**: golden-file tests from the school's real months; boundary tests at every slab edge and ceiling; proration tables for joiners, leavers and unpaid leave; a test that a locked run's totals are unchanged after every rule and salary is edited.
-- **Mutation testing** on `Ledger`, `Payroll` calculators, `Fees` allocation and `Money` **(verify tooling at build)**, introduced with Stage 2's money code: a surviving mutant in these namespaces fails CI.
+- **Mutation testing** on `Ledger`, `Payroll` calculators, `Fees` allocation and `Money` **(verify tooling at build)**, introduced with Stage 1's money code (the fees and accounting plan, O26): a surviving mutant in these namespaces fails CI.
 
 ### 10.4 Sync and API
 
@@ -902,6 +902,7 @@ CI runs everything on every push; nothing merges red. That includes **Larastan (
   - **O23 (2026-11-14):** dzongkhag is chosen from the 20 dzongkhags; gewog and village are typed. Gender keeps Other alongside Male and Female.
   - **O24 (2026-11-14):** the add-student form may enrol into a section of the current year or of an upcoming year (admission season before the year starts); the enrolment date must fall within the chosen section's year.
   - **O25 (2026-11-14):** the allergy badge (that a note exists, not what it says) is shown to every staff member who may view the student, so subject facilitators know too. The allergy details and the rest of the health answers keep the O21 rule.
+  - **O26 (2026-11-15):** the stages change. The mobile app (the Stage 1 plan's Tasks 17–20) moves to Stage 2 with attendance, staff leave, parent payment proof and push. Fees, the ledger core and full accounting move into Stage 1, in their own plan after a design that drafts defaults for the open fee rules (PRD §8a, §8b) for the owner to confirm. Payroll alone stays in Stage 3. The architecture is unchanged; only when each part arrives moves (§13).
   - **O6 (reversed 2026-11-13):** the owner first said not to install Laravel Boost, then reversed it the same day. Boost is installed as a dev package (`laravel/boost`, `--dev`) for its MCP tools. `backend/AGENTS.md` and `backend/CLAUDE.md` stay the project's own rules; Boost never regenerates them (do not run `boost:install` or `boost:update`). A root `artisan` shim forwards to `backend/artisan` so the Claude Code plugin's `php artisan boost:mcp` works from the repo root.
 - Uploads: type and size limits, images re-encoded on the server, documents served as downloads, never inline from the app's origin.
 - Support access: time-limited grant, `support` role, every request audited; the owner panel otherwise has no route to school data and no database path to it (§2.4).
@@ -951,7 +952,7 @@ CI runs everything on every push; nothing merges red. That includes **Larastan (
 | 18 | No formula language in payroll | Schools vary; formulas are flexible | A formula typed by a school is untested code running on salaries. A handful of tested methods covers statutory shapes; a new shape is a reviewed change. |
 | 19 | No polymorphic relations except two value-reference logs | Laravel morphs are convenient for attachments and comments | A morph cannot carry a composite FK, so it is the one hole in layer 3 of tenancy. |
 | 20 | Custom fields limited to three entities in a `jsonb` column | Schools will ask for more | Unbounded custom fields become an untyped second schema. Anything that drives logic deserves a column. |
-| 21 | Point-in-time recovery from go-live, not the roadmap's daily backups | More setup for a pilot of one school | From Stage 2 the system is the books. A daily backup can lose a day of confirmed fee payments that exist nowhere else; the school would have to re-verify them from bank statements. |
+| 21 | Point-in-time recovery from go-live, not the roadmap's daily backups | More setup for a pilot of one school | From Stage 1's fees and accounting plan the system is the books (O26). A daily backup can lose a day of confirmed fee payments that exist nowhere else; the school would have to re-verify them from bank statements. |
 | 22 | Submission-file retention: supported by setting, default keep, owner decides | Deleting is cheaper; keeping is safer | About 14 GB a year per average school and 2.9 TB a year at 200 schools. Deleting homework photos a year after marking is an option the owner can switch on; the architecture does not choose. |
 | 23 | Virtual year-end close, no closing journals | Auditors may expect closing entries | Fewer immutable postings to reverse when a period is reopened. Provisional on the accountant; adding closing entries later is additive. |
 
@@ -960,6 +961,8 @@ CI runs everything on every push; nothing merges red. That includes **Larastan (
 ## 13. Changes to the Stage 1 plan
 
 **Approved 2026-11-12; being applied to the Stage 1 plan.** The test for what goes into Stage 1: would adding it later mean migrating live pilot data or touching every module? If yes, it is in Stage 1. If no, it arrives the first time a stage needs it.
+
+**O26 (2026-11-15):** "Stage 1" below means the foundation plan. Its Flutter parts (the Flutter models in item 3, the Flutter rename in item 12, the `lib/features/...` layout in item 16) now land with Tasks 18–20 in Stage 2. Items that arrive "at first use" in fees and the ledger now arrive in Stage 1's fees and accounting plan.
 
 **In Stage 1**
 
@@ -980,16 +983,16 @@ CI runs everything on every push; nothing merges red. That includes **Larastan (
 15. **Sensitive data.** Encrypt CID with a blind-index column; purge the import's stored rows after commit.
 16. **Small items.** Guardian de-duplication by a unique index; enum-check macro; Flutter `lib/features/...` layout; Stage 1A backups become continuous WAL archiving with point-in-time recovery and a scheduled restore drill.
 
-**Introduced at first use, not in Stage 1**
+**Introduced at first use, not in the foundation plan**
 
 | Item | Arrives in |
 |------|-----------|
-| `school_settings`, `school_modules` | Stage 2, day one |
-| `idempotency_keys`, `document_counters` (receipts, journals) | Stage 2 (fees and ledger) |
+| `school_settings`, `school_modules` | Stage 1, day one of the fees and accounting plan |
+| `idempotency_keys`, `document_counters` (receipts, journals) | Stage 1, the fees and accounting plan |
 | `sync_counters`, Drift on the phone, attendance sync | Stage 2 (attendance) |
-| `ForEachSchool` fan-out for scheduled work | Stage 2 (reminders) |
-| Mutation testing | Stage 2 (money code) |
-| Generated OpenAPI spec and Dart client | When the API outgrows Stage 1's handful of endpoints |
+| `ForEachSchool` fan-out for scheduled work | Stage 1, the fees and accounting plan (fee reminders) |
+| Mutation testing | Stage 1, the fees and accounting plan (money code) |
+| Generated OpenAPI spec and Dart client | Stage 2, with the mobile app, or earlier if the API outgrows its first handful of endpoints |
 | Custom fields | Stage 5 (admissions) |
 
 **Cost.** Stage 1 grows from the roadmap's 1–2 weeks of building to an estimated **2–3 weeks** (an estimate, not a measurement). When the plan was rewritten task by task (22 tasks), its own sizing came to about 19 build days; after the owner rejected Filament (hand-written screens), about 21 build days, so the roadmap now says **4–5 weeks**. Items 2–9 change the shape of every table, so after the pilot has data they would mean a live migration; items 10–14 are what let Stages 2–5 inherit their guard rails. With no deadline, this is the cheapest point to pay. The roadmap's "in real use by ~week 4–5" moves to about week 5–6.

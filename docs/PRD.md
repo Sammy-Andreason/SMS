@@ -1,6 +1,6 @@
 # School Management System — Product Requirements Document
 
-**Status:** Draft v2, 2026-11-12. v2 adds Accounting (§7.10), HR (§7.11) and the Class diary (§7.9), and reorders the stages (§8). v1 (2026-11-08) was approved; the v2 additions are not yet approved.
+**Status:** Draft v2, 2026-11-12; stages revised 2026-11-15 by owner decision O26 (§8). v2 adds Accounting (§7.10), HR (§7.11) and the Class diary (§7.9), and reorders the stages (§8). v1 (2026-11-08) was approved; the v2 additions are not yet approved.
 **Owner:** Sam
 **Market:** Private and government schools in Bhutan, 200–1,500 students
 **Pilot:** One private school, ~150 students, ELC to Grade 7
@@ -104,7 +104,7 @@ Rules:
 - **Adding a student** is done in steps that follow the paper form: student, previous education, parents, address, emergency contacts, class and office use, questionnaire, then review and save. Each step is checked before moving on, and nothing is saved until the final step. The questionnaire can be skipped and filled in later. The class can be in the current year or in the coming year, so admissions can start before the year begins.
 - **Later:**
   - Interests, the document checklist and uploads come with Admissions (Stage 5).
-  - The enrolment period (full year or one term) comes with Fees (Stage 2).
+  - The enrolment period (full year or one term) comes with Fees (Stage 1, the fees and accounting plan).
   - Each school choosing its own fields comes with Admissions (Stage 5).
 
 ### 6.2 Login
@@ -152,10 +152,10 @@ Rules:
 - A fee head can apply to all students or only to some (e.g. hostel for boarders, enrichment program for enrolled students only).
 - **Fee plans** are chosen per student: annual, half-yearly or monthly. The system generates what is due and when for each student.
 - **Status at a glance:** paid, due, overdue, by student, class and school.
-- **Payment proof:** the parent, in the app, picks the child, enters the amount and the mBoB/MPay journal number, and attaches the screenshot. This creates a "claimed payment".
+- **Payment proof:** the parent, in the app, picks the child, enters the amount and the mBoB/MPay journal number, and attaches the screenshot. This creates a "claimed payment". Payment proof comes with the app in Stage 2; until then accounts records each payment on the web with its journal number (O26).
 - **Verification queue:** accounts sees all claimed payments, checks each against the bank statement, and confirms or rejects it in one step. Confirmed payments update the student's balance and issue a receipt. Duplicate journal numbers are flagged.
 - Accounts can also record a payment directly (cash or a transfer reported another way).
-- **Reminders** go out automatically to parents with overdue fees on a schedule each school sets, by SMS and push.
+- **Reminders** go out automatically to parents with overdue fees on a schedule each school sets, by SMS and push (push from Stage 2, with the app).
 - Reports: collections by period, outstanding by class, individual student statements.
 - **Posts to the books (§7.10):** generated dues, concessions, confirmed payments, refunds and write-offs each post a ledger entry automatically. Accounts never re-types a fee into the books.
 
@@ -291,19 +291,19 @@ Code is written by Claude; the owner reviews each stage, makes the decisions, te
 
 | Stage | Contents |
 |-------|----------|
-| 1 | Platform foundation: multi-school setup, roles and login, school setup (academic year, classes, sections, subjects, staff), students, enrolments and parents, Excel import, mobile app shell |
-| 2 | Attendance (students and staff), staff leave and records, Fees, and the Ledger that fees post to |
-| 3 | Accounting and Payroll: expenses and payables, bank reconciliation, financial reports, month-end close, payroll |
+| 1 | Foundation, Fees and Accounting. The foundation: multi-school setup, roles and login, school setup (academic year, classes, sections, subjects, staff), students, enrolments and parents, Excel import. Then Fees, the Ledger that fees post to, and Accounting: expenses and payables, bank reconciliation, financial reports, month-end close. All on the staff web |
+| 2 | Attendance (students and staff), staff leave and records, and the Mobile app (sign-in, home screens, parent payment proof, push notifications) |
+| 3 | Payroll |
 | 4 | Timetable, Assignments and Class diary, Results |
 | 5 | Library, Admissions, Enrichment programs, Appraisal and recruitment |
 
 Note: Admissions ships in stage 5, so until then new students are added by staff directly or by import.
 
-Why this order: the ledger ships with Fees so the books are complete from the first fee, with nothing to back-fill. The rest of accounting and payroll come next because money is the school's biggest pain after attendance. Teaching modules follow; payroll's parallel run can overlap them.
+Why this order (owner decision O26, 2026-11-15): fees and accounting work on the staff web alone, so they come first. The ledger ships with Fees, so the books are complete from the first fee, with nothing to back-fill. Attendance needs the mobile app, so the two ship together in Stage 2, and parent payment proof, push notifications and absence alerts arrive with the app. Payroll follows. Teaching modules come next; payroll's parallel run can overlap them.
 
-## 8a. Open questions for the Stage 2 design
+## 8a. Open questions for the fees and accounting design
 
-To be answered by the owner before Stage 2 is designed. Stage 1 does not depend on them, because fees will hang off the per-year enrolment record.
+To be answered by the owner before the fees and accounting design (Stage 1's second plan). Claude drafts that design with sensible defaults and marks each of these rules for the owner to confirm before any code (O26). The foundation plan does not depend on them, because fees will hang off the per-year enrolment record.
 
 - **Fee pricing:** does each plan (annual, half-yearly, monthly) have its own price, e.g. an annual discount, or is the annual amount split?
 - **Per-student fee heads:** e.g. hostel and mess only for boarders.
@@ -315,7 +315,7 @@ To be answered by the owner before Stage 2 is designed. Stage 1 does not depend 
 
 ## 8b. Questions for the school's accountant
 
-Needed before the Accounting and Payroll design. Stage 2's ledger needs the first two.
+The fees and accounting design (Stage 1) needs the chart of accounts, the financial year, the banks, the reports and the expense approvals. Leave rules are needed before Stage 2; payroll rates and payroll approvals before Stage 3.
 
 - **Chart of accounts:** the school's current one, or approval of a standard school template.
 - **Financial year** and how the books are kept today (which package or spreadsheet), so opening balances can be brought in.

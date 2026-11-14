@@ -1,7 +1,13 @@
-# Handoff: continue Stage 1 at Task 12
+# Handoff: finish Stage 1's foundation plan, then fees and accounting
 
-**Written:** 2026-11-13 (evening), at the end of the session that built O1 and Tasks 10–11.
-**Next session's job:** build **Task 14 (student, guardian, section-change and promotion screens)**, then continue as the owner directs. Ask the owner how far to go before starting. This session did O1, Tasks 10–13, the owner-decisions task (§3), `/simplify` and two Fable batch reviews.
+**Written:** 2026-11-13 (evening). **Updated:** 2026-11-15 for owner decision O26 (the stages change; see `docs/ROADMAP.md`).
+**Where things stand:** Tasks 1–14 (with 14a) are done (2026-11-14). **Task 15 (owner area and support access) is in progress.**
+**Next, in this order (O26):**
+1. Finish Task 15, then Task 16 (Excel import), then Task 21 (the two-school demo seed, without its `/me` and `/children` checks).
+2. Draft the fees and accounting design (fees, the ledger core and full accounting, PRD §7.2 and §7.10). Use sensible defaults, and mark each open rule from PRD §8a and §8b for the owner to confirm. No code before the owner confirms.
+3. Write that design's own Stage 1 plan, then build it.
+
+The mobile app (the plan's Tasks 17–20) is Stage 2 now, with attendance and staff leave. Ask the owner how far to go before starting.
 
 ## 0. Before anything else
 
@@ -9,11 +15,11 @@
    - Laravel Boost's MCP server runs through the root `artisan` shim; **restart Claude Code once** so the plugin connects.
 2. **Check the tree is clean and green:**
    ```bash
-   git status --short        # expect only ?? .playwright-mcp/
+   git status --short        # expect only ?? .playwright-mcp/ and ?? docs/admission/
    git log --oneline -3
    cd backend && composer test && composer test -- --parallel && composer analyse && vendor/bin/pint --test
    ```
-   At handoff there are **795 tests passing**, serial and parallel. PHPStan max: 0 errors. Pint: clean. The dev DB `sms` has every migration run.
+   At the end of Task 14 there were **875 tests passing**, serial and parallel. PHPStan max: 0 errors. Pint: clean. The dev DB `sms` has every migration run.
 3. **The CI install fix is done** (`9ecb5c0`). The job sets `APP_ENV: testing` and a test `CID_HMAC_KEY` before `composer install`. The env-file and migrate steps use `APP_ENV: local`, so the plain migrate really targets `sms`.
 4. **CI has never run.** It needs one push and one green run on Postgres 17 *and* latest (18). Two guard-rail checks read text that Postgres prints, so watch the first run on `latest`.
 
@@ -21,14 +27,14 @@
 
 | File | Why |
 |------|-----|
-| `docs/superpowers/plans/2026-11-08-stage-1-foundation.md` | **The plan.** Tasks 1–11 are ticked; Task 12 is next. |
-| `docs/ARCHITECTURE.md` | Binding spec; ARCHITECTURE wins over the plan. Note §1.2 (modules may read core-module models), §3.6 (leaving, class correction) and §11 (owner decisions O1–O10). |
-| `.superpowers/sdd/2026-11-08-stage-1-foundation/globals.md` | Short summary of what exists in code, and the binding constraints. Give it to every implementer. It now covers Tasks 10–13. |
-| `.superpowers/sdd/2026-11-08-stage-1-foundation/progress.md` | The ledger: every ruling, every deferred minor, and the carries. Tasks 1–11 have `complete` lines. |
-| `.superpowers/sdd/2026-11-08-stage-1-foundation/final-review-2-report.md`, `final-fix-2-report.md`, `final-rereview-2-report.md` | The O1 + Tasks 10–11 batch review, its fixes, and what is left open. |
+| `docs/superpowers/plans/2026-11-08-stage-1-foundation.md` | **The plan.** Tasks 1–14 and 14a are ticked; Task 15 is in progress. Tasks 17–20 are marked as moved to Stage 2 (O26). |
+| `docs/ARCHITECTURE.md` | Binding spec; ARCHITECTURE wins over the plan. Note §1.2 (modules may read core-module models), §3.6 (leaving, class correction), §11 (owner decisions O1–O26) and §13 (what arrives when). |
+| `.superpowers/sdd/2026-11-08-stage-1-foundation/globals.md` | Short summary of what exists in code, and the binding constraints. Give it to every implementer. |
+| `.superpowers/sdd/2026-11-08-stage-1-foundation/progress.md` | The ledger: every ruling, every deferred minor, and the carries. |
+| `.superpowers/sdd/2026-11-08-stage-1-foundation/final-review-*-report.md`, `final-fix-*-report.md`, `final-rereview-*-report.md` | The batch reviews, their fixes, and what is left open. |
 | `docs/PRD.md`, `docs/ROADMAP.md` | Product scope and stage dates. The roadmap's Stage 1 Progress block is current. |
 
-`.superpowers/` is git-ignored scratch, so it isn't in commits. Don't delete it; it holds the ledger for Tasks 12–21.
+`.superpowers/` is git-ignored scratch, so it isn't in commits. Don't delete it; it holds the ledger for the rest of the plan.
 
 ## 2. Decisions already made (don't re-ask)
 
@@ -52,6 +58,9 @@
   - **O10:** CID is free text: spaces stripped, at most 32 characters.
   - **O11–O16:** see §3 and ARCHITECTURE §11.
   - **O17–O19 (2026-11-14):** Restore for archived staff, classes and subjects; closed-year sections are editable or voidable only by a school admin (`school.section.edit_closed`); archiving yourself or dropping your own admin role shows a warning, then is allowed (the last-admin rule still refuses).
+  - **O20–O25 (2026-11-14):** the student record follows the pilot's admission form; health information for the admin, principal and class facilitator only; up to three guardians in fixed roles; dzongkhag from a list; enrolling into an upcoming year; the allergy badge for every staff viewer (ARCHITECTURE §11).
+  - **O26 (2026-11-15):** the mobile app (Tasks 17–20) moves to Stage 2; fees, the ledger core and full accounting move into Stage 1 in their own plan; payroll alone stays in Stage 3. In Stage 1 accounts staff record payments on the web; parent payment proof comes with the app (ROADMAP, ARCHITECTURE §11).
+  - **Controller rulings (2026-11-15):** Stage 1 is the foundation plan (Tasks 1–16, 21) plus a fees and accounting plan. Go-live (Stage 1A) can follow the foundation plan. Task 21 keeps the shared guardian in the seed but drops its `/me` and `/children` checks; they move to Stage 2 with Task 17.
 - **Locked from earlier:**
   - Postgres 17 locally;
   - "facilitator", never "teacher" (an arch test bans it);
@@ -72,25 +81,13 @@ Report: `.superpowers/sdd/2026-11-08-stage-1-foundation/task-od-report.md`. Thre
 
 ## 4. Carries into upcoming tasks
 
-- **Task 14 (student and guardian screens):**
-  - confirm before reusing a guardian (O8);
-  - enrol and promotion screens pass an explicit date within the year;
-  - `PromoteYear` returns only a count, so the screen needs the skipped students (M12);
-  - the leave/enrol race: lock the student row (N2);
-  - test `SaveGuardian`'s update-collision branch (M10);
-  - a guardian with no remaining children keeps the parent role;
-  - several primary guardians per student (M11);
-  - kit: sorting on a joined column; the first users are the student lists and sections ordered by class (final-review-3 M9);
-  - test tidy:
-    - WebLoginTest sends the guest session cookie (`withCookie`) and asserts the session id changed (final-rereview-3 M13/N4);
-    - the forms permission walk tries every role that lacks the permission (N2);
-    - the `s/*` route exemption matches the URI, not only the name (N3);
-  - the first table screen of Task 14 gets a browser pass (dedicated port, kill by pid).
+The Task 14 carries were taken up in Task 14; anything deferred is in the ledger.
+
 - **Task 15 (owner area and support access):**
   - the first test pins the Support branch of `AccessContext::isStaff()`; without it, support gets 403 everywhere (final-rereview-3 N1);
   - final-review-3 M12;
   - schools reached only through a support grant must appear in the chooser and switcher (`StaffSchools`).
-- **Task 17:** the general API throttle (finding M14 of the first review).
+- **Task 17 (now Stage 2, O26):** the general API throttle (finding M14 of the first review).
 - **Stage 1A:**
   - after-response work relies on PHP-FPM `fastcgi_finish_request`;
   - production php.ini sets `zend.exception_ignore_args=On` (also set at boot now);
@@ -98,11 +95,12 @@ Report: `.superpowers/sdd/2026-11-08-stage-1-foundation/task-od-report.md`. Thre
   - a deploy-time check that Postgres is 16 or newer (the kit's cursor guard uses `pg_input_is_valid`);
   - on any database seeded before Task 14.1, clean up students with more than one primary guardian before running `2026_11_21_000001_allow_one_primary_guardian_per_student` (its unique index fails on such rows; there is no data step; final-review-4 N6).
 
-## 5. Still open (not needed for Task 14)
+## 5. Still open
 
-- **Stage 2:** fee rules (PRD §8a), the accountant's answers (PRD §8b; letter in `docs/questions-for-accountant.md`), and who pays for SMS.
+- **Stage 1, on the critical path now (O26):** fee rules (PRD §8a), the accountant's answers (PRD §8b; letter in `docs/questions-for-accountant.md`), and who pays for SMS. The fees and accounting design drafts defaults for each, for the owner to confirm.
 - **Stage 1A:** hosting provider, whether data must stay in Bhutan, the SMS provider, and when to upgrade local Postgres to 18.
-- Whether Nazhoen Pelri School is the pilot (assumed).
+- **Stage 2:** leave rules (PRD §8b). **Stage 3:** payroll rates and one real month of payroll.
+- Which school is the pilot (one is assumed; the docs don't name it).
 
 ## 6. Useful context
 
