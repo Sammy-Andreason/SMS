@@ -59,7 +59,7 @@ final class ActsInSchool
     {
         $user ??= self::userWithRole($school, Role::Principal);
         self::signedIn($school, $user);
-        app()->instance(AccessContext::class, new AccessContext($user->id, [Role::Support], null, [], null, app(PermissionRegistry::class)));
+        app()->instance(AccessContext::class, AccessContext::support($user->id, app(PermissionRegistry::class)));
 
         return $user;
     }

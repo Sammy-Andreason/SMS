@@ -29,8 +29,7 @@ use Symfony\Component\HttpFoundation\Response;
  *  1. sets CurrentSchool to the requested school (outside any transaction);
  *  2. resolves the user's roles there (SchoolAccess); with none, answers 403 school.forbidden;
  *  3. binds the AccessContext the permission gates read, puts the School model on the route and the user id
- *     into the log context, audits a request made as Support only
- *     (AuditSupportRequests), then runs the request;
+ *     into the log context, audits a request made as support (AuditSupportRequests), then runs the request;
  *  4. afterwards (and on the 403) forgets the context and puts the previous school back (none, in a request).
  *
  * A malformed id, an unknown school, an inactive one and one the user has no role in all get the same 403
@@ -79,8 +78,11 @@ final readonly class ResolveSchool
 
                 $this->container->instance(AccessContext::class, $access);
 
-                // A request under support only is audited, whatever happens to it next.
-                $response = $this->supportRequests->handle($request, $next);
+                // Before anything else can refuse it: a support request is audited even when it is then refused.
+
+                $this->supportRequests->record($request);
+
+                $response = $next($request);
 
                 return $response instanceof Response ? $response : throw new LogicException('Expected a response.');
             } finally {

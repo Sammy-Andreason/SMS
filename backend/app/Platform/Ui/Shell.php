@@ -58,7 +58,7 @@ final readonly class Shell
             personName: $person,
             personInitials: self::initials($person),
             canSwitchSchool: $this->staffSchools->hasOtherThan($user, $school),
-            ownerAreaUrl: $user->is_platform_owner ? route('owner.schools') : null,
+            ownerAreaUrl: $access->isSupportOnly() ? route('owner.schools') : null,
         );
     }
 

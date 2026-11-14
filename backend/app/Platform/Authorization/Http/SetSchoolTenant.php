@@ -28,9 +28,8 @@ use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
  *  2. sets CurrentSchool (and so the RLS setting), outside any transaction;
  *  3. resolves the user's roles there (SchoolAccess); with no staff role or support (a parent or a student has
  *     neither), or an inactive school, answers 403;
- *  4. binds the AccessContext the permission gates read, and puts the School on the route and the user id into
- *     the log context;
- *  4a. audits the request when its only role is Support (AuditSupportRequests), before anything else can refuse it;
+ *  4. binds the AccessContext the permission gates read, puts the School on the route and the user id into
+ *     the log context, and audits a request made as support (AuditSupportRequests);
  *  5. clears all of it when the request ends.
  *
  * It is also Livewire persistent middleware (AppServiceProvider), with the route's `can:`: every Livewire update
@@ -82,8 +81,11 @@ final readonly class SetSchoolTenant
         // A route or component that type-hints School gets this one; SubstituteBindings leaves it alone.
         $request->route()?->setParameter('school', $school);
 
-        // A request under support only is audited, whatever happens to it next.
-        $response = $this->supportRequests->handle($request, $next);
+        // Before anything else can refuse it: a support request is audited even when it is then refused.
+
+        $this->supportRequests->record($request);
+
+        $response = $next($request);
 
         return $response instanceof Response ? $response : throw new \LogicException('Expected a response.');
     }

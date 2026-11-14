@@ -7,7 +7,6 @@ namespace App\Platform\Audit;
 use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Audit\Models\PlatformAuditEvent;
 use App\Platform\Authorization\AccessContext;
-use App\Platform\Authorization\Role;
 use App\Platform\Identity\Models\User;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\MissingSchoolContext;
@@ -69,7 +68,7 @@ class AuditWriter
      */
     private function fields(string $action, ?Model $subject, ?array $before, ?array $after, ?string $reason): array
     {
-        $access = app()->bound(AccessContext::class) ? app(AccessContext::class) : null;
+        $access = AccessContext::current();
         $inJob = AuditContext::inJob();
         $channel = Context::getHidden(AuditContext::CHANNEL_KEY);
         $requestId = Context::get('request_id');
@@ -79,7 +78,7 @@ class AuditWriter
 
         $via = match (true) {
             $inJob => AuditVia::Job,
-            $access !== null && $access->roles === [Role::Support] => AuditVia::Support,
+            $access?->isSupportOnly() === true => AuditVia::Support,
             $channel === 'api' => AuditVia::Api,
             $channel === 'web' => AuditVia::Web,
             default => AuditVia::Console,

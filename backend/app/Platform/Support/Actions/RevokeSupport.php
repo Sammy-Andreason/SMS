@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace App\Platform\Support\Actions;
 
+use App\Platform\Authorization\AccessContext;
 use App\Platform\Support\Models\SupportGrant;
 use App\Platform\Tenancy\CurrentSchool;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -20,7 +22,9 @@ final readonly class RevokeSupport
     public function handle(SupportGrant $grant): void
     {
         $this->current->require();
-        GrantSupport::authorize();
+        if (! AccessContext::currentCan(GrantSupport::PERMISSION)) {
+            throw new AuthorizationException;
+        }
 
         DB::transaction(function () use ($grant): void {
             $stored = SupportGrant::query()->whereKey($grant->id)->lockForUpdate()->firstOrFail();

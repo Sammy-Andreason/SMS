@@ -31,7 +31,10 @@ final readonly class GrantSupport
     public function handle(int|string $hours): SupportGrant
     {
         $this->current->require();
-        $user = self::authorize();
+        $user = Auth::user();
+        if (! AccessContext::currentCan(self::PERMISSION) || ! $user instanceof User) {
+            throw new AuthorizationException;
+        }
 
         $hours = is_string($hours) && ctype_digit($hours) ? (int) $hours : $hours;
         if (! is_int($hours) || ! in_array($hours, SupportGrant::DURATIONS, true)) {
@@ -54,24 +57,11 @@ final readonly class GrantSupport
             });
         } catch (UniqueConstraintViolationException $e) {
             // Another admin's grant went in between this one's stamping and its insert (no row to lock yet).
-            if (Violation::constraint($e) === 'support_grants_one_open') {
+            if (Violation::is($e, 'support_grants_one_open')) {
                 throw new FieldError('hours', 'support.access.grant_raced');
             }
 
             throw $e;
         }
-    }
-
-    /** The signed-in user, if the request's access here may manage support grants. */
-    public static function authorize(): User
-    {
-        $user = Auth::user();
-        $access = AccessContext::current();
-
-        if (! $user instanceof User || $access === null || $access->userId !== $user->id || ! $access->can(self::PERMISSION)) {
-            throw new AuthorizationException;
-        }
-
-        return $user;
     }
 }

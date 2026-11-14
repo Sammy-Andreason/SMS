@@ -80,7 +80,7 @@ final readonly class CreateSchool
         } catch (UniqueConstraintViolationException $e) {
             // Another request took the slug between the check and the insert; answer as the check would have. Known
             // by the constraint, or, should it ever be renamed, by the key Postgres names (`Key (slug)=...`).
-            if (Violation::constraint($e) === 'schools_slug_unique' || str_contains($e->getMessage(), 'Key (slug)=')) {
+            if (Violation::is($e, 'schools_slug_unique') || str_contains($e->getMessage(), 'Key (slug)=')) {
                 throw new FieldError('slug', 'owner.school.slug_taken');
             }
 

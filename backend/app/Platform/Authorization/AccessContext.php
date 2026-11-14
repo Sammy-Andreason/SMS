@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Platform\Authorization;
 
+use Illuminate\Support\Facades\Auth;
+
 /**
  * What the signed-in user is in the current school, for this request only. Built by SchoolAccess and bound
  * in the container by ResolveSchool; never cached across requests.
@@ -37,6 +39,23 @@ final readonly class AccessContext
         return new self($userId, [], null, [], null, $permissions);
     }
 
+    /** A platform owner's access under a support grant: Support, and nothing else (SchoolAccess). */
+    public static function support(string $userId, PermissionRegistry $permissions): self
+    {
+        return new self($userId, [Role::Support], null, [], null, $permissions);
+    }
+
+    /**
+     * Whether the request's access belongs to the signed-in user and grants $permission: the check an Action makes
+     * when it must refuse anyone else, a job or the console included (no access bound there).
+     */
+    public static function currentCan(string $permission): bool
+    {
+        $access = self::current();
+
+        return $access !== null && $access->userId === Auth::id() && $access->can($permission);
+    }
+
     public function hasAnyRole(): bool
     {
         return $this->roles !== [];
@@ -52,6 +71,12 @@ final readonly class AccessContext
         }
 
         return false;
+    }
+
+    /** Support and nothing else: a platform owner under a support grant. What `via = support` and the request audit key off. */
+    public function isSupportOnly(): bool
+    {
+        return $this->roles === [Role::Support];
     }
 
     public function has(Role $role): bool
