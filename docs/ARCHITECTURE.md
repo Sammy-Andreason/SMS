@@ -429,6 +429,31 @@ A private owner may run several branches and want one accountant across them or 
 - **The school stays the only boundary.** One accountant across branches already works today: one login, a staff binding in each school.
 - **Consolidated reports, when needed,** loop over the group's schools, each in its own context and each checking the user's permission there, then sum the per-school results. The hard part will be aligning charts of accounts (by `system_key` or code) and inter-branch eliminations, not tenancy.
 
+### 3.15 The student record and the admission questionnaire (owner decisions O20–O23)
+
+The pilot school's 2027 admission form and questionnaire (`docs/admission/`) set what a student record holds. Two layers, because each school's paperwork differs (PRD §7.1):
+
+**1. Core fields as columns** (every school has them; import, reports and later modules read them):
+- `students` adds:
+  - `nationality`;
+  - `passport_no` (encrypted, no index; expatriates; the CID column stays free text, O10);
+  - `emis_code` (partial `unique (school_id, emis_code)`);
+  - `religion`, `home_language`, `previous_school`, `previous_grade`;
+  - `application_date`, `application_no` (partial unique per school), `office_remarks`;
+  - a present and a permanent address, each `village`, `gewog` and `dzongkhag`. The dzongkhag is a code enum of the 20 dzongkhags (`Dzongkhag`, fixed reference data, §3.7); gewog and village are typed.
+- Gender keeps `male | female | other` (O23).
+- `student_emergency_contacts (student_id, name, relationship, phone)` is one or more rows. **Not** a contact for sign-in: these phones are never read by the identity lookups.
+- Guardians: the student form has three fixed slots, Father, Mother and Guardian (O22). `guardian_students` adds `role` (`enum_check` father|mother|guardian) with `unique (school_id, student_id, role)`, plus `relationship` (text; for the Guardian slot). `guardians` adds `occupation`, `work_address`, and a `cid` (CID or passport, free text, encrypted) with the blind index `cid_hash` and a partial `unique (school_id, cid_hash)`, used to reuse a parent across siblings like phone and email.
+
+**2. Questionnaire answers as data.** The questionnaire is long free text and differs by school, so it is not columns:
+- `student_questionnaires (student_id, definition, answers jsonb, completed_on, acknowledged_by, acknowledged_on)` holds one response per student per definition.
+- A definition is code (`App\Modules\People\Questionnaires\*`): a versioned list of sections and questions (yes/no/discuss, choice, multi-choice, text), with each **section tagged by sensitivity**. The first definition is the pilot's 2027 form. A per-school form builder is Stage 5 (Admissions).
+- Sensitivity, and who sees it (O21):
+  - **Health and support**: the admission form's allergies and questionnaire Part A (learning support, health, medication, sensitivities, emotional well-being). Stored **encrypted** (encrypted cast on its own column, `health_answers`, not in `answers`). Seen only with `people.student.health.view`: school admin, principal, and a facilitator **for the students of the sections they are class facilitator of**. Every read is audited (`people.student.health.viewed`). Allergies show as a warning badge on the student for anyone who may see health information.
+  - **Partnership** (Part B: communication, expectations, feedback, contributions): school admin and principal.
+  - **Child profile** (Part C: goals, comfort, routines, food, ECCD toileting and rest): anyone who may view the student.
+- Interests, the document checklist and uploads, and the undertaking's enrolment period are **not** in Stage 1: interests and documents arrive with Admissions (Stage 5), the enrolment period with Fees (Stage 2).
+
 ## 4. The accounting ledger
 
 Module `Ledger`. Depends only on Platform. Everything that moves money depends on it through `Poster`.
@@ -870,6 +895,10 @@ CI runs everything on every push; nothing merges red. That includes **Larastan (
   - **O17 (2026-11-14):** an archive can be undone. Archived staff, classes and subjects get a Restore action on their lists, under the same manage permission as Archive and behind a confirm (with a reason for staff). It clears `archived_at`, is audited as `.restored`, and a restored staff member's login is bound again, so their roles answer on their next request.
   - **O18 (2026-11-14):** the sections of a closed academic year can be renamed, given another class facilitator or voided by a school admin only (permission `school.section.edit_closed`, not support's, like O11 and O14). The Actions refuse anyone else, and a caller with no signed-in access; the screens show those rows read-only. Adding a section to a closed year stays refused for everyone.
   - **O19 (2026-11-14):** a school admin may archive their own staff record or remove their own school admin role when another admin exists: the screen warns that they will lose access and asks them to confirm first. The last-admin rule is unchanged and still refuses the last admin.
+  - **O20 (2026-11-14):** the student record follows the pilot's admission form: the core fields of its sections A, B, D, E, F and the office-use block, plus the questionnaire as data (§3.15). Interests, the document checklist and the enrolment period wait for Stages 5 and 2.
+  - **O21 (2026-11-14):** health and learning-support information is seen by the school admin, the principal and the student's class facilitator only (`people.student.health.view`); it is encrypted and every read is audited.
+  - **O22 (2026-11-14):** a student has up to three guardians in fixed roles, Father, Mother and Guardian; a guardian's CID or passport number is stored encrypted with a blind index.
+  - **O23 (2026-11-14):** dzongkhag is chosen from the 20 dzongkhags; gewog and village are typed. Gender keeps Other alongside Male and Female.
   - **O6 (reversed 2026-11-13):** the owner first said not to install Laravel Boost, then reversed it the same day. Boost is installed as a dev package (`laravel/boost`, `--dev`) for its MCP tools. `backend/AGENTS.md` and `backend/CLAUDE.md` stay the project's own rules; Boost never regenerates them (do not run `boost:install` or `boost:update`). A root `artisan` shim forwards to `backend/artisan` so the Claude Code plugin's `php artisan boost:mcp` works from the repo root.
 - Uploads: type and size limits, images re-encoded on the server, documents served as downloads, never inline from the app's origin.
 - Support access: time-limited grant, `support` role, every request audited; the owner panel otherwise has no route to school data and no database path to it (§2.4).

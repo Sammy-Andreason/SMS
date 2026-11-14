@@ -86,6 +86,26 @@ Rules:
 - At year-end the school promotes students to the next class in bulk (with exceptions for repeaters and leavers). History from earlier years is kept.
 - A student can change section mid-year; the change is dated.
 
+### 6.1b The student record [Call]
+- The record follows the school's admission form. For the pilot that is the 2027 form in `docs/admission/`.
+- **Student:**
+  - name, date of birth and gender;
+  - nationality, CID (or passport for expatriates) and EMIS code;
+  - religion and home language;
+  - previous school and grade;
+  - present and permanent address (village, gewog, dzongkhag);
+  - one or more emergency contacts;
+  - the office's application date, application number and remarks.
+- **Parents:** up to three, as Father, Mother and Guardian. Each has a name, CID or passport, occupation, work address, phone and email; the Guardian also has their relationship. Siblings share the same parent records.
+- **Questionnaire:** the parent questionnaire is kept on the student in three parts:
+  - **Health and support:** learning support, health, medication, sensitivities and well-being, plus the admission form's allergies. Only the school admin, the principal and the student's class facilitator see it; it is encrypted and every view is logged.
+  - **Partnership:** communication, expectations and feedback. The admin and the principal see it.
+  - **Child profile:** goals, routines, comfort, food and the preschool routines. Anyone who can see the student sees it.
+- **Later:**
+  - Interests, the document checklist and uploads come with Admissions (Stage 5).
+  - The enrolment period (full year or one term) comes with Fees (Stage 2).
+  - Each school choosing its own fields comes with Admissions (Stage 5).
+
 ### 6.2 Login
 - Sign-in with email + one-time code (OTP) by default.
 - SMS OTP to a phone number as the fallback for anyone without email.

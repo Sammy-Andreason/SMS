@@ -941,7 +941,85 @@ it('lets a principal view but not edit staff');
 
 ---
 
+### Task 14a: The student record from the admission form (added 2026-11-14)
+
+Spec: ARCHITECTURE §3.15 and owner decisions O20–O23. Source forms: `docs/admission/`.
+
+**Files:**
+- Create in `app/Modules/People/`:
+  - **new migrations** (the student and guardian migrations have already run on dev, so don't edit them):
+    - extending `students`;
+    - extending `guardians`;
+    - extending `guardian_students`;
+    - `student_emergency_contacts`;
+    - `student_questionnaires`;
+  - enum `Dzongkhag` (20 cases) and enum `GuardianRole` (father|mother|guardian);
+  - models `StudentEmergencyContact` and `StudentQuestionnaire`, with factories;
+  - `Questionnaires/{Definition,Section,Question,Sensitivity,Nps2027}.php`;
+  - Actions `SaveStudent` (extended), `SaveGuardian` (extended: occupation, work address, CID), `LinkGuardian` (role and relationship), `SaveEmergencyContacts`, `SaveQuestionnaire`;
+  - Authorization: permission `people.student.health.view` for school_admin and principal, and for a facilitator only for students in sections they are class facilitator of (a per-student check, not a role grant alone).
+- Test: `tests/Modules/People/{StudentRecordTest,QuestionnaireTest,HealthAccessTest}.php`
+
+**Interfaces:**
+- `students` gains nullable columns:
+  - `nationality`;
+  - `passport_no` (encrypted);
+  - `emis_code` (partial unique per school);
+  - `religion`, `home_language`, `previous_school`, `previous_grade`;
+  - `application_date date`, `application_no` (partial unique per school), `office_remarks`;
+  - `present_village`, `present_gewog`, `present_dzongkhag` (enum_check Dzongkhag);
+  - `permanent_village`, `permanent_gewog`, `permanent_dzongkhag` (enum_check Dzongkhag).
+- `guardians` gains `occupation`, `work_address`, `cid_encrypted`, and `cid_hash` (partial `unique (school_id, cid_hash)`). `SaveGuardian` also reuses a guardian by CID within the school. A CID that matches a different guardian than the phone or email does throws `GuardianContactMismatch` on field `cid`.
+- `guardian_students` gains `role` (enum_check GuardianRole, nullable for links made before this task) and `relationship` (text, null), with a partial `unique (school_id, student_id, role) where role is not null`.
+- `student_emergency_contacts`:
+  - columns `student_id` (tenantForeign), `name`, `relationship`, and `phone` (normalised with `Phone`);
+  - Master;
+  - not read by any identity lookup; a guard-rail test asserts this.
+- `student_questionnaires`:
+  - columns `student_id` (tenantForeign), `definition` (text), `answers jsonb` (partnership and child-profile answers), `health_answers` (encrypted text: health and support answers plus allergies), `completed_on date null`, `acknowledged_by text null`, `acknowledged_on date null`;
+  - `unique (school_id, student_id, definition)`;
+  - Master; Auditable with `health_answers` redacted.
+- `SaveQuestionnaire::handle(Student $s, string $definition, array $answers): StudentQuestionnaire` validates the answers against the definition (unknown keys refused, choice values checked). It splits the answers by section sensitivity into `answers` or `health_answers`.
+- **`HealthAccess`:**
+  - `HealthAccess::canView(Student $s): bool` is true for a school admin or principal, and for a facilitator who is class facilitator of one of the student's current-year sections.
+  - `HealthAccess::read(Student $s): array` checks `canView`, writes the audit event `people.student.health.viewed`, then returns the decrypted answers.
+- **Allergies** live in the health answers. `Student::hasAllergyNote()` is a boolean the list can show as a badge without decrypting. It is set by `SaveQuestionnaire` and SaveStudent.
+
+- [ ] **Step 1: Write the failing tests**
+
+```php
+// StudentRecordTest
+it('stores the admission-form fields and refuses a duplicate EMIS code or application no in the same school');
+it('allows the same EMIS code in two different schools');
+it('stores a passport number encrypted and never in the audit log');
+it('keeps up to three guardians in fixed roles and refuses a second Father');
+it('reuses a guardian by CID for a sibling, and raises a mismatch when CID and phone point at different guardians');
+it('never offers an emergency contact phone to sign-in');
+// QuestionnaireTest
+it('saves answers validated against the definition and refuses unknown questions');
+it('stores health answers encrypted, apart from the other answers, and redacts them in the audit log');
+// HealthAccessTest
+it('lets the school admin and principal read health answers, and audits each read');
+it('lets a class facilitator read health answers only for students in their own section');
+it('refuses a librarian, an accountant and another section\'s facilitator');
+```
+
+- [ ] **Step 2: Run** `composer test -- tests/Modules/People`. Expected: FAIL.
+- [ ] **Step 3: Implement.** Use additive migrations only, and migrate the dev DB additively.
+- [ ] **Step 4: Run** `composer test -- tests/Modules tests/GuardRails`. Expected: PASS.
+- [ ] **Step 5: Commit** `feat: the student record from the admission form, with a restricted health questionnaire`.
+
+---
+
 ### Task 14: Student, guardian, section-change and promotion screens
+
+> **Amended 2026-11-14 (O20–O23):** the student form follows the admission form, built on Task 14a:
+> - three guardian slots (Father, Mother, Guardian) instead of "up to 2";
+> - every Task 14a core field, grouped as on the paper form (Student, Previous education, Parents, Address, Emergency contact, Office use);
+> - a Questionnaire tab with three parts, Health and support (shown only when `HealthAccess::canView`, each open audited), Partnership (admin and principal) and Child profile;
+> - an allergy badge in the student list for those who may see health information.
+>
+> Extra tests: "hides the health part from a librarian and from another section's facilitator"; "shows the allergy badge only to those who may see health information".
 
 **Files:**
 - Create in `app/Modules/People/Livewire/Students/`: `Index.php`, `Form.php`, `ChangeSection.php` and `Promote.php`, plus their views. Add routes and nav entries to `People/Routes/web.php` and `module.php`.
@@ -1058,6 +1136,8 @@ it('has exactly the five allowed definer functions now');                       
   - `Jobs/{ValidateStudentImport,CommitStudentImport}.php` (both `SchoolJob`, queue `imports`);
   - `Livewire/ImportStudents.php` + view, route `/s/{school:slug}/students/import` in `People/Routes/web.php`.
 - Test: `tests/Modules/People/StudentImportTest.php` (fixtures built in-test with the openspout writer)
+
+> **Amended 2026-11-14 (O20–O23):** the template gains columns for the Task 14a core fields (nationality, EMIS code, passport, previous school and grade, both addresses, one emergency contact, application date and no), and guardian columns per role (`father_*`, `mother_*`, `guardian_*`, with name, relationship, CID, occupation, phone, email) instead of `guardian1_*`/`guardian2_*`. The questionnaire is not imported.
 
 **Interfaces:**
 - Consumes: `SaveStudent`, `SaveGuardian`, `LinkGuardian`, `EnrolStudent`, `Phone`, `CidHasher`.
