@@ -278,22 +278,17 @@ final class BlueprintMacros
         });
 
         // A money column (ARCHITECTURE 3.2): bigint chhetrum named `amount` or `*_amount`, with CHECK {table}_{column}_sign
-        // that it is >= 0, or > 0 when $positive. The sign of an amount is carried by a kind or a side column.
-        Blueprint::macro('money', function (string $column, bool $positive = false, bool $nullable = false): ColumnDefinition {
+        // that it is >= 0, or > 0 when $positive (SchemaInspector check 4 requires both). The sign of an amount is
+        // carried by a kind or a side column. Chain ->nullable() for an optional amount.
+        Blueprint::macro('money', function (string $column, bool $positive = false): ColumnDefinition {
             /** @var Blueprint $this */
-            if (preg_match('/^(?:[a-z][a-z0-9_]*_)?amount$/', $column) !== 1) {
+            if (! SchemaInspector::isMoneyColumn($column)) {
                 throw new InvalidArgumentException("A money column is named amount or *_amount, not [{$column}].");
             }
 
-            $definition = $this->bigInteger($column);
+            $this->checkConstraint("{$column}_sign", "\"{$column}\" ".($positive ? '> 0' : '>= 0'));
 
-            if ($nullable) {
-                $definition->nullable();
-            }
-
-            $this->addCommand('checkConstraint', ['constraint' => "{$column}_sign", 'expression' => "\"{$column}\" ".($positive ? '> 0' : '>= 0')]);
-
-            return $definition;
+            return $this->bigInteger($column);
         });
 
         // A named CHECK on the table. $expression is SQL written in the migration, never user input.

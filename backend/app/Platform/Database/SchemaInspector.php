@@ -64,6 +64,7 @@ final class SchemaInspector
         $columns = self::columns();
         $indexes = self::indexes();
         $foreignKeys = self::foreignKeys();
+        $checks = self::checkConstraints();
 
         foreach ($tables as $table) {
             $tenant = ! in_array($table, GlobalTables::ALL, true);
@@ -74,7 +75,7 @@ final class SchemaInspector
                 self::checkGrants($table, $report);
             }
 
-            self::checkColumnTypes($table, $columns[$table] ?? [], $report);
+            self::checkColumnTypes($table, $columns[$table] ?? [], $checks[$table] ?? [], $report);
             self::checkUuidKey($table, $columns[$table] ?? [], $report);
             self::checkForeignKeys($table, $foreignKeys[$table] ?? [], $indexes[$table] ?? [], $report);
             self::checkEnumChecks($table, $columns[$table] ?? [], $report);
@@ -336,21 +337,34 @@ final class SchemaInspector
         }
     }
 
+    /** A money column (ARCHITECTURE 3.2, N8): `amount` or `*_amount`. Its type and sign CHECK are check 4. */
+    public static function isMoneyColumn(string $name): bool
+    {
+        return $name === 'amount' || str_ends_with($name, '_amount');
+    }
+
     /**
-     * Checks 3 and 4.
+     * Checks 3 and 4. A money column must be bigint with the CHECK `{table}_{column}_sign` that it is >= 0 or > 0
+     * (what the money() macro writes).
      *
      * @param  array<string, array{type: string, notnull: bool, comment: string}>  $columns
+     * @param  array<string, string>  $checks  constraint name => definition
      * @param  callable(string, string): void  $report
      */
-    private static function checkColumnTypes(string $table, array $columns, callable $report): void
+    private static function checkColumnTypes(string $table, array $columns, array $checks, callable $report): void
     {
         foreach ($columns as $name => $column) {
             if (preg_match('/^timestamp(\(\d+\))? without time zone$/', $column['type']) === 1) {
                 $report($table, "check 3: column [{$name}] is a naive timestamp; use timestampTz");
             }
 
-            if (($name === 'amount' || str_ends_with($name, '_amount')) && $column['type'] !== 'bigint') {
+            if (self::isMoneyColumn($name) && $column['type'] !== 'bigint') {
                 $report($table, "check 4: money column [{$name}] is {$column['type']}; it must be bigint");
+            }
+
+            $sign = '/^CHECK \(\('.preg_quote($name, '/').' >=? 0\)\)$/';
+            if (self::isMoneyColumn($name) && preg_match($sign, $checks["{$table}_{$name}_sign"] ?? '') !== 1) {
+                $report($table, "check 4: money column [{$name}] has no {$table}_{$name}_sign CHECK ({$name} >= 0 or > 0)");
             }
 
             if ($column['type'] === 'real' || $column['type'] === 'double precision') {
@@ -515,6 +529,26 @@ final class SchemaInspector
         }
 
         return $columns;
+    }
+
+    /**
+     * The CHECK constraints of each table.
+     *
+     * @return array<string, array<string, string>> table => constraint name => definition
+     */
+    private static function checkConstraints(): array
+    {
+        $checks = [];
+
+        foreach (self::rows(
+            "select c.relname as tbl, k.conname as name, pg_get_constraintdef(k.oid) as def
+             from pg_constraint k join pg_class c on c.oid = k.conrelid join pg_namespace n on n.oid = c.relnamespace
+             where n.nspname = current_schema() and k.contype = 'c'"
+        ) as $row) {
+            $checks[self::text($row, 'tbl')][self::text($row, 'name')] = self::text($row, 'def');
+        }
+
+        return $checks;
     }
 
     /**

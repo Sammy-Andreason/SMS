@@ -16,7 +16,7 @@ return new class extends Migration
             $table->tenant();
             $table->money('amount');
             $table->money('paid_amount', positive: true);
-            $table->money('refund_amount', nullable: true);
+            $table->money('refund_amount')->nullable();
         });
 
         Schema::create('fixture_bad_amount', function (Blueprint $table) {
