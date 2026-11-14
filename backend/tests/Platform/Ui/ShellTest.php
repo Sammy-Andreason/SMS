@@ -66,7 +66,7 @@ it('loads its styles and fonts from the app itself, never from another host', fu
 });
 
 it('names no other host in the stylesheets and scripts it ships', function (): void {
-    // The sources always, and the built assets when a build is present (CI builds before the tests).
+    // The sources always, and the built assets too when a build is present (`npm run build`).
     $files = [
         ...(glob(resource_path('css/*.css')) ?: []),
         ...(glob(resource_path('js/*.js')) ?: []),
