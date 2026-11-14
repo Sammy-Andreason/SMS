@@ -19,6 +19,20 @@ final readonly class PromotionResult implements Countable
      */
     public function __construct(public array $promoted, public array $skipped) {}
 
+    /**
+     * @param  list<PromotionMove>  $moves
+     * @param  array<string, PromotionSkip>  $skipped  student id => why
+     */
+    public static function of(array $moves, array $skipped): self
+    {
+        $promoted = [];
+        foreach ($moves as $move) {
+            $promoted[$move->enrolment->student_id] = $move->toSectionId;
+        }
+
+        return new self($promoted, $skipped);
+    }
+
     public function count(): int
     {
         return count($this->promoted);

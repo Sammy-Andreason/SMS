@@ -20,4 +20,9 @@ enum PromotionSkip: string
     {
         return 'people.promotion.skip.'.$this->value;
     }
+
+    public function label(): string
+    {
+        return __($this->labelKey());
+    }
 }

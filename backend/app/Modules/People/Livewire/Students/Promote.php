@@ -355,7 +355,7 @@ class Promote extends Component
         $names = $this->namesOf(array_keys($result->skipped));
         $rows = [];
         foreach ($result->skipped as $studentId => $reason) {
-            $rows[] = ['name' => $names[$studentId] ?? '', 'reason' => (string) __($reason->labelKey())];
+            $rows[] = ['name' => $names[$studentId] ?? '', 'reason' => $reason->label()];
         }
 
         return $rows;

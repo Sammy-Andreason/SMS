@@ -8,6 +8,7 @@ use App\Modules\People\EnrolmentStatus;
 use App\Modules\People\Models\Enrolment;
 use App\Modules\People\Models\EnrolmentPlacement;
 use App\Modules\People\Models\Student;
+use App\Modules\People\PromotionMove;
 use App\Modules\People\PromotionResult;
 use App\Modules\People\PromotionSkip;
 use App\Modules\People\StudentStatus;
@@ -60,19 +61,22 @@ final readonly class PromoteYear
     public function handle(AcademicYear $from, AcademicYear $to, array $map, array $exceptStudentIds = [], ?CarbonImmutable $on = null): PromotionResult
     {
         $this->current->require();
-        [$map, $targetClass, $except, $on] = self::checked($from, $to, $map, $exceptStudentIds, $on);
+        $checked = self::checked($from, $to, $map, $exceptStudentIds, $on);
+        $targetClass = $checked['targetClass'];
         $endsOn = $from->ends_on->toDateString();
-        $startsOn = $on->toDateString();
+        $startsOn = $checked['on']->toDateString();
 
-        return DB::transaction(function () use ($from, $to, $map, $except, $targetClass, $endsOn, $startsOn): PromotionResult {
+        return DB::transaction(function () use ($from, $to, $checked, $targetClass, $endsOn, $startsOn): PromotionResult {
             // Share locks: a section voided at the same moment is either seen here or waits for this run.
             if (Section::query()->whereIn('id', array_keys($targetClass))->sharedLock()->get()->contains(fn (Section $section): bool => $section->status !== SectionStatus::Active)) {
                 throw new FieldError('map', 'people.promotion.section_void');
             }
 
-            [$moves, $result] = self::plan($from, $to, $map, $except, lock: true);
+            $plan = self::plan($from, $to, $checked['map'], $checked['except'], lock: true);
 
-            foreach ($moves as [$enrolment, $placement, $target]) {
+            foreach ($plan['moves'] as $move) {
+                $enrolment = $move->enrolment;
+                $placement = $move->placement;
                 $enrolment->fill(['status' => EnrolmentStatus::Completed, 'left_on' => $endsOn])->save();
 
                 if ($placement->ends_on === null || $placement->ends_on->toDateString() !== $endsOn) {
@@ -88,19 +92,19 @@ final readonly class PromoteYear
                 $next = Enrolment::query()->create([
                     'student_id' => $enrolment->student_id,
                     'academic_year_id' => $to->id,
-                    'class_id' => $targetClass[$target],
+                    'class_id' => $targetClass[$move->toSectionId],
                     'status' => EnrolmentStatus::Active,
                     'joined_on' => $startsOn,
                 ]);
 
                 EnrolmentPlacement::query()->create([
                     'enrolment_id' => $next->id,
-                    'section_id' => $target,
+                    'section_id' => $move->toSectionId,
                     'starts_on' => $startsOn,
                 ]);
             }
 
-            return $result;
+            return PromotionResult::of($plan['moves'], $plan['skipped']);
         });
     }
 
@@ -114,9 +118,10 @@ final readonly class PromoteYear
     public function preview(AcademicYear $from, AcademicYear $to, array $map, array $exceptStudentIds = [], ?CarbonImmutable $on = null): PromotionResult
     {
         $this->current->require();
-        [$map, , $except] = self::checked($from, $to, $map, $exceptStudentIds, $on);
+        $checked = self::checked($from, $to, $map, $exceptStudentIds, $on);
+        $plan = self::plan($from, $to, $checked['map'], $checked['except'], lock: false);
 
-        return self::plan($from, $to, $map, $except, lock: false)[1];
+        return PromotionResult::of($plan['moves'], $plan['skipped']);
     }
 
     /** The two years, checked as the promotion checks them: $to starts after $from ends and is not closed (FieldError 'to'). */
@@ -144,7 +149,7 @@ final readonly class PromoteYear
      *
      * @param  array<array-key, mixed>  $map
      * @param  array<mixed>  $exceptStudentIds
-     * @return array{array<string, string>, array<string, string>, list<string>, CarbonImmutable} map, to-section id => class id, excepted ids, the day
+     * @return array{map: array<string, string>, targetClass: array<string, string>, except: list<string>, on: CarbonImmutable}
      */
     private static function checked(AcademicYear $from, AcademicYear $to, array $map, array $exceptStudentIds, ?CarbonImmutable $on): array
     {
@@ -156,16 +161,15 @@ final readonly class PromoteYear
         // An excepted id that is not a uuid cannot be a student; it is ignored, as an unknown one is.
         $except = array_values(array_filter($exceptStudentIds, fn (mixed $id): bool => is_string($id) && Str::isUuid($id)));
 
-        return [$map, $targetClass, $except, $on];
+        return ['map' => $map, 'targetClass' => $targetClass, 'except' => $except, 'on' => $on];
     }
 
     /**
-     * The one rule, for the run and its preview: which of $from's active enrolments move (with the placement on the
-     * year's last day and the target section), and which are skipped, and why.
+     * The one rule, for the run and its preview.
      *
      * @param  array<string, string>  $map
      * @param  list<string>  $except
-     * @return array{list<array{Enrolment, EnrolmentPlacement, string}>, PromotionResult}
+     * @return array{moves: list<PromotionMove>, skipped: array<string, PromotionSkip>}
      */
     private static function plan(AcademicYear $from, AcademicYear $to, array $map, array $except, bool $lock): array
     {
@@ -179,13 +183,12 @@ final readonly class PromoteYear
         $enrolments = ($lock ? $query->lockForUpdate() : $query)->get();
         $studentIds = $enrolments->pluck('student_id')->all();
 
-        $alreadyInTo = Enrolment::query()->where('academic_year_id', $to->id)->where('status', '!=', EnrolmentStatus::Void)->whereIn('student_id', $studentIds)->get()->keyBy('student_id');
-        $notActive = Student::query()->whereIn('id', $studentIds)->where('status', '!=', StudentStatus::Active)->get()->keyBy('id');
+        $alreadyInTo = Enrolment::query()->where('academic_year_id', $to->id)->where('status', '!=', EnrolmentStatus::Void)->whereIn('student_id', $studentIds)->pluck('student_id')->flip();
+        $notActive = Student::query()->whereIn('id', $studentIds)->where('status', '!=', StudentStatus::Active)->pluck('id')->flip();
         // At most one placement covers a day (no overlaps), so one per enrolment.
         $placements = EnrolmentPlacement::query()->whereIn('enrolment_id', $enrolments->modelKeys())->coveringDate($endsOn)->get()->keyBy('enrolment_id');
 
         $moves = [];
-        $promoted = [];
         $skipped = [];
 
         foreach ($enrolments as $enrolment) {
@@ -206,11 +209,10 @@ final readonly class PromoteYear
                 continue;
             }
 
-            $moves[] = [$enrolment, $placement, $target];
-            $promoted[$enrolment->student_id] = $target;
+            $moves[] = new PromotionMove($enrolment, $placement, $target);
         }
 
-        return [$moves, new PromotionResult($promoted, $skipped)];
+        return ['moves' => $moves, 'skipped' => $skipped];
     }
 
     /**
