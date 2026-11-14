@@ -262,6 +262,11 @@
         background: var(--color-good-soft);
     }
 
+    .ui-note-warn {
+        border-color: var(--color-warn);
+        background: var(--color-warn-soft);
+    }
+
     .ui-note-bad {
         border-color: var(--color-bad);
         background: var(--color-bad-soft);

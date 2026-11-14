@@ -1,27 +1,42 @@
 @props([
     'message',
+    'warning' => null,
     'reason' => false,
+    'maxReason' => null,
     'danger' => false,
     'confirm' => 'confirmRowAction',
     'cancel' => 'cancelRowAction',
     'confirmLabel' => null,
 ])
 {{--
-    A modal asking to confirm an action, with an optional required reason. The message is already translated
-    (it comes from the action). The reason binds to the component's `reason` property; its error shows under it.
+    A modal asking to confirm an action, with an optional warning and an optional required reason. The message and
+    the warning are already translated (they come from the action). The reason binds to the component's `reason`
+    property; its error shows under it.
+
+    Keyboard: while it is open, focus is held inside it (Alpine's x-trap, bundled with Livewire) and the page behind
+    is inert; it opens with focus on the reason box (or Cancel when there is none), Escape cancels, and closing
+    gives focus back to the button that opened it.
 --}}
-<div class="fixed inset-0 z-30 grid place-items-center bg-[rgba(10,14,18,.38)] p-4" wire:key="confirm-dialog">
-    <div class="ui-panel flex w-full max-w-[460px] flex-col gap-4 shadow-xl" role="alertdialog" aria-modal="true" aria-labelledby="confirm-dialog-message">
+<div class="fixed inset-0 z-30 grid place-items-center bg-[rgba(10,14,18,.38)] p-4" wire:key="confirm-dialog"
+    x-data x-on:keydown.escape.window="$wire.{{ $cancel }}()">
+    <div class="ui-panel flex w-full max-w-[460px] flex-col gap-4 shadow-xl" role="alertdialog" aria-modal="true"
+        aria-labelledby="confirm-dialog-message" @if ($warning) aria-describedby="confirm-dialog-warning" @endif
+        x-trap.noscroll.inert="true">
         <p id="confirm-dialog-message" class="m-0 text-[15px] font-semibold">{{ $message }}</p>
+
+        @if ($warning)
+            <p id="confirm-dialog-warning" class="ui-note ui-note-warn m-0">{{ $warning }}</p>
+        @endif
 
         @if ($reason)
             <label class="ui-label" for="confirm-dialog-reason">
                 {{ __('ui.confirm.reason_label') }}
                 <textarea id="confirm-dialog-reason" class="ui-input resize-y" rows="3" wire:model="reason"
+                    @if ($maxReason !== null) maxlength="{{ $maxReason }}" @endif
                     @error('reason') aria-invalid="true" aria-describedby="confirm-dialog-reason-error" @enderror></textarea>
                 <span class="ui-hint">{{ __('ui.confirm.reason_hint') }}</span>
                 @error('reason')
-                    <span id="confirm-dialog-reason-error" class="ui-error">{{ $message }}</span>
+                    <span id="confirm-dialog-reason-error" class="ui-error" role="alert">{{ $message }}</span>
                 @enderror
             </label>
         @endif

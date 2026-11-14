@@ -14,6 +14,7 @@ final readonly class TableView
      * @param  list<Model>  $rows
      * @param  list<SelectFilter>  $filters
      * @param  Closure(Model): list<RowAction>  $actionsFor  the permitted actions that apply to a row
+     * @param  string|null  $confirmingWarning  the open dialog's extra warning for its row, already translated
      */
     public function __construct(
         public array $columns,
@@ -27,6 +28,8 @@ final readonly class TableView
         public bool $hasActions,
         private Closure $actionsFor,
         public ?RowAction $confirming,
+        public ?string $confirmingWarning,
+        public int $maxReason,
     ) {}
 
     /** @return list<RowAction> */

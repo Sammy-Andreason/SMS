@@ -64,6 +64,7 @@ class FixtureTable extends Component
                 ->confirm('fixture.things.close_confirm', reason: true)
                 ->tone('danger')
                 ->visible(fn (FixtureParent $row): bool => $row->status === FixtureStatus::Open->value)
+                ->warning(fn (FixtureParent $row): ?string => $row->name === 'mine' ? 'fixture.things.close_own' : null)
                 ->handle(function (FixtureParent $row, ?string $reason): void {
                     app(CloseFixtureParent::class)->handle($row);
                 }),

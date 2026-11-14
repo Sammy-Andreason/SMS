@@ -27,6 +27,8 @@ final class RowAction
 
     private ?Closure $handler = null;
 
+    private ?Closure $warning = null;
+
     private function __construct(public readonly string $key, public readonly string $labelKey) {}
 
     public static function make(string $key, string $labelKey): self
@@ -72,6 +74,17 @@ final class RowAction
         return $this;
     }
 
+    /**
+     * An extra warning in the confirm dialog for some rows: fn (Staff $row): ?string, returning the translated
+     * text or null for none (archiving your own record, say). It only informs; the Action still decides.
+     */
+    public function warning(Closure $warning): self
+    {
+        $this->warning = $warning;
+
+        return $this;
+    }
+
     /** What the action does: fn (Student $row, ?string $reason): void, calling a module Action. */
     public function handle(Closure $handler): self
     {
@@ -103,6 +116,13 @@ final class RowAction
     public function appliesTo(Model $row): bool
     {
         return $this->visible === null || ($this->visible)($row) === true;
+    }
+
+    public function warningFor(Model $row): ?string
+    {
+        $warning = $this->warning === null ? null : ($this->warning)($row);
+
+        return is_string($warning) && $warning !== '' ? $warning : null;
     }
 
     public function run(Model $row, ?string $reason): void

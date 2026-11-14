@@ -65,3 +65,64 @@ it('requires the reason on a direct call too, and lets the dialog be cancelled',
 
     expect(FixtureParent::query()->whereKey($thing->id)->value('status'))->toBe('open');
 });
+
+it('refuses a reason longer than the limit, in the dialog and on a direct call', function (): void {
+    [$a] = twoSchools();
+    $user = ActsInSchool::userWithRole($a, Role::SchoolAdmin);
+    $thing = inSchool($a, fn (): FixtureParent => FixtureParent::factory()->create(['status' => 'open']));
+    ActsInSchool::signedIn($a, $user);
+
+    $table = Livewire::test(FixtureTable::class)->call('askRowAction', 'close', $thing->id)
+        // The box says so too, so a paste is cut short before it is sent.
+        ->assertSeeHtml('maxlength="500"');
+
+    $table->set('reason', str_repeat('x', 501))->call('confirmRowAction')->assertHasErrors('reason');
+    $table->assertSee(__('ui.confirm.reason_too_long', ['max' => 500]));
+    Livewire::test(FixtureTable::class)->call('runRowAction', 'close', $thing->id, str_repeat('x', 501))->assertHasErrors('reason');
+    expect(FixtureParent::query()->whereKey($thing->id)->value('status'))->toBe('open');
+
+    // Exactly the limit is a reason.
+    $table->set('reason', str_repeat('x', 500))->call('confirmRowAction')->assertHasNoErrors();
+    expect(FixtureParent::query()->whereKey($thing->id)->value('status'))->toBe('closed');
+});
+
+it('shows a row action\'s warning only for the row it is about', function (): void {
+    [$a] = twoSchools();
+    $user = ActsInSchool::userWithRole($a, Role::SchoolAdmin);
+    $mine = inSchool($a, fn (): FixtureParent => FixtureParent::factory()->create(['name' => 'mine', 'status' => 'open']));
+    $other = inSchool($a, fn (): FixtureParent => FixtureParent::factory()->create(['name' => 'other', 'status' => 'open']));
+    ActsInSchool::signedIn($a, $user);
+
+    Livewire::test(FixtureTable::class)->call('askRowAction', 'close', $mine->id)
+        ->assertSee('fixture.things.close_confirm')->assertSee('fixture.things.close_own');
+    Livewire::test(FixtureTable::class)->call('askRowAction', 'close', $other->id)
+        ->assertSee('fixture.things.close_confirm')->assertDontSee('fixture.things.close_own');
+});
+
+it('opens as a dialog that traps focus, closes on Escape and names its message', function (): void {
+    [$a] = twoSchools();
+    $user = ActsInSchool::userWithRole($a, Role::SchoolAdmin);
+    $thing = inSchool($a, fn (): FixtureParent => FixtureParent::factory()->create(['status' => 'open']));
+    ActsInSchool::signedIn($a, $user);
+
+    Livewire::test(FixtureTable::class)->call('askRowAction', 'close', $thing->id)
+        ->assertSeeHtml('role="alertdialog"')
+        ->assertSeeHtml('x-trap.noscroll.inert="true"')
+        ->assertSeeHtml('x-on:keydown.escape.window="$wire.cancelRowAction()"')
+        ->assertSeeHtml('aria-labelledby="confirm-dialog-message"');
+});
+
+it('closes the dialog and shows the refusal above the table when the Action refuses the row', function (): void {
+    [$a] = twoSchools();
+    $user = ActsInSchool::userWithRole($a, Role::SchoolAdmin);
+    $locked = inSchool($a, fn (): FixtureParent => FixtureParent::factory()->create(['name' => 'locked', 'status' => 'open']));
+    ActsInSchool::signedIn($a, $user);
+
+    $table = Livewire::test(FixtureTable::class)
+        ->call('askRowAction', 'close', $locked->id)
+        ->set('reason', 'a good reason')
+        ->call('confirmRowAction')
+        ->assertSet('confirmingAction', null);
+    $table->assertHasErrors('rowAction');
+    $table->assertSee('fixture.things.locked')->assertDontSee('fixture.things.close_confirm');
+});

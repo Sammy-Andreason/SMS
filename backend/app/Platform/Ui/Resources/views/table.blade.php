@@ -17,9 +17,9 @@
                 <label class="ui-label">
                     {{ __($filter->labelKey) }}
                     <select class="ui-input" wire:model.live="filterValues.{{ $filter->key }}">
-                        <option value="">{{ __('ui.table.all') }}</option>
-                        @foreach ($filter->options() as $value => $labelKey)
-                            <option value="{{ $value }}">{{ __($labelKey) }}</option>
+                        <option value="{{ $filter->allValue() }}">{{ __('ui.table.all') }}</option>
+                        @foreach ($filter->labels() as $value => $optionLabel)
+                            <option value="{{ $value }}">{{ $optionLabel }}</option>
                         @endforeach
                     </select>
                 </label>
@@ -98,6 +98,7 @@
     @endif
 
     @if ($table->confirming !== null && $table->confirming->confirmKey() !== null)
-        <x-ui::confirm-dialog :message="__($table->confirming->confirmKey())" :reason="$table->confirming->needsReason()" :danger="$table->confirming->isDanger()" :confirm-label="__($table->confirming->labelKey)" />
+        <x-ui::confirm-dialog :message="__($table->confirming->confirmKey())" :warning="$table->confirmingWarning" :reason="$table->confirming->needsReason()" :max-reason="$table->maxReason"
+            :danger="$table->confirming->isDanger()" :confirm-label="__($table->confirming->labelKey)" />
     @endif
 </div>

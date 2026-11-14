@@ -152,6 +152,7 @@
     "ui.confirm.reason_label": "Reason",
     "ui.confirm.reason_hint": "Kept in the school's record of changes.",
     "ui.confirm.reason_required": "Give a reason of at least :min characters.",
+    "ui.confirm.reason_too_long": "Keep the reason to :max characters or fewer.",
     "ui.confirm.cancel": "Cancel",
     "ui.confirm.confirm": "Confirm",
     "ui.form.save": "Save",

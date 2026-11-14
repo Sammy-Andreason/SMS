@@ -6,6 +6,7 @@ namespace App\Platform\Ui\Table;
 
 use BackedEnum;
 use Closure;
+use DateTimeInterface;
 use Illuminate\Database\Eloquent\Model;
 use LogicException;
 
@@ -16,6 +17,9 @@ use LogicException;
  */
 final class Column
 {
+    /** How the kit shows a date: 1 Mar 2026. */
+    public const string DATE_FORMAT = 'j M Y';
+
     private bool $sortable = false;
 
     private bool $searchable = false;
@@ -40,6 +44,16 @@ final class Column
         return self::make('archived_at', $labelKey)
             ->format(fn (Model $row): string => __($row->getAttribute('archived_at') === null ? $activeKey : $archivedKey))
             ->badge(fn (Model $row): string => $row->getAttribute('archived_at') === null ? 'good' : 'mute');
+    }
+
+    /** A date column of the row (a date cast; a calendar date, not a moment), shown the kit's one way; blank if null. */
+    public static function date(string $key, string $labelKey): self
+    {
+        return self::make($key, $labelKey)->format(function (Model $row) use ($key): string {
+            $value = $row->getAttribute($key);
+
+            return $value instanceof DateTimeInterface ? $value->format(self::DATE_FORMAT) : '';
+        });
     }
 
     public function sortable(): self

@@ -3,11 +3,15 @@
 declare(strict_types=1);
 
 use App\Platform\Authorization\Role;
+use App\Platform\Ui\Table\Column;
+use App\Platform\Ui\Table\SelectFilter;
 use App\Platform\Ui\Table\TableView;
+use Illuminate\Support\Str;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 use Tests\Fixtures\Livewire\FixtureTable;
 use Tests\Fixtures\Models\FixtureParent;
+use Tests\Fixtures\Ui\DefaultFilterTable;
 use Tests\Support\ActsInSchool;
 use Tests\Support\Fixtures;
 
@@ -184,4 +188,89 @@ it('refuses every row action when no school access is bound', function (): void 
     ActsInSchool::as($a);
 
     Livewire::test(FixtureTable::class)->call('runRowAction', 'close', $open->id, 'a good reason')->assertForbidden();
+});
+
+it('keeps "All" on a filter with a default as a value of its own, so it survives in the URL', function (): void {
+    [$a] = twoSchools();
+    $user = ActsInSchool::userWithRole($a, Role::SchoolAdmin);
+    inSchool($a, function (): void {
+        FixtureParent::factory()->create(['name' => 'plain', 'status' => 'open']);
+        FixtureParent::factory()->create(['name' => 'shut', 'status' => 'closed']);
+    });
+    ActsInSchool::signedIn($a, $user);
+
+    $names = function (array $filterValues): array {
+        /** @var Testable<FixtureTable> $table */
+        $table = Livewire::withQueryParams(['filterValues' => $filterValues])->test(DefaultFilterTable::class);
+
+        return rowNames($table);
+    };
+
+    // No value: the default. "all": everything, and it is a real value, so Livewire keeps it in the URL (an empty
+    // value is dropped from the URL after the next update, and a reload then fell back to the default).
+    expect($names([]))->toBe(['plain'])
+        ->and($names(['status' => 'all']))->toBe(['plain', 'shut'])
+        ->and($names(['status' => 'closed']))->toBe(['shut'])
+        // An explicit empty value still means all (links made before the sentinel).
+        ->and($names(['status' => '']))->toBe(['plain', 'shut']);
+
+    $html = Livewire::test(DefaultFilterTable::class)->html();
+    $select = fn (string $key): string => Str::betweenFirst($html, 'wire:model.live="filterValues.'.$key.'"', '</select>');
+
+    // The defaulted filter's "All" option carries the sentinel; a filter without a default keeps the empty value.
+    expect($select('status'))->toContain('<option value="all">'.__('ui.table.all').'</option>')
+        ->and($select('status'))->not->toContain('<option value="">')
+        ->and($select('name'))->toContain('<option value="">'.__('ui.table.all').'</option>');
+
+    Livewire::test(DefaultFilterTable::class)->set('filterValues.status', 'all')->assertSee('shut')->assertSee('plain');
+});
+
+it('refuses a filter that uses the reserved "all" as one of its own values', function (): void {
+    $filter = SelectFilter::make('kind', 'x', fn (): array => ['all' => 'x', 'some' => 'y'], fn () => null);
+
+    expect(fn () => $filter->options())->toThrow(LogicException::class);
+});
+
+it('prints a filter\'s literal labels as they are, and translates the others', function (): void {
+    [$a] = twoSchools();
+    ActsInSchool::signedIn($a, ActsInSchool::userWithRole($a, Role::SchoolAdmin));
+
+    $html = Livewire::test(DefaultFilterTable::class)->html();
+
+    // A class named like a translation key is still shown by its name.
+    expect($html)->toContain('<option value="ui.form.save">ui.form.save</option>')
+        ->and($html)->not->toContain('<option value="ui.form.save">'.__('ui.form.save').'</option>');
+});
+
+it('clears a refused row action\'s message on the next search, sort, page, filter or dialog', function (string $method, array $params): void {
+    [$a] = twoSchools();
+    $user = ActsInSchool::userWithRole($a, Role::SchoolAdmin);
+    $locked = inSchool($a, fn (): FixtureParent => FixtureParent::factory()->create(['name' => 'locked', 'status' => 'open']));
+    $other = inSchool($a, fn (): FixtureParent => FixtureParent::factory()->create(['name' => 'other', 'status' => 'open']));
+    ActsInSchool::signedIn($a, $user);
+
+    $table = Livewire::test(FixtureTable::class)->call('runRowAction', 'close', $locked->id, 'a good reason');
+    $table->assertHasErrors('rowAction');
+    $table->assertSee('fixture.things.locked');
+
+    $params = array_map(fn (mixed $value): mixed => $value === ':other' ? $other->id : $value, $params);
+    $method === 'set' ? $table->set(...$params) : $table->call($method, ...$params);
+
+    $table->assertHasNoErrors('rowAction');
+    $table->assertDontSee('fixture.things.locked');
+})->with([
+    'search' => ['set', ['search', 'oth']],
+    'filter' => ['set', ['filterValues.status', 'open']],
+    'sort' => ['sortBy', ['name']],
+    'page' => ['goToCursor', [null]],
+    'opening a dialog' => ['askRowAction', ['close', ':other']],
+    'cancelling a dialog' => ['cancelRowAction', []],
+]);
+
+it('formats a date column the same way everywhere', function (): void {
+    $row = new FixtureParent;
+    $row->setRawAttributes(['created_at' => '2026-03-01 00:00:00', 'updated_at' => null]);
+
+    expect(Column::date('created_at', 'x')->text($row))->toBe('1 Mar 2026')
+        ->and(Column::date('updated_at', 'x')->text($row))->toBe('');
 });

@@ -111,13 +111,18 @@ trait WithDataTable
         }
     }
 
-    /** A change to any URL state but the cursor (search, a filter, a screen's own) starts again at the first page. */
+    /**
+     * A change to any URL state but the cursor (search, a filter, a screen's own) starts again at the first page.
+     * It also drops a refused row action's message, as sorting, paging and the dialog do: Livewire keeps the error
+     * bag between updates, and the message is about a list the person has since moved on from.
+     */
     public function updatedWithDataTable(string $name): void
     {
         $property = explode('.', $name)[0];
 
         if ($property !== 'cursor' && in_array($property, self::urlProperties(), true)) {
             $this->cursor = null;
+            $this->resetErrorBag('rowAction');
         }
     }
 
@@ -132,17 +137,20 @@ trait WithDataTable
         $this->sort = $key;
         $this->direction = $sort === $key && $direction === 'asc' ? 'desc' : 'asc';
         $this->cursor = null;
+        $this->resetErrorBag('rowAction');
     }
 
     public function goToCursor(?string $cursor): void
     {
         $this->cursor = $cursor;
+        $this->resetErrorBag('rowAction');
     }
 
     /** Opens the confirm dialog for an action that asks for one; runs any other action straight away. */
     public function askRowAction(string $key, string $rowId): void
     {
         [$action, $row] = $this->authorizeRowAction($key, $rowId);
+        $this->resetErrorBag('rowAction');
 
         if ($action->confirmKey() === null) {
             $this->perform($action, $row, null);
@@ -163,7 +171,10 @@ trait WithDataTable
         }
 
         if ($this->runRowAction($this->confirmingAction, $this->confirmingRowId, $this->reason)) {
-            $this->cancelRowAction();
+            // Not cancelRowAction(): that would drop the message of an Action that just refused.
+            $this->confirmingAction = null;
+            $this->confirmingRowId = null;
+            $this->reason = '';
         }
     }
 
@@ -172,9 +183,10 @@ trait WithDataTable
         $this->confirmingAction = null;
         $this->confirmingRowId = null;
         $this->reason = '';
+        $this->resetErrorBag(['reason', 'rowAction']);
     }
 
-    /** 403 without the permission or where it does not apply, 404 outside this table's query; false: reason too short. */
+    /** 403 without the permission or where it does not apply, 404 outside this table's query; false: no usable reason. */
     public function runRowAction(string $key, string $rowId, ?string $reason = null): bool
     {
         [$action, $row] = $this->authorizeRowAction($key, $rowId);
@@ -184,6 +196,13 @@ trait WithDataTable
 
         if ($action->needsReason() && mb_strlen($reason ?? '') < self::minReason()) {
             $this->addError('reason', __('ui.confirm.reason_required', ['min' => self::minReason()]));
+
+            return false;
+        }
+
+        // audit_events is insert-only: an over-long reason would stay for good.
+        if (mb_strlen($reason ?? '') > self::maxReason()) {
+            $this->addError('reason', __('ui.confirm.reason_too_long', ['max' => self::maxReason()]));
 
             return false;
         }
@@ -214,6 +233,12 @@ trait WithDataTable
         // is the raw URL value just refused). An empty string decodes to no cursor: the first page.
         $page = $query->cursorPaginate(self::perPage(), ['*'], 'cursor', $cursor ?? '');
         $permitted = $this->permittedActions();
+        $confirming = $this->confirmingAction === null ? null : $this->findAction($this->confirmingAction);
+        $warning = null;
+        if ($confirming !== null && $this->confirmingRowId !== null) {
+            $confirmingRow = $this->query()->whereKey($this->confirmingRowId)->first();
+            $warning = $confirmingRow === null ? null : $confirming->warningFor($confirmingRow);
+        }
 
         return new TableView(
             columns: $this->tableColumns(),
@@ -226,7 +251,9 @@ trait WithDataTable
             direction: $direction,
             hasActions: $permitted !== [],
             actionsFor: fn (Model $row): array => array_values(array_filter($permitted, fn (RowAction $action): bool => $action->appliesTo($row))),
-            confirming: $this->confirmingAction === null ? null : $this->findAction($this->confirmingAction),
+            confirming: $confirming,
+            confirmingWarning: $warning,
+            maxReason: self::maxReason(),
         );
     }
 
@@ -238,6 +265,11 @@ trait WithDataTable
     protected static function minReason(): int
     {
         return 5;
+    }
+
+    protected static function maxReason(): int
+    {
+        return 500;
     }
 
     /**
@@ -263,7 +295,8 @@ trait WithDataTable
     }
 
     /**
-     * Each filter's value, or its default where the client sent none. An explicit empty value means all.
+     * Each filter's value, or its default where the client sent none. SelectFilter::ALL, or an explicit empty value,
+     * means all: neither is among a filter's options, so nothing is applied.
      *
      * @param  Builder<covariant Model>  $query
      */
