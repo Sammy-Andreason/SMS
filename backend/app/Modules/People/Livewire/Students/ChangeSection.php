@@ -58,7 +58,7 @@ class ChangeSection extends Component
         $this->studentId = $student->id;
         $enrolment = ChangeableEnrolment::of($student->id);
         // A closed year's sections are the school admin's alone (O18); the Action refuses the save too.
-        abort_if($enrolment !== null && ! ChangeSectionAction::mayChangeIn($enrolment), 403);
+        abort_if($enrolment !== null && ! app(ChangeSectionAction::class)->mayChangeIn($enrolment), 403);
         $this->enrolmentId = $enrolment->id ?? '';
         $this->changeOn = app(SchoolClock::class)->today()->toDateString();
     }

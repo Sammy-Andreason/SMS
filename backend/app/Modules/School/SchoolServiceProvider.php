@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\Modules\School;
 
+use App\Modules\School\Actions\ClosedYearSections;
 use App\Modules\School\Actions\CopySectionsForward;
+use App\Modules\School\Contracts\ClosedYearGate;
 use App\Modules\School\Contracts\SectionsForward;
 use App\Modules\School\Models\AcademicYear;
 use App\Modules\School\Models\ClassSubject;
@@ -22,6 +24,8 @@ class SchoolServiceProvider extends ServiceProvider
     {
         // People's promotion page copies sections forward through this contract.
         $this->app->bind(SectionsForward::class, CopySectionsForward::class);
+        // People's section change asks O18 (a closed year's sections) through this contract.
+        $this->app->bind(ClosedYearGate::class, ClosedYearSections::class);
     }
 
     public function boot(): void
