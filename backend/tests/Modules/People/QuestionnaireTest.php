@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\People\Actions\SaveEmergencyContacts;
 use App\Modules\People\Actions\SaveQuestionnaire;
 use App\Modules\People\Actions\SaveStudent;
 use App\Modules\People\Dzongkhag;
@@ -11,6 +12,8 @@ use App\Modules\People\Questionnaires\Definition;
 use App\Modules\People\Questionnaires\Nps2027;
 use App\Modules\People\Questionnaires\Sensitivity;
 use App\Platform\Tenancy\Models\School;
+use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Support\Facades\DB;
 
 /**
  * @param  array<mixed>  $answers
@@ -203,4 +206,41 @@ it('locks the student before the response when the allergy is saved, and leaves 
     // The allergy given again unchanged: the student is locked but not written.
     saveAnswers($a, $student, ['allergies' => ['details' => 'Dust']]);
     expect(count(auditTextIn($a, $student->id)))->toBe($before);
+});
+
+it('starts no response for an all-blank save of a student who has none, and writes nothing (Q1)', function (): void {
+    [$a] = twoSchools();
+    $student = inSchool($a, fn (): Student => Student::factory()->create());
+    $audit = count(inSchool($a, fn (): array => dbRows('select id from audit_events')));
+
+    $returned = saveAnswers($a, $student, [
+        'allergies' => ['details' => '  '],
+        'communication' => ['methods' => [], 'same_day_concerns' => ''],
+    ], ['completed_on' => '', 'acknowledged_by' => ' ', 'acknowledged_on' => '']);
+
+    expect($returned->exists)->toBeFalse()
+        ->and($returned->student_id)->toBe($student->id)
+        ->and($returned->definition)->toBe(Nps2027::KEY)
+        ->and(questionnaireOf($a, $student))->toBeNull()
+        ->and(inSchool($a, fn (): ?bool => Student::query()->find($student->id)?->has_allergy_note))->toBeFalse()
+        ->and(count(inSchool($a, fn (): array => dbRows('select id from audit_events'))))->toBe($audit);
+});
+
+it('locks the student row as every related write does (FOR NO KEY UPDATE), in the questionnaire and emergency contact saves (fix N5)', function (): void {
+    [$a] = twoSchools();
+    $student = inSchool($a, fn (): Student => Student::factory()->create());
+
+    $sql = [];
+    DB::listen(function (QueryExecuted $query) use (&$sql): void {
+        if (str_starts_with($query->sql, 'select') && str_contains($query->sql, 'from "students"') && str_contains($query->sql, ' for ')) {
+            $sql[] = $query->sql;
+        }
+    });
+
+    saveAnswers($a, $student, ['allergies' => ['details' => 'Peanuts']]);
+    inSchool($a, fn (): array => app(SaveEmergencyContacts::class)->handle($student, [['name' => 'Ugyen', 'phone' => '77112200']]));
+
+    expect($sql)->toHaveCount(2)
+        ->and(array_filter($sql, fn (string $q): bool => ! str_ends_with($q, 'for no key update')))->toBe([])
+        ->and(inSchool($a, fn (): ?bool => Student::query()->find($student->id)?->has_allergy_note))->toBeTrue();
 });

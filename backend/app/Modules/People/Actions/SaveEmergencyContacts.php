@@ -46,7 +46,7 @@ final readonly class SaveEmergencyContacts
 
         return DB::transaction(function () use ($student, $wanted): array {
             // The student first, so two first saves at once cannot both add up to MAX.
-            Student::query()->whereKey($student->id)->lockForUpdate()->firstOrFail();
+            Student::lockForRelatedWrite($student->id);
 
             $result = [];
             $kept = [];

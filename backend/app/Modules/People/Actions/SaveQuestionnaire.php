@@ -67,12 +67,15 @@ final readonly class SaveQuestionnaire
      */
     private function save(Student $student, Definition $definition, array $given, array $fields): StudentQuestionnaire
     {
-        // The student first, then the response: SaveStudent's order, so the two paths cannot deadlock. Only when the
-        // allergy is among the answers, as only then can its badge change.
+        // The student first, then the response: SaveStudent's order, so the two paths cannot deadlock; locked as every
+        // related write locks it (Student::lockForRelatedWrite), then read for its badge. Only when the allergy is
+        // among the answers, as only then can its badge change.
         $allergy = $definition === Definition::current() ? $definition->allergyQuestion() : null;
-        $stored = $allergy !== null && array_key_exists($allergy[1], $given[$allergy[0]] ?? [])
-            ? Student::query()->lockForUpdate()->findOrFail($student->id)
-            : null;
+        $stored = null;
+        if ($allergy !== null && array_key_exists($allergy[1], $given[$allergy[0]] ?? [])) {
+            Student::lockForRelatedWrite($student->id);
+            $stored = Student::query()->findOrFail($student->id);
+        }
 
         $response = StudentQuestionnaire::query()
             ->where('student_id', $student->id)
