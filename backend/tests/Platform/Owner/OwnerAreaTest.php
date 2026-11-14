@@ -196,6 +196,8 @@ it('creates nothing when the first admin cannot be saved', function (): void {
 
 it('shows usage counts but no student names', function (): void {
     [$a, $b] = twoSchools();
+    // A name the page escapes, so the row is read as text (this test once flaked on a generated "O'Kon").
+    $a->forceFill(['name' => "Hilltop's Own Academy"])->save();
     $owner = platformOwner();
 
     inSchool($a, function (): void {
@@ -218,7 +220,8 @@ it('shows usage counts but no student names', function (): void {
 
     $page = ownerSchoolsPage($owner);
     // The row's cells as text: name, address, status, then students, staff and active users.
-    $row = trim((string) preg_replace('/\s+/', ' ', strip_tags(tableRowOf($page, $a->id))));
+    // (Entities decoded: a generated school name may hold an apostrophe.)
+    $row = trim((string) preg_replace('/\s+/', ' ', html_entity_decode(strip_tags(tableRowOf($page, $a->id)), ENT_QUOTES | ENT_HTML5)));
 
     expect(str_starts_with($row, $a->name))->toBeTrue()
         ->and($row)->toContain('Active 2 3 1');
