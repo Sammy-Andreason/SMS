@@ -50,3 +50,23 @@ it('refuses a malformed, unknown or other-school subject id with a field error',
         expect(ClassSubject::query()->count())->toBe(0);
     });
 });
+
+it('reads a subject id in any letter case as the same subject', function (): void {
+    [$a] = twoSchools();
+
+    inSchool($a, function (): void {
+        $class = SchoolClass::factory()->create();
+        $maths = Subject::factory()->create(['name' => 'Mathematics']);
+        $science = Subject::factory()->create(['name' => 'Science']);
+
+        // An API client or an import may send upper-case uuids; the database stores them in lower case.
+        app(SyncClassSubjects::class)->handle($class, [strtoupper($maths->id), $maths->id, strtoupper($science->id)]);
+        expect(ClassSubject::query()->where('class_id', $class->id)->orderBy('subject_id')->pluck('subject_id')->all())
+            ->toBe(collect([$maths->id, $science->id])->sort()->values()->all());
+
+        // The same list again, in upper case, keeps both rows (neither is deleted and made again).
+        $rows = ClassSubject::query()->where('class_id', $class->id)->orderBy('id')->pluck('id')->all();
+        app(SyncClassSubjects::class)->handle($class, [strtoupper($science->id), strtoupper($maths->id)]);
+        expect(ClassSubject::query()->where('class_id', $class->id)->orderBy('id')->pluck('id')->all())->toBe($rows);
+    });
+});

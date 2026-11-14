@@ -39,6 +39,8 @@ final readonly class SyncClassSubjects
                 throw new FieldError('subjects', 'school.class.subjects_invalid');
             }
 
+            // In lower case, as the database stores a uuid: the comparisons below are with stored ids.
+            $id = strtolower($id);
             $wanted[$id] = $id;
         }
         $wanted = array_values($wanted);
