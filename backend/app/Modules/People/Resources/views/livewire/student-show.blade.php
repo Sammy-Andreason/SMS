@@ -29,7 +29,12 @@
     <div class="ui-panel flex flex-col gap-4">
         @if ($current === 'office')
             <section>
-                <h3 class="m-0 mb-2 text-[15px]">{{ __('people.students.enrolments') }}</h3>
+                <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
+                    <h3 class="m-0 text-[15px]">{{ __('people.students.enrolments') }}</h3>
+                    @if ($changeSectionUrl !== null)
+                        <a href="{{ $changeSectionUrl }}" class="ui-btn">{{ __('people.students.change_section') }}</a>
+                    @endif
+                </div>
                 @if ($enrolments === [])
                     <p class="m-0 text-muted">{{ __('people.students.no_enrolments') }}</p>
                 @else

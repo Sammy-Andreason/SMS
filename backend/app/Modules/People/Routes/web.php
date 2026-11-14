@@ -16,3 +16,6 @@ Route::livewire('/students', Students\Index::class)->middleware('can:people.stud
 Route::livewire('/students/create', Students\Form::class)->middleware('can:people.student.manage')->name('people.students.create');
 Route::livewire('/students/{student}', Students\Show::class)->middleware('can:people.student.view')->name('people.students.show');
 Route::livewire('/students/{student}/edit', Students\Form::class)->middleware('can:people.student.manage')->name('people.students.edit');
+Route::livewire('/students/{student}/change-section', Students\ChangeSection::class)->middleware('can:people.student.manage')->name('people.students.change-section');
+
+Route::livewire('/promotion', Students\Promote::class)->middleware('can:people.enrolment.promote')->name('people.promotion');

@@ -43,6 +43,7 @@ return [
     'nav' => [
         ['route' => 'people.students', 'labelKey' => 'people.nav.students', 'icon' => 'student', 'permission' => 'people.student.view'],
         ['route' => 'people.staff', 'labelKey' => 'people.nav.staff', 'icon' => 'users', 'permission' => 'people.staff.view'],
+        ['route' => 'people.promotion', 'labelKey' => 'people.nav.promotion', 'icon' => 'promotion', 'permission' => 'people.enrolment.promote'],
     ],
     'provider' => PeopleServiceProvider::class,
 ];

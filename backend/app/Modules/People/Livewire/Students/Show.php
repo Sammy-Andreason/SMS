@@ -150,6 +150,9 @@ class Show extends Component
             'questionnaire' => $tab === 'questionnaire' ? $this->questionnaireTab($student) : null,
             'allergy' => $student->hasAllergyNote() && app(HealthAccess::class)->canView($student),
             'editUrl' => $managers ? route('people.students.edit', ['school' => $school, 'student' => $student, 'tab' => $tab]) : null,
+            // A section change for a manager, when the student is in a section to change.
+            'changeSectionUrl' => $managers && $tab === 'office' && ChangeSection::enrolmentFor($student->id) !== null
+                ? route('people.students.change-section', ['school' => $school, 'student' => $student]) : null,
             'backUrl' => route('people.students', ['school' => $school]),
         ])->title($name);
     }

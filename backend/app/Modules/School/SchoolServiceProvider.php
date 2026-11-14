@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\School;
 
+use App\Modules\School\Actions\CopySectionsForward;
+use App\Modules\School\Contracts\SectionsForward;
 use App\Modules\School\Models\AcademicYear;
 use App\Modules\School\Models\ClassSubject;
 use App\Modules\School\Models\SchoolClass;
@@ -18,7 +20,8 @@ class SchoolServiceProvider extends ServiceProvider
 {
     public function register(): void
     {
-        //
+        // People's promotion page copies sections forward through this contract.
+        $this->app->bind(SectionsForward::class, CopySectionsForward::class);
     }
 
     public function boot(): void

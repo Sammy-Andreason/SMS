@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\School\Actions;
 
+use App\Modules\School\Contracts\SectionsForward;
 use App\Modules\School\Models\AcademicYear;
 use App\Modules\School\Models\SchoolClass;
 use App\Modules\School\Models\Section;
@@ -16,7 +17,7 @@ use Illuminate\Support\Facades\DB;
  * class facilitator as it is. Sections of archived classes are skipped, and voided sections count on neither side:
  * one in $from is not copied, one in $to does not stop the copy. Returns how many were created.
  */
-final readonly class CopySectionsForward
+final readonly class CopySectionsForward implements SectionsForward
 {
     public function __construct(private CurrentSchool $current) {}
 
