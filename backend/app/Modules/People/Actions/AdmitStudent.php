@@ -43,13 +43,9 @@ final readonly class AdmitStudent
     {
         $this->current->require();
 
-        if ($admission->emergencyContacts === null || $admission->emergencyContacts === []) {
-            throw new FieldError('emergency_contacts', 'people.emergency_contact.required');
-        }
-
         return DB::transaction(fn (): Student => $this->admit(new Admission(
             $admission->student, $admission->guardians ?? [], $admission->primary, $admission->confirmed,
-            $admission->emergencyContacts, true, $admission->section, $admission->joinedOn, $admission->answers,
+            $admission->emergencyContacts ?? [], true, $admission->section, $admission->joinedOn, $admission->answers,
         )));
     }
 
@@ -78,6 +74,11 @@ final readonly class AdmitStudent
         }
 
         if ($admission->emergencyContacts !== null) {
+            // At admission at least one (the paper form has its slot); an edit may later empty the set.
+            if ($admission->emergencyContacts === []) {
+                throw new FieldError('emergency_contacts', 'people.emergency_contact.required');
+            }
+
             $this->saveEmergencyContacts->handle($student, $admission->emergencyContacts);
         }
 

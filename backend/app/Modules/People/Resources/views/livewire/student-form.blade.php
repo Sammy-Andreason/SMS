@@ -37,6 +37,10 @@
         <h2 class="mt-0 mb-1 text-[18px]">{{ $sectionLabels[$current] }}</h2>
         <p class="mt-0 mb-4 text-muted">{{ $intro }}</p>
 
+        @if ($recordId !== null && $current === 'questionnaire')
+            {{-- Task 14.2: the questionnaire saves itself; until then there is nothing here to save. --}}
+            <div class="grid">@include('people::livewire.student-record.questionnaire')</div>
+        @else
         @php($submit = $recordId === null && $current !== 'review' ? 'next' : 'save')
         <x-ui::form :submit="$submit" :submit-label="match (true) { $recordId !== null => __('ui.form.save'), $current === 'review' => __('people.students.review_save'), default => __('people.students.next') }">
             @include('people::livewire.student-record.'.$current, ['editing' => $recordId !== null])
@@ -46,6 +50,7 @@
                 </x-slot:secondary>
             @endif
         </x-ui::form>
+        @endif
     </div>
 
     @if ($reuseQuestion !== null)

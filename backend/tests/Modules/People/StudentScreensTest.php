@@ -8,6 +8,8 @@ use App\Modules\People\Actions\LinkGuardian;
 use App\Modules\People\Actions\SaveGuardian;
 use App\Modules\People\Actions\SaveQuestionnaire;
 use App\Modules\People\Admission;
+use App\Modules\People\EnrolmentStatus;
+use App\Modules\People\Gender;
 use App\Modules\People\GuardianRole;
 use App\Modules\People\Livewire\Students\Form as StudentForm;
 use App\Modules\People\Livewire\Students\Index as StudentIndex;
@@ -18,6 +20,7 @@ use App\Modules\People\Models\Student;
 use App\Modules\People\Models\StudentEmergencyContact;
 use App\Modules\People\Models\StudentQuestionnaire;
 use App\Modules\People\Questionnaires\Nps2027;
+use App\Modules\People\StudentStatus;
 use App\Modules\School\Models\AcademicYear;
 use App\Modules\School\Models\SchoolClass;
 use App\Modules\School\Models\Section;
@@ -286,7 +289,10 @@ it('validates each step before moving on and saves nothing until Review and save
     $form->set('details.presentDzongkhag', 'atlantis')->call('next')->assertSet('step', 3)->assertHasErrors(['details.presentDzongkhag']);
     $form->set('details.presentDzongkhag', 'thimphu')->call('next')->assertSet('step', 4);
 
-    // Emergency contacts: at least one at admission is checked at the save; a malformed one at once.
+    // Emergency contacts: at least one at admission, and each well formed.
+    $form->call('next')->assertSet('step', 4);
+    $form->assertHasErrors(['emergencyContacts']);
+    expect(livewireErrors($form)->first('emergencyContacts'))->toBe(__('people.emergency_contact.required'));
     $form->set('emergencyContacts.0.name', 'Ugyen')->set('emergencyContacts.0.phone', '12345')->call('next')->assertSet('step', 4)->assertHasErrors(['emergencyContacts.0.phone']);
     $form->set('emergencyContacts.0.phone', '77112200')->call('next')->assertSet('step', 5);
 
@@ -385,6 +391,10 @@ it('edits a student by tabs, each saved on its own', function (): void {
     $form->assertHasNoErrors();
     expect(Guardian::query()->where('name', 'Dechen')->value('occupation'))->toBe('Nurse')
         ->and(GuardianStudent::query()->where('student_id', $student->id)->where('is_primary', true)->first()?->role?->value)->toBe('father');
+
+    // The questionnaire tab (Task 14.2) has nothing to save yet, so it offers no Save.
+    Livewire::test(StudentForm::class, ['student' => $student])->set('tab', 'questionnaire')
+        ->assertSee(__('people.students.questionnaire_later'))->assertDontSee(__('ui.form.save'));
 
     // Emergency contacts: the set is replaced.
     Livewire::test(StudentForm::class, ['student' => $student])->set('tab', 'emergency')
@@ -571,4 +581,69 @@ it('shows the allergy badge only to those who may see health information', funct
     // The student page says the same.
     http()->actingAs($otherFacilitator, 'web')->get("/s/{$a->slug}/students/{$inA->id}")->assertOk()->assertDontSee(__('people.students.allergy'));
     http()->actingAs($classFacilitator, 'web')->get("/s/{$a->slug}/students/{$inA->id}")->assertOk()->assertSee(__('people.students.allergy'));
+});
+
+it('asks before linking an existing guardian on the edit form\'s parents tab too (O8)', function (): void {
+    [$a] = twoSchools();
+    $s = studentScreenSetup($a);
+    ActsInSchool::setupAdmin($a);
+    $student = app(AdmitStudent::class)->handle(new Admission(
+        student: ['first_name' => 'Pema', 'last_name' => 'Dorji', 'admission_no' => 'A-101'],
+        guardians: ['mother' => ['name' => 'Dechen', 'phone' => '17112233']],
+        emergencyContacts: [['name' => 'Ugyen', 'phone' => '77112200']],
+        enrolment: true, section: $s['va'], joinedOn: '2026-11-14',
+    ));
+    $known = Guardian::factory()->create(['name' => 'Karma Tenzin', 'phone' => '+97517445566']);
+    $before = studentScreenCounts($a);
+
+    // The father's slot is empty; the number typed is a guardian the school has. Saving asks, and links no one.
+    $form = Livewire::test(StudentForm::class, ['student' => $student])->set('tab', 'parents')
+        ->set('guardians.father.name', 'Karma T.')->set('guardians.father.phone', '17445566')->call('save')
+        ->assertSee(__('people.students.reuse_confirm', ['name' => 'Karma Tenzin']));
+    $form->assertNoRedirect();
+    expect(studentScreenCounts($a))->toBe($before);
+
+    // Agreed: that guardian, and no new one, is now the father.
+    $form->call('confirmReuse');
+    $form->assertHasNoErrors();
+    expect(GuardianStudent::query()->where('student_id', $student->id)->where('role', 'father')->value('guardian_id'))->toBe($known->id)
+        ->and(Guardian::query()->count())->toBe($before['guardians']);
+});
+
+it('has a label for every field, slot, choice and status the student screens name by key', function (): void {
+    $reflection = new ReflectionClass(StudentForm::class);
+    /** @return list<string> the strings a constant of the form holds, at any depth */
+    $leaves = function (string $constant) use ($reflection): array {
+        $found = [];
+        $value = $reflection->getConstant($constant);
+        if (is_array($value)) {
+            array_walk_recursive($value, function (mixed $leaf) use (&$found): void {
+                if (is_string($leaf)) {
+                    $found[] = $leaf;
+                }
+            });
+        }
+
+        return $found;
+    };
+    $keys = [
+        ...array_map(fn (string $field): string => 'people.students.field.'.$field, $leaves('STUDENT_FIELDS')),
+        ...array_map(fn (string $field): string => 'people.students.guardian.'.$field, $leaves('GUARDIAN_FIELDS')),
+        ...$leaves('SECTION_LABELS'),
+    ];
+    expect(count($keys))->toBeGreaterThan(30);
+    foreach (GuardianRole::cases() as $role) {
+        $keys[] = 'people.students.slot.'.$role->value;
+    }
+    foreach (Gender::cases() as $gender) {
+        $keys[] = 'people.students.gender.'.$gender->value;
+    }
+    foreach (StudentStatus::cases() as $status) {
+        $keys[] = 'people.students.status.'.$status->value;
+    }
+    foreach (EnrolmentStatus::cases() as $status) {
+        $keys[] = 'people.students.enrolment_status.'.$status->value;
+    }
+
+    expect(array_values(array_filter($keys, fn (string $key): bool => __($key) === $key)))->toBe([]);
 });
