@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Platform\Audit;
 
+use App\Platform\Database\Transactions;
 use Illuminate\Database\Eloquent\Model;
 
 /**
@@ -81,7 +82,8 @@ trait Auditable
     public function save(array $options = []): bool
     {
         try {
-            return $this->getConnection()->transaction(fn (): bool => parent::save($options));
+            // The write and its audit row together; inside Transactions::flat the caller's savepoint does that.
+            return Transactions::run(fn (): bool => parent::save($options));
         } finally {
             $this->auditReason = null;
         }
@@ -90,7 +92,7 @@ trait Auditable
     public function delete(): ?bool
     {
         try {
-            return $this->getConnection()->transaction(fn (): ?bool => parent::delete());
+            return Transactions::run(fn (): ?bool => parent::delete());
         } finally {
             $this->auditReason = null;
         }

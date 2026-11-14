@@ -11,6 +11,7 @@ use App\Modules\People\Import\StoppedImport;
 use App\Modules\People\Import\StudentRowImporter;
 use App\Modules\People\Models\StudentImport;
 use App\Modules\People\StudentImportStatus;
+use App\Platform\Database\Transactions;
 use App\Platform\Tenancy\Jobs\Queues;
 use App\Platform\Tenancy\Jobs\SchoolJob;
 use App\Platform\Tenancy\SchoolClock;
@@ -65,8 +66,10 @@ final class CommitStudentImport extends SchoolJob
 
             try {
                 // Its own savepoint: a refused row takes every row's writes back with it, and the import still
-                // records why.
-                DB::transaction(function () use ($import, $year, $importer, $clock): void {
+                // records why. Inside it the rows' Actions run flat (Transactions): this savepoint is the only one
+                // they need, and a dozen per row would overflow the subtransaction cache and, near a thousand rows,
+                // the lock table.
+                DB::transaction(fn () => Transactions::flat(function () use ($import, $year, $importer, $clock): void {
                     $sections = ImportContext::sectionsOf($year);
                     $on = CarbonImmutable::parse($year->clamp($clock->today()->toDateString()));
 
@@ -74,7 +77,7 @@ final class CommitStudentImport extends SchoolJob
                         $row = new ImportRow($stored['row'], $stored['fields']);
                         $importer->import($row, $sections[ImportContext::sectionKey($row->get('class'), $row->get('section'))] ?? null, $on);
                     }
-                });
+                }));
             } catch (RowRefused $e) {
                 self::markFailed($import, [$e->row => [$e->reason]]);
 

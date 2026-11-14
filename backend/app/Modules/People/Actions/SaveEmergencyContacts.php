@@ -6,11 +6,11 @@ namespace App\Modules\People\Actions;
 
 use App\Modules\People\Models\Student;
 use App\Modules\People\Models\StudentEmergencyContact;
+use App\Platform\Database\Transactions;
 use App\Platform\Http\FieldError;
 use App\Platform\Http\FieldInput;
 use App\Platform\Tenancy\CurrentSchool;
 use Closure;
-use Illuminate\Support\Facades\DB;
 
 /**
  * Sets exactly who a student's emergency contacts are (the admission form's section F), in one transaction: at
@@ -45,7 +45,7 @@ final readonly class SaveEmergencyContacts
 
         $wanted = self::parse($contacts);
 
-        return DB::transaction(function () use ($student, $wanted): array {
+        return Transactions::run(function () use ($student, $wanted): array {
             // The student first, so two first saves at once cannot both add up to MAX.
             Student::lockForRelatedWrite($student->id);
 

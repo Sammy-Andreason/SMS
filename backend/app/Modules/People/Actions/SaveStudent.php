@@ -15,6 +15,7 @@ use App\Modules\People\StudentStatus;
 use App\Modules\People\Support\CidHasher;
 use App\Modules\People\UpcomingEnrolmentChoice;
 use App\Modules\School\AcademicYearStatus;
+use App\Platform\Database\Transactions;
 use App\Platform\Database\Violation;
 use App\Platform\Http\FieldError;
 use App\Platform\Http\FieldInput;
@@ -26,7 +27,6 @@ use Carbon\CarbonImmutable;
 use Closure;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
-use Illuminate\Support\Facades\DB;
 use LogicException;
 
 /**
@@ -88,7 +88,7 @@ final readonly class SaveStudent
         $allergies = $hasAllergies ? FieldInput::text($data['allergies'], new FieldError('allergies', 'people.student.allergies_invalid'), FieldInput::MAX_LONG_TEXT) : null;
 
         try {
-            return DB::transaction(function () use ($student, $attributes, $leftOn, $upcomingChoice, $hasAllergies, $allergies): Student {
+            return Transactions::run(function () use ($student, $attributes, $leftOn, $upcomingChoice, $hasAllergies, $allergies): Student {
                 $student = $this->save($student, $attributes, $leftOn, $upcomingChoice);
 
                 if ($hasAllergies) {

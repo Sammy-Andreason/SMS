@@ -13,12 +13,12 @@ use App\Modules\People\Support\PlacementTarget;
 use App\Modules\School\AcademicYearStatus;
 use App\Modules\School\Models\AcademicYear;
 use App\Modules\School\Models\Section;
+use App\Platform\Database\Transactions;
 use App\Platform\Http\FieldError;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\UniqueConstraintViolationException;
-use Illuminate\Support\Facades\DB;
 
 /**
  * Enrols a student of the current school for the section's academic year, in the section's class, from $on (the
@@ -44,7 +44,7 @@ final readonly class EnrolStudent
         $on ??= $this->clock->today();
 
         try {
-            return DB::transaction(function () use ($student, $section, $on): Enrolment {
+            return Transactions::run(function () use ($student, $section, $on): Enrolment {
                 // A share lock: it waits for a save of the student, and does not block the foreign-key locks
                 // PromoteYear's inserts take on student rows.
                 if (Student::query()->whereKey($student->id)->sharedLock()->first()?->status !== StudentStatus::Active) {

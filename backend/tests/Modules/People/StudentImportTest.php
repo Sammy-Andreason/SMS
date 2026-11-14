@@ -39,6 +39,7 @@ use App\Platform\Tenancy\Models\School;
 use Carbon\CarbonImmutable;
 use Illuminate\Console\Scheduling\Event;
 use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Database\Events\TransactionBeginning;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
@@ -1165,3 +1166,20 @@ it('refuses each kind of bad value with the same message as the Action that woul
     'guardian occupation' => ['father_occupation', str_repeat('o', 300)],
     'emergency phone' => ['emergency_phone', '99'],
 ]);
+
+it('commits with no savepoint per Action, only those that retry after a unique violation', function (): void {
+    [$a] = twoSchools();
+    importSetup($a);
+    $import = uploadImport($a, [importRow(), importRow(), importRow()]);
+
+    $begun = 0;
+    app('events')->listen(TransactionBeginning::class, function () use (&$begun): void {
+        $begun++;
+    });
+    commitImport($a, $import);
+
+    // The confirm, the commit and its all-rows savepoint; then per row only SaveGuardian::attempt and
+    // LinkGuardian::link for the one guardian (Transactions::flat). Without flat it is about seven more per row.
+    expect($begun)->toBe(3 + 3 * 2)
+        ->and(inSchool($a, fn () => $import->refresh()->status))->toBe(StudentImportStatus::Committed);
+});

@@ -11,11 +11,11 @@ use App\Modules\People\Models\Guardian;
 use App\Modules\People\Models\GuardianStudent;
 use App\Modules\People\Models\Student;
 use App\Modules\People\NestedFieldError;
+use App\Platform\Database\Transactions;
 use App\Platform\Http\FieldError;
 use App\Platform\Identity\Identifier;
 use App\Platform\Identity\Phone;
 use App\Platform\Tenancy\CurrentSchool;
-use Illuminate\Support\Facades\DB;
 
 /**
  * Saves a student's guardians by slot, Father, Mother and Guardian (owner decision O22), in one transaction: for
@@ -66,7 +66,7 @@ final readonly class SaveStudentGuardians
             throw new FieldError('guardians', 'people.guardian.slot_invalid');
         }
 
-        return DB::transaction(function () use ($student, $parsed, $primary, $confirmed, $reuse): array {
+        return Transactions::run(function () use ($student, $parsed, $primary, $confirmed, $reuse): array {
             // Who is in each slot, as stored (one read); then who holds each, as saved by this call.
             $inSlots = GuardianStudent::query()->where('student_id', $student->id)->whereNotNull('role')->with('guardian')->get()
                 ->keyBy('role')->map(fn (GuardianStudent $link): ?Guardian => $link->guardian);
