@@ -350,3 +350,16 @@ it('drops the health and partnership answers from the edit form\'s state once ac
         ->and($stored->answers['communication']['same_day_concerns'])->toBe(QUESTIONNAIRE_PARTNER_MARK)
         ->and($stored->health_answers['allergies']['details'] ?? null)->toBe(QUESTIONNAIRE_ALLERGY_MARK);
 });
+
+it('reads the stored answers into the edit form when it opens on the questionnaire tab', function (): void {
+    $s = questionnaireScreenSetup();
+    ActsInSchool::setupAdmin($s['school']);
+
+    $form = Livewire::withQueryParams(['tab' => 'questionnaire'])->test(StudentEdit::class, ['student' => $s['student']])
+        ->assertSet('tab', 'questionnaire')->assertSet('questionnaireLoaded', true);
+    expect($form->get('questionnaire.learning_goals.goals'))->toBe(QUESTIONNAIRE_PROFILE_MARK);
+
+    // A save straight away changes nothing.
+    $form->call('save')->assertHasNoErrors();
+    expect(StudentQuestionnaire::query()->where('student_id', $s['student']->id)->firstOrFail()->answers['learning_goals']['goals'])->toBe(QUESTIONNAIRE_PROFILE_MARK);
+});

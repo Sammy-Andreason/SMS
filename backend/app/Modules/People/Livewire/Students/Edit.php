@@ -204,6 +204,7 @@ class Edit extends Component
     {
         // Never saved from a state not read yet: its blanks would remove the stored answers.
         $this->loadQuestionnaire();
+        abort_unless(! $this->healthOpen || $this->mayHealthHere(), 403);
 
         $response = app(SaveQuestionnaire::class)->handle(
             $student,
