@@ -336,3 +336,24 @@ it('saves no questionnaire when step 7 is skipped', function (): void {
         ->and(questionnaireAddCounts($s['school'])['questionnaires'])->toBe($before['questionnaires'])
         ->and(array_filter(auditTextIn($s['school'], $student->id), fn (string $row): bool => str_contains($row, 'questionnaire')))->toBe([]);
 });
+
+it('drops the health and partnership answers from the edit form\'s state once access to them is lost (fix I1)', function (): void {
+    $s = questionnaireScreenSetup();
+    $admin = ActsInSchool::setupAdmin($s['school']);
+
+    // Open health on the edit tab: both the health and the partnership answers are in the state.
+    $form = Livewire::test(StudentForm::class, ['student' => $s['student']])->set('tab', 'questionnaire')->call('openHealth');
+    expect(questionnaireState($form))->toContain(QUESTIONNAIRE_HEALTH_MARK)->toContain(QUESTIONNAIRE_PARTNER_MARK);
+
+    // The user keeps the right to edit the student but loses health and partnership (bound as support would be).
+    app()->instance(AccessContext::class, new AccessContext($admin->id, [Role::Support], null, [], null, app(PermissionRegistry::class)));
+    $form->call('$refresh')->assertSet('healthOpen', false);
+    questionnaireLacks(questionnaireState($form).$form->html(), QUESTIONNAIRE_HEALTH_MARK, QUESTIONNAIRE_ALLERGY_MARK, QUESTIONNAIRE_PARTNER_MARK);
+
+    // A save then writes the profile only; the stored health and partnership answers stay.
+    $form->set('questionnaire.learning_goals.goals', 'After revoke')->call('save')->assertHasNoErrors();
+    $stored = StudentQuestionnaire::query()->where('student_id', $s['student']->id)->firstOrFail();
+    expect($stored->answers['learning_goals']['goals'])->toBe('After revoke')
+        ->and($stored->answers['communication']['same_day_concerns'])->toBe(QUESTIONNAIRE_PARTNER_MARK)
+        ->and($stored->health_answers['allergies']['details'] ?? null)->toBe(QUESTIONNAIRE_ALLERGY_MARK);
+});

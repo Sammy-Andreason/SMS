@@ -93,6 +93,27 @@ trait QuestionnaireParts
     }
 
     /**
+     * $state without the sections of parts not in $parts (and without any key the definition does not have).
+     *
+     * @template TSection
+     *
+     * @param  array<string, TSection>  $state
+     * @param  list<Sensitivity>  $parts
+     * @return array<string, TSection>
+     */
+    protected static function onlyParts(array $state, array $parts): array
+    {
+        $kept = [];
+        foreach (Definition::current()->sections() as $sectionKey => $section) {
+            if (array_key_exists($sectionKey, $state) && in_array($section->sensitivity, $parts, true)) {
+                $kept[$sectionKey] = $state[$sectionKey];
+            }
+        }
+
+        return $kept;
+    }
+
+    /**
      * The student's response to the current definition, without its health answers (those only via HealthAccess).
      */
     protected static function storedResponse(string $studentId): ?StudentQuestionnaire

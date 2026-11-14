@@ -132,6 +132,21 @@ class Form extends Component
         $this->joinedOn = app(SchoolClock::class)->today()->toDateString();
     }
 
+    /**
+     * Every update, before its action: answers of a part the user may no longer see leave the state, so they are
+     * not sent back to the browser (health dropped and closed, partnership sections removed). Stored answers stay:
+     * a save sends only the sections the state still holds.
+     */
+    public function hydrate(): void
+    {
+        if ($this->healthOpen && ! self::mayHealth($this->recordId === null ? null : Student::query()->whereKey($this->recordId)->firstOrFail())) {
+            $this->health = [];
+            $this->healthOpen = false;
+        }
+
+        $this->questionnaire = self::onlyParts($this->questionnaire, $this->answerParts());
+    }
+
     /** Checks the step against the Actions and moves on, or shows why not (or asks about a reused guardian). */
     public function next(): void
     {
