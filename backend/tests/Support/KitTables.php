@@ -26,7 +26,8 @@ final class KitTables
     }
 
     /**
-     * Every sortable column (and the default sort's column) that is nullable in, or missing from, the table the screen's query reads. Needs a
+     * Every sortable column (and the default sort's column) that is nullable in, or missing from, the table the screen's query reads;
+     * for a joined sort, its value's column and the own columns it joins and sorts on. Needs a
      * current school (a screen's query may read its own state from the database).
      *
      * @param  list<class-string<Component>>  $components
@@ -49,33 +50,52 @@ final class KitTables
             /** @var Model $model */
             $model = $query->getModel();
             $table = $model->getTable();
-            $nullable = [];
-            foreach (Schema::getColumns($table) as $column) {
-                $nullable[$column['name']] = $column['nullable'];
-            }
 
-            $sorted = [];
+            /** @var array<string, Column> $sortable key => column */
+            $sortable = [];
             foreach ($columns as $column) {
                 if ($column instanceof Column && $column->isSortable()) {
-                    $sorted[] = $column->key;
+                    $sortable[$column->key] = $column;
                 }
             }
 
             // The sort used when the client picks none is applied as it stands, so it is checked too.
             $default = (new ReflectionMethod($component, 'defaultSort'))->invoke($component);
+            $sorted = array_keys($sortable);
             if (is_array($default) && is_string($default[0] ?? null)) {
                 $sorted[] = $default[0];
             }
 
             foreach (array_unique($sorted) as $key) {
-                if (! array_key_exists($key, $nullable)) {
-                    $problems[] = "{$class} sorts on [{$key}], which [{$table}] does not have";
-                } elseif ($nullable[$key]) {
-                    $problems[] = "{$class} sorts on [{$key}], which is nullable in [{$table}]";
+                $joined = ($sortable[$key] ?? null)?->joinedSort();
+
+                // A joined sort: its value in the joined table, and the own columns it joins on and sorts on next.
+                $checks = $joined === null ? [[$table, $key]] : [[$joined->table, $joined->column], [$table, $joined->localKey]];
+                if ($joined?->then !== null) {
+                    $checks[] = [$table, $joined->then];
+                }
+
+                foreach ($checks as [$checkedTable, $checkedColumn]) {
+                    $problem = self::nullability($checkedTable, $checkedColumn);
+                    if ($problem !== null) {
+                        $problems[] = "{$class} sorts on [{$checkedColumn}], which {$problem} [{$checkedTable}]";
+                    }
                 }
             }
         }
 
         return $problems;
+    }
+
+    /** Why $table.$column cannot be sorted on ("is nullable in", "does not have"), or null when it can. */
+    private static function nullability(string $table, string $column): ?string
+    {
+        foreach (Schema::getColumns($table) as $found) {
+            if ($found['name'] === $column) {
+                return $found['nullable'] ? 'is nullable in' : null;
+            }
+        }
+
+        return 'is missing from';
     }
 }

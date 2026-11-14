@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\People\Authorization;
 
 use App\Modules\People\EnrolmentStatus;
-use App\Modules\People\Models\EnrolmentPlacement;
+use App\Modules\People\Models\Enrolment;
 use App\Modules\People\Models\Student;
 use App\Modules\People\Models\StudentQuestionnaire;
 use App\Modules\School\AcademicYearStatus;
@@ -40,31 +40,62 @@ final readonly class HealthAccess
 
     public function canView(Student $student): bool
     {
+        return $this->viewableAmong([$student]) !== [];
+    }
+
+    /**
+     * Which of $students the signed-in user may see health information for, by id, in at most one query: every one
+     * of this school's for a holder of the permission; for a class facilitator, those placed today in a section they
+     * class-facilitate. canView is this for one student, so a list (the allergy badge) and a page decide alike.
+     *
+     * @param  iterable<Student>  $students
+     * @return array<string, true>
+     */
+    public function viewableAmong(iterable $students): array
+    {
         $access = AccessContext::current();
+        $school = $this->current->id();
 
         // The context answers only for the user it was resolved for, as the permission gates do.
-        if ($access === null || $access->userId !== Auth::id() || $this->current->id() !== $student->school_id) {
-            return false;
+        if ($access === null || $access->userId !== Auth::id() || $school === null) {
+            return [];
         }
 
-        if ($access->can(self::PERMISSION)) {
-            return true;
+        $ids = [];
+        foreach ($students as $student) {
+            if ($student->school_id === $school) {
+                $ids[$student->id] = true;
+            }
+        }
+
+        if ($ids === [] || $access->can(self::PERMISSION)) {
+            return $ids;
         }
 
         if ($access->staffId === null || ! $access->can('people.student.view')) {
-            return false;
+            return [];
         }
 
-        return EnrolmentPlacement::query()
-            ->coveringDate($this->clock->today())
-            ->whereHas('enrolment', fn (Builder $enrolment) => $enrolment
-                ->where('student_id', $student->id)
-                ->where('status', '!=', EnrolmentStatus::Void))
-            ->whereHas('section', fn (Builder $section) => $section
-                ->where('class_facilitator_staff_id', $access->staffId)
-                ->where('status', '!=', SectionStatus::Void)
-                ->whereHas('academicYear', fn (Builder $year) => $year->where('status', AcademicYearStatus::Current)))
-            ->exists();
+        $staffId = $access->staffId;
+        $placed = Enrolment::query()
+            ->whereIn('student_id', array_keys($ids))
+            ->where('status', '!=', EnrolmentStatus::Void)
+            ->whereHas('placements', fn (Builder $placement) => $placement
+                ->coveringDate($this->clock->today())
+                ->whereHas('section', fn (Builder $section) => $section
+                    ->where('class_facilitator_staff_id', $staffId)
+                    ->where('status', '!=', SectionStatus::Void)
+                    ->whereHas('academicYear', fn (Builder $year) => $year->where('status', AcademicYearStatus::Current))))
+            ->pluck('student_id');
+
+        $viewable = [];
+        foreach ($placed as $id) {
+            if (is_string($id)) {
+                $viewable[$id] = true;
+            }
+        }
+
+        return $viewable;
     }
 
     /**

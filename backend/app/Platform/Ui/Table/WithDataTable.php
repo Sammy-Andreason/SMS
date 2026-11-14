@@ -19,7 +19,8 @@ use ReflectionClass;
  * scoped query, with permission-gated row actions. Everything the client sends (search, filters, sort, cursor:
  * all URL state) is checked against what the component declares before it reaches the query.
  *
- * A component implements query() and columns() (and optionally filters(), rowActions(), defaultSort()) and
+ * A component implements query() and columns() (and optionally filters(), rowActions(), defaultSort(), which may
+ * name a column with a JoinedSort) and
  * renders `<x-ui::table :table="$this->table()"/>` (or passes table() to its view). The kit reads columns(),
  * filters() and rowActions() once per request, and rowActions() afresh after an action ran (the action may have
  * changed what applies to which row). It needs may() (RequiresPermission).
@@ -222,9 +223,10 @@ trait WithDataTable
 
         $this->applySearch($query, $searchable);
         $this->applyFilters($query);
-        $this->applySort($query, $sort, $direction, $key);
+        $orders = $this->sortOrders($query, $sort, $key);
+        $this->applySort($query, array_keys($orders), $direction);
 
-        $cursor = CursorGuard::accept($this->cursor, $query, [$sort, $key]);
+        $cursor = CursorGuard::accept($this->cursor, $query, $orders);
         if ($cursor === null) {
             $this->cursor = null;
         }
@@ -289,7 +291,9 @@ trait WithDataTable
 
         $query->where(function (Builder $inner) use ($searchable, $pattern): void {
             foreach ($searchable as $column) {
-                $inner->orWhere($column->key, 'ilike', $pattern);
+                foreach ($column->searchKeys() as $searchKey) {
+                    $inner->orWhere($searchKey, 'ilike', $pattern);
+                }
             }
         });
     }
@@ -312,17 +316,47 @@ trait WithDataTable
     }
 
     /**
-     * The key breaks ties, so a sort column with repeated values still pages without gaps or repeats.
+     * What the rows are ordered by, in order, each with the table and column its value is (for the cursor check):
+     * the sort column, or a joined sort's value (joined onto $query here) and its next column; the key last, which
+     * breaks ties, so a sort column with repeated values still pages without gaps or repeats.
      *
      * @param  Builder<covariant Model>  $query
+     * @return array<string, array{string, string}> order name => [table, column]
+     */
+    private function sortOrders(Builder $query, string $sort, string $key): array
+    {
+        $table = $query->getModel()->getTable();
+        $joined = null;
+        foreach ($this->tableColumns() as $column) {
+            if ($column->key === $sort && $column->isSortable()) {
+                $joined = $column->joinedSort();
+            }
+        }
+
+        if ($joined === null) {
+            return [$sort => [$table, $sort], $key => [$table, $key]];
+        }
+
+        $joined->apply($query);
+        $orders = [$joined->alias => [$joined->table, $joined->column]];
+        if ($joined->then !== null) {
+            $orders[$joined->then] = [$table, $joined->then];
+        }
+
+        return [...$orders, $key => [$table, $key]];
+    }
+
+    /**
+     * @param  Builder<covariant Model>  $query
+     * @param  list<string>  $orders
      * @param  'asc'|'desc'  $direction
      */
-    private function applySort(Builder $query, string $sort, string $direction, string $key): void
+    private function applySort(Builder $query, array $orders, string $direction): void
     {
-        $query->reorder()->orderBy($sort, $direction);
+        $query->reorder();
 
-        if ($sort !== $key) {
-            $query->orderBy($key, $direction);
+        foreach ($orders as $order) {
+            $query->orderBy($order, $direction);
         }
     }
 

@@ -773,3 +773,49 @@ it('shows a closed year\'s sections without an edit link or Void to anyone but a
     $form->call('save')->assertHasNoErrors();
     expect($old->fresh()?->name)->toBe('Old renamed');
 });
+
+it('lists sections in the classes\' order, then by name, and pages through ties both ways (M9)', function (): void {
+    [$a, $b] = twoSchools();
+    ActsInSchool::setupAdmin($a);
+    $year = AcademicYear::factory()->current()->create(['name' => '2026', 'starts_on' => '2026-01-01', 'ends_on' => '2026-12-31']);
+    // Created out of order: the class named first comes later in the school's order.
+    $six = SchoolClass::factory()->create(['name' => 'VI', 'position' => 8]);
+    $five = SchoolClass::factory()->create(['name' => 'V', 'position' => 7]);
+    foreach ([$six, $five] as $class) {
+        foreach (range(15, 1) as $n) {
+            Section::factory()->create(['academic_year_id' => $year->id, 'class_id' => $class->id, 'name' => sprintf('S%02d', $n)]);
+        }
+    }
+    // Another school's classes never join in.
+    inSchool($b, fn () => SchoolClass::factory()->create(['position' => 1]));
+
+    $label = fn (Testable $index): array => array_map(function ($row): string {
+        return $row instanceof Section ? ($row->schoolClass->name ?? '').'-'.$row->name : '';
+    }, ($index->viewData('table') instanceof TableView ? $index->viewData('table')->rows : []));
+    $expected = [...array_map(fn (int $n): string => sprintf('V-S%02d', $n), range(1, 15)), ...array_map(fn (int $n): string => sprintf('VI-S%02d', $n), range(1, 15))];
+
+    $index = Livewire::test(SectionIndex::class);
+    $first = $label($index);
+    expect($first)->toBe(array_slice($expected, 0, 25));
+
+    $table = $index->viewData('table');
+    $index->call('goToCursor', $table instanceof TableView ? $table->nextCursor : null);
+    expect($label($index))->toBe(array_slice($expected, 25));
+
+    $table = $index->viewData('table');
+    $index->call('goToCursor', $table instanceof TableView ? $table->previousCursor : null);
+    expect($label($index))->toBe($first);
+
+    // The other way round, from the class's header (the default sort, so one click flips it).
+    $index->call('goToCursor', null)->call('sortBy', 'class_id');
+    expect($index->get('direction'))->toBe('desc')
+        ->and($label($index))->toBe(array_slice(array_reverse($expected), 0, 25));
+    $table = $index->viewData('table');
+    $index->call('goToCursor', $table instanceof TableView ? $table->nextCursor : null);
+    expect($label($index))->toBe(array_slice(array_reverse($expected), 25));
+
+    // A forged cursor whose class position is not an integer is refused, not an error.
+    $forged = (new Cursor(['class_position' => 'x', 'name' => 'S01', 'id' => (string) $year->id]))->encode();
+    $index->call('goToCursor', $forged);
+    expect($index->get('cursor'))->toBeNull();
+});

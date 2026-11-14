@@ -26,13 +26,17 @@ it('sorts every kit table only on NOT NULL columns of its own table', function (
     expect(KitTables::nullableSortColumns($tables))->toBe([]);
 });
 
-it('catches a kit table that sorts on a nullable or a missing column, by default too (canary)', function (): void {
+it('catches a kit table that sorts on a nullable or a missing column, by default too, own or joined (canary)', function (): void {
     [$a] = twoSchools();
     ActsInSchool::as($a);
 
     expect(KitTables::nullableSortColumns([NullableSortTable::class]))->toBe([
         NullableSortTable::class.' sorts on [archived_at], which is nullable in [fixture_audited]',
-        NullableSortTable::class.' sorts on [no_such_column], which [fixture_audited] does not have',
+        NullableSortTable::class.' sorts on [no_such_column], which is missing from [fixture_audited]',
+        // Joined sorts: a nullable value in the joined table, then a nullable own key to join on and to sort next.
+        NullableSortTable::class.' sorts on [cid], which is nullable in [fixture_audited]',
+        NullableSortTable::class.' sorts on [cid], which is nullable in [fixture_audited]',
+        NullableSortTable::class.' sorts on [archived_at], which is nullable in [fixture_audited]',
         NullableSortTable::class.' sorts on [cid], which is nullable in [fixture_audited]',
     ]);
 });

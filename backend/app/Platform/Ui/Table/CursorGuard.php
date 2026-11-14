@@ -30,7 +30,7 @@ final class CursorGuard
      * The decoded cursor, or null for the first page.
      *
      * @param  Builder<covariant Model>  $query
-     * @param  list<string>  $columns  the sort columns, the key last
+     * @param  array<string, array{string, string}>  $columns  each order's name => the table and column its value is, the key last
      */
     public static function accept(?string $encoded, Builder $query, array $columns): ?Cursor
     {
@@ -51,18 +51,18 @@ final class CursorGuard
         $parameters = $cursor->toArray();
         unset($parameters['_pointsToNextItems']);
 
-        $columns = array_values(array_unique($columns));
-        $id = $parameters[end($columns)] ?? null;
+        $names = array_keys($columns);
+        $id = $parameters[end($names)] ?? null;
 
         // Postgres rejects a malformed uuid with an error, not an empty page.
         if (count($parameters) !== count($columns) || ! is_string($id) || ! Str::isUuid($id)) {
             return null;
         }
 
-        foreach ($columns as $column) {
-            $value = $parameters[$column] ?? null;
+        foreach ($columns as $name => [$table, $column]) {
+            $value = $parameters[$name] ?? null;
 
-            if (! is_scalar($value) || ! self::validInputFor($query, $column, is_bool($value) ? ($value ? 'true' : 'false') : (string) $value)) {
+            if (! is_scalar($value) || ! self::validInputFor($query, $table, $column, is_bool($value) ? ($value ? 'true' : 'false') : (string) $value)) {
                 return null;
             }
         }
@@ -71,14 +71,13 @@ final class CursorGuard
     }
 
     /**
-     * Whether $value is valid input for the type of the query table's column (false for a column it lacks).
+     * Whether $value is valid input for the type of $table's $column (false for a column it lacks).
      *
      * @param  Builder<covariant Model>  $query
      */
-    private static function validInputFor(Builder $query, string $column, string $value): bool
+    private static function validInputFor(Builder $query, string $table, string $column, string $value): bool
     {
         $connection = $query->getConnection();
-        $table = $query->getModel()->getTable();
         $key = $table.'.'.$column;
 
         if (! array_key_exists($key, self::$types)) {

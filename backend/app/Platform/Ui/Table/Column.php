@@ -13,7 +13,8 @@ use LogicException;
 /**
  * One column of a kit table (WithDataTable). The key is a column of the table's query: it is what search and
  * sorting use, so only declared keys ever reach SQL. A sortable column must be NOT NULL (cursor paging compares
- * the sort value; a NULL never compares).
+ * the sort value; a NULL never compares). A column may instead sort on another table's value (JoinedSort), and be
+ * searched on further columns of its own table (a name shown from two).
  */
 final class Column
 {
@@ -23,6 +24,11 @@ final class Column
     private bool $sortable = false;
 
     private bool $searchable = false;
+
+    /** @var list<string> the own-table columns searched, when searchable */
+    private array $searchKeys = [];
+
+    private ?JoinedSort $joinedSort = null;
 
     private ?Closure $format = null;
 
@@ -56,19 +62,33 @@ final class Column
         });
     }
 
-    public function sortable(): self
+    /** Sortable on its key, or on another table's value ($by; the key is then only the column's name in the URL). */
+    public function sortable(?JoinedSort $by = null): self
     {
         $this->sortable = true;
+        $this->joinedSort = $by;
 
         return $this;
     }
 
-    /** Searched with a case-insensitive substring match (ilike). */
-    public function searchable(): self
+    /** Searched with a case-insensitive substring match (ilike) on its key, and on $also (columns of its own table). */
+    public function searchable(string ...$also): self
     {
         $this->searchable = true;
+        $this->searchKeys = array_values([$this->key, ...$also]);
 
         return $this;
+    }
+
+    /** @return list<string> */
+    public function searchKeys(): array
+    {
+        return $this->searchKeys;
+    }
+
+    public function joinedSort(): ?JoinedSort
+    {
+        return $this->joinedSort;
     }
 
     /** The cell text (escaped when shown): fn (Student $row): string, typed by the screen. */
@@ -79,7 +99,7 @@ final class Column
         return $this;
     }
 
-    /** Shows the cell as a pill: a closure taking the row and returning good, warn, bad, info or mute. */
+    /** Shows the cell as a pill: a closure taking the row and returning good, warn, bad, info or mute (null: no pill, plain text). */
     public function badge(Closure $tone): self
     {
         $this->badge = $tone;
@@ -136,7 +156,7 @@ final class Column
         };
     }
 
-    /** The pill tone for the row, or null when the column is not a badge (or the tone is unknown). */
+    /** The pill tone for the row: null when the column is not a badge or the row has none; mute for an unknown tone. */
     public function tone(Model $row): ?string
     {
         if ($this->badge === null) {
@@ -144,6 +164,10 @@ final class Column
         }
 
         $tone = ($this->badge)($row);
+
+        if ($tone === null) {
+            return null;
+        }
 
         return in_array($tone, ['good', 'warn', 'bad', 'info', 'mute'], true) ? $tone : 'mute';
     }

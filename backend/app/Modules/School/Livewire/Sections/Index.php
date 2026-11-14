@@ -15,6 +15,7 @@ use App\Modules\School\SectionStatus;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Ui\Forms\RequiresPermission;
 use App\Platform\Ui\Table\Column;
+use App\Platform\Ui\Table\JoinedSort;
 use App\Platform\Ui\Table\RowAction;
 use App\Platform\Ui\Table\SelectFilter;
 use App\Platform\Ui\Table\WithDataTable;
@@ -27,7 +28,7 @@ use Livewire\Component;
 
 /**
  * `/setup/sections?year=`: one academic year's sections (the current year unless `year` names another of the
- * school's years), with their class and class facilitator. Voided sections are not listed (O12); Void asks for a
+ * school's years), with their class and class facilitator, in the classes' order and then by name. Voided sections are not listed (O12); Void asks for a
  * reason, which goes on the audit event. A closed year's sections are read-only for anyone but a school admin (O18).
  */
 #[Layout('ui::layouts.school')]
@@ -74,8 +75,10 @@ class Index extends Component
         $canEdit = $this->may('school.class.manage');
 
         return [
+            // By the class's place in the school's order, then the section's name (M9).
             Column::make('class_id', 'school.setup.sections.class')
-                ->format(fn (Section $row): string => $row->schoolClass->name ?? ''),
+                ->format(fn (Section $row): string => $row->schoolClass->name ?? '')
+                ->sortable(JoinedSort::make('class_position', fn (): Builder => SchoolClass::query(), 'classes.id', 'class_id', 'classes', 'position')->then('name')),
             Column::make('name', 'school.setup.sections.name')->sortable()->searchable()
                 ->link(fn (Section $row): ?string => $canEdit && $this->mayChange($row) ? route('school.setup.sections.edit', ['school' => $school, 'section' => $row]) : null),
             Column::make('class_facilitator_staff_id', 'school.setup.sections.facilitator')
@@ -83,6 +86,12 @@ class Index extends Component
                     ? __('school.setup.sections.not_assigned')
                     : ($this->facilitatorNames()[$row->class_facilitator_staff_id] ?? '')),
         ];
+    }
+
+    /** @return array{string, 'asc'|'desc'} */
+    protected function defaultSort(): array
+    {
+        return ['class_id', 'asc'];
     }
 
     /** @return list<SelectFilter> */
