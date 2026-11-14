@@ -42,7 +42,9 @@ class SupportGrant extends Model
     protected $table = 'support_grants';
 
     /**
-     * Not revoked and not yet expired, by the application's clock (so SchoolAccess and the screens agree).
+     * Not revoked and not yet expired, by the application's clock (so SchoolAccess and the screens agree, and a test
+     * can travel). support_grants_active, for the owner list, uses the database's: they agree to within a request,
+     * and only SchoolAccess lets anyone in.
      *
      * @param  Builder<self>  $query
      */

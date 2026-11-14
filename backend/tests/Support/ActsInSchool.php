@@ -110,7 +110,8 @@ final class ActsInSchool
         if ($role === Role::Support) {
             // No school record gives Support: a platform owner holds it while the school has an active grant.
             $owner = User::factory()->create(['is_platform_owner' => true]);
-            app(CurrentSchool::class)->run($school, fn (): SupportGrant => SupportGrant::factory()->create());
+            // One open grant per school (support_grants_one_open): a second support user shares it.
+            app(CurrentSchool::class)->run($school, fn (): SupportGrant => SupportGrant::query()->active()->first() ?? SupportGrant::factory()->create());
 
             return $owner;
         }
@@ -134,12 +135,31 @@ final class ActsInSchool
     }
 
     /**
-     * The roles userWithRole can give: every role, Support through a support grant to a platform owner.
+     * The roles a school record gives (a staff role, a guardian, a student): every role but Support, which no staff
+     * role edit or other record can give (Task 8 carry, asserted in StaffActionsTest).
      *
      * @return list<Role>
      */
     public static function grantableRoles(): array
     {
-        return Role::cases();
+        $roles = [];
+        foreach (Role::cases() as $role) {
+            if ($role !== Role::Support) {
+                $roles[] = $role;
+            }
+        }
+
+        return $roles;
+    }
+
+    /**
+     * Every role userWithRole can make a user for: the grantable roles, and Support through a support grant to a
+     * platform owner. The role x route matrix walks these.
+     *
+     * @return list<Role>
+     */
+    public static function testableRoles(): array
+    {
+        return [...self::grantableRoles(), Role::Support];
     }
 }

@@ -1,6 +1,6 @@
 {{--
     Support access: grant (a duration and a button), then the grants, newest first, each with its status and the
-    requests made under it. $grants (SupportGrant list), $events (grant id => AuditEvent list), $durations, and
+    requests made under it. $grants (SupportGrant list), $activity (grant id => its changes and its requests, AuditEvent lists), $durations, and
     the school's $timezone (times are shown in it).
 --}}
 <div class="flex flex-col gap-5">
@@ -37,21 +37,27 @@
                     @endif
                 </div>
 
-                @if ($events[$grant->id]->isEmpty())
+                @php($done = $activity[$grant->id])
+                @if ($done['changes'] === [] && $done['requests'] === [])
                     <p class="m-0 text-muted">{{ __('support.access.no_requests') }}</p>
-                @else
-                    <ul class="m-0 flex list-none flex-col gap-1 p-0 text-[13px]">
-                        @foreach ($events[$grant->id] as $event)
-                            <li class="flex flex-wrap gap-2" wire:key="event-{{ $event->id }}">
-                                <span class="text-muted">{{ $event->occurred_at->copy()->setTimezone($timezone)->format('j M Y H:i:s') }}</span>
-                                <span>{{ $event->action }}</span>
-                                @if (is_string($event->after['page'] ?? null) || is_string($event->after['path'] ?? null))
-                                    <code>{{ $event->after['page'] ?? $event->after['path'] }}</code>
-                                @endif
-                            </li>
-                        @endforeach
-                    </ul>
                 @endif
+                @foreach (['changes' => 'support.access.changes', 'requests' => 'support.access.requests'] as $kind => $heading)
+                    @if ($done[$kind] !== [])
+                        <h3 class="m-0 text-[13px] font-semibold">{{ __($heading) }}</h3>
+                        <ul class="m-0 flex list-none flex-col gap-1 p-0 text-[13px]">
+                            @foreach ($done[$kind] as $event)
+                                <li class="flex flex-wrap gap-2" wire:key="event-{{ $event->id }}">
+                                    <span class="text-muted">{{ $event->occurred_at->copy()->setTimezone($timezone)->format('j M Y H:i:s') }}</span>
+                                    @if ($kind === 'changes')
+                                        <span>{{ $event->action }}</span>
+                                    @elseif (is_string($event->after['page'] ?? null) || is_string($event->after['path'] ?? null))
+                                        <code>{{ $event->after['page'] ?? $event->after['path'] }}</code>
+                                    @endif
+                                </li>
+                            @endforeach
+                        </ul>
+                    @endif
+                @endforeach
             </article>
         @empty
             <x-ui::empty-state :title="__('support.access.none_title')" :body="__('support.access.none_body')" />

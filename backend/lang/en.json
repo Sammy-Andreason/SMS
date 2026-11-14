@@ -707,5 +707,9 @@
     "support.access.window": ":from to :to",
     "support.access.no_requests": "Nothing was done under this grant.",
     "support.access.none_title": "No support access yet",
-    "support.access.none_body": "Grant it when you want help from the platform's support team."
+    "support.access.none_body": "Grant it when you want help from the platform's support team.",
+    "support.access.grant_raced": "Someone else granted support access at the same moment. Look at the grants below, then try again if you need to.",
+    "ui.shell.owner_area": "Owner area",
+    "support.access.changes": "Changes made",
+    "support.access.requests": "Pages opened"
 }

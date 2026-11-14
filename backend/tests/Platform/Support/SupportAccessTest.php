@@ -64,7 +64,8 @@ it('allows the owner while a grant is active, as role support', function (): voi
         ->and(rolesOf($owner, $b))->toBe([]);
 
     http()->actingAs($owner);
-    http()->get("/s/{$a->slug}")->assertOk();
+    // The shell links the owner back to the owner area; nobody else gets the link.
+    http()->get("/s/{$a->slug}")->assertOk()->assertSee(route('owner.schools'))->assertSee(__('ui.shell.owner_area'));
     http()->get("/s/{$a->slug}/staff")->assertOk();
     // Support acts for the school admin, but not in what is the admin's alone: granting support is one of those.
     http()->get("/s/{$a->slug}/support")->assertForbidden();
@@ -163,7 +164,7 @@ it('writes an audit event with via=support for each request under support', func
 
     // The school's own staff are not support: nothing is written for their requests.
     http()->actingAs($admin);
-    http()->get("/s/{$a->slug}/staff")->assertOk();
+    http()->get("/s/{$a->slug}/staff")->assertOk()->assertDontSee(__('ui.shell.owner_area'));
     expect(supportRequests($a))->toHaveCount(3);
 });
 
@@ -204,19 +205,81 @@ it('lists current and past grants with the requests made under them', function (
     [$a] = twoSchools();
     $admin = ActsInSchool::userWithRole($a, Role::SchoolAdmin);
     $owner = supportOwner();
+    // A grant that ran out three days ago, then a new one given on the page.
     $past = grantIn($a, ['created_at' => now()->subDays(3), 'expires_at' => now()->subDays(3)->addHour()]);
-    grantIn($a);
+    http()->actingAs($admin);
+    $support = LivewireHttp::snapshot(http()->get("/s/{$a->slug}/support"));
+    LivewireHttp::call($support, 'grant', [], ['hours' => '1'])->assertOk();
+    $current = inSchool($a, fn (): SupportGrant => SupportGrant::query()->active()->sole());
 
     http()->actingAs($owner);
     http()->get("/s/{$a->slug}/staff")->assertOk();
+    // A change support made, listed apart from the pages it opened.
+    inSchool($a, fn (): AuditEvent => AuditEvent::factory()->create(['via' => 'support', 'action' => 'school.class.updated', 'occurred_at' => now()]));
 
     http()->actingAs($admin);
-    http()->get("/s/{$a->slug}/support")->assertOk()
-        ->assertSee(__('support.access.active'))
-        ->assertSee(__('support.access.expired'))
-        ->assertSee("s/{$a->slug}/staff");
+    $page = (string) http()->get("/s/{$a->slug}/support")->assertOk()->getContent();
+    $section = function (SupportGrant $grant) use ($page): string {
+        $start = strpos($page, 'wire:key="grant-'.$grant->id.'"');
+        $end = $start === false ? false : strpos($page, '</article>', $start);
 
-    expect($past->id)->not->toBe('');
+        return $start === false || $end === false ? '' : substr($page, $start, $end - $start);
+    };
+
+    // The request is listed under the grant it was made in, and the past grant still reads as expired.
+    expect($section($current))->toContain(__('support.access.active'))->toContain("s/{$a->slug}/staff")
+        ->toContain(__('support.access.changes'))->toContain('school.class.updated')->toContain(__('support.access.requests'))
+        ->and($section($past))->toContain(__('support.access.expired'))->toContain(__('support.access.no_requests'))
+        ->and($section($past))->not->toContain("s/{$a->slug}/staff");
+});
+
+it('keeps at most one unrevoked grant per school in the database', function (): void {
+    [$a] = twoSchools();
+
+    inSchool($a, function (): void {
+        // Expired but never revoked still counts as open: granting stamps it first.
+        SupportGrant::factory()->create(['expires_at' => now()->subHour()]);
+        expectViolation(fn () => SupportGrant::factory()->create(), 'support_grants_one_open');
+    });
+});
+
+it('stamps every unrevoked grant, expired ones too, before granting, and still shows an expired one as expired', function (): void {
+    [$a] = twoSchools();
+    $admin = ActsInSchool::userWithRole($a, Role::SchoolAdmin);
+    $expired = grantIn($a, ['created_at' => now()->subHours(3), 'expires_at' => now()->subHours(2)]);
+
+    ActsInSchool::signedIn($a, $admin);
+    $new = app(GrantSupport::class)->handle(4);
+    ActsInSchool::none();
+
+    expect(inSchool($a, fn () => $expired->refresh()->revoked_at))->not->toBeNull()
+        ->and(inSchool($a, fn (): int => SupportGrant::query()->whereNull('revoked_at')->count()))->toBe(1)
+        ->and($new->revoked_at)->toBeNull();
+
+    http()->actingAs($admin);
+    $page = (string) http()->get("/s/{$a->slug}/support")->assertOk()->getContent();
+    expect(substr_count($page, __('support.access.expired')))->toBe(1)
+        ->and($page)->not->toContain(__('support.access.revoked_status'));
+});
+
+it('answers a grant that loses a race to another as a field error, writing nothing', function (): void {
+    [$a] = twoSchools();
+    $admin = ActsInSchool::userWithRole($a, Role::SchoolAdmin);
+    // Another request's grant commits between this one's stamping and its insert.
+    $raced = false;
+    SupportGrant::creating(function (SupportGrant $grant) use (&$raced): void {
+        if (! $raced) {
+            $raced = true;
+            SupportGrant::factory()->create(['granted_by_user_id' => $grant->granted_by_user_id]);
+        }
+    });
+
+    ActsInSchool::signedIn($a, $admin);
+    expect(refusedWith(fn () => app(GrantSupport::class)->handle(1)))->toBe('hours|support.access.grant_raced');
+    ActsInSchool::none();
+
+    expect($raced)->toBeTrue()
+        ->and(inSchool($a, fn (): int => SupportGrant::query()->count()))->toBe(0);
 });
 
 it('audits a request to the API made under support too', function (): void {
