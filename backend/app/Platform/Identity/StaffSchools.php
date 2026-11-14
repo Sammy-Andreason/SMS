@@ -43,7 +43,12 @@ final readonly class StaffSchools
         return false;
     }
 
-    /** @return Collection<int, School> the active schools the user has a staff binding in, by name */
+    /**
+     * Task 15: a platform owner under a support grant has no staff binding, so a granted school is not a candidate
+     * yet; the grants become a second source here when they exist.
+     *
+     * @return Collection<int, School> the active schools the user has a staff binding in, by name
+     */
     private function candidates(User $user, ?School $except = null): Collection
     {
         $ids = [];
