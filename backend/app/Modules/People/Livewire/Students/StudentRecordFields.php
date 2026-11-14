@@ -17,7 +17,8 @@ use Illuminate\Support\Str;
  * The student record as the admission form groups it (ARCHITECTURE 3.15, PRD 6.1b): the student's own fields by
  * section, the three guardian slots and the emergency contacts, as Livewire state (camelCase keys, strings), and
  * the same state as the Actions' data (snake_case keys) or as read-only rows to show. Shared by the add and edit
- * form and the student page, so the three say the same thing in the same order.
+ * form and the student page, so the three say the same thing in the same order. Nothing in it says whether the
+ * student or a guardian has a login.
  */
 trait StudentRecordFields
 {
@@ -156,7 +157,8 @@ trait StudentRecordFields
     }
 
     /**
-     * The guardian slots with anything typed in them (a slot left blank is skipped), as SaveStudentGuardians takes them.
+     * The guardian slots with anything typed in them (a slot left blank is skipped), as SaveStudentGuardians takes
+     * them.
      *
      * @return array<string, array<string, string>>
      */

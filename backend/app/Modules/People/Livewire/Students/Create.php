@@ -29,8 +29,8 @@ use Livewire\Component;
  * is saved until Review and save (AdmitStudent, one transaction). A refusal then opens the step of its field.
  *
  * The questionnaire step may be skipped; its answers are checked on Next and saved at the end with the rest. Its
- * health part is open at once for those who see every student's (nothing stored is read). Nothing here says
- * whether the student or a guardian has a login (StudentForm has the rest).
+ * health part is open at once for those who see every student's (nothing stored is read). StudentForm has the
+ * rest.
  */
 #[Layout('ui::layouts.school')]
 class Create extends Component

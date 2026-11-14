@@ -35,9 +35,8 @@ use Livewire\Component;
  * students with no enrolment in that year that is not void (never enrolled, voided, not yet enrolled for it), with
  * no class or section to show, sort or filter on: so every student can be reached.
  *
- * The allergy badge (that a note exists, from the student's own has_allergy_note; nothing is decrypted) shows to
- * every viewer of the list (owner decision O25); the details stay health information (O21). Nothing here says whether
- * anyone has a login.
+ * The allergy badge (from has_allergy_note; nothing is decrypted) shows to every viewer (O25). Nothing here says
+ * whether anyone has a login (StudentRecordFields).
  */
 #[Layout('ui::layouts.school')]
 class Index extends Component

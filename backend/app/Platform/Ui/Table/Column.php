@@ -100,7 +100,7 @@ final class Column
         return $this;
     }
 
-    /** Shows the cell as a pill: a closure taking the row and returning good, warn, bad, info or mute (null: no pill, plain text). */
+    /** Shows the cell as a pill: fn (row) returning good, warn, bad, info or mute (null: no pill, plain text). */
     public function badge(Closure $tone): self
     {
         $this->badge = $tone;

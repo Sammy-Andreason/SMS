@@ -49,16 +49,11 @@ final readonly class HealthAccess
         return $access !== null && $access->userId === Auth::id() && $this->current->id() !== null && $access->can(self::PERMISSION);
     }
 
-    /**
-     * Whether the signed-in user may see $student's health information: any of this school's students for a holder
-     * of the permission; for a class facilitator, a student placed today in a section they class-facilitate. (The
-     * allergy badge is not this: it shows to every viewer, O25.)
-     */
+    /** Whether the signed-in user may see $student's health information, by the rule above (not the allergy badge, O25). */
     public function canView(Student $student): bool
     {
         $access = AccessContext::current();
 
-        // The context answers only for the user it was resolved for, as the permission gates do.
         if ($access === null || $access->userId !== Auth::id() || $student->school_id !== $this->current->id()) {
             return false;
         }

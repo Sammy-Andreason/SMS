@@ -29,19 +29,14 @@ use Illuminate\Support\Str;
  * checked again under a share lock inside the transaction, as the other placing Actions do). $to must start after
  * $from ends and must not be closed (FieldError 'to'): with the two years swapped this would otherwise complete
  * the new year and enrol everyone in the old one, and nothing undoes a promotion. $on, the day the students join
- * $to (its first day when not given), must fall within $to (FieldError 'on'). checkYears() and checkJoinDay() are those checks alone.
+ * $to (its first day when not given), must fall within $to (FieldError 'on'). checkYears() and checkJoinDay()
+ * are those checks alone.
  *
- * For each active $from enrolment (a voided one is never promoted) of a student not in $exceptStudentIds
- * (repeaters, which the caller handles; an id that is not a uuid is ignored, like an unknown one), it either
- * skips the student, with the reason (PromotionSkip, M12): the student is not active (has left; leaving closes the
- * enrolment, so this is a second guard), already has a $to enrolment that is not void, had no placement on $from's
- * last day, or had one in a section the map leaves out; or it:
- *  - completes the $from enrolment (left_on = $from's last day), ends that placement then, and ends any other
- *    placement still open (one that starts after the year's end, on its own first day);
- *  - enrols the student in $to, in the target section's class, from $on, placed in that section.
- * Last year's rows otherwise stay as they were. Returns who was promoted (into which section) and who was skipped
- * (why); running it again promotes nobody. preview() answers the same, by the same rule and refusals, writing
- * nothing, for a screen to confirm with.
+ * Each active $from enrolment of a student not in $exceptStudentIds (repeaters, which the caller handles; an id
+ * that is not a uuid is ignored) is completed on $from's last day and the student enrolled in the mapped section
+ * of $to from $on, or skipped with the reason (PromotionSkip, M12). Returns who was promoted (into which section)
+ * and who was skipped (why); running it again promotes nobody. preview() answers the same, by the same rule and
+ * refusals, writing nothing, for a screen to confirm with.
  *
  * Racing writes: an EnrolStudent into $to for a student being promoted makes the insert here fail on the
  * one-enrolment-per-year index, and the whole run rolls back with that database error; run it again. A student

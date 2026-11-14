@@ -27,8 +27,9 @@ use Livewire\Component;
 
 /**
  * `/setup/sections?year=`: one academic year's sections (the current year unless `year` names another of the
- * school's years), with their class and class facilitator, in the classes' order and then by name. Voided sections are not listed (O12); Void asks for a
- * reason, which goes on the audit event. A closed year's sections are read-only for anyone but a school admin (O18).
+ * school's years), with their class and class facilitator, in the classes' order and then by name. Voided
+ * sections are not listed (O12); Void asks for a reason, which goes on the audit event. A closed year's sections
+ * are read-only for anyone but a school admin (O18).
  */
 #[Layout('ui::layouts.school')]
 class Index extends Component

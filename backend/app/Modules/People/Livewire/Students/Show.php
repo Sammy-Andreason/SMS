@@ -27,8 +27,7 @@ use Livewire\Component;
 /**
  * `/students/{student}`: the student's record to read, in the form's sections as tabs, for anyone who may view
  * students (principal and facilitator read; a manager also gets Edit). The CID and passport number show only to
- * those who may edit the student; the allergy badge (that a note exists, never what it says) to every viewer (owner decision O25). Nothing
- * here says whether the student or a guardian has a login.
+ * those who may edit the student; the allergy badge to every viewer (O25).
  *
  * The Questionnaire tab (QuestionnaireParts) shows the parts the viewer may see. No answer is component state: each
  * render reads the partnership and profile answers it shows. The health part starts closed; openHealth() reads it

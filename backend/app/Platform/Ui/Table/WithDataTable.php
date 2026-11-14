@@ -20,10 +20,9 @@ use ReflectionClass;
  * all URL state) is checked against what the component declares before it reaches the query.
  *
  * A component implements query() and columns() (and optionally filters(), rowActions(), defaultSort(), which may
- * name a column with a JoinedSort) and
- * renders `<x-ui::table :table="$this->table()"/>` (or passes table() to its view). The kit reads columns(),
- * filters() and rowActions() once per request, and rowActions() afresh after an action ran (the action may have
- * changed what applies to which row). It needs may() (RequiresPermission).
+ * name a column with a JoinedSort) and renders `<x-ui::table :table="$this->table()"/>` (or passes table() to its
+ * view). The kit reads columns(), filters() and rowActions() once per request, and rowActions() afresh after an
+ * action ran (the action may have changed what applies to which row). It needs may() (RequiresPermission).
  */
 trait WithDataTable
 {
