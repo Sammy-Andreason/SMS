@@ -39,6 +39,7 @@ use App\Platform\Tenancy\Models\School;
 use Carbon\CarbonImmutable;
 use Illuminate\Console\Scheduling\Event;
 use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Contracts\Bus\Dispatcher;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\Events\TransactionBeginning;
 use Illuminate\Http\UploadedFile;
@@ -1187,4 +1188,21 @@ it('commits with no savepoint per Action, only those that retry after a unique v
     // LinkGuardian::link for the one guardian (Transactions::flat). Without flat it is about seven more per row.
     expect($begun)->toBe(3 + 3 * 2)
         ->and(inSchool($a, fn () => $import->refresh()->status))->toBe(StudentImportStatus::Committed);
+});
+
+it('deletes the stored upload when starting the import fails after the file was stored', function (): void {
+    [$a] = twoSchools();
+    importSetup($a);
+    $user = User::factory()->create();
+
+    // The validation job cannot be queued: the transaction that created the import rolls back.
+    $bus = Mockery::mock(Dispatcher::class);
+    $bus->shouldReceive('dispatch')->andThrow(new RuntimeException('queue down'));
+    app()->instance(Dispatcher::class, $bus);
+
+    expect(fn () => inSchool($a, fn () => app(StartStudentImport::class)->handle(xlsxUpload([importRow()]), $user->id)))
+        ->toThrow(RuntimeException::class, 'queue down');
+
+    expect(inSchool($a, fn () => StudentImport::query()->count()))->toBe(0)
+        ->and(Storage::disk(StudentImport::UPLOAD_DISK)->allFiles())->toBe([]);
 });

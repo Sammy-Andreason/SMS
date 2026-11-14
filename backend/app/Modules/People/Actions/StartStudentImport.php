@@ -13,6 +13,7 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
 use RuntimeException;
+use Throwable;
 
 /**
  * Starts a student import in the current school (Task 16): records it as validating, keeps the uploaded file at
@@ -37,21 +38,34 @@ final readonly class StartStudentImport
 
             // One transaction: a file that cannot be stored leaves no import behind, and the job is queued after
             // the commit (SchoolJob), so it never runs before the row exists.
-            return DB::transaction(function () use ($file, $uploadedByUserId): StudentImport {
-                $import = StudentImport::query()->create([
-                    'uploaded_by_user_id' => $uploadedByUserId,
-                    'status' => StudentImportStatus::Validating,
-                ]);
+            $stored = null;
 
-                $path = $import->uploadPath();
-                if ($file->storeAs(dirname($path), basename($path), StudentImport::UPLOAD_DISK) === false) {
-                    throw new RuntimeException('The uploaded import file could not be stored.');
+            try {
+                return DB::transaction(function () use ($file, $uploadedByUserId, &$stored): StudentImport {
+                    $import = StudentImport::query()->create([
+                        'uploaded_by_user_id' => $uploadedByUserId,
+                        'status' => StudentImportStatus::Validating,
+                    ]);
+
+                    $path = $import->uploadPath();
+                    if ($file->storeAs(dirname($path), basename($path), StudentImport::UPLOAD_DISK) === false) {
+                        throw new RuntimeException('The uploaded import file could not be stored.');
+                    }
+                    $stored = $import;
+
+                    ValidateStudentImport::dispatch($import->id);
+
+                    return $import;
+                });
+            } catch (Throwable $e) {
+                // Rolled back after the file was stored: no import row will ever point at it (nor will expiry find
+                // it), and it holds CIDs.
+                if ($stored instanceof StudentImport) {
+                    StudentImport::discardUpload($stored->school_id, $stored->id);
                 }
 
-                ValidateStudentImport::dispatch($import->id);
-
-                return $import;
-            });
+                throw $e;
+            }
         } finally {
             if ($file instanceof TemporaryUploadedFile) {
                 $file->delete();

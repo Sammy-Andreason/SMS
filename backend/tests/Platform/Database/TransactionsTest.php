@@ -30,3 +30,10 @@ it('ends flat mode even when its callback throws, and restores an outer flat', f
     });
     expect($inner)->toBe(0);
 });
+
+it('refuses to run flat outside a transaction', function (): void {
+    // The test's own wrapping transaction is always open here, so the connection is made to report none.
+    DB::shouldReceive('transactionLevel')->andReturn(0);
+
+    expect(fn () => Transactions::flat(fn (): null => null))->toThrow(LogicException::class);
+});
