@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 use App\Modules\People\Actions\LinkGuardian;
 use App\Modules\People\Actions\SaveGuardian;
+use App\Modules\People\Actions\SaveStudentGuardians;
 use App\Modules\People\GuardianContactMismatch;
+use App\Modules\People\GuardianReuse;
+use App\Modules\People\GuardianReuseToConfirm;
 use App\Modules\People\Models\Guardian;
 use App\Modules\People\Models\GuardianStudent;
 use App\Modules\People\Models\Student;
@@ -120,4 +123,32 @@ it('refuses a guardian name or relation longer than 255 characters', function ()
     expect(guardianError($a, ['name' => str_repeat('a', 256), 'phone' => '17112233'])?->field)->toBe('name')
         ->and(guardianError($a, ['name' => 'Dechen', 'phone' => '17112233', 'relation' => str_repeat('a', 256)])?->field)->toBe('relation')
         ->and(inSchool($a, fn (): int => Guardian::query()->count()))->toBe(0);
+});
+
+it('asks before linking a guardian the school already has, unless told to accept the reuse', function (): void {
+    [$a] = twoSchools();
+    $known = saveGuardian($a, ['name' => 'Dechen Wangmo', 'phone' => '17112233']);
+    [$asked, $accepted] = inSchool($a, fn (): array => [Student::factory()->create(), Student::factory()->create()]);
+
+    // Ask (the default, the add-student form's O8): refused with the guardian to confirm, nothing linked.
+    $refusal = null;
+    try {
+        inSchool($a, fn () => app(SaveStudentGuardians::class)->handle($asked, ['mother' => ['name' => 'Dechen', 'phone' => '17112233']]));
+    } catch (GuardianReuseToConfirm $e) {
+        $refusal = $e;
+    }
+    expect($refusal?->guardianId)->toBe($known->id)
+        ->and(inSchool($a, fn (): int => GuardianStudent::query()->where('student_id', $asked->id)->count()))->toBe(0);
+
+    // Accept (the import): linked straight away.
+    $saved = inSchool($a, fn (): array => app(SaveStudentGuardians::class)->handle($accepted, ['mother' => ['name' => 'Dechen', 'phone' => '17112233']], 'mother', [], GuardianReuse::Accept));
+    expect($saved['mother']->id)->toBe($known->id)
+        ->and(inSchool($a, fn (): string => GuardianStudent::query()->where('student_id', $accepted->id)->sole()->guardian_id))->toBe($known->id);
+
+    // Accepting never lets one person fill two slots.
+    $twice = inSchool($a, fn () => Student::factory()->create());
+    expect(refusedWith(fn () => inSchool($a, fn () => app(SaveStudentGuardians::class)->handle($twice, [
+        'father' => ['name' => 'Dechen', 'phone' => '17112233'],
+        'mother' => ['name' => 'Dechen', 'phone' => '17112233'],
+    ], null, [], GuardianReuse::Accept))))->toBe('guardians.mother.phone|people.guardian.same_as_other_slot');
 });

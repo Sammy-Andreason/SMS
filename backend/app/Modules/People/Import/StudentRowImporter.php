@@ -8,7 +8,7 @@ use App\Modules\People\Actions\EnrolStudent;
 use App\Modules\People\Actions\SaveEmergencyContacts;
 use App\Modules\People\Actions\SaveStudent;
 use App\Modules\People\Actions\SaveStudentGuardians;
-use App\Modules\People\GuardianReuseToConfirm;
+use App\Modules\People\GuardianReuse;
 use App\Modules\People\Models\Student;
 use App\Modules\School\Models\Section;
 use App\Platform\Http\FieldError;
@@ -22,11 +22,10 @@ use Carbon\CarbonImmutable;
  *
  * Not AdmitStudent, which composes the same Actions: it refuses an admission without an emergency contact, which
  * the import does not require (owner ruling, 2026-11-15), and its O8 confirmation would re-run the whole admission
- * per reused guardian rather than the guardians alone.
+ * per reused guardian.
  *
  * The import reuses a guardian the school already has by phone, email or CID without asking (ruling for Task 16:
- * the screen cannot confirm per row; its summary says how many are reused): SaveStudentGuardians' confirmation is
- * answered with the guardian it names, and the slots are saved again.
+ * the screen cannot confirm per row; its summary says how many are reused): GuardianReuse::Accept.
  *
  * A refusal is a RowRefused naming the row's column.
  */
@@ -74,24 +73,8 @@ final readonly class StudentRowImporter
             }
         }
 
-        if ($slots === []) {
-            return;
-        }
-
-        // Each reused guardian is agreed to once; a slot asking again is a refusal like any other.
-        $confirmed = [];
-        while (true) {
-            try {
-                $this->saveGuardians->handle($student, $slots, $primary ?? array_key_first($slots), $confirmed);
-
-                return;
-            } catch (GuardianReuseToConfirm $e) {
-                if (isset($confirmed[$e->role->value])) {
-                    throw $e;
-                }
-
-                $confirmed[$e->role->value] = $e->guardianId;
-            }
+        if ($slots !== []) {
+            $this->saveGuardians->handle($student, $slots, $primary ?? array_key_first($slots), [], GuardianReuse::Accept);
         }
     }
 }

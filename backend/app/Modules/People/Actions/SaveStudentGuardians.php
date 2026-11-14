@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\People\Actions;
 
+use App\Modules\People\GuardianReuse;
 use App\Modules\People\GuardianReuseToConfirm;
 use App\Modules\People\GuardianRole;
 use App\Modules\People\Models\Guardian;
@@ -25,8 +26,9 @@ use Illuminate\Support\Facades\DB;
  * One person is in one slot: contacts or a CID matching the guardian of another of the student's slots (stored,
  * or saved earlier in this call) are refused on that field (people.guardian.same_as_other_slot).
  *
- * Owner decision O8: a reused guardian is linked only when $confirmed names it for that slot; otherwise the save
- * is refused with GuardianReuseToConfirm (who it is, for the screen to ask), and nothing is kept. $primary is the
+ * Owner decision O8: with $reuse Ask (the default), a reused guardian is linked only when $confirmed names it for
+ * that slot; otherwise the save is refused with GuardianReuseToConfirm (who it is, for the screen to ask), and
+ * nothing is kept. With Accept (the import) it is linked without asking. $primary is the
  * slot of the student's primary guardian (one per student; null leaves it as it is).
  *
  * Each slot's fields are SaveGuardian's, plus relationship (LinkGuardian's; the Guardian slot's). Refusals are
@@ -45,7 +47,7 @@ final readonly class SaveStudentGuardians
      * @param  array<array-key, mixed>  $confirmed  slot => the id of the school's guardian the user agreed to link
      * @return array<string, Guardian> slot => the guardian now in it
      */
-    public function handle(Student $student, array $slots, ?string $primary = null, array $confirmed = []): array
+    public function handle(Student $student, array $slots, ?string $primary = null, array $confirmed = [], GuardianReuse $reuse = GuardianReuse::Ask): array
     {
         $this->current->require();
 
@@ -64,7 +66,7 @@ final readonly class SaveStudentGuardians
             throw new FieldError('guardians', 'people.guardian.slot_invalid');
         }
 
-        return DB::transaction(function () use ($student, $parsed, $primary, $confirmed): array {
+        return DB::transaction(function () use ($student, $parsed, $primary, $confirmed, $reuse): array {
             // Who is in each slot, as stored (one read); then who holds each, as saved by this call.
             $inSlots = GuardianStudent::query()->where('student_id', $student->id)->whereNotNull('role')->with('guardian')->get()
                 ->keyBy('role')->map(fn (GuardianStudent $link): ?Guardian => $link->guardian);
@@ -77,7 +79,7 @@ final readonly class SaveStudentGuardians
 
             $saved = [];
             foreach ($parsed as [$role, $fields]) {
-                $saved[$role->value] = $this->saveSlot($student, $role, $fields, $inSlots->get($role->value), $primary, $confirmed[$role->value] ?? null, $holders);
+                $saved[$role->value] = $this->saveSlot($student, $role, $fields, $inSlots->get($role->value), $primary, $reuse === GuardianReuse::Accept ? true : ($confirmed[$role->value] ?? null), $holders);
                 $holders[$role->value] = $saved[$role->value]->id;
             }
 
@@ -89,6 +91,7 @@ final readonly class SaveStudentGuardians
      * @param  array<array-key, mixed>  $fields
      * @param  Guardian|null  $inSlot  the guardian stored in this slot, if any
      * @param  array<string, string>  $holders  slot => the guardian in it (stored, or saved earlier in this call)
+     * @param  mixed  $confirmed  the guardian id agreed to for this slot, or true when any reuse is accepted
      */
     private function saveSlot(Student $student, GuardianRole $role, array $fields, ?Guardian $inSlot, ?string $primary, mixed $confirmed, array $holders): Guardian
     {
@@ -111,7 +114,7 @@ final readonly class SaveStudentGuardians
             }
 
             // Owner decision O8: a guardian the school already had (not the one already in this slot) needs a yes.
-            if ($inSlot === null && ! $guardian->wasRecentlyCreated && $confirmed !== $guardian->id) {
+            if ($inSlot === null && ! $guardian->wasRecentlyCreated && $confirmed !== true && $confirmed !== $guardian->id) {
                 throw GuardianReuseToConfirm::of($role, $guardian);
             }
 
