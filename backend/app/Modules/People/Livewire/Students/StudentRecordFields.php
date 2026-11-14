@@ -103,15 +103,34 @@ trait StudentRecordFields
      */
     protected function fillRecord(Student $student, bool $identityNumbers = true): void
     {
-        $this->blankRecord();
+        $this->fillDetails($student, $identityNumbers);
+        $this->fillGuardians($student, $identityNumbers);
+        $this->fillContacts($student);
+    }
 
+    /** The student's own fields as stored (fillRecord()'s first part). */
+    protected function fillDetails(Student $student, bool $identityNumbers = true): void
+    {
         foreach (self::STUDENT_FIELDS as $fields) {
             foreach ($fields as $field) {
-                if ($identityNumbers || ! in_array($field, self::MANAGERS_ONLY, true)) {
-                    $this->details[Str::camel($field)] = $field === 'login_enabled' ? $student->login_enabled === true : self::shown($student->getAttribute($field));
-                }
+                $this->details[Str::camel($field)] = match (true) {
+                    $field === 'login_enabled' => $student->login_enabled === true,
+                    ! $identityNumbers && in_array($field, self::MANAGERS_ONLY, true) => '',
+                    default => self::shown($student->getAttribute($field)),
+                };
             }
         }
+    }
+
+    /** The guardian slots and the primary one as stored (fillRecord()'s second part). */
+    protected function fillGuardians(Student $student, bool $identityNumbers = true): void
+    {
+        foreach (GuardianRole::cases() as $role) {
+            foreach (self::GUARDIAN_FIELDS as $field) {
+                $this->guardians[$role->value][Str::camel($field)] = '';
+            }
+        }
+        $this->primaryGuardian = '';
 
         foreach (GuardianStudent::query()->where('student_id', $student->id)->whereNotNull('role')->with('guardian')->get() as $link) {
             $slot = $link->role?->value;
@@ -130,7 +149,11 @@ trait StudentRecordFields
                 $this->primaryGuardian = $slot;
             }
         }
+    }
 
+    /** The emergency contacts as stored, or one blank row (fillRecord()'s last part). */
+    protected function fillContacts(Student $student): void
+    {
         $contacts = [];
         foreach ($student->emergencyContacts()->orderBy('id')->get() as $contact) {
             $contacts[] = ['name' => $contact->name, 'relationship' => $contact->relationship ?? '', 'phone' => $contact->phone];

@@ -9,11 +9,13 @@ use App\Modules\People\Actions\SaveQuestionnaire;
 use App\Modules\People\Actions\SaveStudent;
 use App\Modules\People\Actions\SaveStudentGuardians;
 use App\Modules\People\Authorization\HealthAccess;
+use App\Modules\People\Models\GuardianStudent;
 use App\Modules\People\Models\Student;
 use App\Modules\People\NestedFieldError;
 use App\Modules\People\Questionnaires\Definition;
 use App\Modules\People\Questionnaires\QuestionnaireView;
 use App\Modules\People\Questionnaires\Sensitivity;
+use App\Platform\Http\FieldError;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Ui\Forms\RequiresPermission;
 use Illuminate\Contracts\View\View;
@@ -23,12 +25,14 @@ use Livewire\Attributes\Url;
 use Livewire\Component;
 
 /**
- * `/students/{student}/edit`: the add form's sections as tabs, each saved on its own by its Action. Changing the
- * class or section is not here (ChangeSection's own screen).
+ * `/students/{student}/edit`: the add form's sections as tabs, saved by their Actions: the student's own tabs
+ * together (SaveStudent), parents, emergency contacts and the questionnaire each on their own. A save stays on the
+ * page, so what is typed on another tab is kept until saved there. Changing the class or section is not here
+ * (ChangeSection's own screen).
  *
  * The questionnaire tab's answers are read into the state when the tab is first opened. Its health part starts
  * closed: openHealth() reads it through HealthAccess (one audited read per open) into $health, which is held only
- * while the part is open and dropped on close, on leaving the tab and by the save's redirect. The state goes to
+ * while the part is open and dropped on close, on leaving the tab and by the questionnaire's save. The state goes to
  * the browser with the page, and only an editor who may see the student's health ever holds it (StudentForm has
  * the rest).
  */
@@ -167,6 +171,11 @@ class Edit extends Component
         $this->questionnaireLoaded = true;
     }
 
+    /**
+     * Saves the open tab, and the form stays: the other tabs keep what was typed in them. The student's own tabs
+     * (STUDENT_FIELDS' sections) are one SaveStudent call, whichever of them is open, so an edit on one is never
+     * dropped by a save from another. The saved part is read back (as stored: a phone normalised, a text trimmed).
+     */
     private function saveTab(): void
     {
         $student = $this->record();
@@ -174,26 +183,49 @@ class Edit extends Component
 
         $changed = $this->attempt(function () use ($student, $tab): bool {
             if ($tab === 'questionnaire') {
-                return $this->saveQuestionnaire($student);
+                $changed = $this->saveQuestionnaire($student);
+                $this->closeHealth();
+
+                return $changed;
             }
 
-            match ($tab) {
-                'parents' => app(SaveStudentGuardians::class)->handle($student, $this->guardianSlots(), $this->primarySlot(), $this->confirmedGuardians),
-                'emergency' => app(SaveEmergencyContacts::class)->handle($student, $this->contactRows()),
-                default => NestedFieldError::within('student', fn (): Student => app(SaveStudent::class)->handle($this->studentData([$tab]), $student)),
-            };
+            if ($tab === 'parents') {
+                $this->saveParents($student);
+                $this->fillGuardians($student);
+            } elseif ($tab === 'emergency') {
+                app(SaveEmergencyContacts::class)->handle($student, $this->contactRows());
+                $this->fillContacts($student);
+            } else {
+                $this->loaded = NestedFieldError::within('student', fn (): Student => app(SaveStudent::class)->handle($this->studentData(array_keys(self::STUDENT_FIELDS)), $student));
+                $this->fillDetails($this->loaded);
+            }
 
             return true;
         });
 
         if ($changed !== null) {
             $this->confirmedGuardians = [];
-            $this->finishSave(
-                $changed ? __('people.students.saved', ['name' => $student->fullName()]) : __('people.students.questionnaire_unchanged'),
-                'people.students.edit',
-                ['student' => $student, 'tab' => $tab],
-            );
+            $this->showSaved($changed ? __('people.students.saved', ['name' => $this->record()->fullName()]) : __('people.students.questionnaire_unchanged'));
         }
+    }
+
+    /**
+     * The parents tab. There is no unlinking yet: a stored parent's slot left blank is refused on that slot, rather
+     * than skipped and reported saved.
+     */
+    private function saveParents(Student $student): void
+    {
+        $slots = $this->guardianSlots();
+
+        foreach (GuardianStudent::query()->where('student_id', $student->id)->whereNotNull('role')->get(['role']) as $link) {
+            $slot = $link->role?->value;
+
+            if ($slot !== null && ! isset($slots[$slot])) {
+                throw new FieldError('guardians.'.$slot.'.name', 'people.students.parent_cannot_remove');
+            }
+        }
+
+        app(SaveStudentGuardians::class)->handle($student, $slots, $this->primarySlot($slots), $this->confirmedGuardians);
     }
 
     /**

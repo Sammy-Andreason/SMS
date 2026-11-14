@@ -393,7 +393,9 @@ it('edits a student by tabs, each saved on its own', function (): void {
         ->assertSet('details.firstName', 'Pema')->assertSet('guardians.mother.phone', '+97517112233')
         ->set('details.firstName', 'Pema Choden')->call('save');
     $form->assertHasNoErrors();
-    $form->assertRedirect(route('people.students.edit', ['school' => $a, 'student' => $student, 'tab' => 'student']));
+    // The form stays (fix I1): no redirect, the saved message on the page.
+    $form->assertSee(__('people.students.saved', ['name' => 'Pema Choden Dorji']));
+    $form->assertNoRedirect();
     expect($student->fresh()?->first_name)->toBe('Pema Choden');
 
     // Parents: the mother in her slot is updated, a father is added (and is now the main contact).
@@ -1071,6 +1073,71 @@ it('suggests the map again after sections are copied on a second visit to the se
 
     $sixA = Section::query()->where('academic_year_id', $next->id)->where('class_id', $s['six']->id)->where('name', 'A')->firstOrFail();
     $page->assertSet("map.{$s['va']->id}", $sixA->id);
+});
+
+it('saves the student\'s own tabs together and keeps every other tab\'s edits after a tab save (fix I1)', function (): void {
+    [$a] = twoSchools();
+    $s = studentScreenSetup($a);
+    ActsInSchool::setupAdmin($a);
+    $student = app(AdmitStudent::class)->handle(new Admission(
+        student: ['first_name' => 'Pema', 'last_name' => 'Dorji', 'admission_no' => 'A-101'],
+        guardians: ['mother' => ['name' => 'Dechen', 'phone' => '17112233']],
+        emergencyContacts: [['name' => 'Ugyen', 'phone' => '77112200']],
+        enrolment: true, section: $s['va'], joinedOn: '2026-11-14',
+    ));
+
+    // The student tab and the address tab edited, saved from the address tab: both are kept.
+    $form = Livewire::test(StudentEdit::class, ['student' => $student])
+        ->set('details.firstName', 'Pema Choden')
+        ->set('tab', 'address')->set('details.presentVillage', 'Changzamtog')
+        ->call('save');
+    $form->assertSet('tab', 'address');
+    $form->assertHasNoErrors();
+    $form->assertNoRedirect();
+    expect(session('status'))->toBe(__('people.students.saved', ['name' => 'Pema Choden Dorji']))
+        ->and($student->fresh()?->first_name)->toBe('Pema Choden')
+        ->and($student->fresh()?->present_village)->toBe('Changzamtog');
+
+    // A parents edit, not saved, survives a save of the office tab.
+    $form->set('tab', 'parents')->set('guardians.mother.occupation', 'Nurse')
+        ->set('tab', 'office')->set('details.officeRemarks', 'Transferred in')->call('save');
+    $form->assertSet('guardians.mother.occupation', 'Nurse');
+    $form->assertHasNoErrors();
+    $form->assertNoRedirect();
+    expect($student->fresh()?->office_remarks)->toBe('Transferred in')
+        ->and(Guardian::query()->where('name', 'Dechen')->value('occupation'))->toBeNull();
+
+    // Saved from its own tab, it is stored.
+    $form->set('tab', 'parents')->call('save')->assertHasNoErrors();
+    expect(Guardian::query()->where('name', 'Dechen')->value('occupation'))->toBe('Nurse');
+});
+
+it('refuses removing a parent on the edit form instead of saying it saved, and says a parent\'s changes reach all their children (fix I2)', function (): void {
+    [$a] = twoSchools();
+    $s = studentScreenSetup($a);
+    ActsInSchool::setupAdmin($a);
+    $student = app(AdmitStudent::class)->handle(new Admission(
+        student: ['first_name' => 'Pema', 'last_name' => 'Dorji', 'admission_no' => 'A-101'],
+        guardians: ['mother' => ['name' => 'Dechen', 'phone' => '17112233'], 'father' => ['name' => 'Karma', 'phone' => '17445566']],
+        emergencyContacts: [['name' => 'Ugyen', 'phone' => '77112200']],
+        enrolment: true, section: $s['va'], joinedOn: '2026-11-14',
+    ));
+
+    $form = Livewire::test(StudentEdit::class, ['student' => $student])->set('tab', 'parents')
+        ->assertSee(__('people.students.parents_shared_hint'));
+    foreach (['name', 'cid', 'occupation', 'workAddress', 'phone', 'email'] as $field) {
+        $form->set("guardians.mother.{$field}", '');
+    }
+    $form->set('guardians.father.occupation', 'Farmer')->call('save')->assertSet('tab', 'parents');
+    expect(livewireErrors($form)->first('guardians.mother.name'))->toBe(__('people.students.parent_cannot_remove'))
+        ->and(session('status'))->toBeNull()
+        ->and(GuardianStudent::query()->where('student_id', $student->id)->where('role', 'mother')->exists())->toBeTrue()
+        // Nothing of the tab is saved.
+        ->and(Guardian::query()->where('name', 'Karma')->value('occupation'))->toBeNull();
+
+    // The add form has nobody to share with yet: no hint.
+    studentScreenWalk($s['va'], admissionNo: 'A-102')->call('back')->assertSet('step', 2)
+        ->assertDontSee(__('people.students.parents_shared_hint'));
 });
 
 it('refuses to enrol into a closed year, for everyone, in the Action and the add form\'s dry run (fix N2)', function (): void {

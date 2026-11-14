@@ -201,7 +201,7 @@ it('edits the questionnaire on its tab, health only once opened, and says saved 
         ->set('questionnaireDetails.completedOn', '2026-11-10')
         ->call('save');
     $form->assertHasNoErrors();
-    $form->assertRedirect(route('people.students.edit', ['school' => $s['school'], 'student' => $s['student'], 'tab' => 'questionnaire']));
+    $form->assertNoRedirect();
     expect(session('status'))->toBe(__('people.students.saved', ['name' => 'Pema Dorji']))
         ->and($stored()->answers['learning_goals']['goals'])->toBe('Writing')
         ->and($stored()->answers['communication']['methods'])->toBe(['email', 'phone_calls'])

@@ -1,6 +1,7 @@
 {{--
     Add a student (the paper form's steps, checked one by one, saved at the end) or edit one (the same sections as
-    tabs, each saved on its own). $current is the step or tab open; the sections are in student-record/*.
+    tabs: the student's own saved together, the others each on their own; a save stays on the page). $current is
+    the step or tab open; the sections are in student-record/*.
 --}}
 <div class="flex flex-col gap-5">
     <x-ui::page-header :eyebrow="__('people.students.title')" :title="$title">

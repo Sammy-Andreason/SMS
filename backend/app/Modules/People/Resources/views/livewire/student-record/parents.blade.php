@@ -1,3 +1,7 @@
+@if ($editing)
+    {{-- A guardian is one person for all their children here: a change on this tab reaches each of them. --}}
+    <p class="ui-note m-0 md:col-span-2">{{ __('people.students.parents_shared_hint') }}</p>
+@endif
 @foreach ($slotLabels as $slotKey => $slotLabel)
     <h3 class="m-0 mt-2 border-t border-line pt-3 text-[15px] md:col-span-2">{{ $slotLabel }}</h3>
     <x-ui::field.text name="guardians.{{ $slotKey }}.name" :label="__('people.students.guardian.name')" />

@@ -473,6 +473,8 @@
     "people.students.back": "Back to students",
     "people.students.added": ":name was added.",
     "people.students.saved": ":name was saved.",
+    "people.students.parents_shared_hint": "A parent is one person for all their children at the school: a change here applies to each of them.",
+    "people.students.parent_cannot_remove": "A parent can't be removed here yet. Fill this parent in again to save the tab.",
     "people.students.admission_no": "Admission no",
     "people.students.name": "Name",
     "people.students.class": "Class",

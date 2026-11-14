@@ -77,4 +77,10 @@ trait HandlesFieldErrors
         session()->flash('status', $status);
         $this->redirectRoute($route, ['school' => app(CurrentSchool::class)->require(), ...$parameters]);
     }
+
+    /** After a save that stays on the page (the form keeps its state): shows $status on this render only. */
+    protected function showSaved(string $status): void
+    {
+        session()->now('status', $status);
+    }
 }
