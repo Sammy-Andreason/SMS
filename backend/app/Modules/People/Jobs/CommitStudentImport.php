@@ -10,6 +10,7 @@ use App\Modules\People\Import\RowRefused;
 use App\Modules\People\Import\StudentRowImporter;
 use App\Modules\People\Models\StudentImport;
 use App\Modules\People\StudentImportStatus;
+use App\Modules\School\Models\AcademicYear;
 use App\Platform\Database\Transactions;
 use App\Platform\Tenancy\SchoolClock;
 use Carbon\CarbonImmutable;
@@ -33,15 +34,17 @@ final class CommitStudentImport extends ImportJob
         DB::transaction(function () use ($importer, $clock): void {
             $import = StudentImport::query()->whereKey($this->importId)->lockForUpdate()->first();
 
-            if ($import === null || $import->status !== StudentImportStatus::Committing || $import->rows === null || $import->errors !== []) {
+            // Decrypted once.
+            $rows = $import?->rows;
+            if ($import === null || $import->status !== StudentImportStatus::Committing || $rows === null || $import->errors !== []) {
                 return;
             }
 
-            $year = ImportContext::currentYear();
-            $yearProblem = ImportContext::yearProblem($year, $clock)
-                ?? ($year?->id !== ($import->summary['academic_year_id'] ?? null) ? (string) __('people.import.error.year_changed') : null);
-            if ($year === null || $yearProblem !== null) {
-                $import->fail([1 => [$yearProblem ?? (string) __('people.import.error.no_current_year')]]);
+            $year = AcademicYear::current();
+            $validatedFor = $import->summary['academic_year_id'] ?? null;
+            $problem = ImportContext::yearProblem($year, $clock, is_string($validatedFor) ? $validatedFor : '');
+            if ($year === null || $problem !== null) {
+                $import->fail([1 => [$problem ?? (string) __('people.import.error.no_current_year')]]);
 
                 return;
             }
@@ -51,13 +54,13 @@ final class CommitStudentImport extends ImportJob
                 // records why. Inside it the rows' Actions run flat (Transactions): this savepoint is the only one
                 // they need, and a dozen per row would overflow the subtransaction cache and, near a thousand rows,
                 // the lock table.
-                DB::transaction(fn () => Transactions::flat(function () use ($import, $year, $importer, $clock): void {
+                DB::transaction(fn () => Transactions::flat(function () use ($rows, $year, $importer, $clock): void {
                     $sections = ImportContext::sectionsOf($year);
                     $on = CarbonImmutable::parse($year->clamp($clock->today()->toDateString()));
 
-                    foreach ($import->rows ?? [] as $stored) {
+                    foreach ($rows as $stored) {
                         $row = new ImportRow($stored['row'], $stored['fields']);
-                        $importer->import($row, $sections[ImportContext::sectionKey($row->get('class'), $row->get('section'))] ?? null, $on);
+                        $importer->import($row, ImportContext::sectionFor($row, $sections), $on);
                     }
                 }));
             } catch (RowRefused $e) {

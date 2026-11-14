@@ -72,7 +72,7 @@ class Form extends Component
         // A new section starts in the year the list was showing, if it takes new sections, else the current year.
         $years = $this->openYears();
         $asked = request()->query('year');
-        $current = AcademicYear::query()->where('status', AcademicYearStatus::Current)->value('id');
+        $current = AcademicYear::current()?->id;
         $this->year = match (true) {
             is_string($asked) && array_key_exists($asked, $years) => $asked,
             is_string($current) => $current,

@@ -4,12 +4,16 @@ declare(strict_types=1);
 
 namespace App\Modules\People\Import;
 
+use App\Modules\People\GuardianRole;
 use OpenSpout\Common\Entity\Row;
 use OpenSpout\Common\Entity\Style\Style;
 use OpenSpout\Writer\XLSX\Writer;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
-/** The student import's template (Task 16): its columns, and the .xlsx with just the header row. */
+/**
+ * The student import's template (Task 16, as amended 2026-11-14, O20 to O23): its columns, and the .xlsx with
+ * just the header row. The questionnaire is not imported.
+ */
 final class ImportTemplate
 {
     /** The student's own columns: SaveStudent's field names. */
@@ -26,26 +30,36 @@ final class ImportTemplate
     /** The one emergency contact (SaveEmergencyContacts' fields); a column is `emergency_{field}`. */
     public const array EMERGENCY_FIELDS = ['name', 'relationship', 'phone'];
 
-    /**
-     * The header row, in order (the brief as amended 2026-11-14, O20 to O23): the student, the class and section of
-     * the current year, one emergency contact, then the Father, Mother and Guardian slots. The questionnaire is
-     * not imported.
-     */
-    public const array COLUMNS = [
-        ...self::STUDENT, 'class', 'section',
-        'emergency_name', 'emergency_relationship', 'emergency_phone',
-        'father_name', 'father_relationship', 'father_cid', 'father_occupation', 'father_phone', 'father_email',
-        'mother_name', 'mother_relationship', 'mother_cid', 'mother_occupation', 'mother_phone', 'mother_email',
-        'guardian_name', 'guardian_relationship', 'guardian_cid', 'guardian_occupation', 'guardian_phone', 'guardian_email',
-    ];
-
-    /**
-     * The columns every row fills in (last_name is SaveStudent's). A row also needs at least one guardian with a
-     * name and a phone or email (StudentRowValidator).
-     */
+    /** The columns every row fills in (last_name is SaveStudent's); a row also needs a reachable guardian. */
     public const array REQUIRED = ['admission_no', 'first_name', 'last_name', 'class', 'section'];
 
     public const string FILENAME = 'student-import-template.xlsx';
+
+    /** @var list<string>|null */
+    private static ?array $columns = null;
+
+    /**
+     * The header row, in order: the student, class and section, the emergency contact, then each guardian slot.
+     *
+     * @return list<string>
+     */
+    public static function columns(): array
+    {
+        if (self::$columns === null) {
+            $columns = [...self::STUDENT, 'class', 'section'];
+            foreach (self::EMERGENCY_FIELDS as $field) {
+                $columns[] = "emergency_{$field}";
+            }
+            foreach (GuardianRole::cases() as $role) {
+                foreach (self::GUARDIAN_FIELDS as $field) {
+                    $columns[] = "{$role->value}_{$field}";
+                }
+            }
+            self::$columns = $columns;
+        }
+
+        return self::$columns;
+    }
 
     public static function download(): StreamedResponse
     {
@@ -55,7 +69,7 @@ final class ImportTemplate
         try {
             $writer = new Writer;
             $writer->openToFile($path);
-            $writer->addRow(Row::fromValuesWithStyle(self::COLUMNS, (new Style)->withFontBold(true)));
+            $writer->addRow(Row::fromValuesWithStyle(self::columns(), (new Style)->withFontBold(true)));
             $writer->close();
             $bytes = (string) file_get_contents($path);
         } finally {

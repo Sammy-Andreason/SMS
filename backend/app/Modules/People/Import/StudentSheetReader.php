@@ -134,7 +134,7 @@ final class StudentSheetReader
                 continue;
             }
 
-            if (! in_array($column, ImportTemplate::COLUMNS, true)) {
+            if (! in_array($column, ImportTemplate::columns(), true)) {
                 // Named by its letter, never its text: a file with no header row has a student's CID here.
                 $errors[] = (string) __('people.import.error.unknown_column', ['column' => self::letter($index)]);
             } elseif (in_array($column, $columns, true)) {

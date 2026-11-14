@@ -51,6 +51,12 @@ class AcademicYear extends Model
         $query->where('status', '<>', AcademicYearStatus::Closed);
     }
 
+    /** The school's current year, if it has one (at most one: a partial unique index). */
+    public static function current(): ?self
+    {
+        return self::query()->where('status', AcademicYearStatus::Current)->first();
+    }
+
     /**
      * The year a screen shows for $id: that year if it is one of the school's (scoped query; anything not a uuid is
      * ignored), else the current year, else the latest.
@@ -58,7 +64,7 @@ class AcademicYear extends Model
     public static function resolve(?string $id): ?self
     {
         return ($id !== null && Str::isUuid($id) ? self::query()->whereKey($id)->first() : null)
-            ?? self::query()->where('status', AcademicYearStatus::Current)->first()
+            ?? self::current()
             ?? self::query()->orderByDesc('starts_on')->first();
     }
 

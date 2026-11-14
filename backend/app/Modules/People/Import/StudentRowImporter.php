@@ -63,18 +63,10 @@ final readonly class StudentRowImporter
 
     private function guardians(ImportRow $row, Student $student): void
     {
-        $slots = [];
-        $primary = null;
-        foreach ($row->guardians() as $guardian) {
-            $slots[$guardian['role']->value] = $guardian['fields'];
-
-            if ($primary === null && ($guardian['fields']['phone'] !== '' || $guardian['fields']['email'] !== '')) {
-                $primary = $guardian['role']->value;
-            }
-        }
+        $slots = array_map(fn (array $guardian): array => $guardian['fields'], $row->guardians());
 
         if ($slots !== []) {
-            $this->saveGuardians->handle($student, $slots, $primary ?? array_key_first($slots), [], GuardianReuse::Accept);
+            $this->saveGuardians->handle($student, $slots, $row->primaryRole(), [], GuardianReuse::Accept);
         }
     }
 }

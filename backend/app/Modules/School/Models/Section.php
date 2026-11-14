@@ -69,6 +69,21 @@ class Section extends Model
     }
 
     /**
+     * The sections of $year a student may be placed in: not void, of a class that is not archived, in the classes'
+     * order (the student import's choice of section).
+     *
+     * @param  Builder<self>  $query
+     */
+    #[Scope]
+    protected function placeableIn(Builder $query, AcademicYear $year): void
+    {
+        $query->where('academic_year_id', $year->id)
+            ->where('status', SectionStatus::Active)
+            ->whereHas('schoolClass', fn (Builder $class) => $class->whereNull('archived_at'))
+            ->inClassOrder();
+    }
+
+    /**
      * In the classes' order (position, then name, M9), then by the section's name.
      *
      * @param  Builder<self>  $query

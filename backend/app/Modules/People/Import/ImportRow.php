@@ -4,22 +4,32 @@ declare(strict_types=1);
 
 namespace App\Modules\People\Import;
 
+use App\Modules\People\Actions\SaveGuardian;
+use App\Modules\People\Actions\SaveStudent;
 use App\Modules\People\Dzongkhag;
 use App\Modules\People\GuardianRole;
+use App\Modules\People\Support\CidHasher;
 use App\Platform\Http\FieldError;
 use Closure;
 
 /**
  * One data row of the student import, read the same way by the validator and by the commit: its cells by template
  * column, the student's fields as SaveStudent takes them, the guardians as SaveStudentGuardians' slots, and the
- * emergency contact as SaveEmergencyContacts takes one.
+ * emergency contact as SaveEmergencyContacts takes one. What is parsed (contacts, CIDs and their blind index) is
+ * parsed once per row.
  */
-final readonly class ImportRow
+final class ImportRow
 {
+    /** @var array<string, array{phone: string|null, email: string|null, cid: string|null, cid_hash: string|null}> slot => its contacts, parsed */
+    private array $contacts = [];
+
+    /** @var array<string, string|null>|null */
+    private ?array $unique = null;
+
     /**
      * @param  array<string, string>  $fields  template column => cell text (a column missing from the file is blank)
      */
-    public function __construct(public int $number, private array $fields) {}
+    public function __construct(public readonly int $number, private readonly array $fields) {}
 
     public function get(string $column): string
     {
@@ -28,8 +38,7 @@ final readonly class ImportRow
 
     /**
      * SaveStudent's fields: the cells as given, except dates as Y-m-d (DD/MM/YYYY turned round; anything else is
-     * left for FieldInput::date to refuse), the gender in lower case, and a dzongkhag
-     * written as its name ("Samdrup Jongkhar") as its code.
+     * left for FieldInput::date to refuse), the gender in lower case, and a dzongkhag by its code.
      *
      * @return array<string, string>
      */
@@ -43,17 +52,36 @@ final readonly class ImportRow
         $student['date_of_birth'] = self::date($this->get('date_of_birth'));
         $student['application_date'] = self::date($this->get('application_date'));
         $student['gender'] = mb_strtolower($this->get('gender'));
-        $student['present_dzongkhag'] = self::dzongkhag($this->get('present_dzongkhag'));
-        $student['permanent_dzongkhag'] = self::dzongkhag($this->get('permanent_dzongkhag'));
+        foreach (['present_dzongkhag', 'permanent_dzongkhag'] as $column) {
+            $student[$column] = Dzongkhag::fromInput($this->get($column))->value ?? $this->get($column);
+        }
 
         return $student;
     }
 
     /**
-     * The guardian slots with any column filled in, in the template's order (Father, Mother, Guardian), each with
-     * SaveStudentGuardians' fields.
+     * The values of SaveStudent's unique fields as compared: as stored, the CID by its blind index (null when blank
+     * or not valid).
      *
-     * @return list<array{role: GuardianRole, fields: array<string, string>}>
+     * @return array<string, string|null> field => value
+     */
+    public function uniqueValues(): array
+    {
+        if ($this->unique === null) {
+            $this->unique = [];
+            foreach (array_keys(SaveStudent::uniqueFields()) as $field) {
+                $this->unique[$field] = $field === 'cid' ? self::cidHash(SaveStudent::fieldParsers()['cid'], $this->get('cid')) : $this->get($field);
+            }
+        }
+
+        return $this->unique;
+    }
+
+    /**
+     * The guardian slots with any column filled in, by slot, in the template's order (Father, Mother, Guardian),
+     * each with SaveStudentGuardians' fields.
+     *
+     * @return array<string, array{role: GuardianRole, fields: array<string, string>}>
      */
     public function guardians(): array
     {
@@ -66,11 +94,49 @@ final readonly class ImportRow
             }
 
             if (implode('', $fields) !== '') {
-                $guardians[] = ['role' => $role, 'fields' => $fields];
+                $guardians[$role->value] = ['role' => $role, 'fields' => $fields];
             }
         }
 
         return $guardians;
+    }
+
+    /** The primary guardian's slot: the first, in the template's order, with a phone or email; else the first given. */
+    public function primaryRole(): ?string
+    {
+        $guardians = $this->guardians();
+
+        foreach ($guardians as $slot => $guardian) {
+            if ($guardian['fields']['phone'] !== '' || $guardian['fields']['email'] !== '') {
+                return $slot;
+            }
+        }
+
+        return array_key_first($guardians);
+    }
+
+    /**
+     * A slot's phone, email and CID as stored, and the CID's blind index, each null when blank or not valid (the
+     * validator reports those).
+     *
+     * @return array{phone: string|null, email: string|null, cid: string|null, cid_hash: string|null}
+     */
+    public function contacts(GuardianRole $role): array
+    {
+        if (! isset($this->contacts[$role->value])) {
+            $parsers = SaveGuardian::fieldParsers();
+            $get = fn (string $field): string => $this->get("{$role->value}_{$field}");
+            $cid = self::parsedOrNull(fn (): mixed => $parsers['cid']($get('cid')));
+
+            $this->contacts[$role->value] = [
+                'phone' => self::parsedOrNull(fn (): mixed => $parsers['phone']($get('phone'))),
+                'email' => self::parsedOrNull(fn (): mixed => $parsers['email']($get('email'))),
+                'cid' => $cid,
+                'cid_hash' => $cid === null ? null : CidHasher::hash($cid),
+            ];
+        }
+
+        return $this->contacts[$role->value];
     }
 
     /**
@@ -80,34 +146,29 @@ final readonly class ImportRow
      */
     public function emergency(): ?array
     {
-        $contact = [
-            'name' => $this->get('emergency_name'),
-            'relationship' => $this->get('emergency_relationship'),
-            'phone' => $this->get('emergency_phone'),
-        ];
+        $contact = [];
+        foreach (ImportTemplate::EMERGENCY_FIELDS as $field) {
+            $contact[$field] = $this->get("emergency_{$field}");
+        }
 
-        return implode('', $contact) === '' ? null : $contact;
+        return implode('', $contact) === '' ? null : ['name' => $contact['name'], 'relationship' => $contact['relationship'], 'phone' => $contact['phone']];
     }
 
     /**
      * The column an Action's refused field stands for: a student field is its own column, a guardian slot's field
-     * its slot's column (`guardians.mother.phone` is mother_phone), an emergency contact's field its column, and
-     * the enrolment's the section.
+     * its slot's column (`guardians.mother.phone` is mother_phone), an emergency contact's field its column
+     * (`emergency_contacts.0.phone`), and anything else (the enrolment's) the section.
      */
     public function columnFor(string $field): string
     {
-        if (in_array($field, ImportTemplate::COLUMNS, true)) {
-            return $field;
-        }
-
         $parts = explode('.', $field);
         $column = match ($parts[0]) {
-            'guardians' => ($parts[1] ?? 'father').'_'.($parts[2] ?? 'name'),
+            'guardians' => ($parts[1] ?? '').'_'.($parts[2] ?? 'name'),
             'emergency_contacts' => 'emergency_'.($parts[2] ?? 'name'),
-            default => 'section',
+            default => $field,
         };
 
-        return in_array($column, ImportTemplate::COLUMNS, true) ? $column : 'section';
+        return in_array($column, ImportTemplate::columns(), true) ? $column : 'section';
     }
 
     /**
@@ -128,6 +189,18 @@ final readonly class ImportRow
     }
 
     /**
+     * A CID's blind index, after $parse (a CID field's parser), or null when blank or not valid.
+     *
+     * @param  Closure(mixed): mixed  $parse
+     */
+    private static function cidHash(Closure $parse, string $value): ?string
+    {
+        $cid = self::parsedOrNull(fn (): mixed => $parse($value));
+
+        return $cid === null ? null : CidHasher::hash($cid);
+    }
+
+    /**
      * DD/MM/YYYY (or D/M/YYYY) as YYYY-MM-DD; anything else as it is. (An Excel date, or a number in a date cell,
      * is already Y-m-d: StudentSheetReader.)
      */
@@ -138,13 +211,5 @@ final readonly class ImportRow
         }
 
         return $value;
-    }
-
-    /** A dzongkhag's name or code as its code ("Samdrup Jongkhar" is samdrup_jongkhar); anything else as it is. */
-    private static function dzongkhag(string $value): string
-    {
-        $code = mb_strtolower((string) preg_replace('/[\s\-]+/u', '_', $value));
-
-        return Dzongkhag::tryFrom($code)->value ?? $value;
     }
 }

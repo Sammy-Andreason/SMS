@@ -8,7 +8,6 @@ use App\Modules\People\Actions\CopySectionsForPromotion;
 use App\Modules\People\Actions\PromoteYear;
 use App\Modules\People\Models\Student;
 use App\Modules\People\PromotionResult;
-use App\Modules\School\AcademicYearStatus;
 use App\Modules\School\Models\AcademicYear;
 use App\Modules\School\Models\SchoolClass;
 use App\Modules\School\Models\Section;
@@ -96,7 +95,7 @@ class Promote extends Component
     public function mount(): void
     {
         $this->requirePermission('people.enrolment.promote');
-        $this->pickDefaults(AcademicYear::query()->where('status', AcademicYearStatus::Current)->first());
+        $this->pickDefaults(AcademicYear::current());
     }
 
     public function updatedFromYear(): void

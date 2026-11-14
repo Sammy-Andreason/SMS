@@ -7,6 +7,7 @@ namespace App\Modules\People\Import;
 use App\Modules\People\Actions\SaveEmergencyContacts;
 use App\Modules\People\Actions\SaveGuardian;
 use App\Modules\People\Actions\SaveStudent;
+use App\Modules\People\GuardianRole;
 use App\Platform\Http\FieldError;
 use App\Platform\Http\FieldInput;
 use Closure;
@@ -34,12 +35,10 @@ final class StudentRowValidator
     private const array GUARDIAN_PARSED = ['phone', 'email', 'cid', 'occupation'];
 
     /**
-     * @param  array<string, string>  $row  template column => cell text
      * @return list<string>
      */
-    public function validate(array $row, int $rowNumber, ImportContext $ctx): array
+    public function validate(ImportRow $row, ImportContext $ctx): array
     {
-        $row = new ImportRow($rowNumber, $row);
         $messages = [];
 
         foreach (ImportTemplate::REQUIRED as $column) {
@@ -60,9 +59,9 @@ final class StudentRowValidator
                 $messages[] = self::refusal(fn (): mixed => $parse($student[$field]), $field);
             }
         }
-        array_push($messages, ...self::uniqueness($student, $rowNumber, $ctx));
+        array_push($messages, ...self::uniqueness($row, $ctx));
 
-        if ($row->get('class') !== '' && $row->get('section') !== '' && $ctx->section($row->get('class'), $row->get('section')) === null) {
+        if ($row->get('class') !== '' && $row->get('section') !== '' && $ctx->section($row) === null) {
             $messages[] = (string) __('people.import.error.unknown_section');
         }
 
@@ -79,26 +78,25 @@ final class StudentRowValidator
     }
 
     /**
-     * @param  array<string, string>  $student
      * @return list<string>
      */
-    private static function uniqueness(array $student, int $rowNumber, ImportContext $ctx): array
+    private static function uniqueness(ImportRow $row, ImportContext $ctx): array
     {
         $messages = [];
-        $cid = SaveStudent::fieldParsers()['cid'];
+        $values = $row->uniqueValues();
 
-        foreach (SaveStudent::uniqueFields() as $column => $messageKey) {
-            $value = $column === 'cid' ? ImportRow::parsedOrNull(fn (): mixed => $cid($student['cid'])) : $student[$column];
+        foreach (SaveStudent::uniqueFields() as $field => $messageKey) {
+            $value = $values[$field] ?? null;
 
             if ($value === null || $value === '' || mb_strlen($value) > FieldInput::MAX_TEXT) {
                 continue;
             }
 
-            $earlier = $ctx->earlierRow($column, $value, $rowNumber);
+            $earlier = $ctx->earlierRow($field, $value, $row->number);
             if ($earlier !== null) {
-                $messages[] = (string) __('people.import.error.duplicate_in_file', ['column' => $column, 'row' => $earlier]);
-            } elseif ($ctx->taken($column, $value)) {
-                $messages[] = self::invalid($column, $messageKey);
+                $messages[] = (string) __('people.import.error.duplicate_in_file', ['column' => $field, 'row' => $earlier]);
+            } elseif ($ctx->taken($field, $value)) {
+                $messages[] = self::invalid($field, $messageKey);
             }
         }
 
@@ -135,8 +133,8 @@ final class StudentRowValidator
                 continue;
             }
 
-            [$phone, $email, $cid] = ImportContext::contacts($fields);
-            $found = $ctx->guardian($phone, $email, $cid);
+            ['phone' => $phone, 'email' => $email, 'cid' => $cid] = $row->contacts($guardian['role']);
+            $found = $ctx->guardian($row, $guardian['role']);
             $contactColumn = $phone !== null || $email === null ? "{$slot}_phone" : "{$slot}_email";
 
             if ($found['mismatch'] === 'phone') {
@@ -166,16 +164,16 @@ final class StudentRowValidator
     private static function unparsedColumns(): array
     {
         $parsed = array_keys(SaveStudent::fieldParsers());
-        foreach (['father', 'mother', 'guardian'] as $slot) {
+        foreach (GuardianRole::cases() as $role) {
             foreach (self::GUARDIAN_PARSED as $field) {
-                $parsed[] = "{$slot}_{$field}";
+                $parsed[] = "{$role->value}_{$field}";
             }
         }
         foreach (array_keys(SaveEmergencyContacts::fieldParsers()) as $field) {
             $parsed[] = "emergency_{$field}";
         }
 
-        return array_values(array_diff(ImportTemplate::COLUMNS, $parsed));
+        return array_values(array_diff(ImportTemplate::columns(), $parsed));
     }
 
     /** The parser's refusal as the column's message, or null when it accepts the value. */

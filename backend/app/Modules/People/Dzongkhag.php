@@ -31,6 +31,24 @@ enum Dzongkhag: string
     case WangduePhodrang = 'wangdue_phodrang';
     case Zhemgang = 'zhemgang';
 
+    /** The dzongkhag a cell names, by its code or its name in any case ("Samdrup Jongkhar", "samdrup-jongkhar"). */
+    public static function fromInput(string $value): ?self
+    {
+        $value = trim($value);
+        $case = self::tryFrom(mb_strtolower((string) preg_replace('/[\s\-]+/u', '_', $value)));
+        if ($case !== null) {
+            return $case;
+        }
+
+        foreach (self::cases() as $candidate) {
+            if (mb_strtolower($candidate->label()) === mb_strtolower($value)) {
+                return $candidate;
+            }
+        }
+
+        return null;
+    }
+
     public function labelKey(): string
     {
         return 'people.dzongkhag.'.$this->value;

@@ -159,7 +159,7 @@ function styledRow(array $cells): Row
  */
 function xlsxFile(array $rows, ?array $header = null): string
 {
-    $header ??= ImportTemplate::COLUMNS;
+    $header ??= ImportTemplate::columns();
     $path = importTempFiles('import-test-');
 
     $writer = new Writer;
@@ -348,8 +348,8 @@ it('skips blank trailing rows', function (): void {
     [$a] = twoSchools();
     importSetup($a);
 
-    $blank = array_fill(0, count(ImportTemplate::COLUMNS), null);
-    $spaces = array_fill(0, count(ImportTemplate::COLUMNS), '  ');
+    $blank = array_fill(0, count(ImportTemplate::columns()), null);
+    $spaces = array_fill(0, count(ImportTemplate::columns()), '  ');
     $import = uploadImport($a, [importRow(), $blank, $spaces, $blank]);
 
     expect(importErrors($import))->toBe([])

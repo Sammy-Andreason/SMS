@@ -55,10 +55,10 @@ final class ValidateStudentImport extends ImportJob
         }
 
         $errors = [];
-        foreach ($read['rows'] as $row) {
-            $messages = $validator->validate($row['fields'], $row['row'], $context);
+        foreach ($rows as $row) {
+            $messages = $validator->validate($row, $context);
             if ($messages !== []) {
-                $errors[$row['row']] = $messages;
+                $errors[$row->number] = $messages;
             }
         }
 
@@ -73,7 +73,7 @@ final class ValidateStudentImport extends ImportJob
             'rows' => $read['rows'],
             'errors' => [],
             // The year the rows were checked against: the commit refuses if another year is current by then.
-            'summary' => ['students' => count($rows), ...$context->guardianCounts(), 'academic_year_id' => $context->year?->id],
+            'summary' => ['students' => count($rows), ...$context->guardians->counts(), 'academic_year_id' => $context->year?->id],
         ])->save();
     }
 
