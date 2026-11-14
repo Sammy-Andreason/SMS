@@ -15,14 +15,12 @@
                 <b class="block font-display text-[15px] leading-tight font-bold">{{ __('owner.title') }}</b>
             </div>
             <nav aria-label="{{ __('ui.shell.nav_label') }}" class="flex flex-col gap-0.5">
-                <a href="{{ route('owner.schools') }}" class="ui-nav-link" @if (request()->routeIs('owner.schools')) aria-current="page" @endif>
-                    <span class="size-1.5 flex-none rounded-full bg-current opacity-60" aria-hidden="true"></span>
-                    {{ __('owner.nav.schools') }}
-                </a>
-                <a href="{{ route('owner.schools.create') }}" class="ui-nav-link" @if (request()->routeIs('owner.schools.create')) aria-current="page" @endif>
-                    <span class="size-1.5 flex-none rounded-full bg-current opacity-60" aria-hidden="true"></span>
-                    {{ __('owner.nav.add_school') }}
-                </a>
+                @foreach (['owner.schools' => 'owner.nav.schools', 'owner.schools.create' => 'owner.nav.add_school'] as $route => $label)
+                    <a href="{{ route($route) }}" class="ui-nav-link" @if (request()->routeIs($route)) aria-current="page" @endif>
+                        <span class="size-1.5 flex-none rounded-full bg-current opacity-60" aria-hidden="true"></span>
+                        {{ __($label) }}
+                    </a>
+                @endforeach
             </nav>
         </aside>
 
@@ -32,7 +30,6 @@
                     <b class="text-ink">{{ __('owner.title') }}</b>
                 </div>
                 <div class="flex flex-wrap items-center gap-2.5 text-[13px]">
-                    <span>{{ __('owner.signed_in') }}</span>
                     <x-ui::logout-button />
                 </div>
             </header>

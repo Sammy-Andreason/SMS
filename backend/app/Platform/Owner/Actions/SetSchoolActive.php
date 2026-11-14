@@ -25,21 +25,20 @@ final readonly class SetSchoolActive
         DB::transaction(function () use ($school, $active): void {
             $stored = School::query()->whereKey($school->id)->lockForUpdate()->firstOrFail();
 
-            if ($stored->is_active === $active) {
-                return;
+            if ($stored->is_active !== $active) {
+                $stored->is_active = $active;
+                $stored->save();
+
+                $this->audit->recordPlatform(
+                    $active ? 'owner.school.activated' : 'owner.school.deactivated',
+                    $stored->id,
+                    before: ['is_active' => ! $active],
+                    after: ['is_active' => $active],
+                );
             }
 
-            $stored->is_active = $active;
-            $stored->save();
-
-            $this->audit->recordPlatform(
-                $active ? 'owner.school.activated' : 'owner.school.deactivated',
-                $stored->id,
-                before: ['is_active' => ! $active],
-                after: ['is_active' => $active],
-            );
+            // The caller's copy as stored, without reading it again.
+            $school->setRawAttributes($stored->getAttributes(), sync: true);
         });
-
-        $school->refresh();
     }
 }

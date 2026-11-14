@@ -31,7 +31,6 @@ final readonly class Navigation
             }
         }
 
-        // The Platform's own last entry: support access, for whoever may grant it (the school admin).
         $items[] = new NavItem('platform.support', 'ui.nav.support', 'support', 'platform.support.manage');
 
         $this->items = $items;

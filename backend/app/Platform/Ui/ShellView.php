@@ -19,7 +19,6 @@ final readonly class ShellView
         public string $personName,
         public string $personInitials,
         public bool $canSwitchSchool,
-        /** The owner area's address, for a platform owner here as support; null for everyone else. */
         public ?string $ownerAreaUrl = null,
     ) {}
 }

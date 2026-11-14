@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Platform\Owner\Livewire;
 
 use App\Platform\Owner\Actions\CreateSchool as CreateSchoolAction;
-use App\Platform\Owner\Http\EnsurePlatformOwner;
 use App\Platform\Tenancy\Models\School;
 use App\Platform\Ui\Forms\HandlesFieldErrors;
 use Illuminate\Contracts\View\View;
@@ -19,7 +18,7 @@ use Livewire\Component;
 #[Layout('owner::layouts.owner')]
 class CreateSchool extends Component
 {
-    use HandlesFieldErrors;
+    use HandlesFieldErrors, RequiresPlatformOwner;
 
     public string $name = '';
 
@@ -33,15 +32,8 @@ class CreateSchool extends Component
 
     public string $adminPhone = '';
 
-    public function mount(): void
-    {
-        abort_unless(EnsurePlatformOwner::isOwner(), 403);
-    }
-
     public function save(): void
     {
-        abort_unless(EnsurePlatformOwner::isOwner(), 403);
-
         $school = $this->handleFieldErrors(fn (): School => app(CreateSchoolAction::class)->handle(
             $this->name, $this->slug, $this->timezone, $this->adminName, $this->adminEmail, $this->adminPhone,
         ));

@@ -28,23 +28,13 @@ use Livewire\Component;
 #[Layout('owner::layouts.owner')]
 class Schools extends Component
 {
-    use WithDataTable;
+    use RequiresPlatformOwner, WithDataTable;
 
     /** @var array<string, array{students: int, staff: int, active_users: int}>|null this request's counts */
     private ?array $usage = null;
 
     /** @var array<string, Carbon>|null this request's active grants, by school id */
     private ?array $grants = null;
-
-    public function mount(): void
-    {
-        abort_unless(EnsurePlatformOwner::isOwner(), 403);
-    }
-
-    protected function may(string $permission): bool
-    {
-        return $permission === EnsurePlatformOwner::ABILITY && EnsurePlatformOwner::isOwner();
-    }
 
     /** @return Builder<School> */
     protected function query(): Builder
