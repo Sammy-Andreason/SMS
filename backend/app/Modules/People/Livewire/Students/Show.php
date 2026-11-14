@@ -18,6 +18,7 @@ use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
 use App\Platform\Ui\Forms\RequiresPermission;
 use Illuminate\Contracts\View\View;
+use Illuminate\Support\Collection;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
 use Livewire\Attributes\Url;
@@ -56,16 +57,19 @@ class Show extends Component
      */
     private ?array $shownHealth = null;
 
+    /** This request's student row (not state: private). */
+    private ?Student $loaded = null;
+
+    /** This request's answer to mayHealth() (not state: private). */
+    private ?bool $healthAllowed = null;
+
     public function mount(Student $student): void
     {
         $this->requirePermission('people.student.view');
         $this->recordId = $student->id;
-        $this->fillRecord($student);
-
+        $this->loaded = $student;
         // The state goes to the browser with the page: identity numbers only to those who may edit the student.
-        if (! $this->may('people.student.manage')) {
-            $this->forgetIdentityNumbers();
-        }
+        $this->fillRecord($student, identityNumbers: $this->may('people.student.manage'));
     }
 
     /** Opens the health part for this render: refused unless HealthAccess allows; the read is audited. */
@@ -73,10 +77,9 @@ class Show extends Component
     {
         $this->requirePermission('people.student.view');
 
-        $student = Student::query()->whereKey($this->recordId)->firstOrFail();
-        abort_unless(self::mayHealth($student), 403);
+        abort_unless($this->mayHealthHere(), 403);
 
-        $this->shownHealth = app(HealthAccess::class)->read($student)[Definition::current()->key()] ?? [];
+        $this->shownHealth = app(HealthAccess::class)->read($this->record())[Definition::current()->key()] ?? [];
     }
 
     /** Closes the health part (it holds nothing to drop: the next render shows it closed). */
@@ -90,12 +93,12 @@ class Show extends Component
      *
      * @return array{parts: list<PartView>, details: list<DetailView>}
      */
-    private function questionnaireTab(Student $student): array
+    private function questionnaireTab(): array
     {
-        $response = self::storedResponse($student->id);
+        $response = self::storedResponse($this->recordId);
         $health = match (true) {
             $this->shownHealth !== null => 'open',
-            self::mayHealth($student) => 'closed',
+            $this->mayHealthHere() => 'closed',
             default => null,
         };
 
@@ -106,23 +109,32 @@ class Show extends Component
     }
 
     /**
-     * The student's enrolments, newest year first: year, class, section (today's placement, or the last) and status.
+     * The student's enrolments that are not void, newest year first, with their year, class and placements.
      *
+     * @return Collection<int, Enrolment>
+     */
+    private function enrolments(): Collection
+    {
+        return Enrolment::query()->where('student_id', $this->recordId)->where('status', '!=', EnrolmentStatus::Void)
+            ->with(['academicYear', 'schoolClass', 'placements.section'])->get()
+            ->sortByDesc(fn (Enrolment $enrolment): string => $enrolment->academicYear->starts_on->toDateString())
+            ->values();
+    }
+
+    /**
+     * The enrolments as rows: year, class, section (today's placement, or the last) and status.
+     *
+     * @param  Collection<int, Enrolment>  $enrolments
      * @return list<array{year: string, class: string, section: string, status: string}>
      */
-    private function enrolments(): array
+    private static function enrolmentRows(Collection $enrolments): array
     {
         $today = app(SchoolClock::class)->today()->toDateString();
         $rows = [];
 
-        $enrolments = Enrolment::query()->where('student_id', $this->recordId)->where('status', '!=', EnrolmentStatus::Void)
-            ->with(['academicYear', 'schoolClass', 'placements.section'])->get()
-            ->sortByDesc(fn (Enrolment $enrolment): string => $enrolment->academicYear->starts_on->toDateString());
-
         foreach ($enrolments as $enrolment) {
             $placements = $enrolment->placements->sortBy(fn (EnrolmentPlacement $placement): string => $placement->starts_on->toDateString());
-            $placement = $placements->first(fn (EnrolmentPlacement $p): bool => $p->covers($today))
-                ?? $placements->last();
+            $placement = $placements->first(fn (EnrolmentPlacement $p): bool => $p->covers($today)) ?? $placements->last();
 
             $rows[] = [
                 'year' => $enrolment->academicYear->name,
@@ -135,10 +147,21 @@ class Show extends Component
         return $rows;
     }
 
+    private function record(): Student
+    {
+        return $this->loaded ??= Student::query()->whereKey($this->recordId)->firstOrFail();
+    }
+
+    private function mayHealthHere(): bool
+    {
+        return $this->healthAllowed ??= self::mayHealth($this->record());
+    }
+
     public function render(): View
     {
-        $student = Student::query()->whereKey($this->recordId)->firstOrFail();
+        $student = $this->record();
         $tab = in_array($this->tab, self::TABS, true) ? $this->tab : 'student';
+        $enrolments = $tab === 'office' ? $this->enrolments() : null;
         $managers = $this->may('people.student.manage');
         $name = $student->fullName();
         $school = app(CurrentSchool::class)->require();
@@ -150,13 +173,13 @@ class Show extends Component
             'sectionLabels' => self::sectionLabels(),
             'statusLabel' => (string) __($student->status === StudentStatus::Active ? 'people.students.status.active' : 'people.students.status.left'),
             'tabs' => self::TABS,
-            'summary' => [$tab => $this->summary($managers)[$tab] ?? []],
-            'enrolments' => $tab === 'office' ? $this->enrolments() : [],
-            'questionnaire' => $tab === 'questionnaire' ? $this->questionnaireTab($student) : null,
+            'summary' => [$tab => $this->summary($managers, only: $tab)[$tab] ?? []],
+            'enrolments' => $enrolments === null ? [] : self::enrolmentRows($enrolments),
+            'questionnaire' => $tab === 'questionnaire' ? $this->questionnaireTab() : null,
             'allergy' => $student->hasAllergyNote(),
             'editUrl' => $managers ? route('people.students.edit', ['school' => $school, 'student' => $student, 'tab' => $tab]) : null,
             // A section change for a manager, when the student is in a section they may change (a closed year's: O18).
-            'changeSectionUrl' => $managers && $tab === 'office' && ($changeable = ChangeableEnrolment::of($student->id)) !== null && app(ChangeSection::class)->mayChangeIn($changeable)
+            'changeSectionUrl' => $managers && $enrolments !== null && ($changeable = ChangeableEnrolment::among($enrolments)) !== null && app(ChangeSection::class)->mayChangeIn($changeable)
                 ? route('people.students.change-section', ['school' => $school, 'student' => $student]) : null,
             'backUrl' => route('people.students', ['school' => $school]),
         ])->title($name);

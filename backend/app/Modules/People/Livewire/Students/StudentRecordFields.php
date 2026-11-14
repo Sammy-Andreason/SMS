@@ -95,14 +95,20 @@ trait StudentRecordFields
         $this->emergencyContacts = [self::blankContact()];
     }
 
-    /** The stored student, guardians and emergency contacts, as the form shows them. */
-    protected function fillRecord(Student $student): void
+    /**
+     * The stored student, guardians and emergency contacts, as the form shows them. Without $identityNumbers the
+     * CID and passport numbers (the student's and the guardians') stay blank and are never decrypted: the state
+     * goes to the browser with the page.
+     */
+    protected function fillRecord(Student $student, bool $identityNumbers = true): void
     {
         $this->blankRecord();
 
         foreach (self::STUDENT_FIELDS as $fields) {
             foreach ($fields as $field) {
-                $this->details[Str::camel($field)] = $field === 'login_enabled' ? $student->login_enabled === true : self::shown($student->getAttribute($field));
+                if ($identityNumbers || ! in_array($field, self::MANAGERS_ONLY, true)) {
+                    $this->details[Str::camel($field)] = $field === 'login_enabled' ? $student->login_enabled === true : self::shown($student->getAttribute($field));
+                }
             }
         }
 
@@ -114,7 +120,9 @@ trait StudentRecordFields
             }
 
             foreach (self::GUARDIAN_FIELDS as $field) {
-                $this->guardians[$slot][Str::camel($field)] = self::shown($field === 'relationship' ? $link->relationship : $link->guardian?->getAttribute($field));
+                if ($identityNumbers || $field !== 'cid') {
+                    $this->guardians[$slot][Str::camel($field)] = self::shown($field === 'relationship' ? $link->relationship : $link->guardian?->getAttribute($field));
+                }
             }
 
             if ($link->is_primary) {
@@ -127,18 +135,6 @@ trait StudentRecordFields
             $contacts[] = ['name' => $contact->name, 'relationship' => $contact->relationship ?? '', 'phone' => $contact->phone];
         }
         $this->emergencyContacts = $contacts === [] ? [self::blankContact()] : $contacts;
-    }
-
-    /** Drops the identity document numbers from the state, which the page sends to the browser. */
-    protected function forgetIdentityNumbers(): void
-    {
-        foreach (self::MANAGERS_ONLY as $field) {
-            $this->details[Str::camel($field)] = '';
-        }
-
-        foreach (array_keys($this->guardians) as $slot) {
-            $this->guardians[$slot]['cid'] = '';
-        }
     }
 
     /**
@@ -184,10 +180,14 @@ trait StudentRecordFields
         return $slots;
     }
 
-    /** The primary guardian's slot: the one chosen, if it is filled in, else the first filled slot. */
-    protected function primarySlot(): ?string
+    /**
+     * The primary guardian's slot: the one chosen, if it is filled in, else the first filled slot.
+     *
+     * @param  array<string, array<string, string>>|null  $slots  guardianSlots(), when the caller has them
+     */
+    protected function primarySlot(?array $slots = null): ?string
     {
-        $filled = array_keys($this->guardianSlots());
+        $filled = array_keys($slots ?? $this->guardianSlots());
 
         return in_array($this->primaryGuardian, $filled, true) ? $this->primaryGuardian : ($filled[0] ?? null);
     }
@@ -207,14 +207,16 @@ trait StudentRecordFields
 
     /**
      * The record as rows to read, by section: label => value ('' left out). CID and passport only for $managers.
+     * With $only, just that section's rows are built (every other section is there, empty).
      *
      * @return array<string, list<array{label: string, value: string}>>
      */
-    protected function summary(bool $managers): array
+    protected function summary(bool $managers, ?string $only = null): array
     {
         $summary = [];
+        $wanted = fn (string $section): bool => $only === null || $only === $section;
 
-        foreach (self::STUDENT_FIELDS as $section => $fields) {
+        foreach (array_filter(self::STUDENT_FIELDS, $wanted, ARRAY_FILTER_USE_KEY) as $section => $fields) {
             foreach ($fields as $field) {
                 if (! $managers && in_array($field, self::MANAGERS_ONLY, true)) {
                     continue;
@@ -224,20 +226,23 @@ trait StudentRecordFields
             }
         }
 
-        foreach ($this->guardianSlots() as $slot => $fields) {
-            foreach ($fields as $field => $value) {
-                if (! $managers && $field === 'cid') {
-                    continue;
+        if ($wanted('parents')) {
+            $slots = $this->guardianSlots();
+            foreach ($slots as $slot => $fields) {
+                foreach ($fields as $field => $value) {
+                    if (! $managers && $field === 'cid') {
+                        continue;
+                    }
+                    $summary['parents'][] = ['label' => ($this->optionsOf(GuardianRole::class)[$slot] ?? $slot).' · '.__('people.students.guardian.'.$field), 'value' => $value];
                 }
-                $summary['parents'][] = ['label' => ($this->optionsOf(GuardianRole::class)[$slot] ?? $slot).' · '.__('people.students.guardian.'.$field), 'value' => $value];
+            }
+            $primary = $this->primarySlot($slots);
+            if ($primary !== null) {
+                $summary['parents'][] = ['label' => (string) __('people.students.guardian.primary'), 'value' => $this->optionsOf(GuardianRole::class)[$primary] ?? $primary];
             }
         }
-        $primary = $this->primarySlot();
-        if ($primary !== null) {
-            $summary['parents'][] = ['label' => (string) __('people.students.guardian.primary'), 'value' => $this->optionsOf(GuardianRole::class)[$primary] ?? $primary];
-        }
 
-        foreach ($this->contactRows() as $i => $row) {
+        foreach ($wanted('emergency') ? $this->contactRows() : [] as $i => $row) {
             $summary['emergency'][] = [
                 'label' => (string) __('people.students.emergency.contact', ['n' => $i + 1]),
                 'value' => implode(' · ', array_filter([$row['name'], $row['relationship'], $row['phone']])),
