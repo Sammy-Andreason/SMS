@@ -27,6 +27,9 @@ trait HandlesFieldErrors
      */
     protected function handleFieldErrors(Closure $action, string $prefix = '', array $fields = []): mixed
     {
+        // Livewire keeps the error bag between updates: an earlier refusal must not stay beside (or after) this one.
+        $this->resetErrorBag();
+
         try {
             return $action();
         } catch (FieldError $e) {

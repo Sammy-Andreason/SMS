@@ -7,6 +7,7 @@ use App\Modules\School\AcademicYearStatus;
 use App\Modules\School\Actions\ReopenYear;
 use App\Modules\School\Actions\SaveSection;
 use App\Modules\School\Actions\SyncClassSubjects;
+use App\Modules\School\Actions\VoidSection;
 use App\Modules\School\Livewire\AcademicYears\Form as YearForm;
 use App\Modules\School\Livewire\AcademicYears\Index as YearIndex;
 use App\Modules\School\Livewire\Classes\Form as ClassForm;
@@ -676,4 +677,99 @@ it('offers Restore only on archived classes and subjects, refuses it on active o
         expect($archived->fresh()?->archived_at)->not->toBeNull()
             ->and($active->fresh()?->archived_at)->toBeNull();
     }
+});
+
+// --- Owner decision O18: a closed year's sections are the school admin's alone ----------------------------------
+
+/**
+ * Binds the access a support grant would resolve to (Task 15; no school record gives it): it holds
+ * school.class.manage, as the school admin does, but not school.section.edit_closed.
+ */
+function actAsSupport(School $school): void
+{
+    $user = ActsInSchool::userWithRole($school, Role::Principal);
+    ActsInSchool::signedIn($school, $user);
+    app()->instance(AccessContext::class, new AccessContext($user->id, [Role::Support], null, [], null, app(PermissionRegistry::class)));
+}
+
+it('lets only a school admin rename, re-assign or void a section of a closed year, at the Action', function (): void {
+    [$a] = twoSchools();
+    $admin = ActsInSchool::userWithRole($a, Role::SchoolAdmin);
+    ActsInSchool::as($a);
+    $closed = AcademicYear::factory()->closed()->create(['starts_on' => '2025-03-01', 'ends_on' => '2025-12-15']);
+    $current = AcademicYear::factory()->current()->create(['starts_on' => '2026-03-01', 'ends_on' => '2026-12-15']);
+    $staff = Staff::factory()->create();
+    $old = Section::factory()->create(['academic_year_id' => $closed->id, 'name' => 'A']);
+    $doomed = Section::factory()->create(['academic_year_id' => $closed->id, 'name' => 'B']);
+    $live = Section::factory()->create(['academic_year_id' => $current->id, 'name' => 'A']);
+    $refusal = 'section_id|school.section.closed_year';
+
+    // Support manages classes and sections, but not a closed year's.
+    actAsSupport($a);
+    expect(refusedWith(fn () => app(SaveSection::class)->handle(['name' => 'Renamed'], $old->fresh())))->toBe($refusal)
+        ->and(refusedWith(fn () => app(SaveSection::class)->handle(['class_facilitator_staff_id' => $staff->id], $old->fresh())))->toBe($refusal)
+        ->and(refusedWith(fn () => app(VoidSection::class)->handle($doomed->fresh() ?? $doomed, 'not allowed')))->toBe($refusal)
+        ->and($old->fresh()?->only(['name', 'class_facilitator_staff_id']))->toBe(['name' => 'A', 'class_facilitator_staff_id' => null])
+        ->and($doomed->fresh()?->status)->toBe(SectionStatus::Active)
+        // Positive control: the same access changes and voids a section of a year that is not closed.
+        ->and(refusedWith(fn () => app(SaveSection::class)->handle(['name' => 'Live renamed'], $live->fresh())))->toBeNull();
+
+    // With no access bound at all (a job, the console), a closed year's sections stay as they are.
+    app()->forgetInstance(AccessContext::class);
+    expect(refusedWith(fn () => app(SaveSection::class)->handle(['name' => 'Renamed'], $old->fresh())))->toBe($refusal)
+        ->and(refusedWith(fn () => app(VoidSection::class)->handle($doomed->fresh() ?? $doomed)))->toBe($refusal);
+
+    // The school admin may do all three.
+    ActsInSchool::none();
+    ActsInSchool::signedIn($a, $admin);
+    expect(refusedWith(fn () => app(SaveSection::class)->handle(['name' => 'Renamed', 'class_facilitator_staff_id' => $staff->id], $old->fresh())))->toBeNull()
+        ->and(refusedWith(fn () => app(VoidSection::class)->handle($doomed->fresh() ?? $doomed, 'Made by mistake')))->toBeNull()
+        ->and($old->fresh()?->only(['name', 'class_facilitator_staff_id']))->toBe(['name' => 'Renamed', 'class_facilitator_staff_id' => $staff->id])
+        ->and($doomed->fresh()?->status)->toBe(SectionStatus::Void);
+});
+
+it('shows a closed year\'s sections without an edit link or Void to anyone but a school admin', function (): void {
+    [$a] = twoSchools();
+    $admin = ActsInSchool::userWithRole($a, Role::SchoolAdmin);
+    ActsInSchool::as($a);
+    $closed = AcademicYear::factory()->closed()->create(['starts_on' => '2025-03-01', 'ends_on' => '2025-12-15']);
+    $current = AcademicYear::factory()->current()->create(['starts_on' => '2026-03-01', 'ends_on' => '2026-12-15']);
+    $old = Section::factory()->create(['academic_year_id' => $closed->id, 'name' => 'Old section']);
+    $live = Section::factory()->create(['academic_year_id' => $current->id, 'name' => 'Live section']);
+    $edit = fn (Section $section): string => "/setup/sections/{$section->id}/edit";
+    $void = fn (Section $section): string => "askRowAction('void', '{$section->id}')";
+
+    actAsSupport($a);
+    // The closed year: listed, but read-only.
+    $html = Livewire::withQueryParams(['year' => $closed->id])->test(SectionIndex::class)->assertSee('Old section')->html();
+    expect($html)->not->toContain($edit($old))->and($html)->not->toContain($void($old));
+    // The current year: as before.
+    $html = Livewire::withQueryParams(['year' => $current->id])->test(SectionIndex::class)->assertSee('Live section')->html();
+    expect($html)->toContain($edit($live))->and($html)->toContain($void($live));
+
+    // Called anyway: the list refuses Void, the form refuses to open, and nothing changes.
+    Livewire::withQueryParams(['year' => $closed->id])->test(SectionIndex::class)
+        ->call('runRowAction', 'void', $old->id, 'not allowed here')->assertForbidden();
+    Livewire::test(SectionForm::class, ['section' => $old])->assertForbidden();
+    Livewire::test(SectionForm::class, ['section' => $live])->assertOk();
+    expect($old->fresh()?->status)->toBe(SectionStatus::Active);
+
+    // The school admin gets both on the closed year, and the form opens and saves.
+    ActsInSchool::none();
+    ActsInSchool::signedIn($a, $admin);
+    $html = Livewire::withQueryParams(['year' => $closed->id])->test(SectionIndex::class)->html();
+    expect($html)->toContain($edit($old))->and($html)->toContain($void($old));
+
+    $form = Livewire::test(SectionForm::class, ['section' => $old])->assertOk()->set('name', 'Old renamed');
+
+    // Opened by the admin, saved under an access that may not: the Action's refusal shows under the name.
+    actAsSupport($a);
+    $form->call('save')->assertHasErrors(['name']);
+    expect(livewireErrors($form)->first('name'))->toBe(__('school.section.closed_year'))
+        ->and($old->fresh()?->name)->toBe('Old section');
+
+    ActsInSchool::none();
+    ActsInSchool::signedIn($a, $admin);
+    $form->call('save')->assertHasNoErrors();
+    expect($old->fresh()?->name)->toBe('Old renamed');
 });

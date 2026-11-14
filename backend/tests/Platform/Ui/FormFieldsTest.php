@@ -86,3 +86,17 @@ it('marks an invalid checkbox group on its boxes, not on the fieldset', function
         ->toMatch('/<fieldset[^>]*aria-describedby="roles-error"/')
         ->toContain('<span id="roles-error" class="ui-error" role="alert">Pick one</span>');
 });
+
+it('drops an earlier refusal when the form is saved again', function (): void {
+    app()->instance(RenameFixtureThing::class, new RenameFixtureThing);
+
+    $form = Livewire::test(FixtureForm::class)->set('form.name', 'taken')->call('save');
+    $form->assertHasErrors(['form.name']);
+
+    // Another refusal replaces it: the name's message does not stay beside the form's.
+    $form->set('form.name', 'elsewhere')->call('save');
+    $form->assertHasErrors(['formError']);
+    $form->assertHasNoErrors(['form.name']);
+
+    $form->set('form.name', 'free name')->call('save')->assertHasNoErrors();
+});

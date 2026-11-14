@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\School\Livewire\Sections;
 
 use App\Modules\School\AcademicYearStatus;
+use App\Modules\School\Actions\ClosedYearSections;
 use App\Modules\School\Actions\SaveSection;
 use App\Modules\School\Contracts\ClassFacilitators;
 use App\Modules\School\Models\AcademicYear;
@@ -57,6 +58,8 @@ class Form extends Component
 
         if ($section?->exists) {
             abort_if($section->status === SectionStatus::Void, 404);
+            // Owner decision O18: a closed year's sections open for a school admin only (SaveSection refuses too).
+            abort_if($section->academicYear?->status === AcademicYearStatus::Closed && ! ClosedYearSections::mayEdit(), 403);
             $this->recordId = $section->id;
             $this->year = $section->academic_year_id;
             $this->schoolClass = $section->class_id;

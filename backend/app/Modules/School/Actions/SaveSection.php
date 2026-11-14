@@ -30,6 +30,7 @@ use Illuminate\Support\Str;
  *    ClassFacilitators contract, which People answers), or null for none; the section's current facilitator may
  *    stay even if archived since. The database's composite foreign key is the backstop for another school's
  *    staff; it comes back as the same FieldError.
+ * A section of a closed year is changed by a school admin only (owner decision O18; ClosedYearSections).
  * A voided section is never edited again (FieldError on section_id), decided on the section as stored; its name is
  * free for a new section of the same class and year.
  */
@@ -99,6 +100,10 @@ final readonly class SaveSection
                 $stored = $section->exists ? Section::query()->whereKey($section->id)->lockForUpdate()->first() : null;
                 if ($section->exists && $stored?->status !== SectionStatus::Active) {
                     throw new FieldError('section_id', 'school.section.void');
+                }
+
+                if ($stored !== null) {
+                    ClosedYearSections::assertEditable($stored);
                 }
 
                 if ($facilitator !== false) {

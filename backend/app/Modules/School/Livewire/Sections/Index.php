@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\School\Livewire\Sections;
 
 use App\Modules\School\AcademicYearStatus;
+use App\Modules\School\Actions\ClosedYearSections;
 use App\Modules\School\Actions\VoidSection;
 use App\Modules\School\Contracts\ClassFacilitators;
 use App\Modules\School\Models\AcademicYear;
@@ -27,7 +28,7 @@ use Livewire\Component;
 /**
  * `/setup/sections?year=`: one academic year's sections (the current year unless `year` names another of the
  * school's years), with their class and class facilitator. Voided sections are not listed (O12); Void asks for a
- * reason, which goes on the audit event.
+ * reason, which goes on the audit event. A closed year's sections are read-only for anyone but a school admin (O18).
  */
 #[Layout('ui::layouts.school')]
 class Index extends Component
@@ -40,6 +41,9 @@ class Index extends Component
 
     /** @var array<string, string>|null staff id => name, for the page's facilitator column */
     private ?array $facilitatorNames = null;
+
+    /** @var array<mixed>|null the ids of this request's closed years, for a user who may not change their sections */
+    private ?array $closedYears = null;
 
     /** @var array{?string}|null this request's resolvedYear(), until the year changes */
     private ?array $resolved = null;
@@ -73,7 +77,7 @@ class Index extends Component
             Column::make('class_id', 'school.setup.sections.class')
                 ->format(fn (Section $row): string => $row->schoolClass->name ?? ''),
             Column::make('name', 'school.setup.sections.name')->sortable()->searchable()
-                ->link(fn (Section $row): ?string => $canEdit ? route('school.setup.sections.edit', ['school' => $school, 'section' => $row]) : null),
+                ->link(fn (Section $row): ?string => $canEdit && $this->mayChange($row) ? route('school.setup.sections.edit', ['school' => $school, 'section' => $row]) : null),
             Column::make('class_facilitator_staff_id', 'school.setup.sections.facilitator')
                 ->format(fn (Section $row): string => $row->class_facilitator_staff_id === null
                     ? __('school.setup.sections.not_assigned')
@@ -103,6 +107,7 @@ class Index extends Component
                 ->permission('school.class.manage')
                 ->confirm('school.setup.sections.void_confirm', reason: true)
                 ->tone('danger')
+                ->visible(fn (Section $row): bool => $this->mayChange($row))
                 ->handle(fn (Section $row, ?string $reason) => app(VoidSection::class)->handle($row, $reason)),
         ];
     }
@@ -121,6 +126,19 @@ class Index extends Component
             'addUrl' => $this->addUrlFor('school.class.manage', 'school.setup.sections.create', ['year' => $this->year]),
             'addLabel' => 'school.setup.sections.add',
         ])->title(__('school.setup.tabs.sections'));
+    }
+
+    /**
+     * Whether the user may change or void this row at all: a closed year's sections are the school admin's alone
+     * (owner decision O18). The Actions refuse it too; this keeps the link and the button off the row.
+     */
+    private function mayChange(Section $row): bool
+    {
+        $this->closedYears ??= ClosedYearSections::mayEdit()
+            ? []
+            : AcademicYear::query()->where('status', AcademicYearStatus::Closed)->pluck('id')->all();
+
+        return ! in_array($row->academic_year_id, $this->closedYears, true);
     }
 
     /** The requested year if it is one of the school's (scoped query); else the current year; else the latest. */
