@@ -1,0 +1,18 @@
+@foreach ($slotLabels as $slotKey => $slotLabel)
+    <h3 class="m-0 mt-2 border-t border-line pt-3 text-[15px] md:col-span-2">{{ $slotLabel }}</h3>
+    <x-ui::field.text name="guardians.{{ $slotKey }}.name" :label="__('people.students.guardian.name')" />
+    <x-ui::field.text name="guardians.{{ $slotKey }}.cid" :label="__('people.students.guardian.cid')" />
+    <x-ui::field.text name="guardians.{{ $slotKey }}.occupation" :label="__('people.students.guardian.occupation')" />
+    <x-ui::field.text name="guardians.{{ $slotKey }}.workAddress" :label="__('people.students.guardian.work_address')" />
+    <x-ui::field.phone name="guardians.{{ $slotKey }}.phone" :label="__('people.students.guardian.phone')" />
+    <x-ui::field.email name="guardians.{{ $slotKey }}.email" :label="__('people.students.guardian.email')" />
+    @if ($slotKey === 'guardian')
+        <x-ui::field.text name="guardians.guardian.relationship" :label="__('people.students.guardian.relationship')" />
+    @endif
+@endforeach
+<div class="border-t border-line pt-3 md:col-span-2">
+    <x-ui::field.select name="primaryGuardian" :label="__('people.students.guardian.primary')" :options="$slotLabels" :hint="__('people.students.primary_hint')" :placeholder="__('people.students.primary_first')" />
+</div>
+@error('guardians')
+    <p class="ui-note ui-note-bad m-0 md:col-span-2" role="alert">{{ $message }}</p>
+@enderror

@@ -360,3 +360,34 @@ function lockingSelects(Closure $callback): array
 
     return $locks;
 }
+
+// --- Shared helpers of the screen tests ---
+
+/**
+ * A rendered page or a Livewire update with what differs between two people taken out: their record id, name and
+ * email, and the per-request values (component ids, checksums, the CSRF token).
+ *
+ * @param  array<string, string>  $replace
+ */
+function staffScreenNormalised(string $content, array $replace): string
+{
+    $content = str_replace(array_keys($replace), array_values($replace), $content);
+
+    return (string) preg_replace([
+        '/wire:id=\\\\?"[^"\\\\]+\\\\?"/',
+        '/(&quot;|\\\\?")checksum(&quot;|\\\\?"):(&quot;|\\\\?")[0-9a-f]+/',
+        '/(&quot;|\\\\?")id(&quot;|\\\\?"):(&quot;|\\\\?")[A-Za-z0-9]+/',
+        '/name="_token" value="[^"]+"/',
+        '/<meta name="csrf-token" content="[^"]+"/',
+        '/data-csrf="[^"]+"/',
+    ], ['wire:id=X', 'checksum:X', 'id:X', '_token', 'csrf', 'data-csrf'], $content);
+}
+
+/** The table row of one staff member on the staff list page. */
+function staffScreenRow(string $page, string $id): string
+{
+    $start = strpos($page, '<tr wire:key="row-'.$id.'"');
+    $end = $start === false ? false : strpos($page, '</tr>', $start);
+
+    return $start === false || $end === false ? '' : substr($page, $start, $end - $start);
+}

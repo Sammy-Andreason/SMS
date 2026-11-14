@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 use App\Modules\People\Livewire\Staff\Form as StaffForm;
 use App\Modules\People\Livewire\Staff\Index as StaffIndex;
+use App\Modules\People\Livewire\Students\Form as StudentForm;
+use App\Modules\People\Livewire\Students\Index as StudentIndex;
 use App\Modules\School\Livewire\AcademicYears\Form as YearForm;
 use App\Modules\School\Livewire\AcademicYears\Index as YearIndex;
 use App\Modules\School\Livewire\Classes\Form as ClassForm;
@@ -160,6 +162,7 @@ it('refuses mount and save on every form screen without its permission', functio
     // Pinned, as the row actions' are: a new form is added here with the permission its Action is written under.
     expect($checked)->toBe([
         StaffForm::class => 'people.staff.manage',
+        StudentForm::class => 'people.student.manage',
         YearForm::class => 'school.year.manage',
         ClassForm::class => 'school.class.manage',
         SectionForm::class => 'school.class.manage',
@@ -170,5 +173,5 @@ it('refuses mount and save on every form screen without its permission', functio
 
 it('walks the known list screens (floor)', function (): void {
     expect(KitTables::components(LivewireWalker::components()))
-        ->toContain(YearIndex::class, ClassIndex::class, SectionIndex::class, SubjectIndex::class, StaffIndex::class);
+        ->toContain(YearIndex::class, ClassIndex::class, SectionIndex::class, SubjectIndex::class, StaffIndex::class, StudentIndex::class);
 });

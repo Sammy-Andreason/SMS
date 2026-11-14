@@ -3,10 +3,16 @@
 declare(strict_types=1);
 
 use App\Modules\People\Livewire\Staff;
+use App\Modules\People\Livewire\Students;
 use Illuminate\Support\Facades\Route;
 
-// Staff screens, inside the /s/{school:slug} group (auth, school.web).
+// Staff and student screens, inside the /s/{school:slug} group (auth, school.web).
 
 Route::livewire('/staff', Staff\Index::class)->middleware('can:people.staff.view')->name('people.staff');
 Route::livewire('/staff/create', Staff\Form::class)->middleware('can:people.staff.manage')->name('people.staff.create');
 Route::livewire('/staff/{staff}/edit', Staff\Form::class)->middleware('can:people.staff.manage')->name('people.staff.edit');
+
+Route::livewire('/students', Students\Index::class)->middleware('can:people.student.view')->name('people.students');
+Route::livewire('/students/create', Students\Form::class)->middleware('can:people.student.manage')->name('people.students.create');
+Route::livewire('/students/{student}', Students\Show::class)->middleware('can:people.student.view')->name('people.students.show');
+Route::livewire('/students/{student}/edit', Students\Form::class)->middleware('can:people.student.manage')->name('people.students.edit');

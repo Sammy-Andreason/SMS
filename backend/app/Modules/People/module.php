@@ -39,6 +39,7 @@ return [
         'student' => ['app.student.self'],
     ],
     'nav' => [
+        ['route' => 'people.students', 'labelKey' => 'people.nav.students', 'icon' => 'student', 'permission' => 'people.student.view'],
         ['route' => 'people.staff', 'labelKey' => 'people.nav.staff', 'icon' => 'users', 'permission' => 'people.staff.view'],
     ],
     'provider' => PeopleServiceProvider::class,

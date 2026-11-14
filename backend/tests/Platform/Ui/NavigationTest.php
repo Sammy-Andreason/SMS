@@ -33,10 +33,10 @@ function navRoutes(array $roles): array
 }
 
 it('builds navigation only from items the user may see', function (): void {
-    // Home, then each module's entries in module order (People's staff, School's setup), then the fixture's.
-    expect(navRoutes([Role::SchoolAdmin]))->toBe(['school.home', 'people.staff', 'school.setup.years', 'fixture.things', 'fixture.things.new'])
-        ->and(navRoutes([Role::Facilitator]))->toBe(['school.home', 'school.setup.years', 'fixture.things'])
-        ->and(navRoutes([Role::Principal]))->toBe(['school.home', 'people.staff', 'school.setup.years', 'fixture.things'])
+    // Home, then each module's entries in module order (People's students and staff, School's setup), then the fixture's.
+    expect(navRoutes([Role::SchoolAdmin]))->toBe(['school.home', 'people.students', 'people.staff', 'school.setup.years', 'fixture.things', 'fixture.things.new'])
+        ->and(navRoutes([Role::Facilitator]))->toBe(['school.home', 'people.students', 'school.setup.years', 'fixture.things'])
+        ->and(navRoutes([Role::Principal]))->toBe(['school.home', 'people.students', 'people.staff', 'school.setup.years', 'fixture.things'])
         // A parent may sign in to the school but holds none of these permissions.
         ->and(navRoutes([Role::Parent]))->toBe([])
         ->and(navRoutes([]))->toBe([]);
