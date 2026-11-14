@@ -12,6 +12,8 @@ use App\Platform\Support\Livewire\SupportAccess;
 use App\Platform\Support\Models\SupportGrant;
 use App\Platform\Tenancy\Models\School;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Laravel\Sanctum\Sanctum;
 use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
@@ -330,4 +332,43 @@ it('re-checks the permission on every grant and revoke call, not only on mount',
     ActsInSchool::signedIn($a, $admin);
     Livewire::test(SupportAccess::class)->call('askRevoke', $grant->id)->call('revoke')->assertOk();
     expect(inSchool($a, fn () => $grant->refresh()->revoked_at))->not->toBeNull();
+});
+
+it('lists each grant\'s changes and pages opened with their own limits, so a busy grant crowds out nothing', function (): void {
+    [$a] = twoSchools();
+    $admin = ActsInSchool::userWithRole($a, Role::SchoolAdmin);
+    $older = grantIn($a, ['created_at' => now()->subDays(2), 'expires_at' => now()->subDays(2)->addHour(), 'revoked_at' => now()->subDays(2)->addHour()]);
+    $busy = grantIn($a, ['created_at' => now()->subHours(20)]);
+
+    inSchool($a, function () use ($a): void {
+        $row = fn (string $action, mixed $at, array $after = []): array => [
+            'id' => (string) Str::uuid7(), 'school_id' => $a->id, 'occurred_at' => $at, 'via' => 'support', 'action' => $action,
+            'after' => json_encode($after), 'created_at' => now(), 'updated_at' => now(),
+        ];
+
+        // The older grant's one change; the busy grant's early change, then more pages opened than the old cap (2000).
+        DB::table('audit_events')->insert($row('school.class.updated', now()->subDays(2)->addMinutes(10)));
+        DB::table('audit_events')->insert($row('school.subject.updated', now()->subHours(19)));
+        foreach (array_chunk(range(1, 2001), 500) as $chunk) {
+            DB::table('audit_events')->insert(array_map(
+                fn (int $i): array => $row('support.request', now()->subHours(18)->addSeconds($i), ['method' => 'GET', 'path' => "s/{$a->slug}/staff"]),
+                $chunk,
+            ));
+        }
+    });
+
+    http()->actingAs($admin);
+    $page = (string) http()->get("/s/{$a->slug}/support")->assertOk()->getContent();
+    $section = function (SupportGrant $grant) use ($page): string {
+        $start = strpos($page, 'wire:key="grant-'.$grant->id.'"');
+        $end = $start === false ? false : strpos($page, '</article>', $start);
+
+        return $start === false || $end === false ? '' : substr($page, $start, $end - $start);
+    };
+
+    expect($section($older))->toContain('school.class.updated');
+    expect($section($older))->not->toContain(__('support.access.no_requests'));
+    expect($section($busy))->toContain('school.subject.updated');
+    // Pages opened are still capped per grant.
+    expect(substr_count($section($busy), "s/{$a->slug}/staff"))->toBe(50);
 });
