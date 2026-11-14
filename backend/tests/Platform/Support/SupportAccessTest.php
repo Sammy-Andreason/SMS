@@ -186,7 +186,7 @@ it('only lets school admins grant support', function (): void {
     // Only the offered durations.
     LivewireHttp::call($support, 'grant', [], ['hours' => '3'])->assertOk()->assertSee(__('support.access.hours_invalid'));
 
-    LivewireHttp::call($support, 'grant', [], ['hours' => '4'])->assertOk();
+    LivewireHttp::call($support, 'grant', [], ['hours' => '4'])->assertOk()->assertSee(__('support.access.granted', ['duration' => __('support.access.hours_many', ['hours' => 4])]));
 
     $grants = inSchool($a, fn (): array => SupportGrant::query()->active()->orderBy('created_at')->get()->all());
     // Granting again replaces the grant that was active: one at a time.

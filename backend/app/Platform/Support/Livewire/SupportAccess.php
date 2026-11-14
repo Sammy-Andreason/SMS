@@ -9,6 +9,7 @@ use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Support\Actions\GrantSupport;
 use App\Platform\Support\Actions\RevokeSupport;
 use App\Platform\Support\Models\SupportGrant;
+use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Ui\Forms\HandlesFieldErrors;
 use App\Platform\Ui\Forms\RequiresPermission;
 use Illuminate\Contracts\View\View;
@@ -49,7 +50,7 @@ class SupportAccess extends Component
         $this->requirePermission(GrantSupport::PERMISSION);
 
         if ($this->handleFieldErrors(fn (): SupportGrant => app(GrantSupport::class)->handle($this->hours)) !== null) {
-            $this->showSaved(__('support.access.granted', ['hours' => $this->hours]));
+            $this->showSaved(__('support.access.granted', ['duration' => self::durations()[(int) $this->hours] ?? '']));
         }
     }
 
@@ -99,15 +100,23 @@ class SupportAccess extends Component
                 ->get();
         }
 
-        $durations = [];
-        foreach (SupportGrant::DURATIONS as $hours) {
-            $durations[(string) $hours] = (string) __($hours === 1 ? 'support.access.hours_one' : 'support.access.hours_many', ['hours' => $hours]);
-        }
-
         return view('support::livewire.support-access', [
             'grants' => $grants,
             'events' => $events,
-            'durations' => $durations,
+            'durations' => self::durations(),
+            // Times are shown in the school's own timezone.
+            'timezone' => app(CurrentSchool::class)->require()->timezone,
         ])->title(__('support.access.title'));
+    }
+
+    /** @return array<int, string> hours => label */
+    private static function durations(): array
+    {
+        $durations = [];
+        foreach (SupportGrant::DURATIONS as $hours) {
+            $durations[$hours] = (string) __($hours === 1 ? 'support.access.hours_one' : 'support.access.hours_many', ['hours' => $hours]);
+        }
+
+        return $durations;
     }
 }

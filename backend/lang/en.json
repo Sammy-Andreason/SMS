@@ -696,7 +696,7 @@
     "support.access.hours_many": ":hours hours",
     "support.access.hours_invalid": "Choose 1, 4 or 24 hours.",
     "support.access.grant": "Grant support access",
-    "support.access.granted": "Support access granted for :hours hours.",
+    "support.access.granted": "Support access granted for :duration.",
     "support.access.revoke": "End support access",
     "support.access.revoke_confirm": "End support access now? Support is let out of the school at once.",
     "support.access.revoked": "Support access ended.",

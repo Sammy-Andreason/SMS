@@ -1,6 +1,7 @@
 {{--
     Support access: grant (a duration and a button), then the grants, newest first, each with its status and the
-    requests made under it. $grants (SupportGrant list), $events (grant id => AuditEvent list), $durations.
+    requests made under it. $grants (SupportGrant list), $events (grant id => AuditEvent list), $durations, and
+    the school's $timezone (times are shown in it).
 --}}
 <div class="flex flex-col gap-5">
     <x-ui::page-header :eyebrow="__('support.access.eyebrow')" :title="__('support.access.title')" :subtitle="__('support.access.subtitle')" />
@@ -28,7 +29,7 @@
                             <span class="ui-pill ui-pill-mute">{{ __('support.access.expired') }}</span>
                         @endif
                         <span class="text-muted">
-                            {{ __('support.access.window', ['from' => $grant->created_at->format('j M Y H:i'), 'to' => $grant->endsAt()->format('j M Y H:i')]) }}
+                            {{ __('support.access.window', ['from' => $grant->created_at->copy()->setTimezone($timezone)->format('j M Y H:i'), 'to' => $grant->endsAt()->copy()->setTimezone($timezone)->format('j M Y H:i')]) }}
                         </span>
                     </div>
                     @if ($grant->isActive())
@@ -42,7 +43,7 @@
                     <ul class="m-0 flex list-none flex-col gap-1 p-0 text-[13px]">
                         @foreach ($events[$grant->id] as $event)
                             <li class="flex flex-wrap gap-2" wire:key="event-{{ $event->id }}">
-                                <span class="text-muted">{{ $event->occurred_at->format('j M Y H:i:s') }}</span>
+                                <span class="text-muted">{{ $event->occurred_at->copy()->setTimezone($timezone)->format('j M Y H:i:s') }}</span>
                                 <span>{{ $event->action }}</span>
                                 @if (is_string($event->after['page'] ?? null) || is_string($event->after['path'] ?? null))
                                     <code>{{ $event->after['page'] ?? $event->after['path'] }}</code>
