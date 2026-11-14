@@ -1,4 +1,4 @@
-{{-- A student's record to read: header (admission no, allergy badge where allowed), the sections as tabs. --}}
+{{-- A student's record to read: header (admission no, allergy badge for every viewer, O25), the sections as tabs. --}}
 <div class="flex flex-col gap-5">
     <x-ui::page-header :eyebrow="__('people.students.title')" :title="$name" :subtitle="__('people.students.admission_no_is', ['no' => $student->admission_no])">
         <x-slot:actions>

@@ -9,6 +9,7 @@ use App\Modules\People\Actions\SaveGuardian;
 use App\Modules\People\Actions\SaveQuestionnaire;
 use App\Modules\People\Actions\VoidEnrolment;
 use App\Modules\People\Admission;
+use App\Modules\People\Authorization\HealthAccess;
 use App\Modules\People\EnrolmentStatus;
 use App\Modules\People\Gender;
 use App\Modules\People\GuardianRole;
@@ -16,6 +17,7 @@ use App\Modules\People\Livewire\Students\ChangeSection as ChangeSectionScreen;
 use App\Modules\People\Livewire\Students\Form as StudentForm;
 use App\Modules\People\Livewire\Students\Index as StudentIndex;
 use App\Modules\People\Livewire\Students\Promote as PromoteScreen;
+use App\Modules\People\Livewire\Students\Show as StudentShow;
 use App\Modules\People\Models\Enrolment;
 use App\Modules\People\Models\EnrolmentPlacement;
 use App\Modules\People\Models\Guardian;
@@ -539,15 +541,16 @@ it('never renders login status for a guardian or student', function (): void {
     expect($known)->toBe($unknown);
 });
 
-it('shows the allergy badge only to those who may see health information', function (): void {
+it('shows the allergy badge to every staff viewer but the details only to those who may see health information', function (): void {
     [$a] = twoSchools();
     $s = studentScreenSetup($a);
     $admin = ActsInSchool::userWithRole($a, Role::SchoolAdmin);
     $principal = ActsInSchool::userWithRole($a, Role::Principal);
     $classFacilitator = ActsInSchool::userWithRole($a, Role::Facilitator, 'va.cf@example.com');
-    $otherFacilitator = ActsInSchool::userWithRole($a, Role::Facilitator, 'vb.cf@example.com');
+    // A facilitator who class-facilitates no section of these students (a subject facilitator).
+    $subjectFacilitator = ActsInSchool::userWithRole($a, Role::Facilitator, 'subject@example.com');
     $cf = ActsInSchool::staffOf($a, 'va.cf@example.com');
-    [$inA, $inB] = inSchool($a, function () use ($s, $cf): array {
+    [$inA, $inB, $noNote] = inSchool($a, function () use ($s, $cf): array {
         $s['va']->fill(['class_facilitator_staff_id' => $cf->id])->save();
         $students = [];
         foreach (['va' => 'Allergic Ina', 'vb' => 'Allergic Inb'] as $section => $name) {
@@ -557,16 +560,18 @@ it('shows the allergy badge only to those who may see health information', funct
             app(SaveQuestionnaire::class)->handle($student, Nps2027::KEY, ['allergies' => ['details' => 'Peanuts']]);
             $students[] = $student;
         }
-        // Several more students in V-A, so a query per row would show.
-        foreach (range(1, 6) as $n) {
-            app(EnrolStudent::class)->handle(Student::factory()->create(), $s['va'], CarbonImmutable::parse('2026-03-01'));
-        }
+        // Negative control: answers, but no allergy noted.
+        $plain = Student::factory()->create(['first_name' => 'Plain', 'last_name' => 'Ina']);
+        app(EnrolStudent::class)->handle($plain, $s['va'], CarbonImmutable::parse('2026-03-01'));
+        app(SaveQuestionnaire::class)->handle($plain, Nps2027::KEY, ['learning_goals' => ['goals' => 'Reading']]);
+        $students[] = $plain;
 
         return $students;
     });
 
-    $badges = function (User $user) use ($a, $inA, $inB): array {
+    $badges = function (User $user) use ($a, $inA, $inB, $noNote): array {
         ActsInSchool::signedIn($a, $user);
+        // The badge reads the student's own flag: no question of who class-facilitates what.
         $facilitatorQueries = 0;
         DB::listen(function (QueryExecuted $query) use (&$facilitatorQueries): void {
             if (str_contains($query->sql, 'class_facilitator_staff_id')) {
@@ -575,25 +580,33 @@ it('shows the allergy badge only to those who may see health information', funct
         });
         $html = Livewire::test(StudentIndex::class)->html();
         $shown = [];
-        foreach (['A' => $inA, 'B' => $inB] as $key => $student) {
-            $row = staffScreenRow($html, $student->id);
-            $shown[$key] = str_contains($row, __('people.students.allergy'));
+        foreach (['A' => $inA, 'B' => $inB, 'none' => $noNote] as $key => $student) {
+            $shown[$key] = str_contains(staffScreenRow($html, $student->id), __('people.students.allergy'));
         }
         ActsInSchool::none();
 
         return [$shown, $facilitatorQueries];
     };
 
-    expect($badges($admin)[0])->toBe(['A' => true, 'B' => true])
-        ->and($badges($principal)[0])->toBe(['A' => true, 'B' => true]);
-    [$shown, $queries] = $badges($classFacilitator);
-    // Only the student of the section they class-facilitate, decided in one query for the page.
-    expect($shown)->toBe(['A' => true, 'B' => false])->and($queries)->toBe(1);
-    expect($badges($otherFacilitator)[0])->toBe(['A' => false, 'B' => false]);
+    foreach ([$admin, $principal, $classFacilitator, $subjectFacilitator] as $viewer) {
+        expect($badges($viewer))->toBe([['A' => true, 'B' => true, 'none' => false], 0]);
+    }
 
-    // The student page says the same.
-    http()->actingAs($otherFacilitator, 'web')->get("/s/{$a->slug}/students/{$inA->id}")->assertOk()->assertDontSee(__('people.students.allergy'));
-    http()->actingAs($classFacilitator, 'web')->get("/s/{$a->slug}/students/{$inA->id}")->assertOk()->assertSee(__('people.students.allergy'));
+    // The student page says the same, to the subject facilitator too; and not for a student with no note.
+    http()->actingAs($subjectFacilitator, 'web')->get("/s/{$a->slug}/students/{$inA->id}")->assertOk()->assertSee(__('people.students.allergy'))->assertDontSee('Peanuts');
+    http()->actingAs($subjectFacilitator, 'web')->get("/s/{$a->slug}/students/{$noNote->id}")->assertOk()->assertDontSee(__('people.students.allergy'));
+
+    // The details stay O21's: the subject facilitator may not open them, and nothing is read; the class
+    // facilitator may, audited.
+    $healthViews = fn (): int => count(array_filter(auditTextIn($a, $inA->id), fn (string $row): bool => str_starts_with($row, HealthAccess::VIEWED.' ')));
+    ActsInSchool::signedIn($a, $subjectFacilitator);
+    Livewire::test(StudentShow::class, ['student' => $inA])->set('tab', 'questionnaire')->call('openHealth')->assertForbidden();
+    ActsInSchool::none();
+    expect($healthViews())->toBe(0);
+    ActsInSchool::signedIn($a, $classFacilitator);
+    Livewire::test(StudentShow::class, ['student' => $inA])->set('tab', 'questionnaire')->call('openHealth')->assertSee('Peanuts');
+    ActsInSchool::none();
+    expect($healthViews())->toBe(1);
 });
 
 it('asks before linking an existing guardian on the edit form\'s parents tab too (O8)', function (): void {

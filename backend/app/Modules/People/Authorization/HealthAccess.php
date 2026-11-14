@@ -49,47 +49,32 @@ final readonly class HealthAccess
         return $access !== null && $access->userId === Auth::id() && $this->current->id() !== null && $access->can(self::PERMISSION);
     }
 
+    /**
+     * Whether the signed-in user may see $student's health information: any of this school's students for a holder
+     * of the permission; for a class facilitator, a student placed today in a section they class-facilitate. (The
+     * allergy badge is not this: it shows to every viewer, O25.)
+     */
     public function canView(Student $student): bool
     {
-        return $this->viewableAmong([$student]) !== [];
-    }
-
-    /**
-     * Which of $students the signed-in user may see health information for, by id, in at most one query: every one
-     * of this school's for a holder of the permission; for a class facilitator, those placed today in a section they
-     * class-facilitate. canView is this for one student, so a list (the allergy badge) and a page decide alike.
-     *
-     * @param  iterable<Student>  $students
-     * @return array<string, true>
-     */
-    public function viewableAmong(iterable $students): array
-    {
         $access = AccessContext::current();
-        $school = $this->current->id();
 
         // The context answers only for the user it was resolved for, as the permission gates do.
-        if ($access === null || $access->userId !== Auth::id() || $school === null) {
-            return [];
+        if ($access === null || $access->userId !== Auth::id() || $student->school_id !== $this->current->id()) {
+            return false;
         }
 
-        $ids = [];
-        foreach ($students as $student) {
-            if ($student->school_id === $school) {
-                $ids[$student->id] = true;
-            }
-        }
-
-        if ($ids === [] || $access->can(self::PERMISSION)) {
-            return $ids;
+        if ($access->can(self::PERMISSION)) {
+            return true;
         }
 
         if ($access->staffId === null || ! $access->can('people.student.view')) {
-            return [];
+            return false;
         }
 
         $staffId = $access->staffId;
-        $placed = Enrolment::query()
-            ->whereIn('student_id', array_keys($ids))
+
+        return Enrolment::query()
+            ->where('student_id', $student->id)
             ->where('status', '!=', EnrolmentStatus::Void)
             ->whereHas('placements', fn (Builder $placement) => $placement
                 ->coveringDate($this->clock->today())
@@ -97,16 +82,7 @@ final readonly class HealthAccess
                     ->where('class_facilitator_staff_id', $staffId)
                     ->where('status', '!=', SectionStatus::Void)
                     ->whereHas('academicYear', fn (Builder $year) => $year->where('status', AcademicYearStatus::Current))))
-            ->pluck('student_id');
-
-        $viewable = [];
-        foreach ($placed as $id) {
-            if (is_string($id)) {
-                $viewable[$id] = true;
-            }
-        }
-
-        return $viewable;
+            ->exists();
     }
 
     /**

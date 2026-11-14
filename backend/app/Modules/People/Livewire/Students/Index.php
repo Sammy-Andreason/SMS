@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Modules\People\Livewire\Students;
 
-use App\Modules\People\Authorization\HealthAccess;
 use App\Modules\People\EnrolmentStatus;
 use App\Modules\People\Models\Enrolment;
 use App\Modules\People\Models\EnrolmentPlacement;
@@ -38,8 +37,9 @@ use Livewire\Component;
  * students with no enrolment in that year that is not void (never enrolled, voided, not yet enrolled for it), with
  * no class or section to show, sort or filter on: so every student can be reached.
  *
- * The allergy badge shows only for students the viewer may see health information for (owner decision O21,
- * HealthAccess::viewableAmong, one query for the page). Nothing here says whether anyone has a login.
+ * The allergy badge (that a note exists, from the student's own has_allergy_note; nothing is decrypted) shows to
+ * every viewer of the list (owner decision O25); the details stay health information (O21). Nothing here says whether
+ * anyone has a login.
  */
 #[Layout('ui::layouts.school')]
 class Index extends Component
@@ -57,9 +57,6 @@ class Index extends Component
 
     /** @var array{?AcademicYear}|null this request's resolved year */
     private ?array $resolved = null;
-
-    /** @var array<string, true> the page's students whose allergy badge this viewer may see */
-    private array $healthVisible = [];
 
     public function mount(): void
     {
@@ -115,11 +112,9 @@ class Index extends Component
             $columns = [...$columns, ...$this->placementColumns($yearId)];
         }
 
-        if ($this->mayHaveHealthAccess()) {
-            $columns[] = Column::make('health', 'people.students.health')
-                ->format(fn (Student $row): string => $this->showsAllergy($row) ? (string) __('people.students.allergy') : '')
-                ->badge(fn (Student $row): ?string => $this->showsAllergy($row) ? 'warn' : null);
-        }
+        $columns[] = Column::make('health', 'people.students.health')
+            ->format(fn (Student $row): string => $row->hasAllergyNote() ? (string) __('people.students.allergy') : '')
+            ->badge(fn (Student $row): ?string => $row->hasAllergyNote() ? 'warn' : null);
 
         $columns[] = Column::make('status', 'people.students.status_col')
             ->format(fn (Student $row): string => (string) __('people.students.status.'.$row->status->value))
@@ -164,8 +159,6 @@ class Index extends Component
     public function render(): View
     {
         $table = $this->table();
-        // One query for the page's badges, before any cell is drawn.
-        $this->healthVisible = $this->mayHaveHealthAccess() ? app(HealthAccess::class)->viewableAmong(array_values(array_filter($table->rows, fn ($row): bool => $row instanceof Student))) : [];
 
         $years = [];
         foreach (AcademicYear::query()->orderByDesc('starts_on')->get() as $year) {
@@ -241,17 +234,6 @@ class Index extends Component
         $year = $this->resolvedYear();
 
         return $year === null ? $today : min(max($today, $year->starts_on->toDateString()), $year->ends_on->toDateString());
-    }
-
-    /** Whether the viewer could see health information for any student: the permission, or a staff record that may class-facilitate. */
-    private function mayHaveHealthAccess(): bool
-    {
-        return $this->may(HealthAccess::PERMISSION) || $this->ownStaffId() !== null;
-    }
-
-    private function showsAllergy(Student $row): bool
-    {
-        return $row->hasAllergyNote() && isset($this->healthVisible[$row->id]);
     }
 
     /** The requested year if it is one of the school's (scoped query); else the current year; else the latest. */

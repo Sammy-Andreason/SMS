@@ -23,7 +23,7 @@ use Livewire\Component;
 /**
  * `/students/{student}`: the student's record to read, in the form's sections as tabs, for anyone who may view
  * students (principal and facilitator read; a manager also gets Edit). The CID and passport number show only to
- * those who may edit the student; the allergy badge only where HealthAccess allows (owner decision O21). Nothing
+ * those who may edit the student; the allergy badge (that a note exists, never what it says) to every viewer (owner decision O25). Nothing
  * here says whether the student or a guardian has a login.
  *
  * The Questionnaire tab (QuestionnaireParts) shows the parts the viewer may see. No answer is component state: each
@@ -149,7 +149,7 @@ class Show extends Component
             'summary' => [$tab => $this->summary($managers)[$tab] ?? []],
             'enrolments' => $tab === 'office' ? $this->enrolments() : [],
             'questionnaire' => $tab === 'questionnaire' ? $this->questionnaireTab($student) : null,
-            'allergy' => $student->hasAllergyNote() && app(HealthAccess::class)->canView($student),
+            'allergy' => $student->hasAllergyNote(),
             'editUrl' => $managers ? route('people.students.edit', ['school' => $school, 'student' => $student, 'tab' => $tab]) : null,
             // A section change for a manager, when the student is in a section to change.
             'changeSectionUrl' => $managers && $tab === 'office' && ChangeableEnrolment::of($student->id) !== null
