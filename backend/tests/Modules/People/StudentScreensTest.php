@@ -35,7 +35,6 @@ use App\Modules\School\Models\AcademicYear;
 use App\Modules\School\Models\SchoolClass;
 use App\Modules\School\Models\Section;
 use App\Platform\Authorization\AccessContext;
-use App\Platform\Authorization\PermissionRegistry;
 use App\Platform\Authorization\Role;
 use App\Platform\Identity\LoginCodeService;
 use App\Platform\Identity\Models\User;
@@ -69,9 +68,7 @@ function studentScreenSetup(School $school): array
 
         return [
             'year' => $year, 'five' => $five, 'six' => $six,
-            'va' => Section::factory()->create(['academic_year_id' => $year->id, 'class_id' => $five->id, 'name' => 'A']),
-            'vb' => Section::factory()->create(['academic_year_id' => $year->id, 'class_id' => $five->id, 'name' => 'B']),
-            'via' => Section::factory()->create(['academic_year_id' => $year->id, 'class_id' => $six->id, 'name' => 'A']),
+            'va' => sectionIn($year, $five, 'A'), 'vb' => sectionIn($year, $five, 'B'), 'via' => sectionIn($year, $six, 'A'),
         ];
     });
 }
@@ -526,10 +523,10 @@ it('never renders login status for a guardian or student', function (): void {
         foreach (['', '/edit', '/edit?tab=parents'] as $suffix) {
             // The page's own content: Livewire adds its styles to the first page a test process renders only.
             $page = (string) http()->get("/s/{$a->slug}/students/{$student->id}{$suffix}")->assertOk()->getContent();
-            $pages[] = staffScreenNormalised(Str::between($page, '<main', '</main>'), $replace);
+            $pages[] = normalisedPage(Str::between($page, '<main', '</main>'), $replace);
         }
         $list = (string) http()->get("/s/{$a->slug}/students?search=".urlencode($no))->assertOk()->getContent();
-        $pages[] = staffScreenNormalised(staffScreenRow($list, $student->id), $replace);
+        $pages[] = normalisedPage(tableRowOf($list, $student->id), $replace);
 
         return $pages;
     };
@@ -585,7 +582,7 @@ it('shows the allergy badge to every staff viewer but the details only to those 
         $html = Livewire::test(StudentIndex::class)->html();
         $shown = [];
         foreach (['A' => $inA, 'B' => $inB, 'none' => $noNote] as $key => $student) {
-            $shown[$key] = str_contains(staffScreenRow($html, $student->id), __('people.students.allergy'));
+            $shown[$key] = str_contains(tableRowOf($html, $student->id), __('people.students.allergy'));
         }
         ActsInSchool::none();
 
@@ -867,17 +864,6 @@ it('changes section from the screen as a dated placement', function (): void {
     http()->get("/s/{$a->slug}/students/{$student->id}/change-section")->assertForbidden();
 });
 
-/**
- * Binds the access a support grant would resolve to (Task 15; no school record gives it): it holds
- * people.student.manage, as the school admin does, but not school.section.edit_closed.
- */
-function studentScreenActAsSupport(School $school): void
-{
-    $user = ActsInSchool::userWithRole($school, Role::Principal);
-    ActsInSchool::signedIn($school, $user);
-    app()->instance(AccessContext::class, new AccessContext($user->id, [Role::Support], null, [], null, app(PermissionRegistry::class)));
-}
-
 it('lets only a school admin change a student\'s section in a closed year, at the Action and on the screen (O18)', function (): void {
     [$a] = twoSchools();
     $s = studentScreenSetup($a);
@@ -897,7 +883,7 @@ it('lets only a school admin change a student\'s section in a closed year, at th
     $placements = fn (): int => EnrolmentPlacement::query()->where('enrolment_id', $enrolment->id)->count();
 
     // Support manages students, but not a closed year's sections: refused at the Action, before anything else.
-    studentScreenActAsSupport($a);
+    ActsInSchool::asSupport($a);
     expect(refusedWith(fn () => app(ChangeSection::class)->handle($enrolment, $closedB, CarbonImmutable::parse('2025-06-01'))))->toBe($refusal)
         ->and($placements())->toBe(1)
         // Positive control: the same access changes a current year's section.

@@ -10,7 +10,6 @@ use App\Modules\People\Models\Guardian;
 use App\Modules\People\Models\GuardianStudent;
 use App\Modules\People\Models\Student;
 use App\Modules\School\Models\AcademicYear;
-use App\Modules\School\Models\SchoolClass;
 use App\Modules\School\Models\Section;
 use App\Platform\Authorization\Role;
 use App\Platform\Authorization\SchoolAccess;
@@ -26,10 +25,9 @@ use Carbon\CarbonImmutable;
 /** @return array{year: AcademicYear, a: Section} a current 2026 year with V-A, in the current school */
 function rulesYear(): array
 {
-    $year = AcademicYear::factory()->current()->create(['name' => '2026', 'starts_on' => '2026-03-01', 'ends_on' => '2026-12-15']);
-    $five = SchoolClass::factory()->create(['name' => 'V', 'position' => 7]);
+    ['year' => $year, 'five' => $five] = yearAndClassV();
 
-    return ['year' => $year, 'a' => Section::factory()->create(['academic_year_id' => $year->id, 'class_id' => $five->id, 'name' => 'A'])];
+    return ['year' => $year, 'a' => sectionIn($year, $five, 'A')];
 }
 
 it('locks the student row before its enrolment when the student leaves, so an enrolment cannot slip past (N2)', function (): void {

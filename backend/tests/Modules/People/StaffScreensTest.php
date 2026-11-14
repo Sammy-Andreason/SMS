@@ -74,11 +74,11 @@ it('shows the same result for a contact known elsewhere and an unknown one', fun
         $again = LivewireHttp::call($editSnapshot, 'save');
 
         return [
-            'saved' => staffScreenNormalised((string) $saved->getContent(), $replace),
-            'edit' => staffScreenNormalised((string) $edit->getContent(), $replace),
-            'snapshot' => staffScreenNormalised($editSnapshot, $replace),
-            'again' => staffScreenNormalised((string) $again->getContent(), $replace),
-            'row' => staffScreenNormalised(staffScreenRow((string) http()->get("/s/{$a->slug}/staff")->getContent(), $staff->id), $replace),
+            'saved' => normalisedPage((string) $saved->getContent(), $replace),
+            'edit' => normalisedPage((string) $edit->getContent(), $replace),
+            'snapshot' => normalisedPage($editSnapshot, $replace),
+            'again' => normalisedPage((string) $again->getContent(), $replace),
+            'row' => normalisedPage(tableRowOf((string) http()->get("/s/{$a->slug}/staff")->getContent(), $staff->id), $replace),
         ];
     };
 

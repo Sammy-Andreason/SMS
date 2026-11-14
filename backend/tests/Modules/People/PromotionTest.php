@@ -32,12 +32,11 @@ function promotionSetup(): array
     $four = SchoolClass::factory()->create(['name' => 'IV', 'position' => 6]);
     $five = SchoolClass::factory()->create(['name' => 'V', 'position' => 7]);
     $six = SchoolClass::factory()->create(['name' => 'VI', 'position' => 8]);
-    $section = fn (AcademicYear $y, SchoolClass $c, string $name): Section => Section::factory()->create(['academic_year_id' => $y->id, 'class_id' => $c->id, 'name' => $name]);
 
     return [
         'y26' => $y26, 'y27' => $y27, 'six' => $six,
-        'va' => $section($y26, $five, 'A'), 'vb' => $section($y26, $five, 'B'), 'iva' => $section($y26, $four, 'A'),
-        'via' => $section($y27, $six, 'A'), 'vib' => $section($y27, $six, 'B'),
+        'va' => sectionIn($y26, $five, 'A'), 'vb' => sectionIn($y26, $five, 'B'), 'iva' => sectionIn($y26, $four, 'A'),
+        'via' => sectionIn($y27, $six, 'A'), 'vib' => sectionIn($y27, $six, 'B'),
     ];
 }
 

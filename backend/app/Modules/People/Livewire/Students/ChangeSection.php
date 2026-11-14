@@ -84,8 +84,7 @@ class ChangeSection extends Component
                 throw new FieldError('section_id', 'people.change_section.section_required');
             }
 
-            $on = FieldInput::date($this->changeOn, new FieldError('on', 'people.change_section.date_invalid'))
-                ?? throw new FieldError('on', 'people.change_section.date_invalid');
+            $on = FieldInput::requiredDate($this->changeOn, new FieldError('on', 'people.change_section.date_invalid'));
 
             return app(ChangeSectionAction::class)->handle($enrolment, $to, CarbonImmutable::parse($on));
         }, fields: self::FIELDS);

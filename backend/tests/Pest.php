@@ -4,8 +4,12 @@ declare(strict_types=1);
 
 use App\Modules\People\Actions\SaveGuardian;
 use App\Modules\People\Actions\SaveStudent;
+use App\Modules\People\Authorization\HealthAccess;
 use App\Modules\People\Models\Guardian;
 use App\Modules\People\Models\Student;
+use App\Modules\School\Models\AcademicYear;
+use App\Modules\School\Models\SchoolClass;
+use App\Modules\School\Models\Section;
 use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Database\Violation;
 use App\Platform\Http\FieldError;
@@ -361,7 +365,34 @@ function lockingSelects(Closure $callback): array
     return $locks;
 }
 
+// --- Shared fixtures of the student tests (in the current school) ---
+
+/**
+ * The 2026 year (current, 1 Mar to 15 Dec) and class V (position 7).
+ *
+ * @return array{year: AcademicYear, five: SchoolClass}
+ */
+function yearAndClassV(): array
+{
+    return [
+        'year' => AcademicYear::factory()->current()->create(['name' => '2026', 'starts_on' => '2026-03-01', 'ends_on' => '2026-12-15']),
+        'five' => SchoolClass::factory()->create(['name' => 'V', 'position' => 7]),
+    ];
+}
+
+/** A section of $class in $year. */
+function sectionIn(AcademicYear $year, SchoolClass $class, string $name): Section
+{
+    return Section::factory()->create(['academic_year_id' => $year->id, 'class_id' => $class->id, 'name' => $name]);
+}
+
 // --- Shared helpers of the screen tests ---
+
+/** How many times $student's health answers were read (HealthAccess::VIEWED). */
+function healthViews(School $school, Student $student): int
+{
+    return count(array_filter(auditTextIn($school, $student->id), fn (string $row): bool => str_starts_with($row, HealthAccess::VIEWED.' ')));
+}
 
 /**
  * A rendered page or a Livewire update with what differs between two people taken out: their record id, name and
@@ -369,7 +400,7 @@ function lockingSelects(Closure $callback): array
  *
  * @param  array<string, string>  $replace
  */
-function staffScreenNormalised(string $content, array $replace): string
+function normalisedPage(string $content, array $replace): string
 {
     $content = str_replace(array_keys($replace), array_values($replace), $content);
 
@@ -384,7 +415,7 @@ function staffScreenNormalised(string $content, array $replace): string
 }
 
 /** The table row of one staff member on the staff list page. */
-function staffScreenRow(string $page, string $id): string
+function tableRowOf(string $page, string $id): string
 {
     $start = strpos($page, '<tr wire:key="row-'.$id.'"');
     $end = $start === false ? false : strpos($page, '</tr>', $start);

@@ -25,15 +25,9 @@ use Illuminate\Support\Carbon;
  */
 function enrolmentSetup(): array
 {
-    $year = AcademicYear::factory()->current()->create(['name' => '2026', 'starts_on' => '2026-03-01', 'ends_on' => '2026-12-15']);
-    $five = SchoolClass::factory()->create(['name' => 'V', 'position' => 7]);
+    ['year' => $year, 'five' => $five] = yearAndClassV();
 
-    return [
-        'year' => $year,
-        'five' => $five,
-        'a' => Section::factory()->create(['academic_year_id' => $year->id, 'class_id' => $five->id, 'name' => 'A']),
-        'b' => Section::factory()->create(['academic_year_id' => $year->id, 'class_id' => $five->id, 'name' => 'B']),
-    ];
+    return ['year' => $year, 'five' => $five, 'a' => sectionIn($year, $five, 'A'), 'b' => sectionIn($year, $five, 'B')];
 }
 
 /** @return list<array{0: string, 1: string, 2: string|null}> */

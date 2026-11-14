@@ -70,6 +70,12 @@ final class FieldInput
         throw $invalid;
     }
 
+    /** A date that must be given: as date(), and refused with $missing (else $invalid) when it is not. */
+    public static function requiredDate(mixed $value, FieldError $invalid, ?FieldError $missing = null): string
+    {
+        return self::date($value, $invalid) ?? throw $missing ?? $invalid;
+    }
+
     /** true, false, or exactly what a form or JSON sends for them: 1, 0, '1', '0', 'true', 'false'. */
     public static function bool(mixed $value, FieldError $invalid): bool
     {

@@ -15,7 +15,6 @@ use App\Modules\School\Models\AcademicYear;
 use App\Modules\School\Models\SchoolClass;
 use App\Modules\School\Models\Section;
 use App\Platform\Authorization\AccessContext;
-use App\Platform\Authorization\PermissionRegistry;
 use App\Platform\Authorization\Role;
 use App\Platform\Identity\Models\User;
 use App\Platform\Tenancy\Models\School;
@@ -67,12 +66,6 @@ function questionnaireScreenSetup(): array
     });
 }
 
-/** How many times $student's health answers were read (HealthAccess::VIEWED). */
-function questionnaireHealthViews(School $school, Student $student): int
-{
-    return count(array_filter(auditTextIn($school, $student->id), fn (string $row): bool => str_starts_with($row, HealthAccess::VIEWED.' ')));
-}
-
 /** Asserts $content (a page, or a component's HTML with its state) carries none of $needles. */
 function questionnaireLacks(string $content, string ...$needles): void
 {
@@ -118,25 +111,25 @@ it('hides health and support from a librarian and from another section\'s facili
     $show = Livewire::test(StudentShow::class, ['student' => $s['student']])->set('tab', 'questionnaire');
     $show->call('openHealth')->assertForbidden();
     ActsInSchool::none();
-    expect(questionnaireHealthViews($s['school'], $s['student']))->toBe(0);
+    expect(healthViews($s['school'], $s['student']))->toBe(0);
 
     // Positive control: the student's own class facilitator is offered the part, still closed (nothing read yet),
     // and opening it shows the answers, read once.
     $page = questionnaireTabPage($s['school'], $s['classFacilitator'], $s['student']);
     expect($page)->toContain(e(__('people.questionnaire.show_health')))
-        ->and(questionnaireHealthViews($s['school'], $s['student']))->toBe(0);
+        ->and(healthViews($s['school'], $s['student']))->toBe(0);
     questionnaireLacks($page, QUESTIONNAIRE_HEALTH_MARK);
     ActsInSchool::signedIn($s['school'], $s['classFacilitator']);
     Livewire::test(StudentShow::class, ['student' => $s['student']])->set('tab', 'questionnaire')
         ->call('openHealth')->assertSee(QUESTIONNAIRE_HEALTH_MARK)->assertSee(QUESTIONNAIRE_ALLERGY_MARK);
     ActsInSchool::none();
-    expect(questionnaireHealthViews($s['school'], $s['student']))->toBe(1);
+    expect(healthViews($s['school'], $s['student']))->toBe(1);
 });
 
 it('audits each open of health and support once, and not on every update', function (): void {
     $s = questionnaireScreenSetup();
     $principal = ActsInSchool::userWithRole($s['school'], Role::Principal);
-    $views = fn (): int => questionnaireHealthViews($s['school'], $s['student']);
+    $views = fn (): int => healthViews($s['school'], $s['student']);
 
     // The page alone reads nothing.
     questionnaireTabPage($s['school'], $principal, $s['student']);
@@ -244,8 +237,7 @@ it('lets support edit the child profile only, whatever the browser sends', funct
 
     // Support acts for the school admin but holds neither the health nor the partnership grant. Its access comes
     // from a support grant (Task 15), so it is bound here as the tenant middleware would bind it.
-    ActsInSchool::signedIn($s['school'], $admin);
-    app()->instance(AccessContext::class, new AccessContext($admin->id, [Role::Support], null, [], null, app(PermissionRegistry::class)));
+    ActsInSchool::asSupport($s['school'], $admin);
     expect(AccessContext::current()?->can('people.student.manage'))->toBeTrue()
         ->and(AccessContext::current()?->can(HealthAccess::PERMISSION))->toBeFalse();
 
@@ -347,7 +339,7 @@ it('drops the health and partnership answers from the edit form\'s state once ac
     expect(questionnaireState($form))->toContain(QUESTIONNAIRE_HEALTH_MARK)->toContain(QUESTIONNAIRE_PARTNER_MARK);
 
     // The user keeps the right to edit the student but loses health and partnership (bound as support would be).
-    app()->instance(AccessContext::class, new AccessContext($admin->id, [Role::Support], null, [], null, app(PermissionRegistry::class)));
+    ActsInSchool::asSupport($s['school'], $admin);
     $form->call('$refresh')->assertSet('healthOpen', false);
     questionnaireLacks(questionnaireState($form).$form->html(), QUESTIONNAIRE_HEALTH_MARK, QUESTIONNAIRE_ALLERGY_MARK, QUESTIONNAIRE_PARTNER_MARK);
 

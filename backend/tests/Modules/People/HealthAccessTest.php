@@ -54,11 +54,6 @@ function healthSetup(): array
     });
 }
 
-function healthViews(School $school, Student $student): int
-{
-    return count(array_filter(auditTextIn($school, $student->id), fn (string $row): bool => str_starts_with($row, HealthAccess::VIEWED.' ')));
-}
-
 /**
  * Signs $user in to $school and asks HealthAccess; the answers read, or null when refused.
  *

@@ -224,8 +224,7 @@ class Promote extends Component
     {
         $from = $this->yearOf($this->fromYear) ?? throw new FieldError('from', 'people.promotion.from_required');
         $to = $this->yearOf($this->toYear) ?? throw new FieldError('to', 'people.promotion.to_required');
-        $on = FieldInput::date($this->joinOn, new FieldError('on', 'people.promotion.date_invalid'))
-            ?? throw new FieldError('on', 'people.promotion.date_invalid');
+        $on = FieldInput::requiredDate($this->joinOn, new FieldError('on', 'people.promotion.date_invalid'));
 
         return [$from, $to, CarbonImmutable::parse($on)];
     }

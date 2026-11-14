@@ -9,6 +9,7 @@ use App\Modules\People\Models\Staff;
 use App\Modules\People\Models\StaffRole;
 use App\Modules\People\Models\Student;
 use App\Platform\Authorization\AccessContext;
+use App\Platform\Authorization\PermissionRegistry;
 use App\Platform\Authorization\Role;
 use App\Platform\Authorization\SchoolAccess;
 use App\Platform\Identity\Identifier;
@@ -46,6 +47,20 @@ final class ActsInSchool
         app()->instance(AccessContext::class, $access);
 
         return $access;
+    }
+
+    /**
+     * Signs $user (by default a new principal) in to $school with the access a support grant would resolve to (Task
+     * 15; no school record gives it): it holds the school admin's manage permissions, but not
+     * school.section.edit_closed, health or partnership.
+     */
+    public static function asSupport(School $school, ?User $user = null): User
+    {
+        $user ??= self::userWithRole($school, Role::Principal);
+        self::signedIn($school, $user);
+        app()->instance(AccessContext::class, new AccessContext($user->id, [Role::Support], null, [], null, app(PermissionRegistry::class)));
+
+        return $user;
     }
 
     /** A school admin of $school, signed in for Livewire::test(). */

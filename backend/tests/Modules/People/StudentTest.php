@@ -246,10 +246,9 @@ it('a student whose status becomes left loses the student role/login', function 
  */
 function enrolledStudent(): array
 {
-    $year = AcademicYear::factory()->current()->create(['name' => '2026', 'starts_on' => '2026-03-01', 'ends_on' => '2026-12-15']);
-    $five = SchoolClass::factory()->create(['name' => 'V', 'position' => 7]);
-    $a = Section::factory()->create(['academic_year_id' => $year->id, 'class_id' => $five->id, 'name' => 'A']);
-    $b = Section::factory()->create(['academic_year_id' => $year->id, 'class_id' => $five->id, 'name' => 'B']);
+    ['year' => $year, 'five' => $five] = yearAndClassV();
+    $a = sectionIn($year, $five, 'A');
+    $b = sectionIn($year, $five, 'B');
     $student = app(SaveStudent::class)->handle(pema());
 
     return ['student' => $student, 'enrolment' => app(EnrolStudent::class)->handle($student, $a, CarbonImmutable::parse('2026-03-01')), 'a' => $a, 'b' => $b];

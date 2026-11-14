@@ -23,16 +23,14 @@ use Carbon\CarbonImmutable;
  */
 function changeClassSetup(): array
 {
-    $year = AcademicYear::factory()->current()->create(['name' => '2026', 'starts_on' => '2026-03-01', 'ends_on' => '2026-12-15']);
+    ['year' => $year, 'five' => $five] = yearAndClassV();
     $next = AcademicYear::factory()->create(['name' => '2027', 'starts_on' => '2027-03-01', 'ends_on' => '2027-12-15']);
-    $five = SchoolClass::factory()->create(['name' => 'V', 'position' => 7]);
     $six = SchoolClass::factory()->create(['name' => 'VI', 'position' => 8]);
-    $section = fn (AcademicYear $y, SchoolClass $c, string $name): Section => Section::factory()->create(['academic_year_id' => $y->id, 'class_id' => $c->id, 'name' => $name]);
 
     return [
         'year' => $year, 'five' => $five, 'six' => $six,
-        'va' => $section($year, $five, 'A'), 'vb' => $section($year, $five, 'B'), 'via' => $section($year, $six, 'A'),
-        'nextVia' => $section($next, $six, 'A'),
+        'va' => sectionIn($year, $five, 'A'), 'vb' => sectionIn($year, $five, 'B'), 'via' => sectionIn($year, $six, 'A'),
+        'nextVia' => sectionIn($next, $six, 'A'),
     ];
 }
 

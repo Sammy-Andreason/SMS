@@ -79,8 +79,11 @@ final readonly class AdmitStudent
 
         if ($admission->enrolment) {
             $section = $admission->section ?? throw new FieldError('enrolment.section_id', 'people.admission.section_required');
-            $on = FieldInput::date($admission->joinedOn, new FieldError('enrolment.joined_on', 'people.admission.joined_on_invalid'))
-                ?? throw new FieldError('enrolment.joined_on', 'people.admission.joined_on_required');
+            $on = FieldInput::requiredDate(
+                $admission->joinedOn,
+                new FieldError('enrolment.joined_on', 'people.admission.joined_on_invalid'),
+                new FieldError('enrolment.joined_on', 'people.admission.joined_on_required'),
+            );
 
             NestedFieldError::within('enrolment', fn () => $this->enrolStudent->handle($student, $section, CarbonImmutable::parse($on)));
         }

@@ -43,7 +43,7 @@ final readonly class SaveAcademicYear
         foreach (['starts_on', 'ends_on'] as $field) {
             if (array_key_exists($field, $data) || ! $year->exists) {
                 $invalid = new FieldError($field, 'school.year.date_invalid');
-                $attributes[$field] = FieldInput::date($data[$field] ?? null, $invalid) ?? throw $invalid;
+                $attributes[$field] = FieldInput::requiredDate($data[$field] ?? null, $invalid);
             }
         }
 
