@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace App\Platform\Identity;
 
-use App\Platform\Authorization\AccessContext;
-use App\Platform\Authorization\Role;
 use App\Platform\Authorization\SchoolAccess;
 use App\Platform\Identity\Models\User;
 use App\Platform\Tenancy\CurrentSchool;
@@ -64,18 +62,6 @@ final readonly class StaffSchools
 
     private function isStaffIn(User $user, School $school): bool
     {
-        return $this->current->run($school, fn (School $school): bool => self::isStaff($this->access->resolve($user, $school)));
-    }
-
-    /** Whether the access is a staff member's (any staff role) or support's: what the staff web is for. */
-    public static function isStaff(AccessContext $access): bool
-    {
-        foreach ($access->roles as $role) {
-            if ($role->isStaff() || $role === Role::Support) {
-                return true;
-            }
-        }
-
-        return false;
+        return $this->current->run($school, fn (School $school): bool => $this->access->resolve($user, $school)->isStaff());
     }
 }

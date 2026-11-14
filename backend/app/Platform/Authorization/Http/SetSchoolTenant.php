@@ -25,7 +25,8 @@ use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
  *
  *  1. resolves the slug;
  *  2. sets CurrentSchool (and so the RLS setting), outside any transaction;
- *  3. resolves the user's roles there (SchoolAccess); with none, or an inactive school, answers 403;
+ *  3. resolves the user's roles there (SchoolAccess); with no staff role or support (a parent or a student has
+ *     neither), or an inactive school, answers 403;
  *  4. binds the AccessContext the permission gates read, and puts the School on the route and the user id into
  *     the log context;
  *  5. clears all of it when the request ends.
@@ -35,7 +36,7 @@ use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
  * hydrates, with a pipeline that returns at once, so nothing here may be undone after $next(): the school stays
  * set for the component's action and is cleared when the request terminates. (Kernel::terminate only calls
  * terminate() on the matched route's middleware, which on an update is Livewire's own route; a terminating
- * callback covers both.) An unknown slug, an inactive school and one the user has no role in all get the same 403.
+ * callback covers both.) An unknown slug, an inactive school and one the user is not staff in all get the same 403.
  */
 final readonly class SetSchoolTenant
 {
@@ -67,7 +68,8 @@ final readonly class SetSchoolTenant
 
         $access = $this->access->resolve($user, $school);
 
-        if (! $access->hasAnyRole()) {
+        // The staff web is for staff and support: a parent's or a student's role here opens nothing.
+        if (! $access->isStaff()) {
             $this->clear();
 
             throw new AccessDeniedHttpException;

@@ -28,6 +28,8 @@ beforeEach(function (): void {
             'access' => app()->bound(AccessContext::class),
         ])->middleware('can:fixture.things.view');
         Route::get('things/{thing}', fn (School $school, FixtureParent $thing): string => $thing->name)->middleware('can:fixture.things.view');
+        // A permission the parent role holds: only the tenant middleware stands between a parent and this route.
+        Route::get('children', fn (): string => 'children')->middleware('can:app.children.view');
     });
 });
 
@@ -85,6 +87,28 @@ it('answers 403 and leaves nothing set for a user with no role in the school', f
         ->and(dbSchoolSetting())->toBe('')
         ->and(Context::has('user_id'))->toBeFalse()
         ->and(app()->bound(AccessContext::class))->toBeFalse();
+});
+
+it('answers 403 and leaves nothing set for a parent or a student, even on a route whose permission they hold', function (Role $role): void {
+    [$a] = twoSchools();
+    http()->actingAs(ActsInSchool::userWithRole($a, $role));
+
+    http()->get("/s/{$a->slug}/probe/children")->assertForbidden();
+    http()->get("/s/{$a->slug}/probe/state")->assertForbidden();
+
+    expect(app(CurrentSchool::class)->id())->toBeNull()
+        ->and(dbSchoolSetting())->toBe('')
+        ->and(Context::has('user_id'))->toBeFalse()
+        ->and(app()->bound(AccessContext::class))->toBeFalse();
+})->with([Role::Parent, Role::Student]);
+
+it('lets a staff member who is also a parent in', function (): void {
+    [$a] = twoSchools();
+    $user = ActsInSchool::userWithRole($a, Role::Facilitator, 'both-roles@example.com');
+    ActsInSchool::userWithRole($a, Role::Parent, 'both-roles@example.com');
+    http()->actingAs($user);
+
+    http()->get("/s/{$a->slug}/probe/children")->assertOk();
 });
 
 it('sends a guest to the sign-in page', function (): void {

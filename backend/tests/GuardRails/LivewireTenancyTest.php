@@ -7,8 +7,10 @@ use App\Modules\People\Models\StaffRole;
 use App\Platform\Authorization\Role;
 use App\Platform\Identity\Models\User;
 use App\Platform\Tenancy\Models\School;
+use Illuminate\Support\Facades\Route;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Mechanisms\HandleComponents\CorruptComponentPayloadException;
+use Tests\Fixtures\Livewire\FixtureTable;
 use Tests\Fixtures\Models\FixtureParent;
 use Tests\Support\ActsInSchool;
 use Tests\Support\Fixtures;
@@ -72,6 +74,27 @@ it('returns 403 on a Livewire update after the staff member is archived mid-sess
     inSchool($a, fn () => app(ArchiveStaff::class)->handle(ActsInSchool::staffOf($a, 'archived@example.com')));
 
     LivewireHttp::call($snapshot, 'sortBy', ['name'])->assertForbidden();
+});
+
+it('returns 403 on a Livewire update once only a parent role is left, even for a permission parents hold', function (): void {
+    [$a] = twoSchools();
+    // The same screen behind a permission the parent role holds, so the tenant middleware is the only refusal.
+    Route::middleware(['web', 'auth', 'school.web'])->prefix('s/{school:slug}/probe')->group(function (): void {
+        Route::livewire('children', FixtureTable::class)->middleware('can:app.children.view');
+    });
+    $user = ActsInSchool::userWithRole($a, Role::Facilitator, 'staff-and-parent@example.com');
+    ActsInSchool::userWithRole($a, Role::Parent, 'staff-and-parent@example.com');
+    ActsInSchool::userWithRole($a, Role::SchoolAdmin);
+    http()->actingAs($user);
+    $snapshot = LivewireHttp::snapshot(http()->get("/s/{$a->slug}/probe/children"));
+
+    // Positive control: as staff (and parent), an update goes through.
+    $snapshot = LivewireHttp::nextSnapshot(LivewireHttp::call($snapshot, 'sortBy', ['name'])->assertOk());
+
+    inSchool($a, fn () => app(ArchiveStaff::class)->handle(ActsInSchool::staffOf($a, 'staff-and-parent@example.com')));
+
+    LivewireHttp::call($snapshot, 'sortBy', ['name'])->assertForbidden();
+    http()->get("/s/{$a->slug}/probe/children")->assertForbidden();
 });
 
 it('returns 403 on a Livewire update after the school is deactivated mid-session', function (): void {

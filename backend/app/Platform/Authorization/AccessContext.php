@@ -42,6 +42,18 @@ final readonly class AccessContext
         return $this->roles !== [];
     }
 
+    /** Whether this is a staff member's access (any staff role) or support's: what the staff web is for. */
+    public function isStaff(): bool
+    {
+        foreach ($this->roles as $role) {
+            if ($role->isStaff() || $role === Role::Support) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public function has(Role $role): bool
     {
         return in_array($role, $this->roles, true);
