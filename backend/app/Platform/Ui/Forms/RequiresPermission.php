@@ -24,6 +24,12 @@ trait RequiresPermission
         return AccessContext::current()?->can($permission) === true;
     }
 
+    /** The signed-in user's own staff record in this school, if they have one (for "this is your own record"). */
+    protected function ownStaffId(): ?string
+    {
+        return AccessContext::current()?->staffId;
+    }
+
     /**
      * The URL of $route in the current school, or null when the user lacks $permission (an Add button's link).
      *

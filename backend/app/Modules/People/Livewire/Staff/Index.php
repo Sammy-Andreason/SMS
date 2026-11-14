@@ -85,7 +85,18 @@ class Index extends Component
                 ->confirm('people.staff.archive_confirm', reason: true)
                 ->tone('danger')
                 ->visible(fn (Staff $row): bool => $row->archived_at === null)
-                ->handle(fn (Staff $row, ?string $reason) => app(ArchiveStaff::class)->handle($row, $reason)),
+                // Owner decision O19: archiving your own record is allowed (the last-admin rule still applies),
+                // after a warning; your access here ends with it, so you leave for the school chooser.
+                ->warning(fn (Staff $row): ?string => $row->id === $this->ownStaffId() ? (string) __('people.staff.archive_own_warning') : null)
+                ->handle(function (Staff $row, ?string $reason): void {
+                    $own = $row->id === $this->ownStaffId();
+
+                    app(ArchiveStaff::class)->handle($row, $reason);
+
+                    if ($own) {
+                        $this->redirectRoute('schools');
+                    }
+                }),
             RowAction::make('restore', 'people.staff.restore')
                 ->permission('people.staff.manage')
                 ->confirm('people.staff.restore_confirm', reason: true)

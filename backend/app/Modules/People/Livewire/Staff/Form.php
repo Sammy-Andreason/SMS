@@ -6,6 +6,7 @@ namespace App\Modules\People\Livewire\Staff;
 
 use App\Modules\People\Actions\SaveStaff;
 use App\Modules\People\Models\Staff;
+use App\Modules\People\Models\StaffRole;
 use App\Platform\Authorization\Role;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Ui\Forms\HandlesFieldErrors;
@@ -17,8 +18,8 @@ use Livewire\Component;
 
 /**
  * `/staff/create` and `/staff/{staff}/edit`: a staff member's name, number, contacts and roles (SaveStaff; the
- * last-admin rule shows under roles). Whatever the contacts match elsewhere, this screen answers the same way:
- * it never says whether the person already has a login.
+ * last-admin rule shows under roles; removing your own admin role asks first, O19). Whatever the contacts match
+ * elsewhere, this screen answers the same way: it never says whether the person already has a login.
  */
 #[Layout('ui::layouts.school')]
 class Form extends Component
@@ -39,6 +40,10 @@ class Form extends Component
     /** @var list<string> role values (checked by the Action) */
     public array $roles = [];
 
+    /** The "you are removing your own admin role" question is open (owner decision O19). Set only by save(). */
+    #[Locked]
+    public bool $confirmingOwnRole = false;
+
     public function mount(?Staff $staff = null): void
     {
         $this->requirePermission('people.staff.manage');
@@ -56,10 +61,40 @@ class Form extends Component
         }
     }
 
+    /**
+     * Saves, unless the signed-in admin is taking the school admin role off their own record: that waits for
+     * confirmSave() behind a warning (O19). The last-admin rule is the Action's and is unchanged.
+     */
     public function save(): void
     {
         $this->requirePermission('people.staff.manage');
+
+        if ($this->removesOwnAdminRole()) {
+            $this->confirmingOwnRole = true;
+
+            return;
+        }
+
+        $this->persist();
+    }
+
+    public function confirmSave(): void
+    {
+        $this->requirePermission('people.staff.manage');
+        $this->confirmingOwnRole = false;
+
+        $this->persist();
+    }
+
+    public function cancelSave(): void
+    {
+        $this->confirmingOwnRole = false;
+    }
+
+    private function persist(): void
+    {
         $staff = $this->recordId === null ? null : Staff::query()->whereKey($this->recordId)->firstOrFail();
+        $leaving = $this->removesOwnAdminRole();
 
         $saved = $this->handleFieldErrors(fn (): Staff => app(SaveStaff::class)->handle([
             'name' => $this->name,
@@ -69,9 +104,23 @@ class Form extends Component
             'roles' => $this->roles,
         ], $staff));
 
-        if ($saved !== null) {
-            $this->finishSave(__('people.staff.saved', ['name' => $saved->name]), 'people.staff');
+        if ($saved === null) {
+            return;
         }
+
+        // Without the admin role the staff screens are closed to them: on to the school chooser, not a 403.
+        $leaving
+            ? $this->redirectRoute('schools')
+            : $this->finishSave(__('people.staff.saved', ['name' => $saved->name]), 'people.staff');
+    }
+
+    /** Whether this save takes the school admin role off the signed-in user's own record, as stored. */
+    private function removesOwnAdminRole(): bool
+    {
+        return $this->recordId !== null
+            && $this->recordId === $this->ownStaffId()
+            && ! in_array(Role::SchoolAdmin->value, $this->roles, true)
+            && StaffRole::query()->where('staff_id', $this->recordId)->where('role', Role::SchoolAdmin)->exists();
     }
 
     public function render(): View

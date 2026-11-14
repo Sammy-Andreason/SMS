@@ -14,4 +14,9 @@
             <x-ui::field.checkboxes name="roles" :label="__('people.staff.roles')" :options="$roleOptions" />
         </x-ui::form>
     </div>
+
+    @if ($confirmingOwnRole)
+        <x-ui::confirm-dialog :message="__('people.staff.own_role_confirm')" :warning="__('people.staff.own_role_warning')"
+            confirm="confirmSave" cancel="cancelSave" :confirm-label="__('people.staff.own_role_confirm_label')" danger />
+    @endif
 </div>

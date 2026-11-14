@@ -133,7 +133,9 @@ it('shows the last-admin rule as a field error on roles', function (): void {
     $form = Livewire::test(StaffForm::class, ['staff' => $staff])
         ->assertSet('roles', ['school_admin'])
         ->set('roles', ['facilitator'])
-        ->call('save');
+        ->call('save')
+        // Their own admin role: the form asks first (O19); the rule itself answers once they confirm.
+        ->call('confirmSave');
     $form->assertSee(__('people.staff.last_admin'));
     $form->assertNoRedirect();
     $form->assertHasErrors(['roles']);
@@ -343,4 +345,117 @@ it('offers Restore only on archived staff, refuses it on an active one and witho
 
     expect($archived->fresh()?->archived_at)->not->toBeNull()
         ->and(dbStrings('select action from audit_events where subject_id = ? and action = ?', [$archived->id, 'people.staff.restored']))->toBe([]);
+});
+
+// --- Owner decision O19: your own record ------------------------------------------------------------------------
+
+it('warns before an admin archives their own record, only then, and still archives it when another admin exists', function (): void {
+    [$a] = twoSchools();
+    $admin = ActsInSchool::userWithRole($a, Role::SchoolAdmin, 'me.admin@example.com');
+    ActsInSchool::userWithRole($a, Role::SchoolAdmin, 'other.admin@example.com');
+    $mine = ActsInSchool::staffOf($a, 'me.admin@example.com');
+    $theirs = ActsInSchool::staffOf($a, 'other.admin@example.com');
+    ActsInSchool::signedIn($a, $admin);
+
+    // Someone else's record: the usual question, no warning.
+    Livewire::test(StaffIndex::class)->call('askRowAction', 'archive', $theirs->id)
+        ->assertSee(__('people.staff.archive_confirm'))
+        ->assertDontSee(__('people.staff.archive_own_warning'));
+
+    // My own: the same question, and the warning.
+    $index = Livewire::test(StaffIndex::class)->call('askRowAction', 'archive', $mine->id)
+        ->assertSee(__('people.staff.archive_confirm'))
+        ->assertSee(__('people.staff.archive_own_warning'));
+    expect($mine->fresh()?->archived_at)->toBeNull();
+
+    // Warned, then allowed: the rule is unchanged, and another admin remains. I am sent out of the school.
+    $index->set('reason', 'Leaving the school')->call('confirmRowAction')->assertHasNoErrors();
+    $index->assertRedirect(route('schools'));
+    expect($mine->fresh()?->archived_at)->not->toBeNull()
+        ->and($theirs->fresh()?->archived_at)->toBeNull();
+    ActsInSchool::none();
+
+    http()->actingAs($admin, 'web')->get("/s/{$a->slug}")->assertForbidden();
+});
+
+it('still refuses the last admin archiving their own record, warning or not', function (): void {
+    [$a] = twoSchools();
+    $admin = ActsInSchool::userWithRole($a, Role::SchoolAdmin, 'sole@example.com');
+    $mine = ActsInSchool::staffOf($a, 'sole@example.com');
+    ActsInSchool::signedIn($a, $admin);
+
+    $index = Livewire::test(StaffIndex::class)->call('askRowAction', 'archive', $mine->id)
+        ->assertSee(__('people.staff.archive_own_warning'))
+        ->set('reason', 'Leaving the school')->call('confirmRowAction');
+    $index->assertHasErrors(['rowAction']);
+    $index->assertNoRedirect();
+
+    expect(livewireErrors($index)->first('rowAction'))->toBe(__('people.staff.last_admin'))
+        ->and($mine->fresh()?->archived_at)->toBeNull();
+});
+
+it('asks an admin to confirm before removing their own admin role, only then, and saves it when another admin exists', function (): void {
+    [$a] = twoSchools();
+    $admin = ActsInSchool::userWithRole($a, Role::SchoolAdmin, 'me.admin@example.com');
+    ActsInSchool::userWithRole($a, Role::SchoolAdmin, 'other.admin@example.com');
+    $mine = ActsInSchool::staffOf($a, 'me.admin@example.com');
+    $theirs = ActsInSchool::staffOf($a, 'other.admin@example.com');
+    ActsInSchool::userWithRole($a, Role::SchoolAdmin, 'third.admin@example.com');
+    $third = ActsInSchool::staffOf($a, 'third.admin@example.com');
+    ActsInSchool::signedIn($a, $admin);
+
+    // Someone else's admin role: saved at once, no question.
+    Livewire::test(StaffForm::class, ['staff' => $third])->set('roles', ['facilitator'])->call('save')
+        ->assertDontSee(__('people.staff.own_role_warning'))
+        ->assertRedirect(route('people.staff', ['school' => $a]));
+    expect(staffScreenRoles($third))->toBe(['facilitator']);
+
+    // My own record, keeping the admin role: saved at once too.
+    Livewire::test(StaffForm::class, ['staff' => $mine])->set('name', 'Renamed Admin')->set('roles', ['school_admin', 'principal'])->call('save')
+        ->assertDontSee(__('people.staff.own_role_warning'))
+        ->assertRedirect(route('people.staff', ['school' => $a]));
+    expect(staffScreenRoles($mine))->toBe(['principal', 'school_admin']);
+
+    // My own admin role unticked: the form warns and waits; nothing is saved yet.
+    $form = Livewire::test(StaffForm::class, ['staff' => $mine])->set('roles', ['principal'])->call('save')
+        ->assertSee(__('people.staff.own_role_warning'))
+        ->assertSee(__('people.staff.own_role_confirm'));
+    $form->assertNoRedirect();
+    expect(staffScreenRoles($mine))->toBe(['principal', 'school_admin']);
+
+    // Cancelled: still nothing, and the question is gone.
+    $form->call('cancelSave');
+    $form->assertDontSee(__('people.staff.own_role_warning'));
+    expect(staffScreenRoles($mine))->toBe(['principal', 'school_admin']);
+
+    // Asked again and confirmed: saved (another admin remains), and I leave the staff screens I can no longer manage.
+    $form->call('save');
+    $form->assertSee(__('people.staff.own_role_warning'));
+    $form->call('confirmSave');
+    $form->assertHasNoErrors();
+    $form->assertRedirect(route('schools'));
+    expect(staffScreenRoles($mine))->toBe(['principal'])
+        ->and(staffScreenRoles($theirs))->toBe(['school_admin']);
+});
+
+it('still refuses the last admin removing their own admin role after confirming, and guards the confirm call', function (): void {
+    [$a] = twoSchools();
+    $admin = ActsInSchool::userWithRole($a, Role::SchoolAdmin, 'sole@example.com');
+    $principal = ActsInSchool::userWithRole($a, Role::Principal);
+    $mine = ActsInSchool::staffOf($a, 'sole@example.com');
+    ActsInSchool::signedIn($a, $admin);
+
+    $form = Livewire::test(StaffForm::class, ['staff' => $mine])->set('roles', ['facilitator'])->call('save')
+        ->assertSee(__('people.staff.own_role_warning'))
+        ->call('confirmSave');
+    $form->assertHasErrors(['roles']);
+    $form->assertNoRedirect();
+    expect(livewireErrors($form)->first('roles'))->toBe(__('people.staff.last_admin'))
+        ->and(staffScreenRoles($mine))->toBe(['school_admin']);
+
+    // The confirm call is a save: it needs the permission like save() does.
+    $mounted = Livewire::test(StaffForm::class, ['staff' => $mine])->set('roles', ['facilitator']);
+    ActsInSchool::signedIn($a, $principal);
+    $mounted->call('confirmSave')->assertForbidden();
+    expect(staffScreenRoles($mine))->toBe(['school_admin']);
 });
