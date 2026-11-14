@@ -344,9 +344,21 @@ it('answers a staff number taken by a save that got in first with the field erro
     expect(inSchool($a, fn (): bool => Staff::query()->where('name', 'Second')->exists()))->toBeFalse();
 });
 
+it('can give every role but support through school records', function (): void {
+    // Task 8 carry: no school record, and so no staff role edit, gives Support.
+    $expected = [];
+    foreach (Role::cases() as $role) {
+        if ($role->value !== 'support') {
+            $expected[] = $role;
+        }
+    }
+
+    expect(ActsInSchool::grantableRoles())->toBe($expected)->toHaveCount(count(Role::cases()) - 1);
+});
+
 it('gives support only through a grant, never through a staff record', function (): void {
     // Every role is testable (ActsInSchool gives Support through a real grant), but no staff role edit can give it.
-    expect(ActsInSchool::grantableRoles())->toBe(Role::cases())
+    expect(ActsInSchool::testableRoles())->toEqualCanonicalizing(Role::cases())
         ->and(Role::staff())->not->toContain(Role::Support)
         ->and(Role::staff())->toHaveCount(count(Role::cases()) - 3);
 
