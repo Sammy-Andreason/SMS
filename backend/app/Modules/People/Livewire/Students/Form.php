@@ -15,6 +15,7 @@ use App\Modules\People\GuardianReuseToConfirm;
 use App\Modules\People\Models\Student;
 use App\Modules\People\NestedFieldError;
 use App\Modules\People\Questionnaires\Definition;
+use App\Modules\People\Questionnaires\QuestionnaireView;
 use App\Modules\People\Questionnaires\Sensitivity;
 use App\Modules\School\AcademicYearStatus;
 use App\Modules\School\Models\Section;
@@ -117,17 +118,17 @@ class Form extends Component
             $this->fillRecord($student);
             $this->tab = in_array($this->tab, self::TABS, true) ? $this->tab : 'student';
             $response = self::storedResponse($student->id);
-            $this->questionnaire = self::answerState($this->answerParts(), $response === null ? [] : $response->answers);
-            $this->questionnaireDetails = self::detailState($response);
+            $this->questionnaire = QuestionnaireView::state($this->answerParts(), $response === null ? [] : $response->answers);
+            $this->questionnaireDetails = QuestionnaireView::detailState($response);
 
             return;
         }
 
         $this->blankRecord();
-        $this->questionnaire = self::answerState($this->answerParts());
-        $this->questionnaireDetails = self::detailState(null);
+        $this->questionnaire = QuestionnaireView::state($this->answerParts());
+        $this->questionnaireDetails = QuestionnaireView::detailState(null);
         $this->healthOpen = self::mayHealth(null);
-        $this->health = $this->healthOpen ? self::answerState([Sensitivity::Health]) : [];
+        $this->health = $this->healthOpen ? QuestionnaireView::state([Sensitivity::Health]) : [];
         $this->joinedOn = app(SchoolClock::class)->today()->toDateString();
     }
 
@@ -143,7 +144,7 @@ class Form extends Component
             $this->healthOpen = false;
         }
 
-        $this->questionnaire = self::onlyParts($this->questionnaire, $this->answerParts());
+        $this->questionnaire = QuestionnaireView::onlyParts($this->questionnaire, $this->answerParts());
     }
 
     /** Checks the step against the Actions and moves on, or shows why not (or asks about a reused guardian). */
@@ -247,7 +248,7 @@ class Form extends Component
         $student = Student::query()->whereKey($this->recordId)->firstOrFail();
         abort_unless(self::mayHealth($student), 403);
 
-        $this->health = self::answerState([Sensitivity::Health], app(HealthAccess::class)->read($student)[Definition::current()->key()] ?? []);
+        $this->health = QuestionnaireView::state([Sensitivity::Health], app(HealthAccess::class)->read($student)[Definition::current()->key()] ?? []);
         $this->healthOpen = true;
     }
 
@@ -327,8 +328,8 @@ class Form extends Component
         $response = app(SaveQuestionnaire::class)->handle(
             $student,
             Definition::current()->key(),
-            self::answersPayload($this->questionnaire, $this->health, $parts, blanks: true),
-            self::detailsPayload($this->questionnaireDetails, blanks: true),
+            QuestionnaireView::payload($this->questionnaire, $this->health, $parts, blanks: true),
+            QuestionnaireView::detailsPayload($this->questionnaireDetails, blanks: true),
         );
 
         return $response->wasRecentlyCreated || $response->wasChanged();
@@ -385,7 +386,7 @@ class Form extends Component
 
                 return null;
             }
-        }, '', [...self::FIELDS, ...self::detailFieldNames(), ...self::questionnaireFieldNames()]);
+        }, '', [...self::FIELDS, ...self::detailFieldNames(), ...QuestionnaireView::fieldNames()]);
 
         if ($this->reuseQuestion !== null) {
             $this->openSection('parents');
@@ -413,8 +414,8 @@ class Form extends Component
             enrolment: $reached('office'),
             section: $this->chosenSection(),
             joinedOn: $this->joinedOn,
-            answers: $reached('questionnaire') ? self::answersPayload($this->questionnaire, $this->health, $this->admissionParts(), blanks: false) : null,
-            answerDetails: $reached('questionnaire') ? self::detailsPayload($this->questionnaireDetails, blanks: false) : [],
+            answers: $reached('questionnaire') ? QuestionnaireView::payload($this->questionnaire, $this->health, $this->admissionParts(), blanks: false) : null,
+            answerDetails: $reached('questionnaire') ? QuestionnaireView::detailsPayload($this->questionnaireDetails, blanks: false) : [],
         );
     }
 
@@ -504,9 +505,9 @@ class Form extends Component
             ['label' => (string) __('people.students.field.joined_on'), 'value' => $this->joinedOn],
             ...$summary['office'],
         ];
-        $summary['questionnaire'] = self::questionnaireRows(
-            self::questionnaireView($this->answerParts(), $this->questionnaire, $this->healthOpen ? 'open' : null, $this->health, editable: false),
-            self::detailsView($this->questionnaireDetails, editable: false),
+        $summary['questionnaire'] = QuestionnaireView::rows(
+            QuestionnaireView::view($this->answerParts(), $this->questionnaire, $this->healthOpen ? 'open' : null, $this->health, editable: false),
+            QuestionnaireView::detailsView($this->questionnaireDetails, editable: false),
         );
 
         return $summary;
@@ -542,9 +543,9 @@ class Form extends Component
             'summary' => $current === 'review' ? $this->reviewSummary() : [],
             'maxContacts' => SaveEmergencyContacts::MAX,
             'questionnaireParts' => $current === 'questionnaire'
-                ? self::questionnaireView($this->answerParts(), $this->questionnaire, $this->healthState(), $this->health, editable: true)
+                ? QuestionnaireView::view($this->answerParts(), $this->questionnaire, $this->healthState(), $this->health, editable: true)
                 : [],
-            'detailFields' => $current === 'questionnaire' ? self::detailsView($this->questionnaireDetails, editable: true) : [],
+            'detailFields' => $current === 'questionnaire' ? QuestionnaireView::detailsView($this->questionnaireDetails, editable: true) : [],
             'backUrl' => $this->recordId === null
                 ? route('people.students', ['school' => $school])
                 : route('people.students.show', ['school' => $school, 'student' => $this->recordId]),

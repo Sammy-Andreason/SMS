@@ -11,6 +11,7 @@ use App\Modules\People\Models\Enrolment;
 use App\Modules\People\Models\EnrolmentPlacement;
 use App\Modules\People\Models\Student;
 use App\Modules\People\Questionnaires\Definition;
+use App\Modules\People\Questionnaires\QuestionnaireView;
 use App\Modules\People\StudentStatus;
 use App\Modules\People\Support\ChangeableEnrolment;
 use App\Platform\Tenancy\CurrentSchool;
@@ -32,6 +33,9 @@ use Livewire\Component;
  * render reads the partnership and profile answers it shows. The health part starts closed; openHealth() reads it
  * through HealthAccess (refused unless allowed, audited once) for that one render, and is never kept, so the next
  * update shows the part closed again and nothing is re-read without asking.
+ *
+ * @phpstan-import-type PartView from QuestionnaireView
+ * @phpstan-import-type DetailView from QuestionnaireView
  */
 #[Layout('ui::layouts.school')]
 class Show extends Component
@@ -86,7 +90,7 @@ class Show extends Component
     /**
      * The questionnaire tab: the parts the viewer may see, to read, and the response's own fields.
      *
-     * @return array{parts: list<array{key: string, label: string, state: string, sections: list<array{label: string, questions: list<array{name: string, label: string, kind: string, options: array<string, string>, shown: string}>}>}>, details: list<array{name: string, label: string, kind: string, shown: string}>}
+     * @return array{parts: list<PartView>, details: list<DetailView>}
      */
     private function questionnaireTab(Student $student): array
     {
@@ -98,8 +102,8 @@ class Show extends Component
         };
 
         return [
-            'parts' => self::questionnaireView($this->answerParts(), $response === null ? [] : $response->answers, $health, $this->shownHealth ?? [], editable: false),
-            'details' => self::detailsView(self::detailState($response), editable: false),
+            'parts' => QuestionnaireView::view($this->answerParts(), $response === null ? [] : $response->answers, $health, $this->shownHealth ?? [], editable: false),
+            'details' => QuestionnaireView::detailsView(QuestionnaireView::detailState($response), editable: false),
         ];
     }
 

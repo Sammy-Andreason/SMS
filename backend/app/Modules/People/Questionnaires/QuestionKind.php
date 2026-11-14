@@ -10,4 +10,14 @@ enum QuestionKind: string
     case Text = 'text';
     case Choice = 'choice';
     case MultiChoice = 'multi_choice';
+
+    /** How a form shows it: 'text', 'choice' or 'multi' (the questionnaire view's field kinds). */
+    public function viewKind(): string
+    {
+        return match ($this) {
+            self::Text => 'text',
+            self::Choice => 'choice',
+            self::MultiChoice => 'multi',
+        };
+    }
 }

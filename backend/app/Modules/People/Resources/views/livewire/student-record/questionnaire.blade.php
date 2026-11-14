@@ -1,5 +1,5 @@
 {{--
-    The questionnaire's parts (QuestionnaireParts::questionnaireView): the add form's step, the edit form's tab and
+    The questionnaire's parts (QuestionnaireView::view): the add form's step, the edit form's tab and
     the student page's tab. $editable shows every question as a field, otherwise the answered ones to read. A part
     whose state is 'closed' (health, until opened) shows only its open button: its answers are read, and the read
     recorded, only when the viewer asks. $details are the response's own fields, $skippable the add form's note.
