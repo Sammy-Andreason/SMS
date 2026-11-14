@@ -16,6 +16,7 @@ final readonly class NavItem
     /**
      * @param  string|null  $active  the route pattern the entry is current on (`school.setup.*`); by default its
      *                               route and the routes under it (`people.staff`, `people.staff.*`)
+     * @param  string|null  $module  the key of the module whose manifest declares the entry (null for the Platform's)
      */
     public function __construct(
         public string $route,
@@ -23,6 +24,7 @@ final readonly class NavItem
         public string $icon,
         public string $permission,
         ?string $active = null,
+        public ?string $module = null,
     ) {
         $this->active = $active === null ? [$route, $route.'.*'] : [$active];
     }
@@ -43,7 +45,7 @@ final readonly class NavItem
             throw new LogicException("Module [{$module}] has a nav entry whose [active] is not a route pattern.");
         }
 
-        return new self($field('route'), $field('labelKey'), $field('icon'), $field('permission'), $active);
+        return new self($field('route'), $field('labelKey'), $field('icon'), $field('permission'), $active, $module);
     }
 
     /** The entry's URL in $school (a named route under /s/{school:slug}). */

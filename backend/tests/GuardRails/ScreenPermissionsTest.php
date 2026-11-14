@@ -22,6 +22,7 @@ use App\Platform\Audit\Models\PlatformAuditEvent;
 use App\Platform\Authorization\Role;
 use App\Platform\Identity\Models\User;
 use App\Platform\Owner\Http\EnsurePlatformOwner;
+use App\Platform\Settings\Livewire\SchoolProfile;
 use App\Platform\Tenancy\Models\School;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Str;
@@ -187,6 +188,7 @@ it('refuses mount and save on every form screen without its permission', functio
         SectionForm::class => 'school.class.manage',
         ClassSubjects::class => 'school.subject.manage',
         SubjectForm::class => 'school.subject.manage',
+        SchoolProfile::class => 'settings.school.manage',
     ]);
 });
 

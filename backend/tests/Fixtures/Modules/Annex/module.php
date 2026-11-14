@@ -1,0 +1,36 @@
+<?php
+
+declare(strict_types=1);
+
+use Tests\Fixtures\Modules\Annex\AnnexReadiness;
+use Tests\Fixtures\Modules\Annex\AnnexServiceProvider;
+
+// A switchable fixture module that requires Anchor and whose readiness refuses until `annex.ready` is saved (as
+// fees needs the ledger on and Books setup complete). Its start route (annex.start) is the page that switches it
+// on, so it is the one route without `module:annex`. Loaded only by Fixtures::enableSwitchableModules().
+return [
+    'key' => 'annex',
+    'tier' => 'feature',
+    'dependsOn' => ['anchor'],
+    'permissions' => [
+        'annex.view' => 'annex.view',
+        'annex.setup.manage' => 'annex.setup.manage',
+    ],
+    'roleGrants' => [
+        'school_admin' => ['annex.view'],
+        'accountant' => ['annex.view', 'annex.setup.manage'],
+    ],
+    'nav' => [
+        ['route' => 'annex.things', 'labelKey' => 'annex.nav.things', 'icon' => 'list', 'permission' => 'annex.view'],
+    ],
+    'settings' => [
+        'annex.ready' => ['type' => 'bool', 'default' => false],
+    ],
+    'switch' => [
+        'requires' => ['anchor'],
+        'setupPermission' => 'annex.setup.manage',
+        'readiness' => AnnexReadiness::class,
+        'startRoute' => 'annex.start',
+    ],
+    'provider' => AnnexServiceProvider::class,
+];

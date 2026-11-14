@@ -20,11 +20,18 @@ final class PermissionRegistry
     /** Permissions the Platform itself owns: permission key => label translation key. */
     public const array PLATFORM_PERMISSIONS = [
         'platform.support.manage' => 'permission.platform.support.manage',
+        // Switching modules on and off (ruling R2: a module's own setup permission switches it on the first time).
+        'settings.modules.manage' => 'permission.settings.modules.manage',
+        // Money limits and schedules: approval limit, petty cash limits, reminder schedule, receipt format (§6.1).
+        'settings.money.manage' => 'permission.settings.money.manage',
+        // The school profile: short name and address.
+        'settings.school.manage' => 'permission.settings.school.manage',
     ];
 
     /** @var array<string, list<string>> */
     public const array PLATFORM_GRANTS = [
-        'school_admin' => ['platform.support.manage'],
+        'school_admin' => ['platform.support.manage', 'settings.modules.manage', 'settings.money.manage', 'settings.school.manage'],
+        'principal' => ['settings.money.manage'],
     ];
 
     /** @var array<string, string> permission key => label translation key */

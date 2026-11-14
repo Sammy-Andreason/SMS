@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Platform\Authorization\PermissionRegistry;
 use App\Platform\Authorization\Role;
+use App\Platform\Settings\SchoolModules;
 use Tests\Support\ActsInSchool;
 use Tests\Support\Fixtures;
 use Tests\Support\RouteWalker;
@@ -66,6 +67,17 @@ it('catches a route permission no manifest registers', function (): void {
         '/api/v1/schools/{school}/fixture/guarded declares [fixture.view], which no manifest registers',
         '/s/{school}/fixture declares [fixture.view], which no manifest registers',
     ]);
+});
+
+it('gives every route of a switchable module the module middleware, except its start route', function (): void {
+    expect(RouteWalker::moduleMiddlewareProblems(app(SchoolModules::class)->manifests()))->toBe([]);
+
+    // Annex's three routes: annex/things carries module:annex, annex/start is its start route (exempt, yet still
+    // under `can:`), and annex/stray is the canary that leaves the middleware out.
+    Fixtures::enableSwitchableModules();
+
+    expect(RouteWalker::moduleMiddlewareProblems(app(SchoolModules::class)->manifests()))
+        ->toBe(['/s/{school}/annex/stray is a route of the switchable module [annex] without `module:annex`']);
 });
 
 // Role x route, every role: Support is a platform owner under a real support grant (O11/O14/O18: never wider than the map).

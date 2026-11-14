@@ -4,6 +4,7 @@ use App\Platform\Identity\Http\WebLogoutController;
 use App\Platform\Identity\Livewire\NotLinked;
 use App\Platform\Identity\Livewire\OtpLogin;
 use App\Platform\Identity\Livewire\SchoolChooser;
+use App\Platform\Modules\ModuleRegistry;
 use App\Platform\Ui\Livewire\SchoolHome;
 use Illuminate\Support\Facades\Route;
 
@@ -30,14 +31,13 @@ Route::middleware(['auth', 'school.web'])->prefix('s/{school:slug}')->group(func
     Route::livewire('/', SchoolHome::class)->middleware('can:school.structure.view')->name('school.home');
     // Support access (the school admin grants the platform owner time-limited support).
     Route::group([], app_path('Platform/Support/Routes/web.php'));
+    // The school's settings and module switches.
+    Route::group([], app_path('Platform/Settings/Routes/web.php'));
 
-    // Each module's web screens (app/Modules/<Module>/Routes/web.php), in module order.
-    $files = glob(app_path('Modules/*/Routes/web.php'));
-    $files = $files === false ? [] : $files;
-    sort($files);
-
-    foreach ($files as $file) {
-        Route::group([], $file);
+    // Each module's web screens (app/Modules/<Module>/Routes/web.php), in module order, each tagged with its module
+    // so the route walker can require `module:<key>` on a switchable module's routes.
+    foreach (ModuleRegistry::routeFiles('web.php') as $module => $file) {
+        Route::metadata(['module' => $module])->group($file);
     }
 });
 

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Platform\Modules;
 
+use App\Platform\Settings\Contracts\ModuleReadiness;
+use App\Platform\Settings\SettingDefinition;
 use InvalidArgumentException;
 
 /**
@@ -11,6 +13,13 @@ use InvalidArgumentException;
  *
  * The platform never imports from `Modules\`: the provider is carried here as a
  * class-name string and only resolved by the container.
+ *
+ * `switch` is null for a module that is always on (every core module, and a feature module that declares none). A
+ * switchable feature module declares `switch`: the modules it `requires` on before it may be switched on, the
+ * module's own `setupPermission` that may switch it on the first time (ruling R2), a `readiness` check, and the
+ * `startRoute` that switches it on (the one route of the module without `module:`). See SwitchModule.
+ *
+ * @phpstan-type ModuleSwitch array{requires: list<string>, setupPermission: string|null, readiness: class-string<ModuleReadiness>|null, startRoute: string|null}
  */
 final readonly class ModuleManifest
 {
@@ -25,6 +34,8 @@ final readonly class ModuleManifest
      * @param  array<string, list<string>>  $roleGrants  role value => permission keys
      * @param  list<array<string, mixed>>  $nav
      * @param  class-string  $provider  the module's service provider
+     * @param  array<string, SettingDefinition>  $settings  setting key => definition; each key starts with "{key}."
+     * @param  ModuleSwitch|null  $switch
      */
     public function __construct(
         public string $key,
@@ -34,7 +45,15 @@ final readonly class ModuleManifest
         public array $roleGrants,
         public array $nav,
         public string $provider,
+        public array $settings = [],
+        public ?array $switch = null,
     ) {}
+
+    /** Whether a school switches this module on and off (school_modules); otherwise it is always on. */
+    public function isSwitchable(): bool
+    {
+        return $this->switch !== null;
+    }
 
     /**
      * @param  array<array-key, mixed>  $data  the array returned by a `module.php`
@@ -57,15 +76,82 @@ final readonly class ModuleManifest
             throw new InvalidArgumentException("Module [{$key}] needs a \"provider\" class.");
         }
 
+        $permissions = self::stringMap($data['permissions'] ?? [], $key, 'permissions');
+        $switch = self::switchOf($data['switch'] ?? null, $key, $permissions);
+
+        if ($switch !== null && $tier === self::TIER_CORE) {
+            throw new InvalidArgumentException("Module [{$key}] is core, so always on: it cannot declare a switch.");
+        }
+
         return new self(
             key: $key,
             tier: $tier,
             dependsOn: self::stringList($data['dependsOn'] ?? [], $key, 'dependsOn'),
-            permissions: self::stringMap($data['permissions'] ?? [], $key, 'permissions'),
+            permissions: $permissions,
             roleGrants: self::roleGrants($data['roleGrants'] ?? [], $key),
             nav: self::navList($data['nav'] ?? [], $key),
             provider: $provider,
+            settings: self::settingsOf($data['settings'] ?? [], $key),
+            switch: $switch,
         );
+    }
+
+    /**
+     * @return array<string, SettingDefinition>
+     */
+    private static function settingsOf(mixed $value, string $key): array
+    {
+        if (! is_array($value)) {
+            throw new InvalidArgumentException("Module [{$key}] settings must be a map of setting definitions.");
+        }
+
+        $settings = [];
+        foreach ($value as $name => $data) {
+            if (! is_string($name) || ! str_starts_with($name, $key.'.') || ! is_array($data)) {
+                throw new InvalidArgumentException("Module [{$key}] settings must be keyed \"{$key}.<name>\" with a definition each.");
+            }
+            $settings[$name] = SettingDefinition::fromArray($name, $data);
+        }
+
+        return $settings;
+    }
+
+    /**
+     * @param  array<string, string>  $permissions  the module's own permissions (a setup permission must be one)
+     * @return ModuleSwitch|null
+     */
+    private static function switchOf(mixed $value, string $key, array $permissions): ?array
+    {
+        if ($value === null) {
+            return null;
+        }
+
+        if (! is_array($value)) {
+            throw new InvalidArgumentException("Module [{$key}] switch must be null or a map.");
+        }
+
+        $optional = function (string $name) use ($value, $key): ?string {
+            $item = $value[$name] ?? null;
+
+            return $item === null || (is_string($item) && $item !== '') ? $item : throw new InvalidArgumentException("Module [{$key}] switch.{$name} must be a string.");
+        };
+
+        $setupPermission = $optional('setupPermission');
+        if ($setupPermission !== null && ! array_key_exists($setupPermission, $permissions)) {
+            throw new InvalidArgumentException("Module [{$key}] switch.setupPermission [{$setupPermission}] is not one of its permissions.");
+        }
+
+        $readiness = $optional('readiness');
+        if ($readiness !== null && ! is_subclass_of($readiness, ModuleReadiness::class)) {
+            throw new InvalidArgumentException("Module [{$key}] switch.readiness must be a ModuleReadiness class.");
+        }
+
+        return [
+            'requires' => self::stringList($value['requires'] ?? [], $key, 'switch.requires'),
+            'setupPermission' => $setupPermission,
+            'readiness' => $readiness,
+            'startRoute' => $optional('startRoute'),
+        ];
     }
 
     /**

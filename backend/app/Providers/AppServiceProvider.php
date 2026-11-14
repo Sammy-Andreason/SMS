@@ -16,6 +16,11 @@ use App\Platform\Identity\Sms\LogSmsSender;
 use App\Platform\Identity\Sms\SmsSender;
 use App\Platform\Modules\ModuleRegistry;
 use App\Platform\Owner\Http\EnsurePlatformOwner;
+use App\Platform\Settings\Http\RequireModule;
+use App\Platform\Settings\Models\SchoolModule;
+use App\Platform\Settings\Models\SchoolSetting;
+use App\Platform\Settings\SchoolModules;
+use App\Platform\Settings\Settings;
 use App\Platform\Support\Models\SupportGrant;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Jobs\Queues;
@@ -45,6 +50,9 @@ class AppServiceProvider extends ServiceProvider
         // Built once from the manifests (static data); tests bind their own with fixture manifests added.
         $this->app->singleton(PermissionRegistry::class, fn (): PermissionRegistry => new PermissionRegistry(ModuleRegistry::all()));
         $this->app->singleton(Navigation::class, fn (): Navigation => new Navigation(ModuleRegistry::all()));
+        // Per request (and per job): each remembers what it read, per school, until a write forgets it.
+        $this->app->scoped(Settings::class, fn (): Settings => new Settings(Settings::definitionsFrom(ModuleRegistry::all()), $this->app->make(CurrentSchool::class)));
+        $this->app->scoped(SchoolModules::class, fn (): SchoolModules => new SchoolModules(ModuleRegistry::all(), $this->app->make(CurrentSchool::class)));
         $this->app->bind(SmsSender::class, fn (): SmsSender => match (config('sms.driver')) {
             // Log texts would put live login codes in storage/logs/sms.log.
             'log' => $this->app->isProduction()
@@ -65,7 +73,12 @@ class AppServiceProvider extends ServiceProvider
         // Polymorphic references (audit subjects, Sanctum's tokenable) store stable aliases, never class names.
         // Platform registers its own; each module's provider merges in its own with Relation::morphMap([...]).
         Relation::requireMorphMap();
-        Relation::morphMap(['identity.user' => User::class, 'platform.support_grant' => SupportGrant::class]);
+        Relation::morphMap([
+            'identity.user' => User::class,
+            'platform.support_grant' => SupportGrant::class,
+            'platform.school_setting' => SchoolSetting::class,
+            'platform.school_module' => SchoolModule::class,
+        ]);
 
         AuditContext::listen();
         TrustedProxies::apply();
@@ -96,7 +109,7 @@ class AppServiceProvider extends ServiceProvider
 
     /**
      * The staff web (ARCHITECTURE 1.6): the UI kit's views as the anonymous component namespace `ui`
-     * (`<x-ui::table>`, `<x-ui::field.text>`, ...) and the view namespaces `ui`, `identity`, `owner` and `support`, and the
+     * (`<x-ui::table>`, `<x-ui::field.text>`, ...) and the view namespaces `ui`, `identity`, `owner`, `support` and `settings`, and the
      * web tenant middleware and the owner guard as Livewire persistent middleware. Livewire re-runs persistent middleware on every update against
      * the page's original route; Authenticate and Authorize (the route's `can:`) are persistent by default.
      */
@@ -109,9 +122,11 @@ class AppServiceProvider extends ServiceProvider
         View::addNamespace('identity', app_path('Platform/Identity/Resources/views'));
         View::addNamespace('owner', app_path('Platform/Owner/Resources/views'));
         View::addNamespace('support', app_path('Platform/Support/Resources/views'));
+        View::addNamespace('settings', app_path('Platform/Settings/Resources/views'));
 
-        // The owner area's guard is re-run on every update of an owner screen, as the school one is on a school's.
-        Livewire::addPersistentMiddleware([SetSchoolTenant::class, EnsurePlatformOwner::class]);
+        // The owner area's guard is re-run on every update of an owner screen, as the school one is on a school's;
+        // and a switched-off module's open page is refused on its next update (`module:`).
+        Livewire::addPersistentMiddleware([SetSchoolTenant::class, EnsurePlatformOwner::class, RequireModule::class]);
     }
 
     /**

@@ -6,6 +6,7 @@ use App\Platform\Authorization\Http\SetSchoolTenant;
 use App\Platform\Http\RenderProblems;
 use App\Platform\Http\RequireAppVersion;
 use App\Platform\Owner\Http\EnsurePlatformOwner;
+use App\Platform\Settings\Http\RequireModule;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -31,7 +32,14 @@ return Application::configure(basePath: dirname(__DIR__))
         // The staff web's (school.web, for /s/{school:slug}/...) goes in the same place for the same reason. It is
         // also Livewire persistent middleware (AppServiceProvider), so updates re-run it. (One alias() call: each
         // call replaces the aliases set before it.) `owner` guards the owner area (/owner), which has no school.
-        $middleware->alias(['school' => ResolveSchool::class, 'school.web' => SetSchoolTenant::class, 'owner' => EnsurePlatformOwner::class]);
+        // `module:<key>` answers 404 for a route of a module switched off in the current school, so it runs after
+        // the tenant middleware (route middleware follows the group's).
+        $middleware->alias([
+            'school' => ResolveSchool::class,
+            'school.web' => SetSchoolTenant::class,
+            'owner' => EnsurePlatformOwner::class,
+            'module' => RequireModule::class,
+        ]);
         $middleware->prependToPriorityList(SubstituteBindings::class, ResolveSchool::class);
         $middleware->prependToPriorityList(SubstituteBindings::class, SetSchoolTenant::class);
 

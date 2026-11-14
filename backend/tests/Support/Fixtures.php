@@ -7,6 +7,10 @@ namespace Tests\Support;
 use App\Platform\Authorization\PermissionRegistry;
 use App\Platform\Modules\ModuleManifest;
 use App\Platform\Modules\ModuleRegistry;
+use App\Platform\Settings\SchoolModules;
+use App\Platform\Settings\Settings;
+use App\Platform\Tenancy\CurrentSchool;
+use App\Platform\Ui\Navigation;
 use Illuminate\Support\Facades\Route;
 use LogicException;
 use Tests\Fixtures\Http\FixtureThingController;
@@ -82,6 +86,58 @@ final class Fixtures
         Route::middleware(['web', 'auth', 'school.web'])->prefix('s/{school:slug}/fixture')->group(function (): void {
             Route::livewire('things', FixtureTable::class)->middleware('can:fixture.things.view');
         });
+    }
+
+    /**
+     * The two switchable fixture modules (tests/Fixtures/Modules/Anchor and Annex) beside the real ones, for this
+     * test's application only: the permission registry, navigation, settings and module switches are rebound with
+     * them, and Annex's three web routes are registered as a module's routes are (tagged with its key):
+     *  - `annex.start`  /s/{school}/annex/start, its start route: annex.setup.manage and no `module:` (exempt);
+     *  - `annex.things` /s/{school}/annex/things, a kit screen (FixtureTable) behind `module:annex`;
+     *  - `annex.stray`  /s/{school}/annex/stray, the canary: a module route without `module:annex`.
+     * Separate from enable(), so the canaries and the role x route matrix there never see them.
+     */
+    public static function enableSwitchableModules(): void
+    {
+        if (! app()->runningUnitTests()) {
+            throw new LogicException('Fixtures can only be enabled while running tests.');
+        }
+
+        putenv('FIXTURES=1');
+
+        $manifests = [...ModuleRegistry::all(), ...self::switchableModules()];
+
+        $registry = new PermissionRegistry($manifests);
+        app()->instance(PermissionRegistry::class, $registry);
+        $registry->defineGates();
+        app()->instance(Navigation::class, new Navigation($manifests));
+        app()->scoped(Settings::class, fn (): Settings => new Settings(Settings::definitionsFrom($manifests), app(CurrentSchool::class)));
+        app()->scoped(SchoolModules::class, fn (): SchoolModules => new SchoolModules($manifests, app(CurrentSchool::class)));
+
+        Route::middleware(['web', 'auth', 'school.web'])->prefix('s/{school:slug}/annex')->metadata(['module' => 'annex'])->group(function (): void {
+            Route::get('start', fn (): string => 'start')->middleware('can:annex.setup.manage')->name('annex.start');
+            Route::livewire('things', FixtureTable::class)->middleware(['can:annex.view', 'module:annex'])->name('annex.things');
+            Route::get('stray', fn (): string => 'stray')->middleware('can:annex.view')->name('annex.stray');
+        });
+        // Names given after a route is added are looked up only once the collection refreshes them.
+        Route::getRoutes()->refreshNameLookups();
+    }
+
+    /**
+     * Manifests of the switchable fixture modules: Anchor, then Annex (which requires Anchor).
+     *
+     * @return list<ModuleManifest>
+     */
+    public static function switchableModules(): array
+    {
+        $manifests = [];
+
+        foreach (['Anchor', 'Annex'] as $name) {
+            $data = require SourceFile::root()."/tests/Fixtures/Modules/{$name}/module.php";
+            $manifests[] = ModuleManifest::fromArray(is_array($data) ? $data : []);
+        }
+
+        return $manifests;
     }
 
     public static function disable(): void

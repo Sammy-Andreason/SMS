@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Support;
 
 use App\Platform\Identity\Models\User;
+use App\Platform\Modules\ModuleManifest;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
 use Illuminate\Database\Eloquent\Factories\Factory;
@@ -134,6 +135,42 @@ final class RouteWalker
             self::schoolRoutes(),
             fn (Route $route): bool => self::declaresPermission($route) && self::runsTenantMiddleware($route),
         ));
+    }
+
+    /**
+     * What is wrong with the switchable modules' routes, as messages: every school route a switchable module
+     * registers (route metadata `module`, set where routes/web.php and routes/api.php load each module's file) runs
+     * `module:<its key>`, except the manifest's `switch.startRoute`, the page that switches the module on.
+     *
+     * @param  list<ModuleManifest>  $manifests
+     * @return list<string>
+     */
+    public static function moduleMiddlewareProblems(array $manifests): array
+    {
+        $switchable = [];
+        foreach ($manifests as $manifest) {
+            if ($manifest->isSwitchable()) {
+                $switchable[$manifest->key] = $manifest->switch['startRoute'] ?? null;
+            }
+        }
+
+        $problems = [];
+        foreach (self::schoolRoutes() as $route) {
+            $module = $route->getMetadata('module');
+
+            if (! is_string($module) || ! array_key_exists($module, $switchable)) {
+                continue;
+            }
+
+            $runsModule = in_array("module:{$module}", $route->gatherMiddleware(), true);
+            if (! $runsModule && $route->getName() !== $switchable[$module]) {
+                $problems[] = "/{$route->uri()} is a route of the switchable module [{$module}] without `module:{$module}`";
+            }
+        }
+
+        sort($problems);
+
+        return $problems;
     }
 
     /** Whether the route declares a permission through a `can:` middleware. */
