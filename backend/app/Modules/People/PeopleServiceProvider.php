@@ -14,6 +14,7 @@ use App\Modules\People\Models\Staff;
 use App\Modules\People\Models\StaffRole;
 use App\Modules\People\Models\Student;
 use App\Modules\People\Models\StudentEmergencyContact;
+use App\Modules\People\Models\StudentImport;
 use App\Modules\People\Models\StudentQuestionnaire;
 use App\Modules\People\Owner\CreateFirstAdmin;
 use App\Modules\People\Support\CidHasher;
@@ -66,6 +67,7 @@ class PeopleServiceProvider extends ServiceProvider
             'people.enrolment_placement' => EnrolmentPlacement::class,
             'people.student_emergency_contact' => StudentEmergencyContact::class,
             'people.student_questionnaire' => StudentQuestionnaire::class,
+            'people.student_import' => StudentImport::class,
         ]);
     }
 }
