@@ -54,6 +54,31 @@ it('allows only the five named SECURITY DEFINER functions', function () {
     expect(DefinerFunctions::LOOKUP_TABLES)->toHaveCount(5);
 });
 
+it('has exactly the five allowed definer functions now', function () {
+    // Set equality, not a subset: each of the five exists, owned by sms_definer, and nothing else does.
+    $names = dbStrings("select proname::text from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and prosecdef and proname not like 'fixture\\_%' order by 1");
+    $allowed = DefinerFunctions::ALLOWED;
+    sort($allowed);
+
+    expect($names)->toBe($allowed);
+});
+
+it('lets sms_definer read only the users columns owner_usage_counts needs', function () {
+    $can = fn (string $column): bool => dbRow("select has_column_privilege('sms_definer', 'users', ?, 'select') as ok", [$column])['ok'] === true;
+
+    expect($can('id'))->toBeTrue()
+        ->and($can('last_login_at'))->toBeTrue()
+        ->and($can('display_name'))->toBeFalse()
+        ->and($can('is_platform_owner'))->toBeFalse();
+});
+
+it('gives the owner functions counts and grant times only', function () {
+    $columns = fn (string $function): array => dbStrings('select unnest(proargnames)::text from pg_proc where proname = ? and prosecdef', [$function]);
+
+    expect($columns('owner_usage_counts'))->toBe(['school_id', 'students', 'staff', 'active_users'])
+        ->and($columns('support_grants_active'))->toBe(['school_id', 'expires_at']);
+});
+
 it('refuses to create a function or lookup outside the allow-lists', function () {
     expect(fn () => DefinerFunctions::create('sneaky_reader', '', 'integer', 'select 1'))
         ->toThrow(InvalidArgumentException::class);
