@@ -53,6 +53,12 @@ use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
 
+// The dates in these tests (joining on 2026-11-14, changing section on 2026-11-20, ...) are written for the day
+// they were written: the clock is held there, noon in Thimphu, so they keep meaning the same as time passes.
+beforeEach(function (): void {
+    http()->travelTo(CarbonImmutable::parse('2026-11-14 12:00:00', 'Asia/Thimphu'));
+});
+
 afterEach(function (): void {
     ActsInSchool::none();
 });
