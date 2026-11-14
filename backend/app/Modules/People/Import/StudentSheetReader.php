@@ -27,10 +27,10 @@ final class StudentSheetReader
     public const array DATE_COLUMNS = ['date_of_birth', 'application_date'];
 
     /**
-     * The most data rows one file may hold. The commit saves every row in one transaction, through Actions that each
-     * open savepoints, and its time per row grows with the transaction (measured 2026-11-15 on a laptop: 50 rows
-     * 0.8 s, 300 rows 4 to 13 s, 500 rows 16 to 60 s), so a file is kept within what CommitStudentImport's timeout allows. A larger school
-     * uploads one file per class or two.
+     * The most data rows one file may hold. The commit saves every row in one transaction, and its time per row
+     * still grows with the transaction (measured 2026-11-15 on a busy laptop, with the rows' Actions flat: 300 rows
+     * 4.6 to 12 s, 1000 rows 14 to 56 s), so a file is kept well within CommitStudentImport's timeout. A larger
+     * school uploads one file per class or two.
      */
     public const int MAX_ROWS = 300;
 
@@ -40,53 +40,54 @@ final class StudentSheetReader
     public function read(string $path): array
     {
         try {
-            return $this->readOrThrow($path);
-        } catch (Throwable) {
-            // openspout throws for anything it cannot open or parse (not a zip, no sheet, bad XML).
-            return ['errors' => [(string) __('people.import.error.unreadable')], 'rows' => []];
+            return ['errors' => [], 'rows' => $this->rows($path)];
+        } catch (UnreadableSheet $e) {
+            return ['errors' => $e->messages, 'rows' => []];
         }
     }
 
     /**
-     * @return array{errors: list<string>, rows: list<array{row: int, fields: array<string, string>}>}
+     * @return list<array{row: int, fields: array<string, string>}>
      */
-    private function readOrThrow(string $path): array
+    private function rows(string $path): array
     {
         // Empty rows are kept so the iterator's key is the sheet's own row number (the one Excel shows).
         $reader = new Reader(new Options(SHOULD_PRESERVE_EMPTY_ROWS: true));
-        $reader->open($path);
 
         try {
+            $reader->open($path);
+
             foreach ($reader->getSheetIterator() as $sheet) {
                 return $this->readSheet($sheet->getRowIterator());
             }
+        } catch (UnreadableSheet $e) {
+            throw $e;
+        } catch (Throwable) {
+            // openspout throws for anything it cannot open or parse (not a zip, no sheet, bad XML).
+            throw UnreadableSheet::unreadable();
         } finally {
             $reader->close();
         }
 
-        return ['errors' => [(string) __('people.import.error.unreadable')], 'rows' => []];
+        throw UnreadableSheet::unreadable();
     }
 
     /**
      * @param  iterable<int, Row>  $sheetRows
-     * @return array{errors: list<string>, rows: list<array{row: int, fields: array<string, string>}>}
+     * @return list<array{row: int, fields: array<string, string>}>
      */
     private function readSheet(iterable $sheetRows): array
     {
         $columns = null;
+        $dates = [];
         $rows = [];
 
         foreach ($sheetRows as $number => $row) {
             $cells = array_map(self::text(...), $row->cells);
 
             if ($columns === null) {
-                if (implode('', $cells) === '') {
-                    continue;
-                }
-
-                [$columns, $errors] = self::header($cells);
-                if ($errors !== []) {
-                    return ['errors' => $errors, 'rows' => []];
+                if (implode('', $cells) !== '') {
+                    [$columns, $dates] = self::header($cells);
                 }
 
                 continue;
@@ -95,7 +96,7 @@ final class StudentSheetReader
             $fields = [];
             foreach ($columns as $index => $column) {
                 $cell = $row->cells[$index] ?? null;
-                $fields[$column] = $cell !== null && in_array($column, self::DATE_COLUMNS, true) ? self::date($cell) : ($cells[$index] ?? '');
+                $fields[$column] = $cell !== null && isset($dates[$index]) ? self::date($cell) : ($cells[$index] ?? '');
             }
 
             if (implode('', $fields) === '') {
@@ -103,24 +104,25 @@ final class StudentSheetReader
             }
 
             if (count($rows) === self::MAX_ROWS) {
-                return ['errors' => [(string) __('people.import.error.too_many_rows', ['max' => self::MAX_ROWS])], 'rows' => []];
+                throw new UnreadableSheet([(string) __('people.import.error.too_many_rows', ['max' => self::MAX_ROWS])]);
             }
 
             $rows[] = ['row' => $number, 'fields' => $fields];
         }
 
-        if ($columns === null || $rows === []) {
-            return ['errors' => [(string) __('people.import.error.empty')], 'rows' => []];
+        if ($rows === []) {
+            throw new UnreadableSheet([(string) __('people.import.error.empty')]);
         }
 
-        return ['errors' => [], 'rows' => $rows];
+        return $rows;
     }
 
     /**
-     * The template column of each header cell (cell index => column), and what is wrong with the header.
+     * The template column of each header cell (cell index => column), and the indexes of the date columns. A
+     * header with a required column missing, an unknown or a repeated column is refused (UnreadableSheet).
      *
      * @param  array<int, string>  $cells
-     * @return array{array<int, string>, list<string>}
+     * @return array{array<int, string>, array<int, true>}
      */
     private static function header(array $cells): array
     {
@@ -151,7 +153,18 @@ final class StudentSheetReader
             }
         }
 
-        return [$columns, [...$missing, ...$errors]];
+        if ($missing !== [] || $errors !== []) {
+            throw new UnreadableSheet([...$missing, ...$errors]);
+        }
+
+        $dates = [];
+        foreach ($columns as $index => $column) {
+            if (in_array($column, self::DATE_COLUMNS, true)) {
+                $dates[$index] = true;
+            }
+        }
+
+        return [$columns, $dates];
     }
 
     /** The spreadsheet's letter for a 0-based column index: 0 is A, 26 is AA. */

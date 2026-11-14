@@ -375,14 +375,14 @@ function lockingSelects(Closure $callback): array
 // --- Shared fixtures of the student tests (in the current school) ---
 
 /**
- * The 2026 year (current, 1 Mar to 15 Dec) and class V (position 7).
+ * The 2026 year (current, 1 Mar to 15 Dec unless other dates are given) and class V (position 7).
  *
  * @return array{year: AcademicYear, five: SchoolClass}
  */
-function yearAndClassV(): array
+function yearAndClassV(string $startsOn = '2026-03-01', string $endsOn = '2026-12-15'): array
 {
     return [
-        'year' => AcademicYear::factory()->current()->create(['name' => '2026', 'starts_on' => '2026-03-01', 'ends_on' => '2026-12-15']),
+        'year' => AcademicYear::factory()->current()->create(['name' => '2026', 'starts_on' => $startsOn, 'ends_on' => $endsOn]),
         'five' => SchoolClass::factory()->create(['name' => 'V', 'position' => 7]),
     ];
 }

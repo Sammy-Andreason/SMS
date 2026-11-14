@@ -100,8 +100,7 @@ function importTempFiles(?string $prefix = null): string
 function importSetup(School $school): array
 {
     return inSchool($school, function (): array {
-        $year = AcademicYear::factory()->current()->create(['name' => '2026', 'starts_on' => '2026-01-01', 'ends_on' => '2026-12-31']);
-        $five = SchoolClass::factory()->create(['name' => 'V', 'position' => 7]);
+        ['year' => $year, 'five' => $five] = yearAndClassV('2026-01-01', '2026-12-31');
         $six = SchoolClass::factory()->create(['name' => 'VI', 'position' => 8]);
 
         return [
