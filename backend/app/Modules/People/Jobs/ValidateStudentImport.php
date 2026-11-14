@@ -14,6 +14,7 @@ use App\Modules\People\Models\StudentImport;
 use App\Modules\People\StudentImportStatus;
 use App\Platform\Tenancy\Jobs\Queues;
 use App\Platform\Tenancy\Jobs\SchoolJob;
+use App\Platform\Tenancy\SchoolClock;
 use Illuminate\Support\Facades\Storage;
 use Throwable;
 
@@ -38,18 +39,19 @@ final class ValidateStudentImport extends SchoolJob
         $this->onQueue(Queues::IMPORTS);
     }
 
-    public function handle(StudentSheetReader $reader, StudentRowValidator $validator): void
+    public function handle(StudentSheetReader $reader, StudentRowValidator $validator, SchoolClock $clock): void
     {
-        $import = StudentImport::query()->find($this->importId);
-
-        if ($import === null || $import->status !== StudentImportStatus::Validating) {
-            return;
-        }
-
         $disk = Storage::disk(StartStudentImport::DISK);
-        $path = StartStudentImport::path($import);
+        $path = StartStudentImport::pathFor($this->schoolId, $this->importId);
 
+        // The upload is deleted however this ends, also when the import is gone or no longer validating.
         try {
+            $import = StudentImport::query()->find($this->importId);
+
+            if ($import === null || $import->status !== StudentImportStatus::Validating) {
+                return;
+            }
+
             $read = $disk->exists($path) ? $reader->read($disk->path($path)) : ['errors' => [(string) __('people.import.error.unreadable')], 'rows' => []];
         } finally {
             $disk->delete($path);
@@ -64,8 +66,9 @@ final class ValidateStudentImport extends SchoolJob
         $rows = array_map(fn (array $row): ImportRow => new ImportRow($row['row'], $row['fields']), $read['rows']);
         $context = ImportContext::forRows($rows);
 
-        if ($context->year === null) {
-            self::markFailed($import, [1 => [(string) __('people.import.error.no_current_year')]]);
+        $yearProblem = ImportContext::yearProblem($context->year, $clock);
+        if ($yearProblem !== null) {
+            self::markFailed($import, [1 => [$yearProblem]]);
 
             return;
         }
@@ -88,11 +91,11 @@ final class ValidateStudentImport extends SchoolJob
             'status' => StudentImportStatus::Validated,
             'rows' => $read['rows'],
             'errors' => [],
-            'summary' => ['students' => count($rows), ...$context->guardianCounts()],
+            // The year the rows were checked against: the commit refuses if another year is current by then.
+            'summary' => ['students' => count($rows), ...$context->guardianCounts(), 'academic_year_id' => $context->year?->id],
         ])->save();
     }
 
-    /** Not left validating when the job dies (the screen would poll for ever). */
     public function failed(?Throwable $e): void
     {
         StoppedImport::fail($this->schoolId, $this->importId, StudentImportStatus::Validating);

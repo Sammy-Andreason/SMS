@@ -26,7 +26,7 @@ use Illuminate\Support\Carbon;
  * @property StudentImportStatus $status
  * @property list<array{row: int, fields: array<string, string>}>|null $rows the non-blank data rows, cells as text
  * @property array<int, list<string>> $errors row number (1 is the header row) => messages
- * @property array<string, int> $summary students, guardians_new, guardians_reused
+ * @property array<string, int|string|null> $summary students, guardians_new, guardians_reused, and the academic_year_id validated against
  * @property Carbon|null $committed_at
  * @property Carbon|null $expired_at when it was expired, not committed in time (ExpireStudentImports)
  * @property Carbon $created_at

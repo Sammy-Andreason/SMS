@@ -43,6 +43,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Livewire;
 use OpenSpout\Common\Entity\Row;
@@ -60,7 +61,32 @@ beforeEach(function (): void {
 
 afterEach(function (): void {
     ActsInSchool::none();
+    importTempFiles();
 });
+
+/**
+ * A new temporary .xlsx path, removed after the test (with the empty file tempnam() made for it); with no
+ * argument, removes every one made so far.
+ */
+function importTempFiles(?string $prefix = null): string
+{
+    /** @var list<string> $made */
+    static $made = [];
+
+    if ($prefix === null) {
+        foreach ($made as $file) {
+            @unlink($file);
+        }
+        $made = [];
+
+        return '';
+    }
+
+    $base = (string) tempnam(sys_get_temp_dir(), $prefix);
+    array_push($made, $base, $base.'.xlsx');
+
+    return $base.'.xlsx';
+}
 
 /**
  * In $school: a current 2026 year with V-A, V-B and VI-A.
@@ -131,7 +157,7 @@ function styledRow(array $cells): Row
 function xlsxFile(array $rows, ?array $header = null): string
 {
     $header ??= ImportTemplate::COLUMNS;
-    $path = tempnam(sys_get_temp_dir(), 'import-test-').'.xlsx';
+    $path = importTempFiles('import-test-');
 
     $writer = new Writer;
     $writer->openToFile($path);
@@ -590,7 +616,13 @@ it('shows row errors on the screen and the import button only when error-free', 
 
     $screen = Livewire::test(ImportStudents::class);
     $screen->set('file', $upload(xlsxFile([importRow(['father_phone' => '1234'])])));
+    $temporary = $screen->get('file');
+    expect($temporary)->toBeInstanceOf(TemporaryUploadedFile::class);
+    assert($temporary instanceof TemporaryUploadedFile);
+    expect($temporary->exists())->toBeTrue();
     $screen->call('checkFile');
+    // Livewire's own copy of the upload holds CIDs too: gone once the import has it.
+    expect($temporary->exists())->toBeFalse();
     $screen->assertSee(columnError('father_phone', 'people.guardian.phone_invalid'));
     $screen->assertDontSee(trans_choice('people.import.commit', 1, ['count' => 1]));
 
@@ -638,7 +670,7 @@ it('serves the template with the exact header row', function (): void {
     Livewire::test(ImportStudents::class)->call('downloadTemplate')->assertFileDownloaded(ImportTemplate::FILENAME);
 
     $response = ImportTemplate::download();
-    $path = tempnam(sys_get_temp_dir(), 'template-').'.xlsx';
+    $path = importTempFiles('template-');
     ob_start();
     $response->sendContent();
     file_put_contents($path, (string) ob_get_clean());
@@ -940,7 +972,8 @@ it('expires an import not committed within 7 days, purging its rows, in its own 
     $expired = [StudentImportStatus::Failed, true, true];
     expect($state($a, $old))->toBe($expired)
         ->and(inSchool($a, fn () => importErrors($old->refresh())))->toBe([1 => [__('people.import.error.expired')]])
-        ->and($state($a, $oldFailed))->toBe($expired)
+        // Failed with its row errors and holding nothing: its errors are kept.
+        ->and($state($a, $oldFailed))->toBe([StudentImportStatus::Failed, true, false])
         ->and($state($a, $committed))->toBe([StudentImportStatus::Committed, true, false])
         ->and($state($a, $fresh))->toBe([StudentImportStatus::Validated, false, false])
         ->and($state($b, $otherSchool))->toBe([StudentImportStatus::Validated, false, false]);
@@ -983,4 +1016,109 @@ it('says how many students a file may hold before anything is uploaded', functio
     $screen = Livewire::test(ImportStudents::class);
     $screen->assertSee(__('people.import.template_hint', ['max' => StudentSheetReader::MAX_ROWS]));
     expect(__('people.import.template_hint', ['max' => StudentSheetReader::MAX_ROWS]))->toContain((string) StudentSheetReader::MAX_ROWS);
+});
+
+it('expires a stuck import too, deleting its rows and any upload left on disk', function (): void {
+    [$a] = twoSchools();
+    importSetup($a);
+
+    $stuck = function (StudentImportStatus $status, ?array $rows, bool $file) use ($a): StudentImport {
+        return inSchool($a, function () use ($status, $rows, $file): StudentImport {
+            $import = StudentImport::factory()->create(['status' => $status, 'rows' => $rows]);
+            if ($file) {
+                Storage::disk(StartStudentImport::DISK)->put(StartStudentImport::path($import), 'the upload');
+            }
+
+            return $import;
+        });
+    };
+    $committing = $stuck(StudentImportStatus::Committing, [['row' => 2, 'fields' => ['cid' => '11900000001']]], false);
+    $validating = $stuck(StudentImportStatus::Validating, null, true);
+    // Failed with its row errors, holding nothing: left as it is.
+    $failed = inSchool($a, fn (): StudentImport => StudentImport::factory()->create(['status' => StudentImportStatus::Failed, 'rows' => null, 'errors' => [2 => ['a row error']]]));
+
+    http()->travel(8)->days();
+    inSchool($a, fn () => ExpireStudentImports::dispatch());
+
+    foreach ([$committing, $validating] as $import) {
+        inSchool($a, fn () => $import->refresh());
+        expect([$import->status, $import->rows, $import->expired_at !== null, importErrors($import)])
+            ->toBe([StudentImportStatus::Failed, null, true, [1 => [__('people.import.error.expired')]]])
+            ->and(Storage::disk(StartStudentImport::DISK)->exists(StartStudentImport::path($import)))->toBeFalse();
+    }
+    inSchool($a, fn () => $failed->refresh());
+    expect([importErrors($failed), $failed->expired_at])->toBe([[2 => ['a row error']], null]);
+});
+
+it('deletes the upload when a validation job dies or finds its import no longer validating', function (): void {
+    [$a] = twoSchools();
+    importSetup($a);
+    $disk = Storage::disk(StartStudentImport::DISK);
+
+    [$dying, $done] = inSchool($a, fn (): array => [
+        StudentImport::factory()->create(['status' => StudentImportStatus::Validating, 'rows' => null]),
+        StudentImport::factory()->create(['status' => StudentImportStatus::Failed, 'rows' => null]),
+    ]);
+    foreach ([$dying, $done] as $import) {
+        $disk->put(StartStudentImport::path($import), 'the upload');
+    }
+    [$dyingJob, $doneJob] = inSchool($a, fn (): array => [new ValidateStudentImport($dying->id), new ValidateStudentImport($done->id)]);
+
+    app(CurrentSchool::class)->clear();
+    $dyingJob->failed(new RuntimeException('worker killed'));
+    inSchool($a, fn () => app()->call($doneJob->handle(...)));
+
+    expect($disk->exists(StartStudentImport::path($dying)))->toBeFalse()
+        ->and($disk->exists(StartStudentImport::path($done)))->toBeFalse()
+        ->and(inSchool($a, fn () => $dying->refresh()->status))->toBe(StudentImportStatus::Failed);
+});
+
+it('refuses to validate or commit once the current year has ended, and enrols from the first day of a year not yet begun', function (): void {
+    [$a, $b] = twoSchools();
+    importSetup($a);
+    $ended = [1 => [__('people.import.error.year_ended')]];
+
+    // Validated in November, committed after the year's last day.
+    $late = uploadImport($a, [importRow()]);
+    http()->travelTo(CarbonImmutable::parse('2027-01-05 12:00:00', 'Asia/Thimphu'));
+    expect(importErrors(commitImport($a, $late)))->toBe($ended);
+    // And uploaded after it.
+    expect(importErrors(uploadImport($a, [importRow()])))->toBe($ended);
+    expect(inSchool($a, fn () => Student::query()->count()))->toBe(0);
+
+    // A current year that starts after today: the joining date is its first day.
+    http()->travelTo(CarbonImmutable::parse('2026-11-14 12:00:00', 'Asia/Thimphu'));
+    inSchool($b, function (): void {
+        $year = AcademicYear::factory()->current()->create(['starts_on' => '2027-01-01', 'ends_on' => '2027-12-31']);
+        sectionIn($year, SchoolClass::factory()->create(['name' => 'V']), 'A');
+    });
+    commitImport($b, uploadImport($b, [importRow(['admission_no' => 'Y-1'])]));
+    expect(inSchool($b, fn () => Enrolment::query()->sole()->joined_on->toDateString()))->toBe('2027-01-01');
+});
+
+it('refuses to commit when the current year changed after validation', function (): void {
+    [$a] = twoSchools();
+    $setup = importSetup($a);
+
+    $import = uploadImport($a, [importRow()]);
+    expect($import->summary['academic_year_id'] ?? null)->toBe($setup['year']->id);
+
+    inSchool($a, function () use ($setup): void {
+        $setup['year']->forceFill(['status' => 'closed'])->save();
+        $next = AcademicYear::factory()->current()->create(['starts_on' => '2027-01-01', 'ends_on' => '2027-12-31']);
+        sectionIn($next, $setup['five'], 'A');
+    });
+
+    expect(importErrors(commitImport($a, $import)))->toBe([1 => [__('people.import.error.year_changed')]])
+        ->and(inSchool($a, fn () => Student::query()->count()))->toBe(0);
+});
+
+it('reads a bare number in a date column as an Excel date only when the cell is a number', function (): void {
+    [$a] = twoSchools();
+    importSetup($a);
+
+    $import = uploadImport($a, [importRow(['date_of_birth' => '2015']), importRow(['date_of_birth' => '42065'])]);
+
+    $invalid = [columnError('date_of_birth', 'people.student.date_of_birth_invalid')];
+    expect(importErrors($import))->toBe([2 => $invalid, 3 => $invalid]);
 });

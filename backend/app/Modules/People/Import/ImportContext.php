@@ -13,8 +13,10 @@ use App\Modules\School\Models\Section;
 use App\Modules\School\SectionStatus;
 use App\Platform\Http\FieldError;
 use App\Platform\Http\FieldInput;
+use App\Platform\Tenancy\SchoolClock;
 use Closure;
 use Illuminate\Database\Eloquent\Builder;
+use SensitiveParameter;
 
 /**
  * What the validation of one import file needs to know, read once for the whole file and only from the current
@@ -104,6 +106,20 @@ final class ImportContext
         return $context;
     }
 
+    /**
+     * Why rows cannot go into $year (the current year) today, as the import's header-row message, or null when they
+     * can: there is no current year, or the school's today is after its last day (the new year must be made current
+     * first). A today before its first day is fine: the joining date is then its first day (AcademicYear::clamp).
+     */
+    public static function yearProblem(?AcademicYear $year, SchoolClock $clock): ?string
+    {
+        return match (true) {
+            $year === null => (string) __('people.import.error.no_current_year'),
+            $clock->today()->toDateString() > $year->ends_on->toDateString() => (string) __('people.import.error.year_ended'),
+            default => null,
+        };
+    }
+
     /** The school's current academic year, if it has one. */
     public static function currentYear(): ?AcademicYear
     {
@@ -147,7 +163,7 @@ final class ImportContext
      * For a UNIQUE column's value (the CID as stored): the earlier row of the file with it, else null and this row
      * is remembered.
      */
-    public function earlierRow(string $column, string $value, int $row): ?int
+    public function earlierRow(string $column, #[SensitiveParameter] string $value, int $row): ?int
     {
         $key = $column === 'cid' ? CidHasher::hash($value) : $value;
 
@@ -161,7 +177,7 @@ final class ImportContext
     }
 
     /** Whether a student of this school already has this UNIQUE column's value (the CID as stored). */
-    public function taken(string $column, string $value): bool
+    public function taken(string $column, #[SensitiveParameter] string $value): bool
     {
         return isset($this->taken[$column][$column === 'cid' ? CidHasher::hash($value) : $value]);
     }
@@ -175,7 +191,7 @@ final class ImportContext
      *
      * @return array{key: string|null, mismatch: 'phone'|'cid'|null}
      */
-    public function guardian(?string $phone, ?string $email, ?string $cid): array
+    public function guardian(?string $phone, ?string $email, #[SensitiveParameter] ?string $cid): array
     {
         $given = ['phone' => $phone, 'email' => $email, 'cid_hash' => $cid === null ? null : CidHasher::hash($cid)];
         $by = [];
@@ -281,7 +297,7 @@ final class ImportContext
         return $taken;
     }
 
-    private static function cidHash(string $value): ?string
+    private static function cidHash(#[SensitiveParameter] string $value): ?string
     {
         $cid = self::parsed(fn (FieldError $e): ?string => CidHasher::parse($value, $e));
 

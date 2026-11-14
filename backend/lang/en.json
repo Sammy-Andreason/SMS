@@ -748,5 +748,7 @@
     "people.import.more": "…and :count more rows with errors.",
     "people.students.import": "Import students",
     "people.import.error.guardian_required": "Give at least one parent or guardian (father, mother or guardian) with a name and a mobile number or email.",
-    "people.import.error.expired": "This import was not confirmed within 7 days, so its rows were deleted. Upload the file again."
+    "people.import.error.expired": "This import was not confirmed within 7 days, so its rows were deleted. Upload the file again.",
+    "people.import.error.year_ended": "The current year has ended. Make the new year current first.",
+    "people.import.error.year_changed": "Another academic year has been made current since this file was checked. Upload the file again."
 }

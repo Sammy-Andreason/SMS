@@ -6,8 +6,6 @@ namespace App\Modules\People\Import;
 
 use App\Modules\People\Dzongkhag;
 use App\Modules\People\GuardianRole;
-use DateTimeImmutable;
-use DateTimeZone;
 
 /**
  * One data row of the student import, read the same way by the validator and by the commit: its cells by template
@@ -27,8 +25,8 @@ final readonly class ImportRow
     }
 
     /**
-     * SaveStudent's fields: the cells as given, except dates as Y-m-d (DD/MM/YYYY turned round, an Excel serial
-     * converted; anything else is left for FieldInput::date to refuse), the gender in lower case, and a dzongkhag
+     * SaveStudent's fields: the cells as given, except dates as Y-m-d (DD/MM/YYYY turned round; anything else is
+     * left for FieldInput::date to refuse), the gender in lower case, and a dzongkhag
      * written as its name ("Samdrup Jongkhar") as its code.
      *
      * @return array<string, string>
@@ -111,17 +109,13 @@ final readonly class ImportRow
     }
 
     /**
-     * DD/MM/YYYY (or D/M/YYYY) as YYYY-MM-DD, and an Excel date serial (a date in a cell with no date format reads
-     * as the number of days since 30 December 1899, Excel's 1900 date system) too; anything else as it is.
+     * DD/MM/YYYY (or D/M/YYYY) as YYYY-MM-DD; anything else as it is. (An Excel date, or a number in a date cell,
+     * is already Y-m-d: StudentSheetReader.)
      */
     private static function date(string $value): string
     {
         if (preg_match('#^(\d{1,2})/(\d{1,2})/(\d{4})$#', $value, $m) === 1) {
             return sprintf('%04d-%02d-%02d', (int) $m[3], (int) $m[2], (int) $m[1]);
-        }
-
-        if (preg_match('/^\d{1,5}$/', $value) === 1 && (int) $value > 0) {
-            return (new DateTimeImmutable('1899-12-30', new DateTimeZone('UTC')))->modify('+'.(int) $value.' days')->format('Y-m-d');
         }
 
         return $value;

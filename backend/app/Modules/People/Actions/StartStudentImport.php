@@ -60,6 +60,12 @@ final readonly class StartStudentImport
     /** Where the import's upload waits for validation, on DISK. */
     public static function path(StudentImport $import): string
     {
-        return "imports/{$import->school_id}/{$import->id}.xlsx";
+        return self::pathFor($import->school_id, $import->id);
+    }
+
+    /** The same path from the ids alone (a job whose import may be gone). */
+    public static function pathFor(string $schoolId, string $importId): string
+    {
+        return "imports/{$schoolId}/{$importId}.xlsx";
     }
 }

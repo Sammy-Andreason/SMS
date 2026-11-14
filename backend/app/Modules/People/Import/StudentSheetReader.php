@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\Modules\People\Import;
 
+use DateTimeImmutable;
 use DateTimeInterface;
+use DateTimeZone;
 use OpenSpout\Common\Entity\Cell;
 use OpenSpout\Common\Entity\Row;
 use OpenSpout\Reader\XLSX\Options;
@@ -21,6 +23,9 @@ use Throwable;
  */
 final class StudentSheetReader
 {
+    /** The columns that hold a date. */
+    public const array DATE_COLUMNS = ['date_of_birth', 'application_date'];
+
     /**
      * The most data rows one file may hold. The commit saves every row in one transaction, through Actions that each
      * open savepoints, and its time per row grows with the transaction (measured 2026-11-15 on a laptop: 50 rows
@@ -89,7 +94,8 @@ final class StudentSheetReader
 
             $fields = [];
             foreach ($columns as $index => $column) {
-                $fields[$column] = $cells[$index] ?? '';
+                $cell = $row->cells[$index] ?? null;
+                $fields[$column] = $cell !== null && in_array($column, self::DATE_COLUMNS, true) ? self::date($cell) : ($cells[$index] ?? '');
             }
 
             if (implode('', $fields) === '') {
@@ -157,6 +163,22 @@ final class StudentSheetReader
         }
 
         return $letter;
+    }
+
+    /**
+     * A date column's cell as text: a number cell is an Excel date serial (a date typed into a cell with no date
+     * format: days since 30 December 1899, Excel's 1900 date system), as Y-m-d; any other cell as text() reads it,
+     * so "2015" typed as text stays "2015" (and is refused).
+     */
+    private static function date(Cell $cell): string
+    {
+        $value = $cell->getValue();
+
+        if ((is_int($value) || is_float($value)) && $value >= 1 && $value < 2958466 && floor((float) $value) === (float) $value) {
+            return (new DateTimeImmutable('1899-12-30', new DateTimeZone('UTC')))->modify('+'.(int) $value.' days')->format('Y-m-d');
+        }
+
+        return self::text($cell);
     }
 
     /** A cell as the import reads it: trimmed text, a whole number without ".0", a date as Y-m-d. */

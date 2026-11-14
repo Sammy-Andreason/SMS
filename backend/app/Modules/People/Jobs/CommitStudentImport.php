@@ -25,7 +25,8 @@ use Throwable;
  * SaveStudentGuardians, EnrolStudent) into its section of the current year, joining on the school's today kept
  * within that year (AcademicYear::clamp). Then the stored rows are purged and the import is committed.
  *
- * Refused (nothing saved, the import failed, rows purged): no current year any more (on the header row), or a row
+ * Refused (nothing saved, the import failed, rows purged): no current year any more, the school's today past its
+ * last day, or another year current than the one the rows were validated against (each on the header row), or a row
  * an Action refuses (on that row; everything before it is rolled back too).
  */
 final class CommitStudentImport extends SchoolJob
@@ -54,8 +55,10 @@ final class CommitStudentImport extends SchoolJob
             }
 
             $year = ImportContext::currentYear();
-            if ($year === null) {
-                self::markFailed($import, [1 => [(string) __('people.import.error.no_current_year')]]);
+            $yearProblem = ImportContext::yearProblem($year, $clock)
+                ?? ($year?->id !== ($import->summary['academic_year_id'] ?? null) ? (string) __('people.import.error.year_changed') : null);
+            if ($year === null || $yearProblem !== null) {
+                self::markFailed($import, [1 => [$yearProblem ?? (string) __('people.import.error.no_current_year')]]);
 
                 return;
             }
