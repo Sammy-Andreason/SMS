@@ -19,6 +19,7 @@ use App\Modules\School\SectionStatus;
 use App\Platform\Http\FieldError;
 use App\Platform\Tenancy\CurrentSchool;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -39,7 +40,8 @@ use Illuminate\Support\Str;
  * refusals, writing nothing, for a screen to confirm with.
  *
  * Racing writes: an EnrolStudent into $to for a student being promoted makes the insert here fail on the
- * one-enrolment-per-year index, and the whole run rolls back with that database error; run it again. A student
+ * one-enrolment-per-year index, and the whole run rolls back, refused with a FieldError on 'promotion' (something
+ * changed meanwhile: check again, then run it again). A student
  * marked as left at the same instant may still be promoted (their status is read without a lock, because locking
  * student rows here would deadlock against that save).
  */
@@ -61,46 +63,51 @@ final readonly class PromoteYear
         $endsOn = $from->ends_on->toDateString();
         $startsOn = $checked['on']->toDateString();
 
-        return DB::transaction(function () use ($from, $to, $checked, $targetClass, $endsOn, $startsOn): PromotionResult {
-            // Share locks: a section voided at the same moment is either seen here or waits for this run.
-            if (Section::query()->whereIn('id', array_keys($targetClass))->sharedLock()->get()->contains(fn (Section $section): bool => $section->status !== SectionStatus::Active)) {
-                throw new FieldError('map', 'people.promotion.section_void');
-            }
-
-            $plan = self::plan($from, $to, $checked['map'], $checked['except'], lock: true);
-
-            foreach ($plan['moves'] as $move) {
-                $enrolment = $move->enrolment;
-                $placement = $move->placement;
-                $enrolment->fill(['status' => EnrolmentStatus::Completed, 'left_on' => $endsOn])->save();
-
-                if ($placement->ends_on === null || $placement->ends_on->toDateString() !== $endsOn) {
-                    $placement->fill(['ends_on' => $endsOn])->save();
+        try {
+            return DB::transaction(function () use ($from, $to, $checked, $targetClass, $endsOn, $startsOn): PromotionResult {
+                // Share locks: a section voided at the same moment is either seen here or waits for this run.
+                if (Section::query()->whereIn('id', array_keys($targetClass))->sharedLock()->get()->contains(fn (Section $section): bool => $section->status !== SectionStatus::Active)) {
+                    throw new FieldError('map', 'people.promotion.section_void');
                 }
 
-                // A completed enrolment keeps no open placement. One that is still open starts after the year's
-                // last day (the one covering that day was just ended), so it ends on its own first day.
-                foreach (EnrolmentPlacement::query()->where('enrolment_id', $enrolment->id)->whereNull('ends_on')->get() as $stray) {
-                    $stray->fill(['ends_on' => max($endsOn, $stray->starts_on->toDateString())])->save();
+                $plan = self::plan($from, $to, $checked['map'], $checked['except'], lock: true);
+
+                foreach ($plan['moves'] as $move) {
+                    $enrolment = $move->enrolment;
+                    $placement = $move->placement;
+                    $enrolment->fill(['status' => EnrolmentStatus::Completed, 'left_on' => $endsOn])->save();
+
+                    if ($placement->ends_on === null || $placement->ends_on->toDateString() !== $endsOn) {
+                        $placement->fill(['ends_on' => $endsOn])->save();
+                    }
+
+                    // A completed enrolment keeps no open placement. One that is still open starts after the year's
+                    // last day (the one covering that day was just ended), so it ends on its own first day.
+                    foreach (EnrolmentPlacement::query()->where('enrolment_id', $enrolment->id)->whereNull('ends_on')->get() as $stray) {
+                        $stray->fill(['ends_on' => max($endsOn, $stray->starts_on->toDateString())])->save();
+                    }
+
+                    $next = Enrolment::query()->create([
+                        'student_id' => $enrolment->student_id,
+                        'academic_year_id' => $to->id,
+                        'class_id' => $targetClass[$move->toSectionId],
+                        'status' => EnrolmentStatus::Active,
+                        'joined_on' => $startsOn,
+                    ]);
+
+                    EnrolmentPlacement::query()->create([
+                        'enrolment_id' => $next->id,
+                        'section_id' => $move->toSectionId,
+                        'starts_on' => $startsOn,
+                    ]);
                 }
 
-                $next = Enrolment::query()->create([
-                    'student_id' => $enrolment->student_id,
-                    'academic_year_id' => $to->id,
-                    'class_id' => $targetClass[$move->toSectionId],
-                    'status' => EnrolmentStatus::Active,
-                    'joined_on' => $startsOn,
-                ]);
-
-                EnrolmentPlacement::query()->create([
-                    'enrolment_id' => $next->id,
-                    'section_id' => $move->toSectionId,
-                    'starts_on' => $startsOn,
-                ]);
-            }
-
-            return PromotionResult::of($plan['moves'], $plan['skipped']);
-        });
+                return PromotionResult::of($plan['moves'], $plan['skipped']);
+            });
+        } catch (UniqueConstraintViolationException) {
+            // Another save enrolled a student of this run into $to meanwhile; nothing was kept.
+            throw new FieldError('promotion', 'people.promotion.changed_meanwhile');
+        }
     }
 
     /**

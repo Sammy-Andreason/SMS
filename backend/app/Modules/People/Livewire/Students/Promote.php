@@ -129,6 +129,11 @@ class Promote extends Component
             return;
         }
 
+        // Leaving the map: only students still to be promoted can be kept back (a changed map drops the others).
+        if ($this->step === self::stepOf('map')) {
+            $this->except = array_values(array_intersect($this->except, array_keys($this->preview(false)->promoted)));
+        }
+
         $this->step++;
 
         if ($this->step === self::stepOf('map') && $this->mappedFor !== $this->fromYear.'|'.$this->toYear) {
@@ -180,8 +185,13 @@ class Promote extends Component
         }, fields: self::FIELDS);
 
         if ($result === null) {
-            // Back to the step that owns the refused field.
-            $this->step = self::stepOf($this->refusedField === 'map' ? 'map' : 'years');
+            // Back to the step that owns the refused field; a refusal of the run itself (something changed
+            // meanwhile, on the form) stays here, to confirm again.
+            $this->step = self::stepOf(match ($this->refusedField) {
+                'map' => 'map',
+                'formError' => 'confirm',
+                default => 'years',
+            });
 
             return;
         }

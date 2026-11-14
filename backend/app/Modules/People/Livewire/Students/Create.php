@@ -206,21 +206,18 @@ class Create extends Component
     }
 
     /**
-     * Sections a new student can join (owner decision O24): not void, in the school's current year or in an upcoming
-     * one (not closed, starting after today: admission season before the year starts). A past or closed year's are
-     * not offered. The date joined must fall within the section's year (EnrolStudent's rule, on joined_on).
+     * Sections a new student can join (owner decision O24): not void, in a year that is not closed: the current
+     * year, an upcoming one (admission season before the year starts), or one that has begun but is not switched
+     * to current yet. A closed year's are not offered (EnrolStudent refuses them too). The date joined must fall
+     * within the section's year (EnrolStudent's rule, on joined_on).
      *
      * @return Builder<Section>
      */
     private static function offeredSections(): Builder
     {
-        $today = app(SchoolClock::class)->today()->toDateString();
-
         return Section::query()
             ->where('status', SectionStatus::Active)
-            ->whereHas('academicYear', fn (Builder $year) => $year->where(fn (Builder $open) => $open
-                ->where('status', AcademicYearStatus::Current)
-                ->orWhere(fn (Builder $upcoming) => $upcoming->where('status', '!=', AcademicYearStatus::Closed)->where('starts_on', '>', $today))));
+            ->whereHas('academicYear', fn (Builder $year) => $year->open());
     }
 
     /** @return array<string, string> section id => "2026 · V · A": the current year's first, then by year, in the classes' order */

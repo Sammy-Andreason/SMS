@@ -30,6 +30,7 @@ use App\Modules\People\Models\StudentQuestionnaire;
 use App\Modules\People\PromotionSkip;
 use App\Modules\People\Questionnaires\Nps2027;
 use App\Modules\People\StudentStatus;
+use App\Modules\School\AcademicYearStatus;
 use App\Modules\School\Actions\VoidSection;
 use App\Modules\School\Models\AcademicYear;
 use App\Modules\School\Models\SchoolClass;
@@ -46,6 +47,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 use Livewire\Component;
+use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
@@ -707,12 +709,13 @@ it('refuses one contact given for two parents of the same student, on the add fo
     expect(GuardianStudent::query()->where('student_id', $student->id)->get()->map(fn (GuardianStudent $link): ?string => $link->role?->value)->all())->toBe(['father']);
 });
 
-it('offers the current and upcoming years\' sections on the add form, labelled by year, and admits into an upcoming one (O24)', function (): void {
+it('offers every year\'s sections but a closed year\'s on the add form, labelled by year, and admits into an upcoming one (O24, fix N1)', function (): void {
     [$a] = twoSchools();
     $s = studentScreenSetup($a);
     [$upcoming, $past, $closed] = inSchool($a, function () use ($s): array {
         $next = AcademicYear::factory()->create(['name' => '2027', 'starts_on' => '2027-01-01', 'ends_on' => '2027-12-31']);
-        // Not closed, not current, but already over (never made current): not a year to admit into.
+        // Not closed and not current, already started (never made current): still offered, as a year that has
+        // begun before the admin switches it to current is.
         $over = AcademicYear::factory()->create(['name' => '2025', 'starts_on' => '2025-01-01', 'ends_on' => '2025-12-31']);
         $shut = AcademicYear::factory()->closed()->create(['name' => '2024', 'starts_on' => '2024-01-01', 'ends_on' => '2024-12-31']);
 
@@ -723,16 +726,20 @@ it('offers the current and upcoming years\' sections on the add form, labelled b
     $form = studentScreenWalk($s['va'])->call('next')
         ->set('emergencyContacts.0.name', 'Ugyen')->set('emergencyContacts.0.phone', '77112200')->call('next')->assertSet('step', 5);
     $sections = $form->viewData('sections');
-    // The current year's first, then the upcoming year's; each labelled with its year.
+    // The current year's first, then the others that are not closed, by year; each labelled with its year.
     expect(is_array($sections) ? $sections : [])->toBe([
-        $s['va']->id => '2026 · V · A', $s['vb']->id => '2026 · V · B', $s['via']->id => '2026 · VI · A', $upcoming->id => '2027 · V · Y2027',
+        $s['va']->id => '2026 · V · A', $s['vb']->id => '2026 · V · B', $s['via']->id => '2026 · VI · A',
+        $past->id => '2025 · V · Y2025', $upcoming->id => '2027 · V · Y2027',
     ]);
 
-    // A past or closed year's section, forged, is refused and enrols nobody.
-    foreach ([$past, $closed] as $forged) {
-        $form->set('section', $forged->id)->set('joinedOn', $forged->id === $past->id ? '2025-06-01' : '2024-06-01')->call('next')->assertSet('step', 5);
-        expect(livewireErrors($form)->first('section'))->toBe(__('people.admission.section_required'));
-    }
+    // A closed year's section, forged, is refused and enrols nobody.
+    $form->set('section', $closed->id)->set('joinedOn', '2024-06-01')->call('next')->assertSet('step', 5);
+    expect(livewireErrors($form)->first('section'))->toBe(__('people.admission.section_required'));
+
+    // The year not switched to current takes a date within it.
+    $form->set('section', $past->id)->set('joinedOn', '2025-06-01')->call('next')->assertSet('step', 6);
+    $form->assertHasNoErrors();
+    $form->call('back');
 
     // Choosing the upcoming year's section moves today's date to the start of that year.
     $form->set('section', $upcoming->id)->assertSet('joinedOn', '2027-01-01');
@@ -811,6 +818,30 @@ it('lists the students not enrolled in the year, and no other school\'s (fix I4)
         ->and(studentScreenNames(Livewire::withQueryParams(['enrolment' => 'junk'])->test(StudentIndex::class)))->toBe(['Enrolled One']);
 });
 
+it('lists the students not enrolled in a year other than the current one, and the enrolled again once the choice is cleared (R1)', function (): void {
+    [$a] = twoSchools();
+    $s = studentScreenSetup($a);
+    $next = inSchool($a, function () use ($s): AcademicYear {
+        $next = AcademicYear::factory()->create(['name' => '2027', 'starts_on' => '2027-01-01', 'ends_on' => '2027-12-31']);
+        app(EnrolStudent::class)->handle(Student::factory()->create(['first_name' => 'This', 'last_name' => 'Year', 'admission_no' => 'N-1']), $s['va'], CarbonImmutable::parse('2026-03-01'));
+        app(EnrolStudent::class)->handle(Student::factory()->create(['first_name' => 'Next', 'last_name' => 'Year', 'admission_no' => 'N-2']), sectionIn($next, $s['six'], 'A'), CarbonImmutable::parse('2027-01-01'));
+
+        return $next;
+    });
+    ActsInSchool::setupAdmin($a);
+
+    $index = Livewire::withQueryParams(['year' => $next->id, 'enrolment' => 'none'])->test(StudentIndex::class)->assertSet('year', $next->id);
+    expect(studentScreenNames($index))->toBe(['This Year']);
+
+    // Cleared: that year's enrolled students, the year kept.
+    $index->set('enrolment', '')->assertSet('year', $next->id);
+    expect(studentScreenNames($index))->toBe(['Next Year']);
+
+    // And the other way round, chosen after the year.
+    $index->set('enrolment', 'none');
+    expect(studentScreenNames($index))->toBe(['This Year']);
+});
+
 it('changes section from the screen as a dated placement', function (): void {
     [$a] = twoSchools();
     $s = studentScreenSetup($a);
@@ -834,7 +865,7 @@ it('changes section from the screen as a dated placement', function (): void {
     // Only the other sections of the student's own year and class are offered.
     $sections = $screen->viewData('sections');
     expect(is_array($sections) ? array_keys($sections) : [])->toBe([$s['vb']->id]);
-    expect(fn () => $screen->set('enrolmentId', (string) Str::uuid7()))->toThrow(Exception::class);
+    expect(fn () => $screen->set('enrolmentId', (string) Str::uuid7()))->toThrow(CannotUpdateLockedPropertyException::class);
 
     // Refusals show under their field and change nothing.
     $screen->set('section', $s['via']->id)->set('changeOn', '2026-11-20')->call('save')->assertHasErrors(['section']);
@@ -869,12 +900,14 @@ it('lets only a school admin change a student\'s section in a closed year, at th
     $s = studentScreenSetup($a);
     $admin = ActsInSchool::userWithRole($a, Role::SchoolAdmin);
     [$closedA, $closedB, $student, $enrolment, $current] = inSchool($a, function () use ($s): array {
-        $year = AcademicYear::factory()->closed()->create(['name' => '2025', 'starts_on' => '2025-01-01', 'ends_on' => '2025-12-31']);
+        $year = AcademicYear::factory()->create(['name' => '2025', 'starts_on' => '2025-01-01', 'ends_on' => '2025-12-31']);
         $ca = Section::factory()->create(['academic_year_id' => $year->id, 'class_id' => $s['five']->id, 'name' => 'A']);
         $cb = Section::factory()->create(['academic_year_id' => $year->id, 'class_id' => $s['five']->id, 'name' => 'B']);
         // Still active in last year's section (not promoted), so the closed year's enrolment is the one to change.
+        // Enrolled before the year closed: a closed year takes no enrolments (fix N2).
         $student = Student::factory()->create(['first_name' => 'Last', 'last_name' => 'Year']);
         $enrolment = app(EnrolStudent::class)->handle($student, $ca, CarbonImmutable::parse('2025-03-01'));
+        $year->forceFill(['status' => AcademicYearStatus::Closed])->save();
         $now = app(EnrolStudent::class)->handle(Student::factory()->create(), $s['va'], CarbonImmutable::parse('2026-03-01'));
 
         return [$ca, $cb, $student, $enrolment, $now];
@@ -1038,4 +1071,90 @@ it('suggests the map again after sections are copied on a second visit to the se
 
     $sixA = Section::query()->where('academic_year_id', $next->id)->where('class_id', $s['six']->id)->where('name', 'A')->firstOrFail();
     $page->assertSet("map.{$s['va']->id}", $sixA->id);
+});
+
+it('refuses to enrol into a closed year, for everyone, in the Action and the add form\'s dry run (fix N2)', function (): void {
+    [$a] = twoSchools();
+    $s = studentScreenSetup($a);
+    $closed = inSchool($a, function () use ($s): Section {
+        $year = AcademicYear::factory()->closed()->create(['name' => '2024', 'starts_on' => '2024-01-01', 'ends_on' => '2024-12-31']);
+
+        return Section::factory()->create(['academic_year_id' => $year->id, 'class_id' => $s['five']->id, 'name' => 'A']);
+    });
+    // The school admin, who may change a closed year's sections (O18), may not enrol into one either.
+    ActsInSchool::setupAdmin($a);
+    $student = Student::factory()->create();
+
+    expect(refusedWith(fn () => app(EnrolStudent::class)->handle($student, $closed, CarbonImmutable::parse('2024-06-01'))))->toBe('section_id|people.enrolment.year_closed');
+
+    $admission = new Admission(
+        student: ['first_name' => 'Pema', 'last_name' => 'Dorji', 'admission_no' => 'A-301'],
+        emergencyContacts: [['name' => 'Ugyen', 'phone' => '77112200']],
+        enrolment: true, section: $closed, joinedOn: '2024-06-01',
+    );
+    expect(refusedWith(fn () => app(AdmitStudent::class)->check($admission)))->toBe('enrolment.section_id|people.enrolment.year_closed')
+        ->and(refusedWith(fn () => app(AdmitStudent::class)->handle($admission)))->toBe('enrolment.section_id|people.enrolment.year_closed')
+        ->and(Enrolment::query()->count())->toBe(0);
+});
+
+it('shows a promotion run that met a racing enrolment as a refusal on the confirm step, having promoted no one (fix N3)', function (): void {
+    [$a] = twoSchools();
+    $s = studentScreenSetup($a);
+    [$next, $target, $student] = inSchool($a, function () use ($s): array {
+        $next = AcademicYear::factory()->create(['name' => '2027', 'starts_on' => '2027-01-01', 'ends_on' => '2027-12-31']);
+        $student = Student::factory()->create();
+        app(EnrolStudent::class)->handle($student, $s['va'], CarbonImmutable::parse('2026-03-01'));
+
+        return [$next, Section::factory()->create(['academic_year_id' => $next->id, 'class_id' => $s['six']->id, 'name' => 'A']), $student];
+    });
+    ActsInSchool::setupAdmin($a);
+
+    $page = Livewire::test(PromoteScreen::class)->call('next')->call('next')->call('next')->call('next')
+        ->assertSet('step', 4)->assertSee(trans_choice('people.promotion.confirm_count', 1));
+    raceEnrolmentInto($target, $student);
+
+    $page->call('save')->assertSet('step', 4)->assertSee(__('people.promotion.changed_meanwhile'));
+    expect(Enrolment::query()->where('academic_year_id', $next->id)->count())->toBe(0)
+        ->and(Enrolment::query()->where('student_id', $student->id)->sole()->status)->toBe(EnrolmentStatus::Active);
+});
+
+it('finds a student by their full name, in either order, on the list (fix N4)', function (): void {
+    [$a] = twoSchools();
+    $s = studentScreenSetup($a);
+    inSchool($a, function () use ($s): void {
+        foreach ([['Pema', 'Dorji', 'P-1'], ['Pema', 'Wangmo', 'P-2'], ['Karma', 'Dorji', 'P-3']] as [$first, $last, $no]) {
+            app(EnrolStudent::class)->handle(Student::factory()->create(['first_name' => $first, 'last_name' => $last, 'admission_no' => $no]), $s['va'], CarbonImmutable::parse('2026-03-01'));
+        }
+    });
+    ActsInSchool::setupAdmin($a);
+
+    $index = Livewire::test(StudentIndex::class);
+    foreach (['Pema Dorji' => ['Pema Dorji'], ' dorji   PEMA ' => ['Pema Dorji'], 'pema' => ['Pema Dorji', 'Pema Wangmo'], 'Pema P-2' => ['Pema Wangmo'], 'Pema Tenzin' => []] as $term => $names) {
+        $index->set('search', $term);
+        expect(studentScreenNames($index))->toBe($names);
+    }
+});
+
+it('keeps back only students who are still candidates after the map changes (fix N7)', function (): void {
+    [$a] = twoSchools();
+    $s = studentScreenSetup($a);
+    $kept = inSchool($a, function () use ($s): Student {
+        AcademicYear::factory()->create(['name' => '2027', 'starts_on' => '2027-01-01', 'ends_on' => '2027-12-31']);
+        $kept = Student::factory()->create(['first_name' => 'Ticked', 'last_name' => 'Once']);
+        app(EnrolStudent::class)->handle($kept, $s['va'], CarbonImmutable::parse('2026-03-01'));
+        app(EnrolStudent::class)->handle(Student::factory()->create(['first_name' => 'Other', 'last_name' => 'Pupil']), $s['vb'], CarbonImmutable::parse('2026-03-01'));
+
+        return $kept;
+    });
+    ActsInSchool::setupAdmin($a);
+
+    $page = Livewire::test(PromoteScreen::class)->call('next')->call('copySections')->call('next')->assertSet('step', 2);
+    $sixA = Section::query()->where('class_id', $s['six']->id)->where('name', 'A')->where('academic_year_id', '!=', $s['year']->id)->firstOrFail();
+    $page->set("map.{$s['vb']->id}", $sixA->id)->call('next')->assertSet('step', 3)->set('except', [$kept->id]);
+
+    // Back to the map: V-A now goes nowhere, so its student is no longer a candidate, nor kept back.
+    $page->call('back')->set("map.{$s['va']->id}", '')->call('next')->assertSet('step', 3)->assertSet('except', []);
+    $page->call('next')->assertSet('step', 4);
+    $preview = $page->viewData('preview');
+    expect(is_array($preview) ? $preview['kept'] : null)->toBe([]);
 });

@@ -414,3 +414,22 @@ it('previews the promotion by the same rule, writing nothing', function (): void
             ->and($run->skipped)->toBe($preview->skipped);
     });
 });
+
+it('turns an enrolment racing the run into a refusal to check again, having promoted no one (fix N3)', function (): void {
+    [$school] = twoSchools();
+
+    inSchool($school, function (): void {
+        $s = promotionSetup();
+        $first = enrolIn($s['va']);
+        $second = enrolIn($s['va']);
+        expect(app(PromoteYear::class)->preview($s['y26'], $s['y27'], promotionMap($s))->count())->toBe(2);
+
+        // The second candidate is enrolled into the next year after the run has read who is there.
+        raceEnrolmentInto($s['via'], $second);
+
+        expect(refusedWith(fn () => app(PromoteYear::class)->handle($s['y26'], $s['y27'], promotionMap($s))))->toBe('promotion|people.promotion.changed_meanwhile')
+            ->and(enrolmentOf($first, $s['y27']))->toBeNull()
+            ->and(enrolmentOf($second, $s['y27']))->toBeNull()
+            ->and(enrolmentOf($first, $s['y26'])?->status)->toBe(EnrolmentStatus::Active);
+    });
+});

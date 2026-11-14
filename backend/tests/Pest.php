@@ -5,6 +5,8 @@ declare(strict_types=1);
 use App\Modules\People\Actions\SaveGuardian;
 use App\Modules\People\Actions\SaveStudent;
 use App\Modules\People\Authorization\HealthAccess;
+use App\Modules\People\EnrolmentStatus;
+use App\Modules\People\Models\Enrolment;
 use App\Modules\People\Models\Guardian;
 use App\Modules\People\Models\Student;
 use App\Modules\School\Models\AcademicYear;
@@ -421,4 +423,28 @@ function tableRowOf(string $page, string $id): string
     $end = $start === false ? false : strpos($page, '</tr>', $start);
 
     return $start === false || $end === false ? '' : substr($page, $start, $end - $start);
+}
+
+/**
+ * A racing enrolment (fix N3): the next enrolment created in $section's year is preceded, in the same
+ * transaction, by one for $student in that year, as if another save had committed it between the run's read and
+ * its insert. Once.
+ */
+function raceEnrolmentInto(Section $section, Student $student): void
+{
+    $raced = false;
+    Enrolment::creating(function (Enrolment $enrolment) use ($section, $student, &$raced): void {
+        if ($raced || $enrolment->academic_year_id !== $section->academic_year_id) {
+            return;
+        }
+
+        $raced = true;
+        Enrolment::query()->create([
+            'student_id' => $student->id,
+            'academic_year_id' => $section->academic_year_id,
+            'class_id' => $section->class_id,
+            'status' => EnrolmentStatus::Active,
+            'joined_on' => $section->academicYear()->firstOrFail()->starts_on->toDateString(),
+        ]);
+    });
 }
