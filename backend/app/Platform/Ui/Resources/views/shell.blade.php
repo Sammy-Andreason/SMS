@@ -1,7 +1,8 @@
 @props(['shell'])
 {{--
     The school web's frame, after the prototype: a left rail with the school's logo and the navigation the user
-    may see, a top bar with the school name, "Switch school" (only for staff of more than one school), the
+    may see, a top bar with the school name, "Owner area" (for the platform owner here as support), "Switch school" (only for
+    staff of more than one school), the
     signed-in person's name as the school has it on their staff record, and Sign out. $shell is a ShellView.
 --}}
 @php /** @var \App\Platform\Ui\ShellView $shell */ @endphp
@@ -31,6 +32,9 @@
                 <b class="text-ink">{{ $shell->school->name }}</b>
             </div>
             <div class="flex flex-wrap items-center gap-2.5 text-[13px]">
+                @if ($shell->ownerAreaUrl !== null)
+                    <a href="{{ $shell->ownerAreaUrl }}" class="ui-btn ui-btn-ghost ui-btn-sm">{{ __('ui.shell.owner_area') }}</a>
+                @endif
                 @if ($shell->canSwitchSchool)
                     <a href="{{ url('/schools') }}" class="ui-btn ui-btn-ghost ui-btn-sm">{{ __('ui.shell.switch_school') }}</a>
                 @endif

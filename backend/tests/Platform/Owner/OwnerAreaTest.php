@@ -15,6 +15,7 @@ use App\Platform\Owner\Actions\CreateSchool;
 use App\Platform\Owner\Livewire\CreateSchool as CreateSchoolForm;
 use App\Platform\Owner\Livewire\Schools;
 use App\Platform\Owner\OwnerUsage;
+use App\Platform\Owner\SupportGrantsActive;
 use App\Platform\Support\Models\SupportGrant;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
@@ -289,4 +290,33 @@ it('shows Open school only while a grant is active', function (): void {
     // Expired (the database's own clock decides which grants the owner list shows).
     supportGrantIn($a, ['expires_at' => now()->subMinute()]);
     expect(ownerSchoolsPage($owner))->not->toContain($open);
+});
+
+it('shows no Open school for a deactivated school, even with a live grant', function (): void {
+    [$a] = twoSchools();
+    $owner = platformOwner();
+    supportGrantIn($a);
+    expect(app(SupportGrantsActive::class)->all())->toHaveKey($a->id);
+
+    $a->forceFill(['is_active' => false])->save();
+
+    expect(app(SupportGrantsActive::class)->all())->not->toHaveKey($a->id)
+        ->and(ownerSchoolsPage($owner))->not->toContain("/s/{$a->slug}");
+});
+
+it('answers a school that loses a race for its slug as slug_taken, writing nothing', function (): void {
+    Auth::guard('web')->setUser(platformOwner());
+    // Another request creates a school with the same slug between this one's check and its insert.
+    $raced = false;
+    School::creating(function (School $school) use (&$raced): void {
+        if (! $raced) {
+            $raced = true;
+            School::factory()->create(['slug' => $school->slug]);
+        }
+    });
+
+    expect(refusedWith(fn () => app(CreateSchool::class)->handle('Raced', 'raced-slug', 'Asia/Thimphu', 'Pema', 'pema@example.com', null)))
+        ->toBe('slug|owner.school.slug_taken');
+    expect($raced)->toBeTrue()
+        ->and(PlatformAuditEvent::query()->count())->toBe(0);
 });

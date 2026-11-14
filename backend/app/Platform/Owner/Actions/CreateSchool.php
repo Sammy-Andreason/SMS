@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Platform\Owner\Actions;
 
 use App\Platform\Audit\AuditWriter;
+use App\Platform\Database\Violation;
 use App\Platform\Http\FieldError;
 use App\Platform\Http\FieldInput;
 use App\Platform\Owner\Contracts\FirstAdminCreator;
@@ -53,7 +54,7 @@ final readonly class CreateSchool
             throw new FieldError('admin_email', 'owner.school.admin_contact_required');
         }
 
-        if (School::query()->where('slug', $slug)->exists()) {
+        if (self::slugTaken($slug)) {
             throw new FieldError('slug', 'owner.school.slug_taken');
         }
 
@@ -77,13 +78,19 @@ final readonly class CreateSchool
                 return $school;
             }));
         } catch (UniqueConstraintViolationException $e) {
-            // Another request took the slug between the check and the insert; answer as the check would have.
-            if (str_contains($e->getMessage(), 'schools_slug_unique')) {
+            // Another request took the slug between the check and the insert; answer as the check would have. Known
+            // by the constraint, or, should it ever be renamed, by the key Postgres names (`Key (slug)=...`).
+            if (Violation::constraint($e) === 'schools_slug_unique' || str_contains($e->getMessage(), 'Key (slug)=')) {
                 throw new FieldError('slug', 'owner.school.slug_taken');
             }
 
             throw $e;
         }
+    }
+
+    private static function slugTaken(string $slug): bool
+    {
+        return School::query()->where('slug', $slug)->exists();
     }
 
     private static function slug(string $slug): string

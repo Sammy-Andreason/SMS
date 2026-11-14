@@ -56,20 +56,21 @@ it('allows only the five named SECURITY DEFINER functions', function () {
 
 it('has exactly the five allowed definer functions now', function () {
     // Set equality, not a subset: each of the five exists, owned by sms_definer, and nothing else does.
-    $names = dbStrings("select proname::text from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and prosecdef and proname not like 'fixture\\_%' order by 1");
+    $names = dbStrings("select proname::text from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and prosecdef and proname not like 'fixture\\_%'");
     $allowed = DefinerFunctions::ALLOWED;
+    sort($names);
     sort($allowed);
 
     expect($names)->toBe($allowed);
 });
 
-it('lets sms_definer read only the users columns owner_usage_counts needs', function () {
-    $can = fn (string $column): bool => dbRow("select has_column_privilege('sms_definer', 'users', ?, 'select') as ok", [$column])['ok'] === true;
+it('lets sms_definer read exactly the users columns owner_usage_counts needs', function () {
+    // Every column of users, asked one by one: the full set sms_definer may read is pinned.
+    $readable = dbStrings("select column_name::text from information_schema.columns where table_schema = 'public' and table_name = 'users'
+        and has_column_privilege('sms_definer', 'public.users', column_name, 'select') order by 1");
 
-    expect($can('id'))->toBeTrue()
-        ->and($can('last_login_at'))->toBeTrue()
-        ->and($can('display_name'))->toBeFalse()
-        ->and($can('is_platform_owner'))->toBeFalse();
+    expect($readable)->toBe(['id', 'last_login_at'])
+        ->and(dbRow("select has_table_privilege('sms_definer', 'users', 'select') as ok")['ok'])->toBeFalse();
 });
 
 it('gives the owner functions counts and grant times only', function () {
