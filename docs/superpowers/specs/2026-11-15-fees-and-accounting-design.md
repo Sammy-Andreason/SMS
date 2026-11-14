@@ -1178,7 +1178,7 @@ Each row is a drafted rule. Please mark each **confirm** or write the correction
 | D15 | What a payment settles first | The oldest due charge first, across years; on the same due date, Tuition before other heads. The clerk can change the split on the form. | Owner |
 | D16 | Paying too much | The extra is held as an advance for that student and used automatically for the next charge. | Owner |
 | D17 | One transfer for several children | One payment, one receipt, split across siblings (students who share a parent record). | Owner |
-| D18 | Payment methods | mBoB, MPay, other bank transfer, cheque, cash. A journal number (or cheque number) is required for all but cash. The same number cannot be used twice on the same receiving bank account. | Owner |
+| D18 | Payment methods | mBoB, MPay, other bank transfer, cheque, cash. A journal number (or cheque number) is required for all but cash. The same number cannot be used twice on the same receiving bank account; a repeated cheque number only warns (T6). | Owner |
 | D19 | Payment date | The bank's date; not in the future. If that month is closed, the payment is entered into the books on today's date and keeps the bank's date on the receipt. | Accountant |
 | D20 | Voiding a payment | The accountant may void on the day it was recorded. After that day only the principal may. Always with a reason; the receipt number is kept and marked VOID. | Owner |
 | D51 | Cheques from parents | Recorded as received into the bank account on the day they are handed in. A bounced cheque is a voided payment. | Accountant |
