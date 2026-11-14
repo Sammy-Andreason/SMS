@@ -12,6 +12,7 @@
 
     <div class="flex flex-wrap items-end gap-2">
         <x-ui::field.select name="year" :label="__('people.students.year')" :options="$years" :placeholder="false" live />
+        <x-ui::field.select name="enrolment" :label="__('people.students.enrolment')" :options="$enrolmentChoices" :placeholder="false" live />
     </div>
 
     <x-ui::table :table="$table" />

@@ -562,5 +562,9 @@
     "people.students.no": "No",
     "people.students.enrolments": "Enrolments",
     "people.students.no_enrolments": "Not enrolled in any year.",
-    "people.students.nothing_recorded": "Nothing recorded."
+    "people.students.nothing_recorded": "Nothing recorded.",
+    "people.guardian.same_as_other_slot": "This is already given for another parent of this student. Each parent needs their own contact details.",
+    "people.students.enrolment": "Show",
+    "people.students.enrolled": "Enrolled in the year",
+    "people.students.not_enrolled": "Not enrolled in the year"
 }

@@ -72,7 +72,7 @@ class Form extends Component
     #[Url]
     public string $tab = 'student';
 
-    /** The current year's section the student joins (add form): a section id among sectionOptions(). */
+    /** The current year's section the student joins (add form): a section id among sectionOptions(); any other is refused. */
     public string $section = '';
 
     public string $joinedOn = '';
@@ -181,24 +181,6 @@ class Form extends Component
     {
         if (count($this->emergencyContacts) < SaveEmergencyContacts::MAX) {
             $this->emergencyContacts[] = ['name' => '', 'relationship' => '', 'phone' => ''];
-        }
-    }
-
-    /** A section chosen whose year does not hold the joining date moves the date into that year. */
-    public function updatedSection(): void
-    {
-        $year = $this->chosenSection()?->academicYear;
-
-        if ($year === null) {
-            return;
-        }
-
-        $today = app(SchoolClock::class)->today()->toDateString();
-        $start = $year->starts_on->toDateString();
-        $end = $year->ends_on->toDateString();
-
-        if ($this->joinedOn < $start || $this->joinedOn > $end) {
-            $this->joinedOn = min(max($today, $start), $end);
         }
     }
 
@@ -344,7 +326,7 @@ class Form extends Component
     }
 
     /**
-     * Sections a new student can join: not void, in a year that is current or still to come.
+     * Sections a new student can join: not void, in the school's current year (the owner's amendment to Task 14).
      *
      * @return Builder<Section>
      */
@@ -352,21 +334,15 @@ class Form extends Component
     {
         return Section::query()
             ->where('status', SectionStatus::Active)
-            ->whereHas('academicYear', fn (Builder $year) => $year->where('status', '!=', AcademicYearStatus::Closed));
+            ->whereHas('academicYear', fn (Builder $year) => $year->where('status', AcademicYearStatus::Current));
     }
 
-    /** @return array<string, string> section id => "2026 · V · A", current year first */
+    /** @return array<string, string> section id => "2026 · V · A", in the classes' order */
     private static function sectionOptions(): array
     {
         $options = [];
         $sections = self::offeredSections()->with(['academicYear', 'schoolClass'])->get()
-            ->sortBy(fn (Section $section): string => sprintf(
-                '%d|%s|%08d|%s',
-                $section->academicYear?->status === AcademicYearStatus::Current ? 0 : 1,
-                $section->academicYear?->starts_on->toDateString(),
-                $section->schoolClass->position ?? 0,
-                $section->name,
-            ));
+            ->sortBy(fn (Section $section): string => sprintf('%08d|%s|%s', $section->schoolClass->position ?? 0, $section->schoolClass->name ?? '', $section->name));
 
         foreach ($sections as $section) {
             $options[$section->id] = implode(' · ', [$section->academicYear->name ?? '', $section->schoolClass->name ?? '', $section->name]);

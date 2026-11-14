@@ -11,6 +11,8 @@ use App\Modules\People\Models\GuardianStudent;
 use App\Modules\People\Models\Student;
 use App\Modules\People\NestedFieldError;
 use App\Platform\Http\FieldError;
+use App\Platform\Identity\Identifier;
+use App\Platform\Identity\Phone;
 use App\Platform\Tenancy\CurrentSchool;
 use Illuminate\Support\Facades\DB;
 
@@ -19,6 +21,9 @@ use Illuminate\Support\Facades\DB;
  * each slot given, the guardian already in that slot is updated (SaveGuardian), or else one is created or reused
  * (SaveGuardian matches this school's guardians by phone, email or CID) and linked into the slot (LinkGuardian).
  * A slot not given is left as it is: there is no unlinking here.
+ *
+ * One person is in one slot: contacts or a CID matching the guardian of another of the student's slots (stored,
+ * or saved earlier in this call) are refused on that field (people.guardian.same_as_other_slot).
  *
  * Owner decision O8: a reused guardian is linked only when $confirmed names it for that slot; otherwise the save
  * is refused with GuardianReuseToConfirm (who it is, for the screen to ask), and nothing is kept. $primary is the
@@ -60,10 +65,18 @@ final readonly class SaveStudentGuardians
         }
 
         return DB::transaction(function () use ($student, $parsed, $primary, $confirmed): array {
-            $saved = [];
+            // Who holds each slot: as stored, then as saved by this call.
+            $holders = [];
+            foreach (GuardianStudent::query()->where('student_id', $student->id)->whereNotNull('role')->get() as $link) {
+                if ($link->role !== null) {
+                    $holders[$link->role->value] = $link->guardian_id;
+                }
+            }
 
+            $saved = [];
             foreach ($parsed as [$role, $fields]) {
-                $saved[$role->value] = $this->saveSlot($student, $role, $fields, $primary, $confirmed[$role->value] ?? null);
+                $saved[$role->value] = $this->saveSlot($student, $role, $fields, $primary, $confirmed[$role->value] ?? null, $holders);
+                $holders[$role->value] = $saved[$role->value]->id;
             }
 
             return $saved;
@@ -72,8 +85,9 @@ final readonly class SaveStudentGuardians
 
     /**
      * @param  array<array-key, mixed>  $fields
+     * @param  array<string, string>  $holders  slot => the guardian in it (stored, or saved earlier in this call)
      */
-    private function saveSlot(Student $student, GuardianRole $role, array $fields, ?string $primary, mixed $confirmed): Guardian
+    private function saveSlot(Student $student, GuardianRole $role, array $fields, ?string $primary, mixed $confirmed, array $holders): Guardian
     {
         $relationship = $fields['relationship'] ?? null;
         unset($fields['relationship']);
@@ -86,6 +100,13 @@ final readonly class SaveStudentGuardians
 
         try {
             $guardian = $this->saveGuardian->handle($data, $inSlot);
+
+            // The contacts or CID given belong to the person in another of this student's slots (a slot filled in
+            // twice): not a sibling's parent to ask about, a mistake to correct on this slot.
+            $otherSlots = array_diff_key($holders, [$role->value => true]);
+            if ($inSlot === null && in_array($guardian->id, $otherSlots, true)) {
+                throw new FieldError(self::matchedField($data, $guardian), 'people.guardian.same_as_other_slot');
+            }
 
             // Owner decision O8: a guardian the school already had (not the one already in this slot) needs a yes.
             if ($inSlot === null && ! $guardian->wasRecentlyCreated && $confirmed !== $guardian->id) {
@@ -106,5 +127,22 @@ final readonly class SaveStudentGuardians
         }
 
         return $guardian;
+    }
+
+    /**
+     * The given field that matched $guardian: the phone, else the email, else the CID.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    private static function matchedField(array $data, Guardian $guardian): string
+    {
+        $phone = $data['phone'] ?? null;
+        $email = $data['email'] ?? null;
+
+        return match (true) {
+            is_string($phone) && $phone !== '' && Phone::normalize($phone) === $guardian->phone => 'phone',
+            is_string($email) && $email !== '' && Identifier::normalizeEmail($email) === $guardian->email => 'email',
+            default => 'cid',
+        };
     }
 }

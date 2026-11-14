@@ -7,6 +7,7 @@ use App\Modules\People\Actions\EnrolStudent;
 use App\Modules\People\Actions\LinkGuardian;
 use App\Modules\People\Actions\SaveGuardian;
 use App\Modules\People\Actions\SaveQuestionnaire;
+use App\Modules\People\Actions\VoidEnrolment;
 use App\Modules\People\Admission;
 use App\Modules\People\EnrolmentStatus;
 use App\Modules\People\Gender;
@@ -34,6 +35,7 @@ use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
+use Livewire\Component;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
@@ -105,7 +107,7 @@ function studentScreenFinish(Testable $form, Section $section): Testable
 }
 
 /**
- * @param  Testable<StudentIndex>  $index
+ * @param  Testable<covariant Component>  $index
  * @return list<string> the listed students' "first last"
  */
 function studentScreenNames(Testable $index): array
@@ -488,8 +490,9 @@ it('never renders login status for a guardian or student', function (): void {
     [$a, $b] = twoSchools();
     $s = studentScreenSetup($a);
     $admin = ActsInSchool::userWithRole($a, Role::SchoolAdmin);
-    // known@example.com signs in already (staff at school B); nobody@example.com never has.
+    // known@example.com and mother-known@example.com sign in already (staff at school B); the nobody ones never have.
     ActsInSchool::userWithRole($b, Role::Facilitator, 'known@example.com');
+    ActsInSchool::userWithRole($b, Role::Facilitator, 'mother-known@example.com');
 
     $render = function (string $email, string $no) use ($a, $s, $admin): array {
         $student = inSchool($a, function () use ($email, $no, $s): Student {
@@ -504,7 +507,7 @@ it('never renders login status for a guardian or student', function (): void {
         });
         $guardian = inSchool($a, fn (): string => GuardianStudent::query()->where('student_id', $student->id)->firstOrFail()->guardian_id);
         http()->actingAs($admin, 'web');
-        $replace = [$student->id => 'STUDENT', $guardian => 'GUARDIAN', $email => 'EMAIL', $no => 'NO'];
+        $replace = [$student->id => 'STUDENT', $guardian => 'GUARDIAN', 'mother-'.$email => 'MOTHER_EMAIL', $email => 'EMAIL', $no => 'NO'];
         $pages = [];
         foreach (['', '/edit', '/edit?tab=parents'] as $suffix) {
             // The page's own content: Livewire adds its styles to the first page a test process renders only.
@@ -520,8 +523,10 @@ it('never renders login status for a guardian or student', function (): void {
     $known = $render('known@example.com', 'KN-1');
     $unknown = $render('nobody@example.com', 'UN-1');
 
-    // Positive control: the known email really is bound to the new student in school A.
-    expect(collect(bindingsIn($a))->contains(fn (array $row): bool => $row['kind'] === 'student'))->toBeTrue()
+    // Positive controls: the known emails really are bound in school A, to the new student and to the mother.
+    $kinds = array_values(array_filter(array_column(bindingsIn($a), 'kind'), fn (string $kind): bool => $kind !== 'staff'));
+    sort($kinds);
+    expect($kinds)->toBe(['guardian', 'student'])
         ->and($known[3])->toContain('STUDENT');
     expect($known)->toBe($unknown);
 });
@@ -646,4 +651,93 @@ it('has a label for every field, slot, choice and status the student screens nam
     }
 
     expect(array_values(array_filter($keys, fn (string $key): bool => __($key) === $key)))->toBe([]);
+});
+
+it('refuses one contact given for two parents of the same student, on the add form and the edit form (fix I1)', function (): void {
+    [$a] = twoSchools();
+    $s = studentScreenSetup($a);
+    ActsInSchool::setupAdmin($a);
+    $before = studentScreenCounts($a);
+
+    // Add form: Father and Mother with the same number. No question about a parent the school does not have.
+    $form = studentScreenWalk($s['va'], ['father' => ['name' => 'Karma', 'phone' => '17445566'], 'mother' => ['name' => 'Dechen', 'phone' => '+975 17445566']]);
+    $form->assertSet('step', 2)->assertSet('reuseQuestion', null);
+    $form->assertHasErrors(['guardians.mother.phone']);
+    expect(livewireErrors($form)->first('guardians.mother.phone'))->toBe(__('people.guardian.same_as_other_slot'))
+        ->and(studentScreenCounts($a))->toBe($before);
+
+    // Corrected, the form moves on.
+    $form->set('guardians.mother.phone', '17112233')->call('next')->assertSet('step', 3);
+
+    // Edit form: the student's father is linked; the same email typed for the mother is refused, and the
+    // father's link keeps its slot.
+    $student = app(AdmitStudent::class)->handle(new Admission(
+        student: ['first_name' => 'Tashi', 'last_name' => 'Dema', 'admission_no' => 'A-300'],
+        guardians: ['father' => ['name' => 'Sonam', 'email' => 'sonam@example.com']],
+        emergencyContacts: [['name' => 'Ugyen', 'phone' => '77112200']],
+        enrolment: true, section: $s['va'], joinedOn: '2026-11-14',
+    ));
+    $edit = Livewire::test(StudentForm::class, ['student' => $student])->set('tab', 'parents')
+        ->set('guardians.mother.name', 'Sonam again')->set('guardians.mother.email', 'Sonam@Example.com')->call('save')
+        ->assertSet('reuseQuestion', null);
+    $edit->assertHasErrors(['guardians.mother.email']);
+    $edit->assertNoRedirect();
+    expect(GuardianStudent::query()->where('student_id', $student->id)->get()->map(fn (GuardianStudent $link): ?string => $link->role?->value)->all())->toBe(['father']);
+});
+
+it('offers only the current year\'s sections on the add form, and refuses another year\'s if forged (fix I3)', function (): void {
+    [$a] = twoSchools();
+    $s = studentScreenSetup($a);
+    $upcoming = inSchool($a, function () use ($s): Section {
+        $next = AcademicYear::factory()->create(['name' => '2027', 'starts_on' => '2027-01-01', 'ends_on' => '2027-12-31']);
+
+        return Section::factory()->create(['academic_year_id' => $next->id, 'class_id' => $s['five']->id, 'name' => 'Next']);
+    });
+    ActsInSchool::setupAdmin($a);
+
+    $form = studentScreenWalk($s['va'])->call('next')
+        ->set('emergencyContacts.0.name', 'Ugyen')->set('emergencyContacts.0.phone', '77112200')->call('next')->assertSet('step', 5);
+    $sections = $form->viewData('sections');
+    $offered = is_array($sections) ? array_keys($sections) : [];
+    expect($offered)->toContain($s['va']->id);
+    expect($offered)->not->toContain($upcoming->id);
+
+    $form->set('section', $upcoming->id)->set('joinedOn', '2027-03-01')->call('next')->assertSet('step', 5);
+    $form->assertHasErrors(['section']);
+    expect(Enrolment::query()->count())->toBe(0);
+});
+
+it('lists the students not enrolled in the year, and no other school\'s (fix I4)', function (): void {
+    [$a, $b] = twoSchools();
+    $s = studentScreenSetup($a);
+    inSchool($a, function () use ($s): void {
+        app(EnrolStudent::class)->handle(Student::factory()->create(['first_name' => 'Enrolled', 'last_name' => 'One', 'admission_no' => 'N-1']), $s['va'], CarbonImmutable::parse('2026-03-01'));
+        $voided = Student::factory()->create(['first_name' => 'Voided', 'last_name' => 'Only', 'admission_no' => 'N-2']);
+        app(VoidEnrolment::class)->handle(app(EnrolStudent::class)->handle($voided, $s['vb'], CarbonImmutable::parse('2026-03-01')));
+        Student::factory()->create(['first_name' => 'Never', 'last_name' => 'Enrolled', 'admission_no' => 'N-3']);
+    });
+    inSchool($b, fn () => Student::factory()->create(['first_name' => 'Elsewhere', 'last_name' => 'Unenrolled']));
+    ActsInSchool::setupAdmin($a);
+
+    $index = Livewire::test(StudentIndex::class);
+    expect(studentScreenNames($index))->toBe(['Enrolled One']);
+
+    $index->set('enrolment', 'none');
+    expect(studentScreenNames($index))->toBe(['Voided Only', 'Never Enrolled']);
+    // No class or section to show, sort or filter on.
+    $table = $index->viewData('table');
+    $keys = $table instanceof TableView ? array_map(fn ($column): string => $column->key, $table->columns) : [];
+    $filters = $table instanceof TableView ? array_map(fn ($filter): string => $filter->key, $table->filters) : [];
+    expect(array_intersect($keys, ['class', 'section']))->toBe([])
+        ->and($filters)->toBe([]);
+    $index->call('sortBy', 'class');
+    expect(studentScreenNames($index))->toBe(['Voided Only', 'Never Enrolled']);
+
+    // Search still applies, and finds nobody from school B.
+    $index->set('search', 'elsewhere');
+    expect(studentScreenNames($index))->toBe([]);
+
+    // A shared link keeps the choice; junk falls back to the enrolled list.
+    expect(studentScreenNames(Livewire::withQueryParams(['enrolment' => 'none'])->test(StudentIndex::class)))->toBe(['Voided Only', 'Never Enrolled'])
+        ->and(studentScreenNames(Livewire::withQueryParams(['enrolment' => 'junk'])->test(StudentIndex::class)))->toBe(['Enrolled One']);
 });

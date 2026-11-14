@@ -34,8 +34,9 @@ use Livewire\Component;
 /**
  * `/students?year=`: the students enrolled in one academic year (the current year unless `year` names another of
  * the school's), with their class, their section that year (on today's date, kept within the year), and their
- * status. Search on name and admission number; filters for class and section. A student not enrolled in the
- * year is not listed under it (the add form always enrols).
+ * status. Search on name and admission number; filters for class and section. `enrolment=none` lists instead the
+ * students with no enrolment in that year that is not void (never enrolled, voided, not yet enrolled for it), with
+ * no class or section to show, sort or filter on: so every student can be reached.
  *
  * The allergy badge shows only for students the viewer may see health information for (owner decision O21,
  * HealthAccess::viewableAmong, one query for the page). Nothing here says whether anyone has a login.
@@ -48,6 +49,12 @@ class Index extends Component
     #[Url]
     public string $year = '';
 
+    /** '' for the students enrolled in the year; NOT_ENROLLED for those with no enrolment in it (URL state, checked). */
+    #[Url]
+    public string $enrolment = '';
+
+    public const string NOT_ENROLLED = 'none';
+
     /** @var array{?AcademicYear}|null this request's resolved year */
     private ?array $resolved = null;
 
@@ -57,6 +64,14 @@ class Index extends Component
     public function mount(): void
     {
         $this->year = $this->resolvedYear()->id ?? '';
+        $this->enrolment = $this->notEnrolled() ? self::NOT_ENROLLED : '';
+    }
+
+    /** Enrolled or not: anything else is the enrolled list; neither class nor section applies to the other. */
+    public function updatedEnrolment(): void
+    {
+        $this->enrolment = $this->notEnrolled() ? self::NOT_ENROLLED : '';
+        unset($this->filterValues['class'], $this->filterValues['section']);
     }
 
     public function updatedYear(): void
@@ -71,6 +86,11 @@ class Index extends Component
     protected function query(): Builder
     {
         $yearId = $this->resolvedYear()->id ?? '00000000-0000-0000-0000-000000000000';
+
+        if ($this->notEnrolled()) {
+            // No enrolment in the year that is not void: never enrolled, voided, or not yet enrolled for it.
+            return Student::query()->whereDoesntHave('enrolments', fn (Builder $enrolment) => self::ofYear($enrolment, $yearId));
+        }
 
         return Student::query()
             ->whereHas('enrolments', fn (Builder $enrolment) => self::ofYear($enrolment, $yearId))
@@ -88,22 +108,12 @@ class Index extends Component
             Column::make('first_name', 'people.students.name')->sortable()->searchable('last_name')
                 ->format(fn (Student $row): string => $row->first_name.' '.$row->last_name)
                 ->link(fn (Student $row): string => route('people.students.show', ['school' => $school, 'student' => $row])),
-            // By the class's place in the school's order, then the name (M9). One enrolment per student and year.
-            Column::make('class', 'people.students.class')
-                ->format(fn (Student $row): string => $row->enrolments->first()->schoolClass->name ?? '')
-                ->sortable(JoinedSort::make(
-                    'class_position',
-                    fn (): Builder => self::ofYear(Enrolment::query(), $yearId)->join('classes', fn (JoinClause $join) => $join
-                        ->on('classes.id', '=', 'enrolments.class_id')
-                        ->on('classes.school_id', '=', 'enrolments.school_id')),
-                    'enrolments.student_id',
-                    'id',
-                    'classes',
-                    'position',
-                )->then('first_name')),
-            Column::make('section', 'people.students.section_col')
-                ->format(fn (Student $row): string => $this->placementOf($row)?->section->name ?? ''),
         ];
+
+        // Not enrolled in the year: no class or section to show, or to sort on.
+        if (! $this->notEnrolled()) {
+            $columns = [...$columns, ...$this->placementColumns($yearId)];
+        }
 
         if ($this->mayHaveHealthAccess()) {
             $columns[] = Column::make('health', 'people.students.health')
@@ -121,12 +131,16 @@ class Index extends Component
     /** @return array{string, 'asc'|'desc'} */
     protected function defaultSort(): array
     {
-        return ['class', 'asc'];
+        return $this->notEnrolled() ? ['admission_no', 'asc'] : ['class', 'asc'];
     }
 
     /** @return list<SelectFilter> */
     protected function filters(): array
     {
+        if ($this->notEnrolled()) {
+            return [];
+        }
+
         $yearId = $this->resolvedYear()->id ?? '00000000-0000-0000-0000-000000000000';
         $on = $this->referenceDate();
 
@@ -161,6 +175,7 @@ class Index extends Component
         return view('people::livewire.student-list', [
             'table' => $table,
             'years' => $years,
+            'enrolmentChoices' => ['' => __('people.students.enrolled'), self::NOT_ENROLLED => __('people.students.not_enrolled')],
             'addUrl' => $this->addUrlFor('people.student.manage', 'people.students.create'),
         ])->title(__('people.students.title'));
     }
@@ -178,6 +193,37 @@ class Index extends Component
         $query->where('enrolments.academic_year_id', $yearId)->where('enrolments.status', '!=', EnrolmentStatus::Void);
 
         return $query;
+    }
+
+    /**
+     * The class (sorted by the class's position, M9) and the section in the year.
+     *
+     * @return list<Column>
+     */
+    private function placementColumns(string $yearId): array
+    {
+        return [
+            // By the class's place in the school's order, then the name (M9). One enrolment per student and year.
+            Column::make('class', 'people.students.class')
+                ->format(fn (Student $row): string => $row->enrolments->first()->schoolClass->name ?? '')
+                ->sortable(JoinedSort::make(
+                    'class_position',
+                    fn (): Builder => self::ofYear(Enrolment::query(), $yearId)->join('classes', fn (JoinClause $join) => $join
+                        ->on('classes.id', '=', 'enrolments.class_id')
+                        ->on('classes.school_id', '=', 'enrolments.school_id')),
+                    'enrolments.student_id',
+                    'id',
+                    'classes',
+                    'position',
+                )->then('first_name')),
+            Column::make('section', 'people.students.section_col')
+                ->format(fn (Student $row): string => $this->placementOf($row)?->section->name ?? ''),
+        ];
+    }
+
+    private function notEnrolled(): bool
+    {
+        return $this->enrolment === self::NOT_ENROLLED;
     }
 
     /** The placement that is the student's section in the year: the one covering the reference date. */
