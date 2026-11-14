@@ -19,6 +19,7 @@ use App\Platform\Authorization\Role;
 use App\Platform\Identity\Models\User;
 use App\Platform\Tenancy\Models\School;
 use Carbon\CarbonImmutable;
+use Livewire\Component;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
@@ -79,6 +80,17 @@ function questionnaireLacks(string $content, string ...$needles): void
     }
 }
 
+/**
+ * The component's state as the browser receives it (the snapshot of its last request), as JSON.
+ *
+ * @param  Testable<covariant Component>  $component
+ */
+function questionnaireState(Testable $component): string
+{
+    // Testable exposes the snapshot only through its magic getter.
+    return (string) json_encode($component->__get('snapshot'));
+}
+
 /** The student page's Questionnaire tab, over HTTP as $user: the whole response, the Livewire snapshot included. */
 function questionnaireTabPage(School $school, User $user, Student $student): string
 {
@@ -107,11 +119,17 @@ it('hides health and support from a librarian and from another section\'s facili
     ActsInSchool::none();
     expect(questionnaireHealthViews($s['school'], $s['student']))->toBe(0);
 
-    // Positive control: the student's own class facilitator is offered the part, still closed (nothing read yet).
+    // Positive control: the student's own class facilitator is offered the part, still closed (nothing read yet),
+    // and opening it shows the answers, read once.
     $page = questionnaireTabPage($s['school'], $s['classFacilitator'], $s['student']);
     expect($page)->toContain(e(__('people.questionnaire.show_health')))
         ->and(questionnaireHealthViews($s['school'], $s['student']))->toBe(0);
     questionnaireLacks($page, QUESTIONNAIRE_HEALTH_MARK);
+    ActsInSchool::signedIn($s['school'], $s['classFacilitator']);
+    Livewire::test(StudentShow::class, ['student' => $s['student']])->set('tab', 'questionnaire')
+        ->call('openHealth')->assertSee(QUESTIONNAIRE_HEALTH_MARK)->assertSee(QUESTIONNAIRE_ALLERGY_MARK);
+    ActsInSchool::none();
+    expect(questionnaireHealthViews($s['school'], $s['student']))->toBe(1);
 });
 
 it('audits each open of health and support once, and not on every update', function (): void {
@@ -128,8 +146,8 @@ it('audits each open of health and support once, and not on every update', funct
     $show = Livewire::test(StudentShow::class, ['student' => $s['student']])->set('tab', 'questionnaire');
     expect($views())->toBe(0);
     $show->call('openHealth')->assertSee(QUESTIONNAIRE_HEALTH_MARK)->assertSee(QUESTIONNAIRE_ALLERGY_MARK);
-    expect($views())->toBe(1)
-        ->and(str_replace($show->html(true), '', $show->html()))->not->toContain(QUESTIONNAIRE_HEALTH_MARK);
+    expect($views())->toBe(1);
+    questionnaireLacks(questionnaireState($show), QUESTIONNAIRE_HEALTH_MARK, QUESTIONNAIRE_ALLERGY_MARK);
 
     // Another update reads nothing again (the part is closed again; it is not re-read to be shown).
     $show->call('$refresh')->assertDontSee(QUESTIONNAIRE_HEALTH_MARK);
@@ -144,8 +162,9 @@ it('audits each open of health and support once, and not on every update', funct
     // The edit tab (an editor who may see health): open once, then type and re-render as often as needed.
     ActsInSchool::setupAdmin($s['school']);
     $form = Livewire::test(StudentForm::class, ['student' => $s['student']])->set('tab', 'questionnaire');
-    expect($views())->toBe(2)
-        ->and($form->html())->not->toContain(QUESTIONNAIRE_HEALTH_MARK);
+    expect($views())->toBe(2);
+    $form->assertSet('health', []);
+    questionnaireLacks(questionnaireState($form).$form->html(), QUESTIONNAIRE_HEALTH_MARK);
     $form->call('openHealth')->assertSet('health.health.condition_details', QUESTIONNAIRE_HEALTH_MARK);
     expect($views())->toBe(3);
     $form->set('health.health.medication', 'no')->set('questionnaire.learning_goals.goals', 'Writing')->call('$refresh');
@@ -153,7 +172,7 @@ it('audits each open of health and support once, and not on every update', funct
 
     // Closing, or leaving the tab, drops the answers from the state.
     $form->call('closeHealth')->assertSet('health', []);
-    expect($form->html())->not->toContain(QUESTIONNAIRE_HEALTH_MARK);
+    questionnaireLacks(questionnaireState($form).$form->html(), QUESTIONNAIRE_HEALTH_MARK);
     $form->call('openHealth')->set('tab', 'parents')->assertSet('health', []);
     expect($views())->toBe(4);
 });
@@ -230,7 +249,9 @@ it('lets support edit the child profile only, whatever the browser sends', funct
         ->and(AccessContext::current()?->can(HealthAccess::PERMISSION))->toBeFalse();
 
     $form = Livewire::test(StudentForm::class, ['student' => $s['student']])->set('tab', 'questionnaire');
-    questionnaireLacks($form->html(), e(__('people.questionnaire.part.health')), e(__('people.questionnaire.part.partnership')), QUESTIONNAIRE_PARTNER_MARK);
+    questionnaireLacks($form->html().questionnaireState($form), e(__('people.questionnaire.part.health')), e(__('people.questionnaire.part.partnership')), QUESTIONNAIRE_PARTNER_MARK, QUESTIONNAIRE_ALLERGY_MARK);
+    expect($form->get('questionnaire'))->not->toHaveKey('communication');
+    expect($form->get('health'))->toBe([]);
     $form->call('openHealth')->assertForbidden();
 
     Livewire::test(StudentForm::class, ['student' => $s['student']])->set('tab', 'questionnaire')

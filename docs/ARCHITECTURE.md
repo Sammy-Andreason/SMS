@@ -450,7 +450,7 @@ The pilot school's 2027 admission form and questionnaire (`docs/admission/`) set
 - A definition is code (`App\Modules\People\Questionnaires\*`): a versioned list of sections and questions (yes/no/discuss, choice, multi-choice, text), with each **section tagged by sensitivity**. The first definition is the pilot's 2027 form. A per-school form builder is Stage 5 (Admissions).
 - Sensitivity, and who sees it (O21):
   - **Health and support**: the admission form's allergies and questionnaire Part A (learning support, health, medication, sensitivities, emotional well-being). Stored **encrypted** (encrypted cast on its own column, `health_answers`, not in `answers`). Seen only with `people.student.health.view`: school admin, principal, and a facilitator **for the students of the sections they are class facilitator of**. Every read is audited (`people.student.health.viewed`). Allergies show as a warning badge on the student for anyone who may see health information.
-  - **Partnership** (Part B: communication, expectations, feedback, contributions): school admin and principal.
+  - **Partnership** (Part B: communication, expectations, feedback, contributions): school admin and principal (`people.student.partnership.view`).
   - **Child profile** (Part C: goals, comfort, routines, food, ECCD toileting and rest): anyone who may view the student.
 - Interests, the document checklist and uploads, and the undertaking's enrolment period are **not** in Stage 1: interests and documents arrive with Admissions (Stage 5), the enrolment period with Fees (Stage 2).
 

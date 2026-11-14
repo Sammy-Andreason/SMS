@@ -134,8 +134,13 @@ trait QuestionnaireParts
                 continue;
             }
 
+            // A section the state does not hold (a part granted after the form was opened) is not sent: left
+            // out, its stored answers stay; sent blank, they would be removed.
             $state = $section->sensitivity === Sensitivity::Health ? $health : $answers;
-            $given = is_array($state[$sectionKey] ?? null) ? $state[$sectionKey] : [];
+            if (! is_array($state[$sectionKey] ?? null)) {
+                continue;
+            }
+            $given = $state[$sectionKey];
 
             foreach (array_keys($section->questions) as $questionKey) {
                 $value = $given[$questionKey] ?? null;
