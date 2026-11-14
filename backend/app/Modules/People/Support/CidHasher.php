@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\People\Support;
 
+use App\Platform\Http\FieldError;
+use App\Platform\Http\FieldInput;
 use RuntimeException;
 use SensitiveParameter;
 
@@ -15,6 +17,25 @@ use SensitiveParameter;
  */
 final class CidHasher
 {
+    /** The longest CID (or passport number) stored, counted after spaces are removed. */
+    public const int MAX = 32;
+
+    /**
+     * A CID field's value as stored: free text, every whitespace character removed, at most MAX characters; null
+     * when blank. Anything else throws $invalid, which is built by the caller and never carries the value.
+     */
+    public static function parse(#[SensitiveParameter] mixed $value, FieldError $invalid): ?string
+    {
+        $cid = FieldInput::text($value, $invalid);
+        $cid = $cid === null ? '' : self::normalize($cid);
+
+        if (mb_strlen($cid) > self::MAX) {
+            throw $invalid;
+        }
+
+        return $cid === '' ? null : $cid;
+    }
+
     /** The CID as stored and hashed: every whitespace character removed. */
     public static function normalize(#[SensitiveParameter] string $cid): string
     {

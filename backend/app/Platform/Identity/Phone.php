@@ -7,6 +7,9 @@ namespace App\Platform\Identity;
 /** Bhutanese mobile numbers: +975 and 8 digits starting 16, 17 or 77. */
 final class Phone
 {
+    /** A stored phone, as a POSIX regular expression for database CHECKs (the form normalize() returns). */
+    public const string STORED_PATTERN = '^\+975(16|17|77)[0-9]{6}$';
+
     /**
      * @return string|null `+975XXXXXXXX`, or null when the input is not a valid number. Never throws.
      */

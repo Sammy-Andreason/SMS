@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Platform\Identity\Phone;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
@@ -24,7 +25,7 @@ return new class extends Migration
             $table->text('name');
             $table->text('relationship')->nullable();
             $table->text('phone');
-            $table->checkConstraint('phone_e164', "phone ~ '^\\+975(16|17|77)[0-9]{6}$'");
+            $table->checkConstraint('phone_e164', "phone ~ '".Phone::STORED_PATTERN."'");
         });
     }
 

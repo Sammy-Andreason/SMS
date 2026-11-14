@@ -17,6 +17,7 @@ use App\Platform\Identity\Models\User;
 use App\Platform\Tenancy\Models\School;
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Gate;
 use Tests\Support\ActsInSchool;
 
@@ -178,4 +179,35 @@ it('refuses a librarian, an accountant and another section\'s facilitator', func
     $elsewhere = School::factory()->create();
     $otherAdmin = ActsInSchool::userWithRole($elsewhere, Role::SchoolAdmin);
     expect(healthReadAs($elsewhere, $otherAdmin, $s['student']))->toBeNull();
+});
+
+it('follows the placement of today, not one dated ahead or one that has ended', function (): void {
+    Carbon::setTestNow('2026-06-01 10:00:00');
+
+    try {
+        $s = healthSetup();
+
+        // A move to V-B dated next week: until then the student is still in V-A.
+        inSchool($s['school'], function () use ($s): void {
+            app(ChangeSection::class)->handle($s['student']->currentEnrolment()->firstOrFail(), $s['b'], CarbonImmutable::parse('2026-06-08'));
+        });
+        expect(healthReadAs($s['school'], $s['facilitatorA'], $s['student']))->toHaveKey(Nps2027::KEY)
+            ->and(healthReadAs($s['school'], $s['facilitatorB'], $s['student']))->toBeNull();
+
+        // From the day of the move, the other way round.
+        Carbon::setTestNow('2026-06-08 10:00:00');
+        expect(healthReadAs($s['school'], $s['facilitatorA'], $s['student']))->toBeNull()
+            ->and(healthReadAs($s['school'], $s['facilitatorB'], $s['student']))->toHaveKey(Nps2027::KEY);
+
+        // A student who joins V-A only next month is not facilitator A's yet.
+        $joining = inSchool($s['school'], function () use ($s): Student {
+            $student = Student::factory()->create();
+            app(EnrolStudent::class)->handle($student, $s['a'], CarbonImmutable::parse('2026-07-01'));
+
+            return $student;
+        });
+        expect(healthReadAs($s['school'], $s['facilitatorA'], $joining))->toBeNull();
+    } finally {
+        Carbon::setTestNow();
+    }
 });

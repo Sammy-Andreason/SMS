@@ -34,7 +34,7 @@ use Illuminate\Support\Facades\DB;
  *
  * Keys of $data: name (required for a new guardian), email, phone (normalised; blank means none), relation and
  * occupation (text, at most 255 characters), work_address (at most 500), cid (a CID or passport number, free text:
- * spaces ignored, at most SaveStudent::CID_MAX characters, stored encrypted with a blind index, never in the audit
+ * spaces ignored, at most CidHasher::MAX characters, stored encrypted with a blind index, never in the audit
  * log or an error).
  */
 final readonly class SaveGuardian
@@ -169,16 +169,9 @@ final readonly class SaveGuardian
             }
         }
 
-        if (array_key_exists('cid', $attributes)) {
-            $cid = $attributes['cid'];
-            $hash = $cid === null ? null : CidHasher::hash($cid);
-
-            if ($hash !== null && $hash === $guardian->cid_hash) {
-                // Unchanged: keep the stored ciphertext rather than re-encrypt (which would audit a change).
-                unset($attributes['cid']);
-            } elseif ($hash !== null && Guardian::query()->where('cid_hash', $hash)->whereKeyNot($guardian->getKey())->exists()) {
-                throw GuardianContactMismatch::onCid();
-            }
+        $cid = $attributes['cid'] ?? null;
+        if (is_string($cid) && $guardian->keepsCid($cid, GuardianContactMismatch::onCid())) {
+            unset($attributes['cid']);
         }
 
         return $guardian->fill($attributes);
@@ -218,16 +211,8 @@ final readonly class SaveGuardian
         }
 
         if (array_key_exists('cid', $data)) {
-            // Free text, as a student's. The FieldError is built before the value is read and never carries it.
-            $invalid = new FieldError('cid', 'people.guardian.cid_invalid');
-            $cid = FieldInput::text($data['cid'], $invalid);
-            $cid = $cid === null ? '' : CidHasher::normalize($cid);
-
-            if (mb_strlen($cid) > SaveStudent::CID_MAX) {
-                throw $invalid;
-            }
-
-            $attributes['cid'] = $cid === '' ? null : $cid;
+            // Free text, as a student's (CidHasher::parse). The FieldError never carries the value.
+            $attributes['cid'] = CidHasher::parse($data['cid'], new FieldError('cid', 'people.guardian.cid_invalid'));
         }
 
         return $attributes;

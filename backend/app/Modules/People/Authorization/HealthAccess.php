@@ -13,6 +13,7 @@ use App\Modules\School\SectionStatus;
 use App\Platform\Audit\AuditWriter;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Tenancy\CurrentSchool;
+use App\Platform\Tenancy\SchoolClock;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Auth;
@@ -22,9 +23,9 @@ use Illuminate\Support\Facades\Auth;
  * read them.
  *
  * canView is true for whoever holds people.student.health.view in the school (the school admin and the principal),
- * and for a staff member who may view students and is the class facilitator of the student's section now: the
- * section of the student's open placement, in an enrolment that is not void, in a section that is not void, in the
- * school's current year. Being a facilitator is not enough on its own; nor is having once been the class
+ * and for a staff member who may view students and is the class facilitator of the student's section today: the
+ * section of the student's placement that covers the school's today (started, and not ended before today), in an
+ * enrolment that is not void, in a section that is not void, in the school's current year. Being a facilitator is not enough on its own; nor is having once been the class
  * facilitator. Decided on the request's AccessContext, for the signed-in user it was resolved for; otherwise false.
  */
 final readonly class HealthAccess
@@ -36,6 +37,7 @@ final readonly class HealthAccess
     public function __construct(
         private CurrentSchool $current,
         private AuditWriter $audit,
+        private SchoolClock $clock,
     ) {}
 
     public function canView(Student $student): bool
@@ -55,8 +57,12 @@ final readonly class HealthAccess
             return false;
         }
 
+        $today = $this->clock->today()->toDateString();
+
+        // Today's placement: a move, a joining or a leaving dated ahead does not count before its day.
         return EnrolmentPlacement::query()
-            ->whereNull('ends_on')
+            ->where('starts_on', '<=', $today)
+            ->where(fn (Builder $placement) => $placement->whereNull('ends_on')->orWhere('ends_on', '>=', $today))
             ->whereHas('enrolment', fn (Builder $enrolment) => $enrolment
                 ->where('student_id', $student->id)
                 ->where('status', '!=', EnrolmentStatus::Void))

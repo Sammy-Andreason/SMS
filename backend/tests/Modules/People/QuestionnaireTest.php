@@ -191,3 +191,17 @@ function studentAllergyRefusal(School $school, Student $student): ?string
 
     return null;
 }
+
+it('clears a stored allergy note through SaveStudent even when the caller\'s student is stale', function (): void {
+    [$a] = twoSchools();
+    $student = inSchool($a, fn (): Student => Student::factory()->create());
+    $stale = inSchool($a, fn (): ?Student => Student::query()->find($student->id)) ?? $student;
+
+    inSchool($a, fn (): Student => app(SaveStudent::class)->handle(['allergies' => 'Peanuts'], $student));
+    expect($stale->has_allergy_note)->toBeFalse();
+
+    inSchool($a, fn (): Student => app(SaveStudent::class)->handle(['allergies' => ''], $stale));
+
+    expect(inSchool($a, fn (): ?bool => Student::query()->find($student->id)?->hasAllergyNote()))->toBeFalse()
+        ->and(questionnaireOf($a, $student)?->health_answers)->toBeNull();
+});

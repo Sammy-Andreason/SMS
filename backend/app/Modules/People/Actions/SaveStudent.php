@@ -10,6 +10,7 @@ use App\Modules\People\Gender;
 use App\Modules\People\Models\Enrolment;
 use App\Modules\People\Models\EnrolmentPlacement;
 use App\Modules\People\Models\Student;
+use App\Modules\People\Models\StudentQuestionnaire;
 use App\Modules\People\Questionnaires\Definition;
 use App\Modules\People\Questionnaires\Question;
 use App\Modules\People\StudentStatus;
@@ -49,7 +50,7 @@ use LogicException;
  *  - allergies: the admission form's allergy note, at most 2000 characters, blank means none. It is not a column:
  *    it is saved as the allergy answer of the current questionnaire definition (SaveQuestionnaire, in the same
  *    transaction, encrypted with the health answers), which keeps has_allergy_note in line. A blank note for a
- *    student without one writes nothing;
+ *    student with no questionnaire response yet writes nothing;
  *  - login_enabled: true only while the student has an email or a phone (PRD 6.2);
  *  - status: active|left;
  *  - left_on: Y-m-d or blank, the leaving date. A value that is not a date is refused on any save; the date is
@@ -72,7 +73,7 @@ use LogicException;
 final readonly class SaveStudent
 {
     /** The longest CID stored, counted after spaces are removed. */
-    public const int CID_MAX = 32;
+    public const int CID_MAX = CidHasher::MAX;
 
     /** The longest passport number stored. */
     public const int PASSPORT_MAX = 32;
@@ -107,8 +108,9 @@ final readonly class SaveStudent
             return DB::transaction(function () use ($student, $attributes, $leftOn, $upcomingChoice, $allergies): Student {
                 $student = $this->save($student, $attributes, $leftOn, $upcomingChoice);
 
-                // A blank note for a student with none changes nothing: no questionnaire response is started for it.
-                if ($allergies !== null && ($allergies['value'] !== null || $student->has_allergy_note)) {
+                // A blank note changes nothing for a student with no response yet: none is started for it. Decided on
+                // the stored responses, not on the caller's instance, which may be stale.
+                if ($allergies !== null && ($allergies['value'] !== null || $this->hasCurrentResponse($student))) {
                     $this->saveAllergies($student, $allergies['value']);
                 }
 
@@ -161,16 +163,9 @@ final readonly class SaveStudent
             unset($attributes['passport_no']);
         }
 
-        if (array_key_exists('cid', $attributes)) {
-            $cid = $attributes['cid'];
-            $hash = is_string($cid) ? CidHasher::hash($cid) : null;
-
-            if ($hash !== null && $hash === $student->cid_hash) {
-                // Unchanged: keep the stored ciphertext rather than re-encrypt (which would audit a change).
-                unset($attributes['cid']);
-            } elseif ($hash !== null && Student::query()->where('cid_hash', $hash)->whereKeyNot($student->getKey())->exists()) {
-                throw new FieldError('cid', 'people.student.cid_taken');
-            }
+        $cid = $attributes['cid'] ?? null;
+        if (is_string($cid) && $student->keepsCid($cid, new FieldError('cid', 'people.student.cid_taken'))) {
+            unset($attributes['cid']);
         }
 
         $email = array_key_exists('email', $attributes) ? $attributes['email'] : $student->email;
@@ -205,6 +200,14 @@ final readonly class SaveStudent
         $this->binder->contactChanged(SubjectKind::Student, $student->id, null, null, $student->email, $student->phone);
 
         return $student;
+    }
+
+    private function hasCurrentResponse(Student $student): bool
+    {
+        return StudentQuestionnaire::query()
+            ->where('student_id', $student->id)
+            ->where('definition', Definition::current()->key())
+            ->exists();
     }
 
     /** The admission form's allergy note, as the current questionnaire's allergy answer. */
@@ -344,16 +347,8 @@ final readonly class SaveStudent
         }
 
         if (array_key_exists('cid', $data)) {
-            // Free text. The FieldError is built before the value is read and never carries it.
-            $invalid = new FieldError('cid', 'people.student.cid_invalid');
-            $cid = FieldInput::text($data['cid'], $invalid);
-            $cid = $cid === null ? '' : CidHasher::normalize($cid);
-
-            if (mb_strlen($cid) > self::CID_MAX) {
-                throw $invalid;
-            }
-
-            $attributes['cid'] = $cid === '' ? null : $cid;
+            // Free text (CidHasher::parse). The FieldError is built before the value is read and never carries it.
+            $attributes['cid'] = CidHasher::parse($data['cid'], new FieldError('cid', 'people.student.cid_invalid'));
         }
 
         $texts = [

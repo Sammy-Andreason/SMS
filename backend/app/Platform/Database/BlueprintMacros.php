@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Platform\Database;
 
+use App\Platform\Identity\Phone;
 use BackedEnum;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Database\Schema\ColumnDefinition;
@@ -74,7 +75,7 @@ final class BlueprintMacros
             return [
                 // No whitespace anywhere (btrim alone would let a tab, a newline or an inner space through).
                 "alter table {$table} add constraint {$name('email_normalised')} check (email is null or (email = lower(email) and email !~ '\\s'))",
-                "alter table {$table} add constraint {$name('phone_e164')} check (phone is null or phone ~ '^\\+975(16|17|77)[0-9]{6}$')",
+                "alter table {$table} add constraint {$name('phone_e164')} check (phone is null or phone ~ '".Phone::STORED_PATTERN."')",
             ];
         });
 
