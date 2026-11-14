@@ -9,7 +9,6 @@ use App\Modules\People\Models\Enrolment;
 use App\Modules\People\Models\EnrolmentPlacement;
 use App\Modules\People\Models\Student;
 use App\Modules\People\StudentStatus;
-use App\Modules\School\AcademicYearStatus;
 use App\Modules\School\Models\AcademicYear;
 use App\Modules\School\Models\SchoolClass;
 use App\Modules\School\Models\Section;
@@ -25,7 +24,6 @@ use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Query\JoinClause;
-use Illuminate\Support\Str;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Url;
 use Livewire\Component;
@@ -55,8 +53,8 @@ class Index extends Component
 
     public const string NOT_ENROLLED = 'none';
 
-    /** @var array{?AcademicYear}|null this request's resolved year */
-    private ?array $resolved = null;
+    /** This request's resolved year (resolvedYear()), until the year changes. */
+    private ?AcademicYear $resolved = null;
 
     public function mount(): void
     {
@@ -82,7 +80,7 @@ class Index extends Component
     /** @return Builder<Student> */
     protected function query(): Builder
     {
-        $yearId = $this->resolvedYear()->id ?? '00000000-0000-0000-0000-000000000000';
+        $yearId = $this->resolvedYear()?->id;
 
         if ($this->notEnrolled()) {
             // No enrolment in the year that is not void: never enrolled, voided, or not yet enrolled for it.
@@ -98,7 +96,7 @@ class Index extends Component
     protected function columns(): array
     {
         $school = app(CurrentSchool::class)->require();
-        $yearId = $this->resolvedYear()->id ?? '00000000-0000-0000-0000-000000000000';
+        $yearId = $this->resolvedYear()?->id;
 
         $columns = [
             Column::make('admission_no', 'people.students.admission_no')->sortable()->searchable(),
@@ -136,14 +134,14 @@ class Index extends Component
             return [];
         }
 
-        $yearId = $this->resolvedYear()->id ?? '00000000-0000-0000-0000-000000000000';
+        $yearId = $this->resolvedYear()?->id;
         $on = $this->referenceDate();
 
         return [
             SelectFilter::make(
                 'class',
                 'people.students.class',
-                fn (): array => self::classOptions(),
+                fn (): array => SchoolClass::filterOptions(),
                 fn (Builder $query, string $value) => $query->whereHas('enrolments', fn (Builder $enrolment) => self::ofYear($enrolment, $yearId)->where('class_id', $value)),
             )->literalLabels(),
             SelectFilter::make(
@@ -160,29 +158,31 @@ class Index extends Component
     {
         $table = $this->table();
 
-        $years = [];
-        foreach (AcademicYear::query()->orderByDesc('starts_on')->get() as $year) {
-            $years[$year->id] = $year->name.' · '.__('school.setup.years.status.'.$year->status->value);
-        }
-
         return view('people::livewire.student-list', [
             'table' => $table,
-            'years' => $years,
+            'years' => AcademicYear::pickerOptions(),
             'enrolmentChoices' => ['' => __('people.students.enrolled'), self::NOT_ENROLLED => __('people.students.not_enrolled')],
             'addUrl' => $this->addUrlFor('people.student.manage', 'people.students.create'),
         ])->title(__('people.students.title'));
     }
 
     /**
-     * Narrows an enrolment query to the year's enrolments that are not void.
+     * Narrows an enrolment query to the year's enrolments that are not void; with no year (the school has none),
+     * to none.
      *
      * @template TQuery of Builder<covariant \Illuminate\Database\Eloquent\Model>|HasMany<Enrolment, Student>
      *
      * @param  TQuery  $query
      * @return TQuery
      */
-    private static function ofYear(Builder|HasMany $query, string $yearId): Builder|HasMany
+    private static function ofYear(Builder|HasMany $query, ?string $yearId): Builder|HasMany
     {
+        if ($yearId === null) {
+            $query->whereRaw('false');
+
+            return $query;
+        }
+
         $query->where('enrolments.academic_year_id', $yearId)->where('enrolments.status', '!=', EnrolmentStatus::Void);
 
         return $query;
@@ -193,7 +193,7 @@ class Index extends Component
      *
      * @return list<Column>
      */
-    private function placementColumns(string $yearId): array
+    private function placementColumns(?string $yearId): array
     {
         return [
             // By the class's place in the school's order, then the name (M9). One enrolment per student and year.
@@ -236,29 +236,18 @@ class Index extends Component
         return $year === null ? $today : $year->clamp($today);
     }
 
-    /** The requested year if it is one of the school's (scoped query); else the current year; else the latest. */
     private function resolvedYear(): ?AcademicYear
     {
-        if ($this->resolved === null) {
-            $year = (Str::isUuid($this->year) ? AcademicYear::query()->whereKey($this->year)->first() : null)
-                ?? AcademicYear::query()->where('status', AcademicYearStatus::Current)->first()
-                ?? AcademicYear::query()->orderByDesc('starts_on')->first();
-            $this->resolved = [$year];
-        }
-
-        return $this->resolved[0];
-    }
-
-    /** @return array<string, string> class id => name, in the school's order */
-    private static function classOptions(): array
-    {
-        /** @var array<string, string> */
-        return SchoolClass::query()->orderBy('position')->orderBy('name')->pluck('name', 'id')->all();
+        return $this->resolved ??= AcademicYear::resolve($this->year);
     }
 
     /** @return array<string, string> section id => "class · section", the year's sections that are not void */
-    private static function sectionOptions(string $yearId): array
+    private static function sectionOptions(?string $yearId): array
     {
+        if ($yearId === null) {
+            return [];
+        }
+
         $options = [];
         $sections = Section::query()->where('academic_year_id', $yearId)->where('status', SectionStatus::Active)->with('schoolClass')->get()
             ->sortBy(fn (Section $section): string => sprintf('%08d|%s|%s', $section->schoolClass->position ?? 0, $section->schoolClass->name ?? '', $section->name));

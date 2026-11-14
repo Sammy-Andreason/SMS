@@ -21,7 +21,6 @@ use App\Platform\Ui\Table\SelectFilter;
 use App\Platform\Ui\Table\WithDataTable;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Support\Str;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Url;
 use Livewire\Component;
@@ -46,26 +45,28 @@ class Index extends Component
     /** @var array<mixed>|null the ids of this request's closed years, for a user who may not change their sections */
     private ?array $closedYears = null;
 
-    /** @var array{?string}|null this request's resolvedYear(), until the year changes */
-    private ?array $resolved = null;
+    /** This request's resolved year (resolvedYear()), until the year changes. */
+    private ?AcademicYear $resolved = null;
 
     public function mount(): void
     {
-        $this->year = $this->resolvedYear() ?? '';
+        $this->year = $this->resolvedYear()->id ?? '';
     }
 
     public function updatedYear(): void
     {
         $this->resolved = null;
-        $this->year = $this->resolvedYear() ?? '';
+        $this->year = $this->resolvedYear()->id ?? '';
     }
 
     /** @return Builder<Section> */
     protected function query(): Builder
     {
-        return Section::query()->with('schoolClass')
-            ->where('academic_year_id', $this->resolvedYear() ?? '00000000-0000-0000-0000-000000000000')
-            ->where('status', SectionStatus::Active);
+        $year = $this->resolvedYear();
+        $query = Section::query()->with('schoolClass')->where('status', SectionStatus::Active);
+
+        // No year (the school has none yet): no sections.
+        return $year === null ? $query->whereRaw('false') : $query->where('academic_year_id', $year->id);
     }
 
     /** @return list<Column> */
@@ -101,7 +102,7 @@ class Index extends Component
             SelectFilter::make(
                 'class',
                 'school.setup.sections.class',
-                fn (): array => self::classOptions(),
+                fn (): array => SchoolClass::filterOptions(),
                 fn (Builder $query, string $value) => $query->where('class_id', $value),
                 // The options are the classes' own names: text, not translation keys.
             )->literalLabels(),
@@ -123,15 +124,10 @@ class Index extends Component
 
     public function render(): View
     {
-        $years = [];
-        foreach (AcademicYear::query()->orderByDesc('starts_on')->get() as $year) {
-            $years[$year->id] = $year->name.' · '.__('school.setup.years.status.'.$year->status->value);
-        }
-
         return view('school::livewire.setup-list', [
             'tab' => 'sections',
             'table' => $this->table(),
-            'years' => $years,
+            'years' => AcademicYear::pickerOptions(),
             'addUrl' => $this->addUrlFor('school.class.manage', 'school.setup.sections.create', ['year' => $this->year]),
             'addLabel' => 'school.setup.sections.add',
         ])->title(__('school.setup.tabs.sections'));
@@ -150,25 +146,9 @@ class Index extends Component
         return ! in_array($row->academic_year_id, $this->closedYears, true);
     }
 
-    /** The requested year if it is one of the school's (scoped query); else the current year; else the latest. */
-    private function resolvedYear(): ?string
+    private function resolvedYear(): ?AcademicYear
     {
-        if ($this->resolved === null) {
-            $id = Str::isUuid($this->year) && AcademicYear::query()->whereKey($this->year)->exists()
-                ? $this->year
-                : AcademicYear::query()->where('status', AcademicYearStatus::Current)->value('id')
-                    ?? AcademicYear::query()->orderByDesc('starts_on')->value('id');
-            $this->resolved = [is_string($id) ? $id : null];
-        }
-
-        return $this->resolved[0];
-    }
-
-    /** @return array<string, string> class id => name, every class of the school (a filter, not a picker) */
-    private static function classOptions(): array
-    {
-        /** @var array<string, string> */
-        return SchoolClass::query()->orderBy('position')->orderBy('name')->pluck('name', 'id')->all();
+        return $this->resolved ??= AcademicYear::resolve($this->year);
     }
 
     /** @return array<string, string> */

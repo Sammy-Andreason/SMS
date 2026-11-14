@@ -48,6 +48,28 @@ class SchoolClass extends Model
     }
 
     /**
+     * In the school's order of classes: by position, then by name (M9).
+     *
+     * @param  Builder<self>  $query
+     */
+    #[Scope]
+    protected function inOrder(Builder $query): void
+    {
+        $query->orderBy('position')->orderBy('name');
+    }
+
+    /**
+     * Every class of the school, archived ones too, for a list's class filter (not a picker).
+     *
+     * @return array<string, string> class id => name, in the school's order
+     */
+    public static function filterOptions(): array
+    {
+        /** @var array<string, string> */
+        return self::query()->inOrder()->pluck('name', 'id')->all();
+    }
+
+    /**
      * @return array<string, string>
      */
     protected function casts(): array

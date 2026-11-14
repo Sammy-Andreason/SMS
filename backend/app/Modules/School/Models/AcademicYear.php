@@ -18,6 +18,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Str;
 
 /**
  * One academic year of a school. Saved by SaveAcademicYear; MakeYearCurrent is the only way its status moves.
@@ -48,6 +49,28 @@ class AcademicYear extends Model
     protected function open(Builder $query): void
     {
         $query->where('status', '<>', AcademicYearStatus::Closed);
+    }
+
+    /**
+     * The year a screen shows for $id: that year if it is one of the school's (scoped query; anything not a uuid is
+     * ignored), else the current year, else the latest.
+     */
+    public static function resolve(?string $id): ?self
+    {
+        return ($id !== null && Str::isUuid($id) ? self::query()->whereKey($id)->first() : null)
+            ?? self::query()->where('status', AcademicYearStatus::Current)->first()
+            ?? self::query()->orderByDesc('starts_on')->first();
+    }
+
+    /** @return array<string, string> year id => "2026 · Current", latest first, for a screen's year picker */
+    public static function pickerOptions(): array
+    {
+        $options = [];
+        foreach (self::query()->orderByDesc('starts_on')->get() as $year) {
+            $options[$year->id] = $year->name.' · '.__('school.setup.years.status.'.$year->status->value);
+        }
+
+        return $options;
     }
 
     /** Whether $day (a date, or `Y-m-d`) falls within the year, its first and last day included. */
