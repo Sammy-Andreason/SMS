@@ -79,7 +79,7 @@ final readonly class ReadmitStudent
                 throw new FieldError('section_id', 'people.readmission.not_current_year');
             }
 
-            if ($day < $year->starts_on->toDateString() || $day > $year->ends_on->toDateString()) {
+            if (! $year->contains($day)) {
                 throw new FieldError('on', 'people.readmission.outside_year');
             }
 

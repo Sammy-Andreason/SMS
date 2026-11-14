@@ -10,6 +10,7 @@ use App\Platform\Audit\Auditable;
 use App\Platform\Database\Classified;
 use App\Platform\Database\DataClass;
 use App\Platform\Tenancy\BelongsToSchool;
+use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Scope;
 use Illuminate\Database\Eloquent\Attributes\UseFactory;
@@ -47,6 +48,20 @@ class AcademicYear extends Model
     protected function open(Builder $query): void
     {
         $query->where('status', '<>', AcademicYearStatus::Closed);
+    }
+
+    /** Whether $day (a date, or `Y-m-d`) falls within the year, its first and last day included. */
+    public function contains(CarbonInterface|string $day): bool
+    {
+        $day = $day instanceof CarbonInterface ? $day->toDateString() : $day;
+
+        return $day >= $this->starts_on->toDateString() && $day <= $this->ends_on->toDateString();
+    }
+
+    /** $day (`Y-m-d`) kept within the year: its first day when earlier, its last when later. */
+    public function clamp(string $day): string
+    {
+        return min(max($day, $this->starts_on->toDateString()), $this->ends_on->toDateString());
     }
 
     /**

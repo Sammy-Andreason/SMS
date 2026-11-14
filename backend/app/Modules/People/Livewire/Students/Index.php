@@ -233,7 +233,7 @@ class Index extends Component
         $today = app(SchoolClock::class)->today()->toDateString();
         $year = $this->resolvedYear();
 
-        return $year === null ? $today : min(max($today, $year->starts_on->toDateString()), $year->ends_on->toDateString());
+        return $year === null ? $today : $year->clamp($today);
     }
 
     /** The requested year if it is one of the school's (scoped query); else the current year; else the latest. */

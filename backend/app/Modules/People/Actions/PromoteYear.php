@@ -28,7 +28,7 @@ use Illuminate\Support\Str;
  * checked again under a share lock inside the transaction, as the other placing Actions do). $to must start after
  * $from ends and must not be closed (FieldError 'to'): with the two years swapped this would otherwise complete
  * the new year and enrol everyone in the old one, and nothing undoes a promotion. $on, the day the students join
- * $to (its first day when not given), must fall within $to (FieldError 'on'). checkYears() is that check alone.
+ * $to (its first day when not given), must fall within $to (FieldError 'on'). checkYears() and checkJoinDay() are those checks alone.
  *
  * For each active $from enrolment (a voided one is never promoted) of a student not in $exceptStudentIds
  * (repeaters, which the caller handles; an id that is not a uuid is ignored, like an unknown one), it either
@@ -119,11 +119,8 @@ final readonly class PromoteYear
         return self::plan($from, $to, $map, $except, lock: false)[1];
     }
 
-    /**
-     * The two years and the joining day, checked as the promotion checks them: $to starts after $from ends and is
-     * not closed (FieldError 'to'), and $on falls within $to (FieldError 'on').
-     */
-    public static function checkYears(AcademicYear $from, AcademicYear $to, CarbonImmutable $on): void
+    /** The two years, checked as the promotion checks them: $to starts after $from ends and is not closed (FieldError 'to'). */
+    public static function checkYears(AcademicYear $from, AcademicYear $to): void
     {
         if ($to->starts_on->toDateString() <= $from->ends_on->toDateString()) {
             throw new FieldError('to', 'people.promotion.to_not_later');
@@ -132,8 +129,12 @@ final readonly class PromoteYear
         if ($to->status === AcademicYearStatus::Closed) {
             throw new FieldError('to', 'people.promotion.to_closed');
         }
+    }
 
-        if ($on->toDateString() < $to->starts_on->toDateString() || $on->toDateString() > $to->ends_on->toDateString()) {
+    /** The day the students join $to, checked as the promotion checks it: within $to (FieldError 'on'). */
+    public static function checkJoinDay(AcademicYear $to, CarbonImmutable $on): void
+    {
+        if (! $to->contains($on)) {
             throw new FieldError('on', 'people.promotion.date_outside_year');
         }
     }
@@ -150,7 +151,8 @@ final readonly class PromoteYear
         $map = self::validMap($from, $to, $map);
         $targetClass = self::targetClasses($from, $to, $map);
         $on ??= CarbonImmutable::parse($to->starts_on->toDateString());
-        self::checkYears($from, $to, $on);
+        self::checkYears($from, $to);
+        self::checkJoinDay($to, $on);
         // An excepted id that is not a uuid cannot be a student; it is ignored, as an unknown one is.
         $except = array_values(array_filter($exceptStudentIds, fn (mixed $id): bool => is_string($id) && Str::isUuid($id)));
 

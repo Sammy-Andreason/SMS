@@ -206,11 +206,8 @@ class Form extends Component
             return;
         }
 
-        $start = $year->starts_on->toDateString();
-        $end = $year->ends_on->toDateString();
-
-        if ($this->joinedOn < $start || $this->joinedOn > $end) {
-            $this->joinedOn = min(max(app(SchoolClock::class)->today()->toDateString(), $start), $end);
+        if (! $year->contains($this->joinedOn)) {
+            $this->joinedOn = $year->clamp(app(SchoolClock::class)->today()->toDateString());
         }
     }
 

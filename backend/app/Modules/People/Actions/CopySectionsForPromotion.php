@@ -7,7 +7,6 @@ namespace App\Modules\People\Actions;
 use App\Modules\School\Contracts\SectionsForward;
 use App\Modules\School\Models\AcademicYear;
 use App\Platform\Tenancy\CurrentSchool;
-use Carbon\CarbonImmutable;
 
 /**
  * The promotion's copy of $from's sections into $to (School's SectionsForward), only between two years a promotion
@@ -21,7 +20,7 @@ final readonly class CopySectionsForPromotion
     public function handle(AcademicYear $from, AcademicYear $to): int
     {
         $this->current->require();
-        PromoteYear::checkYears($from, $to, CarbonImmutable::parse($to->starts_on->toDateString()));
+        PromoteYear::checkYears($from, $to);
 
         return $this->sections->handle($from, $to);
     }

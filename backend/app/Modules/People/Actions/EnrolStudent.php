@@ -51,7 +51,7 @@ final readonly class EnrolStudent
                 $section = PlacementTarget::lock($section);
                 $year = $section->academicYear()->firstOrFail();
 
-                if ($on->toDateString() < $year->starts_on->toDateString() || $on->toDateString() > $year->ends_on->toDateString()) {
+                if (! $year->contains($on)) {
                     throw new FieldError('joined_on', 'people.enrolment.date_outside_year');
                 }
 

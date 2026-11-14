@@ -375,11 +375,12 @@ it('checks the two years and the date on their own, as the promotion does', func
         $s = promotionSetup();
         $closed = AcademicYear::factory()->closed()->create(['name' => '2028', 'starts_on' => '2028-03-01', 'ends_on' => '2028-12-15']);
 
-        expect(refusedWith(fn () => PromoteYear::checkYears($s['y27'], $s['y26'], CarbonImmutable::parse('2026-03-01'))))->toBe('to|people.promotion.to_not_later')
-            ->and(refusedWith(fn () => PromoteYear::checkYears($s['y26'], $s['y26'], CarbonImmutable::parse('2026-03-01'))))->toBe('to|people.promotion.to_not_later')
-            ->and(refusedWith(fn () => PromoteYear::checkYears($s['y26'], $closed, CarbonImmutable::parse('2028-03-01'))))->toBe('to|people.promotion.to_closed')
-            ->and(refusedWith(fn () => PromoteYear::checkYears($s['y26'], $s['y27'], CarbonImmutable::parse('2028-03-01'))))->toBe('on|people.promotion.date_outside_year')
-            ->and(refusedWith(fn () => PromoteYear::checkYears($s['y26'], $s['y27'], CarbonImmutable::parse('2027-12-15'))))->toBeNull();
+        expect(refusedWith(fn () => PromoteYear::checkYears($s['y27'], $s['y26'])))->toBe('to|people.promotion.to_not_later')
+            ->and(refusedWith(fn () => PromoteYear::checkYears($s['y26'], $s['y26'])))->toBe('to|people.promotion.to_not_later')
+            ->and(refusedWith(fn () => PromoteYear::checkYears($s['y26'], $closed)))->toBe('to|people.promotion.to_closed')
+            ->and(refusedWith(fn () => PromoteYear::checkYears($s['y26'], $s['y27'])))->toBeNull()
+            ->and(refusedWith(fn () => PromoteYear::checkJoinDay($s['y27'], CarbonImmutable::parse('2028-03-01'))))->toBe('on|people.promotion.date_outside_year')
+            ->and(refusedWith(fn () => PromoteYear::checkJoinDay($s['y27'], CarbonImmutable::parse('2027-12-15'))))->toBeNull();
     });
 });
 

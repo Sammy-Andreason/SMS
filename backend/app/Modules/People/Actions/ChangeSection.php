@@ -82,7 +82,7 @@ final readonly class ChangeSection
                 throw new FieldError('on', 'people.enrolment.change_date_invalid');
             }
 
-            if ($on->toDateString() < $year->starts_on->toDateString() || $on->toDateString() > $year->ends_on->toDateString()) {
+            if (! $year->contains($on)) {
                 throw new FieldError('on', 'people.enrolment.change_date_outside_year');
             }
 

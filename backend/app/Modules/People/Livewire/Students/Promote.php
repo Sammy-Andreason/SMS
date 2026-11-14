@@ -28,7 +28,7 @@ use Livewire\Component;
 
 /**
  * `/promotion`: moving a year's students into the next year, in steps:
- *  1. the year being closed, the next year and the day the students join it (PromoteYear::checkYears);
+ *  1. the year being closed, the next year and the day the students join it (PromoteYear::checkYears, checkJoinDay);
  *  2. copying this year's sections into the next (CopySectionsForPromotion), if they are not there yet;
  *  3. each section mapped to a next-year section (by default the next class's section of the same name; the top
  *     class maps to none, so its students are not promoted);
@@ -116,7 +116,8 @@ class Promote extends Component
         $passed = $this->handleFieldErrors(function (): bool {
             if ($this->step === 0) {
                 [$from, $to, $on] = $this->years();
-                PromoteYear::checkYears($from, $to, $on);
+                PromoteYear::checkYears($from, $to);
+                PromoteYear::checkJoinDay($to, $on);
             } elseif ($this->step >= 2) {
                 $this->preview($this->step >= 3);
             }
@@ -261,7 +262,8 @@ class Promote extends Component
             return '';
         }
 
-        return $today >= $to->starts_on->toDateString() && $today <= $to->ends_on->toDateString() ? $today : $to->starts_on->toDateString();
+        // Not clamp(): a day past the year's end falls back to its first day too.
+        return $to->contains($today) ? $today : $to->starts_on->toDateString();
     }
 
     /** @return array<string, mixed> the map's chosen pairs (the sections left out are not promoted) */
