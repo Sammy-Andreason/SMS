@@ -65,6 +65,29 @@ it('loads its styles and fonts from the app itself, never from another host', fu
     }
 });
 
+it('names no other host in the stylesheets and scripts it ships', function (): void {
+    // The sources always, and the built assets when a build is present (CI builds before the tests).
+    $files = [
+        ...(glob(resource_path('css/*.css')) ?: []),
+        ...(glob(resource_path('js/*.js')) ?: []),
+        ...(glob(public_path('build/assets/*.{css,js}'), GLOB_BRACE) ?: []),
+    ];
+    expect($files)->not->toBe([]);
+
+    $hosts = [];
+    foreach ($files as $file) {
+        // A URL a browser would fetch: in url(), @import, or a quoted string. Comments are prose, not requests.
+        $source = preg_replace('#/\*.*?\*/#s', '', (string) file_get_contents($file));
+        preg_match_all('#(?:url\(\s*|@import\s+|["\'])\s*["\']?(?:https?:)?//([a-z0-9.-]+)#i', (string) $source, $found);
+        foreach ($found[1] as $host) {
+            $hosts[basename($file).': '.$host] = true;
+        }
+    }
+
+    // www.w3.org is the SVG and XML namespace in inline data: URIs: a name, never fetched.
+    expect(array_values(array_filter(array_keys($hosts), fn (string $hit): bool => ! str_ends_with($hit, ': www.w3.org'))))->toBe([]);
+});
+
 it('highlights the navigation entry of the section a form or tab belongs to', function (): void {
     [$a] = twoSchools();
     http()->actingAs(ActsInSchool::userWithRole($a, Role::SchoolAdmin));

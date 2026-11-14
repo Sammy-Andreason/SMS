@@ -4,9 +4,12 @@ declare(strict_types=1);
 
 use App\Modules\People\Actions\ArchiveStaff;
 use App\Modules\People\Models\StaffRole;
+use App\Platform\Authorization\AccessContext;
 use App\Platform\Authorization\Role;
 use App\Platform\Identity\Models\User;
+use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
+use Illuminate\Support\Facades\Context;
 use Illuminate\Support\Facades\Route;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Mechanisms\HandleComponents\CorruptComponentPayloadException;
@@ -187,4 +190,52 @@ it('keeps two tabs on two schools writing to their own school', function (): voi
         // And nothing leaked across: A sees only its two rows, B only its two.
         ->and(inSchool($a, fn (): array => FixtureParent::query()->orderBy('name')->pluck('name')->all()))->toBe(['a1', 'a2'])
         ->and(inSchool($b, fn (): array => FixtureParent::query()->orderBy('name')->pluck('name')->all()))->toBe(['b1', 'b2']);
+});
+
+it('runs each component of one batched update in the school of its own page', function (): void {
+    [$a, $b] = twoSchools();
+    $user = ActsInSchool::userWithRole($a, Role::SchoolAdmin, 'batched@example.com');
+    ActsInSchool::userWithRole($b, Role::SchoolAdmin, 'batched@example.com');
+    $a1 = openThing($a, 'a1');
+    $a2 = openThing($a, 'a2');
+    $b1 = openThing($b, 'b1');
+    $b2 = openThing($b, 'b2');
+
+    $tabA = openTable($user, $a);
+    $tabB = openTable($user, $b);
+
+    // One request, two components: A's snapshot then B's. Livewire re-applies the persistent middleware when the
+    // route differs from the previous component's, so each runs under its own school.
+    LivewireHttp::callMany([
+        ['snapshot' => $tabA, 'method' => 'runRowAction', 'params' => ['close', $a1->id, 'batched in A']],
+        ['snapshot' => $tabB, 'method' => 'runRowAction', 'params' => ['close', $b1->id, 'batched in B']],
+    ])->assertOk();
+
+    expect([thingStatus($a, $a1), thingStatus($b, $b1)])->toBe(['closed', 'closed']);
+
+    // The same batch with each component reaching for the other school's row: neither finds it, nothing is written.
+    LivewireHttp::callMany([
+        ['snapshot' => $tabA, 'method' => 'runRowAction', 'params' => ['close', $b2->id, 'A reaching B']],
+        ['snapshot' => $tabB, 'method' => 'runRowAction', 'params' => ['close', $a2->id, 'B reaching A']],
+    ])->assertNotFound();
+    // B first, then A reaching B: the school of the component before does not carry over.
+    LivewireHttp::callMany([
+        ['snapshot' => $tabB, 'method' => 'sortBy', 'params' => ['name']],
+        ['snapshot' => $tabA, 'method' => 'runRowAction', 'params' => ['close', $b2->id, 'A after B']],
+    ])->assertNotFound();
+
+    expect([thingStatus($a, $a2), thingStatus($b, $b2)])->toBe(['open', 'open']);
+});
+
+it('leaves no school, access or user id set after a Livewire update', function (): void {
+    [$a] = twoSchools();
+    $user = ActsInSchool::userWithRole($a, Role::SchoolAdmin);
+    $snapshot = openTable($user, $a);
+
+    LivewireHttp::call($snapshot, 'sortBy', ['name'])->assertOk();
+
+    expect(app(CurrentSchool::class)->id())->toBeNull()
+        ->and(dbSchoolSetting())->toBe('')
+        ->and(Context::has('user_id'))->toBeFalse()
+        ->and(app()->bound(AccessContext::class))->toBeFalse();
 });

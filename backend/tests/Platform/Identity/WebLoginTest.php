@@ -253,7 +253,13 @@ it('signs in over real HTTP, with every middleware, and keeps the browser in an 
         return LivewireHttp::call(LivewireHttp::nextSnapshot($sent), 'verify', ['123456'])->assertOk();
     };
 
+    // The session a guest got before signing in is not the one they are signed in under (session fixation).
+    http()->get('/login')->assertOk();
+    $guestSession = session()->getId();
+
     $first = $signIn(null);
+    expect(session()->getId())->not->toBe($guestSession)
+        ->and($guestSession)->not->toBe('');
     expect($first->json('components.0.effects.redirect'))->toBe(url("/s/{$a->slug}"))
         ->and(Auth::guard('web')->id())->not->toBeNull();
     // The cookie leaves encrypted (EncryptCookies); decrypted, it names the user and no contact.
@@ -283,8 +289,19 @@ it('signs out with POST /logout and ends the session', function (): void {
     http()->actingAs($user);
 
     http()->get('/logout')->assertStatus(405);
+
+    // A session with something in it, as a signed-in browser has.
+    http()->get("/s/{$a->slug}")->assertOk();
+    session()->put('kept', 'until sign-out');
+    $session = session()->getId();
+    $token = session()->token();
+
     http()->post('/logout')->assertRedirect('/login');
-    expect(Auth::guard('web')->check())->toBeFalse();
+    expect(Auth::guard('web')->check())->toBeFalse()
+        // The old session is gone: a new id, a new CSRF token, and nothing carried over.
+        ->and(session()->getId())->not->toBe($session)
+        ->and(session()->token())->not->toBe($token)
+        ->and(session()->has('kept'))->toBeFalse();
     http()->get("/s/{$a->slug}")->assertRedirect('/login');
 });
 

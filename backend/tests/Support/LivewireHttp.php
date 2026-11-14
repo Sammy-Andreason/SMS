@@ -57,6 +57,28 @@ final class LivewireHttp
     }
 
     /**
+     * One update request carrying several components, as Livewire batches them: each entry is a snapshot and one
+     * method call on it.
+     *
+     * @param  list<array{snapshot: string, method: string, params: list<mixed>}>  $components
+     * @return TestResponse<Response>
+     */
+    public static function callMany(array $components): TestResponse
+    {
+        Livewire::flushState();
+
+        $uri = app(HandleRequests::class)->getUpdateUri();
+
+        return http()->withCredentials()->withHeaders(['X-Livewire' => '1'])->postJson(is_string($uri) ? $uri : throw new LogicException('No Livewire update route.'), [
+            'components' => array_map(fn (array $component): array => [
+                'snapshot' => $component['snapshot'],
+                'updates' => (object) [],
+                'calls' => [['path' => '', 'method' => $component['method'], 'params' => $component['params']]],
+            ], $components),
+        ]);
+    }
+
+    /**
      * The snapshot an update answered with, for the next call.
      *
      * @param  TestResponse<Response>  $response
