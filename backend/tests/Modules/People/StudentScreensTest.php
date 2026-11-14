@@ -40,6 +40,7 @@ use App\Platform\Authorization\Role;
 use App\Platform\Identity\LoginCodeService;
 use App\Platform\Identity\Models\User;
 use App\Platform\Tenancy\Models\School;
+use App\Platform\Tenancy\SchoolClock;
 use App\Platform\Ui\Table\TableView;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Events\QueryExecuted;
@@ -863,7 +864,8 @@ it('changes section from the screen as a dated placement', function (): void {
 
     ActsInSchool::signedIn($a, $admin);
     $screen = Livewire::test(ChangeSectionScreen::class, ['student' => $student])
-        ->assertSet('enrolmentId', $enrolment->id)->assertSet('changeOn', '2026-11-14');
+        // The date defaults to the school's today (was pinned to the day this test was written).
+        ->assertSet('enrolmentId', $enrolment->id)->assertSet('changeOn', app(SchoolClock::class)->today()->toDateString());
     // Only the other sections of the student's own year and class are offered.
     $sections = $screen->viewData('sections');
     expect(is_array($sections) ? array_keys($sections) : [])->toBe([$s['vb']->id]);
