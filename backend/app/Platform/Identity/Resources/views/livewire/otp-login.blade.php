@@ -19,7 +19,7 @@
                 <input id="identifier" type="text" class="ui-input" wire:model="identifier" autocomplete="username" autofocus
                     @error('identifier') aria-invalid="true" aria-describedby="identifier-error" @enderror>
                 @error('identifier')
-                    <span id="identifier-error" class="ui-error">{{ $message }}</span>
+                    <span id="identifier-error" class="ui-error" role="alert">{{ $message }}</span>
                 @enderror
             </div>
             <button type="submit" class="ui-btn ui-btn-primary justify-center" wire:loading.attr="disabled">{{ __('identity.web.send_code') }}</button>
@@ -36,7 +36,7 @@
                 <input id="code" x-ref="code" type="text" class="ui-input font-mono tracking-[0.3em]" inputmode="numeric" autocomplete="one-time-code" maxlength="{{ \App\Platform\Identity\SignIn::MAX_CODE_LENGTH }}" autofocus
                     @error('code') aria-invalid="true" aria-describedby="code-error" @enderror>
                 @error('code')
-                    <span id="code-error" class="ui-error">{{ $message }}</span>
+                    <span id="code-error" class="ui-error" role="alert">{{ $message }}</span>
                 @enderror
             </div>
             <button type="submit" class="ui-btn ui-btn-primary justify-center" wire:loading.attr="disabled">{{ __('identity.web.verify') }}</button>

@@ -2,6 +2,9 @@
 
 declare(strict_types=1);
 
+use Illuminate\Support\Facades\Blade;
+use Illuminate\Support\MessageBag;
+use Illuminate\Support\ViewErrorBag;
 use Livewire\Livewire;
 use Tests\Fixtures\Actions\RenameFixtureThing;
 use Tests\Fixtures\Livewire\FixtureForm;
@@ -46,4 +49,40 @@ it('binds every field component with wire:model and a sticky submit bar', functi
         ->toContain('type="checkbox"')
         ->toContain('At least three letters')
         ->toContain('sticky');
+});
+
+it('shows an Action error for a field the screen does not have above the submit bar, never nowhere', function (): void {
+    $form = Livewire::test(FixtureForm::class)->set('form.name', 'elsewhere')->call('save');
+
+    // The form has no joinedOn field, so the message would otherwise sit under a key nothing renders.
+    $form->assertHasErrors(['formError']);
+    $form->assertHasNoErrors(['form.joinedOn']);
+    $form->assertSeeInOrder(['Active', __('school.forbidden'), __('ui.form.save')]);
+    expect($form->html())->toMatch('/<p[^>]*role="alert"[^>]*>\s*'.preg_quote(__('school.forbidden'), '/').'/');
+});
+
+it('announces a field error and asks the form to focus the first invalid field', function (): void {
+    $form = Livewire::test(FixtureForm::class)->set('form.name', 'taken')->call('save');
+
+    $form->assertDispatched('ui-form-invalid');
+    expect($form->html())->toMatch('/<span id="form-name-error" class="ui-error" role="alert">/')
+        ->toContain('x-on:ui-form-invalid.window');
+
+    // A save that goes through asks for nothing.
+    Livewire::test(FixtureForm::class)->set('form.name', 'free name')->call('save')->assertNotDispatched('ui-form-invalid');
+});
+
+it('marks an invalid checkbox group on its boxes, not on the fieldset', function (): void {
+    $errors = (new ViewErrorBag)->put('default', new MessageBag(['roles' => ['Pick one']]));
+
+    // As ShareErrorsFromSession does on a page request.
+    view()->share('errors', $errors);
+
+    $html = Blade::render('<x-ui::field.checkboxes name="roles" label="Roles" :options="[\'a\' => \'A\']" />');
+
+    // aria-invalid is not allowed on a fieldset (role group); the boxes carry it, and the message is announced.
+    expect($html)->not->toMatch('/<fieldset[^>]*aria-invalid/')
+        ->toMatch('/<input type="checkbox"[^>]*aria-invalid="true"/')
+        ->toMatch('/<fieldset[^>]*aria-describedby="roles-error"/')
+        ->toContain('<span id="roles-error" class="ui-error" role="alert">Pick one</span>');
 });

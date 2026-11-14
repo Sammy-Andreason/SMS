@@ -18,6 +18,11 @@ final class RenameFixtureThing
             throw new FieldError('name', 'school.forbidden');
         }
 
+        // A field the screen has no input for.
+        if ($name === 'elsewhere') {
+            throw new FieldError('joined_on', 'school.forbidden');
+        }
+
         $this->saved[] = $name;
     }
 }

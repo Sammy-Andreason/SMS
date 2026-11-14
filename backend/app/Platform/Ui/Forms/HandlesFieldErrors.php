@@ -14,7 +14,10 @@ trait HandlesFieldErrors
 {
     /**
      * Runs the Action. Its FieldError becomes an error on `{$prefix}{field}`, the field in camelCase (`staff_no` is
-     * `staffNo`) unless $fields renames it, and the result is null.
+     * `staffNo`) unless $fields renames it, and the result is null. When the screen has no such property (the
+     * Action names a field this form does not show), the message goes to the form itself (`formError`, which
+     * `<x-ui::form>` shows above its submit bar), so a refusal is never invisible. The browser is then asked to
+     * focus the first invalid field (`ui-form-invalid`).
      *
      * @template TResult
      *
@@ -27,10 +30,32 @@ trait HandlesFieldErrors
         try {
             return $action();
         } catch (FieldError $e) {
-            $this->addError($prefix.($fields[$e->field] ?? Str::camel($e->field)), __($e->messageKey));
+            $target = $prefix.($fields[$e->field] ?? Str::camel($e->field));
+
+            $this->addError($this->hasFormField($target) ? $target : 'formError', __($e->messageKey));
+            $this->dispatch('ui-form-invalid');
 
             return null;
         }
+    }
+
+    /** Whether $name (dotted for a form object's field) is a public property of this screen. */
+    private function hasFormField(string $name): bool
+    {
+        $segments = explode('.', $name);
+        $public = $this->all();
+
+        if (! is_array($public) || ! array_key_exists($segments[0], $public)) {
+            return false;
+        }
+
+        if (count($segments) === 1) {
+            return true;
+        }
+
+        $value = $public[$segments[0]];
+
+        return is_array($value) || (is_object($value) && property_exists($value, $segments[1]));
     }
 
     /**
