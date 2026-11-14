@@ -489,9 +489,13 @@ final class ArchitectureRules
         return $problems;
     }
 
+    /** The money namespaces, as backend paths: Platform\Money, any Posting or Calculation directory, the Ledger module. */
+    public const string MONEY_PATHS = '#^app/(Platform/Money/|Modules/Ledger/|.*/(Posting|Calculation)/)#';
+
     /**
-     * No float in the money namespaces (ARCHITECTURE 3.2): Platform\Money, any Posting or Calculation directory, and
-     * the Ledger module. Amounts there are int chhetrum and rates are decimal strings.
+     * No float in the money namespaces (ARCHITECTURE 3.2, MONEY_PATHS): amounts there are int chhetrum and rates are
+     * decimal strings. `is_float()` stays allowed, since Money uses it to detect an int overflow. See
+     * SourceFile::floatUses() for what is caught and what is left to PHPStan.
      *
      * @param  list<SourceFile>  $files
      * @return list<string>
@@ -501,7 +505,7 @@ final class ArchitectureRules
         $problems = [];
 
         foreach ($files as $file) {
-            if (preg_match('#^app/(Platform/Money/|Modules/Ledger/|.*/(Posting|Calculation)/)#', $file->path) !== 1) {
+            if (preg_match(self::MONEY_PATHS, $file->path) !== 1) {
                 continue;
             }
 
