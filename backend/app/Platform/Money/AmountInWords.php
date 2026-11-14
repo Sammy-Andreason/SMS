@@ -48,10 +48,6 @@ final class AmountInWords
             if ($group > 0) {
                 array_unshift($groups, trim(self::belowThousand($group).' '.$scale));
             }
-
-            if ($number === 0) {
-                break;
-            }
         }
 
         return implode(' ', $groups);

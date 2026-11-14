@@ -9,20 +9,29 @@ use OverflowException;
 
 /**
  * An amount of money in chhetrum (1 Nu. = 100 chhetrum), the unit every money column stores (ARCHITECTURE 3.2).
- * Integer arithmetic only: anything that could pass PHP_INT_MAX is worked in bcmath strings and refused with an
- * OverflowException when the result does not fit, because PHP would silently turn it into a float. A Money may be
- * negative (chhetrum(), minusAllowingNegative(), times() by a negative); minus() refuses a negative result. A money
- * column cannot store one: its sign CHECK is the backstop, and the sign is carried by a kind or a side column.
+ * Integer arithmetic only. PHP turns an int result past PHP_INT_MAX into a float without a word, so every native
+ * result is checked to still be an int and an OverflowException is thrown when it is not; what cannot be done in
+ * ints (a typed amount, a rate, a weighted share) is worked in bcmath strings. A Money may be negative (chhetrum(),
+ * minusAllowingNegative(), times() by a negative); minus() refuses a negative result. A money column cannot store
+ * one: its sign CHECK is the backstop, and the sign is carried by a kind or a side column.
  */
 final readonly class Money
 {
     public const int CHHETRUM_PER_NGULTRUM = 100;
+
+    /** The currency label screens, documents and the money field show. */
+    public const string SYMBOL = 'Nu.';
 
     /** What a person types: whole ngultrum, plain or grouped by thousands or by lakh, and up to two decimals. */
     private const string TYPED = '/^(?<whole>\d+|\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})+,\d{3})(?:\.(?<fraction>\d{1,2}))?$/D';
 
     /** A rate as numeric(9,6) stores it: a plain decimal, at most three whole digits and six places. */
     private const string RATE = '/^\d{1,3}(?:\.\d{1,6})?$/D';
+
+    /** PHP_INT_MAX and PHP_INT_MIN as bcmath compares them. */
+    private const string INT_MAX = '9223372036854775807';
+
+    private const string INT_MIN = '-9223372036854775808';
 
     private function __construct(public int $chhetrum) {}
 
@@ -33,7 +42,7 @@ final readonly class Money
 
     public static function ngultrum(int $ngultrum): self
     {
-        return new self(self::exact(bcmul((string) $ngultrum, (string) self::CHHETRUM_PER_NGULTRUM)));
+        return new self(self::checked($ngultrum * self::CHHETRUM_PER_NGULTRUM));
     }
 
     public static function zero(): self
@@ -53,12 +62,9 @@ final readonly class Money
             throw InvalidAmount::typed();
         }
 
-        // Whole ngultrum then two chhetrum digits: the amount in chhetrum, as digits.
+        // Whole ngultrum then two chhetrum digits: the amount in chhetrum, as digits (the pattern allows nothing else).
+        /** @var numeric-string $digits */
         $digits = str_replace(',', '', $parts['whole']).str_pad($parts['fraction'] ?? '', 2, '0');
-
-        if (! is_numeric($digits)) {
-            throw InvalidAmount::typed();
-        }
 
         try {
             return new self(self::exact(bcadd($digits, '0')));
@@ -72,18 +78,18 @@ final readonly class Money
      */
     public static function sum(iterable $amounts): self
     {
-        $total = '0';
+        $total = 0;
 
         foreach ($amounts as $amount) {
-            $total = bcadd($total, (string) $amount->chhetrum);
+            $total += $amount->chhetrum; // a float from the first overflow on, so one check at the end is enough
         }
 
-        return new self(self::exact($total));
+        return new self(self::checked($total));
     }
 
     public function plus(self $other): self
     {
-        return new self(self::exact(bcadd((string) $this->chhetrum, (string) $other->chhetrum)));
+        return new self(self::checked($this->chhetrum + $other->chhetrum));
     }
 
     /** Refuses a result below zero (InvalidAmount); minusAllowingNegative is for a balance that may go negative. */
@@ -96,12 +102,12 @@ final readonly class Money
 
     public function minusAllowingNegative(self $other): self
     {
-        return new self(self::exact(bcsub((string) $this->chhetrum, (string) $other->chhetrum)));
+        return new self(self::checked($this->chhetrum - $other->chhetrum));
     }
 
     public function times(int $factor): self
     {
-        return new self(self::exact(bcmul((string) $this->chhetrum, (string) $factor)));
+        return new self(self::checked($this->chhetrum * $factor));
     }
 
     /**
@@ -110,16 +116,35 @@ final readonly class Money
      */
     public function percentage(string $rate, RoundingMode $mode): self
     {
-        if (! is_numeric($rate) || preg_match(self::RATE, $rate) !== 1) {
+        // is_numeric is implied by the pattern; PHPStan needs it to know the rate is a numeric-string.
+        if (preg_match(self::RATE, $rate) !== 1 || ! is_numeric($rate)) {
             throw new InvalidArgumentException('A rate is a decimal of at most six places, not negative.');
         }
 
-        return self::rounded(bcmul((string) $this->chhetrum, $rate, 6), $mode);
+        $chhetrum = bcmul((string) $this->chhetrum, $rate, 6);
+        $unit = (string) $mode->unit();
+        $units = bcdiv($chhetrum, $unit, 8);
+
+        if ($mode->halfUp()) {
+            $units = bcadd($units, str_starts_with($units, '-') ? '-0.5' : '0.5', 8); // away from zero, as roundTo
+        }
+
+        // Scale 0 truncates toward zero.
+        return new self(self::exact(bcmul(bcadd($units, '0', 0), $unit, 0)));
     }
 
+    /** Half-up rounds an exact half away from zero; down rounds toward zero. */
     public function roundTo(RoundingMode $mode): self
     {
-        return self::rounded((string) $this->chhetrum, $mode);
+        $unit = $mode->unit();
+        $whole = intdiv($this->chhetrum, $unit);
+        $rest = $this->chhetrum % $unit;
+
+        if ($mode->halfUp() && abs($rest) * 2 >= $unit) {
+            $whole += $this->chhetrum < 0 ? -1 : 1;
+        }
+
+        return new self(self::checked($whole * $unit));
     }
 
     public function isZero(): bool
@@ -156,6 +181,7 @@ final readonly class Money
     /**
      * Splits this amount in proportion to $weights, one part per weight. Each part is its share rounded down; the
      * chhetrum left over go one each to the first parts with a weight, so the parts always add up to the whole.
+     * Shares are worked in ints, and in bcmath only when a product or the total of the weights would overflow.
      *
      * @param  list<int>  $weights  none negative, at least one above zero
      * @return list<self>
@@ -166,19 +192,30 @@ final readonly class Money
             throw InvalidAmount::negative('An allocation');
         }
 
-        $total = '0';
-        foreach ($weights as $weight) {
-            $total = $weight >= 0 ? bcadd($total, (string) $weight) : throw new InvalidArgumentException('A weight cannot be negative.');
+        if ($weights === []) {
+            throw new InvalidArgumentException('Allocating needs at least one weight.');
         }
 
-        if (bccomp($total, '0') !== 1) {
+        $total = 0;
+        foreach ($weights as $weight) {
+            $total += $weight >= 0 ? $weight : throw new InvalidArgumentException('A weight cannot be negative.');
+        }
+
+        if ($total === 0) { // past PHP_INT_MAX the total is a float, and so not zero
             throw new InvalidArgumentException('Allocating needs at least one weight above zero.');
         }
+
+        $nativeTotal = self::intOrNull($total);
+        $amount = (string) $this->chhetrum;
+        $bcTotal = $nativeTotal === null ? self::bcSum($weights) : (string) $nativeTotal;
 
         $parts = [];
         $left = $this->chhetrum;
         foreach ($weights as $weight) {
-            $part = self::exact(bcdiv(bcmul((string) $this->chhetrum, (string) $weight), $total, 0));
+            $product = self::intOrNull($this->chhetrum * $weight);
+            $part = $product !== null && $nativeTotal !== null
+                ? intdiv($product, $nativeTotal)
+                : self::exact(bcdiv(bcmul($amount, (string) $weight), $bcTotal, 0));
             $parts[] = $part;
             $left -= $part;
         }
@@ -191,7 +228,7 @@ final readonly class Money
             }
         }
 
-        return array_values(array_map(fn (int $part): self => new self($part), $parts));
+        return array_values(array_map(fn (int $part): self => new self($part), $parts)); // ++ above loses list-ness for PHPStan
     }
 
     /** `Nu. 14,000.00`, as screens and documents show it; `-Nu. 50.00` below zero. */
@@ -200,7 +237,7 @@ final readonly class Money
         [$sign, $whole, $fraction] = $this->parts();
         $grouped = strrev(implode(',', str_split(strrev($whole), 3)));
 
-        return "{$sign}Nu. {$grouped}.{$fraction}";
+        return $sign.self::SYMBOL." {$grouped}.{$fraction}";
     }
 
     /**
@@ -215,44 +252,61 @@ final readonly class Money
     }
 
     /**
-     * The sign ('' or '-'), the whole ngultrum and the two chhetrum digits, worked on the digits as text (the
-     * absolute value of PHP_INT_MIN is not an int).
+     * The sign ('' or '-'), the whole ngultrum and the two chhetrum digits.
      *
      * @return array{string, string, string}
      */
     private function parts(): array
     {
-        $digits = str_pad(ltrim((string) $this->chhetrum, '-'), 3, '0', STR_PAD_LEFT);
+        $sign = $this->chhetrum < 0 ? '-' : '';
 
-        return [$this->chhetrum < 0 ? '-' : '', substr($digits, 0, -2), substr($digits, -2)];
-    }
-
-    /**
-     * $chhetrum (an exact decimal string) as a whole number of the mode's unit.
-     *
-     * @param  numeric-string  $chhetrum
-     */
-    private static function rounded(string $chhetrum, RoundingMode $mode): self
-    {
-        $unit = (string) $mode->unit();
-        $units = bcdiv($chhetrum, $unit, 8);
-
-        if ($mode->halfUp()) {
-            $units = bcadd($units, str_starts_with($units, '-') ? '-0.5' : '0.5', 8);
+        if ($this->chhetrum === PHP_INT_MIN) { // its absolute value is not an int: split its digits as text
+            return [$sign, substr(self::INT_MIN, 1, -2), substr(self::INT_MIN, -2)];
         }
 
-        // Scale 0 truncates toward zero.
-        return new self(self::exact(bcmul(bcadd($units, '0', 0), $unit, 0)));
+        $absolute = abs($this->chhetrum);
+
+        return [
+            $sign,
+            (string) intdiv($absolute, self::CHHETRUM_PER_NGULTRUM),
+            str_pad((string) ($absolute % self::CHHETRUM_PER_NGULTRUM), 2, '0', STR_PAD_LEFT),
+        ];
+    }
+
+    /** A native result as an int, or an OverflowException when PHP made it a float. */
+    private static function checked(mixed $result): int
+    {
+        return self::intOrNull($result) ?? throw new OverflowException('The amount is too large to hold.');
+    }
+
+    private static function intOrNull(mixed $result): ?int
+    {
+        return is_int($result) ? $result : null;
     }
 
     /**
-     * An integer decimal string as an int, or an OverflowException when it does not fit in one.
+     * @param  list<int>  $values
+     * @return numeric-string
+     */
+    private static function bcSum(array $values): string
+    {
+        $total = '0';
+        foreach ($values as $value) {
+            $total = bcadd($total, (string) $value);
+        }
+
+        return $total;
+    }
+
+    /**
+     * An integer decimal string (as bcmath writes it) as an int, or an OverflowException when it does not fit.
      *
      * @param  numeric-string  $integer
      */
     private static function exact(string $integer): int
     {
-        if (bccomp($integer, (string) PHP_INT_MAX) === 1 || bccomp($integer, (string) PHP_INT_MIN) === -1) {
+        // Fewer than 19 digits always fit; only a 19-digit (or longer) number needs comparing.
+        if (strlen(ltrim($integer, '-')) >= 19 && (bccomp($integer, self::INT_MAX) === 1 || bccomp($integer, self::INT_MIN) === -1)) {
             throw new OverflowException('The amount is too large to hold.');
         }
 

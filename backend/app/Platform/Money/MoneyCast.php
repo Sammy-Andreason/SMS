@@ -25,7 +25,7 @@ final class MoneyCast implements CastsAttributes
         return match (true) {
             $value === null => null,
             is_int($value) => Money::chhetrum($value),
-            is_string($value) && preg_match('/^-?\d+$/', $value) === 1 && (string) (int) $value === $value => Money::chhetrum((int) $value),
+            is_string($value) && (string) (int) $value === $value => Money::chhetrum((int) $value),
             default => throw new UnexpectedValueException("The column [{$key}] does not hold whole chhetrum."),
         };
     }
