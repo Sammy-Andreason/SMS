@@ -8,31 +8,8 @@ use App\Modules\People\GuardianContactMismatch;
 use App\Modules\People\Models\Guardian;
 use App\Modules\People\Models\GuardianStudent;
 use App\Modules\People\Models\Student;
-use App\Platform\Http\FieldError;
 use App\Platform\Identity\IdentityBinder;
 use App\Platform\Tenancy\Models\School;
-
-/**
- * @param  array<string, mixed>  $data
- */
-function saveGuardian(School $school, array $data, ?Guardian $guardian = null): Guardian
-{
-    return inSchool($school, fn (): Guardian => app(SaveGuardian::class)->handle($data, $guardian));
-}
-
-/**
- * @param  array<string, mixed>  $data
- */
-function guardianError(School $school, array $data, ?Guardian $guardian = null): ?FieldError
-{
-    try {
-        saveGuardian($school, $data, $guardian);
-    } catch (FieldError $e) {
-        return $e;
-    }
-
-    return null;
-}
 
 it('reuses a guardian with the same phone for a sibling', function (): void {
     [$a] = twoSchools();

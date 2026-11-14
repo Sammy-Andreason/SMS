@@ -10,10 +10,7 @@ use App\Modules\People\Models\StudentQuestionnaire;
 use App\Modules\People\Questionnaires\Definition;
 use App\Modules\People\Questionnaires\Nps2027;
 use App\Modules\People\Questionnaires\Sensitivity;
-use App\Platform\Http\FieldError;
 use App\Platform\Tenancy\Models\School;
-use Illuminate\Database\Events\QueryExecuted;
-use Illuminate\Support\Facades\DB;
 
 /**
  * @param  array<mixed>  $answers
@@ -22,20 +19,6 @@ use Illuminate\Support\Facades\DB;
 function saveAnswers(School $school, Student $student, array $answers, array $details = [], string $definition = Nps2027::KEY): StudentQuestionnaire
 {
     return inSchool($school, fn (): StudentQuestionnaire => app(SaveQuestionnaire::class)->handle($student, $definition, $answers, $details));
-}
-
-/**
- * @param  array<mixed>  $answers
- */
-function answersRefusal(School $school, Student $student, array $answers, string $definition = Nps2027::KEY): ?FieldError
-{
-    try {
-        saveAnswers($school, $student, $answers, [], $definition);
-    } catch (FieldError $e) {
-        return $e;
-    }
-
-    return null;
 }
 
 function questionnaireOf(School $school, Student $student): ?StudentQuestionnaire
@@ -102,25 +85,19 @@ it('saves answers validated against the definition and refuses unknown questions
         ->and(questionnaireOf($a, $student)?->acknowledged_by)->toBe('Sonam Tobgay');
 
     // Refusals name the field and write nothing.
-    expect(answersRefusal($a, $student, ['communication' => ['favourite_colour' => 'blue']])?->messageKey)->toBe('people.questionnaire.question_unknown')
-        ->and(answersRefusal($a, $student, ['hobbies' => ['x' => 'y']])?->field)->toBe('answers')
-        ->and(answersRefusal($a, $student, ['communication' => 'monthly'])?->field)->toBe('answers')
-        ->and(answersRefusal($a, $student, [0 => ['x' => 'y']])?->field)->toBe('answers')
-        ->and(answersRefusal($a, $student, ['communication' => ['update_frequency' => 'hourly']])?->field)->toBe('communication.update_frequency')
-        ->and(answersRefusal($a, $student, ['communication' => ['methods' => ['email', 'pigeon']]])?->field)->toBe('communication.methods')
-        ->and(answersRefusal($a, $student, ['communication' => ['methods' => 'email']])?->messageKey)->toBe('people.questionnaire.answer_invalid')
-        ->and(answersRefusal($a, $student, ['learning_goals' => ['goals' => str_repeat('a', 2001)]])?->field)->toBe('learning_goals.goals')
-        ->and(answersRefusal($a, $student, ['learning_goals' => ['goals' => 'x']], 'some-other-form')?->messageKey)->toBe('people.questionnaire.definition_unknown')
+    expect(refusedWith(fn () => saveAnswers($a, $student, ['communication' => ['favourite_colour' => 'blue']])))->toEndWith('|people.questionnaire.question_unknown')
+        ->and(refusedWith(fn () => saveAnswers($a, $student, ['hobbies' => ['x' => 'y']])))->toStartWith('answers|')
+        ->and(refusedWith(fn () => saveAnswers($a, $student, ['communication' => 'monthly'])))->toStartWith('answers|')
+        ->and(refusedWith(fn () => saveAnswers($a, $student, [0 => ['x' => 'y']])))->toStartWith('answers|')
+        ->and(refusedWith(fn () => saveAnswers($a, $student, ['communication' => ['update_frequency' => 'hourly']])))->toStartWith('communication.update_frequency|')
+        ->and(refusedWith(fn () => saveAnswers($a, $student, ['communication' => ['methods' => ['email', 'pigeon']]])))->toStartWith('communication.methods|')
+        ->and(refusedWith(fn () => saveAnswers($a, $student, ['communication' => ['methods' => 'email']])))->toEndWith('|people.questionnaire.answer_invalid')
+        ->and(refusedWith(fn () => saveAnswers($a, $student, ['learning_goals' => ['goals' => str_repeat('a', 2001)]])))->toStartWith('learning_goals.goals|')
+        ->and(refusedWith(fn () => saveAnswers($a, $student, ['learning_goals' => ['goals' => 'x']], [], 'some-other-form')))->toEndWith('|people.questionnaire.definition_unknown')
         ->and(questionnaireOf($a, $student)?->answers)->toHaveKeys(['communication', 'food'])
         ->and(questionnaireOf($a, $student)?->answers)->not->toHaveKey('learning_goals');
 
-    $detail = null;
-    try {
-        saveAnswers($a, $student, [], ['signed_by' => 'x']);
-    } catch (FieldError $e) {
-        $detail = $e;
-    }
-    expect($detail?->field)->toBe('details');
+    expect(refusedWith(fn () => saveAnswers($a, $student, [], ['signed_by' => 'x'])))->toBe('details|people.questionnaire.detail_unknown');
 
     // One response per student and definition, at the database.
     inSchool($a, fn () => expectViolation(fn () => StudentQuestionnaire::factory()->create(['student_id' => $student->id]), 'student_questionnaires_school_id_student_id_definition_unique'));
@@ -164,35 +141,24 @@ it('stores health answers encrypted, apart from the other answers, and redacts t
         ->and(inSchool($a, fn (): ?bool => Student::query()->find($student->id)?->hasAllergyNote()))->toBeTrue();
 
     // An unchanged save writes no audit row; clearing the allergy clears the badge.
-    $before = count(inSchool($a, fn (): array => dbStrings('select id from audit_events where subject_id = ?', [$saved->id])));
+    $before = count(auditTextIn($a, $saved->id));
     saveAnswers($a, $student, ['health' => ['medication' => 'yes']]);
-    expect(inSchool($a, fn (): array => dbStrings('select id from audit_events where subject_id = ?', [$saved->id])))->toHaveCount($before);
+    expect(auditTextIn($a, $saved->id))->toHaveCount($before);
 
     expect($stale?->has_allergy_note)->toBeFalse();
     saveAnswers($a, $stale ?? $student, ['allergies' => ['details' => '']]);
     expect(inSchool($a, fn (): ?bool => Student::query()->find($student->id)?->hasAllergyNote()))->toBeFalse()
-        ->and(studentAllergyRefusal($a, $student))->toBe('people.student.allergies_invalid');
+        ->and(refusedWith(fn () => saveStudent($a, ['allergies' => str_repeat('a', 2001)], $student)))->toBe('allergies|people.student.allergies_invalid');
 
-    $audit = inSchool($a, fn (): array => dbStrings("select coalesce(\"before\"::text, '') || coalesce(\"after\"::text, '') from audit_events where subject_id = ?", [$saved->id]));
+    $audit = auditTextIn($a, $saved->id);
     expect($audit)->not->toBeEmpty();
     foreach ($audit as $json) {
         expect($json)->not->toContain('Inhaler')
             ->and($json)->not->toContain('Peanuts')
             ->and($json)->not->toContain('discuss')
-            ->and($json)->toContain('"health_answers": "[redacted]"');
+            ->and($json)->toContain('"health_answers":"[redacted]"');
     }
 });
-
-function studentAllergyRefusal(School $school, Student $student): ?string
-{
-    try {
-        inSchool($school, fn (): Student => app(SaveStudent::class)->handle(['allergies' => str_repeat('a', 2001)], $student));
-    } catch (FieldError $e) {
-        return $e->messageKey;
-    }
-
-    return null;
-}
 
 it('clears a stored allergy note through SaveStudent even when the caller\'s student is stale', function (): void {
     [$a] = twoSchools();
@@ -207,25 +173,6 @@ it('clears a stored allergy note through SaveStudent even when the caller\'s stu
     expect(inSchool($a, fn (): ?bool => Student::query()->find($student->id)?->hasAllergyNote()))->toBeFalse()
         ->and(questionnaireOf($a, $student)?->health_answers)->toBeNull();
 });
-
-/**
- * The SQL of every row-locking select $callback runs, in order.
- *
- * @return list<string>
- */
-function lockingSelects(Closure $callback): array
-{
-    $locks = [];
-    DB::listen(function (QueryExecuted $query) use (&$locks): void {
-        if (str_contains($query->sql, 'for update')) {
-            $locks[] = $query->sql;
-        }
-    });
-
-    $callback();
-
-    return $locks;
-}
 
 it('stores an empty set of plain answers as a JSON object', function (): void {
     [$a] = twoSchools();
@@ -247,13 +194,13 @@ it('locks the student before the response when the allergy is saved, and leaves 
         ->and($locks[1])->toContain('from "student_questionnaires"');
 
     // No allergy among the answers: the student is neither locked nor written.
-    $before = inSchool($a, fn (): int => count(dbStrings('select id from audit_events where subject_id = ?', [$student->id])));
+    $before = count(auditTextIn($a, $student->id));
     $locks = lockingSelects(fn () => saveAnswers($a, $student, ['learning_goals' => ['goals' => 'Writing']]));
     expect($locks)->toHaveCount(1)
         ->and($locks[0])->toContain('from "student_questionnaires"')
-        ->and(inSchool($a, fn (): int => count(dbStrings('select id from audit_events where subject_id = ?', [$student->id]))))->toBe($before);
+        ->and(count(auditTextIn($a, $student->id)))->toBe($before);
 
     // The allergy given again unchanged: the student is locked but not written.
     saveAnswers($a, $student, ['allergies' => ['details' => 'Dust']]);
-    expect(inSchool($a, fn (): int => count(dbStrings('select id from audit_events where subject_id = ?', [$student->id]))))->toBe($before);
+    expect(count(auditTextIn($a, $student->id)))->toBe($before);
 });

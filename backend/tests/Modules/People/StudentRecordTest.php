@@ -14,11 +14,9 @@ use App\Modules\People\Models\GuardianStudent;
 use App\Modules\People\Models\Student;
 use App\Modules\People\Models\StudentEmergencyContact;
 use App\Modules\People\Support\CidHasher;
-use App\Platform\Http\FieldError;
 use App\Platform\Identity\ContactDirectory;
 use App\Platform\Identity\IdentityBinder;
 use App\Platform\Tenancy\Models\School;
-use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -36,52 +34,6 @@ function admissionForm(array $extra = []): array
         'permanent_village' => 'Ura', 'permanent_gewog' => 'Ura', 'permanent_dzongkhag' => Dzongkhag::Bumthang,
         ...$extra,
     ];
-}
-
-/**
- * @param  array<string, mixed>  $data
- */
-function recordFieldError(School $school, array $data, ?Student $student = null): ?FieldError
-{
-    try {
-        inSchool($school, fn (): Student => app(SaveStudent::class)->handle($data, $student));
-    } catch (FieldError $e) {
-        return $e;
-    }
-
-    return null;
-}
-
-/**
- * The action, before and after of every audit row about $subjectId, as text.
- *
- * @return list<string>
- */
-function recordAuditText(School $school, string $subjectId): array
-{
-    return inSchool($school, fn (): array => dbStrings("select action || ' ' || coalesce(\"before\"::text, '') || coalesce(\"after\"::text, '') from audit_events where subject_id = ? order by occurred_at, id", [$subjectId]));
-}
-
-/**
- * @param  array<string, mixed>  $data
- */
-function cidGuardianSave(School $school, array $data, ?Guardian $guardian = null): Guardian
-{
-    return inSchool($school, fn (): Guardian => app(SaveGuardian::class)->handle($data, $guardian));
-}
-
-/**
- * @param  array<string, mixed>  $data
- */
-function cidGuardianError(School $school, array $data, ?Guardian $guardian = null): ?FieldError
-{
-    try {
-        cidGuardianSave($school, $data, $guardian);
-    } catch (FieldError $e) {
-        return $e;
-    }
-
-    return null;
 }
 
 it('stores the admission-form fields and refuses a duplicate EMIS code or application no in the same school', function (): void {
@@ -118,11 +70,11 @@ it('stores the admission-form fields and refuses a duplicate EMIS code or applic
         ->and($stored?->emis_code)->toBe('EMIS-1001');
 
     // Another student of the school may not reuse either number; the refusal names the field.
-    expect(recordFieldError($a, admissionForm(['admission_no' => 'A-102', 'application_no' => null]))?->messageKey)->toBe('people.student.emis_code_taken')
-        ->and(recordFieldError($a, admissionForm(['admission_no' => 'A-102', 'emis_code' => null]))?->messageKey)->toBe('people.student.application_no_taken')
-        ->and(recordFieldError($a, admissionForm(['admission_no' => 'A-102', 'emis_code' => null, 'application_no' => null, 'present_dzongkhag' => 'atlantis']))?->field)->toBe('present_dzongkhag')
-        ->and(recordFieldError($a, admissionForm(['admission_no' => 'A-102', 'emis_code' => null, 'application_no' => null, 'application_date' => '2026-02-30']))?->messageKey)->toBe('people.student.application_date_invalid')
-        ->and(recordFieldError($a, admissionForm(['admission_no' => 'A-102', 'emis_code' => null, 'application_no' => null, 'office_remarks' => str_repeat('a', 2001)]))?->messageKey)->toBe('people.student.office_remarks_invalid');
+    expect(refusedWith(fn () => saveStudent($a, admissionForm(['admission_no' => 'A-102', 'application_no' => null]))))->toEndWith('|people.student.emis_code_taken')
+        ->and(refusedWith(fn () => saveStudent($a, admissionForm(['admission_no' => 'A-102', 'emis_code' => null]))))->toEndWith('|people.student.application_no_taken')
+        ->and(refusedWith(fn () => saveStudent($a, admissionForm(['admission_no' => 'A-102', 'emis_code' => null, 'application_no' => null, 'present_dzongkhag' => 'atlantis']))))->toStartWith('present_dzongkhag|')
+        ->and(refusedWith(fn () => saveStudent($a, admissionForm(['admission_no' => 'A-102', 'emis_code' => null, 'application_no' => null, 'application_date' => '2026-02-30']))))->toEndWith('|people.student.application_date_invalid')
+        ->and(refusedWith(fn () => saveStudent($a, admissionForm(['admission_no' => 'A-102', 'emis_code' => null, 'application_no' => null, 'office_remarks' => str_repeat('a', 2001)]))))->toEndWith('|people.student.office_remarks_invalid');
 
     // The database refuses them too, and the indexes are mapped back to their fields for a racing save.
     inSchool($a, function (): void {
@@ -164,15 +116,15 @@ it('stores a passport number encrypted and never in the audit log', function ():
     inSchool($a, fn (): Student => app(SaveStudent::class)->handle(['passport_no' => 'P 1234567'], $student));
     inSchool($a, fn (): Student => app(SaveStudent::class)->handle(['passport_no' => 'P 7654321'], $student));
 
-    $audit = recordAuditText($a, $student->id);
+    $audit = auditTextIn($a, $student->id);
     expect($audit)->toHaveCount(2);
     foreach ($audit as $row) {
         expect($row)->not->toContain('1234567')
             ->and($row)->not->toContain('7654321')
-            ->and($row)->toContain('"passport_no": "[redacted]"');
+            ->and($row)->toContain('"passport_no":"[redacted]"');
     }
 
-    expect(recordFieldError($a, ['passport_no' => str_repeat('P', 33)], $student)?->messageKey)->toBe('people.student.passport_no_invalid');
+    expect(refusedWith(fn () => saveStudent($a, ['passport_no' => str_repeat('P', 33)], $student)))->toBe('passport_no|people.student.passport_no_invalid');
 });
 
 it('keeps up to three guardians in fixed roles and refuses a second Father', function (): void {
@@ -195,14 +147,7 @@ it('keeps up to three guardians in fixed roles and refuses a second Father', fun
 
         // A second Father is refused, naming the field; nothing is written.
         $second = Guardian::factory()->create();
-        $refused = null;
-        try {
-            $link->handle($second, $student, null, GuardianRole::Father);
-        } catch (FieldError $e) {
-            $refused = $e;
-        }
-        expect($refused?->field)->toBe('role')
-            ->and($refused?->messageKey)->toBe('people.guardian.role_taken')
+        expect(refusedWith(fn () => $link->handle($second, $student, null, GuardianRole::Father)))->toBe('role|people.guardian.role_taken')
             ->and(GuardianStudent::query()->where('guardian_id', $second->id)->exists())->toBeFalse();
 
         // Linking the Father again in his own slot changes nothing; the database refuses a second Father too.
@@ -222,9 +167,9 @@ it('keeps up to three guardians in fixed roles and refuses a second Father', fun
 it('reuses a guardian by CID for a sibling, and raises a mismatch when CID and phone point at different guardians', function (): void {
     [$a, $b] = twoSchools();
 
-    $father = cidGuardianSave($a, ['name' => 'Sonam Tobgay', 'phone' => '17112233', 'cid' => '1150 1001 234', 'occupation' => 'Engineer', 'work_address' => 'Thimphu']);
+    $father = saveGuardian($a, ['name' => 'Sonam Tobgay', 'phone' => '17112233', 'cid' => '1150 1001 234', 'occupation' => 'Engineer', 'work_address' => 'Thimphu']);
     // The sibling's form gives the same CID, spaced differently, and no phone: the same record, filled in.
-    $again = cidGuardianSave($a, ['name' => 'Sonam T.', 'cid' => '11501001234', 'email' => 'sonam@example.com']);
+    $again = saveGuardian($a, ['name' => 'Sonam T.', 'cid' => '11501001234', 'email' => 'sonam@example.com']);
 
     expect($again->id)->toBe($father->id)
         ->and($again->wasRecentlyCreated)->toBeFalse()
@@ -240,17 +185,17 @@ it('reuses a guardian by CID for a sibling, and raises a mismatch when CID and p
         ->and(array_keys($stored?->toArray() ?? []))->not->toContain('cid_encrypted', 'cid_hash', 'cid');
 
     // A CID that belongs to another guardian than the phone does.
-    $mother = cidGuardianSave($a, ['name' => 'Pema Choden', 'phone' => '77445566']);
-    $mismatch = cidGuardianError($a, ['name' => 'Pema', 'phone' => '77445566', 'cid' => '11501001234']);
+    $mother = saveGuardian($a, ['name' => 'Pema Choden', 'phone' => '77445566']);
+    $mismatch = guardianError($a, ['name' => 'Pema', 'phone' => '77445566', 'cid' => '11501001234']);
     expect($mismatch)->toBeInstanceOf(GuardianContactMismatch::class)
         ->and($mismatch?->field)->toBe('cid')
         ->and($mismatch?->messageKey)->toBe('people.guardian.cid_mismatch')
         ->and($mismatch?->getMessage())->not->toContain('11501001234');
 
     // The phone's guardian already has another CID; and an update onto another guardian's CID.
-    expect(cidGuardianError($a, ['name' => 'Sonam', 'phone' => '17112233', 'cid' => '99999999999'])?->field)->toBe('cid')
-        ->and(cidGuardianError($a, ['cid' => '11501001234'], $mother)?->field)->toBe('cid')
-        ->and(cidGuardianError($a, ['name' => 'New', 'cid' => str_repeat('1', 33)])?->messageKey)->toBe('people.guardian.cid_invalid')
+    expect(refusedWith(fn () => saveGuardian($a, ['name' => 'Sonam', 'phone' => '17112233', 'cid' => '99999999999'])))->toBe('cid|people.guardian.cid_mismatch')
+        ->and(refusedWith(fn () => saveGuardian($a, ['cid' => '11501001234'], $mother)))->toBe('cid|people.guardian.cid_mismatch')
+        ->and(refusedWith(fn () => saveGuardian($a, ['name' => 'New', 'cid' => str_repeat('1', 33)])))->toBe('cid|people.guardian.cid_invalid')
         ->and(SaveGuardian::CID_INDEX)->toBe('guardians_school_id_cid_hash_unique');
 
     // At the database, and only within the school.
@@ -258,11 +203,11 @@ it('reuses a guardian by CID for a sibling, and raises a mismatch when CID and p
     expect(inSchool($b, fn (): Guardian => app(SaveGuardian::class)->handle(['name' => 'Other school', 'cid' => '11501001234']))->wasRecentlyCreated)->toBeTrue();
 
     // Never in the audit log.
-    foreach (recordAuditText($a, $father->id) as $row) {
+    foreach (auditTextIn($a, $father->id) as $row) {
         expect($row)->not->toContain('11501001234')
             ->and($row)->not->toContain('1150 1001 234');
     }
-    expect(implode("\n", recordAuditText($a, $father->id)))->toContain('"cid_encrypted": "[redacted]"');
+    expect(implode("\n", auditTextIn($a, $father->id)))->toContain('"cid_encrypted":"[redacted]"');
 });
 
 it('never offers an emergency contact phone to sign-in', function (): void {
@@ -291,24 +236,15 @@ it('never offers an emergency contact phone to sign-in', function (): void {
     $second = $save([['name' => 'Ugyen', 'phone' => '77112200'], ['name' => 'Dorji', 'relationship' => 'Grandfather', 'phone' => '16123456']]);
     expect($second[0]->id)->toBe($first[1]->id)
         ->and(array_map(fn (StudentEmergencyContact $c): string => $c->name, $second))->toBe(['Ugyen', 'Dorji'])
-        ->and(recordAuditText($a, $first[0]->id))->toHaveCount(2)
-        ->and(recordAuditText($a, $first[0]->id)[1])->toStartWith('people.student_emergency_contact.deleted');
+        ->and(auditTextIn($a, $first[0]->id))->toHaveCount(2)
+        ->and(auditTextIn($a, $first[0]->id)[1])->toStartWith('people.student_emergency_contact.deleted ');
 
     // At most three, each with a name and a valid phone; a refusal writes nothing.
     $four = array_fill(0, 4, ['name' => 'X', 'phone' => '17000001']);
-    $refusal = function (array $contacts) use ($save): ?FieldError {
-        try {
-            $save($contacts);
-        } catch (FieldError $e) {
-            return $e;
-        }
-
-        return null;
-    };
-    expect($refusal($four)?->messageKey)->toBe('people.emergency_contact.too_many')
-        ->and($refusal([['name' => '', 'phone' => '17000001']])?->field)->toBe('emergency_contacts.0.name')
-        ->and($refusal([['name' => 'Ugyen', 'phone' => '77112200'], ['name' => 'Y', 'phone' => '12345']])?->field)->toBe('emergency_contacts.1.phone')
-        ->and($refusal([['name' => 'Y']])?->messageKey)->toBe('people.emergency_contact.phone_required')
+    expect(refusedWith(fn () => $save($four)))->toBe('emergency_contacts|people.emergency_contact.too_many')
+        ->and(refusedWith(fn () => $save([['name' => '', 'phone' => '17000001']])))->toBe('emergency_contacts.0.name|people.emergency_contact.name_required')
+        ->and(refusedWith(fn () => $save([['name' => 'Ugyen', 'phone' => '77112200'], ['name' => 'Y', 'phone' => '12345']])))->toBe('emergency_contacts.1.phone|people.emergency_contact.phone_invalid')
+        ->and(refusedWith(fn () => $save([['name' => 'Y']])))->toBe('emergency_contacts.0.phone|people.emergency_contact.phone_required')
         ->and(inSchool($a, fn (): int => StudentEmergencyContact::query()->where('student_id', $student->id)->count()))->toBe(2);
 
     // The database refuses a phone that is not normalised.
@@ -336,13 +272,7 @@ it('locks the student before reading its emergency contacts', function (): void 
     [$a] = twoSchools();
     $student = inSchool($a, fn (): Student => Student::factory()->create());
 
-    $locks = [];
-    DB::listen(function (QueryExecuted $query) use (&$locks): void {
-        if (str_contains($query->sql, 'for update')) {
-            $locks[] = $query->sql;
-        }
-    });
-    inSchool($a, fn (): array => app(SaveEmergencyContacts::class)->handle($student, [['name' => 'Ugyen', 'phone' => '77112200']]));
+    $locks = lockingSelects(fn () => inSchool($a, fn (): array => app(SaveEmergencyContacts::class)->handle($student, [['name' => 'Ugyen', 'phone' => '77112200']])));
 
     expect($locks[0] ?? '')->toContain('from "students"');
 });

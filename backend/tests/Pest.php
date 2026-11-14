@@ -2,12 +2,18 @@
 
 declare(strict_types=1);
 
+use App\Modules\People\Actions\SaveGuardian;
+use App\Modules\People\Actions\SaveStudent;
+use App\Modules\People\Models\Guardian;
+use App\Modules\People\Models\Student;
+use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Database\Violation;
 use App\Platform\Http\FieldError;
 use App\Platform\Identity\Identifier;
 use App\Platform\Identity\Sms\SmsSender;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
@@ -268,4 +274,89 @@ function refusedWith(Closure $action): ?string
     }
 
     return null;
+}
+
+// --- Shared helpers of the People and audit tests (here, so a focused run of one file finds them) ---
+
+/**
+ * @param  array<string, mixed>  $data
+ */
+function saveStudent(School $school, array $data, ?Student $student = null): Student
+{
+    return inSchool($school, fn (): Student => app(SaveStudent::class)->handle($data, $student));
+}
+
+/**
+ * @param  array<string, mixed>  $data
+ */
+function studentFieldError(School $school, array $data, ?Student $student = null): ?FieldError
+{
+    try {
+        saveStudent($school, $data, $student);
+    } catch (FieldError $e) {
+        return $e;
+    }
+
+    return null;
+}
+
+/**
+ * @param  array<string, mixed>  $data
+ */
+function saveGuardian(School $school, array $data, ?Guardian $guardian = null): Guardian
+{
+    return inSchool($school, fn (): Guardian => app(SaveGuardian::class)->handle($data, $guardian));
+}
+
+/**
+ * @param  array<string, mixed>  $data
+ */
+function guardianError(School $school, array $data, ?Guardian $guardian = null): ?FieldError
+{
+    try {
+        saveGuardian($school, $data, $guardian);
+    } catch (FieldError $e) {
+        return $e;
+    }
+
+    return null;
+}
+
+/**
+ * A subject's audit events, oldest first.
+ *
+ * @return list<AuditEvent>
+ */
+function auditTrail(string $subjectId): array
+{
+    return array_values(AuditEvent::query()->where('subject_id', $subjectId)->orderBy('occurred_at')->orderBy('id')->get()->all());
+}
+
+/**
+ * The audit rows about $subjectId as text (action, then before and after as JSON).
+ *
+ * @return list<string>
+ */
+function auditTextIn(School $school, string $subjectId): array
+{
+    return array_map(fn (AuditEvent $event): string => $event->action.' '.json_encode([$event->before, $event->after]), inSchool($school, fn (): array => auditTrail($subjectId)));
+}
+
+/**
+ * The SQL of every row-locking select $callback runs, in order.
+ *
+ * @return list<string>
+ */
+function lockingSelects(Closure $callback): array
+{
+    $locks = [];
+    DB::listen(function (QueryExecuted $query) use (&$locks): void {
+        if (str_contains($query->sql, 'for update')) {
+            $locks[] = $query->sql;
+        }
+    });
+
+    $callback();
+
+    return $locks;
 }

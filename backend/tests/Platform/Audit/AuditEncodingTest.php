@@ -23,16 +23,6 @@ beforeEach(function (): void {
     Relation::morphMap([FixtureAudited::ALIAS => FixtureAudited::class, 'fixture.audited_secret' => FixtureAuditedSecret::class]);
 });
 
-/**
- * A subject's audit events, oldest first.
- *
- * @return list<AuditEvent>
- */
-function auditTrail(string $subjectId): array
-{
-    return array_values(AuditEvent::query()->where('subject_id', $subjectId)->orderBy('occurred_at')->orderBy('id')->get()->all());
-}
-
 // Audit rows are permanent, so how a value is written must not depend on which side of the change it is on.
 it('writes before and after in the same form for dates and timestamps', function (): void {
     app(CurrentSchool::class)->set(School::factory()->create());

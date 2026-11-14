@@ -29,28 +29,6 @@ use Carbon\CarbonImmutable;
 use Illuminate\Support\Carbon;
 
 /**
- * @param  array<string, mixed>  $data
- */
-function saveStudent(School $school, array $data, ?Student $student = null): Student
-{
-    return inSchool($school, fn (): Student => app(SaveStudent::class)->handle($data, $student));
-}
-
-/**
- * @param  array<string, mixed>  $data
- */
-function studentFieldError(School $school, array $data, ?Student $student = null): ?FieldError
-{
-    try {
-        saveStudent($school, $data, $student);
-    } catch (FieldError $e) {
-        return $e;
-    }
-
-    return null;
-}
-
-/**
  * @param  array<string, mixed>  $extra
  * @return array<string, mixed>
  */

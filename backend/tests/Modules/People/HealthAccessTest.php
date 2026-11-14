@@ -12,6 +12,7 @@ use App\Modules\People\Questionnaires\Nps2027;
 use App\Modules\School\Models\AcademicYear;
 use App\Modules\School\Models\SchoolClass;
 use App\Modules\School\Models\Section;
+use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Authorization\Role;
 use App\Platform\Identity\Models\User;
 use App\Platform\Tenancy\Models\School;
@@ -55,7 +56,7 @@ function healthSetup(): array
 
 function healthViews(School $school, Student $student): int
 {
-    return inSchool($school, fn (): int => count(dbStrings("select id from audit_events where action = 'people.student.health.viewed' and subject_id = ?", [$student->id])));
+    return count(array_filter(auditTextIn($school, $student->id), fn (string $row): bool => str_starts_with($row, HealthAccess::VIEWED.' ')));
 }
 
 /**
@@ -98,10 +99,11 @@ it('lets the school admin and principal read health answers, and audits each rea
         expect(healthReadAs($s['school'], $user, $s['student']))->toBe($expected)
             ->and(healthViews($s['school'], $s['student']))->toBe($before + 1);
 
-        $event = inSchool($s['school'], fn (): array => dbRow("select actor_user_id, actor_role, \"before\", \"after\" from audit_events where action = 'people.student.health.viewed' and subject_id = ? order by occurred_at desc, id desc limit 1", [$s['student']->id]));
-        expect($event['actor_user_id'])->toBe($user->id)
-            ->and($event['actor_role'])->toBe($role->value)
-            ->and($event['after'])->toBeNull();
+        $views = array_values(array_filter(inSchool($s['school'], fn (): array => auditTrail($s['student']->id)), fn (AuditEvent $e): bool => $e->action === HealthAccess::VIEWED));
+        $event = $views[count($views) - 1];
+        expect($event->actor_user_id)->toBe($user->id)
+            ->and($event->actor_role)->toBe($role->value)
+            ->and($event->after)->toBeNull();
     }
 
     // The permission itself: admin and principal, and no other role (a facilitator's access is per student).
