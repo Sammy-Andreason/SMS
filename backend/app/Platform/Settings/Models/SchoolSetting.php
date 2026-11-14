@@ -29,16 +29,13 @@ use Illuminate\Database\Eloquent\Model;
 class SchoolSetting extends Model
 {
     /** @use HasFactory<SchoolSettingFactory> */
-    use Auditable, BelongsToSchool, HasFactory;
+    use Auditable, BelongsToSchool, ForgetsOnWrite, HasFactory;
 
     protected $table = 'school_settings';
 
-    protected static function booted(): void
+    protected static function rememberedBy(): string
     {
-        // Every write, a factory's too, drops what this request remembered.
-        static::saved(function (): void {
-            app(Settings::class)->forget();
-        });
+        return Settings::class;
     }
 
     /**

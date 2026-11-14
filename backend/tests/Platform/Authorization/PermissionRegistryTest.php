@@ -6,6 +6,7 @@ use App\Platform\Authorization\AccessContext;
 use App\Platform\Authorization\PermissionRegistry;
 use App\Platform\Authorization\Role;
 use App\Platform\Identity\Models\User;
+use App\Platform\Modules\ModuleList;
 use App\Platform\Modules\ModuleManifest;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
@@ -118,11 +119,11 @@ it('refuses a grant of an undeclared permission, a non-role key and a permission
         'provider' => GoodServiceProvider::class,
     ]);
 
-    expect(fn () => new PermissionRegistry([$manifest(['a.b.c' => 'x'], ['facilitator' => ['a.b.d']])]))
+    expect(fn () => new PermissionRegistry(new ModuleList([$manifest(['a.b.c' => 'x'], ['facilitator' => ['a.b.d']])])))
         ->toThrow(LogicException::class, 'a.b.d');
-    expect(fn () => new PermissionRegistry([$manifest(['a.b.c' => 'x'], ['headmaster' => ['a.b.c']])]))
+    expect(fn () => new PermissionRegistry(new ModuleList([$manifest(['a.b.c' => 'x'], ['headmaster' => ['a.b.c']])])))
         ->toThrow(LogicException::class, 'headmaster');
-    expect(fn () => new PermissionRegistry([$manifest(['a.b.c' => 'x'], []), $manifest(['a.b.c' => 'y'], [])]))
+    expect(fn () => new PermissionRegistry(new ModuleList([$manifest(['a.b.c' => 'x'], []), $manifest(['a.b.c' => 'y'], [])])))
         ->toThrow(LogicException::class, 'a.b.c');
 });
 

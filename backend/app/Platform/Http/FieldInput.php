@@ -63,11 +63,13 @@ final class FieldInput
             return null;
         }
 
-        if (is_string($value) && preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $value, $m) === 1 && checkdate((int) $m[2], (int) $m[3], (int) $m[1])) {
-            return $value;
-        }
+        return is_string($value) && self::isDate($value) ? $value : throw $invalid;
+    }
 
-        throw $invalid;
+    /** Whether $value is a real date written Y-m-d. */
+    public static function isDate(string $value): bool
+    {
+        return preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $value, $m) === 1 && checkdate((int) $m[2], (int) $m[3], (int) $m[1]);
     }
 
     /** A date that must be given: as date(), and refused with $missing (else $invalid) when it is not. */

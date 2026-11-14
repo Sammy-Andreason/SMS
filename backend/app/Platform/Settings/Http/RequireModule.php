@@ -10,10 +10,8 @@ use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
- * `module:<key>` (alias in bootstrap/app.php): a route of a switchable module answers 404 while the module is off in
- * the current school, as if the page did not exist. Runs after the tenant middleware, and is Livewire persistent
- * middleware (AppServiceProvider), so an open page's next update is refused once the module is switched off. An
- * unknown key throws (SchoolModules::isOn): a typo must not leave a route open.
+ * `module:<key>`: a route of a module switched off in the current school answers 404. Livewire persistent
+ * middleware too (AppServiceProvider), so an open page's next update is refused once the module is off.
  */
 final readonly class RequireModule
 {

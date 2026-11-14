@@ -4,57 +4,26 @@ declare(strict_types=1);
 
 namespace App\Platform\Settings;
 
-use App\Platform\Modules\ModuleManifest;
 use App\Platform\Settings\Models\SchoolSetting;
 use App\Platform\Tenancy\CurrentSchool;
 use Carbon\CarbonImmutable;
 use LogicException;
 
 /**
- * Reads the current school's settings (ARCHITECTURE "Plain settings"): the saved value, or the registered default
- * while none is saved (a saved value of the wrong type throws, see get()). Only registered keys can be read; any other throws UnregisteredSetting. A school's values
- * are loaded once per request (one query) and remembered per school; every write to school_settings forgets them
- * (SchoolSetting's saved event), so a read after SaveSetting sees the new value. Scoped in the container
- * (AppServiceProvider), built from PlatformSettings and every manifest's `settings`. Writes go through SaveSetting.
+ * Reads the current school's settings (ARCHITECTURE "Plain settings"). A school's saved values are loaded in one
+ * query and remembered per school for the request (scoped); a write to school_settings forgets them. Writes go
+ * through SaveSetting.
  */
-final class Settings
+final class Settings implements RequestMemo
 {
-    /** @var array<string, array<string, mixed>> school id => key => saved value */
+    /** @var array<string, array<array-key, mixed>> school id => key => saved value */
     private array $values = [];
 
-    /**
-     * @param  array<string, SettingDefinition>  $definitions
-     */
-    public function __construct(private readonly array $definitions, private readonly CurrentSchool $current) {}
-
-    /**
-     * The Platform's own settings and every manifest's, keyed by setting key. A key registered twice is refused.
-     *
-     * @param  list<ModuleManifest>  $manifests
-     * @return array<string, SettingDefinition>
-     */
-    public static function definitionsFrom(array $manifests): array
-    {
-        $definitions = [];
-        foreach (PlatformSettings::definitions() as $key => $data) {
-            $definitions[$key] = SettingDefinition::fromArray($key, $data);
-        }
-
-        foreach ($manifests as $manifest) {
-            foreach ($manifest->settings as $key => $definition) {
-                if (isset($definitions[$key])) {
-                    throw new LogicException("The setting [{$key}] is registered twice (again by [{$manifest->key}]).");
-                }
-                $definitions[$key] = $definition;
-            }
-        }
-
-        return $definitions;
-    }
+    public function __construct(private readonly SettingDefinitions $definitions, private readonly CurrentSchool $current) {}
 
     public function definition(string $key): SettingDefinition
     {
-        return $this->definitions[$key] ?? throw UnregisteredSetting::key($key);
+        return $this->definitions->get($key);
     }
 
     /**
@@ -63,60 +32,53 @@ final class Settings
      */
     public function get(string $key): mixed
     {
-        $definition = $this->definition($key);
-        $school = $this->current->require();
-
-        $this->values[$school->id] ??= SchoolSetting::query()->get()
-            ->mapWithKeys(fn (SchoolSetting $setting): array => [$setting->key => $setting->value])
-            ->all();
-
-        $values = $this->values[$school->id];
-
-        if (! array_key_exists($key, $values)) {
-            return $definition->defaultFor($school);
-        }
-
-        if (! $definition->type->accepts($values[$key])) {
-            throw new LogicException("The setting [{$key}] of school [{$school->id}] holds a value that is not a {$definition->type->value}.");
-        }
-
-        return $values[$key];
+        return $this->valueOf($this->definition($key));
     }
 
     public function int(string $key): int
     {
-        $value = $this->typed($key, SettingType::Int);
+        $value = $this->read($key, SettingType::Int);
 
-        return is_int($value) ? $value : throw self::wrongType($key);
+        return is_int($value) ? $value : throw self::notType($key);
     }
 
     public function bool(string $key): bool
     {
-        $value = $this->typed($key, SettingType::Bool);
+        $value = $this->read($key, SettingType::Bool);
 
-        return is_bool($value) ? $value : throw self::wrongType($key);
+        return is_bool($value) ? $value : throw self::notType($key);
     }
 
     public function string(string $key): string
     {
-        $value = $this->typed($key, SettingType::String);
+        $value = $this->read($key, SettingType::String);
 
-        return is_string($value) ? $value : throw self::wrongType($key);
+        return is_string($value) ? $value : throw self::notType($key);
     }
 
     public function date(string $key): CarbonImmutable
     {
-        $value = $this->typed($key, SettingType::Date);
+        $value = $this->read($key, SettingType::Date);
 
-        return is_string($value) ? CarbonImmutable::createFromFormat('!Y-m-d', $value) ?: throw self::wrongType($key) : throw self::wrongType($key);
+        return is_string($value) ? CarbonImmutable::parse($value) : throw self::notType($key);
     }
 
     /** Chhetrum. (A2 makes this a Money.) */
     public function money(string $key): int
     {
-        $value = $this->typed($key, SettingType::Money);
+        $value = $this->read($key, SettingType::Money);
 
-        return is_int($value) ? $value : throw self::wrongType($key);
+        return is_int($value) ? $value : throw self::notType($key);
+    }
+
+    /**
+     * @return list<string>
+     */
+    public function list(string $key): array
+    {
+        $value = $this->read($key, SettingType::List);
+
+        return is_array($value) ? array_values(array_filter($value, is_string(...))) : throw self::notType($key);
     }
 
     /** Forgets every remembered value (after any write to school_settings). */
@@ -125,16 +87,35 @@ final class Settings
         $this->values = [];
     }
 
-    private function typed(string $key, SettingType $type): mixed
+    private function read(string $key, SettingType $type): mixed
     {
-        if ($this->definition($key)->type !== $type) {
-            throw new LogicException("The setting [{$key}] is a {$this->definition($key)->type->value}, not a {$type->value}.");
+        $definition = $this->definition($key);
+
+        if ($definition->type !== $type) {
+            throw new LogicException("The setting [{$key}] is a {$definition->type->value}, not a {$type->value}.");
         }
 
-        return $this->get($key);
+        return $this->valueOf($definition);
     }
 
-    private static function wrongType(string $key): LogicException
+    private function valueOf(SettingDefinition $definition): mixed
+    {
+        $school = $this->current->require();
+        $values = $this->values[$school->id] ??= SchoolSetting::query()->pluck('value', 'key')->all();
+
+        if (! array_key_exists($definition->key, $values)) {
+            return $definition->defaultFor($school);
+        }
+
+        if (! $definition->type->accepts($values[$definition->key])) {
+            throw new LogicException("The setting [{$definition->key}] of school [{$school->id}] holds a value that is not a {$definition->type->value}.");
+        }
+
+        return $values[$definition->key];
+    }
+
+    /** The value passed valueOf()'s type check, so this cannot happen; PHP's types need the branch. */
+    private static function notType(string $key): LogicException
     {
         return new LogicException("The setting [{$key}] did not read as its type.");
     }

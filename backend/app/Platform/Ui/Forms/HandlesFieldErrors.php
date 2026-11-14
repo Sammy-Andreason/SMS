@@ -48,6 +48,21 @@ trait HandlesFieldErrors
         }
     }
 
+    /**
+     * handleFieldErrors() for an Action whose result the screen does not need: true when it went through.
+     *
+     * @param  Closure(): mixed  $action
+     * @param  array<string, string>|Closure(): array<string, string>  $fields
+     */
+    protected function attempt(Closure $action, string $prefix = '', array|Closure $fields = []): bool
+    {
+        return $this->handleFieldErrors(function () use ($action): bool {
+            $action();
+
+            return true;
+        }, $prefix, $fields) === true;
+    }
+
     /** Whether $name (dotted for a form object's field) is a public property of this screen. */
     private function hasFormField(string $name): bool
     {

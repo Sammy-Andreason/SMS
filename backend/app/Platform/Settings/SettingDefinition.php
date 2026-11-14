@@ -8,42 +8,36 @@ use App\Platform\Tenancy\Models\School;
 use Illuminate\Support\Facades\Validator;
 
 /**
- * One registered setting: its key, type, default and validation rules, from a manifest's `settings` (or
- * PlatformSettings). A default is a plain value of the type, or a named computed default (computed()), which is
- * worked out from the school when read: manifests stay plain data, and every computation is named here.
+ * One registered setting: its key, type, default, validation rules and the permission that may change it, from a
+ * manifest's `settings` (fromArray) or PlatformSettings (make). The default is a plain value of the type, or a
+ * ComputedDefault worked out from the school when read.
  */
 final readonly class SettingDefinition
 {
-    /** The first 20 characters of the school's name (the receipt's short name, D29). */
-    public const string SCHOOL_NAME_SHORT = 'school.name_first_20';
-
-    private const array COMPUTED = [self::SCHOOL_NAME_SHORT];
-
     /**
-     * @param  list<string>  $rules  Laravel validation rules the value must also pass
+     * @param  list<string>  $rules  Laravel validation rules a saved value must also pass
      * @param  string|null  $permission  the permission SaveSetting requires of the request's access, if any
      */
     private function __construct(
         public string $key,
         public SettingType $type,
         private mixed $default,
-        private ?string $computed,
         public array $rules,
         public ?string $permission,
     ) {}
 
     /**
-     * A manifest default worked out from the school when read, by name.
-     *
-     * @return array{computed: string}
+     * @param  list<string>  $rules
      */
-    public static function computed(string $name): array
+    public static function make(string $key, SettingType $type, mixed $default, array $rules = [], ?string $permission = null): self
     {
-        if (! in_array($name, self::COMPUTED, true)) {
-            throw new InvalidSettingValue("No computed setting default is named [{$name}].");
+        $definition = new self($key, $type, $default, $rules, $permission);
+
+        if (! $default instanceof ComputedDefault && ! $definition->accepts($default)) {
+            throw InvalidSettingValue::in($key, 'has a default that is not a valid '.$type->value);
         }
 
-        return ['computed' => $name];
+        return $definition;
     }
 
     /**
@@ -74,40 +68,18 @@ final readonly class SettingDefinition
             throw InvalidSettingValue::in($key, 'permission must be a permission key');
         }
 
-        $default = $data['default'];
-        $computed = is_array($default) && array_keys($default) === ['computed'] && is_string($default['computed']) ? $default['computed'] : null;
-
-        if ($computed !== null) {
-            self::computed($computed);
-            $default = null;
-        }
-
-        $definition = new self($key, $type, $default, $computed, $rules, $permission);
-
-        if ($computed === null && ! $definition->accepts($default)) {
-            throw InvalidSettingValue::in($key, 'has a default that is not a valid '.$type->value);
-        }
-
-        return $definition;
+        return self::make($key, $type, $data['default'], $rules, $permission);
     }
 
     /** Whether $value is of the type and passes the rules. */
     public function accepts(mixed $value): bool
     {
-        if (! $this->type->accepts($value)) {
-            return false;
-        }
-
-        return $this->rules === [] || Validator::make(['value' => $value], ['value' => $this->rules])->passes();
+        return $this->type->accepts($value)
+            && ($this->rules === [] || Validator::make(['value' => $value], ['value' => $this->rules])->passes());
     }
 
-    /** The default in $school. */
     public function defaultFor(School $school): mixed
     {
-        return match ($this->computed) {
-            null => $this->default,
-            self::SCHOOL_NAME_SHORT => mb_substr($school->name, 0, 20),
-            default => throw new InvalidSettingValue("No computed setting default is named [{$this->computed}]."),
-        };
+        return $this->default instanceof ComputedDefault ? $this->default->valueFor($school) : $this->default;
     }
 }

@@ -4,30 +4,25 @@ declare(strict_types=1);
 
 namespace App\Platform\Settings\Livewire;
 
-use App\Platform\Settings\Actions\SwitchModule;
+use App\Platform\Authorization\AccessContext;
+use App\Platform\Settings\SettingsPages;
 use App\Platform\Tenancy\CurrentSchool;
-use Livewire\Component;
 
-/**
- * For a settings screen (with RequiresPermission): its tabs, each one the user may open, as the `settings::tabs`
- * partial shows them.
- *
- * @phpstan-require-extends Component
- */
+/** For a settings screen: the tabs (SettingsPages) the user may open, as `<x-ui::tabs>` takes them. */
 trait SettingsTabs
 {
     /**
-     * @return array<string, array{label: string, url: string}> tab => label and URL
+     * @return array{tabs: list<string>, labels: array<string, string>, urls: array<string, string>}
      */
     protected function settingsTabs(): array
     {
         $school = app(CurrentSchool::class)->require();
-        $tabs = [];
+        $tabs = ['tabs' => [], 'labels' => [], 'urls' => []];
 
-        foreach (['school' => [SchoolProfile::PERMISSION, 'settings.tabs.school'], 'modules' => [SwitchModule::PERMISSION, 'settings.tabs.modules']] as $tab => [$permission, $label]) {
-            if ($this->may($permission)) {
-                $tabs[$tab] = ['label' => (string) __($label), 'url' => route('platform.settings.'.$tab, ['school' => $school])];
-            }
+        foreach (SettingsPages::for(AccessContext::current()) as $key => $page) {
+            $tabs['tabs'][] = $key;
+            $tabs['labels'][$key] = (string) __($page['label']);
+            $tabs['urls'][$key] = route($page['route'], ['school' => $school]);
         }
 
         return $tabs;

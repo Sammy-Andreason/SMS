@@ -112,7 +112,7 @@ class Promote extends Component
     {
         $this->requirePermission('people.enrolment.promote');
 
-        $passed = $this->handleFieldErrors(function (): bool {
+        $passed = $this->attempt(function (): void {
             if ($this->step === self::stepOf('years')) {
                 [$from, $to, $on] = $this->years();
                 PromoteYear::checkYears($from, $to);
@@ -120,11 +120,9 @@ class Promote extends Component
             } elseif ($this->step >= self::stepOf('map')) {
                 $this->preview($this->step >= self::stepOf('exceptions'));
             }
-
-            return true;
         }, fields: self::FIELDS);
 
-        if ($passed !== true || $this->step >= self::stepOf('confirm')) {
+        if (! $passed || $this->step >= self::stepOf('confirm')) {
             return;
         }
 

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Platform\Settings\Livewire;
 
+use App\Platform\Authorization\PermissionRegistry;
+use App\Platform\Modules\ModuleList;
 use App\Platform\Settings\Actions\SwitchModule;
 use App\Platform\Settings\SchoolModules;
 use App\Platform\Ui\Forms\HandlesFieldErrors;
@@ -24,20 +26,14 @@ class Modules extends Component
 
     public function mount(): void
     {
-        $this->requirePermission(SwitchModule::PERMISSION);
+        $this->requirePermission(PermissionRegistry::SETTINGS_MODULES);
     }
 
     public function switch(string $module, bool $on): void
     {
-        $this->requirePermission(SwitchModule::PERMISSION);
+        $this->requirePermission(PermissionRegistry::SETTINGS_MODULES);
 
-        $switched = $this->handleFieldErrors(function () use ($module, $on): bool {
-            app(SwitchModule::class)->handle($module, $on);
-
-            return true;
-        });
-
-        if ($switched === true) {
+        if ($this->attempt(fn () => app(SwitchModule::class)->handle($module, $on))) {
             $this->showSaved(__($on ? 'settings.modules.switched_on' : 'settings.modules.switched_off'));
         }
     }
@@ -48,12 +44,12 @@ class Modules extends Component
         // Each module's name is `modules.<key>.name` in the language file (the module adds it with its manifest).
         $name = fn (string $key): string => (string) __("modules.{$key}.name");
         $rows = [];
-        foreach ($modules->switchable() as $manifest) {
+        foreach (app(ModuleList::class)->switchable() as $manifest) {
             $rows[] = [
                 'key' => $manifest->key,
                 'name' => $name($manifest->key),
                 'on' => $modules->isOn($manifest->key),
-                'requires' => implode(', ', array_map($name, $manifest->switch['requires'] ?? [])),
+                'requires' => implode(', ', array_map($name, $manifest->switch->requires ?? [])),
             ];
         }
 

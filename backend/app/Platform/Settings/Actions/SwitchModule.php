@@ -5,15 +5,16 @@ declare(strict_types=1);
 namespace App\Platform\Settings\Actions;
 
 use App\Platform\Authorization\AccessContext;
+use App\Platform\Authorization\PermissionRegistry;
 use App\Platform\Http\FieldError;
-use App\Platform\Modules\ModuleManifest;
+use App\Platform\Modules\ModuleList;
+use App\Platform\Modules\ModuleSwitch;
 use App\Platform\Settings\Contracts\ModuleReadiness;
 use App\Platform\Settings\Models\SchoolModule;
 use App\Platform\Settings\SchoolModules;
 use App\Platform\Tenancy\CurrentSchool;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
-use LogicException;
 
 /**
  * Switches a switchable module on or off in the current school (ruling R2, plan note N2). Who may:
@@ -32,16 +33,14 @@ use LogicException;
  */
 final readonly class SwitchModule
 {
-    public const string PERMISSION = 'settings.modules.manage';
-
-    public function __construct(private CurrentSchool $current, private SchoolModules $modules) {}
+    public function __construct(private CurrentSchool $current, private ModuleList $list, private SchoolModules $modules) {}
 
     public function handle(string $moduleKey, bool $on): void
     {
         $school = $this->current->require();
-        $manifest = $this->modules->manifest($moduleKey);
+        $manifest = $this->list->manifest($moduleKey);
 
-        if ($manifest === null || ! $manifest->isSwitchable()) {
+        if ($manifest?->switch === null) {
             throw new FieldError('module', 'settings.module.not_switchable');
         }
 
@@ -49,17 +48,16 @@ final readonly class SwitchModule
             DB::select('select pg_advisory_xact_lock(hashtext(?))', ['school_modules:'.$school->id]);
             $this->modules->forget();
 
-            $on ? $this->switchOn($manifest) : $this->switchOff($manifest);
+            $on ? $this->switchOn($manifest->key, $manifest->switch) : $this->switchOff($manifest->key);
         });
     }
 
-    private function switchOn(ModuleManifest $manifest): void
+    private function switchOn(string $key, ModuleSwitch $switch): void
     {
-        $row = $this->modules->row($manifest->key);
-        $setupPermission = $manifest->switch['setupPermission'] ?? null;
-        $mayAsSetup = $row === null && $setupPermission !== null && AccessContext::currentCan($setupPermission);
+        $row = $this->modules->row($key);
+        $mayAsSetup = $row === null && $switch->setupPermission !== null && AccessContext::currentCan($switch->setupPermission);
 
-        if (! AccessContext::currentCan(self::PERMISSION) && ! $mayAsSetup) {
+        if (! AccessContext::currentCan(PermissionRegistry::SETTINGS_MODULES) && ! $mayAsSetup) {
             throw new AuthorizationException;
         }
 
@@ -67,39 +65,40 @@ final readonly class SwitchModule
             return;
         }
 
-        foreach ($manifest->switch['requires'] ?? [] as $required) {
+        foreach ($switch->requires as $required) {
             if (! $this->modules->isOn($required)) {
                 throw new FieldError('module', 'settings.module.requires');
             }
         }
 
-        $readiness = $manifest->switch['readiness'] ?? null;
-        if ($readiness !== null) {
-            $check = app()->make($readiness);
-            $refusal = $check instanceof ModuleReadiness ? $check->refusal() : throw new LogicException("[{$readiness}] is not a ModuleReadiness.");
+        if ($switch->readiness !== null) {
+            // The manifest refuses a readiness class that is not a ModuleReadiness (ModuleSwitch::fromArray).
+            /** @var ModuleReadiness $check */
+            $check = app()->make($switch->readiness);
+            $refusal = $check->refusal();
             if ($refusal !== null) {
                 throw $refusal;
             }
         }
 
-        $row ??= new SchoolModule(['module_key' => $manifest->key]);
+        $row ??= new SchoolModule(['module_key' => $key]);
         $row->enabled_at = now();
         $row->save();
     }
 
-    private function switchOff(ModuleManifest $manifest): void
+    private function switchOff(string $key): void
     {
-        if (! AccessContext::currentCan(self::PERMISSION)) {
+        if (! AccessContext::currentCan(PermissionRegistry::SETTINGS_MODULES)) {
             throw new AuthorizationException;
         }
 
-        $row = $this->modules->row($manifest->key);
+        $row = $this->modules->row($key);
         if ($row?->enabled_at === null) {
             return;
         }
 
-        foreach ($this->modules->switchable() as $other) {
-            if (in_array($manifest->key, $other->switch['requires'] ?? [], true) && $this->modules->isOn($other->key)) {
+        foreach ($this->list->switchable() as $other) {
+            if (in_array($key, $other->switch->requires ?? [], true) && $this->modules->isOn($other->key)) {
                 throw new FieldError('module', 'settings.module.required_by');
             }
         }

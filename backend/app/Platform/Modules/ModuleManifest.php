@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Platform\Modules;
 
 use App\Platform\Authorization\PermissionRegistry;
-use App\Platform\Settings\Contracts\ModuleReadiness;
 use App\Platform\Settings\SettingDefinition;
 use InvalidArgumentException;
 
@@ -15,12 +14,9 @@ use InvalidArgumentException;
  * The platform never imports from `Modules\`: the provider is carried here as a
  * class-name string and only resolved by the container.
  *
- * `switch` is null for a module that is always on (every core module, and a feature module that declares none). A
- * switchable feature module declares `switch`: the modules it `requires` on before it may be switched on, the
- * module's own `setupPermission` that may switch it on the first time (ruling R2), a `readiness` check, and the
- * `startRoute` that switches it on (the one route of the module without `module:`). See SwitchModule.
- *
- * @phpstan-type ModuleSwitch array{requires: list<string>, setupPermission: string|null, readiness: class-string<ModuleReadiness>|null, startRoute: string|null}
+ * `switch` is null for a module that is always on (every core module, and a feature module that declares none); a
+ * switchable feature module declares one (ModuleSwitch). `path` is the module's directory (where its `module.php`,
+ * `Routes/` and `Database/Migrations` are).
  */
 final readonly class ModuleManifest
 {
@@ -36,7 +32,6 @@ final readonly class ModuleManifest
      * @param  list<array<string, mixed>>  $nav
      * @param  class-string  $provider  the module's service provider
      * @param  array<string, SettingDefinition>  $settings  setting key => definition; each key starts with "{key}."
-     * @param  ModuleSwitch|null  $switch
      */
     public function __construct(
         public string $key,
@@ -47,7 +42,8 @@ final readonly class ModuleManifest
         public array $nav,
         public string $provider,
         public array $settings = [],
-        public ?array $switch = null,
+        public ?ModuleSwitch $switch = null,
+        public string $path = '',
     ) {}
 
     /** Whether a school switches this module on and off (school_modules); otherwise it is always on. */
@@ -58,8 +54,9 @@ final readonly class ModuleManifest
 
     /**
      * @param  array<array-key, mixed>  $data  the array returned by a `module.php`
+     * @param  string  $path  the module's directory
      */
-    public static function fromArray(array $data): self
+    public static function fromArray(array $data, string $path = ''): self
     {
         $key = $data['key'] ?? null;
         $tier = $data['tier'] ?? null;
@@ -78,7 +75,11 @@ final readonly class ModuleManifest
         }
 
         $permissions = self::stringMap($data['permissions'] ?? [], $key, 'permissions');
-        $switch = self::switchOf($data['switch'] ?? null, $key, $permissions);
+        $switch = $data['switch'] ?? null;
+        if ($switch !== null && ! is_array($switch)) {
+            throw new InvalidArgumentException("Module [{$key}] switch must be null or a map.");
+        }
+        $switch = $switch === null ? null : ModuleSwitch::fromArray($switch, $key, $permissions);
 
         if ($switch !== null && $tier === self::TIER_CORE) {
             throw new InvalidArgumentException("Module [{$key}] is core, so always on: it cannot declare a switch.");
@@ -94,6 +95,7 @@ final readonly class ModuleManifest
             provider: $provider,
             settings: self::settingsOf($data['settings'] ?? [], $key, $permissions),
             switch: $switch,
+            path: $path,
         );
     }
 
@@ -120,44 +122,6 @@ final readonly class ModuleManifest
         }
 
         return $settings;
-    }
-
-    /**
-     * @param  array<string, string>  $permissions  the module's own permissions (a setup permission must be one)
-     * @return ModuleSwitch|null
-     */
-    private static function switchOf(mixed $value, string $key, array $permissions): ?array
-    {
-        if ($value === null) {
-            return null;
-        }
-
-        if (! is_array($value)) {
-            throw new InvalidArgumentException("Module [{$key}] switch must be null or a map.");
-        }
-
-        $optional = function (string $name) use ($value, $key): ?string {
-            $item = $value[$name] ?? null;
-
-            return $item === null || (is_string($item) && $item !== '') ? $item : throw new InvalidArgumentException("Module [{$key}] switch.{$name} must be a string.");
-        };
-
-        $setupPermission = $optional('setupPermission');
-        if ($setupPermission !== null && ! array_key_exists($setupPermission, $permissions)) {
-            throw new InvalidArgumentException("Module [{$key}] switch.setupPermission [{$setupPermission}] is not one of its permissions.");
-        }
-
-        $readiness = $optional('readiness');
-        if ($readiness !== null && ! is_subclass_of($readiness, ModuleReadiness::class)) {
-            throw new InvalidArgumentException("Module [{$key}] switch.readiness must be a ModuleReadiness class.");
-        }
-
-        return [
-            'requires' => self::stringList($value['requires'] ?? [], $key, 'switch.requires'),
-            'setupPermission' => $setupPermission,
-            'readiness' => $readiness,
-            'startRoute' => $optional('startRoute'),
-        ];
     }
 
     /**

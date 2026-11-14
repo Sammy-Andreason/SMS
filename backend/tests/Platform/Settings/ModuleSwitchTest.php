@@ -83,8 +83,7 @@ it('answers for the current school only', function (): void {
         ->and(isOn($b, 'anchor'))->toBeFalse()
         // A module with no switch (a core module, or a feature module that declares none) is always on.
         ->and(isOn($b, 'people'))->toBeTrue()
-        ->and(inSchool($a, fn (): array => app(SchoolModules::class)->enabled()))->toBe(['people', 'school', 'anchor'])
-        ->and(inSchool($b, fn (): array => app(SchoolModules::class)->enabled()))->toBe(['people', 'school'])
+        ->and(isOn($a, 'annex'))->toBeFalse()
         ->and(fn () => isOn($a, 'no_such_module'))->toThrow(LogicException::class);
 });
 

@@ -14,12 +14,14 @@ use App\Platform\Identity\LoginCodeService;
 use App\Platform\Identity\Models\User;
 use App\Platform\Identity\Sms\LogSmsSender;
 use App\Platform\Identity\Sms\SmsSender;
+use App\Platform\Modules\ModuleList;
 use App\Platform\Modules\ModuleRegistry;
 use App\Platform\Owner\Http\EnsurePlatformOwner;
 use App\Platform\Settings\Http\RequireModule;
 use App\Platform\Settings\Models\SchoolModule;
 use App\Platform\Settings\Models\SchoolSetting;
 use App\Platform\Settings\SchoolModules;
+use App\Platform\Settings\SettingDefinitions;
 use App\Platform\Settings\Settings;
 use App\Platform\Support\Models\SupportGrant;
 use App\Platform\Tenancy\CurrentSchool;
@@ -47,12 +49,16 @@ class AppServiceProvider extends ServiceProvider
 
         $this->app->scoped(CurrentSchool::class);
         $this->app->scoped(LoginCodeService::class);
-        // Built once from the manifests (static data); tests bind their own with fixture manifests added.
-        $this->app->singleton(PermissionRegistry::class, fn (): PermissionRegistry => new PermissionRegistry(ModuleRegistry::all()));
-        $this->app->singleton(Navigation::class, fn (): Navigation => new Navigation(ModuleRegistry::all()));
-        // Per request (and per job): each remembers what it read, per school, until a write forgets it.
-        $this->app->scoped(Settings::class, fn (): Settings => new Settings(Settings::definitionsFrom(ModuleRegistry::all()), $this->app->make(CurrentSchool::class)));
-        $this->app->scoped(SchoolModules::class, fn (): SchoolModules => new SchoolModules(ModuleRegistry::all(), $this->app->make(CurrentSchool::class)));
+        // The modules, read once; everything built from them is a singleton too (tests bind one ModuleList with
+        // fixture manifests added, and rebuild these). Settings and SchoolModules remember a school's rows for one
+        // request (or job) only.
+        $modules = new ModuleList(ModuleRegistry::all());
+        $this->app->instance(ModuleList::class, $modules);
+        $this->app->singleton(PermissionRegistry::class, fn (): PermissionRegistry => new PermissionRegistry($this->app->make(ModuleList::class)));
+        $this->app->singleton(Navigation::class, fn (): Navigation => new Navigation($this->app->make(ModuleList::class)));
+        $this->app->singleton(SettingDefinitions::class, fn (): SettingDefinitions => new SettingDefinitions($this->app->make(ModuleList::class)));
+        $this->app->scoped(Settings::class);
+        $this->app->scoped(SchoolModules::class);
         $this->app->bind(SmsSender::class, fn (): SmsSender => match (config('sms.driver')) {
             // Log texts would put live login codes in storage/logs/sms.log.
             'log' => $this->app->isProduction()
@@ -61,7 +67,7 @@ class AppServiceProvider extends ServiceProvider
             default => throw new \InvalidArgumentException('Unknown SMS driver.'),
         });
 
-        foreach (ModuleRegistry::all() as $manifest) {
+        foreach ($modules->all as $manifest) {
             $this->app->register($manifest->provider);
         }
     }
@@ -134,6 +140,6 @@ class AppServiceProvider extends ServiceProvider
      */
     public static function migrationPaths(bool $testing): array
     {
-        return [...ModuleRegistry::migrationPaths(), ...($testing ? [base_path('tests/Fixtures/Migrations')] : [])];
+        return [...app(ModuleList::class)->migrationPaths(), ...($testing ? [base_path('tests/Fixtures/Migrations')] : [])];
     }
 }

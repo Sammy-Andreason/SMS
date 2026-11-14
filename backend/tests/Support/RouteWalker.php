@@ -5,9 +5,9 @@ declare(strict_types=1);
 namespace Tests\Support;
 
 use App\Platform\Identity\Models\User;
+use App\Platform\Modules\ModuleList;
 use App\Platform\Modules\ModuleManifest;
 use App\Platform\Settings\Models\SchoolModule;
-use App\Platform\Settings\SchoolModules;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
 use Illuminate\Database\Eloquent\Factories\Factory;
@@ -152,7 +152,7 @@ final class RouteWalker
         $switchable = [];
         foreach ($manifests as $manifest) {
             if ($manifest->isSwitchable()) {
-                $switchable[$manifest->key] = $manifest->switch['startRoute'] ?? null;
+                $switchable[$manifest->key] = $manifest->switch?->startRoute;
             }
         }
 
@@ -210,7 +210,7 @@ final class RouteWalker
     public static function switchModulesOn(School $school): void
     {
         app(CurrentSchool::class)->run($school, function (): void {
-            foreach (app(SchoolModules::class)->switchable() as $manifest) {
+            foreach (app(ModuleList::class)->switchable() as $manifest) {
                 SchoolModule::query()->updateOrCreate(['module_key' => $manifest->key], ['enabled_at' => now()]);
             }
         });

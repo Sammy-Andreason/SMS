@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Platform\Settings;
 
-use DateTimeImmutable;
+use App\Platform\Http\FieldInput;
 
 /**
  * The type of a registered setting, and so of the JSON value stored for it. `date` is an ISO `Y-m-d` string;
@@ -26,16 +26,9 @@ enum SettingType: string
             self::Int => is_int($value),
             self::Bool => is_bool($value),
             self::String => is_string($value),
-            self::Date => is_string($value) && self::isDate($value),
+            self::Date => is_string($value) && FieldInput::isDate($value),
             self::Money => is_int($value) && $value >= 0,
             self::List => is_array($value) && array_is_list($value) && array_all($value, fn (mixed $item): bool => is_string($item)),
         };
-    }
-
-    private static function isDate(string $value): bool
-    {
-        $date = DateTimeImmutable::createFromFormat('!Y-m-d', $value);
-
-        return $date !== false && $date->format('Y-m-d') === $value;
     }
 }

@@ -32,16 +32,13 @@ use Illuminate\Support\Carbon;
 class SchoolModule extends Model
 {
     /** @use HasFactory<SchoolModuleFactory> */
-    use Auditable, BelongsToSchool, HasFactory;
+    use Auditable, BelongsToSchool, ForgetsOnWrite, HasFactory;
 
     protected $table = 'school_modules';
 
-    protected static function booted(): void
+    protected static function rememberedBy(): string
     {
-        // Every write, a factory's too, drops what this request remembered.
-        static::saved(function (): void {
-            app(SchoolModules::class)->forget();
-        });
+        return SchoolModules::class;
     }
 
     /**

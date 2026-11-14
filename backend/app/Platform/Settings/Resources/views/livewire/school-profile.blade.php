@@ -2,7 +2,7 @@
 <div class="flex flex-col gap-5">
     <x-ui::page-header :eyebrow="__('settings.eyebrow')" :title="__('settings.school.title')" :subtitle="__('settings.school.subtitle')" />
 
-    @include('settings::tabs', ['tabs' => $tabs, 'current' => 'school'])
+    <x-ui::tabs :tabs="$tabs['tabs']" :labels="$tabs['labels']" :urls="$tabs['urls']" current="school" :label="__('settings.tabs.label')" />
 
     <x-ui::flash />
 

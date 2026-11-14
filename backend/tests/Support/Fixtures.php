@@ -5,11 +5,12 @@ declare(strict_types=1);
 namespace Tests\Support;
 
 use App\Platform\Authorization\PermissionRegistry;
+use App\Platform\Modules\ModuleList;
 use App\Platform\Modules\ModuleManifest;
 use App\Platform\Modules\ModuleRegistry;
 use App\Platform\Settings\SchoolModules;
+use App\Platform\Settings\SettingDefinitions;
 use App\Platform\Settings\Settings;
-use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Ui\Navigation;
 use Illuminate\Support\Facades\Route;
 use LogicException;
@@ -108,10 +109,7 @@ final class Fixtures
 
         putenv('FIXTURES=1');
 
-        $manifests = self::bindManifests(self::switchableModules());
-        app()->instance(Navigation::class, new Navigation($manifests));
-        app()->scoped(Settings::class, fn (): Settings => new Settings(Settings::definitionsFrom($manifests), app(CurrentSchool::class)));
-        app()->scoped(SchoolModules::class, fn (): SchoolModules => new SchoolModules($manifests, app(CurrentSchool::class)));
+        self::bindManifests(self::switchableModules());
 
         Route::middleware(['web', 'auth', 'school.web'])->prefix('s/{school:slug}/annex')->metadata(['module' => 'annex'])->group(function (): void {
             Route::get('start', fn (): string => 'start')->middleware('can:annex.setup.manage')->name('annex.start');
@@ -125,16 +123,16 @@ final class Fixtures
     }
 
     /**
-     * Binds, for this application, a permission registry of the real manifests plus every fixture manifest bound so
-     * far and $extra, and returns those manifests.
+     * Binds, for this application, a ModuleList of the real manifests plus every fixture manifest bound so far and
+     * $extra (once each, by key), and drops what was built from the old one (the permission registry, whose gates
+     * are defined again, navigation, the setting definitions, and the request's settings and module switches), so
+     * each is rebuilt from the new list when next asked for.
      *
      * @param  list<ModuleManifest>  $extra
-     * @return list<ModuleManifest>
      */
-    private static function bindManifests(array $extra): array
+    private static function bindManifests(array $extra): void
     {
         $bound = app()->bound(self::BOUND) ? app(self::BOUND) : [];
-        // Keyed by module key, so enabling the same fixtures twice binds them once.
         $byKey = [];
         foreach ([...(is_array($bound) ? $bound : []), ...$extra] as $manifest) {
             if ($manifest instanceof ModuleManifest) {
@@ -144,11 +142,11 @@ final class Fixtures
         $fixtures = array_values($byKey);
         app()->instance(self::BOUND, $fixtures);
 
-        $registry = new PermissionRegistry([...ModuleRegistry::all(), ...$fixtures]);
-        app()->instance(PermissionRegistry::class, $registry);
-        $registry->defineGates();
-
-        return [...ModuleRegistry::all(), ...$fixtures];
+        app()->instance(ModuleList::class, new ModuleList([...ModuleRegistry::all(), ...$fixtures]));
+        foreach ([PermissionRegistry::class, Navigation::class, SettingDefinitions::class, Settings::class, SchoolModules::class] as $built) {
+            app()->forgetInstance($built);
+        }
+        app(PermissionRegistry::class)->defineGates();
     }
 
     /**
@@ -162,7 +160,7 @@ final class Fixtures
 
         foreach (['Anchor', 'Annex'] as $name) {
             $data = require SourceFile::root()."/tests/Fixtures/Modules/{$name}/module.php";
-            $manifests[] = ModuleManifest::fromArray(is_array($data) ? $data : []);
+            $manifests[] = ModuleManifest::fromArray(is_array($data) ? $data : [], SourceFile::root()."/tests/Fixtures/Modules/{$name}");
         }
 
         return $manifests;

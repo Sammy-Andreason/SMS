@@ -60,13 +60,7 @@ class ClassSubjects extends Component
         // Only what this screen offered: anything else the client sends (an archived subject's id) is dropped.
         $chosen = array_values(array_filter($this->subjects, fn (mixed $id): bool => is_string($id) && array_key_exists($id, $offered)));
 
-        $done = $this->handleFieldErrors(function () use ($class, $chosen, $kept): true {
-            app(SyncClassSubjects::class)->handle($class, [...$chosen, ...$kept]);
-
-            return true;
-        });
-
-        if ($done === true) {
+        if ($this->attempt(fn () => app(SyncClassSubjects::class)->handle($class, [...$chosen, ...$kept]))) {
             $this->finishSave(__('school.setup.class_subjects.saved', ['class' => $class->name]), 'school.setup.classes');
         }
     }

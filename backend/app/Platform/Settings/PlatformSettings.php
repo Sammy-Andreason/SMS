@@ -4,16 +4,14 @@ declare(strict_types=1);
 
 namespace App\Platform\Settings;
 
+use App\Platform\Authorization\PermissionRegistry;
+
 /**
- * The settings the Platform itself registers, in the manifest `settings` format: the school's short name and
- * postal address, which the receipt (D29) and the reminder text use; `schools` has neither. Edited by the school
- * admin on the School profile screen (settings.school.manage).
+ * The settings the Platform itself registers: the school's short name and postal address, which the receipt (D29)
+ * and the reminder text use; `schools` has neither. Edited by the school admin on the School profile screen.
  */
 final class PlatformSettings
 {
-    /** Who may change them. */
-    public const string PERMISSION = 'settings.school.manage';
-
     public const string SHORT_NAME = 'school.short_name';
 
     public const string ADDRESS_LINES = 'school.address_lines';
@@ -22,23 +20,23 @@ final class PlatformSettings
     public const int ADDRESS_LINES_MAX = 4;
 
     /**
-     * @return array<string, array<string, mixed>>
+     * @return list<SettingDefinition>
      */
     public static function definitions(): array
     {
         return [
-            self::SHORT_NAME => [
-                'type' => SettingType::String->value,
-                'default' => SettingDefinition::computed(SettingDefinition::SCHOOL_NAME_SHORT),
-                'rules' => ['required', 'max:20'],
-                'permission' => self::PERMISSION,
-            ],
-            self::ADDRESS_LINES => [
-                'type' => SettingType::List->value,
-                'default' => [],
-                'rules' => ['max:'.self::ADDRESS_LINES_MAX],
-                'permission' => self::PERMISSION,
-            ],
+            SettingDefinition::make(self::SHORT_NAME, SettingType::String, ComputedDefault::SchoolShortName, ['required', 'max:20'], PermissionRegistry::SETTINGS_SCHOOL),
+            SettingDefinition::make(self::ADDRESS_LINES, SettingType::List, [], ['max:'.self::ADDRESS_LINES_MAX], PermissionRegistry::SETTINGS_SCHOOL),
         ];
+    }
+
+    /**
+     * An address typed one line per line, as stored: each line trimmed, blank lines dropped.
+     *
+     * @return list<string>
+     */
+    public static function addressLines(string $text): array
+    {
+        return array_values(array_filter(array_map(trim(...), preg_split('/\R/', $text) ?: []), fn (string $line): bool => $line !== ''));
     }
 }

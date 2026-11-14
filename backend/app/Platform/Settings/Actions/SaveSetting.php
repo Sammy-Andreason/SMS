@@ -10,15 +10,16 @@ use App\Platform\Settings\Models\SchoolSetting;
 use App\Platform\Settings\Settings;
 use App\Platform\Tenancy\CurrentSchool;
 use Illuminate\Auth\Access\AuthorizationException;
-use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Saves one registered setting for the current school. A setting that declares a `permission` needs it on the
+ * Saves registered settings for the current school. A setting that declares a `permission` needs it on the
  * request's own access (AccessContext::currentCan, so a job or the console is refused), or AuthorizationException.
- * The value must be of the setting's type exactly and pass its rules, or it is refused as
- * FieldError($key, 'settings.invalid'); an unregistered key throws UnregisteredSetting. Written through the model,
- * so the change is audited (with $reason), and a save of the value already stored writes nothing.
+ * Each value must be of its setting's type exactly and pass its rules, or it is refused as
+ * FieldError($key, 'settings.invalid'), and nothing is saved; an unregistered key throws UnregisteredSetting.
+ * Written through the model, so each change is audited (with $reason); a value already stored writes nothing.
+ * The school's setting writes are serialised (a transaction-scoped advisory lock, as SwitchModule's), so two first
+ * saves of a key cannot both insert.
  *
  * $key is always the caller's own constant, never one taken from user input: a setting without a permission is
  * guarded only by the screen that edits it.
@@ -29,31 +30,45 @@ final readonly class SaveSetting
 
     public function handle(string $key, mixed $value, ?string $reason = null): void
     {
-        $this->current->require();
-        $definition = $this->settings->definition($key);
-
-        if ($definition->permission !== null && ! AccessContext::currentCan($definition->permission)) {
-            throw new AuthorizationException;
-        }
-
-        if (! $definition->accepts($value)) {
-            throw new FieldError($key, 'settings.invalid');
-        }
-
-        try {
-            $this->write($key, $value, $reason);
-        } catch (UniqueConstraintViolationException) {
-            // Another request saved the key's first value between this one's read and its insert: update that row.
-            $this->write($key, $value, $reason);
-        }
+        $this->many([$key => $value], $reason);
     }
 
-    private function write(string $key, mixed $value, ?string $reason): void
+    /**
+     * Saves several settings together: all of them, or none.
+     *
+     * @param  array<string, mixed>  $values  setting key => value
+     */
+    public function many(array $values, ?string $reason = null): void
     {
-        DB::transaction(function () use ($key, $value, $reason): void {
-            $setting = SchoolSetting::query()->where('key', $key)->lockForUpdate()->first() ?? new SchoolSetting(['key' => $key]);
-            $setting->value = $value;
-            $setting->withAuditReason($reason)->save();
+        $school = $this->current->require();
+
+        foreach ($values as $key => $value) {
+            $definition = $this->settings->definition($key);
+
+            if ($definition->permission !== null && ! AccessContext::currentCan($definition->permission)) {
+                throw new AuthorizationException;
+            }
+
+            if (! $definition->accepts($value)) {
+                throw new FieldError($key, 'settings.invalid');
+            }
+        }
+
+        $stored = SchoolSetting::query()->whereIn('key', array_keys($values))->pluck('value', 'key')->all();
+        $changed = array_filter($values, fn (mixed $value, string $key): bool => ! array_key_exists($key, $stored) || $stored[$key] !== $value, ARRAY_FILTER_USE_BOTH);
+
+        if ($changed === []) {
+            return;
+        }
+
+        DB::transaction(function () use ($school, $changed, $reason): void {
+            DB::select('select pg_advisory_xact_lock(hashtext(?))', ['school_settings:'.$school->id]);
+
+            foreach ($changed as $key => $value) {
+                $setting = SchoolSetting::query()->where('key', $key)->first() ?? new SchoolSetting(['key' => $key]);
+                $setting->value = $value;
+                $setting->withAuditReason($reason)->save();
+            }
         });
     }
 }

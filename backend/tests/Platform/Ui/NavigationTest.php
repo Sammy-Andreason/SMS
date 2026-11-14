@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Authorization\PermissionRegistry;
 use App\Platform\Authorization\Role;
+use App\Platform\Modules\ModuleList;
 use App\Platform\Modules\ModuleManifest;
 use App\Platform\Modules\ModuleRegistry;
 use App\Platform\Ui\Navigation;
@@ -27,9 +28,9 @@ function navManifest(): ModuleManifest
 function navRoutes(array $roles): array
 {
     $manifests = [...ModuleRegistry::all(), navManifest()];
-    $access = new AccessContext('user', $roles, null, [], null, new PermissionRegistry($manifests));
+    $access = new AccessContext('user', $roles, null, [], null, new PermissionRegistry(new ModuleList($manifests)));
 
-    return array_map(fn (NavItem $item): string => $item->route, (new Navigation($manifests))->for($access));
+    return array_map(fn (NavItem $item): string => $item->route, (new Navigation(new ModuleList($manifests)))->for($access));
 }
 
 it('builds navigation only from items the user may see', function (): void {
@@ -48,8 +49,8 @@ it('builds navigation only from items the user may see', function (): void {
 
 it('carries each entry\'s label, icon and permission from the manifest', function (): void {
     $manifests = [...ModuleRegistry::all(), navManifest()];
-    $access = new AccessContext('user', [Role::SchoolAdmin], null, [], null, new PermissionRegistry($manifests));
-    $item = collect((new Navigation($manifests))->for($access))->first(fn (NavItem $item): bool => $item->route === 'fixture.things');
+    $access = new AccessContext('user', [Role::SchoolAdmin], null, [], null, new PermissionRegistry(new ModuleList($manifests)));
+    $item = collect((new Navigation(new ModuleList($manifests)))->for($access))->first(fn (NavItem $item): bool => $item->route === 'fixture.things');
 
     expect([$item?->route, $item?->labelKey, $item?->icon, $item?->permission])
         ->toBe(['fixture.things', 'fixture.nav.things', 'list', 'fixture.things.view']);
@@ -58,9 +59,32 @@ it('carries each entry\'s label, icon and permission from the manifest', functio
 it('refuses a nav entry without a permission or a route', function (array $entry): void {
     $manifest = ModuleManifest::fromArray([...Fixtures::THINGS_MANIFEST, 'nav' => [$entry]]);
 
-    expect(fn () => new Navigation([$manifest]))->toThrow(LogicException::class);
+    expect(fn () => new Navigation(new ModuleList([$manifest])))->toThrow(LogicException::class);
 })->with([
     'no permission' => [['route' => 'x', 'labelKey' => 'x', 'icon' => 'x']],
     'no route' => [['labelKey' => 'x', 'icon' => 'x', 'permission' => 'fixture.things.view']],
     'not a string' => [['route' => 'x', 'labelKey' => 'x', 'icon' => 'x', 'permission' => 1]],
 ]);
+
+it('shows Settings to whoever may open any settings page, linking to the first they may', function (): void {
+    /** @param  list<string>  $librarianGets  platform permissions a fixture manifest grants the librarian */
+    $settings = function (Role $role, array $librarianGets = []): ?NavItem {
+        $grants = ModuleManifest::fromArray([...Fixtures::THINGS_MANIFEST, 'roleGrants' => ['librarian' => $librarianGets]]);
+        $modules = new ModuleList([...ModuleRegistry::all(), $grants]);
+        $access = new AccessContext('user', [$role], null, [], null, new PermissionRegistry($modules));
+
+        return collect((new Navigation($modules))->for($access))->first(fn (NavItem $item): bool => $item->labelKey === 'ui.nav.settings');
+    };
+
+    // The school admin may open every page: the entry links to the first, the School profile.
+    expect([$settings(Role::SchoolAdmin)?->route, $settings(Role::SchoolAdmin)?->permission, $settings(Role::SchoolAdmin)?->active])
+        ->toBe(['platform.settings.school', 'settings.school.manage', ['platform.settings.*']])
+        // Someone who may open only the Modules page is linked straight to it (before, the entry needed the School
+        // profile's permission, so they had no Settings link at all).
+        ->and([$settings(Role::Librarian, ['settings.modules.manage'])?->route, $settings(Role::Librarian, ['settings.modules.manage'])?->permission])
+        ->toBe(['platform.settings.modules', 'settings.modules.manage'])
+        // A permission no settings page uses yet (the principal's settings.money.manage) gives no entry.
+        ->and($settings(Role::Principal))->toBeNull()
+        ->and($settings(Role::Librarian, ['settings.money.manage']))->toBeNull()
+        ->and($settings(Role::Facilitator))->toBeNull();
+});

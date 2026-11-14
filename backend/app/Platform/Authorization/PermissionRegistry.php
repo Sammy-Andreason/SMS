@@ -5,33 +5,39 @@ declare(strict_types=1);
 namespace App\Platform\Authorization;
 
 use App\Platform\Identity\Models\User;
-use App\Platform\Modules\ModuleManifest;
+use App\Platform\Modules\ModuleList;
 use Illuminate\Support\Facades\Gate;
 use LogicException;
 
 /**
- * Every permission and the role => permission map, built from the module manifests plus the Platform's own
- * permissions. A singleton in the container (bound in AppServiceProvider from ModuleRegistry), so a test can
+ * Every permission and the role => permission map, built from the ModuleList plus the Platform's own
+ * permissions. A singleton in the container (bound in AppServiceProvider from the ModuleList), so a test can
  * bind one with extra manifests to its own application only. Each permission is a Gate ability answered by
  * the request's AccessContext (defineGates).
  */
 final class PermissionRegistry
 {
+    /** Switching modules on and off (ruling R2: a module's own setup permission switches it on the first time). */
+    public const string SETTINGS_MODULES = 'settings.modules.manage';
+
+    /** Money limits and schedules: approval limit, petty cash limits, reminder schedule, receipt format (§6.1). */
+    public const string SETTINGS_MONEY = 'settings.money.manage';
+
+    /** The school profile: short name and address. */
+    public const string SETTINGS_SCHOOL = 'settings.school.manage';
+
     /** Permissions the Platform itself owns: permission key => label translation key. */
     public const array PLATFORM_PERMISSIONS = [
         'platform.support.manage' => 'permission.platform.support.manage',
-        // Switching modules on and off (ruling R2: a module's own setup permission switches it on the first time).
-        'settings.modules.manage' => 'permission.settings.modules.manage',
-        // Money limits and schedules: approval limit, petty cash limits, reminder schedule, receipt format (§6.1).
-        'settings.money.manage' => 'permission.settings.money.manage',
-        // The school profile: short name and address.
-        'settings.school.manage' => 'permission.settings.school.manage',
+        self::SETTINGS_MODULES => 'permission.'.self::SETTINGS_MODULES,
+        self::SETTINGS_MONEY => 'permission.'.self::SETTINGS_MONEY,
+        self::SETTINGS_SCHOOL => 'permission.'.self::SETTINGS_SCHOOL,
     ];
 
     /** @var array<string, list<string>> */
     public const array PLATFORM_GRANTS = [
-        'school_admin' => ['platform.support.manage', 'settings.modules.manage', 'settings.money.manage', 'settings.school.manage'],
-        'principal' => ['settings.money.manage'],
+        'school_admin' => ['platform.support.manage', self::SETTINGS_MODULES, self::SETTINGS_MONEY, self::SETTINGS_SCHOOL],
+        'principal' => [self::SETTINGS_MONEY],
     ];
 
     /** @var array<string, string> permission key => label translation key */
@@ -40,13 +46,10 @@ final class PermissionRegistry
     /** @var array<string, array<string, true>> role value => set of permission keys */
     private array $grants = [];
 
-    /**
-     * @param  list<ModuleManifest>  $manifests
-     */
-    public function __construct(array $manifests)
+    public function __construct(ModuleList $modules)
     {
         $sources = [['platform', self::PLATFORM_PERMISSIONS, self::PLATFORM_GRANTS]];
-        foreach ($manifests as $manifest) {
+        foreach ($modules->all as $manifest) {
             $sources[] = [$manifest->key, $manifest->permissions, $manifest->roleGrants];
         }
 

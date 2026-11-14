@@ -5,56 +5,65 @@ declare(strict_types=1);
 namespace App\Platform\Ui;
 
 use App\Platform\Authorization\AccessContext;
-use App\Platform\Modules\ModuleManifest;
+use App\Platform\Modules\ModuleList;
 use App\Platform\Settings\SchoolModules;
+use App\Platform\Settings\SettingsPages;
 
 /**
  * The school web's left navigation: the Platform's home, then every module's manifest `nav` entries, in module
  * order, then the Platform's settings and support access. A user sees only the entries whose permission their
- * access in this school grants, and no entry of a switchable module that is off in the current school
- * (SchoolModules). Bound as a singleton in AppServiceProvider from ModuleRegistry.
+ * access in this school grants, and no entry of a module that is off in the current school (SchoolModules). The
+ * Settings entry shows to whoever may open any settings page, and links to the first one they may. A singleton
+ * (AppServiceProvider), built from the ModuleList.
  */
 final readonly class Navigation
 {
-    /** @var list<NavItem> */
+    /** @var list<NavItem> home, then the modules' entries */
     private array $items;
 
-    /** @var array<string, true> keys of the switchable modules */
-    private array $switchable;
+    private NavItem $support;
 
-    /**
-     * @param  list<ModuleManifest>  $manifests
-     */
-    public function __construct(array $manifests)
+    public function __construct(private ModuleList $modules)
     {
         $items = [new NavItem('school.home', 'ui.nav.home', 'home', 'school.structure.view')];
-        $switchable = [];
 
-        foreach ($manifests as $manifest) {
+        foreach ($modules->all as $manifest) {
             foreach ($manifest->nav as $entry) {
                 $items[] = NavItem::fromManifest($manifest->key, $entry);
             }
-            if ($manifest->isSwitchable()) {
-                $switchable[$manifest->key] = true;
-            }
         }
 
-        $items[] = new NavItem('platform.settings.school', 'ui.nav.settings', 'sliders', 'settings.school.manage', 'platform.settings.*');
-        $items[] = new NavItem('platform.support', 'ui.nav.support', 'support', 'platform.support.manage');
-
         $this->items = $items;
-        $this->switchable = $switchable;
+        $this->support = new NavItem('platform.support', 'ui.nav.support', 'support', 'platform.support.manage');
     }
 
     /**
-     * The entries $access may see. An entry of a switchable module asks SchoolModules (so the current school), and
-     * only then.
+     * The entries $access may see, in the current school when a module's entry needs it.
      *
      * @return list<NavItem>
      */
     public function for(AccessContext $access): array
     {
-        return array_values(array_filter($this->items, fn (NavItem $item): bool => $access->can($item->permission)
-            && ($item->module === null || ! isset($this->switchable[$item->module]) || app(SchoolModules::class)->isOn($item->module))));
+        $modules = null;
+        $visible = [];
+
+        foreach ($this->items as $item) {
+            // Only a switchable module's entry asks SchoolModules (so only then is a current school needed).
+            $switchable = $item->module !== null && $this->modules->manifest($item->module)?->isSwitchable() === true;
+            if ($access->can($item->permission) && (! $switchable || ($modules ??= app(SchoolModules::class))->isOn((string) $item->module))) {
+                $visible[] = $item;
+            }
+        }
+
+        $settings = array_values(SettingsPages::for($access))[0] ?? null;
+        if ($settings !== null) {
+            $visible[] = new NavItem($settings['route'], 'ui.nav.settings', 'sliders', $settings['permission'], 'platform.settings.*');
+        }
+
+        if ($access->can($this->support->permission)) {
+            $visible[] = $this->support;
+        }
+
+        return $visible;
     }
 }

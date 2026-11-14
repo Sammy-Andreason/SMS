@@ -203,9 +203,9 @@ it('enforces a setting\'s own permission on save', function (): void {
 });
 
 /*
- * Two connections, as two requests: another process inserts the key's first row and holds it uncommitted while this
- * connection's save, which found no row to lock, inserts too and waits on the unique index. Once the other commits,
- * that insert fails as a duplicate, and SaveSetting updates the row the other one wrote: one row, this value.
+ * Two connections, as two requests: another process, holding the school's settings lock, inserts the key's first row
+ * and keeps it uncommitted. This connection's save waits for the lock, then finds that row and updates it: one row,
+ * this value, and no duplicate-key error.
  */
 it('updates the row another request inserted first, when the two first saves race', function (): void {
     Fixtures::enableSwitchableModules();
@@ -225,6 +225,8 @@ it('updates the row another request inserted first, when the two first saves rac
             $pdo = new PDO("pgsql:host={$c['host']};port={$c['port']};dbname={$c['database']}", $c['username'], $c['password'] ?: null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
             $pdo->prepare("select set_config('app.school_id', ?, false)")->execute([$c['school']]);
             $pdo->beginTransaction();
+            // The same lock SaveSetting takes, so this stands for another request's SaveSetting.
+            $pdo->prepare('select pg_advisory_xact_lock(hashtext(?))')->execute(['school_settings:'.$c['school']]);
             $pdo->prepare("insert into school_settings (id, school_id, key, value, created_at, updated_at) values (?, ?, 'annex.ready', 'false', now(), now())")->execute([$c['id'], $c['school']]);
             $pdo->query("set application_name = 'setting_race_holder'");
             $pdo->query('select pg_sleep(1)');
