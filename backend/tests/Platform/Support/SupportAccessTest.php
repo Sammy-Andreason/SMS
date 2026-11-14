@@ -8,10 +8,12 @@ use App\Platform\Authorization\SchoolAccess;
 use App\Platform\Identity\Models\User;
 use App\Platform\Identity\StaffSchools;
 use App\Platform\Support\Actions\GrantSupport;
+use App\Platform\Support\Livewire\SupportAccess;
 use App\Platform\Support\Models\SupportGrant;
 use App\Platform\Tenancy\Models\School;
 use Illuminate\Auth\Access\AuthorizationException;
 use Laravel\Sanctum\Sanctum;
+use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
 use Tests\Support\Fixtures;
 use Tests\Support\LivewireHttp;
@@ -230,4 +232,39 @@ it('audits a request to the API made under support too', function (): void {
     expect($events)->toHaveCount(1)
         ->and($events[0]->via->value)->toBe('support')
         ->and($events[0]->after)->toEqual(['method' => 'GET', 'path' => "api/v1/schools/{$a->id}/fixture/things"]);
+});
+
+it('re-checks the permission on every grant and revoke call, not only on mount', function (): void {
+    [$a] = twoSchools();
+    $admin = ActsInSchool::userWithRole($a, Role::SchoolAdmin);
+    $principal = ActsInSchool::userWithRole($a, Role::Principal);
+    $owner = ActsInSchool::userWithRole($a, Role::Support);
+    $grant = inSchool($a, fn (): SupportGrant => SupportGrant::query()->sole());
+    ActsInSchool::none();
+
+    foreach ([$principal, $owner] as $outsider) {
+        foreach ([['grant', []], ['askRevoke', [$grant->id]]] as [$method, $params]) {
+            // Mounted by the school admin, then called by someone who may not (the access is resolved per request).
+            ActsInSchool::signedIn($a, $admin);
+            $mounted = Livewire::test(SupportAccess::class)->assertOk();
+            ActsInSchool::signedIn($a, $outsider);
+            $mounted->call($method, ...$params)->assertForbidden();
+            ActsInSchool::none();
+        }
+
+        // The confirm step too: opened by the admin, confirmed by the outsider.
+        ActsInSchool::signedIn($a, $admin);
+        $open = Livewire::test(SupportAccess::class)->call('askRevoke', $grant->id)->assertSet('revokingId', $grant->id);
+        ActsInSchool::signedIn($a, $outsider);
+        $open->call('revoke')->assertForbidden();
+        ActsInSchool::none();
+    }
+
+    expect(inSchool($a, fn (): array => SupportGrant::query()->get()->map(fn (SupportGrant $g): ?string => $g->revoked_at?->toIso8601String())->all()))
+        ->toBe([null]);
+
+    // Positive control: the admin's own confirm revokes it.
+    ActsInSchool::signedIn($a, $admin);
+    Livewire::test(SupportAccess::class)->call('askRevoke', $grant->id)->call('revoke')->assertOk();
+    expect(inSchool($a, fn () => $grant->refresh()->revoked_at))->not->toBeNull();
 });
