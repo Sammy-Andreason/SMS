@@ -38,7 +38,7 @@ class ChangeSection extends Component
     use HandlesFieldErrors, RequiresPermission;
 
     /** The Action's fields this screen calls otherwise. */
-    private const array FIELDS = ['section_id' => 'section'];
+    private const array FIELDS = ['section_id' => 'section', 'on' => 'changeOn'];
 
     #[Locked]
     public string $studentId = '';
@@ -49,14 +49,15 @@ class ChangeSection extends Component
 
     public string $section = '';
 
-    public string $on = '';
+    /** The first day in the new section (not `$on`: that name is Livewire's own `$wire.on()` in the browser). */
+    public string $changeOn = '';
 
     public function mount(Student $student): void
     {
         $this->requirePermission('people.student.manage');
         $this->studentId = $student->id;
         $this->enrolmentId = self::enrolmentFor($student->id)->id ?? '';
-        $this->on = app(SchoolClock::class)->today()->toDateString();
+        $this->changeOn = app(SchoolClock::class)->today()->toDateString();
     }
 
     /**
@@ -92,7 +93,7 @@ class ChangeSection extends Component
                 throw new FieldError('section_id', 'people.change_section.section_required');
             }
 
-            $on = FieldInput::date($this->on, new FieldError('on', 'people.change_section.date_invalid'))
+            $on = FieldInput::date($this->changeOn, new FieldError('on', 'people.change_section.date_invalid'))
                 ?? throw new FieldError('on', 'people.change_section.date_invalid');
 
             return app(ChangeSectionAction::class)->handle($enrolment, $to, CarbonImmutable::parse($on));

@@ -17,24 +17,24 @@
 
         @if ($current === 'done')
             <div class="flex flex-col gap-4">
-                <p class="ui-note ui-note-good m-0" role="status">{{ __('people.promotion.done', ['count' => $outcome['promoted'] ?? 0]) }}</p>
+                <p class="ui-note ui-note-good m-0" role="status">{{ trans_choice('people.promotion.done', $outcome['promoted'] ?? 0) }}</p>
                 @include('people::livewire.promotion-lists', ['skipped' => $outcome['skipped'] ?? [], 'kept' => $outcome['kept'] ?? []])
             </div>
         @else
             <x-ui::form :submit="$current === 'confirm' ? 'save' : 'next'"
-                :submit-label="$current === 'confirm' ? __('people.promotion.run', ['count' => $preview['count'] ?? 0]) : __('people.students.next')">
+                :submit-label="$current === 'confirm' ? trans_choice('people.promotion.run', $preview['count'] ?? 0) : __('people.students.next')">
                 @if ($current === 'years')
                     <x-ui::field.select name="fromYear" :label="__('people.promotion.from_year')" :options="$fromYears" required live />
                     <x-ui::field.select name="toYear" :label="__('people.promotion.to_year')" :options="$toYears" required live />
-                    <x-ui::field.date name="on" :label="__('people.promotion.on')" :hint="__('people.promotion.on_hint')" required />
+                    <x-ui::field.date name="joinOn" :label="__('people.promotion.on')" :hint="__('people.promotion.on_hint')" required />
                 @elseif ($current === 'sections')
                     <div class="flex flex-col gap-3 md:col-span-2">
-                        <p class="m-0">{{ __('people.promotion.sections_next', ['count' => count($toSections)]) }}</p>
+                        <p class="m-0">{{ trans_choice('people.promotion.sections_next', count($toSections)) }}</p>
                         @if ($toSections !== [])
                             <p class="m-0 text-muted">{{ implode(', ', $toSections) }}</p>
                         @endif
                         @if ($copied !== null)
-                            <p class="ui-note m-0" role="status">{{ __('people.promotion.copied', ['count' => $copied]) }}</p>
+                            <p class="ui-note m-0" role="status">{{ trans_choice('people.promotion.copied', $copied) }}</p>
                         @endif
                         <div>
                             <button type="button" class="ui-btn" wire:click="copySections">{{ __('people.promotion.copy') }}</button>
@@ -60,14 +60,14 @@
                         @if ($preview === null)
                             <p class="ui-note ui-note-bad m-0">{{ __('people.promotion.check_again') }}</p>
                         @else
-                            <p class="ui-note ui-note-warn m-0">{{ __('people.promotion.confirm_count', ['count' => $preview['count']]) }}</p>
+                            <p class="ui-note ui-note-warn m-0">{{ trans_choice('people.promotion.confirm_count', $preview['count']) }}</p>
                             @include('people::livewire.promotion-lists', ['skipped' => $preview['skipped'], 'kept' => $preview['kept']])
                         @endif
                     </div>
                 @endif
                 @if ($current !== 'years')
                     {{-- A refusal of the first step's fields, met again later (the run checks everything again). --}}
-                    @foreach (['fromYear', 'toYear', 'on'] as $field)
+                    @foreach (['fromYear', 'toYear', 'joinOn'] as $field)
                         @error($field)
                             <p class="ui-note ui-note-bad m-0 md:col-span-2" role="alert">{{ $message }}</p>
                         @enderror

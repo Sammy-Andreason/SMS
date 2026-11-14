@@ -769,20 +769,20 @@ it('changes section from the screen as a dated placement', function (): void {
 
     ActsInSchool::signedIn($a, $admin);
     $screen = Livewire::test(ChangeSectionScreen::class, ['student' => $student])
-        ->assertSet('enrolmentId', $enrolment->id)->assertSet('on', '2026-11-14');
+        ->assertSet('enrolmentId', $enrolment->id)->assertSet('changeOn', '2026-11-14');
     // Only the other sections of the student's own year and class are offered.
     $sections = $screen->viewData('sections');
     expect(is_array($sections) ? array_keys($sections) : [])->toBe([$s['vb']->id]);
     expect(fn () => $screen->set('enrolmentId', (string) Str::uuid7()))->toThrow(Exception::class);
 
     // Refusals show under their field and change nothing.
-    $screen->set('section', $s['via']->id)->set('on', '2026-11-20')->call('save')->assertHasErrors(['section']);
-    $screen->set('section', $s['vb']->id)->set('on', '2026-02-01')->call('save')->assertHasErrors(['on']);
-    $screen->set('on', 'not a date')->call('save')->assertHasErrors(['on']);
-    $screen->set('section', '')->set('on', '2026-11-20')->call('save')->assertHasErrors(['section']);
+    $screen->set('section', $s['via']->id)->set('changeOn', '2026-11-20')->call('save')->assertHasErrors(['section']);
+    $screen->set('section', $s['vb']->id)->set('changeOn', '2026-02-01')->call('save')->assertHasErrors(['changeOn']);
+    $screen->set('changeOn', 'not a date')->call('save')->assertHasErrors(['changeOn']);
+    $screen->set('section', '')->set('changeOn', '2026-11-20')->call('save')->assertHasErrors(['section']);
     expect(EnrolmentPlacement::query()->where('enrolment_id', $enrolment->id)->count())->toBe(1);
 
-    $screen->set('section', $s['vb']->id)->set('on', '2026-11-20')->call('save')
+    $screen->set('section', $s['vb']->id)->set('changeOn', '2026-11-20')->call('save')
         ->assertRedirect(route('people.students.show', ['school' => $a, 'student' => $student, 'tab' => 'office']));
 
     $placements = EnrolmentPlacement::query()->where('enrolment_id', $enrolment->id)->orderBy('starts_on')->get();
@@ -823,12 +823,12 @@ it('promotes a year from the screen with sections copied forward and repeaters e
 
     // 1. The years: this year to the next, joining on the next year's first day (today is not in it).
     $page = Livewire::test(PromoteScreen::class)
-        ->assertSet('step', 0)->assertSet('fromYear', $s['year']->id)->assertSet('toYear', $next->id)->assertSet('on', '2027-01-01');
-    $page->set('on', '2028-01-01')->call('next')->assertSet('step', 0)->assertHasErrors(['on']);
-    $page->set('on', '2027-01-04')->call('next')->assertSet('step', 1)->assertHasNoErrors();
+        ->assertSet('step', 0)->assertSet('fromYear', $s['year']->id)->assertSet('toYear', $next->id)->assertSet('joinOn', '2027-01-01');
+    $page->set('joinOn', '2028-01-01')->call('next')->assertSet('step', 0)->assertHasErrors(['joinOn']);
+    $page->set('joinOn', '2027-01-04')->call('next')->assertSet('step', 1)->assertHasNoErrors();
 
     // 2. Copy the sections forward.
-    $page->call('copySections')->assertSee(__('people.promotion.copied', ['count' => 3]));
+    $page->call('copySections')->assertSee(trans_choice('people.promotion.copied', 3));
     $sixA = Section::query()->where('academic_year_id', $next->id)->where('class_id', $s['six']->id)->where('name', 'A')->firstOrFail();
     expect(Section::query()->where('academic_year_id', $next->id)->count())->toBe(3);
     $page->call('next')->assertSet('step', 2);
@@ -842,13 +842,13 @@ it('promotes a year from the screen with sections copied forward and repeaters e
         ->set('except', [$students['Repeats Year']->id])->call('next')->assertSet('step', 4);
 
     // 5. Confirm with the count; the skipped are listed with the reason. Nothing is written until the run.
-    $page->assertSee(__('people.promotion.confirm_count', ['count' => 2]))
+    $page->assertSee(trans_choice('people.promotion.confirm_count', 2))
         ->assertSee('Top Class')->assertSee(__(PromotionSkip::Unmapped->labelKey()));
     expect(Enrolment::query()->where('academic_year_id', $next->id)->count())->toBe(0);
 
     // 6. Run: the outcome stays on the page, with who was skipped and who was kept back.
     $page->call('save')->assertSet('step', 5)
-        ->assertSee(__('people.promotion.done', ['count' => 2]))
+        ->assertSee(trans_choice('people.promotion.done', 2))
         ->assertSee('Top Class')->assertSee(__(PromotionSkip::Unmapped->labelKey()))->assertSee('Repeats Year')
         ->assertHasNoErrors();
 
@@ -908,7 +908,7 @@ it('sends a refused run back to the step that owns the field, having promoted no
     ActsInSchool::setupAdmin($a);
 
     $page = Livewire::test(PromoteScreen::class)->call('next')->call('next')->assertSet("map.{$s['va']->id}", $target->id)
-        ->call('next')->call('next')->assertSet('step', 4)->assertSee(__('people.promotion.confirm_count', ['count' => 1]));
+        ->call('next')->call('next')->assertSet('step', 4)->assertSee(trans_choice('people.promotion.confirm_count', 1));
     // The target section is voided after the confirm: the run refuses it, on the map.
     app(VoidSection::class)->handle(Section::query()->findOrFail($target->id), 'made by mistake');
     $page->call('save')->assertSet('step', 2)->assertSee(__('people.promotion.section_void'));

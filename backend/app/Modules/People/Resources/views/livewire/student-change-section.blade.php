@@ -32,7 +32,7 @@
         <x-ui::form submit="save" :submit-label="__('people.change_section.submit')">
             <x-ui::field.select name="section" :label="__('people.change_section.section')" :options="$sections" required
                 :hint="$sections === [] && $enrolmentId !== '' ? __('people.change_section.no_other_section') : null" />
-            <x-ui::field.date name="on" :label="__('people.change_section.on')" :hint="__('people.change_section.on_hint')" required />
+            <x-ui::field.date name="changeOn" :label="__('people.change_section.on')" :hint="__('people.change_section.on_hint')" required />
         </x-ui::form>
     </div>
 </div>

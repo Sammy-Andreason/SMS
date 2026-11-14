@@ -56,7 +56,7 @@ class Promote extends Component
     ];
 
     /** The Action's fields this screen calls otherwise. */
-    private const array FIELDS = ['from' => 'fromYear', 'to' => 'toYear'];
+    private const array FIELDS = ['from' => 'fromYear', 'to' => 'toYear', 'on' => 'joinOn'];
 
     /** An index of STEPS, moved only by next(), back() and save(). */
     #[Locked]
@@ -66,8 +66,8 @@ class Promote extends Component
 
     public string $toYear = '';
 
-    /** The day the promoted students join the next year. */
-    public string $on = '';
+    /** The day the promoted students join the next year (not `$on`: that is Livewire's own `$wire.on()`). */
+    public string $joinOn = '';
 
     /** @var array<string, mixed> from-section id => to-section id ('' for not promoted); PromoteYear checks each */
     public array $map = [];
@@ -94,19 +94,19 @@ class Promote extends Component
         $from = AcademicYear::query()->where('status', AcademicYearStatus::Current)->first();
         $this->fromYear = $from->id ?? '';
         $this->toYear = $from === null ? '' : (self::yearAfter($from)->id ?? '');
-        $this->on = $this->defaultDay();
+        $this->joinOn = $this->defaultDay();
     }
 
     public function updatedFromYear(): void
     {
         $from = $this->yearOf($this->fromYear);
         $this->toYear = $from === null ? '' : (self::yearAfter($from)->id ?? '');
-        $this->on = $this->defaultDay();
+        $this->joinOn = $this->defaultDay();
     }
 
     public function updatedToYear(): void
     {
-        $this->on = $this->defaultDay();
+        $this->joinOn = $this->defaultDay();
     }
 
     public function next(): void
@@ -229,7 +229,7 @@ class Promote extends Component
     {
         $from = $this->yearOf($this->fromYear) ?? throw new FieldError('from', 'people.promotion.from_required');
         $to = $this->yearOf($this->toYear) ?? throw new FieldError('to', 'people.promotion.to_required');
-        $on = FieldInput::date($this->on, new FieldError('on', 'people.promotion.date_invalid'))
+        $on = FieldInput::date($this->joinOn, new FieldError('on', 'people.promotion.date_invalid'))
             ?? throw new FieldError('on', 'people.promotion.date_invalid');
 
         return [$from, $to, CarbonImmutable::parse($on)];
