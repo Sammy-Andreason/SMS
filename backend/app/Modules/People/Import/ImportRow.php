@@ -6,6 +6,8 @@ namespace App\Modules\People\Import;
 
 use App\Modules\People\Dzongkhag;
 use App\Modules\People\GuardianRole;
+use App\Platform\Http\FieldError;
+use Closure;
 
 /**
  * One data row of the student import, read the same way by the validator and by the commit: its cells by template
@@ -106,6 +108,23 @@ final readonly class ImportRow
         };
 
         return in_array($column, ImportTemplate::COLUMNS, true) ? $column : 'section';
+    }
+
+    /**
+     * A parser's value as text, or null when it refuses it (the validator reports the refusal; a lookup matches
+     * nothing) or gives something other than text.
+     *
+     * @param  Closure(): mixed  $parse
+     */
+    public static function parsedOrNull(Closure $parse): ?string
+    {
+        try {
+            $value = $parse();
+
+            return is_string($value) ? $value : null;
+        } catch (FieldError) {
+            return null;
+        }
     }
 
     /**

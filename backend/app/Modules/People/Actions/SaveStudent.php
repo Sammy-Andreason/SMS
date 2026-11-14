@@ -23,6 +23,7 @@ use App\Platform\Identity\SubjectKind;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
 use Carbon\CarbonImmutable;
+use Closure;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
@@ -114,6 +115,23 @@ final readonly class SaveStudent
         return is_string($field) ? self::taken($field) : null;
     }
 
+    /**
+     * The fields unique within a school, each with the message key its refusal carries (the import checks a file
+     * against the same list).
+     *
+     * @return array<string, string> field => message key
+     */
+    public static function uniqueFields(): array
+    {
+        return [
+            'admission_no' => 'people.student.admission_no_taken',
+            'emis_code' => 'people.student.emis_code_taken',
+            'application_no' => 'people.student.application_no_taken',
+            'cid' => 'people.student.cid_taken',
+        ];
+    }
+
+    /** The refusal of a taken unique value; its key is uniqueFields()'s (string literals, for the key check). */
     private static function taken(string $field): FieldError
     {
         return match ($field) {
@@ -314,8 +332,27 @@ final readonly class SaveStudent
             }
         }
 
-        // Each FieldError is built only for a field given, and before its value is read (none carries the value).
-        $parsers = [
+        $parsers = self::fieldParsers();
+
+        foreach ($parsers as $field => $parse) {
+            if (array_key_exists($field, $data)) {
+                $attributes[$field] = $parse($data[$field]);
+            }
+        }
+
+        return $attributes;
+    }
+
+    /**
+     * The optional fields' parsers, by field: each returns the stored form (null for blank) or throws its field's
+     * FieldError. Each FieldError is built only for a field given, and before its value is read (none carries the
+     * value). Public so the import checks a file's cells with these same rules.
+     *
+     * @return array<string, Closure(mixed): mixed>
+     */
+    public static function fieldParsers(): array
+    {
+        return [
             'email' => fn (mixed $v) => FieldInput::email($v, new FieldError('email', 'people.student.email_invalid')),
             'phone' => fn (mixed $v) => FieldInput::phone($v, new FieldError('phone', 'people.student.phone_invalid')),
             'date_of_birth' => fn (mixed $v) => FieldInput::date($v, new FieldError('date_of_birth', 'people.student.date_of_birth_invalid')),
@@ -341,14 +378,6 @@ final readonly class SaveStudent
             'login_enabled' => fn (mixed $v) => FieldInput::bool($v, new FieldError('login_enabled', 'people.student.login_enabled_invalid')),
             'status' => fn (mixed $v) => FieldInput::enum($v, StudentStatus::class, new FieldError('status', 'people.student.status_invalid')),
         ];
-
-        foreach ($parsers as $field => $parse) {
-            if (array_key_exists($field, $data)) {
-                $attributes[$field] = $parse($data[$field]);
-            }
-        }
-
-        return $attributes;
     }
 
     /**

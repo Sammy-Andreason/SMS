@@ -9,6 +9,7 @@ use App\Modules\People\Models\StudentEmergencyContact;
 use App\Platform\Http\FieldError;
 use App\Platform\Http\FieldInput;
 use App\Platform\Tenancy\CurrentSchool;
+use Closure;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -92,18 +93,33 @@ final readonly class SaveEmergencyContacts
                 throw new FieldError('emergency_contacts', 'people.emergency_contact.invalid');
             }
 
-            $name = FieldInput::text($contact['name'] ?? null, new FieldError("emergency_contacts.{$index}.name", 'people.emergency_contact.name_required'))
-                ?? throw new FieldError("emergency_contacts.{$index}.name", 'people.emergency_contact.name_required');
-            $phone = FieldInput::phone($contact['phone'] ?? null, new FieldError("emergency_contacts.{$index}.phone", 'people.emergency_contact.phone_invalid'))
-                ?? throw new FieldError("emergency_contacts.{$index}.phone", 'people.emergency_contact.phone_required');
-            $relationship = array_key_exists('relationship', $contact)
-                ? FieldInput::text($contact['relationship'], new FieldError("emergency_contacts.{$index}.relationship", 'people.emergency_contact.relationship_invalid'))
-                : null;
+            $parsers = self::fieldParsers($index);
+            $name = $parsers['name']($contact['name'] ?? null);
+            $phone = $parsers['phone']($contact['phone'] ?? null);
+            $relationship = array_key_exists('relationship', $contact) ? $parsers['relationship']($contact['relationship']) : null;
 
             $wanted[self::key($name, $relationship, $phone)] = ['name' => $name, 'relationship' => $relationship, 'phone' => $phone];
         }
 
         return $wanted;
+    }
+
+    /**
+     * The parsers of one contact's fields (the $index-th): name and phone are required, the relationship is
+     * optional. Each FieldError is on "emergency_contacts.{index}.{field}" and carries no value. Public so the
+     * import checks a file's cells with these same rules.
+     *
+     * @return array{name: Closure(mixed): string, phone: Closure(mixed): string, relationship: Closure(mixed): ?string}
+     */
+    public static function fieldParsers(int $index = 0): array
+    {
+        return [
+            'name' => fn (mixed $v): string => FieldInput::text($v, new FieldError("emergency_contacts.{$index}.name", 'people.emergency_contact.name_required'))
+                ?? throw new FieldError("emergency_contacts.{$index}.name", 'people.emergency_contact.name_required'),
+            'phone' => fn (mixed $v): string => FieldInput::phone($v, new FieldError("emergency_contacts.{$index}.phone", 'people.emergency_contact.phone_invalid'))
+                ?? throw new FieldError("emergency_contacts.{$index}.phone", 'people.emergency_contact.phone_required'),
+            'relationship' => fn (mixed $v): ?string => FieldInput::text($v, new FieldError("emergency_contacts.{$index}.relationship", 'people.emergency_contact.relationship_invalid')),
+        ];
     }
 
     private static function key(string $name, ?string $relationship, string $phone): string

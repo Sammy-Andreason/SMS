@@ -4,17 +4,17 @@ declare(strict_types=1);
 
 namespace App\Modules\People\Import;
 
+use App\Modules\People\Actions\SaveGuardian;
+use App\Modules\People\Actions\SaveStudent;
 use App\Modules\People\Models\Guardian;
 use App\Modules\People\Models\Student;
 use App\Modules\People\Support\CidHasher;
+use App\Modules\People\Support\GuardianMatch;
 use App\Modules\School\AcademicYearStatus;
 use App\Modules\School\Models\AcademicYear;
 use App\Modules\School\Models\Section;
 use App\Modules\School\SectionStatus;
-use App\Platform\Http\FieldError;
-use App\Platform\Http\FieldInput;
 use App\Platform\Tenancy\SchoolClock;
-use Closure;
 use Illuminate\Database\Eloquent\Builder;
 use SensitiveParameter;
 
@@ -27,9 +27,6 @@ use SensitiveParameter;
  */
 final class ImportContext
 {
-    /** The student columns unique within a school (SaveStudent), compared as typed; the CID by its blind index. */
-    public const array UNIQUE = ['admission_no', 'emis_code', 'application_no', 'cid'];
-
     /** @var array<string, array<string, int>> column => value (the CID's hash) => the first row that gave it */
     private array $firstRows = [];
 
@@ -64,14 +61,13 @@ final class ImportContext
     public static function forRows(array $rows): self
     {
         $year = self::currentYear();
-        $values = array_fill_keys(self::UNIQUE, []);
+        $values = array_fill_keys(array_keys(SaveStudent::uniqueFields()), []);
         $contacts = ['phone' => [], 'email' => [], 'cid_hash' => []];
 
         foreach ($rows as $row) {
-            foreach (['admission_no', 'emis_code', 'application_no'] as $column) {
-                $values[$column][] = $row->get($column);
+            foreach (array_keys($values) as $column) {
+                $values[$column][] = $column === 'cid' ? self::cidHash($row->get('cid')) : $row->get($column);
             }
-            $values['cid'][] = self::cidHash($row->get('cid'));
 
             foreach ($row->guardians() as $guardian) {
                 [$phone, $email, $cidHash] = self::contacts($guardian['fields']);
@@ -160,7 +156,7 @@ final class ImportContext
     }
 
     /**
-     * For a UNIQUE column's value (the CID as stored): the earlier row of the file with it, else null and this row
+     * For a unique column's value (SaveStudent::uniqueFields()) (the CID as stored): the earlier row of the file with it, else null and this row
      * is remembered.
      */
     public function earlierRow(string $column, #[SensitiveParameter] string $value, int $row): ?int
@@ -176,7 +172,7 @@ final class ImportContext
         return null;
     }
 
-    /** Whether a student of this school already has this UNIQUE column's value (the CID as stored). */
+    /** Whether a student of this school already has this unique column's value (the CID as stored). */
     public function taken(string $column, #[SensitiveParameter] string $value): bool
     {
         return isset($this->taken[$column][$column === 'cid' ? CidHasher::hash($value) : $value]);
@@ -194,33 +190,27 @@ final class ImportContext
     public function guardian(?string $phone, ?string $email, #[SensitiveParameter] ?string $cid): array
     {
         $given = ['phone' => $phone, 'email' => $email, 'cid_hash' => $cid === null ? null : CidHasher::hash($cid)];
-        $by = [];
+
+        // The guardians any of the given values already belong to, as GuardianMatch compares them.
+        $candidates = [];
         foreach ($given as $column => $value) {
-            $by[$column] = $value === null ? null : ($this->byContact[$column][$value] ?? null);
+            $key = $value === null ? null : ($this->byContact[$column][$value] ?? null);
+            if ($key !== null) {
+                $candidates[$key] = $this->guardians[$key];
+            }
         }
 
-        if ($by['phone'] !== null && $by['email'] !== null && $by['phone'] !== $by['email']) {
-            return ['key' => null, 'mismatch' => 'phone'];
+        $decision = GuardianMatch::decide($phone, $email, $given['cid_hash'], $candidates);
+        if ($decision['mismatch'] !== null) {
+            return ['key' => null, 'mismatch' => $decision['mismatch']];
         }
 
-        $byContact = $by['phone'] ?? $by['email'];
-        if ($by['cid_hash'] !== null && $byContact !== null && $by['cid_hash'] !== $byContact) {
-            return ['key' => null, 'mismatch' => 'cid'];
-        }
-
-        $key = $byContact ?? $by['cid_hash'];
-
+        $key = $decision['key'];
         if ($key === null) {
             $key = 'new:'.count($this->guardians);
             $this->remember($key, $given, false);
         } else {
             $match = $this->guardians[$key];
-            foreach (['phone' => 'phone', 'email' => 'phone', 'cid_hash' => 'cid'] as $column => $field) {
-                if ($given[$column] !== null && $match[$column] !== null && $match[$column] !== $given[$column]) {
-                    return ['key' => null, 'mismatch' => $field];
-                }
-            }
-
             $this->remember($key, [
                 'phone' => $match['phone'] ?? $given['phone'],
                 'email' => $match['email'] ?? $given['email'],
@@ -253,10 +243,12 @@ final class ImportContext
      */
     public static function contacts(array $fields): array
     {
+        $parsers = SaveGuardian::fieldParsers();
+
         return [
-            self::parsed(fn (FieldError $e): ?string => FieldInput::phone($fields['phone'] ?? '', $e)),
-            self::parsed(fn (FieldError $e): ?string => FieldInput::email($fields['email'] ?? '', $e)),
-            self::parsed(fn (FieldError $e): ?string => CidHasher::parse($fields['cid'] ?? '', $e)),
+            ImportRow::parsedOrNull(fn (): mixed => $parsers['phone']($fields['phone'] ?? '')),
+            ImportRow::parsedOrNull(fn (): mixed => $parsers['email']($fields['email'] ?? '')),
+            ImportRow::parsedOrNull(fn (): mixed => $parsers['cid']($fields['cid'] ?? '')),
         ];
     }
 
@@ -299,22 +291,8 @@ final class ImportContext
 
     private static function cidHash(#[SensitiveParameter] string $value): ?string
     {
-        $cid = self::parsed(fn (FieldError $e): ?string => CidHasher::parse($value, $e));
+        $cid = ImportRow::parsedOrNull(fn (): mixed => SaveStudent::fieldParsers()['cid']($value));
 
         return $cid === null ? null : CidHasher::hash($cid);
-    }
-
-    /**
-     * A parser's value, or null where it refuses (the validator reports that row; here it matches nothing).
-     *
-     * @param  Closure(FieldError): ?string  $parse
-     */
-    private static function parsed(Closure $parse): ?string
-    {
-        try {
-            return $parse(new FieldError('value', 'people.import.error.unreadable'));
-        } catch (FieldError) {
-            return null;
-        }
     }
 }

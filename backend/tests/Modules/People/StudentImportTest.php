@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\People\Actions\ConfirmStudentImport;
+use App\Modules\People\Actions\SaveEmergencyContacts;
 use App\Modules\People\Actions\StartStudentImport;
 use App\Modules\People\Dzongkhag;
 use App\Modules\People\EnrolmentStatus;
@@ -27,6 +28,7 @@ use App\Modules\School\Models\SchoolClass;
 use App\Modules\School\Models\Section;
 use App\Modules\School\SectionStatus;
 use App\Platform\Authorization\Role;
+use App\Platform\Http\FieldError;
 use App\Platform\Identity\ContactDirectory;
 use App\Platform\Identity\IdentityBinder;
 use App\Platform\Identity\Models\User;
@@ -1122,3 +1124,44 @@ it('reads a bare number in a date column as an Excel date only when the cell is 
     $invalid = [columnError('date_of_birth', 'people.student.date_of_birth_invalid')];
     expect(importErrors($import))->toBe([2 => $invalid, 3 => $invalid]);
 });
+
+it('refuses each kind of bad value with the same message as the Action that would save it', function (string $column, string|int $value): void {
+    [$a] = twoSchools();
+    importSetup($a);
+    $value = (string) $value;
+
+    // What the Action says about the value, alone.
+    $error = match (true) {
+        str_starts_with($column, 'father_') => guardianError($a, ['name' => 'Karma', substr($column, 7) => $value]),
+        str_starts_with($column, 'emergency_') => (function () use ($a, $column, $value): ?FieldError {
+            $student = saveStudent($a, ['first_name' => 'E', 'last_name' => 'C', 'admission_no' => 'EC-'.Str::random(6)]);
+            try {
+                inSchool($a, fn () => app(SaveEmergencyContacts::class)->handle($student, [['name' => 'Tandin', 'phone' => '17123456', substr($column, 10) => $value]]));
+            } catch (FieldError $e) {
+                return $e;
+            }
+
+            return null;
+        })(),
+        default => studentFieldError($a, ['first_name' => 'P', 'last_name' => 'D', 'admission_no' => 'PD-'.Str::random(6), $column => $value]),
+    };
+    expect($error)->toBeInstanceOf(FieldError::class);
+    assert($error instanceof FieldError);
+
+    // What the import says about the same cell.
+    $import = uploadImport($a, [importRow([$column => $value])]);
+    expect(importErrors($import)[2] ?? [])->toContain(columnError($column, $error->messageKey));
+})->with([
+    'date of birth' => ['date_of_birth', 'not a date'],
+    'application date' => ['application_date', '31/02/2020'],
+    'gender' => ['gender', 'unknown'],
+    'student CID' => ['cid', str_repeat('1', 40)],
+    'passport' => ['passport_no', str_repeat('P', 40)],
+    'dzongkhag' => ['present_dzongkhag', 'Atlantis'],
+    'nationality' => ['nationality', str_repeat('n', 300)],
+    'guardian phone' => ['father_phone', '1234'],
+    'guardian email' => ['father_email', 'not-an-email'],
+    'guardian CID' => ['father_cid', str_repeat('2', 40)],
+    'guardian occupation' => ['father_occupation', str_repeat('o', 300)],
+    'emergency phone' => ['emergency_phone', '99'],
+]);

@@ -7,12 +7,14 @@ namespace App\Modules\People\Actions;
 use App\Modules\People\GuardianContactMismatch;
 use App\Modules\People\Models\Guardian;
 use App\Modules\People\Support\CidHasher;
+use App\Modules\People\Support\GuardianMatch;
 use App\Platform\Database\Violation;
 use App\Platform\Http\FieldError;
 use App\Platform\Http\FieldInput;
 use App\Platform\Identity\IdentityBinder;
 use App\Platform\Identity\SubjectKind;
 use App\Platform\Tenancy\CurrentSchool;
+use Closure;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
@@ -130,33 +132,22 @@ final readonly class SaveGuardian
             ->lockForUpdate()
             ->get();
 
-        $byPhone = $phone === null ? null : $found->firstWhere('phone', $phone);
-        $byEmail = $email === null ? null : $found->firstWhere('email', $email);
-        $byCid = $cidHash === null ? null : $found->firstWhere('cid_hash', $cidHash);
-
-        if ($byPhone !== null && $byEmail !== null && $byPhone->id !== $byEmail->id) {
-            throw GuardianContactMismatch::onContact();
+        $candidates = [];
+        foreach ($found as $guardian) {
+            $candidates[$guardian->id] = ['phone' => $guardian->phone, 'email' => $guardian->email, 'cid_hash' => $guardian->cid_hash];
         }
 
-        $byContact = $byPhone ?? $byEmail;
+        $decision = GuardianMatch::decide($phone, $email, $cidHash, $candidates);
+        match ($decision['mismatch']) {
+            'phone' => throw GuardianContactMismatch::onContact(),
+            'cid' => throw GuardianContactMismatch::onCid(),
+            null => null,
+        };
 
-        if ($byCid !== null && $byContact !== null && $byCid->id !== $byContact->id) {
-            throw GuardianContactMismatch::onCid();
-        }
-
-        $match = $byContact ?? $byCid;
+        $match = $decision['key'] === null ? null : $found->firstWhere('id', $decision['key']);
 
         if ($match === null) {
             return (new Guardian)->fill($attributes);
-        }
-
-        if (($phone !== null && $match->phone !== null && $match->phone !== $phone)
-            || ($email !== null && $match->email !== null && $match->email !== $email)) {
-            throw GuardianContactMismatch::onContact();
-        }
-
-        if ($cidHash !== null && $match->cid_hash !== null && $match->cid_hash !== $cidHash) {
-            throw GuardianContactMismatch::onCid();
         }
 
         $fill = [];
@@ -196,6 +187,25 @@ final readonly class SaveGuardian
     }
 
     /**
+     * The optional fields' parsers, by field: each returns the stored form (null for blank) or throws its field's
+     * FieldError, built only for a field given and before its value is read (none carries the value). Public so
+     * the import checks a file's cells with these same rules.
+     *
+     * @return array<string, Closure(mixed): ?string>
+     */
+    public static function fieldParsers(): array
+    {
+        return [
+            'email' => fn (mixed $v) => FieldInput::email($v, new FieldError('email', 'people.guardian.email_invalid')),
+            'phone' => fn (mixed $v) => FieldInput::phone($v, new FieldError('phone', 'people.guardian.phone_invalid')),
+            'relation' => fn (mixed $v) => FieldInput::text($v, new FieldError('relation', 'people.guardian.relation_invalid')),
+            'occupation' => fn (mixed $v) => FieldInput::text($v, new FieldError('occupation', 'people.guardian.occupation_invalid')),
+            'work_address' => fn (mixed $v) => FieldInput::text($v, new FieldError('work_address', 'people.guardian.work_address_invalid'), self::WORK_ADDRESS_MAX),
+            'cid' => fn (mixed $v) => CidHasher::parse($v, new FieldError('cid', 'people.guardian.cid_invalid')),
+        ];
+    }
+
+    /**
      * @param  array<string, mixed>  $data
      * @return array<string, string|null>
      */
@@ -208,17 +218,7 @@ final readonly class SaveGuardian
                 ?? throw new FieldError('name', 'people.guardian.name_required');
         }
 
-        // Each FieldError is built only for a field given, and before its value is read (none carries the value).
-        $parsers = [
-            'email' => fn (mixed $v) => FieldInput::email($v, new FieldError('email', 'people.guardian.email_invalid')),
-            'phone' => fn (mixed $v) => FieldInput::phone($v, new FieldError('phone', 'people.guardian.phone_invalid')),
-            'relation' => fn (mixed $v) => FieldInput::text($v, new FieldError('relation', 'people.guardian.relation_invalid')),
-            'occupation' => fn (mixed $v) => FieldInput::text($v, new FieldError('occupation', 'people.guardian.occupation_invalid')),
-            'work_address' => fn (mixed $v) => FieldInput::text($v, new FieldError('work_address', 'people.guardian.work_address_invalid'), self::WORK_ADDRESS_MAX),
-            'cid' => fn (mixed $v) => CidHasher::parse($v, new FieldError('cid', 'people.guardian.cid_invalid')),
-        ];
-
-        foreach ($parsers as $field => $parse) {
+        foreach (self::fieldParsers() as $field => $parse) {
             if (array_key_exists($field, $data)) {
                 $attributes[$field] = $parse($data[$field]);
             }
