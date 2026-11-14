@@ -287,16 +287,19 @@ trait WithDataTable
             return;
         }
 
-        // Literal: a typed % or _ is not a wildcard (backslash is Postgres's default LIKE escape).
-        $pattern = '%'.str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $term).'%';
+        // Word by word: each word must match some search key ("Pema Dorji" over first and last name), in any order.
+        foreach (preg_split('/\s+/u', $term, -1, PREG_SPLIT_NO_EMPTY) ?: [] as $word) {
+            // Literal: a typed % or _ is not a wildcard (backslash is Postgres's default LIKE escape).
+            $pattern = '%'.str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $word).'%';
 
-        $query->where(function (Builder $inner) use ($searchable, $pattern): void {
-            foreach ($searchable as $column) {
-                foreach ($column->searchKeys() as $searchKey) {
-                    $inner->orWhere($searchKey, 'ilike', $pattern);
+            $query->where(function (Builder $inner) use ($searchable, $pattern): void {
+                foreach ($searchable as $column) {
+                    foreach ($column->searchKeys() as $searchKey) {
+                        $inner->orWhere($searchKey, 'ilike', $pattern);
+                    }
                 }
-            }
-        });
+            });
+        }
     }
 
     /**

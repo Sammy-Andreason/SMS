@@ -206,8 +206,11 @@ it('searches, filters by role and status, and pages the staff list', function ()
         ->and($second)->not->toContain('Gone Person');
     $index->call('goToCursor', null);
 
+    // Word by word (fix N4): "person" and "0" each match, wherever they are: 01 to 09, 10, 20 and 30.
     $index->set('search', 'person 0');
-    expect($rows($index))->toHaveCount(9);
+    expect($rows($index))->toHaveCount(12);
+    $index->set('search', '0 person');
+    expect($rows($index))->toHaveCount(12);
     $index->set('search', '')->set('filterValues', ['role' => 'librarian']);
     expect($rows($index))->toHaveCount(10);
     $index->set('filterValues', ['status' => 'archived']);

@@ -110,6 +110,22 @@ it('searches, filters and pages with a cursor', function (): void {
     expect(rowIds($table))->toHaveCount(25)->and($table->get('cursor'))->toBeNull();
 });
 
+it('searches word by word: each word must match some search key, in any order (fix N4)', function (): void {
+    [$a] = twoSchools();
+    $user = ActsInSchool::userWithRole($a, Role::SchoolAdmin);
+    inSchool($a, function (): void {
+        FixtureParent::factory()->create(['name' => '100% sure_thing', 'status' => 'open']);
+        FixtureParent::factory()->create(['name' => 'sure enough', 'status' => 'open']);
+    });
+    ActsInSchool::signedIn($a, $user);
+
+    $table = Livewire::test(FixtureTable::class);
+    foreach (['sure 100%' => ['100% sure_thing'], '  THING   sure ' => ['100% sure_thing'], 'sure' => ['100% sure_thing', 'sure enough'], 'sure nothing' => [], 'b_t sure' => []] as $term => $names) {
+        $table->set('search', $term);
+        expect(rowNames($table))->toEqualCanonicalizing($names);
+    }
+});
+
 it('keeps search, filters and the cursor in the URL', function (): void {
     [$a] = twoSchools();
     $user = ActsInSchool::userWithRole($a, Role::SchoolAdmin);
