@@ -10,7 +10,9 @@ use App\Platform\Database\Classified;
 use App\Platform\Database\DataClass;
 use App\Platform\Tenancy\BelongsToSchool;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Attributes\Scope;
 use Illuminate\Database\Eloquent\Attributes\UseFactory;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
@@ -78,10 +80,43 @@ class StudentImport extends Model
         $this->fill(['status' => StudentImportStatus::Failed, 'rows' => null, 'errors' => $errors, ...$extra])->save();
     }
 
-    /** Whether it may be confirmed: validated, error-free, its rows still held. */
+    /**
+     * Whether it may be confirmed: validated, error-free, with rows to save. Read from the status and the summary,
+     * never the rows (a validated import holds its rows until it fails, expires or is committed), so a screen need
+     * not decrypt them.
+     */
     public function isReady(): bool
     {
-        return $this->status === StudentImportStatus::Validated && $this->errors === [] && $this->rows !== null;
+        return $this->status === StudentImportStatus::Validated && $this->errors === [] && $this->studentCount() > 0;
+    }
+
+    /** How many students the file holds (its summary). */
+    public function studentCount(): int
+    {
+        $students = $this->summary['students'] ?? 0;
+
+        return is_int($students) ? $students : 0;
+    }
+
+    public function isFailed(): bool
+    {
+        return $this->status === StudentImportStatus::Failed;
+    }
+
+    public function isCommitted(): bool
+    {
+        return $this->status === StudentImportStatus::Committed;
+    }
+
+    /**
+     * Everything but the encrypted rows, for a screen.
+     *
+     * @param  Builder<self>  $query
+     */
+    #[Scope]
+    protected function withoutRows(Builder $query): void
+    {
+        $query->select(['id', 'school_id', 'uploaded_by_user_id', 'status', 'errors', 'summary', 'committed_at', 'expired_at', 'created_at', 'updated_at']);
     }
 
     /**

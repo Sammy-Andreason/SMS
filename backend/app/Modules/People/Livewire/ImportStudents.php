@@ -8,7 +8,6 @@ use App\Modules\People\Actions\ConfirmStudentImport;
 use App\Modules\People\Actions\StartStudentImport;
 use App\Modules\People\Import\ImportTemplate;
 use App\Modules\People\Models\StudentImport;
-use App\Modules\People\StudentImportStatus;
 use App\Platform\Ui\Forms\HandlesFieldErrors;
 use App\Platform\Ui\Forms\RequiresPermission;
 use Illuminate\Contracts\View\View;
@@ -104,7 +103,7 @@ class ImportStudents extends Component
 
     private function import(): ?StudentImport
     {
-        return $this->importId === null ? null : StudentImport::query()->find($this->importId);
+        return $this->importId === null ? null : StudentImport::query()->withoutRows()->find($this->importId);
     }
 
     public function render(): View
@@ -115,12 +114,6 @@ class ImportStudents extends Component
 
         return view('people::livewire.import-students', [
             'import' => $import,
-            'working' => $import?->status->inProgress() === true,
-            'failed' => $import?->status === StudentImportStatus::Failed,
-            'ready' => $import?->isReady() === true,
-            'committed' => $import?->status === StudentImportStatus::Committed,
-            'students' => $import === null ? 0 : (int) ($import->summary['students'] ?? 0),
-            'summary' => $import === null ? [] : $import->summary,
             'errorRows' => array_slice($errors, 0, self::ERRORS_SHOWN, true),
             'moreErrors' => max(0, count($errors) - self::ERRORS_SHOWN),
         ])->title(__('people.import.title'));

@@ -39,6 +39,7 @@ use App\Platform\Tenancy\Models\School;
 use Carbon\CarbonImmutable;
 use Illuminate\Console\Scheduling\Event;
 use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\Events\TransactionBeginning;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Artisan;
@@ -640,8 +641,13 @@ it('shows row errors on the screen and the import button only when error-free', 
     $screen->assertSee(__('people.import.summary', ['students' => 1, 'new' => 1, 'reused' => 0]));
     expect($screen->get('importId'))->not->toBe($failedId);
 
-    // The button asks first; nothing is imported until confirmed.
+    // The button asks first; nothing is imported until confirmed. The screen never loads the encrypted rows.
+    $queries = [];
+    DB::listen(function (QueryExecuted $query) use (&$queries): void {
+        $queries[] = $query->sql;
+    });
     $screen->call('askCommit');
+    expect(array_values(array_filter($queries, fn (string $sql): bool => str_contains($sql, 'from "student_imports"') && (str_contains($sql, 'select *') || str_contains($sql, '"rows"')))))->toBe([]);
     $screen->assertSee(__('people.import.commit_confirm', ['count' => 1]));
     expect(inSchool($a, fn () => Student::query()->count()))->toBe(0);
 

@@ -21,16 +21,17 @@
     </div>
 
     @if ($import !== null)
-        <section class="ui-panel flex flex-col gap-4" aria-live="polite" @if ($working) wire:poll.2s @endif wire:key="import-{{ $import->id }}">
-            @if ($working)
+        @php($students = $import->studentCount())
+        <section class="ui-panel flex flex-col gap-4" aria-live="polite" @if ($import->status->inProgress()) wire:poll.5s @endif wire:key="import-{{ $import->id }}">
+            @if ($import->status->inProgress())
                 <p class="ui-note m-0" role="status">{{ __($import->status === \App\Modules\People\StudentImportStatus::Committing ? 'people.import.committing' : 'people.import.validating') }}</p>
-            @elseif ($committed)
+            @elseif ($import->isCommitted())
                 <p class="ui-note ui-note-good m-0" role="status">{{ trans_choice('people.import.committed', $students, ['count' => $students]) }}</p>
-            @elseif ($failed)
+            @elseif ($import->isFailed())
                 <p class="ui-note ui-note-bad m-0" role="alert">{{ __('people.import.failed') }}</p>
-            @elseif ($ready)
+            @elseif ($import->isReady())
                 <p class="ui-note m-0" role="status">{{ __('people.import.ready') }}</p>
-                <p class="m-0">{{ __('people.import.summary', ['students' => $students, 'new' => $summary['guardians_new'] ?? 0, 'reused' => $summary['guardians_reused'] ?? 0]) }}</p>
+                <p class="m-0">{{ __('people.import.summary', ['students' => $students, 'new' => $import->summary['guardians_new'] ?? 0, 'reused' => $import->summary['guardians_reused'] ?? 0]) }}</p>
                 @error('formError')
                     <p class="ui-note ui-note-bad m-0" role="alert">{{ $message }}</p>
                 @enderror
@@ -72,8 +73,8 @@
         </section>
     @endif
 
-    @if ($confirming && $ready)
-        <x-ui::confirm-dialog :message="__('people.import.commit_confirm', ['count' => $students])" confirm="confirmImport" cancel="cancelCommit"
-            :confirm-label="trans_choice('people.import.commit', $students, ['count' => $students])" />
+    @if ($confirming && $import?->isReady())
+        <x-ui::confirm-dialog :message="__('people.import.commit_confirm', ['count' => $import->studentCount()])" confirm="confirmImport" cancel="cancelCommit"
+            :confirm-label="trans_choice('people.import.commit', $import->studentCount(), ['count' => $import->studentCount()])" />
     @endif
 </div>
