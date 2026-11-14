@@ -66,7 +66,7 @@ class Index extends Component
         $query = Section::query()->with('schoolClass')->where('status', SectionStatus::Active);
 
         // No year (the school has none yet): no sections.
-        return $year === null ? $query->whereRaw('false') : $query->where('academic_year_id', $year->id);
+        return $year === null ? $query->whereKey([]) : $query->where('academic_year_id', $year->id);
     }
 
     /** @return list<Column> */

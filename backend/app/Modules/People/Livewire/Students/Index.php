@@ -178,7 +178,7 @@ class Index extends Component
     private static function ofYear(Builder|HasMany $query, ?string $yearId): Builder|HasMany
     {
         if ($yearId === null) {
-            $query->whereRaw('false');
+            $query->whereIn('enrolments.academic_year_id', []);
 
             return $query;
         }
