@@ -75,6 +75,7 @@ final class Column
     public function searchable(string ...$also): self
     {
         $this->searchable = true;
+        // array_values: named arguments would give the variadic string keys.
         $this->searchKeys = array_values([$this->key, ...$also]);
 
         return $this;

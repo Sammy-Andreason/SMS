@@ -223,7 +223,9 @@ trait WithDataTable
 
         $this->applySearch($query, $searchable);
         $this->applyFilters($query);
-        $orders = $this->sortOrders($query, $sort, $key);
+        $joined = $this->joinedSortFor($sort);
+        $joined?->apply($query);
+        $orders = $this->sortOrders($query->getModel()->getTable(), $joined, $sort, $key);
         $this->applySort($query, array_keys($orders), $direction);
 
         $cursor = CursorGuard::accept($this->cursor, $query, $orders);
@@ -315,29 +317,31 @@ trait WithDataTable
         }
     }
 
-    /**
-     * What the rows are ordered by, in order, each with the table and column its value is (for the cursor check):
-     * the sort column, or a joined sort's value (joined onto $query here) and its next column; the key last, which
-     * breaks ties, so a sort column with repeated values still pages without gaps or repeats.
-     *
-     * @param  Builder<covariant Model>  $query
-     * @return array<string, array{string, string}> order name => [table, column]
-     */
-    private function sortOrders(Builder $query, string $sort, string $key): array
+    /** The joined sort of the column sorted on, if it sorts on another table's value. */
+    private function joinedSortFor(string $sort): ?JoinedSort
     {
-        $table = $query->getModel()->getTable();
-        $joined = null;
         foreach ($this->tableColumns() as $column) {
             if ($column->key === $sort && $column->isSortable()) {
-                $joined = $column->joinedSort();
+                return $column->joinedSort();
             }
         }
 
+        return null;
+    }
+
+    /**
+     * What the rows are ordered by, in order, each with the table and column its value is (for the cursor check):
+     * the sort column of $table, or a joined sort's value (joined onto the query by table()) and its next column;
+     * the key last, which breaks ties, so a sort column with repeated values still pages without gaps or repeats.
+     *
+     * @return array<string, array{string, string}> order name => [table, column]
+     */
+    private function sortOrders(string $table, ?JoinedSort $joined, string $sort, string $key): array
+    {
         if ($joined === null) {
             return [$sort => [$table, $sort], $key => [$table, $key]];
         }
 
-        $joined->apply($query);
         $orders = [$joined->alias => [$joined->table, $joined->column]];
         if ($joined->then !== null) {
             $orders[$joined->then] = [$table, $joined->then];

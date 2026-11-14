@@ -57,11 +57,11 @@ final readonly class JoinedSort
     /** Sorts next on $column of the screen's own table (NOT NULL), before the key. */
     public function then(string $column): self
     {
-        return new self($this->alias, $this->rows, $this->rowKey, $this->localKey, $this->table, $this->column, $column);
+        return clone ($this, ['then' => $column]);
     }
 
     /**
-     * Joins the value onto $query (which reads $ownTable) and selects it as the alias.
+     * Joins the value onto $query (the screen's own query) and selects it as the alias.
      *
      * @param  Builder<covariant Model>  $query
      */
