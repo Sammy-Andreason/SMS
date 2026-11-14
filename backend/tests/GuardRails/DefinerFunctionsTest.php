@@ -66,8 +66,9 @@ it('has exactly the five allowed definer functions now', function () {
 
 it('lets sms_definer read exactly the users columns owner_usage_counts needs', function () {
     // Every column of users, asked one by one: the full set sms_definer may read is pinned.
-    $readable = dbStrings("select column_name::text from information_schema.columns where table_schema = 'public' and table_name = 'users'
-        and has_column_privilege('sms_definer', 'public.users', column_name, 'select') order by 1");
+    // From the catalogue itself (pg_attribute), not information_schema, which shows only columns the asking role may see.
+    $readable = dbStrings("select attname::text from pg_attribute where attrelid = 'public.users'::regclass and attnum > 0 and not attisdropped
+        and has_column_privilege('sms_definer', 'public.users', attname, 'select') order by 1");
 
     expect($readable)->toBe(['id', 'last_login_at'])
         ->and(dbRow("select has_table_privilege('sms_definer', 'users', 'select') as ok")['ok'])->toBeFalse();

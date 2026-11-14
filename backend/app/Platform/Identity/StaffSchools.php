@@ -46,23 +46,24 @@ final readonly class StaffSchools
     }
 
     /**
-     * Two sources: the user's staff bindings, and, for a platform owner, the schools with an active support grant
-     * (who has no staff binding there). Either way SchoolAccess decides, school by school.
+     * Staff bindings for everyone else; for a platform owner, the schools with an active support grant only (SchoolAccess
+     * gives an owner nothing from bindings, so they are not asked for). Either way SchoolAccess decides, school by school.
      *
      * @return Collection<int, School> the active schools the user has a staff binding or a support grant in, by name
      */
     private function candidates(User $user, ?School $except = null): Collection
     {
         $ids = [];
-        foreach ($this->directory->schoolsFor($user) as $binding) {
-            if ($binding['kind'] === SubjectKind::Staff) {
-                $ids[$binding['school_id']] = true;
-            }
-        }
 
         if ($user->is_platform_owner) {
             foreach (array_keys($this->grants->all()) as $schoolId) {
                 $ids[$schoolId] = true;
+            }
+        } else {
+            foreach ($this->directory->schoolsFor($user) as $binding) {
+                if ($binding['kind'] === SubjectKind::Staff) {
+                    $ids[$binding['school_id']] = true;
+                }
             }
         }
 
