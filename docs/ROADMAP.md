@@ -29,7 +29,7 @@ Stage 1 has two plans (controller ruling, 2026-11-15):
 - **The foundation plan:** `docs/superpowers/plans/2026-11-08-stage-1-foundation.md` (v2, approved 2026-11-12; uses "facilitator" throughout). Tasks 1–16 and 21. Its Tasks 17–20 (the mobile API and the Flutter app) moved to Stage 2 unchanged (O26).
 - **The fees and accounting plan:** written after its own design. Claude drafts the design with sensible defaults and marks each open rule from PRD §8a and §8b for the owner to confirm before any code (O26).
 
-Order (O26): finish the foundation plan's Tasks 15, 16 and 21 first; then the fees and accounting design; then its plan.
+Order (O26, then the owner's 2026-11-15 goal): finish the foundation plan's Tasks 15 and 16; then the fees and accounting design (defaults, owner confirms) and the fees build; Task 21 (the two-school demo seed) moves after them.
 
 **Progress (2026-11-15)**
 - **Done: Tasks 1–14 (with 14a), 2026-11-14.** Tasks 1–9: repository and Postgres roles; three-layer tenancy; school context in jobs and console; guard-rail suites and CI file; identity and one-time codes; contact binding; API conventions and sign-in; staff roles and permissions; insert-only audit events. Task 10: academic years (no overlaps, one current), permanent classes, per-year sections with class facilitators, subjects. Task 11: students (CID encrypted with a per-school blind index), guardians, one enrolment per student per year with dated section placements, section changes, promotion, leaving, and a class-correction action. Task 12: the school web: a shared UI kit, the shell, per-school web addresses, and sign-in with a one-time code. Task 13: the setup and staff screens. Task 14a: the student record from the pilot's admission form. Task 14: the student, guardian, section-change and promotion screens.
@@ -39,7 +39,7 @@ Order (O26): finish the foundation plan's Tasks 15, 16 and 21 first; then the fe
   - owner decisions O1–O25 of 2026-11-13 and 2026-11-14 (ARCHITECTURE §11), among them voiding instead of deleting, re-admission, reopening a closed year, the student record from the admission form, and who sees health information;
   - modules may read core-module models directly (§1.2; the guard rail now matches it);
   - owner decision O26 of 2026-11-15: this stage order.
-- **In progress: Task 15** (the owner area and support access). **Next:** Task 16 (Excel import), Task 21 (the two-school demo seed), then the fees and accounting design and its plan.
+- **In progress: Task 15** (the owner area and support access). **Next:** Task 16 (Excel import), then the fees and accounting design and the fees build; Task 21 (the two-school demo seed) after them.
 
 **Delivers — Foundation**
 - Multi-school platform with strict isolation between schools.

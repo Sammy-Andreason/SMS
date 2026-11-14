@@ -3,7 +3,7 @@
 **Written:** 2026-11-13 (evening). **Updated:** 2026-11-15 for owner decision O26 (the stages change; see `docs/ROADMAP.md`).
 **Where things stand:** Tasks 1–14 (with 14a) are done (2026-11-14). **Task 15 (owner area and support access) is in progress.**
 **Next, in this order (O26):**
-1. Finish Task 15, then Task 16 (Excel import), then Task 21 (the two-school demo seed, without its `/me` and `/children` checks).
+1. Finish Task 15, then Task 16 (Excel import), then the fees and accounting design and the fees build. Task 21 (the two-school demo seed, without its `/me` and `/children` checks) moves after them (owner, 2026-11-15).
 2. Draft the fees and accounting design (fees, the ledger core and full accounting, PRD §7.2 and §7.10). Use sensible defaults, and mark each open rule from PRD §8a and §8b for the owner to confirm. No code before the owner confirms.
 3. Write that design's own Stage 1 plan, then build it.
 
