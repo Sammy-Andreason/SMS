@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Fees\Calculation\Input;
 
+use App\Modules\Fees\Calculation\CalendarDay;
 use Carbon\CarbonImmutable;
 
 /**
@@ -17,10 +18,11 @@ final readonly class FeesStart
 
     public int $lateIssueDueDays;
 
-    // Not promoted: the assignments are statements the coverage sees (PricedLine says why).
+    // Not promoted: the assignments are statements the coverage sees (PricedLine says why). Dates are kept as
+    // calendar days (CalendarDay), so the calculation compares days, never instants.
     public function __construct(CarbonImmutable $startMonth, int $lateIssueDueDays)
     {
-        $this->startMonth = $startMonth;
+        $this->startMonth = CalendarDay::of($startMonth);
         $this->lateIssueDueDays = $lateIssueDueDays;
     }
 }

@@ -20,6 +20,7 @@ use App\Modules\Fees\FeePlan;
 use App\Modules\Fees\PeriodKind;
 use App\Modules\Fees\Support\DefaultCalendar;
 use App\Modules\Fees\Support\FeesTemplate;
+use App\Modules\People\EnrolmentStatus;
 use App\Modules\School\Models\AcademicYear;
 use App\Platform\Money\Money;
 use App\Platform\Money\RoundingMode;
@@ -90,10 +91,10 @@ function ecHeads(): array
  * @return list<ExpectedCharge>
  */
 function ecCharges(
-    string $asOf,
+    string|CarbonImmutable $asOf,
     array $plans = [['monthly', '2026-03-01']],
-    string $status = 'active',
-    string $joinedOn = '2026-03-01',
+    EnrolmentStatus $status = EnrolmentStatus::Active,
+    string|CarbonImmutable $joinedOn = '2026-03-01',
     ?string $leftOn = null,
     bool $firstEnrolment = true,
     string $billingFrom = '2026-03-01',
@@ -110,7 +111,7 @@ function ecCharges(
     RoundingMode $rounding = RoundingMode::HalfUpNgultrum,
 ): array {
     return ExpectedCharges::for(
-        new EnrolmentFacts($status, ecDate($joinedOn), $leftOn === null ? null : ecDate($leftOn), $classId, $firstEnrolment),
+        new EnrolmentFacts($status, $joinedOn instanceof CarbonImmutable ? $joinedOn : ecDate($joinedOn), $leftOn === null ? null : ecDate($leftOn), $classId, $firstEnrolment),
         new FeeEnrolmentFacts(ecDate($billingFrom), ecDate($billingTo), $kind),
         array_map(fn (array $row): PlanFrom => new PlanFrom(FeePlan::from($row[0]), ecDate($row[1])), $plans),
         $assigned,
@@ -119,7 +120,7 @@ function ecCharges(
         ecCalendar(),
         $existing,
         new FeesStart(ecDate($startMonth), $lateDays),
-        ecDate($asOf),
+        $asOf instanceof CarbonImmutable ? $asOf : ecDate($asOf),
         $earliestOpen === null ? null : ecDate($earliestOpen),
         $rounding,
     );
@@ -129,7 +130,7 @@ function ecCharges(
  * Each charge as [head, covers, months, instalment, amount].
  *
  * @param  list<ExpectedCharge>  $charges
- * @return list<array{string, string, int, string|null, string}>
+ * @return list<array{string, string, int|null, string|null, string}>
  */
 function ecRows(array $charges): array
 {
@@ -207,8 +208,8 @@ it('charges twelve monthly instalments as they fall due', function (): void {
         ->and($first->basis)->toBe(FeeBasis::Plan)
         ->and($first->scheduleLineId)->toBe('tui-line')
         ->and($first->unitAmount->format())->toBe('Nu. 14,000.00')
-        ->and($first->descriptionKey)->toBe('fees.charge.plan')
-        ->and(__($first->descriptionKey))->not->toBe($first->descriptionKey);
+        ->and($first->descriptionKey())->toBe('fees.charge.plan')
+        ->and(__($first->descriptionKey()))->not->toBe($first->descriptionKey());
 });
 
 it('a joiner in month five on half-yearly is charged two then six months', function (): void {
@@ -267,9 +268,9 @@ it('a move from monthly to annual charges only the uncovered months', function (
 });
 
 it('a voided enrolment is not charged', function (): void {
-    expect(ecCharges('2027-02-01', status: 'void'))->toBe([])
+    expect(ecCharges('2027-02-01', status: EnrolmentStatus::Void))->toBe([])
         // The same enrolment, not void, is.
-        ->and(ecCharges('2027-02-01', status: 'active'))->toHaveCount(12);
+        ->and(ecCharges('2027-02-01', status: EnrolmentStatus::Active))->toHaveCount(12);
 });
 
 it('a fee enrolment marked not billed is not charged', function (): void {
@@ -283,29 +284,30 @@ it('a fee enrolment marked not billed is not charged', function (): void {
 
 it('a leaver is not charged after the leaving month', function (): void {
     // Left on 15 June: March to June, the leaving month included (D22).
-    $monthly = ecCharges('2026-12-01', status: 'left', leftOn: '2026-06-15');
+    $monthly = ecCharges('2026-12-01', status: EnrolmentStatus::Left, leftOn: '2026-06-15');
     expect(array_column(ecRows($monthly), 1))->toBe(['2026-03-01..2026-03-31', '2026-04-01..2026-04-30', '2026-05-01..2026-05-31', '2026-06-01..2026-06-30']);
 
     // On the annual plan, the year's one instalment charges the four months.
-    expect(ecRows(ecCharges('2026-12-01', plans: [['annual', '2026-03-01']], status: 'left', leftOn: '2026-06-15')))
+    expect(ecRows(ecCharges('2026-12-01', plans: [['annual', '2026-03-01']], status: EnrolmentStatus::Left, leftOn: '2026-06-15')))
         ->toBe([['tuition', '2026-03-01..2026-06-30', 4, 'annual-1', 'Nu. 56,000.00']]);
 
     // Leaving on the first of a month still charges that month; a left_on on an enrolment that is not "left"
     // stops nothing.
-    expect(ecRows(ecCharges('2026-12-01', plans: [['annual', '2026-03-01']], status: 'left', leftOn: '2026-06-01'))[0][1])->toBe('2026-03-01..2026-06-30')
-        ->and(ecRows(ecCharges('2026-12-01', plans: [['annual', '2026-03-01']], status: 'active', leftOn: '2026-06-01'))[0][1])->toBe('2026-03-01..2027-02-28');
+    expect(ecRows(ecCharges('2026-12-01', plans: [['annual', '2026-03-01']], status: EnrolmentStatus::Left, leftOn: '2026-06-01'))[0][1])->toBe('2026-03-01..2026-06-30')
+        ->and(ecRows(ecCharges('2026-12-01', plans: [['annual', '2026-03-01']], status: EnrolmentStatus::Active, leftOn: '2026-06-01'))[0][1])->toBe('2026-03-01..2027-02-28');
 });
 
 it('charges a completed enrolment its last fee months', function (): void {
-    // Promoted in December: the year's enrolment is completed, and January and February are still charged.
+    // Promoted on 20 December: the year's enrolment is completed (with that left_on, as People requires), and
+    // January and February are still charged.
     $charged = [];
     foreach (['03', '04', '05', '06', '07', '08', '09', '10', '11', '12'] as $month) {
         $charged[] = ecCovering('tuition', "2026-{$month}-01", ecDate("2026-{$month}-01")->endOfMonth()->toDateString());
     }
 
-    expect(ecRows(ecCharges('2027-01-01', status: 'completed', existing: $charged)))
+    expect(ecRows(ecCharges('2027-01-01', status: EnrolmentStatus::Completed, leftOn: '2026-12-20', existing: $charged)))
         ->toBe([['tuition', '2027-01-01..2027-01-31', 1, 'monthly-11', 'Nu. 14,000.00']])
-        ->and(ecRows(ecCharges('2027-02-01', status: 'completed', existing: $charged)))
+        ->and(ecRows(ecCharges('2027-02-01', status: EnrolmentStatus::Completed, leftOn: '2026-12-20', existing: $charged)))
         ->toBe([['tuition', '2027-01-01..2027-01-31', 1, 'monthly-11', 'Nu. 14,000.00'], ['tuition', '2027-02-01..2027-02-28', 1, 'monthly-12', 'Nu. 14,000.00']]);
 });
 
@@ -424,13 +426,13 @@ it('charges the admission fee once, on the first enrolment only', function (): v
     $charges = ecCharges('2026-03-01', prices: $prices);
     expect(ecRows($charges))->toBe([
         ['tuition', '2026-03-01..2026-03-31', 1, 'monthly-1', 'Nu. 14,000.00'],
-        ['admission', '2026-03-01..2027-02-28', 12, 'monthly-1', 'Nu. 5,000.00'],
+        ['admission', '2026-03-01..2027-02-28', null, 'monthly-1', 'Nu. 5,000.00'],
     ])->and(ecDates($charges))->toBe([['2026-03-01', '2026-03-10'], ['2026-03-01', '2026-03-10']])
         ->and($charges[1]->basis)->toBe(FeeBasis::OnceOnAdmission)
         ->and($charges[1]->scheduleLineId)->toBe('adm')
         ->and($charges[1]->unitAmount->format())->toBe('Nu. 5,000.00')
-        ->and($charges[1]->descriptionKey)->toBe('fees.charge.once_on_admission')
-        ->and(__($charges[1]->descriptionKey))->not->toBe($charges[1]->descriptionKey);
+        ->and($charges[1]->descriptionKey())->toBe('fees.charge.once_on_admission')
+        ->and(__($charges[1]->descriptionKey()))->not->toBe($charges[1]->descriptionKey());
 
     // Another head's charge does not stand for it.
     expect(array_column(ecRows(ecCharges('2026-04-01', prices: $prices, existing: [ecCovering('tuition', '2026-03-01', '2026-03-31')])), 0))->toBe(['admission', 'tuition']);
@@ -447,10 +449,10 @@ it('charges a once-a-year head with the first instalment, and not to students al
     $joiner = ecCharges('2026-05-12', plans: [['half_yearly', '2026-05-01']], joinedOn: '2026-05-12', billingFrom: '2026-05-01', prices: $prices);
     expect(ecRows($joiner))->toBe([
         ['tuition', '2026-05-01..2026-08-31', 4, 'half_yearly-1', 'Nu. 56,000.00'],
-        ['development', '2026-05-01..2027-02-28', 10, 'half_yearly-1', 'Nu. 2,000.00'],
+        ['development', '2026-05-01..2027-02-28', null, 'half_yearly-1', 'Nu. 2,000.00'],
     ])->and($joiner[1]->basis)->toBe(FeeBasis::OncePerYear)
-        ->and($joiner[1]->descriptionKey)->toBe('fees.charge.once_per_year')
-        ->and(__($joiner[1]->descriptionKey))->not->toBe($joiner[1]->descriptionKey)
+        ->and($joiner[1]->descriptionKey())->toBe('fees.charge.once_per_year')
+        ->and(__($joiner[1]->descriptionKey()))->not->toBe($joiner[1]->descriptionKey())
         // Once a year: not again.
         ->and(array_column(ecRows(ecCharges('2026-09-01', plans: [['half_yearly', '2026-05-01']], joinedOn: '2026-05-12', billingFrom: '2026-05-01', prices: $prices, existing: ecExisting($joiner))), 0))->toBe(['tuition']);
 
@@ -461,7 +463,7 @@ it('charges a once-a-year head with the first instalment, and not to students al
     // The first instalment is that of the plan in force in the first month billed: monthly March, then annual.
     expect(ecRows(ecCharges('2026-03-01', plans: [['monthly', '2026-03-01'], ['annual', '2026-04-01']], prices: $prices)))->toBe([
         ['tuition', '2026-03-01..2026-03-31', 1, 'monthly-1', 'Nu. 14,000.00'],
-        ['development', '2026-03-01..2027-02-28', 12, 'monthly-1', 'Nu. 2,000.00'],
+        ['development', '2026-03-01..2027-02-28', null, 'monthly-1', 'Nu. 2,000.00'],
         ['tuition', '2026-04-01..2027-02-28', 11, 'annual-1', 'Nu. 154,000.00'],
     ]);
 
@@ -499,4 +501,44 @@ it('charges nothing that already exists', function (): void {
     // Months charged before (arrears, a cancelled charge) are never charged again, at either end of a charge.
     expect(ecRows(ecCharges('2026-03-01', plans: [['annual', '2026-03-01']], existing: [ecCovering('tuition', '2026-03-01', '2026-03-31'), ecCovering('tuition', '2027-02-01', '2027-02-28')])))
         ->toBe([['tuition', '2026-04-01..2027-01-31', 10, 'annual-1', 'Nu. 140,000.00']]);
+});
+
+it('charges a head priced mid-year from its first priced month, on every plan', function (): void {
+    // Hostel assigned from March, first priced in a version from July (D8, ruling M3: a price arrives as a new
+    // version from a later month). Every plan is charged July on: annual July to February in one charge,
+    // half-yearly July and August with the first half and six months with the second, monthly each month.
+    $prices = new PriceBook([ecVersion(), ecVersion('2026-07-01', [['hos-jul', 'hostel', null, 9_000]])]);
+    $boarder = [new AssignedHead('hostel', ecDate('2026-03-01'), null)];
+
+    expect(ecRows(ecOnly('hostel', ecCharges('2026-10-01', plans: [['annual', '2026-03-01']], assigned: $boarder, prices: $prices))))
+        ->toBe([['hostel', '2026-07-01..2027-02-28', 8, 'annual-1', 'Nu. 72,000.00']])
+        ->and(ecRows(ecOnly('hostel', ecCharges('2026-10-01', plans: [['half_yearly', '2026-03-01']], assigned: $boarder, prices: $prices))))
+        ->toBe([['hostel', '2026-07-01..2026-08-31', 2, 'half_yearly-1', 'Nu. 18,000.00'], ['hostel', '2026-09-01..2027-02-28', 6, 'half_yearly-2', 'Nu. 54,000.00']])
+        ->and(array_column(ecRows(ecOnly('hostel', ecCharges('2026-08-01', assigned: $boarder, prices: $prices))), 1))
+        ->toBe(['2026-07-01..2026-07-31', '2026-08-01..2026-08-31']);
+
+    // A head a later version leaves out is not charged for its months: the annual charge stops at August.
+    $dropped = new PriceBook([ecVersion(lines: [['hos', 'hostel', null, 9_000]]), ecVersion('2026-09-01')]);
+    expect(ecRows(ecOnly('hostel', ecCharges('2026-10-01', plans: [['annual', '2026-03-01']], assigned: $boarder, prices: $dropped))))
+        ->toBe([['hostel', '2026-03-01..2026-08-31', 6, 'annual-1', 'Nu. 54,000.00']]);
+});
+
+it('compares calendar days, whatever the zone or time of the dates it is given', function (): void {
+    // SchoolClock::today() is midnight in the school's zone (for Thimphu, 18:00 UTC the day before), and the job
+    // runs at 02:00: both are 1 March, so March's instalment is issued that day and is on time, due on the 10th.
+    foreach (['2026-03-01 00:00', '2026-03-01 02:00', '2026-03-01 23:59'] as $at) {
+        $charges = ecCharges(CarbonImmutable::parse($at, 'Asia/Thimphu'));
+        expect(ecDates($charges))->toBe([['2026-03-01', '2026-03-10']])
+            // Returned as plain days.
+            ->and($charges[0]->issuedOn->toIso8601String())->toBe('2026-03-01T00:00:00+00:00')
+            ->and($charges[0]->dueOn->toIso8601String())->toBe('2026-03-10T00:00:00+00:00');
+    }
+    // The last moment of 28 February, school time, is still before it.
+    expect(ecCharges(CarbonImmutable::parse('2026-02-28 23:59', 'Asia/Thimphu')))->toBe([]);
+
+    // The inputs are days too: a September joiner's day, in the school's zone, is on the fees start month.
+    $prices = new PriceBook([ecVersion(lines: [['dev', 'development', null, 2_000]])]);
+    $joinedOn = CarbonImmutable::parse('2026-09-01 00:00', 'Asia/Thimphu');
+    expect(array_column(ecRows(ecCharges('2026-09-01', joinedOn: $joinedOn, billingFrom: '2026-09-01', prices: $prices, startMonth: '2026-09-01')), 0))
+        ->toBe(['tuition', 'development']);
 });

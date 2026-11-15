@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Fees\Calculation\Input;
 
+use App\Modules\Fees\Calculation\CalendarDay;
 use Carbon\CarbonImmutable;
 
 /**
@@ -18,11 +19,12 @@ final readonly class AssignedHead
 
     public ?CarbonImmutable $to;
 
-    // Not promoted: the assignments are statements the coverage sees (PricedLine says why).
+    // Not promoted: the assignments are statements the coverage sees (PricedLine says why). Dates are kept as
+    // calendar days (CalendarDay), so the calculation compares days, never instants.
     public function __construct(string $headId, CarbonImmutable $from, ?CarbonImmutable $to)
     {
         $this->headId = $headId;
-        $this->from = $from;
-        $this->to = $to;
+        $this->from = CalendarDay::of($from);
+        $this->to = CalendarDay::orNull($to);
     }
 }

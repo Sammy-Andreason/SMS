@@ -17,13 +17,15 @@ use App\Modules\Fees\FeeBasis;
 use App\Modules\Fees\FeePlan;
 use App\Modules\Fees\PeriodKind;
 use App\Modules\People\EnrolmentStatus;
+use App\Platform\Money\Money;
 use App\Platform\Money\RoundingMode;
 use Carbon\CarbonImmutable;
 
 /**
  * Which charges one enrolment should have and does not, as of a day (design 3.7, 3.4): the heart of dues generation,
  * pure (no database, no clock, no container). GenerateDues (C5b) reads the inputs, runs this, and inserts and posts
- * what it returns; run again, it returns nothing, since it subtracts what exists.
+ * what it returns; run again, it returns nothing, since it subtracts what exists. Every date is compared as a
+ * calendar day (CalendarDay), whatever zone or time of day the caller's dates carry.
  *
  * - The billable months: none for a void enrolment or a fee enrolment marked not billed (R5); for a leaver, the
  *   billing period up to and including the month of leaving (D22); for an active or completed one, the whole
@@ -32,22 +34,23 @@ use Carbon\CarbonImmutable;
  *   every row, the earliest row (a month before billing_from is taken as billing_from, C4); rows after the billing
  *   period never meet a billable month.
  * - Plan heads: for each instalment issued by $asOf, the billable months of its cover in force under its plan, for
- *   each plan head that applies in the month (every enrolment, or assigned for that month, D9) and is not already
- *   charged for it (D23: whatever the year, a month charged is never charged again). A part month is a full month
- *   (D21). Each run of consecutive months is one charge, priced at the first month's price × months × (1 − the
- *   plan's rate), rounded once (InstalmentAmount, ruling M2). No price, or nothing after rounding, no charge (D8).
- * - Once heads, with the first instalment charged: the instalment, of the plan in force then, that covers the first
- *   billable month, once it is issued. `once_per_year` once per enrolment, `once_on_admission` once per student and
- *   on the first enrolment only (D10); both only for a student who joined on or after the fees start month (design
- *   3.7: those already at the school paid them in the old books). A once charge covers the billable months, so the
- *   database's no-overlap rule backs "once a year" up, and its amount is the head's whole price.
- * - The dates (D53): issued on the instalment's issue day when that day is open (on or after $earliestOpenDate;
- *   with none open, today), else today. Due on the instalment's due day; when made after its issue day, on the
- *   later of that and today plus the late-issue days, so a charge is never overdue on the day it is made.
+ *   each plan head that applies in the month (every enrolment, or assigned for that month, D9), is priced in it
+ *   (D8: a month with no price is not charged, so a price published mid-year charges the months from its start,
+ *   on any plan) and is not already charged for it (D23: whatever the year, a month charged is never charged
+ *   again). A part month is a full month (D21). Each run of consecutive months is one charge, priced at its first
+ *   month's price × months × (1 − the plan's rate), rounded once (InstalmentAmount, ruling M2); nothing after
+ *   rounding, no charge.
+ * - Once heads, with the first instalment: the instalment, of the plan in force in the first billable month, that
+ *   covers it, once it is issued. `once_per_year` once per enrolment, `once_on_admission` once per student and on
+ *   the first enrolment only (D10); both only for a student who joined on or after the fees start month (design
+ *   3.7: those already at the school paid them in the old books). Priced, and for a selected head assigned, in that
+ *   first billable month: a once head priced or assigned only later is not charged that year. A once charge has no
+ *   months (ExpectedCharge says why) and covers the billable period.
+ * - The dates: ChargeDates (D53).
  *
- * $existing holds every charge of the enrolment and every admission charge of the student (ExistingCharge).
- * $heads leaves out archived heads; ad hoc heads in it are never generated. The result follows the calendar's order,
- * and the heads' within an instalment.
+ * $existing holds every charge of the enrolment and every admission charge of the student (ExistingCharge); any
+ * charge of a once head, whatever its source, stands for it. $heads leaves out archived heads; ad hoc heads in it
+ * are never generated. The result follows the calendar's order, and the heads' within an instalment.
  */
 final class ExpectedCharges
 {
@@ -77,74 +80,88 @@ final class ExpectedCharges
         if ($billable === []) {
             return [];
         }
-        usort($plans, fn (PlanFrom $a, PlanFrom $b): int => $a->from <=> $b->from);
-        $anchor = self::anchor($calendar, $billable[0], self::planAt($plans, $billable[0]));
+        $asOf = CalendarDay::of($asOf);
+        $earliestOpenDate = CalendarDay::orNull($earliestOpenDate);
+        $period = MonthRange::spanning($billable[0], $billable[count($billable) - 1]);
+        $planOf = self::plansByMonth($plans, $billable);
+        $existingOf = self::byHead($existing);
+        $anchor = self::anchor($calendar, $period->first, $planOf[$period->first->toDateString()]);
 
         $charges = [];
         foreach ($calendar as $instalment) {
             if ($instalment->issueOn->greaterThan($asOf)) {
                 continue;
             }
-            $months = array_filter($billable, fn (CarbonImmutable $month): bool => self::covers($instalment, $month) && self::planAt($plans, $month) === $instalment->plan);
-            $dates = self::dates($instalment, $asOf, $earliestOpenDate, $start);
+            $months = array_filter($billable, fn (CarbonImmutable $month): bool => self::within($instalment->coversFrom, $instalment->coversTo, $month)
+                && $planOf[$month->toDateString()] === $instalment->plan);
+            $dates = ChargeDates::for($instalment, $asOf, $earliestOpenDate, $start->lateIssueDueDays);
 
             foreach ($heads as $head) {
-                if ($head->basis !== FeeBasis::Plan) {
-                    continue;
-                }
-                $uncharged = array_filter($months, fn (CarbonImmutable $month): bool => self::applies($head, $month, $assigned) && ! self::charged($head->id, $month, $existing));
-
-                foreach (MonthRange::runs($uncharged) as $run) {
-                    $priced = $prices->unitPrice($head->id, $enrolment->classId, $run->first);
-                    if ($priced === null) {
-                        continue;
-                    }
-                    $amount = InstalmentAmount::of($priced->amount, $run->months, $prices->discountRate($instalment->plan, $run->first), $rounding);
-                    if ($amount->isPositive()) {
-                        $charges[] = new ExpectedCharge($head->id, $head->basis, $run->first, $run->coversTo(), $run->months, $instalment->id, $priced->lineId, $priced->amount, $amount, $dates[0], $dates[1], self::descriptionKey($head));
-                    }
+                if ($head->basis === FeeBasis::Plan) {
+                    $charges = [...$charges, ...self::planCharges($head, $months, $enrolment->classId, $assigned, $existingOf[$head->id] ?? [], $prices, $instalment, $dates, $rounding)];
                 }
             }
 
             if ($instalment === $anchor && ! $enrolment->joinedOn->lessThan($start->startMonth)) {
-                $charges = [...$charges, ...self::onceCharges($enrolment, $heads, $assigned, $prices, $existing, $billable, $instalment, $dates)];
+                $charges = [...$charges, ...self::onceCharges($enrolment, $heads, $assigned, $prices, $existingOf, $period, $instalment, $dates)];
             }
         }
 
         return $charges;
     }
 
-    /**
-     * The plan in force in $month: the row with the greatest `from` on or before it, else the earliest row.
-     *
-     * @param  list<PlanFrom>  $plans  in month order
-     */
-    private static function planAt(array $plans, CarbonImmutable $month): ?FeePlan
-    {
-        $plan = $plans[0]->plan ?? null;
-        foreach ($plans as $row) {
-            if (! $row->from->greaterThan($month)) {
-                $plan = $row->plan;
-            }
-        }
-
-        return $plan;
-    }
-
-    /**
-     * @return list<CarbonImmutable>
-     */
+    /** @return list<CarbonImmutable> */
     private static function billableMonths(EnrolmentFacts $enrolment, FeeEnrolmentFacts $fees, FeesStart $start): array
     {
-        if ($enrolment->status === EnrolmentStatus::Void->value || $fees->kind === PeriodKind::NotBilled) {
+        $to = match ($enrolment->status) {
+            EnrolmentStatus::Void => null,
+            EnrolmentStatus::Left => min($fees->billingTo, $enrolment->leftOn ?? $fees->billingTo),
+            EnrolmentStatus::Active, EnrolmentStatus::Completed => $fees->billingTo,
+        };
+        if ($to === null || $fees->kind === PeriodKind::NotBilled) {
             return [];
-        }
-        $to = $fees->billingTo;
-        if ($enrolment->status === EnrolmentStatus::Left->value && $enrolment->leftOn !== null) {
-            $to = min($to, $enrolment->leftOn);
         }
 
         return MonthRange::monthsBetween(max($fees->billingFrom, $start->startMonth), $to);
+    }
+
+    /**
+     * The plan in force in each billable month, keyed by the month's date: the row with the greatest `from` on or
+     * before it, else the earliest row.
+     *
+     * @param  list<PlanFrom>  $plans
+     * @param  list<CarbonImmutable>  $months
+     * @return array<string, FeePlan|null>
+     */
+    private static function plansByMonth(array $plans, array $months): array
+    {
+        usort($plans, fn (PlanFrom $a, PlanFrom $b): int => $a->from <=> $b->from);
+        $planOf = [];
+        foreach ($months as $month) {
+            $plan = $plans[0]->plan ?? null;
+            foreach ($plans as $row) {
+                if (! $row->from->greaterThan($month)) {
+                    $plan = $row->plan;
+                }
+            }
+            $planOf[$month->toDateString()] = $plan;
+        }
+
+        return $planOf;
+    }
+
+    /**
+     * @param  list<ExistingCharge>  $existing
+     * @return array<string, non-empty-list<ExistingCharge>>
+     */
+    private static function byHead(array $existing): array
+    {
+        $byHead = [];
+        foreach ($existing as $charge) {
+            $byHead[$charge->headId][] = $charge;
+        }
+
+        return $byHead;
     }
 
     /**
@@ -155,7 +172,7 @@ final class ExpectedCharges
     private static function anchor(array $calendar, CarbonImmutable $first, ?FeePlan $plan): ?InstalmentFacts
     {
         foreach ($calendar as $instalment) {
-            if ($instalment->plan === $plan && self::covers($instalment, $first)) {
+            if ($instalment->plan === $plan && self::within($instalment->coversFrom, $instalment->coversTo, $first)) {
                 return $instalment;
             }
         }
@@ -164,94 +181,83 @@ final class ExpectedCharges
     }
 
     /**
-     * @param  list<HeadFacts>  $heads
+     * One plan head's charges for $months of $instalment: the months it applies in, is priced in and has no charge
+     * for, one charge per run.
+     *
+     * @param  array<int, CarbonImmutable>  $months
      * @param  list<AssignedHead>  $assigned
-     * @param  list<ExistingCharge>  $existing
-     * @param  non-empty-list<CarbonImmutable>  $billable
-     * @param  array{CarbonImmutable, CarbonImmutable}  $dates
+     * @param  list<ExistingCharge>  $existing  this head's
      * @return list<ExpectedCharge>
      */
-    private static function onceCharges(EnrolmentFacts $enrolment, array $heads, array $assigned, PriceBook $prices, array $existing, array $billable, InstalmentFacts $instalment, array $dates): array
+    private static function planCharges(HeadFacts $head, array $months, string $classId, array $assigned, array $existing, PriceBook $prices, InstalmentFacts $instalment, ChargeDates $dates, RoundingMode $rounding): array
     {
-        $first = $billable[0];
-        $period = MonthRange::runs($billable)[0];
-        $charges = [];
-
-        foreach ($heads as $head) {
-            $once = $head->basis === FeeBasis::OncePerYear || ($head->basis === FeeBasis::OnceOnAdmission && $enrolment->isFirstEnrolment);
-            if (! $once || ! self::applies($head, $first, $assigned) || self::hasCharge($head->id, $existing)) {
-                continue;
+        $chargeable = [];
+        $priced = [];
+        foreach ($months as $month) {
+            $price = $prices->unitPrice($head->id, $classId, $month);
+            if ($price !== null && self::applies($head, $month, $assigned) && ! self::charged($month, $existing)) {
+                $chargeable[] = $month;
+                $priced[$month->toDateString()] = $price;
             }
-            $priced = $prices->unitPrice($head->id, $enrolment->classId, $first);
-            if ($priced !== null) {
-                $charges[] = new ExpectedCharge($head->id, $head->basis, $period->first, $period->coversTo(), $period->months, $instalment->id, $priced->lineId, $priced->amount, $priced->amount, $dates[0], $dates[1], self::descriptionKey($head));
+        }
+
+        $charges = [];
+        foreach (MonthRange::runs($chargeable) as $run) {
+            $price = $priced[$run->first->toDateString()];
+            $amount = InstalmentAmount::of($price->amount, $run->months, $prices->discountRate($instalment->plan, $run->first), $rounding);
+            if ($amount->isPositive()) {
+                $charges[] = self::charge($head, $run, $run->months, $instalment, $price, $amount, $dates);
             }
         }
 
         return $charges;
     }
 
-    private static function covers(InstalmentFacts $instalment, CarbonImmutable $month): bool
+    /**
+     * @param  list<HeadFacts>  $heads
+     * @param  list<AssignedHead>  $assigned
+     * @param  array<string, non-empty-list<ExistingCharge>>  $existingOf
+     * @return list<ExpectedCharge>
+     */
+    private static function onceCharges(EnrolmentFacts $enrolment, array $heads, array $assigned, PriceBook $prices, array $existingOf, MonthRange $period, InstalmentFacts $instalment, ChargeDates $dates): array
     {
-        return ! $instalment->coversFrom->greaterThan($month) && ! $instalment->coversTo->lessThan($month);
+        $charges = [];
+
+        foreach ($heads as $head) {
+            $once = $head->basis === FeeBasis::OncePerYear || ($head->basis === FeeBasis::OnceOnAdmission && $enrolment->isFirstEnrolment);
+            if (! $once || ! self::applies($head, $period->first, $assigned) || isset($existingOf[$head->id])) {
+                continue;
+            }
+            $price = $prices->unitPrice($head->id, $enrolment->classId, $period->first);
+            if ($price !== null) {
+                $charges[] = self::charge($head, $period, null, $instalment, $price, $price->amount, $dates);
+            }
+        }
+
+        return $charges;
+    }
+
+    private static function charge(HeadFacts $head, MonthRange $covers, ?int $months, InstalmentFacts $instalment, PricedLine $price, Money $amount, ChargeDates $dates): ExpectedCharge
+    {
+        return new ExpectedCharge($head->id, $head->basis, $covers->first, $covers->coversTo(), $months, $instalment->id, $price->lineId, $price->amount, $amount, $dates->issuedOn, $dates->dueOn);
+    }
+
+    /** Whether $month falls from $from to $to, both included; a null $to is open-ended. */
+    private static function within(CarbonImmutable $from, ?CarbonImmutable $to, CarbonImmutable $month): bool
+    {
+        return ! $from->greaterThan($month) && ($to === null || ! $to->lessThan($month));
     }
 
     /** @param  list<AssignedHead>  $assigned */
     private static function applies(HeadFacts $head, CarbonImmutable $month, array $assigned): bool
     {
-        if ($head->appliesTo === FeeAppliesTo::All) {
-            return true;
-        }
-        foreach ($assigned as $spell) {
-            if ($spell->headId === $head->id && ! $spell->from->greaterThan($month) && ($spell->to === null || ! $spell->to->lessThan($month))) {
-                return true;
-            }
-        }
-
-        return false;
+        return $head->appliesTo === FeeAppliesTo::All
+            || array_any($assigned, fn (AssignedHead $spell): bool => $spell->headId === $head->id && self::within($spell->from, $spell->to, $month));
     }
 
-    /** @param  list<ExistingCharge>  $existing */
-    private static function charged(string $headId, CarbonImmutable $month, array $existing): bool
+    /** @param  list<ExistingCharge>  $existing  one head's */
+    private static function charged(CarbonImmutable $month, array $existing): bool
     {
-        foreach ($existing as $charge) {
-            if ($charge->headId === $headId && $charge->coversFrom !== null && $charge->coversTo !== null
-                && ! $charge->coversFrom->greaterThan($month) && ! $charge->coversTo->lessThan($month)) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /** @param  list<ExistingCharge>  $existing */
-    private static function hasCharge(string $headId, array $existing): bool
-    {
-        foreach ($existing as $charge) {
-            if ($charge->headId === $headId) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /**
-     * [issued on, due on] for a charge of $instalment made on $asOf (D53).
-     *
-     * @return array{CarbonImmutable, CarbonImmutable}
-     */
-    private static function dates(InstalmentFacts $instalment, CarbonImmutable $asOf, ?CarbonImmutable $earliestOpenDate, FeesStart $start): array
-    {
-        $open = $earliestOpenDate !== null && ! $instalment->issueOn->lessThan($earliestOpenDate);
-        $issuedOn = $open ? $instalment->issueOn : $asOf;
-        $dueOn = $asOf->greaterThan($instalment->issueOn) ? max($instalment->dueOn, $asOf->addDays($start->lateIssueDueDays)) : $instalment->dueOn;
-
-        return [$issuedOn, $dueOn];
-    }
-
-    private static function descriptionKey(HeadFacts $head): string
-    {
-        return 'fees.charge.'.$head->basis->value;
+        return array_any($existing, fn (ExistingCharge $charge): bool => $charge->coversFrom !== null && self::within($charge->coversFrom, $charge->coversTo, $month));
     }
 }

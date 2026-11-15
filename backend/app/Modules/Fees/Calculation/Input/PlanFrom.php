@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Fees\Calculation\Input;
 
+use App\Modules\Fees\Calculation\CalendarDay;
 use App\Modules\Fees\FeePlan;
 use Carbon\CarbonImmutable;
 
@@ -14,10 +15,11 @@ final readonly class PlanFrom
 
     public CarbonImmutable $from;
 
-    // Not promoted: the assignments are statements the coverage sees (PricedLine says why).
+    // Not promoted: the assignments are statements the coverage sees (PricedLine says why). Dates are kept as
+    // calendar days (CalendarDay), so the calculation compares days, never instants.
     public function __construct(FeePlan $plan, CarbonImmutable $from)
     {
         $this->plan = $plan;
-        $this->from = $from;
+        $this->from = CalendarDay::of($from);
     }
 }

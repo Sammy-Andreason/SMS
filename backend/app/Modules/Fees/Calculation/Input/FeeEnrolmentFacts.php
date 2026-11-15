@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Fees\Calculation\Input;
 
+use App\Modules\Fees\Calculation\CalendarDay;
 use App\Modules\Fees\PeriodKind;
 use Carbon\CarbonImmutable;
 
@@ -19,11 +20,12 @@ final readonly class FeeEnrolmentFacts
 
     public PeriodKind $kind;
 
-    // Not promoted: the assignments are statements the coverage sees (PricedLine says why).
+    // Not promoted: the assignments are statements the coverage sees (PricedLine says why). Dates are kept as
+    // calendar days (CalendarDay), so the calculation compares days, never instants.
     public function __construct(CarbonImmutable $billingFrom, CarbonImmutable $billingTo, PeriodKind $kind)
     {
-        $this->billingFrom = $billingFrom;
-        $this->billingTo = $billingTo;
+        $this->billingFrom = CalendarDay::of($billingFrom);
+        $this->billingTo = CalendarDay::of($billingTo);
         $this->kind = $kind;
     }
 }

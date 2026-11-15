@@ -50,20 +50,31 @@ final readonly class MonthRange
     public static function runs(array $months): array
     {
         $runs = [];
+        $open = null;
 
         foreach ($months as $month) {
-            $open = array_pop($runs);
             if ($open !== null && $open->last->addMonth()->equalTo($month)) {
-                $runs[] = new self($open->first, $month, $open->months + 1);
-            } else {
-                if ($open !== null) {
-                    $runs[] = $open;
-                }
-                $runs[] = new self($month, $month, 1);
+                $open = new self($open->first, $month, $open->months + 1);
+
+                continue;
             }
+            if ($open !== null) {
+                $runs[] = $open;
+            }
+            $open = new self($month, $month, 1);
+        }
+
+        if ($open !== null) {
+            $runs[] = $open;
         }
 
         return $runs;
+    }
+
+    /** The run from month $first to month $last (firsts of month, $last not before $first), both included. */
+    public static function spanning(CarbonImmutable $first, CarbonImmutable $last): self
+    {
+        return new self($first, $last, count(self::monthsBetween($first, $last)));
     }
 
     /** The last day of the run's last month. */
