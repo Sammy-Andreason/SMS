@@ -38,6 +38,9 @@ final class BlueprintMacros
     /** The trigger (and function) of approvable() is {table}_decided. SchemaInspector looks for it by name. */
     public const string DECIDED_SUFFIX = '_decided';
 
+    /** The deferred constraint trigger of linesSumTo() is {lines table}_sum, on the lines and on their parent. */
+    public const string LINES_SUM_SUFFIX = '_sum';
+
     /** The columns approvable() adds (ARCHITECTURE 3.13). */
     public const array APPROVAL_COLUMNS = ['submitted_by_user_id', 'submitted_at', 'decided_by_user_id', 'decided_at', 'decision', 'decision_reason'];
 
@@ -422,6 +425,72 @@ final class BlueprintMacros
             ];
         });
 
+        // The lines of a parent add up to it (ARCHITECTURE 4.2; a journal's debits and credits, a payment's lines):
+        // each of $sums, summed over the parent's lines, equals the parent's $total, and the parent has at least
+        // $minLines lines. A deferred constraint trigger named {lines}_sum checks it at commit, or when the writer
+        // runs `set constraints {lines}_sum immediate`. It sits on both tables under the one name (SET CONSTRAINTS
+        // takes every trigger of that name), so a parent written with no line at all is refused too: a trigger on
+        // the lines alone never fires for it. Both run the one function, told by their argument which column of
+        // the row names the parent. It reads, never locks (an insert-only table cannot be locked by the app role).
+        // Meant for insert-only lines and a parent whose total never changes, so it fires on INSERT only. The two
+        // refusals are named apart: {lines}_sum (the sums) and {lines}_sum_count (too few lines).
+        PostgresGrammar::macro('compileLinesSumTo', function (Blueprint $blueprint, Fluent $command): array {
+            /** @var PostgresGrammar $this */
+            $lines = $blueprint->getTable();
+            $name = $lines.BlueprintMacros::LINES_SUM_SUFFIX;
+            $function = $this->wrap($name);
+            $parentTable = $command->string('parentTable')->toString();
+            $parent = $this->wrapTable($parentTable);
+            $foreignKey = $command->string('foreignKey')->toString();
+            $total = $this->wrap($command->string('total')->toString());
+            $sums = BlueprintMacros::columnNames($command->get('sums'));
+            $minLines = $command->integer('minLines');
+            $declare = $select = $differs = [];
+            foreach ($sums as $index => $column) {
+                $declare[] = "sum_{$index} bigint;";
+                $select[] = "coalesce(sum(l.{$this->wrap($column)}), 0)";
+                $differs[] = "sum_{$index} is distinct from parent_total";
+            }
+            $into = implode(', ', array_map(fn (int $index): string => "sum_{$index}", array_keys($sums)));
+            $tooFew = BlueprintMacros::raiseFor("{$name}_count: a row of {$parentTable} needs at least {$minLines} {$lines}", 'check_violation');
+            $wrong = BlueprintMacros::raiseFor("{$name}: the ".implode(', ', $sums)." of the {$lines} of a row of {$parentTable} do not each add up to its {$command->string('total')}", 'check_violation');
+
+            return [
+                "create or replace function {$function}() returns trigger language plpgsql as \$body\$
+                declare
+                    parent_id uuid := (to_jsonb(new) ->> tg_argv[0])::uuid;
+                    parent_total bigint;
+                    line_count bigint;
+                    ".implode("\n", $declare)."
+                begin
+                    select p.{$total} into parent_total from {$parent} p where p.id = parent_id;
+                    select count(*), ".implode(', ', $select)." into line_count, {$into}
+                        from {$this->wrapTable($blueprint)} l where l.{$this->wrap($foreignKey)} = parent_id;
+                    if line_count < {$minLines} then
+                        {$tooFew}
+                    end if;
+                    if ".implode(' or ', $differs)." then
+                        {$wrong}
+                    end if;
+                    return null;
+                end
+                \$body\$",
+                "create constraint trigger {$function} after insert on {$this->wrapTable($blueprint)} deferrable initially deferred for each row execute function {$function}(".BlueprintMacros::sqlLiteral($foreignKey).')',
+                "create constraint trigger {$function} after insert on {$parent} deferrable initially deferred for each row execute function {$function}('id')",
+            ];
+        });
+
+        // Removes linesSumTo's trigger from the parent table (the lines table's goes with the table).
+        PostgresGrammar::macro('compileDropLinesSumTo', function (Blueprint $blueprint, Fluent $command): array {
+            /** @var PostgresGrammar $this */
+            $function = $this->wrap($blueprint->getTable().BlueprintMacros::LINES_SUM_SUFFIX);
+
+            return [
+                "drop trigger if exists {$function} on {$this->wrapTable($command->string('parentTable')->toString())}",
+                "drop trigger if exists {$function} on {$this->wrapTable($blueprint)}",
+            ];
+        });
+
         PostgresGrammar::macro('compileUniqueWhere', function (Blueprint $blueprint, Fluent $command): array {
             /** @var PostgresGrammar $this */
             $columns = implode(', ', array_map(fn (string $column): string => $this->wrap($column), BlueprintMacros::columnNames($command->get('columns'))));
@@ -610,6 +679,23 @@ final class BlueprintMacros
         Blueprint::macro('freezeRows', function (array $settableOnce = [], array $changeable = [], ?string $when = null, array $exitTo = []): void {
             /** @var Blueprint $this */
             $this->addCommand('freezeRows', ['settableOnce' => $settableOnce, 'changeable' => $changeable, 'when' => $when, 'exitTo' => $exitTo]);
+        });
+
+        // Each of $sums over this table's rows of one parent ($foreignKey into $parentTable) equals the parent's
+        // $total, and the parent has at least $minLines rows here: checked at commit, or when set immediate, by the
+        // constraint trigger {table}_sum on both tables (compileLinesSumTo).
+        Blueprint::macro('linesSumTo', function (string $foreignKey, string $parentTable, string $total, array $sums, int $minLines = 1): void {
+            /** @var Blueprint $this */
+            if ($minLines < 1) {
+                throw new InvalidArgumentException('A parent needs at least one line.');
+            }
+            $this->addCommand('linesSumTo', ['foreignKey' => $foreignKey, 'parentTable' => $parentTable, 'total' => $total, 'sums' => $sums, 'minLines' => $minLines]);
+        });
+
+        // Removes what linesSumTo created (for a migration's down(), before the lines table is dropped).
+        Blueprint::macro('dropLinesSumTo', function (string $parentTable): void {
+            /** @var Blueprint $this */
+            $this->addCommand('dropLinesSumTo', ['parentTable' => $parentTable]);
         });
 
         // A unique index over $columns that only covers rows matching $where (SQL written in the migration).
