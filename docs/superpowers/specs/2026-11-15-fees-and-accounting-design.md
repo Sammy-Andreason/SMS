@@ -321,7 +321,7 @@ How the pieces relate:
 - At once, from the Fees screens, when the office saves a plan, a head assignment or a billing period.
 - On demand, "Generate now" on the fee setup screen, after a schedule is published.
 
-**The charge's dates.** `issued_on` and the journal's `entry_date` are the instalment's `issue_on` when that period is open; otherwise today (a late joiner entered after the month was closed). `due_on` is the instalment's due date, or, when the charge is issued late (a joiner, a plan set late, the first run after switch-on), the later of that date and `issued_on` plus `fees.late_issue_due_days` (D53). So a charge is never overdue on the day it is created, and the first reminder run after go-live does not text every parent.
+**The charge's dates.** `issued_on` and the journal's `entry_date` are the instalment's `issue_on` when that period is open; otherwise today (a late joiner entered after the month was closed). `due_on` is the instalment's due date, or, when the charge is made after the instalment's issue day (a joiner, a plan set late, the first run after switch-on), the later of that date and **the day the charge is made** plus `fees.late_issue_due_days` (D53: due ten days after it is created; amended at C5a, since `issued_on` can be an issue day already past while its month is open). Days are compared as calendar days. So a charge is never overdue on the day it is created, and the first reminder run after go-live does not text every parent.
 
 **Once heads at switch-on.** `once_per_year` and `once_on_admission` charges are generated only for enrolments whose `joined_on` is on or after the fees start month. For students already at the school on that day, those fees were dealt with in the old books.
 
