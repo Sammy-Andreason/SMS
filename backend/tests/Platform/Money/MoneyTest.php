@@ -94,7 +94,10 @@ it('rounds a percentage half-up to the ngultrum', function (): void {
     expect(fn () => Money::chhetrum(PHP_INT_MAX)->percentage('2', RoundingMode::HalfUpChhetrum))->toThrow(OverflowException::class)
         ->and(fn () => Money::chhetrum(PHP_INT_MIN)->percentage('2', RoundingMode::HalfUpChhetrum))->toThrow(OverflowException::class)
         ->and(Money::chhetrum(PHP_INT_MAX)->percentage('1', RoundingMode::HalfUpChhetrum)->chhetrum)->toBe(PHP_INT_MAX)
-        ->and(Money::chhetrum(PHP_INT_MIN)->percentage('1', RoundingMode::HalfUpChhetrum)->chhetrum)->toBe(PHP_INT_MIN);
+        ->and(Money::chhetrum(PHP_INT_MIN)->percentage('1', RoundingMode::HalfUpChhetrum)->chhetrum)->toBe(PHP_INT_MIN)
+        // Past 2^53 a float cannot hold every int, so no step may go through one.
+        ->and(Money::chhetrum(1_234_567_890_123_456_789)->percentage('1', RoundingMode::HalfUpChhetrum)->chhetrum)->toBe(1_234_567_890_123_456_789)
+        ->and(Money::chhetrum(1_234_567_890_123_456_789)->percentage('1', RoundingMode::HalfUpNgultrum)->chhetrum)->toBe(1_234_567_890_123_456_800);
 });
 
 it('formats and parses ngultrum', function (): void {

@@ -123,9 +123,10 @@ final readonly class Money
             throw new InvalidArgumentException('A rate is a decimal of at most six places, not negative.');
         }
 
-        // The scales below are exact (an int times six places, divided by 1 or 100, plus a half), and any scale of
-        // one place or more gives the same result: truncating toward zero never crosses a half or a whole, which
-        // is all the last step looks at. So a mutant that moves a scale by one is equivalent, and is ignored.
+        // The three scales below are exact (an int times six places, divided by 1 or 100, plus a half). Any scale of
+        // one place or more gives the same result, as truncating toward zero never crosses a half or a whole, which
+        // is all the last step looks at; so a mutant moving one of them by one is equivalent, and is ignored. The
+        // last step's scale 0 is not: a decimal string goes through a float in exact()'s int cast.
         $chhetrum = bcmul((string) $this->chhetrum, $rate, 6); // @pest-mutate-ignore: IncrementInteger,DecrementInteger
         $unit = (string) $mode->unit();
         $units = bcdiv($chhetrum, $unit, 8); // @pest-mutate-ignore: IncrementInteger,DecrementInteger
@@ -135,10 +136,7 @@ final readonly class Money
         }
 
         // Scale 0 truncates toward zero.
-        $whole = bcadd($units, '0', 0);
-
-        // A whole number of units times the unit is whole: a scale above 0 only adds `.0`, which exact() drops.
-        return new self(self::exact(bcmul($whole, $unit, 0))); // @pest-mutate-ignore: IncrementInteger
+        return new self(self::exact(bcmul(bcadd($units, '0', 0), $unit, 0)));
     }
 
     /** Half-up rounds an exact half away from zero; down rounds toward zero. */
@@ -222,12 +220,9 @@ final readonly class Money
         $left = $this->chhetrum;
         foreach ($weights as $weight) {
             $product = self::intOrNull($this->chhetrum * $weight);
-            // In bcmath, scale 0 rounds the share down. A scale above 0 only adds decimals, which exact()'s int cast
-            // drops; it cannot push a share past PHP_INT_MAX, as a share is at most the amount, and exactly the
-            // amount only when it divides evenly. So that mutant is equivalent, and is ignored.
             $part = $product !== null && $nativeTotal !== null
                 ? intdiv($product, $nativeTotal)
-                : self::exact(bcdiv(bcmul($amount, (string) $weight), $bcTotal, 0)); // @pest-mutate-ignore: IncrementInteger
+                : self::exact(bcdiv(bcmul($amount, (string) $weight), $bcTotal, 0));
             $parts[] = $part;
             $left -= $part;
         }
