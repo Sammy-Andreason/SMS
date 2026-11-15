@@ -12,5 +12,15 @@ use App\Platform\Money\Money;
  */
 final readonly class PricedLine
 {
-    public function __construct(public string $lineId, public Money $amount) {}
+    public string $lineId;
+
+    public Money $amount;
+
+    // Not promoted: the assignments are statements the coverage sees, so the mutation run knows a test made one
+    // (MutationScope::unexecutedFiles counts a file with no statement run as untested).
+    public function __construct(string $lineId, Money $amount)
+    {
+        $this->lineId = $lineId;
+        $this->amount = $amount;
+    }
 }
