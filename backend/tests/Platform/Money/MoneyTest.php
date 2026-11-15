@@ -8,6 +8,8 @@ use App\Platform\Money\MoneyCast;
 use App\Platform\Money\RoundingMode;
 use Illuminate\Database\Eloquent\Model;
 
+covers(Money::class, MoneyCast::class, RoundingMode::class, InvalidAmount::class);
+
 /**
  * @param  list<int>  $weights
  * @return list<int>
@@ -27,6 +29,8 @@ it('adds and subtracts without floats', function (): void {
         ->and(Money::zero()->isZero())->toBeTrue()
         ->and($a->isPositive())->toBeTrue()
         ->and(Money::zero()->isPositive())->toBeFalse()
+        ->and(Money::chhetrum(1)->isPositive())->toBeTrue()
+        ->and(Money::chhetrum(-1)->isPositive())->toBeFalse()
         ->and(Money::sum([$a, $b, Money::chhetrum(1)])->chhetrum)->toBe(9_800_051)
         ->and(Money::sum([])->isZero())->toBeTrue();
 
@@ -36,7 +40,11 @@ it('adds and subtracts without floats', function (): void {
         ->and($a->equals(Money::chhetrum(1_400_050)))->toBeTrue()
         ->and($a->equals($b))->toBeFalse()
         ->and($a->min($b))->toEqual($a)
-        ->and($a->max($b))->toEqual($b);
+        ->and($a->max($b))->toEqual($b)
+        ->and($b->min($a))->toEqual($a)
+        ->and($b->max($a))->toEqual($b)
+        ->and($a->min(Money::chhetrum(1_400_050)))->toEqual($a)
+        ->and($a->max(Money::chhetrum(1_400_050)))->toEqual($a);
 
     // An int that would overflow becomes a float in PHP; Money refuses instead.
     expect(fn () => Money::chhetrum(PHP_INT_MAX)->plus(Money::chhetrum(1)))->toThrow(OverflowException::class)
@@ -61,7 +69,12 @@ it('rounds a percentage half-up to the ngultrum', function (): void {
     expect(Money::chhetrum(1_000)->percentage('0.050000', RoundingMode::HalfUpNgultrum)->chhetrum)->toBe(100)
         ->and(Money::chhetrum(999)->percentage('0.050000', RoundingMode::HalfUpNgultrum)->chhetrum)->toBe(0)
         ->and(Money::chhetrum(46_664_950)->percentage('0.010000', RoundingMode::HalfUpNgultrum)->chhetrum)->toBe(466_600)
-        ->and(Money::chhetrum(3)->percentage('0.500000', RoundingMode::HalfUpChhetrum)->chhetrum)->toBe(2);
+        ->and(Money::chhetrum(3)->percentage('0.500000', RoundingMode::HalfUpChhetrum)->chhetrum)->toBe(2)
+        // Symmetric for a negative amount, as roundTo: half away from zero, down toward zero.
+        ->and(Money::chhetrum(-150)->percentage('1', RoundingMode::HalfUpNgultrum)->chhetrum)->toBe(-200)
+        ->and(Money::chhetrum(-149)->percentage('1', RoundingMode::HalfUpNgultrum)->chhetrum)->toBe(-100)
+        ->and(Money::chhetrum(-199)->percentage('1', RoundingMode::DownNgultrum)->chhetrum)->toBe(-100)
+        ->and(Money::chhetrum(-3)->percentage('0.500000', RoundingMode::HalfUpChhetrum)->chhetrum)->toBe(-2);
 
     expect(Money::chhetrum(1_400_050)->roundTo(RoundingMode::HalfUpNgultrum)->chhetrum)->toBe(1_400_100)
         ->and(Money::chhetrum(1_400_049)->roundTo(RoundingMode::HalfUpNgultrum)->chhetrum)->toBe(1_400_000)
@@ -69,13 +82,19 @@ it('rounds a percentage half-up to the ngultrum', function (): void {
         ->and(Money::chhetrum(1_400_099)->roundTo(RoundingMode::HalfUpChhetrum)->chhetrum)->toBe(1_400_099)
         // Symmetric for a negative amount: half away from zero, down toward zero.
         ->and(Money::chhetrum(-150)->roundTo(RoundingMode::HalfUpNgultrum)->chhetrum)->toBe(-200)
-        ->and(Money::chhetrum(-199)->roundTo(RoundingMode::DownNgultrum)->chhetrum)->toBe(-100);
+        ->and(Money::chhetrum(-199)->roundTo(RoundingMode::DownNgultrum)->chhetrum)->toBe(-100)
+        ->and(Money::chhetrum(-149)->roundTo(RoundingMode::HalfUpNgultrum)->chhetrum)->toBe(-100)
+        ->and(Money::chhetrum(-1_400_099)->roundTo(RoundingMode::HalfUpChhetrum)->chhetrum)->toBe(-1_400_099);
 
     // A rate is a plain decimal of at most six places, never negative, never a float or an exponent.
     foreach (['-0.1', '0.1234567', '1e3', '', 'abc', ' 0.5', '.5', "0.5\n"] as $rate) {
         expect(fn () => $tuition->percentage($rate, RoundingMode::HalfUpNgultrum))->toThrow(InvalidArgumentException::class, null, $rate);
     }
-    expect(fn () => Money::chhetrum(PHP_INT_MAX)->percentage('2', RoundingMode::HalfUpChhetrum))->toThrow(OverflowException::class);
+    // The whole int range is money, and nothing past either end of it.
+    expect(fn () => Money::chhetrum(PHP_INT_MAX)->percentage('2', RoundingMode::HalfUpChhetrum))->toThrow(OverflowException::class)
+        ->and(fn () => Money::chhetrum(PHP_INT_MIN)->percentage('2', RoundingMode::HalfUpChhetrum))->toThrow(OverflowException::class)
+        ->and(Money::chhetrum(PHP_INT_MAX)->percentage('1', RoundingMode::HalfUpChhetrum)->chhetrum)->toBe(PHP_INT_MAX)
+        ->and(Money::chhetrum(PHP_INT_MIN)->percentage('1', RoundingMode::HalfUpChhetrum)->chhetrum)->toBe(PHP_INT_MIN);
 });
 
 it('formats and parses ngultrum', function (): void {
@@ -86,6 +105,7 @@ it('formats and parses ngultrum', function (): void {
         ->and(Money::chhetrum(-1_400_050)->format())->toBe('-Nu. 14,000.50')
         ->and(Money::ngultrum(14_000)->formatPlain())->toBe('14000.00')
         ->and(Money::chhetrum(-5)->formatPlain())->toBe('-0.05')
+        ->and(Money::chhetrum(-1)->format())->toBe('-Nu. 0.01')
         ->and(Money::chhetrum(PHP_INT_MIN)->formatPlain())->toBe('-92233720368547758.08');
 
     expect(Money::parse('14000')->chhetrum)->toBe(1_400_000)
@@ -120,7 +140,9 @@ it('allocates an amount into parts without losing a chhetrum', function (): void
         ->and(allocatedChhetrum(Money::chhetrum(5), [0, 1, 1]))->toBe([0, 3, 2])
         ->and(allocatedChhetrum(Money::chhetrum(1_000), [7, 2, 1]))->toBe([700, 200, 100])
         ->and(allocatedChhetrum(Money::zero(), [1, 2]))->toBe([0, 0])
-        ->and(allocatedChhetrum(Money::chhetrum(PHP_INT_MAX), [PHP_INT_MAX, 1]))->toBe([PHP_INT_MAX, 0]);
+        ->and(allocatedChhetrum(Money::chhetrum(PHP_INT_MAX), [PHP_INT_MAX, 1]))->toBe([PHP_INT_MAX, 0])
+        // A share whose product overflows, with weights whose total does not, is worked in bcmath too.
+        ->and(allocatedChhetrum(Money::chhetrum(PHP_INT_MAX), [2, 1]))->toBe([6_148_914_691_236_517_205, 3_074_457_345_618_258_602]);
 
     // Whatever the weights, the parts add back to the whole.
     mt_srand(20261115);
@@ -134,7 +156,8 @@ it('allocates an amount into parts without losing a chhetrum', function (): void
     expect(fn () => Money::chhetrum(100)->allocate([]))->toThrow(InvalidArgumentException::class)
         ->and(fn () => Money::chhetrum(100)->allocate([0, 0]))->toThrow(InvalidArgumentException::class)
         ->and(fn () => Money::chhetrum(100)->allocate([1, -1, 2]))->toThrow(InvalidArgumentException::class)
-        ->and(fn () => Money::chhetrum(-100)->allocate([1, 1]))->toThrow(InvalidAmount::class);
+        ->and(fn () => Money::chhetrum(-100)->allocate([1, 1]))->toThrow(InvalidAmount::class)
+        ->and(fn () => Money::chhetrum(-1)->allocate([1, 1]))->toThrow(InvalidAmount::class);
 });
 
 it('casts a bigint column to Money and back', function (): void {

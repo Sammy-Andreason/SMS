@@ -102,6 +102,71 @@ jobs:
       - name: Code style (Pint)
         run: vendor/bin/pint --test
 
+  # Pest's mutation testing over tests/Support/MutationScope::NAMESPACES (the --path list of `composer mutate`,
+  # through bin/mutate.php; tests/GuardRails/MutationScopeTest.php checks it). Every covered mutant there must be
+  # killed (--min=100 --covered-only). Mutation testing needs a coverage driver, PCOV here. The tests use the database as the backend
+  # job does, so this job sets it up the same way, on one Postgres version.
+  mutation:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+
+    services:
+      postgres:
+        image: postgres:latest
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    # As the backend job's env, for the same reasons.
+    env:
+      SMS_DB_SUPERUSER: postgres
+      SMS_DB_HOST: 127.0.0.1
+      SMS_DB_PORT: 5432
+      PGPASSWORD: postgres
+      APP_ENV: testing
+      CID_HMAC_KEY: base64:dGVzdC1vbmx5LWNpZC1rZXktbmV2ZXItdXNlLWl0LWVsc2V3aGVyZQ==
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          extensions: pdo_pgsql, mbstring, intl, bcmath, gd, exif, fileinfo
+          coverage: pcov
+          tools: composer:v2
+
+      - name: Install the PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+
+      - name: Install dependencies
+        run: composer install --no-interaction --prefer-dist --no-progress
+
+      - name: Create the env files
+        env:
+          APP_ENV: local
+        run: |
+          cp .env.example .env
+          cp .env.testing.example .env.testing
+          php artisan key:generate --no-interaction
+
+      - name: Create the database roles and databases
+        run: bin/setup-db.sh
+
+      - name: Mutation testing
+        run: composer mutate
+
   mobile:
     runs-on: ubuntu-latest
     steps:

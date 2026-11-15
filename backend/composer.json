@@ -34,7 +34,8 @@
         "pestphp/pest": "^5.3",
         "pestphp/pest-plugin-laravel": "^5.0",
         "pestphp/pest-plugin-livewire": "^5.0",
-        "smalot/pdfparser": "^2.13"
+        "smalot/pdfparser": "^2.13",
+        "symfony/yaml": "^8.1"
     },
     "autoload": {
         "psr-4": {
@@ -67,6 +68,12 @@
             "@php bin/assert-test-database.php @no_additional_args",
             "@php artisan migrate:fresh --database=pgsql_owner --env=testing --force @no_additional_args",
             "@php vendor/bin/pest @additional_args"
+        ],
+        "mutate": [
+            "@php artisan config:clear --ansi @no_additional_args",
+            "@php bin/assert-test-database.php @no_additional_args",
+            "@php artisan migrate:fresh --database=pgsql_owner --env=testing --force @no_additional_args",
+            "@php bin/mutate.php @additional_args"
         ],
         "post-autoload-dump": [
             "Illuminate\\Foundation\\ComposerScripts::postAutoloadDump",

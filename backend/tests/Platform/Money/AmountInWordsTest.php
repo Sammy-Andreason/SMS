@@ -17,10 +17,15 @@ it('writes an amount in words for the receipt', function (): void {
         ->and($words(100))->toBe('Ngultrum one only')
         ->and($words(1_000_000_000))->toBe('Ngultrum ten million only')
         ->and($words(11_900))->toBe('Ngultrum one hundred nineteen only')
+        ->and($words(20_000))->toBe('Ngultrum two hundred only')
+        ->and($words(99_900))->toBe('Ngultrum nine hundred ninety-nine only')
+        ->and($words(2_000))->toBe('Ngultrum twenty only')
+        ->and($words(2_100))->toBe('Ngultrum twenty-one only')
         ->and($words(0))->toBe('Ngultrum zero only')
         ->and($words(75))->toBe('Ngultrum zero and seventy-five chhetrum only')
         ->and($words(PHP_INT_MAX))->toStartWith('Ngultrum ninety-two quadrillion two hundred thirty-three trillion');
 
     // A receipt is never for a negative amount.
-    expect(fn () => $words(-100))->toThrow(InvalidAmount::class);
+    expect(fn () => $words(-100))->toThrow(InvalidAmount::class)
+        ->and(fn () => $words(-1))->toThrow(InvalidAmount::class);
 });

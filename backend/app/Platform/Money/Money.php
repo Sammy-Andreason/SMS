@@ -123,16 +123,22 @@ final readonly class Money
             throw new InvalidArgumentException('A rate is a decimal of at most six places, not negative.');
         }
 
-        $chhetrum = bcmul((string) $this->chhetrum, $rate, 6);
+        // The scales below are exact (an int times six places, divided by 1 or 100, plus a half), and any scale of
+        // one place or more gives the same result: truncating toward zero never crosses a half or a whole, which
+        // is all the last step looks at. So a mutant that moves a scale by one is equivalent, and is ignored.
+        $chhetrum = bcmul((string) $this->chhetrum, $rate, 6); // @pest-mutate-ignore: IncrementInteger,DecrementInteger
         $unit = (string) $mode->unit();
-        $units = bcdiv($chhetrum, $unit, 8);
+        $units = bcdiv($chhetrum, $unit, 8); // @pest-mutate-ignore: IncrementInteger,DecrementInteger
 
-        if ($mode->halfUp()) {
-            $units = bcadd($units, str_starts_with($units, '-') ? '-0.5' : '0.5', 8); // away from zero, as roundTo
+        if ($mode->halfUp()) { // a half away from zero, as roundTo
+            $units = bcadd($units, str_starts_with($units, '-') ? '-0.5' : '0.5', 8); // @pest-mutate-ignore: IncrementInteger,DecrementInteger
         }
 
         // Scale 0 truncates toward zero.
-        return new self(self::exact(bcmul(bcadd($units, '0', 0), $unit, 0)));
+        $whole = bcadd($units, '0', 0);
+
+        // A whole number of units times the unit is whole: a scale above 0 only adds `.0`, which exact() drops.
+        return new self(self::exact(bcmul($whole, $unit, 0))); // @pest-mutate-ignore: IncrementInteger
     }
 
     /** Half-up rounds an exact half away from zero; down rounds toward zero. */
@@ -142,8 +148,9 @@ final readonly class Money
         $whole = intdiv($this->chhetrum, $unit);
         $rest = $this->chhetrum % $unit;
 
-        if ($mode->halfUp() && abs($rest) * 2 >= $unit) {
-            $whole += $this->chhetrum < 0 ? -1 : 1;
+        if ($mode->halfUp()) {
+            // The rest is under one unit, so this is 1 (or -1 below zero) exactly when it is at least half of one.
+            $whole += intdiv($rest * 2, $unit);
         }
 
         return new self(self::checked($whole * $unit));
@@ -172,12 +179,12 @@ final readonly class Money
 
     public function min(self $other): self
     {
-        return $other->chhetrum < $this->chhetrum ? $other : $this;
+        return new self(min($this->chhetrum, $other->chhetrum));
     }
 
     public function max(self $other): self
     {
-        return $other->chhetrum > $this->chhetrum ? $other : $this;
+        return new self(max($this->chhetrum, $other->chhetrum));
     }
 
     /**
@@ -215,22 +222,25 @@ final readonly class Money
         $left = $this->chhetrum;
         foreach ($weights as $weight) {
             $product = self::intOrNull($this->chhetrum * $weight);
+            // In bcmath, scale 0 rounds the share down. A scale above 0 only adds decimals, which exact()'s int cast
+            // drops; it cannot push a share past PHP_INT_MAX, as a share is at most the amount, and exactly the
+            // amount only when it divides evenly. So that mutant is equivalent, and is ignored.
             $part = $product !== null && $nativeTotal !== null
                 ? intdiv($product, $nativeTotal)
-                : self::exact(bcdiv(bcmul($amount, (string) $weight), $bcTotal, 0));
+                : self::exact(bcdiv(bcmul($amount, (string) $weight), $bcTotal, 0)); // @pest-mutate-ignore: IncrementInteger
             $parts[] = $part;
             $left -= $part;
         }
 
         // Fewer chhetrum are left than there are parts with a weight (each lost less than one), so one pass is enough.
-        foreach ($weights as $index => $weight) {
-            if ($left > 0 && $weight > 0) {
-                $parts[$index]++;
-                $left--;
-            }
+        $allocated = [];
+        foreach ($parts as $index => $part) {
+            $extra = $left > 0 && $weights[$index] > 0 ? 1 : 0;
+            $left -= $extra;
+            $allocated[] = new self($part + $extra);
         }
 
-        return array_values(array_map(fn (int $part): self => new self($part), $parts)); // ++ above loses list-ness for PHPStan
+        return $allocated;
     }
 
     /** `Nu. 14,000.00`, as screens and documents show it; `-Nu. 50.00` below zero. */
@@ -307,8 +317,7 @@ final readonly class Money
      */
     private static function exact(string $integer): int
     {
-        // Fewer than 19 digits always fit; only a 19-digit (or longer) number needs comparing.
-        if (strlen(ltrim($integer, '-')) >= 19 && (bccomp($integer, self::INT_MAX) === 1 || bccomp($integer, self::INT_MIN) === -1)) {
+        if (bccomp($integer, self::INT_MAX) === 1 || bccomp($integer, self::INT_MIN) === -1) {
             throw new OverflowException('The amount is too large to hold.');
         }
 
