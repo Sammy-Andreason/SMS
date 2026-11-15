@@ -12,7 +12,8 @@ use Illuminate\Support\Facades\Schema;
 //  - fixture_insert_only: insertOnly();
 //  - fixture_frozen: freezeRows() with settable-once void columns and a changeable status;
 //  - fixture_frozen_when: freezeRows() only once a row is published;
-//  - fixture_frozen_exit: freezeRows() once paid, whose status may leave only to void;
+//  - fixture_frozen_exit: freezeRows() once paid, whose status may leave only to void, where it stays;
+//  - fixture_frozen_kind: frozen by another column (kind), with an exit on its nullable status;
 //  - fixture_loose_facts and fixture_revoked_facts: canaries the Fact tables guard rail must report.
 return new class extends Migration
 {
@@ -57,6 +58,14 @@ return new class extends Migration
             $table->freezeRows(changeable: ['status'], when: "old.status = 'paid'", exitTo: ['status' => ['void']]);
         });
 
+        Schema::create('fixture_frozen_kind', function (Blueprint $table) {
+            $table->tenant();
+            $table->text('note');
+            $table->text('kind');
+            $table->text('status')->nullable();
+            $table->freezeRows(changeable: ['status'], when: "old.kind = 'posted'", exitTo: ['status' => ['void']]);
+        });
+
         Schema::create('fixture_loose_facts', function (Blueprint $table) {
             $table->tenant();
             $table->text('note');
@@ -72,7 +81,7 @@ return new class extends Migration
 
     public function down(): void
     {
-        foreach (['fixture_revoked_facts', 'fixture_loose_facts', 'fixture_frozen_exit', 'fixture_frozen_when', 'fixture_frozen', 'fixture_insert_only', 'fixture_vouchers'] as $table) {
+        foreach (['fixture_revoked_facts', 'fixture_loose_facts', 'fixture_frozen_kind', 'fixture_frozen_exit', 'fixture_frozen_when', 'fixture_frozen', 'fixture_insert_only', 'fixture_vouchers'] as $table) {
             Schema::dropIfExists($table);
         }
     }

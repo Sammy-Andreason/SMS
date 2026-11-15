@@ -295,10 +295,12 @@ final class BlueprintMacros
         // UPDATE, so it sees the row as written, after every BEFORE trigger.
         //
         // With $when (a condition on the row, written in the migration as `old.<column>`), only rows meeting it are
-        // frozen; a condition that is null freezes the row (fail closed). A frozen row also may not leave the frozen
-        // state (the new row failing $when) except to one of $exitTo (column => values, changeable columns only):
-        // without it a changeable status in $when could move out and free the row for a second update. A terminal
-        // state the row must stay frozen in (void) belongs in $when, not only in $exitTo.
+        // frozen; a condition that is null freezes the row (fail closed). $exitTo (column => values, changeable
+        // columns only) names terminal states: a row whose exit column holds an exit value is frozen too, and that
+        // column never changes again. From a $when state, each exit column stays as it is or moves to an exit value
+        // (never to null), and the row may not leave $when except into an exit: otherwise a changeable status could
+        // move out and free the row for a second update. Every generated condition that can be null is tested with
+        // `is true` / `is not true`, so a null refuses rather than lets through.
         //
         // DELETE and TRUNCATE are revoked from the app role. Re-applying replaces the trigger, so a later migration
         // may change the lists.
@@ -316,34 +318,51 @@ final class BlueprintMacros
                 fn (string $column): string => "(old.{$this->wrap($column)} is not null and new.{$this->wrap($column)} is distinct from old.{$this->wrap($column)})",
                 $settableOnce,
             ));
-            $exit = $exits === [] ? 'false' : implode(' or ', array_map(
-                fn (string $column, array $values): string => "new.{$this->wrap($column)} in (".implode(', ', array_map(BlueprintMacros::sqlLiteral(...), $values)).')',
-                array_keys($exits),
-                $exits,
-            ));
+            // Per exit column: the row (old or new) holds an exit value; from a $when state the column stays or moves
+            // to an exit value (null is neither); at an exit it changes.
+            $atOld = $atNew = $movesWell = $changes = [];
+            foreach ($exits as $column => $values) {
+                $wrapped = $this->wrap($column);
+                $list = implode(', ', array_map(BlueprintMacros::sqlLiteral(...), $values));
+                $atOld[] = "old.{$wrapped} in ({$list})";
+                $atNew[] = "new.{$wrapped} in ({$list})";
+                $movesWell[] = "(new.{$wrapped} is not distinct from old.{$wrapped} or new.{$wrapped} in ({$list}))";
+                $changes[] = "new.{$wrapped} is distinct from old.{$wrapped}";
+            }
+            $atExitOld = '('.($atOld === [] ? 'false' : implode(' or ', $atOld)).') is true';
+            $atExitNew = '('.($atNew === [] ? 'false' : implode(' or ', $atNew)).') is true';
+            $exitMovesWell = '('.($movesWell === [] ? 'true' : implode(' and ', $movesWell)).') is not true';
+            $exitChanges = $changes === [] ? 'false' : implode(' or ', $changes);
             $table = $blueprint->getTable();
             // `use_column`: inside each subquery `old` names the row being tested (the old row, then the new one),
             // so one condition written on old.<column> is evaluated on both.
             $meets = fn (string $row): string => $when === null ? 'true' : "(select ({$when}) from (select ({$row}).*) as old) is not false";
+            $raise = fn (string $message): string => BlueprintMacros::raiseFor("{$name}: {$message}", 'restrict_violation');
 
             return [
                 "revoke delete, truncate on {$this->wrapTable($blueprint)} from ".SchemaInspector::APP_ROLE,
                 ...BlueprintMacros::triggerFor($this, $blueprint, $name, 'after update', 'for each row', "#variable_conflict use_column
+                declare
+                    at_exit boolean := {$atExitOld};
                 begin
-                    if not ({$meets('old')}) then
+                    if not at_exit and not ({$meets('old')}) then
                         return null;
                     end if;
                     if (to_jsonb(new) - {$allowed}) is distinct from (to_jsonb(old) - {$allowed}) then
-                        ".BlueprintMacros::raiseFor("{$name}: a frozen row of {$table} cannot change", 'restrict_violation')."
+                        {$raise("a frozen row of {$table} cannot change")}
                     end if;
                     if {$setTwice} then
-                        ".BlueprintMacros::raiseFor("{$name}: ".implode(', ', $settableOnce).' can be set once only', 'restrict_violation')."
+                        {$raise(implode(', ', $settableOnce).' can be set once only')}
                     end if;
-                    if not ({$meets('new')}) and not ({$exit}) then
-                        ".BlueprintMacros::raiseFor("{$name}: a frozen row of {$table} may leave its frozen state only to a listed exit", 'restrict_violation').'
+                    if at_exit then
+                        if {$exitChanges} then
+                            {$raise("a row of {$table} at an exit cannot leave it")}
+                        end if;
+                    elsif {$exitMovesWell} or ({$meets('new')} or {$atExitNew}) is not true then
+                        {$raise("a frozen row of {$table} may leave its frozen state only to a listed exit")}
                     end if;
                     return null;
-                end', replace: true),
+                end", replace: true),
             ];
         });
 

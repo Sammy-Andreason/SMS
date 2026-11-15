@@ -743,19 +743,22 @@ it('bans float in the money namespaces', function (): void {
 });
 
 it('names the fact purge setting only in BlueprintMacros and the test support helpers', function (): void {
-    // Built here, so this file does not name it itself.
-    $setting = 'sms.'.'purge_facts';
+    // Built here, so this file does not name them itself: the setting, and the constant that holds it.
+    $names = ['sms.'.'purge_facts', 'PURGE_'.'FACTS'];
     $allowed = ['app/Platform/Database/BlueprintMacros.php'];
 
     $naming = [];
     foreach (SourceFile::in(['app', 'database', 'routes', 'config', 'bootstrap', 'bin', 'tests'], ['tests/Support']) as $file) {
-        if (! in_array($file->path, $allowed, true) && str_contains((string) file_get_contents(SourceFile::root().'/'.$file->path), $setting)) {
-            $naming[] = $file->path;
+        $code = (string) file_get_contents(SourceFile::root().'/'.$file->path);
+        foreach ($names as $name) {
+            if (! in_array($file->path, $allowed, true) && str_contains($code, $name)) {
+                $naming[] = "{$file->path}: {$name}";
+            }
         }
     }
 
     expect($naming)->toBe([]);
-    expect((string) file_get_contents(SourceFile::root().'/app/Platform/Database/BlueprintMacros.php'))->toContain($setting);
+    expect((string) file_get_contents(SourceFile::root().'/app/Platform/Database/BlueprintMacros.php'))->toContain($names[0], $names[1]);
 });
 
 // --- Naming --------------------------------------------------------------------------------

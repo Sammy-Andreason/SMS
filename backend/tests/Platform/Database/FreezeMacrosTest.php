@@ -2,13 +2,13 @@
 
 declare(strict_types=1);
 
-use App\Platform\Database\BlueprintMacros;
 use App\Platform\Database\SchemaInspector;
 use App\Platform\Tenancy\Models\School;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Tests\Support\ActsInSchool;
+use Tests\Support\FactPurge;
 use Tests\Support\RaceConnection;
 
 /**
@@ -135,6 +135,40 @@ it('lets a frozen row leave its frozen state only to a listed exit', function ()
     expectViolation(fn () => updateFixtureRow('fixture_frozen_exit', $draft, ['status' => 'approved']), 'fixture_frozen_exit_freeze');
 });
 
+it('keeps a row at an exit frozen for good: the exit is terminal, not a way out', function (): void {
+    $paid = insertFixtureRow('fixture_frozen_exit', ['note' => 'refund', 'status' => 'paid']);
+
+    // The three-statement attack: paid to void (allowed), then edit the voided row, then move it back to paid.
+    updateFixtureRow('fixture_frozen_exit', $paid, ['status' => 'void']);
+    expectViolation(fn () => updateFixtureRow('fixture_frozen_exit', $paid, ['note' => 'edited']), 'fixture_frozen_exit_freeze');
+    expectViolation(fn () => updateFixtureRow('fixture_frozen_exit', $paid, ['status' => 'paid']), 'fixture_frozen_exit_freeze');
+    expectViolation(fn () => updateFixtureRow('fixture_frozen_exit', $paid, ['status' => 'submitted']), 'fixture_frozen_exit_freeze');
+    // Writing the same exit value again is no change.
+    updateFixtureRow('fixture_frozen_exit', $paid, ['status' => 'void']);
+    expect(fixtureRowOf('fixture_frozen_exit', $paid))->toMatchArray(['note' => 'refund', 'status' => 'void']);
+
+    // A row inserted at its exit is frozen from the start.
+    $void = insertFixtureRow('fixture_frozen_exit', ['note' => 'refund', 'status' => 'void']);
+    expectViolation(fn () => updateFixtureRow('fixture_frozen_exit', $void, ['note' => 'edited']), 'fixture_frozen_exit_freeze');
+    expectViolation(fn () => updateFixtureRow('fixture_frozen_exit', $void, ['status' => 'paid']), 'fixture_frozen_exit_freeze');
+});
+
+it('moves the exit column of a frozen row only to an exit value, never to null', function (): void {
+    // Frozen by another column (kind), so the status leaving never leaves the condition: only the exit rule holds it.
+    $posted = insertFixtureRow('fixture_frozen_kind', ['note' => 'entry', 'kind' => 'posted', 'status' => 'open']);
+
+    expectViolation(fn () => updateFixtureRow('fixture_frozen_kind', $posted, ['status' => null]), 'fixture_frozen_kind_freeze');
+    expectViolation(fn () => updateFixtureRow('fixture_frozen_kind', $posted, ['status' => 'closed']), 'fixture_frozen_kind_freeze');
+    updateFixtureRow('fixture_frozen_kind', $posted, ['status' => 'open']);
+    updateFixtureRow('fixture_frozen_kind', $posted, ['status' => 'void']);
+    expect(fixtureRowOf('fixture_frozen_kind', $posted)['status'])->toBe('void');
+
+    // A row not yet posted moves its status freely, to null too.
+    $draft = insertFixtureRow('fixture_frozen_kind', ['note' => 'entry', 'kind' => 'draft', 'status' => 'open']);
+    updateFixtureRow('fixture_frozen_kind', $draft, ['status' => null]);
+    expect(fixtureRowOf('fixture_frozen_kind', $draft)['status'])->toBeNull();
+});
+
 it('checks the freeze after every other trigger, on the row as it will be written', function (): void {
     // AFTER UPDATE, so no BEFORE trigger can change NEW once the freeze has looked at it.
     expect(dbStrings("select tgname || ':' || (tgtype & 2 = 2)::text from pg_trigger where tgrelid = 'fixture_frozen'::regclass and not tgisinternal"))
@@ -144,7 +178,7 @@ it('checks the freeze after every other trigger, on the row as it will be writte
 it('lets the owner purge an insert-only table only with the purge setting on', function (): void {
     // sms_app may not, setting or not: it holds no grant.
     expect(fn () => DB::transaction(function (): void {
-        DB::select('select set_config(?, ?, true)', [BlueprintMacros::PURGE_FACTS, 'on']);
+        FactPurge::on(DB::connection());
         DB::statement('delete from fixture_insert_only');
     }))->toThrow(QueryException::class, 'permission denied');
 
@@ -161,14 +195,14 @@ it('lets the owner purge an insert-only table only with the purge setting on', f
 
         $owner->beginTransaction();
         try {
-            $owner->select('select set_config(?, ?, true)', [BlueprintMacros::PURGE_FACTS, 'on']);
+            FactPurge::on($owner);
             $owner->statement($sql);
             // The setting ends with the transaction (set_config local).
-            expect($owner->scalar('select coalesce(current_setting(?, true), \'\')', [BlueprintMacros::PURGE_FACTS]))->toBe('on');
+            expect(FactPurge::value($owner))->toBe('on');
         } finally {
             $owner->rollBack();
         }
-        expect($owner->scalar('select coalesce(current_setting(?, true), \'\')', [BlueprintMacros::PURGE_FACTS]))->toBe('');
+        expect(FactPurge::value($owner))->toBe('');
     }
 });
 
@@ -187,5 +221,5 @@ it('purges the committed facts of a school with ActsInSchool::purgeFacts', funct
 });
 
 it('builds approvable, insert-only and frozen tables that pass every schema convention', function (): void {
-    expect(SchemaInspector::violations(['fixture_vouchers', 'fixture_insert_only', 'fixture_frozen', 'fixture_frozen_when', 'fixture_frozen_exit']))->toBe([]);
+    expect(SchemaInspector::violations(['fixture_vouchers', 'fixture_insert_only', 'fixture_frozen', 'fixture_frozen_when', 'fixture_frozen_exit', 'fixture_frozen_kind']))->toBe([]);
 });
