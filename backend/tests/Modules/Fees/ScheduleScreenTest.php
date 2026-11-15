@@ -14,6 +14,7 @@ use App\Platform\Authorization\Role;
 use App\Platform\Money\Money;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Carbon;
+use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
 
@@ -109,6 +110,26 @@ it('publishes from the screen with a confirm', function (): void {
         ->assertSet("amounts.{$tuition->id}.all", '14500.00')
         ->assertSee(__('fees.schedule.save'));
     expect(FeeScheduleVersion::query()->where('status', ScheduleStatus::Draft)->count())->toBe(1);
+});
+
+it('keeps the publish confirm and the published view to the server', function (): void {
+    $draft = scheduleScreenSchool();
+    $tuition = FeeHead::query()->where('code', 'TUI')->sole();
+
+    // The confirm flag cannot be set by the browser: only askPublish() opens it.
+    expect(fn () => Livewire::test(Schedule::class)->set('confirming', true))->toThrow(CannotUpdateLockedPropertyException::class);
+
+    // A published version's read-only view shows its stored lines and rates, whatever the browser sends.
+    app(PublishSchedule::class)->handle($draft, CarbonImmutable::parse('2026-03-01'), [['head_id' => $tuition->id, 'class_id' => null, 'amount' => Money::ngultrum(14_000)]], ['half_yearly' => '0.05']);
+    Livewire::test(Schedule::class, ['version' => $draft->id])
+        ->assertSet('version', $draft->id)
+        ->set("amounts.{$tuition->id}.all", '99,999')
+        ->set('planRates.half_yearly', '50')
+        ->assertSee(__('fees.schedule.read_only'))
+        ->assertSee('Nu. 14,000.00')
+        ->assertDontSee('Nu. 99,999.00')
+        ->assertSee('5%')
+        ->assertDontSee('50%');
 });
 
 it('offers the first fee month no published version has', function (): void {

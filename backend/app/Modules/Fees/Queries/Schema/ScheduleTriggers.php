@@ -16,9 +16,10 @@ final class ScheduleTriggers
     /**
      * Before a line or a plan term is inserted, updated or deleted: its version (on an update, the old one and the
      * new one) is still a draft. The version is read as the writer reads it (under RLS) and held FOR SHARE until the
-     * write commits, so PublishSchedule (which locks it FOR UPDATE) waits for a draft save and then publishes what
-     * was saved, and a save that waited for a publish is refused. A version it cannot see lets the row through to
-     * the foreign key and RLS, which refuse it with their own errors. Named `{table}_published`.
+     * write commits. PublishSchedule locks it FOR UPDATE and writes the publisher's own grid before publishing (ruling
+     * I1), so a draft save that committed first is overwritten by that grid, never published unseen, and a save
+     * that waited for a publish is refused here. A version it cannot see lets the row through to the foreign key and
+     * RLS, which refuse it with their own errors. Named `{table}_published`.
      */
     public static function createDraftOnlyCheck(string $table): void
     {

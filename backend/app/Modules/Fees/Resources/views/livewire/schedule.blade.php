@@ -89,7 +89,7 @@
                 <dl class="m-0 grid gap-x-4 gap-y-1.5 sm:grid-cols-[max-content_1fr]">
                     @foreach ($planLabels as $plan => $planLabel)
                         <dt class="text-muted">{{ __('fees.schedule.discount_for', ['plan' => $planLabel]) }}</dt>
-                        <dd class="m-0">{{ $planRates[$plan] ?? '0' }}%</dd>
+                        <dd class="m-0">{{ $publishedRates[$plan] ?? '0' }}%</dd>
                     @endforeach
                 </dl>
             </section>

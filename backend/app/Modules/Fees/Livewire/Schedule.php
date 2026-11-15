@@ -76,6 +76,7 @@ class Schedule extends Component
     public string $effectiveFrom = '';
 
     /** Whether the publish confirm dialog is open. Set only by askPublish(); publish() needs it. */
+    #[Locked]
     public bool $confirming = false;
 
     /** @var array{year: AcademicYear|null, versions: list<FeeScheduleVersion>, shown: FeeScheduleVersion|null, heads: list<FeeHead>, classes: array<string, string>}|null this request's reads (state()) */
@@ -168,9 +169,10 @@ class Schedule extends Component
             'hasDraft' => array_filter($versions, fn (FeeScheduleVersion $version): bool => $version->isDraft()) !== [],
             'heads' => $heads,
             'classes' => $classes,
-            'publishedLines' => $shown !== null && ! $shown->isDraft() ? $this->linesOf($heads, $classes) : [],
+            'publishedLines' => $shown !== null && ! $shown->isDraft() ? self::linesOf($shown, $heads, $classes) : [],
+            'publishedRates' => $shown !== null && ! $shown->isDraft() ? self::ratesOf($shown) : [],
             'planLabels' => Options::fromEnum(FeePlan::class, 'fees.plan.'),
-            'totals' => $shown === null ? [] : $this->totals($heads, $classes),
+            'totals' => $shown === null ? [] : $this->totals($shown, $heads, $classes),
             'months' => $months,
         ])->title(__('fees.schedule.title'));
     }
@@ -335,21 +337,25 @@ class Schedule extends Component
     }
 
     /**
-     * The published version's lines, for its read-only view, in the grid's order (heads, then every class and each
-     * class): [head, class, amount], from the cells filled.
+     * The published version's lines, for its read-only view, as stored (never the screen's typed state), in the
+     * grid's order (heads, then every class and each class): [head, class, amount].
      *
      * @param  list<FeeHead>  $heads
      * @param  array<string, string>  $classes
      * @return list<array{string, string, string}>
      */
-    private function linesOf(array $heads, array $classes): array
+    private static function linesOf(FeeScheduleVersion $version, array $heads, array $classes): array
     {
+        $stored = [];
+        foreach ($version->priceLines() as $line) {
+            $stored[$line['head_id']][$line['class_id'] ?? self::EVERY_CLASS] = $line['amount'];
+        }
+
         $lines = [];
         foreach ($heads as $head) {
             foreach ([self::EVERY_CLASS => __('fees.schedule.every_class'), ...$classes] as $classKey => $className) {
-                $amount = self::readAmount($this->amounts[$head->id][$classKey] ?? '');
-                if ($amount !== null) {
-                    $lines[] = [$head->name, $className, $amount->format()];
+                if (isset($stored[$head->id][$classKey])) {
+                    $lines[] = [$head->name, $className, $stored[$head->id][$classKey]->format()];
                 }
             }
         }
@@ -358,20 +364,46 @@ class Schedule extends Component
     }
 
     /**
-     * Each plan head's priced cells with each plan's instalment and year total, as calculated from what is shown
-     * (a cell or discount that does not read yet is left out).
+     * The published version's plan discounts in percent, as stored, by FeePlan value.
+     *
+     * @return array<string, string>
+     */
+    private static function ratesOf(FeeScheduleVersion $version): array
+    {
+        $rates = $version->rates();
+        $percent = [];
+        foreach (FeePlan::cases() as $plan) {
+            $percent[$plan->value] = DiscountRate::toPercent($rates[$plan->value] ?? '0');
+        }
+
+        return $percent;
+    }
+
+    /**
+     * Each plan head's priced cells with each plan's instalment and year total, as calculated: from what is typed for
+     * a draft (a cell or discount that does not read yet is left out), from what is stored for a published version.
      *
      * @param  list<FeeHead>  $heads
      * @param  array<string, string>  $classes
      * @return list<array{label: string, plans: array<string, array{count: int, each: string, year: string}>}>
      */
-    private function totals(array $heads, array $classes): array
+    private function totals(FeeScheduleVersion $shown, array $heads, array $classes): array
     {
+        $amounts = $this->amounts;
+        $planRates = $this->planRates;
+        if (! $shown->isDraft()) {
+            $amounts = [];
+            foreach ($shown->priceLines() as $line) {
+                $amounts[$line['head_id']][$line['class_id'] ?? self::EVERY_CLASS] = $line['amount']->formatPlain();
+            }
+            $planRates = self::ratesOf($shown);
+        }
+
         $plans = FeesTemplate::rows()['calendar']['plans'];
         $rounding = RoundingMode::from(app(Settings::class)->string('fees.rounding'));
         $rates = [];
         foreach (FeePlan::cases() as $plan) {
-            $rates[$plan->value] = DiscountRate::fromPercent($this->planRates[$plan->value] ?? '');
+            $rates[$plan->value] = DiscountRate::fromPercent($planRates[$plan->value] ?? '');
         }
 
         $totals = [];
@@ -380,7 +412,7 @@ class Schedule extends Component
                 continue;
             }
             foreach ([self::EVERY_CLASS => __('fees.schedule.every_class'), ...$classes] as $classKey => $className) {
-                $monthly = self::readAmount($this->amounts[$head->id][$classKey] ?? '');
+                $monthly = self::readAmount($amounts[$head->id][$classKey] ?? '');
                 if ($monthly === null) {
                     continue;
                 }
