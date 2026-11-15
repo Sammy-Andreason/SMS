@@ -12,9 +12,10 @@ use App\Platform\Tenancy\CurrentSchool;
 use Illuminate\Database\UniqueConstraintViolationException;
 
 /**
- * Creates or renames a concession type of the current school (design 3.2, D11). `name` is required (on update
- * too, when given) and unique within the school (`fees.concession_type.name_taken`). Auditable writes
- * `fees.concession_type.created` / `.updated`.
+ * Creates, renames, archives or restores a concession type of the current school (design 3.2, D11). Keys of $data:
+ * `name`, required on create and unique within the school (`fees.concession_type.name_taken`); `archived`
+ * (optional), true archives (keeping the first date, no longer offered for new concessions), false restores; a system
+ * type is never archived (`type`, `fees.concession_type.system`). Audited by Auditable.
  */
 final readonly class SaveConcessionType
 {
@@ -23,7 +24,7 @@ final readonly class SaveConcessionType
     /**
      * @param  array<string, mixed>  $data
      */
-    public function handle(array $data, ?FeeConcessionType $type = null): FeeConcessionType
+    public function handle(array $data, ?FeeConcessionType $type = null, ?string $reason = null): FeeConcessionType
     {
         $this->current->require();
 
@@ -31,13 +32,20 @@ final readonly class SaveConcessionType
         $attributes = [];
 
         if (array_key_exists('name', $data) || ! $type->exists) {
-            $required = new FieldError('name', 'fees.concession_type.name_required');
-            $attributes['name'] = FieldInput::text($data['name'] ?? null, $required) ?? throw $required;
+            $attributes['name'] = FieldInput::requiredText($data['name'] ?? null, new FieldError('name', 'fees.concession_type.name_required'));
+        }
+
+        if (array_key_exists('archived', $data)) {
+            $archived = FieldInput::bool($data['archived'], new FieldError('archived', 'fees.concession_type.archived_invalid'));
+            if ($archived && $type->system_key !== null) {
+                throw new FieldError('type', 'fees.concession_type.system');
+            }
+            $attributes['archived_at'] = $archived ? ($type->archived_at ?? now()) : null;
         }
 
         try {
-            return Transactions::run(function () use ($type, $attributes): FeeConcessionType {
-                $type->fill($attributes)->save();
+            return Transactions::run(function () use ($type, $attributes, $reason): FeeConcessionType {
+                $type->fill($attributes)->withAuditReason($reason)->save();
 
                 return $type;
             });

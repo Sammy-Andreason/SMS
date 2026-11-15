@@ -1034,5 +1034,7 @@
     "fees.start.not_started": "Open Fees, Start first: fees are switched on there, once the start month is set.",
     "fees.head.code_invalid": "Use only letters, digits and hyphens, up to 10.",
     "fees.start.ledger_off_hint": "Fees cannot be on while the ledger is off. Ask the school admin to switch the ledger on under Settings, Modules.",
-    "ledger.books.module_on": ":module on"
+    "ledger.books.module_on": ":module on",
+    "fees.head.archived_invalid": "Choose whether the fee head is archived.",
+    "fees.concession_type.archived_invalid": "Choose whether the concession type is archived."
 }

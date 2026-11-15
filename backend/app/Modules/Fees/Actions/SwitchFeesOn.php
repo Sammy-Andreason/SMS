@@ -86,7 +86,7 @@ final readonly class SwitchFeesOn
     }
 
     /** A first of month, not before the switch-over date (D53). */
-    public static function checkStartMonth(CarbonImmutable $startMonth, CarbonImmutable $switchOver): void
+    private static function checkStartMonth(CarbonImmutable $startMonth, CarbonImmutable $switchOver): void
     {
         if ($startMonth->day !== 1) {
             throw new FieldError('start_month', 'fees.start.not_first_of_month');

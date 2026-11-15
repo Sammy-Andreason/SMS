@@ -36,6 +36,12 @@ final class FieldInput
         return $value === '' ? null : $value;
     }
 
+    /** Text that must be given: as text(), and refused with $missing when it is blank, not text or too long. */
+    public static function requiredText(mixed $value, FieldError $missing, int $max = self::MAX_TEXT): string
+    {
+        return self::text($value, $missing, $max) ?? throw $missing;
+    }
+
     /** Lowercase and trimmed (Identifier::normalizeEmail), or null when blank. */
     public static function email(mixed $value, FieldError $invalid): ?string
     {

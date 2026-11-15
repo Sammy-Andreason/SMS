@@ -36,6 +36,26 @@ final class RowAction
         return new self($key, $labelKey);
     }
 
+    /**
+     * Archive (danger, confirmed) on a live row and Restore (confirmed) on an archived one, both under $permission:
+     * keys `archive` and `restore`, labels and confirm messages `{$keys}.archive`, `.archive_confirm`, `.restore` and
+     * `.restore_confirm`. A row is archived while `archived_at` is set; $archivable can hide Archive on a live row
+     * (a system record). Each handler is fn (Model $row, ?string $reason), calling a module Action.
+     *
+     * @return list<self>
+     */
+    public static function archivePair(string $permission, string $keys, Closure $archive, Closure $restore, ?Closure $archivable = null): array
+    {
+        return [
+            self::make('archive', "{$keys}.archive")->permission($permission)->confirm("{$keys}.archive_confirm")->tone('danger')
+                ->visible(fn (Model $row): bool => $row->getAttribute('archived_at') === null && ($archivable === null || $archivable($row) === true))
+                ->handle($archive),
+            self::make('restore', "{$keys}.restore")->permission($permission)->confirm("{$keys}.restore_confirm")
+                ->visible(fn (Model $row): bool => $row->getAttribute('archived_at') !== null)
+                ->handle($restore),
+        ];
+    }
+
     public function permission(string $permission): self
     {
         $this->permission = $permission;

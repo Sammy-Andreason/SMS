@@ -140,6 +140,8 @@ it('tells the accountant to finish Books setup first', function (): void {
     Livewire::test(StartFees::class)
         ->assertSee(__('fees.start.books_first'))
         ->assertSee(route('ledger.books.setup', ['school' => $a]))
+        // A save sent anyway is SwitchFeesOn's to refuse, under the form.
+        ->set('startMonth', '2026-11-01')
         ->call('save')
         ->assertHasErrors('formError');
 });

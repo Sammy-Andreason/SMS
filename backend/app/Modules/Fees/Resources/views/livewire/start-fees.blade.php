@@ -5,7 +5,7 @@
 --}}
 <div class="flex flex-col gap-5">
     <x-ui::page-header :eyebrow="__('fees.setup.eyebrow')" :title="__('fees.start.title')" :subtitle="__('fees.start.subtitle')" />
-    <x-fees::setup.tabs current="start" />
+    <x-fees::setup.tabs current="start" :fees-on="$feesOn" />
 
     <x-ui::flash />
 

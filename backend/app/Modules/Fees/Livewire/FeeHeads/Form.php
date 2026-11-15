@@ -11,8 +11,10 @@ use App\Modules\Fees\Models\FeeHead;
 use App\Modules\Fees\Support\HeadAccounts;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Ui\Forms\HandlesFieldErrors;
+use App\Platform\Ui\Forms\Options;
 use App\Platform\Ui\Forms\RequiresPermission;
 use Illuminate\Contracts\View\View;
+use Livewire\Attributes\Computed;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
 use Livewire\Component;
@@ -22,6 +24,8 @@ use Livewire\Component;
  * and concession accounts, picked from the chart's live postable income accounts (SaveFeeHead re-checks them). A new
  * head's concession account is the template's (`fees.concessions`) when the chart has it. A system head's basis and
  * who it applies to are shown, not changed.
+ *
+ * @property-read array<string, string> $incomeAccounts
  */
 #[Layout('ui::layouts.school')]
 class Form extends Component
@@ -93,23 +97,16 @@ class Form extends Component
         return view('fees::livewire.head-form', [
             'title' => $title,
             'backUrl' => route('fees.heads', ['school' => app(CurrentSchool::class)->require()]),
-            'basisOptions' => self::labels(FeeBasis::cases(), 'fees.basis.'),
-            'appliesToOptions' => self::labels(FeeAppliesTo::cases(), 'fees.applies_to.'),
-            'incomeAccounts' => app(HeadAccounts::class)->options(),
+            'basisOptions' => Options::fromEnum(FeeBasis::class, 'fees.basis.'),
+            'appliesToOptions' => Options::fromEnum(FeeAppliesTo::class, 'fees.applies_to.'),
+            'incomeAccounts' => $this->incomeAccounts,
         ])->title($title);
     }
 
-    /**
-     * @param  list<FeeBasis>|list<FeeAppliesTo>  $cases
-     * @return array<string, string> value => its label
-     */
-    private static function labels(array $cases, string $prefix): array
+    /** @return array<string, string> the chart's live postable income accounts, read once per request */
+    #[Computed]
+    public function incomeAccounts(): array
     {
-        $labels = [];
-        foreach ($cases as $case) {
-            $labels[$case->value] = __($prefix.$case->value);
-        }
-
-        return $labels;
+        return app(HeadAccounts::class)->options();
     }
 }

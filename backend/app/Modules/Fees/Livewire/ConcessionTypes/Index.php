@@ -55,19 +55,13 @@ class Index extends Component
     /** @return list<RowAction> */
     protected function rowActions(): array
     {
-        return [
-            RowAction::make('archive', 'fees.types.archive')
-                ->permission(self::PERMISSION)
-                ->confirm('fees.types.archive_confirm')
-                ->tone('danger')
-                ->visible(fn (FeeConcessionType $row): bool => $row->archived_at === null && $row->system_key === null)
-                ->handle(fn (FeeConcessionType $row) => app(ArchiveConcessionType::class)->handle($row)),
-            RowAction::make('restore', 'fees.types.restore')
-                ->permission(self::PERMISSION)
-                ->confirm('fees.types.restore_confirm')
-                ->visible(fn (FeeConcessionType $row): bool => $row->archived_at !== null)
-                ->handle(fn (FeeConcessionType $row) => app(RestoreConcessionType::class)->handle($row)),
-        ];
+        return RowAction::archivePair(
+            self::PERMISSION,
+            'fees.types',
+            fn (FeeConcessionType $row, ?string $reason) => app(ArchiveConcessionType::class)->handle($row, $reason),
+            fn (FeeConcessionType $row, ?string $reason) => app(RestoreConcessionType::class)->handle($row, $reason),
+            archivable: fn (FeeConcessionType $row): bool => $row->system_key === null,
+        );
     }
 
     public function render(): View

@@ -62,19 +62,13 @@ class Index extends Component
     /** @return list<RowAction> */
     protected function rowActions(): array
     {
-        return [
-            RowAction::make('archive', 'fees.heads.archive')
-                ->permission(self::PERMISSION)
-                ->confirm('fees.heads.archive_confirm')
-                ->tone('danger')
-                ->visible(fn (FeeHead $row): bool => $row->archived_at === null && $row->system_key === null)
-                ->handle(fn (FeeHead $row) => app(ArchiveFeeHead::class)->handle($row)),
-            RowAction::make('restore', 'fees.heads.restore')
-                ->permission(self::PERMISSION)
-                ->confirm('fees.heads.restore_confirm')
-                ->visible(fn (FeeHead $row): bool => $row->archived_at !== null)
-                ->handle(fn (FeeHead $row) => app(RestoreFeeHead::class)->handle($row)),
-        ];
+        return RowAction::archivePair(
+            self::PERMISSION,
+            'fees.heads',
+            fn (FeeHead $row, ?string $reason) => app(ArchiveFeeHead::class)->handle($row, $reason),
+            fn (FeeHead $row, ?string $reason) => app(RestoreFeeHead::class)->handle($row, $reason),
+            archivable: fn (FeeHead $row): bool => $row->system_key === null,
+        );
     }
 
     public function render(): View

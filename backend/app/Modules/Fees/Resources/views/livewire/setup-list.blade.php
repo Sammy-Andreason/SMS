@@ -1,19 +1,4 @@
-{{--
-    A Fees setup list: the page header, the setup tabs and the kit table. $tab, $table (TableView), $addUrl (null when
-    the user may not add), $addLabel, $intro.
---}}
-<div class="flex flex-col gap-5">
-    <x-ui::page-header :eyebrow="__('fees.setup.eyebrow')" :title="__('fees.setup.title')" :subtitle="__($intro)" />
-    <x-fees::setup.tabs :current="$tab" />
-
-    <x-ui::flash />
-
-    <div class="flex flex-wrap items-end gap-2">
-        <span class="flex-1"></span>
-        @if ($addUrl !== null)
-            <a href="{{ $addUrl }}" class="ui-btn ui-btn-primary">{{ __($addLabel) }}</a>
-        @endif
-    </div>
-
-    <x-ui::table :table="$table" />
-</div>
+{{-- A Fees setup list ($tab, $table, $addUrl, $addLabel, $intro): the kit's setup list with the Fees tabs. --}}
+<x-ui::setup-list :eyebrow="__('fees.setup.eyebrow')" :title="__('fees.setup.title')" :subtitle="__($intro)" :table="$table" :add-url="$addUrl" :add-label="__($addLabel)">
+    <x-slot:tabs><x-fees::setup.tabs :current="$tab" :fees-on="true" /></x-slot:tabs>
+</x-ui::setup-list>
