@@ -20,6 +20,7 @@ use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
+use Tests\Support\ActsInSchool;
 use Tests\Support\RaceConnection;
 use Tests\Support\RaceHolder;
 
@@ -82,6 +83,15 @@ it('creates twelve monthly periods', function (): void {
 
     // Each school has its own years.
     expect(inSchool($a, fn (): int => FiscalYear::query()->count()))->toBe(2);
+});
+
+it('keeps a year\'s name, which numbers its journals', function (): void {
+    ActsInSchool::as(School::factory()->create());
+    $year = app(CreateFiscalYear::class)->handle(CarbonImmutable::parse('2027-01-01'));
+
+    // The journal counter's scope: a renamed year would restart its numbers at 1 (M3).
+    expectViolation(fn () => $year->forceFill(['name' => '2027-renamed'])->save(), 'fiscal_years_immutable');
+    expectViolation(fn () => $year->fresh()?->forceFill(['ends_on' => '2027-12-30'])->save(), 'fiscal_years_immutable');
 });
 
 it('years cannot overlap', function (): void {

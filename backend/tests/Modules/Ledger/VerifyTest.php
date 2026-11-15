@@ -6,6 +6,7 @@ use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Actions\ReopenPeriod;
 use App\Modules\Ledger\Contracts\Finding;
 use App\Modules\Ledger\Contracts\PartyKind;
+use App\Modules\Ledger\Contracts\PostingKind;
 use App\Modules\Ledger\Contracts\Side;
 use App\Modules\Ledger\Jobs\VerifyLedgerJob;
 use App\Modules\Ledger\JournalKind;
@@ -20,7 +21,6 @@ use App\Platform\Audit\AuditVia;
 use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Authorization\Role;
-use App\Platform\Database\Transactions;
 use App\Platform\Money\Money;
 use App\Platform\Numbering\Numbering;
 use App\Platform\Settings\Models\SchoolModule;
@@ -72,30 +72,6 @@ function verifyBooks(): School
 function monthOf(string $startsOn): FiscalPeriod
 {
     return FiscalPeriod::query()->where('starts_on', $startsOn)->firstOrFail();
-}
-
-/**
- * Runs $callback on the owner connection, in a transaction of its own that is rolled back: with $triggers
- * switched off there, the owner can write what the triggers refuse to anyone.
- *
- * @param  list<array{string, string}>  $triggers  [table, trigger]
- */
-function asOwnerPastTriggers(array $triggers, Closure $callback): void
-{
-    $owner = DB::connection('pgsql_owner');
-    $default = DB::getDefaultConnection();
-    $owner->beginTransaction();
-    DB::setDefaultConnection('pgsql_owner');
-    Transactions::useTestBaseline(DB::transactionLevel());
-
-    try {
-        $callback(fn () => array_map(fn (array $trigger): bool => $owner->statement("alter table {$trigger[0]} disable trigger {$trigger[1]}"), $triggers));
-    } finally {
-        app(CurrentSchool::class)->clear();
-        DB::setDefaultConnection($default);
-        $owner->rollBack();
-        Transactions::useTestBaseline(DB::transactionLevel());
-    }
 }
 
 /**
@@ -398,6 +374,31 @@ it('verify reports a line on a group, an archived account, or with the wrong par
             "ledger.verify.misfit_line: Line 1 of journal {$tuition->journalNo} does not fit account 1200: a group, archived, or the wrong party.",
             "ledger.verify.misfit_line: Line 2 of journal {$cash->journalNo} does not fit account 4210: a group, archived, or the wrong party.",
         ]);
+    });
+});
+
+it('verify reports a line on accumulated surplus outside an opening journal or the reversal of one, which only the owner can write', function (): void {
+    ChecksBooksAfterEach::leaveUnchecked('runs on the owner connection, in a transaction of its own that is rolled back');
+
+    asOwnerPastTriggers([['journal_lines', 'journal_lines_account']], function (Closure $disableTriggers): void {
+        $school = School::factory()->create();
+        booksOf($school);
+        $january = monthOf('2027-01-01');
+        $opening = Postings::post(Postings::request([Postings::line('3900', Side::Debit, 100), Postings::line('3100', Side::Credit, 100)], '2027-01-01', kind: PostingKind::Opening));
+        $reversed = Postings::reverse($opening);
+        expect(verifyFindings())->toBe([]);
+
+        $disableTriggers();
+        $normal = Postings::handWritten($january, [['3900', 100, 0], ['3100', 0, 100]]);
+        $manual = Postings::handWritten($january, [['3100', 100, 0], ['3900', 0, 100]], ['kind' => JournalKind::Manual]);
+        $plain = Postings::post(Postings::charge((string) Str::uuid7(), 100));
+        $badReversal = handReversal($january, $plain->id, [['4010', 100, 0], ['3100', 0, 100]]);
+
+        expect(array_values(array_filter(verifyFindings(), fn (string $line): bool => str_starts_with($line, 'ledger.verify.surplus'))))->toBe([
+            "ledger.verify.surplus_outside_opening: Line 2 of journal {$normal->journal_no} posts accumulated surplus outside the opening balances.",
+            "ledger.verify.surplus_outside_opening: Line 1 of journal {$manual->journal_no} posts accumulated surplus outside the opening balances.",
+            "ledger.verify.surplus_outside_opening: Line 2 of journal {$badReversal->journal_no} posts accumulated surplus outside the opening balances.",
+        ])->and($reversed->journalNo)->not->toBe('');
     });
 });
 

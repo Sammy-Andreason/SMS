@@ -436,6 +436,30 @@ function booksOf(School $school): array
     ];
 }
 
+/**
+ * Runs $callback on the owner connection, in a transaction of its own that is rolled back: with $triggers
+ * switched off there, the owner can write what the triggers refuse to anyone.
+ *
+ * @param  list<array{string, string}>  $triggers  [table, trigger]
+ */
+function asOwnerPastTriggers(array $triggers, Closure $callback): void
+{
+    $owner = DB::connection('pgsql_owner');
+    $default = DB::getDefaultConnection();
+    $owner->beginTransaction();
+    DB::setDefaultConnection('pgsql_owner');
+    Transactions::useTestBaseline(DB::transactionLevel());
+
+    try {
+        $callback(fn () => array_map(fn (array $trigger): bool => $owner->statement("alter table {$trigger[0]} disable trigger {$trigger[1]}"), $triggers));
+    } finally {
+        app(CurrentSchool::class)->clear();
+        DB::setDefaultConnection($default);
+        $owner->rollBack();
+        Transactions::useTestBaseline(DB::transactionLevel());
+    }
+}
+
 // --- Shared helpers of the screen tests ---
 
 /** How many times $student's health answers were read (HealthAccess::VIEWED). */

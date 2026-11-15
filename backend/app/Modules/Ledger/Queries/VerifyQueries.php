@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Ledger\Queries;
 
+use App\Modules\Ledger\Queries\Schema\JournalTriggers;
 use Illuminate\Support\Facades\DB;
 use LogicException;
 
@@ -124,6 +125,27 @@ final class VerifyQueries
                         and (e.at < j.posted_at or (e.at = j.posted_at and e.action = 'reopened'))
                     order by e.at desc, (e.at = j.posted_at and e.action = 'reopened') desc, e.id desc limit 1) = 'closed'
             order by j.journal_no", $periodId);
+    }
+
+    /**
+     * Lines on accumulated surplus (the account with JournalTriggers::ACCUMULATED_SURPLUS) whose journal is neither an
+     * opening one nor the reversal of one (N11). The Poster and the lines trigger refuse each; this finds one that got
+     * past them.
+     *
+     * @return list<array<string, int|string>> journal, line
+     */
+    public static function surplusOutsideOpening(?string $periodId): array
+    {
+        return self::rows('
+            select j.journal_no as journal, l.line_no as line
+            from scope, journal_lines l
+            join journals j on j.id = l.journal_id and j.school_id = l.school_id
+            join ledger_accounts a on a.id = l.account_id and a.school_id = l.school_id
+            left join journals o on o.id = j.reverses_journal_id and o.school_id = j.school_id
+            where '.self::IN_SCOPE."
+                and a.system_key = ?
+                and not (j.kind = 'opening' or (j.kind = 'reversal' and o.kind is not distinct from 'opening'))
+            order by j.journal_no, l.line_no", $periodId, ['line'], [JournalTriggers::ACCUMULATED_SURPLUS]);
     }
 
     /**

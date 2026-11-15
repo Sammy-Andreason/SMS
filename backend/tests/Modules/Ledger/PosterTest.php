@@ -39,6 +39,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Tests\Support\ActsInSchool;
 use Tests\Support\LedgerChart;
+use Tests\Support\Money\ChecksBooksAfterEach;
 use Tests\Support\Postings;
 use Tests\Support\RaceConnection;
 use Tests\Support\RaceHolder;
@@ -488,15 +489,17 @@ it('lets only an opening journal, or the reversal of one, carry accumulated surp
         ->and(JournalKind::Manual->mayPostSurplus(JournalKind::Opening))->toBeFalse()
         ->and(JournalKind::Normal->mayPostSurplus(JournalKind::Opening))->toBeFalse();
 
-    // A normal journal written round the Poster with a 3100 line cannot be reversed with it.
-    [, $january] = posterBooks();
-    $journal = Journal::factory()->forPeriod($january)->numbered()->create(['total_amount' => Money::chhetrum(100)]);
-    foreach ([[1, '3900', 100, 0], [2, '3100', 0, 100]] as [$no, $code, $debit, $credit]) {
-        JournalLine::factory()->create(['journal_id' => $journal->id, 'line_no' => $no, 'account_id' => LedgerChart::account($code)->id, 'debit_amount' => Money::chhetrum($debit), 'credit_amount' => Money::chhetrum($credit)]);
-    }
-    $ref = new JournalRef($journal->id, $journal->journal_no, $journal->entry_date);
+    // A normal journal with a 3100 line, which only the owner can write past the lines trigger, cannot be reversed
+    // with it: the Poster refuses before the trigger would.
+    ChecksBooksAfterEach::leaveUnchecked('runs on the owner connection, in a transaction of its own that is rolled back');
+    asOwnerPastTriggers([['journal_lines', 'journal_lines_account']], function (Closure $disableTriggers): void {
+        [$january] = booksOf(School::factory()->create());
+        $disableTriggers();
+        $journal = Postings::handWritten($january, [['3900', 100, 0], ['3100', 0, 100]]);
+        $ref = new JournalRef($journal->id, $journal->journal_no, $journal->entry_date);
 
-    expect(refusedWith(fn () => Postings::reverse($ref)))->toBe('form|ledger.surplus_opening_only');
+        expect(refusedWith(fn () => Postings::reverse($ref)))->toBe('form|ledger.surplus_opening_only');
+    });
 });
 
 /** Removes what a race in the posting tests committed for $school, then the school. */

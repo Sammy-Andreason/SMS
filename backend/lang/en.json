@@ -860,6 +860,7 @@
     "ledger.verify.unbalanced": "Journal :journal does not balance: :lines lines, debits :debit, credits :credit, total :total.",
     "ledger.verify.totals": "The books do not balance: debits :debit, credits :credit.",
     "ledger.verify.misfit_line": "Line :line of journal :journal does not fit account :account: a group, archived, or the wrong party.",
+    "ledger.verify.surplus_outside_opening": "Line :line of journal :journal posts accumulated surplus outside the opening balances.",
     "ledger.verify.numbering_gap": "Journal numbers of :year have a gap: :numbered numbers given out, :journals journals numbered :lowest to :highest.",
     "ledger.verify.posted_while_closed": "Journal :journal was posted while its month was closed.",
     "ledger.verify.bad_reversal": "Journal :journal does not mirror the journal it reverses, :reverses.",

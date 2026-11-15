@@ -40,9 +40,6 @@ use Illuminate\Database\QueryException;
  */
 final readonly class LedgerPoster implements Poster
 {
-    /** The system key of 3100 Accumulated surplus, which only an opening journal (or its reversal) posts to (N11). */
-    private const string ACCUMULATED_SURPLUS = 'ledger.accumulated_surplus';
-
     /** The indexes a racing caller can lose on: one journal per source event, a journal reversed once. */
     private const string SOURCE_KEY = 'journals_school_id_source_type_source_id_source_event_unique';
 
@@ -140,7 +137,7 @@ final readonly class LedgerPoster implements Poster
 
         // Only an opening journal carries the old books' surplus, and only the reversal of one takes it back. The
         // operands are uuid strings or null, which compare alike loosely or strictly.
-        if (! $kind->mayPostSurplus($reverses?->kind) && in_array($this->chart->idForSystemKey(self::ACCUMULATED_SURPLUS), $accountIds, true)) { // @pest-mutate-ignore: TrueToFalse
+        if (! $kind->mayPostSurplus($reverses?->kind) && in_array($this->chart->idForSystemKey(JournalTriggers::ACCUMULATED_SURPLUS), $accountIds, true)) { // @pest-mutate-ignore: TrueToFalse
             throw new PostingRefused('ledger.surplus_opening_only');
         }
 

@@ -16,7 +16,8 @@ use Illuminate\Contracts\Container\Container;
 /**
  * ledger:verify (design 5.1, 10.2): checks the current school's books again, from the posted rows, apart from the
  * database's own triggers. Every journal balances and adds up to its total, with two lines or more; the debits and
- * credits of the books are equal; every line's account takes postings and its party fits the account; the journals of
+ * credits of the books are equal; every line's account takes postings and its party fits the account; only an opening journal, or its reversal, posts
+ * accumulated surplus; the journals of
  * each financial year are exactly the numbers handed out for it; no journal went into a month closed when it was
  * posted; none is dated before the switch-over date (or posted with none); every reversal mirrors its journal; and every module's subledger ties to its control account (each
  * SubledgerChecks tagged `ledger.subledger_checks`, plan N9). With $period, only that month's journals (and its
@@ -43,7 +44,7 @@ final readonly class LedgerVerifier
             $findings[] = self::finding('ledger.verify.totals', $totals);
         }
 
-        foreach (['misfit_line' => VerifyQueries::misfitLines($periodId), 'numbering_gap' => VerifyQueries::numberingGaps($periodId), 'posted_while_closed' => VerifyQueries::postedWhileClosed($periodId), 'bad_reversal' => VerifyQueries::badReversals($periodId)] as $check => $rows) {
+        foreach (['misfit_line' => VerifyQueries::misfitLines($periodId), 'surplus_outside_opening' => VerifyQueries::surplusOutsideOpening($periodId), 'numbering_gap' => VerifyQueries::numberingGaps($periodId), 'posted_while_closed' => VerifyQueries::postedWhileClosed($periodId), 'bad_reversal' => VerifyQueries::badReversals($periodId)] as $check => $rows) {
             foreach ($rows as $row) {
                 $findings[] = self::finding("ledger.verify.{$check}", $row);
             }

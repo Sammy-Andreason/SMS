@@ -38,15 +38,21 @@ final class JournalTriggers
         ));
     }
 
+    /** The system key of 3100 Accumulated surplus, posted only by an opening journal or the reversal of one (N11). */
+    public const string ACCUMULATED_SURPLUS = 'ledger.accumulated_surplus';
+
     /**
-     * Before a line is written: its account is postable and not archived, and the line carries a party exactly when
-     * the account has a party kind, and of that kind. The account is held FOR SHARE until the posting commits, so an
-     * archive (FOR UPDATE, then a look for lines) and a posting cannot cross (design 5.5, step 9).
+     * Before a line is written: its account is postable and not archived, the line carries a party exactly when
+     * the account has a party kind, and of that kind, and a line on accumulated surplus belongs to an opening journal
+     * or the reversal of one (the Poster refuses first, with its own message; this holds whatever spelling of the
+     * account's id got past it). The account is held FOR SHARE until the posting commits, so an archive (FOR UPDATE,
+     * then a look for lines) and a posting cannot cross (design 5.5, step 9). The journal is read plainly: the app
+     * role cannot row-lock an insert-only table, and it is this transaction's own row anyway.
      */
     public static function createAccountCheck(): void
     {
         Triggers::install('journal_lines', 'journal_lines_account', 'before insert', Triggers::lockedParentCheck(
-            'a.is_postable, a.archived_at, a.party_kind',
+            'a.is_postable, a.archived_at, a.party_kind, a.system_key',
             'ledger_accounts a',
             'a.id = new.account_id and a.school_id = new.school_id',
             [
@@ -56,13 +62,22 @@ final class JournalTriggers
                     '(parent.party_kind is null and (new.party_kind is not null or new.party_id is not null)) or (parent.party_kind is not null and (new.party_id is null or new.party_kind is distinct from parent.party_kind))',
                     'journal_lines_party: a line carries a party exactly when its account has a party kind, and of that kind',
                 ],
+                [
+                    "parent.system_key is not distinct from '".self::ACCUMULATED_SURPLUS."' and not exists (".self::OPENING_OR_ITS_REVERSAL.')',
+                    'journal_lines_surplus: accumulated surplus is posted only by an opening journal or the reversal of one',
+                ],
             ],
         ));
     }
 
+    /** The line's journal is an opening one, or the reversal of one. */
+    private const string OPENING_OR_ITS_REVERSAL = "select 1 from journals j
+        left join journals o on o.id = j.reverses_journal_id and o.school_id = j.school_id
+        where j.id = new.journal_id and j.school_id = new.school_id and (j.kind = 'opening' or (j.kind = 'reversal' and o.kind = 'opening'))";
+
     /**
-     * Before an account changes: once it has journal lines, it keeps the type, postability, control flag, party kind and
-     * money kind they were posted under, and is not archived (ArchiveAccount refuses first, with its own message).
+     * Before an account changes: once it has journal lines, it keeps the type, postability, control flag, party kind,
+     * money kind and system key they were posted under (a module finds its account by the key), and is not archived (ArchiveAccount refuses first, with its own message).
      * Its parent, name and code may change. The lines trigger holds the account FOR SHARE, so this waits for a
      * posting in progress and then sees its lines.
      */
@@ -70,11 +85,33 @@ final class JournalTriggers
     {
         Triggers::install('ledger_accounts', 'ledger_accounts_posted', 'before update', 'begin
                 '.Triggers::checks([[
-            '(new.type is distinct from old.type or new.is_postable is distinct from old.is_postable or new.is_control is distinct from old.is_control or new.party_kind is distinct from old.party_kind or new.money_kind is distinct from old.money_kind or (old.archived_at is null and new.archived_at is not null)) and exists (select 1 from journal_lines l where l.school_id = old.school_id and l.account_id = old.id)',
-            'ledger_accounts_posted: an account with journal lines keeps its type, postability, control flag, party kind and money kind, and is not archived',
+            '(new.type is distinct from old.type or new.is_postable is distinct from old.is_postable or new.is_control is distinct from old.is_control or new.party_kind is distinct from old.party_kind or new.money_kind is distinct from old.money_kind or new.system_key is distinct from old.system_key or (old.archived_at is null and new.archived_at is not null)) and exists (select 1 from journal_lines l where l.school_id = old.school_id and l.account_id = old.id)',
+            'ledger_accounts_posted: an account with journal lines keeps its type, postability, control flag, party kind, money kind and system key, and is not archived',
         ]]).'
                 return new;
             end');
+    }
+
+    /**
+     * Before a mapping changes or goes: once the account it points at has journal lines, it keeps its key and its
+     * account, and stays (M4): a re-pointed `fees.receivable` would split a control account between two accounts.
+     * The lines trigger holds the account FOR SHARE, so this waits for a posting in progress and then sees its lines.
+     */
+    public static function createPostedMappingGuard(): void
+    {
+        Triggers::install('ledger_account_mappings', 'ledger_account_mappings_posted', 'before update or delete', 'begin
+                '.Triggers::checks([[
+            "(tg_op = 'DELETE' or new.account_id is distinct from old.account_id or new.mapping_key is distinct from old.mapping_key) and exists (select 1 from journal_lines l where l.school_id = old.school_id and l.account_id = old.account_id)",
+            'ledger_account_mappings_posted: a mapping whose account has journal lines keeps its key and account',
+        ]]).'
+                return case when tg_op = \'DELETE\' then old else new end;
+            end');
+    }
+
+    /** Removes createPostedMappingGuard's trigger (for its migration's down()). */
+    public static function dropPostedMappingGuard(): void
+    {
+        Triggers::drop('ledger_account_mappings', 'ledger_account_mappings_posted');
     }
 
     /** Removes createPostedAccountGuard's trigger (for its migration's down()). */

@@ -9,6 +9,7 @@ use App\Modules\Ledger\Actions\ReopenPeriod;
 use App\Modules\Ledger\Contracts\AccountType;
 use App\Modules\Ledger\Contracts\PartyKind;
 use App\Modules\Ledger\JournalKind;
+use App\Modules\Ledger\Models\AccountMapping;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\Models\FiscalYear;
 use App\Modules\Ledger\Models\Journal;
@@ -301,6 +302,65 @@ it('keeps a posted account as it was posted', function (): void {
     expect(LedgerChart::account('1011')->name)->toBe('Cash in the office')
         ->and(LedgerChart::account('1011')->is_postable)->toBeTrue()
         ->and(LedgerChart::account('1400')->is_postable)->toBeFalse();
+});
+
+/**
+ * A journal of Nu. 1 in $period from opening balance equity to accumulated surplus.
+ *
+ * @param  array<string, mixed>  $overrides
+ */
+function surplusJournalIn(FiscalPeriod $period, array $overrides): Journal
+{
+    $journal = journalIn($period, 100, $overrides);
+    lineOf($journal, 1, '3900', 100, 0);
+    lineOf($journal, 2, '3100', 0, 100);
+
+    return $journal;
+}
+
+it('refuses a line on accumulated surplus outside an opening journal or the reversal of one, for any writer', function (): void {
+    [$january] = booksOf(School::factory()->create());
+
+    // Written round the Poster: the trigger is the check that does not depend on how an id was spelt (N11).
+    expectViolation(fn () => surplusJournalIn($january, []), 'journal_lines_surplus');
+    expectViolation(fn () => surplusJournalIn($january, ['kind' => JournalKind::Manual]), 'journal_lines_surplus');
+    $normal = balancedJournalIn($january);
+    expectViolation(fn () => surplusJournalIn($january, ['kind' => JournalKind::Reversal, 'reverses_journal_id' => $normal->id]), 'journal_lines_surplus');
+
+    $opening = surplusJournalIn($january, ['kind' => JournalKind::Opening]);
+    $reversal = journalIn($january, 100, ['kind' => JournalKind::Reversal, 'reverses_journal_id' => $opening->id]);
+    lineOf($reversal, 1, '3100', 100, 0);
+    lineOf($reversal, 2, '3900', 0, 100);
+    runDeferredChecks();
+
+    expect(JournalLine::query()->where('account_id', LedgerChart::account('3100')->id)->count())->toBe(2);
+});
+
+it('keeps a posted account\'s system key, and the account a mapping points at once it has lines', function (): void {
+    [$january] = booksOf(School::factory()->create());
+    $receivable = fn (): AccountMapping => AccountMapping::query()->where('mapping_key', 'fees.receivable')->sole();
+    $other = LedgerChart::account('1400');
+
+    // Before any line, a mapping may be pointed elsewhere, and a system key moved.
+    $receivable()->forceFill(['account_id' => $other->id])->save();
+    $receivable()->forceFill(['account_id' => LedgerChart::account('1200')->id])->save();
+    LedgerChart::account('1300')->forceFill(['system_key' => 'tests.moved'])->save();
+
+    $journal = journalIn($january, 100);
+    lineOf($journal, 1, '1200', 100, 0, ['party_kind' => PartyKind::Student, 'party_id' => (string) Str::uuid7()]);
+    lineOf($journal, 2, '4090', 0, 100);
+
+    // Re-pointed after lines, fees.receivable would split the control account between two (M4).
+    expectViolation(fn () => $receivable()->forceFill(['account_id' => $other->id])->save(), 'ledger_account_mappings_posted');
+    expectViolation(fn () => $receivable()->forceFill(['mapping_key' => 'tests.renamed'])->save(), 'ledger_account_mappings_posted');
+    expectViolation(fn () => $receivable()->delete(), 'ledger_account_mappings_posted');
+    expectViolation(fn () => LedgerChart::account('4090')->forceFill(['system_key' => 'tests.moved_again'])->save(), 'ledger_accounts_posted');
+    expectViolation(fn () => LedgerChart::account('4090')->forceFill(['system_key' => null])->save(), 'ledger_accounts_posted');
+
+    // A mapping of an account with no lines still moves.
+    $advance = AccountMapping::query()->where('mapping_key', 'fees.advance')->sole();
+    $advance->forceFill(['account_id' => $advance->account_id])->save();
+    expect($receivable()->account_id)->toBe(LedgerChart::account('1200')->id);
 });
 
 it('rejects a receivable line with no student', function (): void {
