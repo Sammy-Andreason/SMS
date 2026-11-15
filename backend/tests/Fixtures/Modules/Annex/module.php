@@ -31,6 +31,8 @@ return [
         'annex.starts_on' => ['type' => 'date', 'default' => null, 'nullable' => true],
         'annex.seat_cap' => ['type' => 'int', 'default' => null, 'nullable' => true],
         'annex.top_up' => ['type' => 'money', 'default' => null, 'nullable' => true],
+        // Saved once and then kept (as the ledger's switch-over date).
+        'annex.opened_on' => ['type' => 'date', 'default' => null, 'nullable' => true, 'writeOnce' => true],
         // A document number pattern (as fees.receipt.format): only one NumberFormat can apply may be saved.
         'annex.receipt_format' => ['type' => 'string', 'default' => 'ANX-{FY}-{0000}', 'rules' => ['required', NumberFormat::rule('FY')]],
     ],

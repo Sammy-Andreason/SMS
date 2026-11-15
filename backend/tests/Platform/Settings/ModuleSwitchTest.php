@@ -239,3 +239,33 @@ it('switches a module on at the end of its setup only if it was never switched',
         ->and(fn () => $atSetup($a, $principal, 'annex'))->toThrow(AuthorizationException::class)
         ->and(isOn($a, 'annex'))->toBeFalse();
 });
+
+it('forgets a module\'s switch at a reset of its setup, so its setup switches it on again, unless a module that needs it is on', function (): void {
+    [$a, $b] = twoSchools();
+    $accountant = ActsInSchool::userWithRole($a, Role::Accountant);
+    moduleRow($a, 'anchor');
+
+    // The console has no permission to check: the reset (ledger:reset-books) is the platform owner's.
+    inSchool($a, fn () => app(SwitchModule::class)->forgetAtReset('anchor'));
+    expect(inSchool($a, fn (): int => SchoolModule::query()->count()))->toBe(0)
+        ->and(isOn($a, 'anchor'))->toBeFalse()
+        ->and(inSchool($a, fn (): bool => AuditEvent::query()->where('action', 'like', '%.deleted')->exists()))->toBeTrue();
+
+    // Never switched again, so its setup permission switches it on the first time, as before.
+    try {
+        ActsInSchool::signedIn($a, $accountant);
+        expect(app(SwitchModule::class)->switchOnAtSetup('anchor'))->toBeTrue();
+    } finally {
+        ActsInSchool::none();
+    }
+
+    // A module that needs it, switched on (or kept, switched off), keeps it: the reset is refused.
+    moduleRow($b, 'anchor');
+    moduleRow($b, 'annex');
+    expect(refusedWith(fn () => inSchool($b, fn () => app(SwitchModule::class)->forgetAtReset('anchor'))))->toBe('module|settings.module.required_by')
+        ->and(isOn($b, 'anchor'))->toBeTrue();
+
+    // None to forget: nothing happens; an unknown module is refused as with handle().
+    inSchool($a, fn () => app(SwitchModule::class)->forgetAtReset('annex'));
+    expect(refusedWith(fn () => inSchool($a, fn () => app(SwitchModule::class)->forgetAtReset('nothing'))))->toBe('module|settings.module.not_switchable');
+});

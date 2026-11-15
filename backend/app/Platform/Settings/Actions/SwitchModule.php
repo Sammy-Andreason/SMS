@@ -62,6 +62,26 @@ final readonly class SwitchModule
     }
 
     /**
+     * Removes the module's school_modules row, as if it had never been switched, so its setup switches it on again
+     * the first time (R2): for a platform owner's reset of the module's setup, run from the console
+     * (ledger:reset-books), so it checks no permission. Refused while another module that requires it has a row,
+     * switched on or off (`settings.module.required_by`); a module with no row is left as it is. Audited through
+     * SchoolModule.
+     */
+    public function forgetAtReset(string $moduleKey): void
+    {
+        $this->locked($moduleKey, function (string $key): void {
+            foreach ($this->list->switchable() as $other) {
+                if (in_array($key, $other->switch->requires ?? [], true) && $this->modules->row($other->key) !== null) {
+                    throw new FieldError('module', 'settings.module.required_by');
+                }
+            }
+
+            $this->modules->row($key)?->delete();
+        });
+    }
+
+    /**
      * Runs $then for a switchable module, in a transaction holding the school's switch lock (a transaction-scoped
      * advisory lock), with the remembered rows forgotten.
      *

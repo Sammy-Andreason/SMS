@@ -15,6 +15,10 @@ use Illuminate\Support\Facades\Validator;
  * A `nullable` setting may also be null, "not set yet" (the ledger's switch-over date until Books setup): its default
  * may be null, a save may clear it, and Settings' `...OrNull` readers read it. Only a nullable setting accepts null,
  * and the plain readers never return one, so a money limit is never silently absent.
+ *
+ * A `writeOnce` setting, once it holds a value, keeps it: SaveSetting refuses any other value, null included (the
+ * switch-over date, which the books are dated from). Only SaveSetting::clear(), a platform owner's reset, takes it
+ * back to its default.
  */
 final readonly class SettingDefinition
 {
@@ -29,14 +33,15 @@ final readonly class SettingDefinition
         public array $rules,
         public ?string $permission,
         public bool $nullable,
+        public bool $writeOnce,
     ) {}
 
     /**
      * @param  list<string>  $rules
      */
-    public static function make(string $key, SettingType $type, mixed $default, array $rules = [], ?string $permission = null, bool $nullable = false): self
+    public static function make(string $key, SettingType $type, mixed $default, array $rules = [], ?string $permission = null, bool $nullable = false, bool $writeOnce = false): self
     {
-        $definition = new self($key, $type, $default, $rules, $permission, $nullable);
+        $definition = new self($key, $type, $default, $rules, $permission, $nullable, $writeOnce);
 
         // Only the type here: manifests are read while the providers register, before the validator exists, so the
         // default meets its rules in checkDefault() (SettingDefinitions, when the settings are first read).
@@ -56,7 +61,7 @@ final readonly class SettingDefinition
     }
 
     /**
-     * @param  array<array-key, mixed>  $data  a manifest entry: type, default, optional rules, permission and nullable
+     * @param  array<array-key, mixed>  $data  a manifest entry: type, default, optional rules, permission, nullable and writeOnce
      */
     public static function fromArray(string $key, array $data): self
     {
@@ -88,7 +93,12 @@ final readonly class SettingDefinition
             throw InvalidSettingValue::in($key, 'nullable must be true or false');
         }
 
-        return self::make($key, $type, $data['default'], $rules, $permission, $nullable);
+        $writeOnce = $data['writeOnce'] ?? false;
+        if (! is_bool($writeOnce)) {
+            throw InvalidSettingValue::in($key, 'writeOnce must be true or false');
+        }
+
+        return self::make($key, $type, $data['default'], $rules, $permission, $nullable, $writeOnce);
     }
 
     /** Whether $value is of the type and passes the rules, or is null for a nullable setting (the rules are for values). */

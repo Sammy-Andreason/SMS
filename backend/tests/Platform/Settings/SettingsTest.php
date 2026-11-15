@@ -207,6 +207,35 @@ it('refuses null for a setting that is not nullable: as a default and as a save'
     expect(refusedWith(fn () => saveSettingIn($a, 'annex.starts_on', '1 March')))->toBe('annex.starts_on|settings.invalid');
 });
 
+it('keeps a write-once setting once it holds a value, until clear() takes it back to its default', function (): void {
+    Fixtures::enableSwitchableModules();
+    [$a] = twoSchools();
+    $read = fn (): ?string => inSchool($a, fn (): ?string => app(Settings::class)->dateOrNull('annex.opened_on')?->toDateString());
+
+    // From null it is saved once; saving the same value again is no change.
+    saveSettingIn($a, 'annex.opened_on', '2027-01-01');
+    saveSettingIn($a, 'annex.opened_on', '2027-01-01');
+    expect($read())->toBe('2027-01-01')
+        ->and(refusedWith(fn () => saveSettingIn($a, 'annex.opened_on', '2027-02-01')))->toBe('annex.opened_on|settings.write_once')
+        ->and(refusedWith(fn () => saveSettingIn($a, 'annex.opened_on', null)))->toBe('annex.opened_on|settings.write_once')
+        ->and($read())->toBe('2027-01-01');
+
+    // clear() (a platform owner's reset, from the console) removes the stored row, audited with its reason.
+    inSchool($a, fn () => app(SaveSetting::class)->clear('annex.opened_on', 'Typed the wrong year'));
+    app()->forgetScopedInstances();
+    expect($read())->toBeNull()
+        ->and(inSchool($a, fn (): int => SchoolSetting::query()->where('key', 'annex.opened_on')->count()))->toBe(0)
+        ->and(inSchool($a, fn (): ?string => AuditEvent::query()->where('action', 'platform.school_setting.deleted')->sole()->reason))->toBe('Typed the wrong year');
+    saveSettingIn($a, 'annex.opened_on', '2026-01-01');
+    expect($read())->toBe('2026-01-01');
+
+    // Clearing what was never stored writes nothing; a manifest's writeOnce must be a bool.
+    inSchool($a, fn () => app(SaveSetting::class)->clear('annex.starts_on'));
+    expect(fn () => SettingDefinition::fromArray('good.x', ['type' => 'date', 'default' => null, 'writeOnce' => 'yes']))->toThrow(InvalidSettingValue::class, 'writeOnce must be true or false')
+        ->and(SettingDefinition::fromArray('good.x', ['type' => 'date', 'default' => null, 'nullable' => true, 'writeOnce' => true])->writeOnce)->toBeTrue()
+        ->and(SettingDefinition::fromArray('good.x', ['type' => 'date', 'default' => null, 'nullable' => true])->writeOnce)->toBeFalse();
+});
+
 it('keeps one school\'s settings from another', function (): void {
     [$a, $b] = twoSchools();
     $b->forceFill(['name' => 'Second School'])->save();

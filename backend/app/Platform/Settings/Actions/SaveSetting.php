@@ -17,7 +17,8 @@ use Illuminate\Support\Facades\DB;
  * request's own access (AccessContext::currentCan, so a job or the console is refused), or AuthorizationException.
  * Each value must be of its setting's type exactly and pass its rules, or it is refused as
  * FieldError($key, 'settings.invalid'), and nothing is saved; an unregistered key throws UnregisteredSetting.
- * Written through the model, so each change is audited (with $reason); a value already stored writes nothing.
+ * Written through the model, so each change is audited (with $reason); a value already stored writes nothing. A
+ * write-once setting that holds a value refuses any other (FieldError($key, 'settings.write_once')).
  * The school's setting writes are serialised (a transaction-scoped advisory lock, as SwitchModule's), so two first
  * saves of a key cannot both insert.
  *
@@ -54,21 +55,40 @@ final readonly class SaveSetting
             }
         }
 
-        $stored = SchoolSetting::query()->whereIn('key', array_keys($values))->pluck('value', 'key')->all();
-        $changed = array_filter($values, fn (mixed $value, string $key): bool => ! array_key_exists($key, $stored) || $stored[$key] !== $value, ARRAY_FILTER_USE_BOTH);
-
-        if ($changed === []) {
-            return;
-        }
-
-        DB::transaction(function () use ($school, $changed, $reason): void {
+        DB::transaction(function () use ($school, $values, $reason): void {
             DB::select('select pg_advisory_xact_lock(hashtext(?))', ['school_settings:'.$school->id]);
+
+            // Read under the lock, so a write-once value another save stored first is seen.
+            $stored = SchoolSetting::query()->whereIn('key', array_keys($values))->pluck('value', 'key')->all();
+            $changed = array_filter($values, fn (mixed $value, string $key): bool => ! array_key_exists($key, $stored) || $stored[$key] !== $value, ARRAY_FILTER_USE_BOTH);
+
+            foreach (array_keys($changed) as $key) {
+                if ($this->settings->definition($key)->writeOnce && ($stored[$key] ?? null) !== null) {
+                    throw new FieldError($key, 'settings.write_once');
+                }
+            }
 
             foreach ($changed as $key => $value) {
                 $setting = SchoolSetting::query()->where('key', $key)->first() ?? new SchoolSetting(['key' => $key]);
                 $setting->value = $value;
                 $setting->withAuditReason($reason)->save();
             }
+        });
+    }
+
+    /**
+     * Removes the stored value of $key, so it reads its default again; write-once or not, and with no permission
+     * checked: for a platform owner's reset run from the console (ledger:reset-books), never from a screen. Audited
+     * as the row's delete, with $reason. Nothing stored writes nothing.
+     */
+    public function clear(string $key, ?string $reason = null): void
+    {
+        $school = $this->current->require();
+        $this->settings->definition($key);
+
+        DB::transaction(function () use ($school, $key, $reason): void {
+            DB::select('select pg_advisory_xact_lock(hashtext(?))', ['school_settings:'.$school->id]);
+            SchoolSetting::query()->where('key', $key)->first()?->withAuditReason($reason)->delete();
         });
     }
 }
