@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Platform\Database\SchemaInspector;
+use App\Platform\Identity\Models\User;
 use App\Platform\Tenancy\Models\School;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -220,6 +221,55 @@ it('purges the committed facts of a school with ActsInSchool::purgeFacts', funct
     expect(DB::connection('pgsql_owner')->table('schools')->where('id', $school->id)->exists())->toBeFalse();
 });
 
+it('keeps a decided row\'s decision, its maker and what it decided', function (): void {
+    [$maker, $checker] = [User::factory()->create(), User::factory()->create()];
+    $id = insertFixtureRow('fixture_vouchers', ['description' => 'Refund', 'amount' => 500_00, 'submitted_by_user_id' => $maker->id, 'submitted_at' => now()]);
+
+    // Before the decision the amount may be corrected, but the maker, once set, is never swapped or cleared.
+    updateFixtureRow('fixture_vouchers', $id, ['amount' => 600_00]);
+    expectViolation(fn () => updateFixtureRow('fixture_vouchers', $id, ['submitted_by_user_id' => $checker->id]), 'fixture_vouchers_decided');
+    expectViolation(fn () => updateFixtureRow('fixture_vouchers', $id, ['submitted_by_user_id' => null]), 'fixture_vouchers_decided');
+
+    updateFixtureRow('fixture_vouchers', $id, ['decision' => 'approved', 'decided_by_user_id' => $checker->id, 'decided_at' => now()]);
+
+    // Once decided: the amount, the maker and the decision itself are each refused.
+    foreach ([
+        ['amount' => 1],
+        ['submitted_by_user_id' => null],
+        ['submitted_at' => now()->addDay()],
+        ['decision' => 'rejected'],
+        ['decided_by_user_id' => $maker->id],
+        ['decided_at' => now()->addDay()],
+        ['decision_reason' => 'changed my mind'],
+    ] as $change) {
+        expectViolation(fn () => updateFixtureRow('fixture_vouchers', $id, $change), 'fixture_vouchers_decided');
+    }
+    expect(fixtureRowOf('fixture_vouchers', $id))->toMatchArray(['amount' => 600_00, 'submitted_by_user_id' => $maker->id, 'decision' => 'approved', 'decided_by_user_id' => $checker->id]);
+
+    // A column the decision does not cover still moves.
+    updateFixtureRow('fixture_vouchers', $id, ['description' => 'Refund, checked']);
+    expect(fixtureRowOf('fixture_vouchers', $id)['description'])->toBe('Refund, checked');
+
+    // The trigger records what it guards, for the approvals guard rail.
+    expect(SchemaInspector::triggerLists('fixture_vouchers', 'fixture_vouchers_decided'))->toBe(['decides' => ['amount']]);
+});
+
+it('lets a decided, paid row of an approvable table still move to void, and nothing else', function (): void {
+    [$maker, $checker] = [User::factory()->create(), User::factory()->create()];
+    $id = insertFixtureRow('fixture_decided_refunds', ['amount' => 500_00, 'status' => 'submitted', 'submitted_by_user_id' => $maker->id, 'submitted_at' => now()]);
+    updateFixtureRow('fixture_decided_refunds', $id, ['status' => 'approved', 'decision' => 'approved', 'decided_by_user_id' => $checker->id, 'decided_at' => now()]);
+
+    // Approved, not yet paid: the freeze does not apply yet, the decision does.
+    expectViolation(fn () => updateFixtureRow('fixture_decided_refunds', $id, ['amount' => 1]), 'fixture_decided_refunds_decided');
+    updateFixtureRow('fixture_decided_refunds', $id, ['status' => 'paid']);
+
+    expectViolation(fn () => updateFixtureRow('fixture_decided_refunds', $id, ['amount' => 1]), 'fixture_decided_refunds_decided');
+    expectViolation(fn () => updateFixtureRow('fixture_decided_refunds', $id, ['status' => 'approved']), 'fixture_decided_refunds_freeze');
+    updateFixtureRow('fixture_decided_refunds', $id, ['status' => 'void', 'voided_at' => now()]);
+
+    expect(fixtureRowOf('fixture_decided_refunds', $id))->toMatchArray(['status' => 'void', 'amount' => 500_00, 'decision' => 'approved']);
+});
+
 it('builds approvable, insert-only and frozen tables that pass every schema convention', function (): void {
-    expect(SchemaInspector::violations(['fixture_vouchers', 'fixture_insert_only', 'fixture_frozen', 'fixture_frozen_when', 'fixture_frozen_exit', 'fixture_frozen_kind']))->toBe([]);
+    expect(SchemaInspector::violations(['fixture_vouchers', 'fixture_decided_refunds', 'fixture_insert_only', 'fixture_frozen', 'fixture_frozen_when', 'fixture_frozen_exit', 'fixture_frozen_kind']))->toBe([]);
 });

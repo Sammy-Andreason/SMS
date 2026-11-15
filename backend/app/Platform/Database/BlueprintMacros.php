@@ -35,6 +35,12 @@ final class BlueprintMacros
     /** The trigger (and function) of freezeRows() is {table}_freeze. SchemaInspector looks for it by name. */
     public const string FREEZE_SUFFIX = '_freeze';
 
+    /** The trigger (and function) of approvable() is {table}_decided. SchemaInspector looks for it by name. */
+    public const string DECIDED_SUFFIX = '_decided';
+
+    /** The columns approvable() adds (ARCHITECTURE 3.13). */
+    public const array APPROVAL_COLUMNS = ['submitted_by_user_id', 'submitted_at', 'decided_by_user_id', 'decided_at', 'decision', 'decision_reason'];
+
     /**
      * The transaction-local setting that lets the table's owner delete or truncate an insert-only table: only tests
      * use it, to clean up rows a race test committed (ActsInSchool::purgeFacts). The app role cannot use it, since
@@ -92,6 +98,17 @@ final class BlueprintMacros
             ...($replace ? ["drop trigger if exists {$function} on {$table}"] : []),
             "create trigger {$function} {$timing} on {$table} {$level} execute function {$function}()",
         ];
+    }
+
+    /**
+     * The statement that records a trigger's column lists as its comment (JSON), which SchemaInspector::triggerLists
+     * reads back for the guard rails. Dropping the trigger drops its comment, so a re-applied macro writes it again.
+     *
+     * @param  array<string, list<string>>  $lists
+     */
+    public static function listsComment(PostgresGrammar $grammar, Blueprint $blueprint, string $trigger, array $lists): string
+    {
+        return "comment on trigger {$grammar->wrap($trigger)} on {$grammar->wrapTable($blueprint)} is ".self::sqlLiteral((string) json_encode($lists));
     }
 
     /** A plpgsql statement raising $message (which names the trigger first, so Violation finds it) with $code. */
@@ -363,6 +380,36 @@ final class BlueprintMacros
                     end if;
                     return null;
                 end", replace: true),
+                BlueprintMacros::listsComment($this, $blueprint, $name, ['settableOnce' => $settableOnce, 'changeable' => $changeable]),
+            ];
+        });
+
+        // An approvable document, once decided, keeps what was decided (ARCHITECTURE 3.13): a BEFORE UPDATE trigger
+        // named {table}_decided refuses any change to the six approval columns and to $decides (the columns the
+        // decision covers: the amount, what it is for) once old.decision is not null; and submitted_by_user_id,
+        // once set, never changes (the maker cannot be swapped before the decision either). Columns not listed (a
+        // status the Actions move on, a void stamp) stay free; a freezeRows() on the same table guards those. The
+        // columns are referenced directly, so a misspelt one fails the migration. Not replaceable.
+        PostgresGrammar::macro('compileApprovableDecided', function (Blueprint $blueprint, Fluent $command): array {
+            /** @var PostgresGrammar $this */
+            $name = $blueprint->getTable().BlueprintMacros::DECIDED_SUFFIX;
+            $decides = (array) $command->get('decides') === [] ? [] : BlueprintMacros::columnNames($command->get('decides'));
+            $guarded = array_values(array_unique([...BlueprintMacros::APPROVAL_COLUMNS, ...$decides]));
+            $changed = implode(' or ', array_map(fn (string $column): string => "new.{$this->wrap($column)} is distinct from old.{$this->wrap($column)}", $guarded));
+            $maker = $this->wrap('submitted_by_user_id');
+            $kept = $decides === [] ? 'its decision' : 'its decision and '.implode(', ', $decides);
+
+            return [
+                ...BlueprintMacros::triggerFor($this, $blueprint, $name, 'before update', 'for each row', "begin
+                    if old.{$maker} is not null and new.{$maker} is distinct from old.{$maker} then
+                        ".BlueprintMacros::raiseFor("{$name}: submitted_by_user_id cannot change once set", 'restrict_violation')."
+                    end if;
+                    if old.decision is not null and ({$changed}) then
+                        ".BlueprintMacros::raiseFor("{$name}: a decided row of {$blueprint->getTable()} keeps {$kept}", 'restrict_violation').'
+                    end if;
+                    return new;
+                end', replace: false),
+                BlueprintMacros::listsComment($this, $blueprint, $name, ['decides' => $decides]),
             ];
         });
 
@@ -524,8 +571,10 @@ final class BlueprintMacros
 
         // The approval columns of a document (ARCHITECTURE 3.13): who submitted it and when, who decided it, when, how
         // (ApprovalDecision) and why. The state lives on the document; ApprovalGuard decides who may decide it. A
-        // decision comes with its decider and time, or none of them does (CHECK {table}_decision_complete).
-        Blueprint::macro('approvable', function (): void {
+        // decision comes with its decider and time, or none of them does (CHECK {table}_decision_complete). Once
+        // decided, the approval columns and $decides (the columns the decision covers) never change, and the maker
+        // never changes once set (trigger {table}_decided, compileApprovableDecided).
+        Blueprint::macro('approvable', function (array $decides = []): void {
             /** @var Blueprint $this */
             $this->foreignUuid('submitted_by_user_id')->nullable()->constrained('users')->restrictOnDelete();
             $this->timestampTz('submitted_at')->nullable();
@@ -537,6 +586,7 @@ final class BlueprintMacros
             $this->index('submitted_by_user_id');
             $this->index('decided_by_user_id');
             $this->checkConstraint('decision_complete', '(decision is null) = (decided_at is null) and (decision is null) = (decided_by_user_id is null)');
+            $this->addCommand('approvableDecided', ['decides' => $decides]);
         });
 
         // Makes the table insert-only (compileInsertOnly). Call it in Schema::create or later in Schema::table.

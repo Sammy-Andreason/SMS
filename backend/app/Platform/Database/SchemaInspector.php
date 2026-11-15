@@ -386,6 +386,34 @@ final class SchemaInspector
         return $problems;
     }
 
+    /**
+     * The column lists one of our triggers on $table records in its comment (BlueprintMacros::listsComment):
+     * approvable()'s `decides`, freezeRows()'s `changeable` and `settableOnce`. Null when $table has no enabled
+     * trigger $trigger, or it records no lists (made before they were recorded).
+     *
+     * @return array<string, list<string>>|null
+     */
+    public static function triggerLists(string $table, string $trigger): ?array
+    {
+        $comment = self::rows(
+            "select obj_description(t.oid, 'pg_trigger') as comment from pg_trigger t
+              where t.tgrelid = to_regclass(quote_ident(current_schema()) || '.' || quote_ident(?)) and t.tgname = ? and t.tgenabled <> 'D'",
+            [$table, $trigger],
+        )[0]['comment'] ?? null;
+        $lists = is_string($comment) ? json_decode($comment, true) : null;
+
+        if (! is_array($lists)) {
+            return null;
+        }
+
+        $read = [];
+        foreach ($lists as $name => $columns) {
+            $read[(string) $name] = is_array($columns) ? array_values(array_filter($columns, is_string(...))) : [];
+        }
+
+        return $read;
+    }
+
     /** A money column (ARCHITECTURE 3.2, N8): `amount` or `*_amount`. Its type and sign CHECK are check 4. */
     public static function isMoneyColumn(string $name): bool
     {

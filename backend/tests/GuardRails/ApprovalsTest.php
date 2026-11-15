@@ -8,6 +8,8 @@ use App\Platform\Approvals\ApprovalRefused;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Authorization\PermissionRegistry;
 use App\Platform\Authorization\Role;
+use App\Platform\Database\BlueprintMacros;
+use App\Platform\Database\SchemaInspector;
 use App\Platform\Identity\Models\User;
 use App\Platform\Money\Money;
 use App\Platform\Settings\Models\SchoolSetting;
@@ -101,8 +103,16 @@ function assertApprovalRules(string $class): void
     // The approvable() columns are on its table, and a real model never takes its maker or decider from input
     // (FixtureVoucher, a test fixture, fills its maker directly).
     $table = $document instanceof Model ? $document->getTable() : throw new LogicException("{$class} is no model");
-    expect(Schema::hasColumns($table, ['submitted_by_user_id', 'submitted_at', 'decided_by_user_id', 'decided_at', 'decision', 'decision_reason']))
+    expect(Schema::hasColumns($table, BlueprintMacros::APPROVAL_COLUMNS))
         ->toBeTrue("{$table} lacks the approvable() columns");
+
+    // A decided row keeps what was decided: the {table}_decided trigger is there, and a decision about an amount
+    // names the columns it covers.
+    $decides = SchemaInspector::triggerLists($table, $table.BlueprintMacros::DECIDED_SUFFIX)['decides'] ?? null;
+    expect($decides)->not->toBeNull("{$table} has no {$table}_decided trigger (approvable(decides: [...]))");
+    if ($document->approvalAmount() !== null) {
+        expect($decides)->not->toBeEmpty("{$class} has an approval amount, so approvable(decides: [...]) must list the columns the decision covers");
+    }
     if (! str_starts_with($class, 'Tests\\')) {
         foreach (['submitted_by_user_id', 'decided_by_user_id'] as $column) {
             expect($document->isFillable($column))->toBeFalse("{$class} lets {$column} be mass-assigned");

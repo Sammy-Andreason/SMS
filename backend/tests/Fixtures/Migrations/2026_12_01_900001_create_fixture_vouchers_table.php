@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\Schema;
 
 // Test-only tables for the approvals and the insert-only and freeze macros (fees plan A5):
 //  - fixture_vouchers: an approvable document with an amount, the guard's and the approvals dataset's fixture;
+//  - fixture_decided_refunds: approvable and frozen once paid, with an exit to void;
 //  - fixture_insert_only: insertOnly();
 //  - fixture_frozen: freezeRows() with settable-once void columns and a changeable status;
 //  - fixture_frozen_when: freezeRows() only once a row is published;
@@ -23,7 +24,18 @@ return new class extends Migration
             $table->tenant();
             $table->text('description');
             $table->money('amount', positive: true);
-            $table->approvable();
+            // The decision covers the amount; the description stays correctable after it.
+            $table->approvable(decides: ['amount']);
+        });
+
+        // An approvable document frozen once paid, whose status may then move only to void (as fee_refunds, C10b).
+        Schema::create('fixture_decided_refunds', function (Blueprint $table) {
+            $table->tenant();
+            $table->money('amount', positive: true);
+            $table->text('status');
+            $table->timestampTz('voided_at')->nullable();
+            $table->approvable(decides: ['amount']);
+            $table->freezeRows(settableOnce: ['voided_at'], changeable: ['status'], when: "old.status = 'paid'", exitTo: ['status' => ['void']]);
         });
 
         Schema::create('fixture_insert_only', function (Blueprint $table) {
@@ -81,7 +93,7 @@ return new class extends Migration
 
     public function down(): void
     {
-        foreach (['fixture_revoked_facts', 'fixture_loose_facts', 'fixture_frozen_kind', 'fixture_frozen_exit', 'fixture_frozen_when', 'fixture_frozen', 'fixture_insert_only', 'fixture_vouchers'] as $table) {
+        foreach (['fixture_revoked_facts', 'fixture_loose_facts', 'fixture_frozen_kind', 'fixture_frozen_exit', 'fixture_frozen_when', 'fixture_frozen', 'fixture_insert_only', 'fixture_decided_refunds', 'fixture_vouchers'] as $table) {
             Schema::dropIfExists($table);
         }
     }
