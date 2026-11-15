@@ -2,12 +2,18 @@
 
 declare(strict_types=1);
 
+use App\Platform\Authorization\Role;
 use App\Platform\Database\NotInTransaction;
 use App\Platform\Numbering\NumberFormat;
 use App\Platform\Numbering\Numbering;
+use App\Platform\Settings\Actions\SaveSetting;
+use App\Platform\Settings\Settings;
 use App\Platform\Tenancy\Models\School;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Validator;
+use Tests\Support\ActsInSchool;
+use Tests\Support\Fixtures;
 use Tests\Support\Numbers;
 
 it('numbers are gapless and per school', function (): void {
@@ -113,4 +119,49 @@ it('a counter can only step forward by one: never reset, skipped or deleted', fu
 
     // The trigger names no role, so the owner is held to the same step; the counter carries on where it was.
     expect(Numbers::next($school))->toBe(3);
+});
+
+it('lets a number pattern setting save exactly the patterns NumberFormat can apply', function (string $pattern): void {
+    $applies = true;
+    try {
+        NumberFormat::apply($pattern, 1, ['FY' => '2027']);
+    } catch (InvalidArgumentException) {
+        $applies = false;
+    }
+
+    expect(Validator::make(['value' => $pattern], ['value' => [NumberFormat::rule('FY')]])->passes())->toBe($applies, $pattern);
+})->with([
+    'the default receipt' => ['RCT-{FY}-{000000}'],
+    'no token' => ['JV-{0000}'],
+    'the run first' => ['{00}/{FY}'],
+    'no zero run' => ['RCT-{FY}'],
+    'two zero runs' => ['RCT-{000}-{000}'],
+    'an unknown token' => ['RCT-{YEAR}-{0000}'],
+    'a stray open brace' => ['RCT-{FY-{0000}'],
+    'a stray close brace' => ['RCT-FY}-{0000}'],
+    'nested braces' => ['RCT-{{0000}}'],
+    'empty braces' => ['RCT-{}-{0000}'],
+    'a zero run with a letter' => ['RCT-{000A}'],
+    'a trailing line break' => ["RCT-{0000}\n"],
+    'plain text' => ['RECEIPT'],
+]);
+
+it('refuses to save a number pattern setting that could not number a document', function (): void {
+    Fixtures::enableSwitchableModules();
+    $school = School::factory()->create();
+    $admin = ActsInSchool::userWithRole($school, Role::SchoolAdmin);
+    $save = function (string $pattern) use ($school, $admin): void {
+        try {
+            ActsInSchool::signedIn($school, $admin);
+            app(SaveSetting::class)->handle('annex.receipt_format', $pattern);
+        } finally {
+            ActsInSchool::none();
+        }
+    };
+
+    expect(refusedWith(fn () => $save('ANX-{FY}')))->toBe('annex.receipt_format|settings.invalid')
+        ->and(refusedWith(fn () => $save('ANX-{FY}-{0000')))->toBe('annex.receipt_format|settings.invalid');
+
+    $save('ANX/{FY}/{00000}');
+    expect(inSchool($school, fn () => NumberFormat::apply(app(Settings::class)->string('annex.receipt_format'), 7, ['FY' => '2027'])))->toBe('ANX/2027/00007');
 });

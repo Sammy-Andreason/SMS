@@ -16,6 +16,20 @@ use InvalidArgumentException;
  */
 final class NumberFormat
 {
+    /**
+     * The validation rule of a number pattern setting (`ledger.journal.format`, `fees.receipt.format`, ...): it
+     * passes exactly the patterns apply() can apply with $tokens given (one zero run, no other token, no stray
+     * brace), so one bad save can never stop every document of a school. A `regex:` rule, so a manifest's string
+     * rules can hold it; put it in the rules array, never in a `|` list.
+     */
+    public static function rule(string ...$tokens): string
+    {
+        $text = '[^{}]*';
+        $named = $tokens === [] ? '' : '(?:\\{(?:'.implode('|', array_map(fn (string $token): string => preg_quote($token, '/'), $tokens)).')\\}'.$text.')*';
+
+        return 'regex:/^'.$text.$named.'\\{0+\\}'.$text.$named.'\\z/u';
+    }
+
     /** @param  array<string, string>  $tokens */
     public static function apply(string $pattern, int $number, array $tokens): string
     {

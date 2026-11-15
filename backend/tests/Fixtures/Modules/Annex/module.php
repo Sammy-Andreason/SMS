@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Platform\Numbering\NumberFormat;
 use Tests\Fixtures\Modules\Annex\AnnexReadiness;
 use Tests\Fixtures\Modules\Annex\AnnexServiceProvider;
 
@@ -30,6 +31,8 @@ return [
         'annex.starts_on' => ['type' => 'date', 'default' => null, 'nullable' => true],
         'annex.seat_cap' => ['type' => 'int', 'default' => null, 'nullable' => true],
         'annex.top_up' => ['type' => 'money', 'default' => null, 'nullable' => true],
+        // A document number pattern (as fees.receipt.format): only one NumberFormat can apply may be saved.
+        'annex.receipt_format' => ['type' => 'string', 'default' => 'ANX-{FY}-{0000}', 'rules' => ['required', NumberFormat::rule('FY')]],
     ],
     'switch' => [
         'requires' => ['anchor'],
