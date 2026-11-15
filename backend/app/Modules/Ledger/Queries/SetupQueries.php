@@ -17,4 +17,14 @@ final class SetupQueries
     {
         return DB::table('document_counters')->where('counter_key', self::JOURNAL_COUNTER)->exists();
     }
+
+    /**
+     * Takes the school's financial-years lock for the rest of the transaction (a transaction-scoped advisory lock):
+     * every create of a year (CreateFiscalYear, so EnsureNextFiscalYear and Books setup) and the reset of Books
+     * setup take it first, so a reset never misses a year the nightly job is making.
+     */
+    public static function lockFiscalYears(string $schoolId): void
+    {
+        DB::select('select pg_advisory_xact_lock(hashtext(?))', ['fiscal_years:'.$schoolId]);
+    }
 }

@@ -81,7 +81,7 @@ final readonly class SaveSetting
      * checked: for a platform owner's reset run from the console (ledger:reset-books), never from a screen. Audited
      * as the row's delete, with $reason. Nothing stored writes nothing.
      */
-    public function clear(string $key, ?string $reason = null): void
+    public function clearForReset(string $key, ?string $reason = null): void
     {
         $school = $this->current->require();
         $this->settings->definition($key);

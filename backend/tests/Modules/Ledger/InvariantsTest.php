@@ -8,6 +8,7 @@ use App\Modules\Ledger\Actions\CreateFiscalYear;
 use App\Modules\Ledger\Actions\ReopenPeriod;
 use App\Modules\Ledger\Contracts\AccountType;
 use App\Modules\Ledger\Contracts\PartyKind;
+use App\Modules\Ledger\Contracts\Side;
 use App\Modules\Ledger\JournalKind;
 use App\Modules\Ledger\Models\AccountMapping;
 use App\Modules\Ledger\Models\FiscalPeriod;
@@ -28,6 +29,7 @@ use Illuminate\Support\Str;
 use Tests\Support\ActsInSchool;
 use Tests\Support\LedgerChart;
 use Tests\Support\Money\ChecksBooksAfterEach;
+use Tests\Support\Postings;
 use Tests\Support\RaceConnection;
 use Tests\Support\RaceHolder;
 
@@ -334,6 +336,22 @@ it('refuses a line on accumulated surplus outside an opening journal or the reve
     runDeferredChecks();
 
     expect(JournalLine::query()->where('account_id', LedgerChart::account('3100')->id)->count())->toBe(2);
+});
+
+it('keeps an account\'s system key from the day it is made, so 3100 cannot lose its key before the opening', function (): void {
+    booksOf(School::factory()->create());
+    $surplus = LedgerChart::account('3100');
+
+    // The probe: with its key cleared before any journal, a normal journal to 3100 would pass the Poster and the
+    // lines trigger, which both find accumulated surplus by its key. So a key, once set, never changes or goes.
+    expectViolation(fn () => $surplus->fresh()?->forceFill(['system_key' => null])->save(), 'ledger_accounts_system_key');
+    expectViolation(fn () => $surplus->fresh()?->forceFill(['system_key' => 'tests.other'])->save(), 'ledger_accounts_system_key');
+    expectViolation(fn () => LedgerChart::account('1000')->forceFill(['system_key' => null])->save(), 'ledger_accounts_system_key');
+    expect(refusedWith(fn () => Postings::post(Postings::request([Postings::line('3900', Side::Debit, 100), Postings::line('3100', Side::Credit, 100)]))))->toBe('form|ledger.surplus_opening_only');
+
+    // An account with no key may be given one (the template sets them when it makes the accounts).
+    LedgerChart::account('1300')->forceFill(['system_key' => 'tests.given'])->save();
+    expect(LedgerChart::account('1300')->system_key)->toBe('tests.given');
 });
 
 it('keeps a posted account\'s system key, and the account a mapping points at once it has lines', function (): void {

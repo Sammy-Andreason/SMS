@@ -56,6 +56,14 @@ final class ArchitectureRules
     private const array DB_METHODS_ALLOWED_IN_MODULES = ['transaction', 'afterCommit'];
 
     /** Query-builder writes: they fire no model events, so they skip the audit and the login reconciliation. */
+    /** The Action that resets Books setup, and its file (it may use the Platform reset methods). */
+    private const string RESET_ACTION = 'App\\Modules\\Ledger\\Actions\\ResetBooksSetup';
+
+    private const string RESET_ACTION_FILE = 'app/Modules/Ledger/Actions/ResetBooksSetup.php';
+
+    /** The Platform methods a reset uses, which check no permission. */
+    private const array RESET_METHODS = ['clearForReset', 'forgetAtReset'];
+
     private const array QUERY_WRITE_METHODS = ['update', 'delete', 'insert', 'upsert', 'insertOrIgnore', 'increment', 'decrement', 'truncate'];
 
     /** @var list<string> */
@@ -804,6 +812,44 @@ final class ArchitectureRules
             foreach ($file->references() as $reference) {
                 if (in_array($reference['name'], self::POSTER_CLASSES, true)) {
                     $problems[] = "{$file->path}:{$reference['line']} calls the Poster from {$place}; post from an Action";
+                }
+            }
+        }
+
+        return array_values(array_unique($problems));
+    }
+
+    /**
+     * A module's setup is reset only by the platform owner at the console (Phase B review I7): ResetBooksSetup is used
+     * only from a Console directory, and SaveSetting::clearForReset() and SwitchModule::forgetAtReset(), which check no
+     * permission, are called only from a Console directory or a reset Action (an Actions/Reset*.php). Their own
+     * definitions aside, any other use is reported.
+     *
+     * @param  list<SourceFile>  $files  every file under app/
+     * @return list<string>
+     */
+    public static function resetCallers(array $files): array
+    {
+        $problems = [];
+
+        foreach ($files as $file) {
+            $segments = explode('/', $file->path);
+            $console = in_array('Console', $segments, true);
+            $resetAction = in_array('Actions', $segments, true) && str_starts_with(basename($file->path), 'Reset');
+
+            if (! $console && $file->path !== self::RESET_ACTION_FILE) {
+                foreach ($file->references() as $reference) {
+                    if ($reference['name'] === self::RESET_ACTION) {
+                        $problems[] = "{$file->path}:{$reference['line']} uses ".self::RESET_ACTION.'; only a console command may reset a setup';
+                    }
+                }
+            }
+
+            if (! $console && ! $resetAction) {
+                foreach ($file->methodCalls() as $call) {
+                    if (in_array($call['method'], self::RESET_METHODS, true)) {
+                        $problems[] = "{$file->path}:{$call['line']} calls {$call['method']}(); only a console command or a reset Action may";
+                    }
                 }
             }
         }

@@ -26,17 +26,18 @@ use Illuminate\Contracts\Container\Container;
 /**
  * Takes the current school's books back to the state before Books setup (Phase B review I7), for a start month or
  * switch-over date mistyped before go-live: the financial years and their months, the chart and its mappings, the
- * switch-over date (SaveSetting::clear) and the ledger's module switch (SwitchModule::forgetAtReset, so setup
+ * switch-over date (SaveSetting::clearForReset) and the ledger's module switch (SwitchModule::forgetAtReset, so setup
  * switches it on again, R2) are removed, each audited as its own delete, and the whole as `ledger.books.reset` with
  * $reason, in the school's log and the platform owner's. Run by the platform owner from the console only
- * (ledger:reset-books); it checks no permission, and no screen calls it.
+ * (ledger:reset-books): it refuses outside the console (`ledger.books.reset.console_only`) and checks no permission,
+ * and an architecture rule keeps it, SaveSetting::clearForReset and SwitchModule::forgetAtReset to console commands.
  *
  * Refused unless Books setup is complete (`ledger.books.not_set_up`); while any journal exists or the journal
  * counter has handed out a number (`ledger.books.reset.posted`); while any month has been closed, since its events
  * are insert-only and keep the month (`ledger.books.reset.months_closed`); while a module's AccountUsage uses an
  * account (`ledger.books.reset.accounts_in_use`); while a module that requires the ledger has a switch row
  * (`settings.module.required_by`); and with a blank reason (`reason`, `ledger.books.reset.reason_required`). Every
- * month is locked FOR UPDATE first, so a posting in progress (FOR SHARE on its month) either commits before the
+ * month is locked FOR UPDATE first, after the school's financial-years lock (SetupQueries::lockFiscalYears), so a posting in progress (FOR SHARE on its month) either commits before the
  * checks, and is seen, or waits and then finds no month.
  *
  * A delete of rows despite O12: those rows are setup (Config and Master) that no journal ever used, removed only
@@ -65,7 +66,14 @@ final readonly class ResetBooksSetup
             throw new FieldError('reason', 'ledger.books.reset.reason_required');
         }
 
+        if (! app()->runningInConsole()) {
+            throw new FieldError('form', 'ledger.books.reset.console_only');
+        }
+
         Transactions::run(function () use ($school, $reason): void {
+            // The years' lock first, as every create of a year takes it: a year the nightly job is making is
+            // committed and seen, or waits for this. Then the months, which a posting holds FOR SHARE.
+            SetupQueries::lockFiscalYears($school->id);
             $periods = FiscalPeriod::query()->lockForUpdate()->get();
 
             $switchOver = $this->books->switchOverDate() ?? throw new FieldError('form', 'ledger.books.not_set_up');
@@ -97,7 +105,7 @@ final readonly class ResetBooksSetup
                 $row->withAuditReason($reason);
                 $row->delete();
             }
-            $this->saveSetting->clear(LedgerBooksSetup::SWITCH_OVER_DATE, $reason);
+            $this->saveSetting->clearForReset(LedgerBooksSetup::SWITCH_OVER_DATE, $reason);
 
             $this->audit->record(self::AUDIT, before: $before, reason: $reason);
             $this->audit->recordPlatform(self::AUDIT, $school->id, before: $before, reason: $reason);

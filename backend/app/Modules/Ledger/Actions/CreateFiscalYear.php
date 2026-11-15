@@ -6,6 +6,7 @@ namespace App\Modules\Ledger\Actions;
 
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\Models\FiscalYear;
+use App\Modules\Ledger\Queries\SetupQueries;
 use App\Platform\Database\Transactions;
 use App\Platform\Database\Violation;
 use App\Platform\Http\FieldError;
@@ -20,7 +21,8 @@ use Illuminate\Database\QueryException;
  * covered, or a create that meets another at the no-overlap constraint, is FiscalYearAlreadyMade; a start after a
  * gap is refused as not next.
  *
- * It checks no permission: EnsureNextFiscalYear calls it from a job. Books setup (B6) checks ledger.setup.manage.
+ * It takes the school's financial-years lock first (SetupQueries::lockFiscalYears), as ResetBooksSetup does, so the
+ * two never cross. It checks no permission: EnsureNextFiscalYear calls it from a job. Books setup (B6) checks ledger.setup.manage.
  */
 final readonly class CreateFiscalYear
 {
@@ -33,7 +35,7 @@ final readonly class CreateFiscalYear
 
     public function handle(CarbonImmutable $startsOn): FiscalYear
     {
-        $this->current->require();
+        $school = $this->current->require();
         $start = $startsOn->startOfDay();
 
         if ($start->day !== 1) {
@@ -41,7 +43,8 @@ final readonly class CreateFiscalYear
         }
 
         try {
-            return Transactions::run(function () use ($start): FiscalYear {
+            return Transactions::run(function () use ($school, $start): FiscalYear {
+                SetupQueries::lockFiscalYears($school->id);
                 $latest = FiscalYear::query()->orderByDesc('ends_on')->first();
                 if ($latest !== null && ! $start->isSameDay($latest->ends_on->addDay())) {
                     throw $start->lessThanOrEqualTo($latest->ends_on) ? FiscalYearAlreadyMade::notNext() : new FieldError('starts_on', 'ledger.fiscal_year.not_next');

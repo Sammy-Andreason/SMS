@@ -730,6 +730,28 @@ it('lets only the Ledger module reference Journal and JournalLine', function ():
     ]);
 });
 
+it('resets a module\'s setup only from a console command', function (): void {
+    expect(ArchitectureRules::resetCallers(appFiles()))->toBe([]);
+
+    $caught = ArchitectureRules::resetCallers([
+        // The console commands may, and the reset Action may use the two Platform pieces.
+        SourceFile::snippet('app/Modules/Ledger/Console/ResetBooksSetupCommand.php', 'namespace App\Modules\Ledger\Console; use App\Modules\Ledger\Actions\ResetBooksSetup; class C { function f(ResetBooksSetup $r) { $r->handle("x"); } }'),
+        SourceFile::snippet('app/Modules/Ledger/Actions/ResetBooksSetup.php', 'namespace App\Modules\Ledger\Actions; class ResetBooksSetup { function f($s, $m) { $s->clearForReset("k"); $m->forgetAtReset("ledger"); } }'),
+        // Anywhere else is refused: a screen, a controller, another Action, a job.
+        SourceFile::snippet('app/Modules/Ledger/Livewire/BooksSetup.php', 'namespace App\Modules\Ledger\Livewire; use App\Modules\Ledger\Actions\ResetBooksSetup; class B { function f() { app(ResetBooksSetup::class)->handle("x"); } }'),
+        SourceFile::snippet('app/Platform/Settings/Http/Reset.php', 'namespace App\Platform\Settings\Http; class R { function f($s) { $s->clearForReset("k"); } }'),
+        SourceFile::snippet('app/Modules/Fees/Actions/StopFees.php', 'namespace App\Modules\Fees\Actions; class S { function f($m) { $m->forgetAtReset("fees"); } }'),
+        SourceFile::snippet('app/Modules/Ledger/Jobs/Tidy.php', 'namespace App\Modules\Ledger\Jobs; class T { function f() { return \App\Modules\Ledger\Actions\ResetBooksSetup::class; } }'),
+    ]);
+
+    expect($caught)->toBe([
+        'app/Modules/Ledger/Livewire/BooksSetup.php:1 uses App\Modules\Ledger\Actions\ResetBooksSetup; only a console command may reset a setup',
+        'app/Platform/Settings/Http/Reset.php:1 calls clearForReset(); only a console command or a reset Action may',
+        'app/Modules/Fees/Actions/StopFees.php:1 calls forgetAtReset(); only a console command or a reset Action may',
+        'app/Modules/Ledger/Jobs/Tidy.php:1 uses App\Modules\Ledger\Actions\ResetBooksSetup; only a console command may reset a setup',
+    ]);
+});
+
 it('calls the Poster from Actions only, never from Http, Livewire, a listener or anywhere else', function (): void {
     expect(ArchitectureRules::posterCallers(appFiles()))->toBe([]);
 

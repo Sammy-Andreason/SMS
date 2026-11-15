@@ -919,6 +919,7 @@
     "ledger.books.reset.posted": "Something is already posted in these books, so their setup cannot be reset.",
     "ledger.books.reset.months_closed": "A month of these books has been closed, so their setup cannot be reset.",
     "ledger.books.reset.accounts_in_use": "An account of these books is in use by another module, so their setup cannot be reset.",
+    "ledger.books.reset.console_only": "The books setup is reset only by the platform owner, from the console.",
     "ledger.books.reset.confirm": "Reset the books setup of :school? Its financial years, chart of accounts and switch-over date are removed.",
     "ledger.books.reset.usage": "Pass --school=<slug> and --reason=\"...\".",
     "ledger.books.reset.done": "The books setup is reset. The accountant can set up the books again.",

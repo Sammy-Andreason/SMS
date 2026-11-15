@@ -207,7 +207,7 @@ it('refuses null for a setting that is not nullable: as a default and as a save'
     expect(refusedWith(fn () => saveSettingIn($a, 'annex.starts_on', '1 March')))->toBe('annex.starts_on|settings.invalid');
 });
 
-it('keeps a write-once setting once it holds a value, until clear() takes it back to its default', function (): void {
+it('keeps a write-once setting once it holds a value, until clearForReset() takes it back to its default', function (): void {
     Fixtures::enableSwitchableModules();
     [$a] = twoSchools();
     $read = fn (): ?string => inSchool($a, fn (): ?string => app(Settings::class)->dateOrNull('annex.opened_on')?->toDateString());
@@ -220,8 +220,8 @@ it('keeps a write-once setting once it holds a value, until clear() takes it bac
         ->and(refusedWith(fn () => saveSettingIn($a, 'annex.opened_on', null)))->toBe('annex.opened_on|settings.write_once')
         ->and($read())->toBe('2027-01-01');
 
-    // clear() (a platform owner's reset, from the console) removes the stored row, audited with its reason.
-    inSchool($a, fn () => app(SaveSetting::class)->clear('annex.opened_on', 'Typed the wrong year'));
+    // clearForReset() (a platform owner's reset, from the console) removes the stored row, audited with its reason.
+    inSchool($a, fn () => app(SaveSetting::class)->clearForReset('annex.opened_on', 'Typed the wrong year'));
     app()->forgetScopedInstances();
     expect($read())->toBeNull()
         ->and(inSchool($a, fn (): int => SchoolSetting::query()->where('key', 'annex.opened_on')->count()))->toBe(0)
@@ -230,7 +230,7 @@ it('keeps a write-once setting once it holds a value, until clear() takes it bac
     expect($read())->toBe('2026-01-01');
 
     // Clearing what was never stored writes nothing; a manifest's writeOnce must be a bool.
-    inSchool($a, fn () => app(SaveSetting::class)->clear('annex.starts_on'));
+    inSchool($a, fn () => app(SaveSetting::class)->clearForReset('annex.starts_on'));
     expect(fn () => SettingDefinition::fromArray('good.x', ['type' => 'date', 'default' => null, 'writeOnce' => 'yes']))->toThrow(InvalidSettingValue::class, 'writeOnce must be true or false')
         ->and(SettingDefinition::fromArray('good.x', ['type' => 'date', 'default' => null, 'nullable' => true, 'writeOnce' => true])->writeOnce)->toBeTrue()
         ->and(SettingDefinition::fromArray('good.x', ['type' => 'date', 'default' => null, 'nullable' => true])->writeOnce)->toBeFalse();

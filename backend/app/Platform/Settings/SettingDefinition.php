@@ -17,7 +17,7 @@ use Illuminate\Support\Facades\Validator;
  * and the plain readers never return one, so a money limit is never silently absent.
  *
  * A `writeOnce` setting, once it holds a value, keeps it: SaveSetting refuses any other value, null included (the
- * switch-over date, which the books are dated from). Only SaveSetting::clear(), a platform owner's reset, takes it
+ * switch-over date, which the books are dated from). Only SaveSetting::clearForReset(), a platform owner's reset, takes it
  * back to its default.
  */
 final readonly class SettingDefinition

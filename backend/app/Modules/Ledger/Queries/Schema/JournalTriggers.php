@@ -114,6 +114,28 @@ final class JournalTriggers
         Triggers::drop('ledger_account_mappings', 'ledger_account_mappings_posted');
     }
 
+    /**
+     * Before an account changes: a system key, once set, never changes or goes, lines or not (ApplyChartTemplate sets
+     * it on insert; an account with none may be given one). The Poster and the lines trigger find accumulated
+     * surplus by its key, so a 3100 whose key was cleared before the opening journal would take a normal journal.
+     */
+    public static function createSystemKeyGuard(): void
+    {
+        Triggers::install('ledger_accounts', 'ledger_accounts_system_key', 'before update', 'begin
+                '.Triggers::checks([[
+            'old.system_key is not null and new.system_key is distinct from old.system_key',
+            'ledger_accounts_system_key: an account keeps its system key once it has one',
+        ]]).'
+                return new;
+            end');
+    }
+
+    /** Removes createSystemKeyGuard's trigger (for its migration's down()). */
+    public static function dropSystemKeyGuard(): void
+    {
+        Triggers::drop('ledger_accounts', 'ledger_accounts_system_key');
+    }
+
     /** Removes createPostedAccountGuard's trigger (for its migration's down()). */
     public static function dropPostedAccountGuard(): void
     {
