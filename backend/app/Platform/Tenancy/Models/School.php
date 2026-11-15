@@ -21,6 +21,7 @@ use Illuminate\Database\Eloquent\Model;
  * @property string $currency
  * @property string|null $logo_path
  * @property bool $is_active
+ * @property int|null $sms_monthly_cap the owner's monthly SMS cap; null is the default rate (SmsUsage::cap)
  */
 #[Fillable(['name', 'slug', 'timezone', 'currency', 'logo_path', 'is_active'])]
 #[UseFactory(SchoolFactory::class)]
@@ -41,6 +42,7 @@ class School extends Model
     {
         return [
             'is_active' => 'boolean',
+            'sms_monthly_cap' => 'integer',
         ];
     }
 }

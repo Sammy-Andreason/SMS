@@ -51,7 +51,8 @@ it('allows only the five named SECURITY DEFINER functions', function () {
 
     expect($names->diff(DefinerFunctions::ALLOWED))->toBeEmpty();
     expect(DefinerFunctions::ALLOWED)->toHaveCount(5);
-    expect(DefinerFunctions::LOOKUP_TABLES)->toHaveCount(5);
+    // What the five read: the identity tables, support grants, and the SMS meter (fees A6).
+    expect(DefinerFunctions::LOOKUP_TABLES)->toBe(['staff', 'guardians', 'students', 'school_logins', 'support_grants', 'sms_usage_monthly']);
 });
 
 it('has exactly the five allowed definer functions now', function () {
@@ -77,8 +78,21 @@ it('lets sms_definer read exactly the users columns owner_usage_counts needs', f
 it('gives the owner functions counts and grant times only', function () {
     $columns = fn (string $function): array => dbStrings('select unnest(proargnames)::text from pg_proc where proname = ? and prosecdef', [$function]);
 
-    expect($columns('owner_usage_counts'))->toBe(['school_id', 'students', 'staff', 'active_users'])
+    expect($columns('owner_usage_counts'))->toBe(['school_id', 'students', 'staff', 'active_users', 'sms_sent'])
         ->and($columns('support_grants_active'))->toBe(['school_id', 'expires_at']);
+});
+
+it('accepts the changed owner_usage_counts signature and still has exactly five functions', function () {
+    // One overload only: recreating it with sms_sent dropped the four-column version.
+    expect(overloadsOf('owner_usage_counts'))->toBe(['owner_usage_counts()'])
+        ->and(dbStrings("select pg_get_function_result('owner_usage_counts'::regproc)"))
+        ->toBe(['TABLE(school_id uuid, students bigint, staff bigint, active_users bigint, sms_sent bigint)'])
+        ->and(dbStrings("select proname::text from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and prosecdef and proname not like 'fixture\\_%'"))
+        ->toHaveCount(5)
+        ->and(DefinerFunctions::ALLOWED)->toHaveCount(5);
+
+    // The meter it reads carries the definer_lookup policy, and the function sees every school's month through it.
+    expect(dbStrings("select policyname::text from pg_policies where tablename = 'sms_usage_monthly' order by 1"))->toBe(['definer_lookup', 'tenant_isolation']);
 });
 
 it('refuses to create a function or lookup outside the allow-lists', function () {
@@ -159,13 +173,13 @@ it('keeps the table owner filtered when reading directly with no school', functi
     });
 });
 
-it('lets sms_definer read only the schools columns the identity functions need', function () {
-    $can = fn (string $column): bool => dbRow("select has_column_privilege('sms_definer', 'schools', ?, 'select') as ok", [$column])['ok'] === true;
+it('lets sms_definer read only the schools columns the definer functions need', function () {
+    // Every column of schools, asked one by one (as for users): id and is_active for the identity and support
+    // functions, timezone for owner_usage_counts' "this month" (sms_sent).
+    $readable = dbStrings("select attname::text from pg_attribute where attrelid = 'public.schools'::regclass and attnum > 0 and not attisdropped
+        and has_column_privilege('sms_definer', 'public.schools', attname, 'select') order by 1");
 
-    expect($can('id'))->toBeTrue()
-        ->and($can('is_active'))->toBeTrue()
-        ->and($can('name'))->toBeFalse()
-        ->and($can('slug'))->toBeFalse();
+    expect($readable)->toBe(['id', 'is_active', 'timezone']);
     expect(dbRow("select has_table_privilege('sms_definer', 'schools', 'select') as ok")['ok'])->toBeFalse();
     expect(dbRow("select has_table_privilege('sms_definer', 'users', 'select') as ok")['ok'])->toBeFalse();
 });

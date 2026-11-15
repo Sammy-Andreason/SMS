@@ -34,8 +34,8 @@ final class SchemaInspector
 
     public const array CONTACT_INDEX_COLUMNS = ['email', 'phone'];
 
-    /** Log tables nothing may reference by foreign key (check 8): the three named in ARCHITECTURE 9. A prefix such as platform_ or fixture_ still matches. */
-    private const string LOG_TABLE_PATTERN = '/(^|_)(notifications|audit_events|attendance_mark_events)$/';
+    /** Log tables nothing may reference by foreign key (check 8): the three named in ARCHITECTURE 9, and the notification log. A prefix such as platform_ or fixture_ still matches. */
+    private const string LOG_TABLE_PATTERN = '/(^|_)(notifications|notification_deliveries|audit_events|attendance_mark_events)$/';
 
     /** The role the application connects as: it owns nothing and gets the grants each table allows. */
     public const string APP_ROLE = 'sms_app';

@@ -29,8 +29,8 @@ final class DefinerFunctions
         'owner_usage_counts',
     ];
 
-    /** Tables that may carry a `definer_lookup` policy. Task 15 adds what `owner_usage_counts` reads. */
-    public const array LOOKUP_TABLES = ['staff', 'guardians', 'students', 'school_logins', 'support_grants'];
+    /** Tables that may carry a `definer_lookup` policy: what the five functions read (sms_usage_monthly: fees A6). */
+    public const array LOOKUP_TABLES = ['staff', 'guardians', 'students', 'school_logins', 'support_grants', 'sms_usage_monthly'];
 
     /**
      * Creates the function, replacing every existing overload of that name: a changed signature must not leave

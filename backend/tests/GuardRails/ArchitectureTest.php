@@ -702,6 +702,20 @@ it('catches the school_logins table named outside Platform\\Identity and Platfor
     expect($problems)->not->toContain('Migrations');
 });
 
+it('uses SmsSender only in Platform Notifications and Identity', function (): void {
+    expect(ArchitectureRules::smsSenderUse(appFiles()))->toBe([]);
+
+    $problems = ArchitectureRules::smsSenderUse([
+        SourceFile::snippet('app/Modules/People/A.php', 'namespace App\Modules\People; use App\Platform\Identity\Sms\SmsSender; class A { function f(SmsSender $s) {} }'),
+        SourceFile::snippet('app/Platform/Settings/B.php', 'namespace App\Platform\Settings; class B { function f() { return app(\App\Platform\Identity\Sms\SmsSender::class); } }'),
+        SourceFile::snippet('app/Platform/Notifications/Ok.php', 'namespace App\Platform\Notifications; use App\Platform\Identity\Sms\SmsSender; class Ok { function f(SmsSender $s) {} }'),
+        SourceFile::snippet('app/Platform/Identity/Ok.php', 'namespace App\Platform\Identity; use App\Platform\Identity\Sms\SmsSender; class Ok { function f(SmsSender $s) {} }'),
+    ]);
+
+    expect(implode("\n", $problems))->toContain('app/Modules/People/A.php:1 uses SmsSender', 'app/Platform/Settings/B.php:1 uses SmsSender')
+        ->and(implode("\n", $problems))->not->toContain('Ok.php');
+});
+
 it('keeps Platform from importing anything in Modules', function (): void {
     expect(ArchitectureRules::platformImportsModules(SourceFile::cached(['app/Platform'])))->toBe([]);
 });

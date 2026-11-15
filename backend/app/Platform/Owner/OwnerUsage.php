@@ -12,12 +12,12 @@ use Illuminate\Support\Facades\DB;
  */
 final class OwnerUsage
 {
-    /** @return array<string, array{students: int, staff: int, active_users: int}> school id => counts */
+    /** @return array<string, array{students: int, staff: int, active_users: int, sms_sent: int}> school id => counts */
     public function all(): array
     {
         $usage = [];
 
-        foreach (DB::select('select school_id, students, staff, active_users from owner_usage_counts()') as $row) {
+        foreach (DB::select('select school_id, students, staff, active_users, sms_sent from owner_usage_counts()') as $row) {
             if (! is_object($row) || ! is_string($row->school_id ?? null)) {
                 continue;
             }
@@ -26,6 +26,7 @@ final class OwnerUsage
                 'students' => self::count($row, 'students'),
                 'staff' => self::count($row, 'staff'),
                 'active_users' => self::count($row, 'active_users'),
+                'sms_sent' => self::count($row, 'sms_sent'),
             ];
         }
 

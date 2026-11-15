@@ -64,6 +64,17 @@ final class Fixtures
         'provider' => GoodServiceProvider::class,
     ];
 
+    /** The fixture module behind the Notifier tests: one SMS type and one email type (no email channel yet). */
+    public const array NOTICES_MANIFEST = [
+        'key' => 'notice',
+        'tier' => 'feature',
+        'notifications' => [
+            'notice.reminder' => ['channels' => ['sms']],
+            'notice.letter' => ['channels' => ['email']],
+        ],
+        'provider' => GoodServiceProvider::class,
+    ];
+
     /** The container key of the fixture manifests bound in this application. */
     private const string BOUND = 'tests.fixture_manifests';
 
@@ -151,6 +162,18 @@ final class Fixtures
         putenv('FIXTURES=1');
 
         self::bindManifests([ModuleManifest::fromArray(self::VOUCHERS_MANIFEST)]);
+    }
+
+    /** The notice fixture module (NOTICES_MANIFEST) beside the real ones, for this test's application only. */
+    public static function enableNotifications(): void
+    {
+        if (! app()->runningUnitTests()) {
+            throw new LogicException('Fixtures can only be enabled while running tests.');
+        }
+
+        putenv('FIXTURES=1');
+
+        self::bindManifests([ModuleManifest::fromArray(self::NOTICES_MANIFEST)]);
     }
 
     /**

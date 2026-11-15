@@ -176,6 +176,7 @@ function modelLessTenantTables(): array
 {
     return [
         'document_counters' => fn (School $school): array => ['school_id' => $school->id, 'counter_key' => 'guard.rail', 'scope' => '2027'],
+        'sms_usage_monthly' => fn (School $school): array => ['school_id' => $school->id, 'month' => '2027-01-01', 'count' => 3],
     ];
 }
 

@@ -10,13 +10,18 @@ use App\Platform\Authorization\Role;
 use App\Platform\Identity\Livewire\OtpLogin;
 use App\Platform\Identity\LoginCodeService;
 use App\Platform\Identity\Models\User;
+use App\Platform\Money\Money;
+use App\Platform\Notifications\SmsUsage;
 use App\Platform\Owner\Actions\CreateSchool;
+use App\Platform\Owner\Actions\SetSmsCap;
 use App\Platform\Owner\Livewire\CreateSchool as CreateSchoolForm;
 use App\Platform\Owner\Livewire\Schools;
 use App\Platform\Owner\OwnerUsage;
 use App\Platform\Owner\SupportGrantsActive;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
+use App\Platform\Tenancy\SchoolClock;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -195,8 +200,8 @@ it('shows usage counts but no student names', function (): void {
 
     $usage = app(OwnerUsage::class)->all();
 
-    expect($usage[$a->id])->toBe(['students' => 2, 'staff' => 3, 'active_users' => 1])
-        ->and($usage[$b->id])->toBe(['students' => 0, 'staff' => 0, 'active_users' => 0]);
+    expect($usage[$a->id])->toBe(['students' => 2, 'staff' => 3, 'active_users' => 1, 'sms_sent' => 0])
+        ->and($usage[$b->id])->toBe(['students' => 0, 'staff' => 0, 'active_users' => 0, 'sms_sent' => 0]);
 
     $page = ownerSchoolsPage($owner);
     // The row's cells as text: name, address, status, then students, staff and active users.
@@ -298,4 +303,88 @@ it('answers a school that loses a race for its slug as slug_taken, writing nothi
         ->toBe('slug|owner.school.slug_taken');
     expect($raced)->toBeTrue()
         ->and(PlatformAuditEvent::query()->count())->toBe(0);
+});
+
+/** The row's cells as text, whitespace collapsed. */
+function ownerRowText(string $page, School $school): string
+{
+    return trim((string) preg_replace('/\s+/', ' ', html_entity_decode(strip_tags(tableRowOf($page, $school->id)), ENT_QUOTES | ENT_HTML5)));
+}
+
+it('the owner panel shows SMS sent', function (): void {
+    [$a, $b] = twoSchools();
+    $owner = platformOwner();
+    inSchool($a, function (): void {
+        $usage = app(SmsUsage::class);
+        $now = app(SchoolClock::class)->now();
+        DB::transaction(function () use ($usage, $now): void {
+            $usage->record(5, Money::chhetrum(100), $now);
+            $usage->record(2, Money::zero(), $now);
+            // Last month is not this month's count.
+            $usage->record(40, Money::zero(), $usage->monthOf($now)->subDay());
+        });
+    });
+
+    $usage = app(OwnerUsage::class)->all();
+    expect($usage[$a->id]['sms_sent'])->toBe(7)
+        ->and($usage[$b->id]['sms_sent'])->toBe(0);
+
+    $page = ownerSchoolsPage($owner);
+    expect($page)->toContain(e(__('owner.schools.sms_sent')))
+        ->and(ownerRowText($page, $a))->toContain('Active 0 0 0 7')
+        ->and(ownerRowText($page, $b))->toContain('Active 0 0 0 0');
+});
+
+it('the owner sets a school\'s SMS cap, audited in platform_audit_events', function (): void {
+    [$a] = twoSchools();
+    $owner = platformOwner();
+
+    // The row action opens the cap editor for that school.
+    http()->actingAs($owner);
+    $snapshot = LivewireHttp::snapshot(http()->get('/owner'));
+    $opened = LivewireHttp::call($snapshot, 'askRowAction', ['sms_cap', $a->id])->assertOk()->assertSee(__('owner.sms_cap.title'));
+    $snapshot = LivewireHttp::nextSnapshot($opened);
+
+    $refused = LivewireHttp::call($snapshot, 'saveSmsCap', [], ['cap' => 'many'])->assertOk()->assertSee(__('owner.sms_cap.invalid'));
+    expect($a->refresh()->sms_monthly_cap)->toBeNull();
+
+    LivewireHttp::call(LivewireHttp::nextSnapshot($refused), 'saveSmsCap', [], ['cap' => '500'])->assertOk();
+
+    expect($a->refresh()->sms_monthly_cap)->toBe(500);
+    $event = PlatformAuditEvent::query()->where('action', 'owner.school.sms_cap_set')->sole();
+    expect($event->school_id_ref)->toBe($a->id)
+        ->and($event->actor_user_id)->toBe($owner->id)
+        ->and($event->before)->toBe(['sms_monthly_cap' => null])
+        ->and($event->after)->toBe(['sms_monthly_cap' => 500]);
+
+    // Cleared, the school goes back to the default rate; the same value again writes nothing.
+    Auth::guard('web')->setUser($owner);
+    app(SetSmsCap::class)->handle($a, null);
+    app(SetSmsCap::class)->handle($a, null);
+    expect($a->refresh()->sms_monthly_cap)->toBeNull()
+        ->and(PlatformAuditEvent::query()->where('action', 'owner.school.sms_cap_set')->count())->toBe(2);
+
+    expect(refusedWith(fn () => app(SetSmsCap::class)->handle($a, -1)))->toBe('cap|owner.sms_cap.invalid');
+
+    // Only the owner.
+    Auth::guard('web')->setUser(ActsInSchool::userWithRole($a, Role::SchoolAdmin));
+    expect(fn () => app(SetSmsCap::class)->handle($a, 10))->toThrow(AuthorizationException::class);
+    Auth::guard('web')->setUser($owner);
+    $mounted = Livewire::test(Schools::class)->call('askRowAction', 'sms_cap', $a->id)->set('cap', '10');
+    Auth::guard('web')->setUser(ActsInSchool::userWithRole($a, Role::Principal));
+    $mounted->call('saveSmsCap')->assertForbidden();
+    expect($a->refresh()->sms_monthly_cap)->toBeNull();
+});
+
+it('shows the cap in force, the fixed number or the default rate times students', function (): void {
+    [$a, $b] = twoSchools();
+    $owner = platformOwner();
+    inSchool($a, fn () => Student::factory()->count(2)->create());
+    $b->forceFill(['sms_monthly_cap' => 40])->save();
+
+    $page = ownerSchoolsPage($owner);
+
+    expect(ownerRowText($page, $a))->toContain(__('owner.schools.sms_cap_default', ['cap' => 6]))
+        ->and(ownerRowText($page, $b))->toContain('40')
+        ->and(ownerRowText($page, $b))->not->toContain(__('owner.schools.sms_cap_default', ['cap' => 40]));
 });

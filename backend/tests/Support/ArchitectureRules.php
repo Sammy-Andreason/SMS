@@ -705,6 +705,33 @@ final class ArchitectureRules
     }
 
     /**
+     * The SmsSender (the gateway) is reached only by Platform\Notifications, which meters every school SMS, and
+     * Platform\Identity, which sends login codes, metered to the platform. AppServiceProvider binds the driver.
+     *
+     * @param  list<SourceFile>  $files  every file under app/
+     * @return list<string>
+     */
+    public static function smsSenderUse(array $files): array
+    {
+        $problems = [];
+
+        foreach ($files as $file) {
+            if (str_starts_with($file->path, 'app/Platform/Notifications/') || str_starts_with($file->path, 'app/Platform/Identity/')
+                || $file->path === 'app/Providers/AppServiceProvider.php') {
+                continue;
+            }
+
+            foreach ($file->references() as $reference) {
+                if (self::last($reference['name']) === 'SmsSender') {
+                    $problems[] = "{$file->path}:{$reference['line']} uses SmsSender; send through the Notifier";
+                }
+            }
+        }
+
+        return $problems;
+    }
+
+    /**
      * @param  list<SourceFile>  $files  files under app/Platform
      * @return list<string>
      */

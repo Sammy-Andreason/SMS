@@ -4,11 +4,15 @@ declare(strict_types=1);
 
 namespace App\Platform\Owner\Livewire;
 
+use App\Platform\Http\FieldError;
+use App\Platform\Notifications\SmsUsage;
 use App\Platform\Owner\Actions\SetSchoolActive;
+use App\Platform\Owner\Actions\SetSmsCap;
 use App\Platform\Owner\Http\EnsurePlatformOwner;
 use App\Platform\Owner\OwnerUsage;
 use App\Platform\Owner\SupportGrantsActive;
 use App\Platform\Tenancy\Models\School;
+use App\Platform\Ui\Forms\HandlesFieldErrors;
 use App\Platform\Ui\Table\Column;
 use App\Platform\Ui\Table\RowAction;
 use App\Platform\Ui\Table\SelectFilter;
@@ -17,20 +21,29 @@ use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Livewire\Attributes\Layout;
+use Livewire\Attributes\Locked;
 use Livewire\Component;
 
 /**
  * `/owner`: every school with its name, address and whether it is active, its usage counts (OwnerUsage: counts
  * only, never a record), Deactivate / Activate behind a confirm, and "Open school" while the school has granted
  * support access (SupportGrantsActive). No school is current here; the owner reaches a school's data only through
- * that link, under a grant, as support.
+ * that link, under a grant, as support. The SMS columns show this month's SMS and the cap in force; "SMS cap" opens
+ * an editor for the school's cap above the table (SetSmsCap).
  */
 #[Layout('owner::layouts.owner')]
 class Schools extends Component
 {
-    use RequiresPlatformOwner, WithDataTable;
+    use HandlesFieldErrors, RequiresPlatformOwner, WithDataTable;
 
-    /** @var array<string, array{students: int, staff: int, active_users: int}>|null this request's counts */
+    /** The school whose SMS cap is being edited (the "SMS cap" row action opens the editor); null when none is. */
+    #[Locked]
+    public ?string $capSchoolId = null;
+
+    /** The cap as typed: a whole number, or empty for the default rate. */
+    public string $cap = '';
+
+    /** @var array<string, array{students: int, staff: int, active_users: int, sms_sent: int}>|null this request's counts */
     private ?array $usage = null;
 
     /** @var array<string, Carbon>|null this request's active grants, by school id */
@@ -54,6 +67,8 @@ class Schools extends Component
             Column::make('students', 'owner.schools.students')->format(fn (School $row): string => (string) $this->usageOf($row)['students']),
             Column::make('staff', 'owner.schools.staff')->format(fn (School $row): string => (string) $this->usageOf($row)['staff']),
             Column::make('active_users', 'owner.schools.active_users')->format(fn (School $row): string => (string) $this->usageOf($row)['active_users']),
+            Column::make('sms_sent', 'owner.schools.sms_sent')->format(fn (School $row): string => (string) $this->usageOf($row)['sms_sent']),
+            Column::make('sms_monthly_cap', 'owner.schools.sms_cap')->format(fn (School $row): string => $this->capOf($row)),
             Column::make('support', 'owner.schools.support')
                 ->format(fn (School $row): string => isset($this->grants()[$row->id]) ? (string) __('owner.schools.open') : '')
                 ->link(fn (School $row): ?string => isset($this->grants()[$row->id]) ? route('school.home', ['school' => $row]) : null),
@@ -88,15 +103,68 @@ class Schools extends Component
                 ->confirm('owner.schools.activate_confirm')
                 ->visible(fn (School $row): bool => ! $row->is_active)
                 ->handle(fn (School $row) => app(SetSchoolActive::class)->handle($row, true)),
+            RowAction::make('sms_cap', 'owner.schools.set_sms_cap')
+                ->permission(EnsurePlatformOwner::ABILITY)
+                ->handle(fn (School $row) => $this->editSmsCap($row)),
         ];
     }
 
-    /** @return array{students: int, staff: int, active_users: int} */
+    /** @return array{students: int, staff: int, active_users: int, sms_sent: int} */
     private function usageOf(School $school): array
     {
         $this->usage ??= app(OwnerUsage::class)->all();
 
-        return $this->usage[$school->id] ?? ['students' => 0, 'staff' => 0, 'active_users' => 0];
+        return $this->usage[$school->id] ?? ['students' => 0, 'staff' => 0, 'active_users' => 0, 'sms_sent' => 0];
+    }
+
+    /**
+     * The SMS cap in force (ruling R3): the owner's number, or the default rate x the active students the usage
+     * counts already hold (the very count SmsUsage::cap() multiplies), marked as the default.
+     */
+    private function capOf(School $school): string
+    {
+        return $school->sms_monthly_cap !== null
+            ? (string) $school->sms_monthly_cap
+            : (string) __('owner.schools.sms_cap_default', ['cap' => SmsUsage::rate() * $this->usageOf($school)['students']]);
+    }
+
+    /** Opens the cap editor for $school, holding the number the owner set (empty: the default rate). */
+    private function editSmsCap(School $school): void
+    {
+        $this->resetErrorBag();
+        $this->capSchoolId = $school->id;
+        $this->cap = $school->sms_monthly_cap === null ? '' : (string) $school->sms_monthly_cap;
+    }
+
+    /** Saves the cap through SetSmsCap: a whole number fixes it, empty returns the school to the default rate. */
+    public function saveSmsCap(): void
+    {
+        if ($this->capSchoolId === null) {
+            return;
+        }
+
+        $school = School::query()->findOrFail($this->capSchoolId);
+        $typed = trim($this->cap);
+
+        $saved = $this->attempt(function () use ($school, $typed): void {
+            if ($typed !== '' && preg_match('/^\d{1,9}$/D', $typed) !== 1) {
+                throw new FieldError('cap', 'owner.sms_cap.invalid');
+            }
+
+            app(SetSmsCap::class)->handle($school, $typed === '' ? null : (int) $typed);
+        });
+
+        if ($saved) {
+            $this->cancelSmsCap();
+            session()->flash('status', __('owner.sms_cap.saved', ['name' => $school->name]));
+        }
+    }
+
+    public function cancelSmsCap(): void
+    {
+        $this->capSchoolId = null;
+        $this->cap = '';
+        $this->resetErrorBag('cap');
     }
 
     /** @return array<string, Carbon> */
@@ -107,7 +175,12 @@ class Schools extends Component
 
     public function render(): View
     {
-        return view('ui::livewire.table-screen', [
+        $editing = $this->capSchoolId === null ? null : School::query()->find($this->capSchoolId);
+
+        return view('owner::livewire.schools', [
+            'capSchool' => $editing,
+            'capRate' => SmsUsage::rate(),
+            'capStudents' => $editing === null ? 0 : $this->usageOf($editing)['students'],
             'eyebrow' => 'owner.eyebrow',
             'title' => 'owner.schools.title',
             'subtitle' => 'owner.schools.subtitle',

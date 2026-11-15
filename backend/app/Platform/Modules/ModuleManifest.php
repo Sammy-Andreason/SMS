@@ -32,6 +32,7 @@ final readonly class ModuleManifest
      * @param  list<array<string, mixed>>  $nav
      * @param  class-string  $provider  the module's service provider
      * @param  array<string, SettingDefinition>  $settings  setting key => definition; each key starts with "{key}."
+     * @param  array<string, array{channels: list<'sms'|'email'>}>  $notifications  notification type ("{key}.<name>") => its channels, in order
      */
     public function __construct(
         public string $key,
@@ -44,6 +45,7 @@ final readonly class ModuleManifest
         public array $settings = [],
         public ?ModuleSwitch $switch = null,
         public string $path = '',
+        public array $notifications = [],
     ) {}
 
     /** Whether a school switches this module on and off (school_modules); otherwise it is always on. */
@@ -96,6 +98,7 @@ final readonly class ModuleManifest
             settings: self::settingsOf($data['settings'] ?? [], $key, $permissions),
             switch: $switch,
             path: $path,
+            notifications: self::notificationsOf($data['notifications'] ?? [], $key),
         );
     }
 
@@ -122,6 +125,42 @@ final readonly class ModuleManifest
         }
 
         return $settings;
+    }
+
+    /**
+     * Each notification type the module sends (ARCHITECTURE 8.3): keyed "{key}.<name>", with a non-empty list of
+     * channels, each one of Channel's.
+     *
+     * @return array<string, array{channels: list<'sms'|'email'>}>
+     */
+    private static function notificationsOf(mixed $value, string $key): array
+    {
+        if (! is_array($value)) {
+            throw new InvalidArgumentException("Module [{$key}] notifications must be a map of notification types.");
+        }
+
+        $types = [];
+        foreach ($value as $type => $data) {
+            if (! is_string($type) || preg_match('/^'.preg_quote($key, '/').'\.[a-z][a-z0-9_]*$/', $type) !== 1 || ! is_array($data)) {
+                throw new InvalidArgumentException("Module [{$key}] notifications must be keyed \"{$key}.<name>\" with a definition each.");
+            }
+
+            $channels = [];
+            foreach (self::stringList($data['channels'] ?? null, $key, "notifications.{$type}.channels") as $channel) {
+                if ($channel !== 'sms' && $channel !== 'email') {
+                    throw new InvalidArgumentException("Module [{$key}] notification [{$type}] names the unknown channel [{$channel}].");
+                }
+                $channels[] = $channel;
+            }
+
+            if ($channels === []) {
+                throw new InvalidArgumentException("Module [{$key}] notification [{$type}] needs at least one channel.");
+            }
+
+            $types[$type] = ['channels' => array_values(array_unique($channels))];
+        }
+
+        return $types;
     }
 
     /**

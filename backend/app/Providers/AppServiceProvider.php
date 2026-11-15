@@ -17,6 +17,7 @@ use App\Platform\Identity\Sms\LogSmsSender;
 use App\Platform\Identity\Sms\SmsSender;
 use App\Platform\Modules\ModuleList;
 use App\Platform\Modules\ModuleRegistry;
+use App\Platform\Notifications\SmsUsage;
 use App\Platform\Owner\Http\EnsurePlatformOwner;
 use App\Platform\Settings\Http\RequireModule;
 use App\Platform\Settings\Models\SchoolModule;
@@ -61,6 +62,7 @@ class AppServiceProvider extends ServiceProvider
         $this->app->singleton(SettingDefinitions::class, fn (): SettingDefinitions => new SettingDefinitions($this->app->make(ModuleList::class)));
         $this->app->scoped(Settings::class);
         $this->app->scoped(SchoolModules::class);
+        $this->app->scoped(SmsUsage::class);
         $this->app->bind(SmsSender::class, fn (): SmsSender => match (config('sms.driver')) {
             // Log texts would put live login codes in storage/logs/sms.log.
             'log' => $this->app->isProduction()
