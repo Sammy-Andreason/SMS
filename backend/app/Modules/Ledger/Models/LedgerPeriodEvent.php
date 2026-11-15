@@ -34,6 +34,9 @@ class LedgerPeriodEvent extends Model
     /** @use HasFactory<LedgerPeriodEventFactory> */
     use BelongsToSchool, HasFactory;
 
+    /** `at` keeps microseconds (ledger:verify orders postings against closes by it). */
+    protected $dateFormat = 'Y-m-d H:i:s.uP';
+
     /**
      * @return array<string, string>
      */

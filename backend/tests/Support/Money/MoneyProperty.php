@@ -69,14 +69,20 @@ final class MoneyProperty
         $this->rng = new Randomizer(new Mt19937($seed));
     }
 
-    /** Runs $steps random steps from $seed; throws an AssertionFailedError naming the seed on a broken invariant. */
-    public static function run(int $seed, int $steps): void
+    /**
+     * Runs $steps random steps from $seed; throws an AssertionFailedError naming the seed on a broken invariant or an
+     * unexpected refusal. Returns what the steps did: how many were taken (an operation with nothing to do takes
+     * none), done and refused, and how many of each operation were done.
+     *
+     * @return array{taken: int, done: int, refused: int, doneBy: array<string, int>}
+     */
+    public static function run(int $seed, int $steps): array
     {
         $run = new self($seed);
         $run->setUp();
 
         try {
-            $run->steps($steps);
+            return $run->steps($steps);
         } finally {
             Carbon::setTestNow();
         }
@@ -103,8 +109,10 @@ final class MoneyProperty
         Carbon::setTestNow(CarbonImmutable::parse('2027-07-15 09:00', 'Asia/Thimphu'));
     }
 
-    private function steps(int $steps): void
+    /** @return array{taken: int, done: int, refused: int, doneBy: array<string, int>} */
+    private function steps(int $steps): array
     {
+        $summary = ['taken' => 0, 'done' => 0, 'refused' => 0, 'doneBy' => []];
         $operations = Operations::all();
         $weights = array_sum(array_map(fn (Operation $operation): int => $operation->weight(), $operations));
         $trail = [];
@@ -117,11 +125,18 @@ final class MoneyProperty
             }
 
             $before = $step->isReplay ? self::fingerprint() : null;
+            $summary['taken']++;
             try {
                 ($step->apply)();
                 $outcome = 'done';
+                $summary['done']++;
+                $summary['doneBy'][$step->operation] = ($summary['doneBy'][$step->operation] ?? 0) + 1;
             } catch (FieldError $refused) {
                 $outcome = "refused ({$refused->field}|{$refused->messageKey})";
+                $summary['refused']++;
+                if (! in_array("{$refused->field}|{$refused->messageKey}", $step->refusals, true)) {
+                    $this->fail($number, $trail, $step, ["An unexpected refusal: {$refused->field}|{$refused->messageKey}."]);
+                }
             } catch (Throwable $e) {
                 $this->fail($number, $trail, $step, [$e::class.': '.$e->getMessage()]);
             }
@@ -139,6 +154,8 @@ final class MoneyProperty
                 $this->last = $step;
             }
         }
+
+        return $summary;
     }
 
     /** @param  list<Operation>  $operations */

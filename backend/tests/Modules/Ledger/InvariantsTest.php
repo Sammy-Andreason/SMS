@@ -26,6 +26,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Tests\Support\ActsInSchool;
 use Tests\Support\LedgerChart;
+use Tests\Support\Money\ChecksBooksAfterEach;
 use Tests\Support\RaceConnection;
 use Tests\Support\RaceHolder;
 
@@ -34,9 +35,6 @@ use Tests\Support\RaceHolder;
  * Poster (B4) would never make, and the database refuses it on its own.
  */
 
-// These tests write journals round the Poster, unnumbered and often unbalanced, to probe the database's own checks.
-beforeEach(fn () => leaveBooksUnchecked('journals written round the Poster to probe the database'));
-
 /**
  * A journal of $total chhetrum in $period, dated its first day unless $overrides say otherwise.
  *
@@ -44,7 +42,7 @@ beforeEach(fn () => leaveBooksUnchecked('journals written round the Poster to pr
  */
 function journalIn(FiscalPeriod $period, int $total, array $overrides = []): Journal
 {
-    return Journal::factory()->forPeriod($period)->create(['total_amount' => Money::chhetrum($total), ...$overrides]);
+    return Journal::factory()->forPeriod($period)->numbered()->create(['total_amount' => Money::chhetrum($total), ...$overrides]);
 }
 
 /**
@@ -133,6 +131,7 @@ it('rejects a journal with fewer than two lines', function (): void {
 });
 
 it('rejects a line with both sides or neither', function (): void {
+    ChecksBooksAfterEach::leaveUnchecked('a one-line journal is kept, unbalanced, to show the lines CHECK');
     [$january] = booksOf(School::factory()->create());
     $journal = journalIn($january, 100);
 
@@ -181,6 +180,7 @@ it('cannot update or delete a journal or a line', function (): void {
 });
 
 it('refuses a second reversal of the same journal', function (): void {
+    ChecksBooksAfterEach::leaveUnchecked('a reversal is written by hand that does not mirror its journal');
     [$january] = booksOf(School::factory()->create());
     $original = balancedJournalIn($january);
 
@@ -266,6 +266,7 @@ it('waits for a close in progress and then refuses the journal', function (): vo
 });
 
 it('rejects a line on a group, archived or other-school account', function (): void {
+    ChecksBooksAfterEach::leaveUnchecked('a journal is kept with no lines, which the commit would refuse');
     booksOf(School::factory()->create());
     $otherCash = LedgerChart::account('1010')->id;
 

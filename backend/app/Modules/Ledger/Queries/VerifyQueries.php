@@ -52,9 +52,10 @@ final class VerifyQueries
     }
 
     /**
-     * Lines on an account that takes no postings (a group), or whose party does not fit their account: a party
-     * where the account has no party kind, none where it has one, or one of another kind. (The lines trigger
-     * refuses each at the insert; this finds one that got past it.)
+     * Lines on an account that takes no postings (a group) or is archived, or whose party does not fit their account:
+     * a party where the account has no party kind, none where it has one, or one of another kind. (The lines trigger
+     * refuses each at the insert, and the posted-account guard refuses archiving an account with lines; this finds one
+     * that got past them.)
      *
      * @return list<array{journal: string, line: int, account: string}>
      */
@@ -66,39 +67,42 @@ final class VerifyQueries
             join journals j on j.id = l.journal_id and j.school_id = l.school_id
             join ledger_accounts a on a.id = l.account_id and a.school_id = l.school_id
             where (?::uuid is null or j.fiscal_period_id = ?::uuid)
-                and (a.is_postable is not true
+                and (a.is_postable is not true or a.archived_at is not null
                     or (a.party_kind is null and (l.party_kind is not null or l.party_id is not null))
                     or (a.party_kind is not null and (l.party_id is null or l.party_kind is distinct from a.party_kind)))
             order by j.journal_no, l.line_no', [$periodId, $periodId], fn (object $row): array => ['journal' => self::text($row, 'journal'), 'line' => self::number($row, 'line'), 'account' => self::text($row, 'account')]);
     }
 
     /**
-     * Financial years whose journals are not exactly the numbers the journal counter handed out for them: each
-     * number comes from the counter in the posting's own transaction (a rollback gives it back), and journal numbers
-     * are unique per year, so the books have no gap exactly when the year's journals are as many as the numbers
-     * handed out. Read from the counter, not the formatted journal_no, whose pattern the school may change.
+     * Financial years whose journals are not numbered 1, 2, 3 ... up to the last number the journal counter handed out
+     * for the year: the Poster stores the counter's number on each journal (journal_seq), taken in the posting's own
+     * transaction (a rollback gives it back). A year is right when its numbers are distinct, the lowest is 1, and the
+     * highest equals both the count of its journals and the counter's last number. Read from the numbers, not the
+     * formatted journal_no, whose pattern the school may change.
      *
-     * @return list<array{year: string, journals: int, numbered: int}>
+     * @return list<array{year: string, journals: int, numbered: int, lowest: int, highest: int}>
      */
     public static function numberingGaps(?string $periodId): array
     {
         return self::rows('
-            select y.name as year, count(j.id)::int as journals, coalesce(max(c.next_value) - 1, 0)::bigint as numbered
+            select y.name as year, count(j.id)::int as journals, coalesce(max(c.next_value) - 1, 0)::bigint as numbered,
+                coalesce(min(j.journal_seq), 0)::int as lowest, coalesce(max(j.journal_seq), 0)::int as highest
             from fiscal_years y
             left join journals j on j.fiscal_year_id = y.id and j.school_id = y.school_id
             left join document_counters c on c.school_id = y.school_id and c.counter_key = ? and c.scope = y.name
             where (?::uuid is null or y.id = (select p.fiscal_year_id from fiscal_periods p where p.id = ?::uuid))
             group by y.id, y.name
             having count(j.id) <> coalesce(max(c.next_value) - 1, 0)
-            order by y.name', [self::JOURNAL_COUNTER, $periodId, $periodId], fn (object $row): array => ['year' => self::text($row, 'year'), 'journals' => self::number($row, 'journals'), 'numbered' => self::number($row, 'numbered')]);
+                or count(distinct j.journal_seq) <> count(j.id)
+                or (count(j.id) > 0 and (min(j.journal_seq) <> 1 or max(j.journal_seq) <> count(j.id)))
+            order by y.name', [self::JOURNAL_COUNTER, $periodId, $periodId], fn (object $row): array => ['year' => self::text($row, 'year'), 'journals' => self::number($row, 'journals'), 'numbered' => self::number($row, 'numbered'), 'lowest' => self::number($row, 'lowest'), 'highest' => self::number($row, 'highest')]);
     }
 
     /**
-     * Journals posted while their month was closed, by the month's close and reopen events: the last event before
-     * the second the journal was posted in is a close. The times are kept to the second, so a journal posted in the
-     * same second as an event of its month cannot be placed before or after it, and is not reported (a close and a
-     * posting are often seconds apart; the journals trigger refuses a posting into a closed month in any case).
-     * Events of one second are ordered by id (UUIDv7, in time order).
+     * Journals posted while their month was closed: by the month's close and reopen events (kept to the microsecond,
+     * as posted_at is), the last event before the posting is a close. An event at the very instant of the posting
+     * counts as before it only when it is a reopen (a posting that went through found its month open; a close at
+     * that instant waited for it). Events of one instant are ordered reopen first, then by id (UUIDv7, in time order).
      *
      * @return list<array{journal: string}>
      */
@@ -109,10 +113,9 @@ final class VerifyQueries
             from journals j
             where (?::uuid is null or j.fiscal_period_id = ?::uuid)
                 and (select e.action from ledger_period_events e
-                    where e.school_id = j.school_id and e.fiscal_period_id = j.fiscal_period_id and e.at < date_trunc('second', j.posted_at)
-                    order by e.at desc, e.id desc limit 1) = 'closed'
-                and not exists (select 1 from ledger_period_events e
-                    where e.school_id = j.school_id and e.fiscal_period_id = j.fiscal_period_id and e.at = date_trunc('second', j.posted_at))
+                    where e.school_id = j.school_id and e.fiscal_period_id = j.fiscal_period_id
+                        and (e.at < j.posted_at or (e.at = j.posted_at and e.action = 'reopened'))
+                    order by e.at desc, (e.action = 'reopened') desc, e.id desc limit 1) = 'closed'
             order by j.journal_no", [$periodId, $periodId], fn (object $row): array => ['journal' => self::text($row, 'journal')]);
     }
 

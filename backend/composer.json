@@ -72,6 +72,10 @@
             "@test-db",
             "@php vendor/bin/pest @additional_args"
         ],
+        "test:nightly": [
+            "@putenv NIGHTLY=1",
+            "@test tests/Modules/Ledger/MoneyPropertyTest.php"
+        ],
         "mutate": [
             "@test-db",
             "@php bin/mutate.php @additional_args"

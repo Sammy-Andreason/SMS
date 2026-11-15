@@ -54,7 +54,7 @@ function purgeRacedBooks(?School $school): void
 function postingHolder(): string
 {
     return <<<'PHP'
-            $pdo->prepare("insert into journals (id, school_id, journal_no, entry_date, fiscal_year_id, fiscal_period_id, kind, description, source_type, source_id, source_event, total_amount, posted_at, payload_hash, created_at, updated_at) values (?, ?, 'JV-RACE-1', '2027-01-15', ?, ?, 'normal', 'Race', 'tests.race', ?, 'recorded', 100, now(), 'hash', now(), now())")
+            $pdo->prepare("insert into journals (id, school_id, journal_no, journal_seq, entry_date, fiscal_year_id, fiscal_period_id, kind, description, source_type, source_id, source_event, total_amount, posted_at, payload_hash, created_at, updated_at) values (?, ?, 'JV-RACE-1', 999999, '2027-01-15', ?, ?, 'normal', 'Race', 'tests.race', ?, 'recorded', 100, now(), 'hash', now(), now())")
                 ->execute([$c['journal'], $c['school'], $c['year'], $c['period'], $c['source']]);
             $line = $pdo->prepare('insert into journal_lines (id, school_id, journal_id, line_no, account_id, debit_amount, credit_amount, created_at, updated_at) values (?, ?, ?, ?, ?, ?, ?, now(), now())');
             $line->execute([$c['first'], $c['school'], $c['journal'], 1, $c['debit'], 100, 0]);

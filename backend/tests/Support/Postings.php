@@ -13,6 +13,9 @@ use App\Modules\Ledger\Contracts\PostingKind;
 use App\Modules\Ledger\Contracts\PostingLine;
 use App\Modules\Ledger\Contracts\PostingRequest;
 use App\Modules\Ledger\Contracts\Side;
+use App\Modules\Ledger\Models\FiscalPeriod;
+use App\Modules\Ledger\Models\Journal;
+use App\Modules\Ledger\Models\JournalLine;
 use App\Platform\Money\Money;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
@@ -50,6 +53,40 @@ final class Postings
             self::line('fees.receivable', Side::Debit, $chhetrum, $studentId),
             self::line('4010', Side::Credit, $chhetrum),
         ], $date, $sourceId);
+    }
+
+    /**
+     * A journal written round the Poster in $period, as the tests that probe the database and ledger:verify need:
+     * its lines given as [account code, debit, credit] (each with an optional party: [code, debit, credit, student
+     * id]), its total their debits unless $attributes say otherwise, and numbered from the journal counter
+     * (JournalFactory::numbered()) unless $numbered is false. Written in a transaction of its own; the balance check
+     * is deferred to a commit the test never reaches.
+     *
+     * @param  list<array{0: string, 1: int, 2: int, 3?: string}>  $lines
+     * @param  array<string, mixed>  $attributes
+     */
+    public static function handWritten(FiscalPeriod $period, array $lines, array $attributes = [], bool $numbered = true): Journal
+    {
+        return DB::transaction(function () use ($period, $lines, $attributes, $numbered): Journal {
+            $factory = Journal::factory()->forPeriod($period);
+            $journal = ($numbered ? $factory->numbered() : $factory)->create([
+                'total_amount' => Money::chhetrum(array_sum(array_column($lines, 1))),
+                ...$attributes,
+            ]);
+            foreach ($lines as $index => $line) {
+                JournalLine::factory()->create([
+                    'journal_id' => $journal->id,
+                    'line_no' => $index + 1,
+                    'account_id' => LedgerChart::account($line[0])->id,
+                    'debit_amount' => Money::chhetrum($line[1]),
+                    'credit_amount' => Money::chhetrum($line[2]),
+                    'party_kind' => isset($line[3]) ? PartyKind::Student : null,
+                    'party_id' => $line[3] ?? null,
+                ]);
+            }
+
+            return $journal;
+        });
     }
 
     /** Posts $request in a transaction of its own, as an Action would. */

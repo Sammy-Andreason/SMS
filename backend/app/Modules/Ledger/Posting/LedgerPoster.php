@@ -134,10 +134,11 @@ final readonly class LedgerPoster implements Poster
         }
 
         $year = $period->fiscalYear->name;
-        $number = NumberFormat::apply($this->settings->string('ledger.journal.format'), $this->numbering->next('journal', $year), ['FY' => $year]);
+        $seq = $this->numbering->next('journal', $year);
 
         $journal = $this->insert([
-            'journal_no' => $number,
+            'journal_no' => NumberFormat::apply($this->settings->string('ledger.journal.format'), $seq, ['FY' => $year]),
+            'journal_seq' => $seq,
             'entry_date' => $request->entryDate->toDateString(),
             'fiscal_year_id' => $period->fiscal_year_id,
             'fiscal_period_id' => $period->id,

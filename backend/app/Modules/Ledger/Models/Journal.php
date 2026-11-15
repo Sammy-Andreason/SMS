@@ -26,6 +26,7 @@ use Illuminate\Support\Carbon;
  * @property string $id
  * @property string $school_id
  * @property string $journal_no
+ * @property int $journal_seq
  * @property CarbonImmutable $entry_date
  * @property string $fiscal_year_id
  * @property string $fiscal_period_id
@@ -40,13 +41,16 @@ use Illuminate\Support\Carbon;
  * @property string|null $posted_by_user_id
  * @property string $payload_hash
  */
-#[Fillable(['journal_no', 'entry_date', 'fiscal_year_id', 'fiscal_period_id', 'kind', 'description', 'source_type', 'source_id', 'source_event', 'reverses_journal_id', 'total_amount', 'posted_at', 'posted_by_user_id', 'payload_hash'])]
+#[Fillable(['journal_no', 'journal_seq', 'entry_date', 'fiscal_year_id', 'fiscal_period_id', 'kind', 'description', 'source_type', 'source_id', 'source_event', 'reverses_journal_id', 'total_amount', 'posted_at', 'posted_by_user_id', 'payload_hash'])]
 #[Classified(DataClass::Fact)]
 #[UseFactory(JournalFactory::class)]
 class Journal extends Model
 {
     /** @use HasFactory<JournalFactory> */
     use BelongsToSchool, HasFactory;
+
+    /** posted_at keeps microseconds (ledger:verify orders postings against closes by it). */
+    protected $dateFormat = 'Y-m-d H:i:s.uP';
 
     /**
      * @return HasMany<JournalLine, $this>
@@ -63,6 +67,7 @@ class Journal extends Model
     {
         return [
             'entry_date' => 'immutable_date',
+            'journal_seq' => 'integer',
             'kind' => JournalKind::class,
             'total_amount' => MoneyCast::class,
             'posted_at' => 'datetime',

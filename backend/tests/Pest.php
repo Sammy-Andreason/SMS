@@ -69,22 +69,16 @@ pest()->afterEach(function (): void {
     Fixtures::disable();
 })->in('GuardRails', 'Platform', 'Modules');
 
-// ledger:verify after every test in the money folders (design 10.2), before the wrapping transaction rolls back.
-pest()->afterEach(function (): void {
+// ledger:verify after every test in the money folders (design 10.2), in every school the test set, before the
+// wrapping transaction rolls back.
+pest()->beforeEach(function (): void {
+    ChecksBooksAfterEach::beforeTest();
+})->afterEach(function (): void {
     $test = TestSuite::getInstance()->test;
     if ($test instanceof TestCase) {
         ChecksBooksAfterEach::afterTest($test);
     }
 })->in('Modules/Ledger', 'Modules/Fees');
-
-/**
- * Leaves this test's books out of the after-each ledger:verify (ChecksBooksAfterEach), for a test that breaks them on
- * purpose; $reason says how.
- */
-function leaveBooksUnchecked(string $reason): void
-{
-    ChecksBooksAfterEach::leaveUnchecked($reason);
-}
 
 /** The `app.school_id` setting of the default database connection ('' when cleared or never set). */
 function dbSchoolSetting(): string

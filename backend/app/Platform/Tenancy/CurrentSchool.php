@@ -6,10 +6,12 @@ namespace App\Platform\Tenancy;
 
 use App\Platform\Database\Transactions;
 use App\Platform\Tenancy\Models\School;
+use Closure;
 use Illuminate\Database\Connection;
 use Illuminate\Database\Events\ConnectionEstablished;
 use Illuminate\Support\Facades\Context;
 use Illuminate\Support\Facades\DB;
+use LogicException;
 use Throwable;
 
 /**
@@ -23,6 +25,24 @@ final class CurrentSchool
 
     private const string CONTEXT_KEY = 'school_id';
 
+    /** @var (Closure(School): void)|null a test's observer of every school set (observeForTests) */
+    private static ?Closure $observer = null;
+
+    /**
+     * A test hook: $observer hears every school set from now on, in any container, until it is given null. The
+     * money tests' after-each ledger:verify uses it to check every school a test worked in. Refused outside tests.
+     *
+     * @param  (Closure(School): void)|null  $observer
+     */
+    public static function observeForTests(?Closure $observer): void
+    {
+        if ($observer !== null && ! app()->runningUnitTests()) {
+            throw new LogicException('CurrentSchool::observeForTests() is for tests only.');
+        }
+
+        self::$observer = $observer;
+    }
+
     public function set(School $school): void
     {
         $this->guardAgainstTransaction('set');
@@ -31,6 +51,10 @@ final class CurrentSchool
         $this->school = $school;
         // For logs only (and carried into queued jobs by Laravel); nothing reads it to decide anything.
         Context::add(self::CONTEXT_KEY, $school->id);
+
+        if (self::$observer !== null) {
+            (self::$observer)($school);
+        }
     }
 
     public function clear(): void

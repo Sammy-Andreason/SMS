@@ -44,6 +44,9 @@ final class ArchitectureRules
     /** The Ledger module, whose own provider binds the Poster. */
     private const string POSTER_HOME = 'app/Modules/Ledger/';
 
+    /** The Ledger's own files that define and bind the Poster, besides its Posting directory. */
+    private const array POSTER_HOME_FILES = ['app/Modules/Ledger/Contracts/Poster.php', 'app/Modules/Ledger/LedgerServiceProvider.php'];
+
     private const array POSTER_CLASSES = ['App\\Modules\\Ledger\\Contracts\\Poster', 'App\\Modules\\Ledger\\Posting\\LedgerPoster'];
 
     /** The only files outside Platform\Identity that may name those tables (the list of global tables). */
@@ -765,12 +768,13 @@ final class ArchitectureRules
     }
 
     /**
-     * The Poster is called by Actions only (ARCHITECTURE 4.3): never from Http or Livewire code (thinEntryPoints says
-     * so too), never from a provider (app/Providers or any *ServiceProvider but the Ledger's own, which binds it), and
-     * never from a listener (a Listeners directory, a class named *Listener, or any file that registers one: Event::listen
-     * or ::subscribe, ->listen on a dispatcher variable or on app('events')), since a listener runs
-     * apart from the transaction of the document it heard about, or after it, so money could move without its
-     * journal or a journal post without its document.
+     * The Poster is called by Actions only (ARCHITECTURE 4.3), an allow-list: a file may reference it only in an
+     * Actions directory, or inside the Ledger where it is defined, implemented and bound (Contracts\Poster.php,
+     * Posting\, the Ledger's own provider). Everywhere else is reported, naming the place: Http and Livewire code (thin
+     * entry points), a listener (a Listeners directory, a class named *Listener, or any file that registers one:
+     * Event::listen or ::subscribe, ->listen on a dispatcher variable or on app('events'), which runs apart from the
+     * transaction of the document it heard about, or after it, so money could move without its journal), a provider,
+     * or anywhere else outside an Action. An Action that registers a listener is reported too.
      *
      * @param  list<SourceFile>  $files  every file under app/
      * @return list<string>
@@ -787,8 +791,10 @@ final class ArchitectureRules
                 in_array('Http', $segments, true) => 'Http',
                 in_array('Livewire', $segments, true) => 'Livewire',
                 in_array('Listeners', $segments, true), str_ends_with($file->path, 'Listener.php'), $registersListener => 'a listener',
-                (str_starts_with($file->path, 'app/Providers/') || str_ends_with($file->path, 'ServiceProvider.php')) && ! str_starts_with($file->path, self::POSTER_HOME) => 'a provider',
-                default => null,
+                in_array($file->path, self::POSTER_HOME_FILES, true), str_starts_with($file->path, self::POSTER_HOME.'Posting/') => null,
+                str_starts_with($file->path, 'app/Providers/') || str_ends_with($file->path, 'ServiceProvider.php') => 'a provider',
+                in_array('Actions', $segments, true) => null,
+                default => 'outside an Action',
             };
 
             if ($place === null) {

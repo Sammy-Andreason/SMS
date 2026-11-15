@@ -435,9 +435,8 @@ it('lets only an opening journal, or the reversal of one, carry accumulated surp
         ->and(JournalKind::Normal->mayPostSurplus(JournalKind::Opening))->toBeFalse();
 
     // A normal journal written round the Poster with a 3100 line cannot be reversed with it.
-    leaveBooksUnchecked('the journal is written round the Poster, with no number');
     [, $january] = posterBooks();
-    $journal = Journal::factory()->forPeriod($january)->create(['total_amount' => Money::chhetrum(100)]);
+    $journal = Journal::factory()->forPeriod($january)->numbered()->create(['total_amount' => Money::chhetrum(100)]);
     foreach ([[1, '3900', 100, 0], [2, '3100', 0, 100]] as [$no, $code, $debit, $credit]) {
         JournalLine::factory()->create(['journal_id' => $journal->id, 'line_no' => $no, 'account_id' => LedgerChart::account($code)->id, 'debit_amount' => Money::chhetrum($debit), 'credit_amount' => Money::chhetrum($credit)]);
     }
@@ -474,7 +473,7 @@ function postingRaceBooks(School $school): array
 
 /** The holder body: a balanced journal of Nu. 1 in January, its kind and reversal from $c. */
 const RACE_JOURNAL = <<<'PHP'
-    $pdo->prepare("insert into journals (id, school_id, journal_no, entry_date, fiscal_year_id, fiscal_period_id, kind, description, source_type, source_id, source_event, reverses_journal_id, total_amount, posted_at, payload_hash, created_at, updated_at) values (?, ?, 'JV-RACE-1', '2027-01-15', ?, ?, ?, 'Race', 'tests.source', ?, ?, ?, 100, now(), 'hash', now(), now())")
+    $pdo->prepare("insert into journals (id, school_id, journal_no, journal_seq, entry_date, fiscal_year_id, fiscal_period_id, kind, description, source_type, source_id, source_event, reverses_journal_id, total_amount, posted_at, payload_hash, created_at, updated_at) values (?, ?, 'JV-RACE-1', 999999, '2027-01-15', ?, ?, ?, 'Race', 'tests.source', ?, ?, ?, 100, now(), 'hash', now(), now())")
         ->execute([$c['journal'], $c['school'], $c['year'], $c['period'], $c['kind'], $c['source'], $c['event'], $c['reverses'] === '' ? null : $c['reverses']]);
     $line = $pdo->prepare('insert into journal_lines (id, school_id, journal_id, line_no, account_id, debit_amount, credit_amount, created_at, updated_at) values (?, ?, ?, ?, ?, ?, ?, now(), now())');
     $line->execute([$c['first'], $c['school'], $c['journal'], 1, $c['debit'], 100, 0]);

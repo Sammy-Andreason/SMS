@@ -730,7 +730,7 @@ it('lets only the Ledger module reference Journal and JournalLine', function ():
     ]);
 });
 
-it('calls the Poster from Actions, never from Http, Livewire or a listener', function (): void {
+it('calls the Poster from Actions only, never from Http, Livewire, a listener or anywhere else', function (): void {
     expect(ArchitectureRules::posterCallers(appFiles()))->toBe([]);
 
     $use = 'use App\Modules\Ledger\Contracts\Poster; class X { function __construct(private Poster $poster) {} }';
@@ -749,8 +749,16 @@ it('calls the Poster from Actions, never from Http, Livewire or a listener', fun
         SourceFile::snippet('app/Modules/Fees/Support/Subscribe.php', 'namespace App\Modules\Fees\Support; use Illuminate\Support\Facades\Event; class S { function f() { Event::subscribe(Poster::class); } } use App\Modules\Ledger\Contracts\Poster;'),
         SourceFile::snippet('app/Modules/Fees/Support/Dispatcher.php', 'namespace App\Modules\Fees\Support; class D { function f($events) { $events->listen("x", fn (\App\Modules\Ledger\Contracts\Poster $p) => $p); } }'),
         SourceFile::snippet('app/Modules/Fees/Support/Container.php', 'namespace App\Modules\Fees\Support; class C { function f() { app("events")->listen("x", fn (\App\Modules\Ledger\Contracts\Poster $p) => $p); } }'),
-        // An Action posts.
+        // An Action posts; the Ledger's Posting implements the contract.
         SourceFile::snippet('app/Modules/Fees/Actions/RecordPayment.php', 'namespace App\Modules\Fees\Actions; '.$use),
+        SourceFile::snippet('app/Modules/Ledger/Posting/LedgerPoster.php', 'namespace App\Modules\Ledger\Posting; '.$use),
+        // Anywhere else is outside an Action: a job, a support class, the Ledger's own support or a console command.
+        SourceFile::snippet('app/Modules/Fees/Jobs/GenerateDuesJob.php', 'namespace App\Modules\Fees\Jobs; '.$use),
+        SourceFile::snippet('app/Modules/Fees/Support/Charges.php', 'namespace App\Modules\Fees\Support; '.$use),
+        SourceFile::snippet('app/Modules/Ledger/Support/Helper.php', 'namespace App\Modules\Ledger\Support; '.$use),
+        SourceFile::snippet('app/Modules/Fees/Console/Post.php', 'namespace App\Modules\Fees\Console; '.$use),
+        // An Action that registers a listener is a listener's place.
+        SourceFile::snippet('app/Modules/Fees/Actions/Listens.php', 'namespace App\Modules\Fees\Actions; use Illuminate\Support\Facades\Event; class L { function f() { Event::listen("x", fn (\App\Modules\Ledger\Contracts\Poster $p) => $p); } }'),
     ]);
 
     expect($caught)->toBe([
@@ -764,6 +772,11 @@ it('calls the Poster from Actions, never from Http, Livewire or a listener', fun
         'app/Modules/Fees/Support/Subscribe.php:1 calls the Poster from a listener; post from an Action',
         'app/Modules/Fees/Support/Dispatcher.php:1 calls the Poster from a listener; post from an Action',
         'app/Modules/Fees/Support/Container.php:1 calls the Poster from a listener; post from an Action',
+        'app/Modules/Fees/Jobs/GenerateDuesJob.php:1 calls the Poster from outside an Action; post from an Action',
+        'app/Modules/Fees/Support/Charges.php:1 calls the Poster from outside an Action; post from an Action',
+        'app/Modules/Ledger/Support/Helper.php:1 calls the Poster from outside an Action; post from an Action',
+        'app/Modules/Fees/Console/Post.php:1 calls the Poster from outside an Action; post from an Action',
+        'app/Modules/Fees/Actions/Listens.php:1 calls the Poster from a listener; post from an Action',
     ]);
 });
 

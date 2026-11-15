@@ -22,6 +22,9 @@ use Tests\Fixtures\Modules\FixturePosting\FixtureDocument;
  */
 final class Operations
 {
+    /** A posting dated in a closed month: a valid refusal of every posting operation. */
+    public const string PERIOD_CLOSED = 'entry_date|ledger.period_closed';
+
     /** @return list<Operation> */
     public static function all(): array
     {
@@ -87,10 +90,12 @@ final class Operations
                 );
 
                 return new Step(
+                    $this->name(),
                     "{$this->name()} of {$document->amount->chhetrum} for {$document->studentId} on {$document->date->toDateString()}",
                     function () use ($run, $document): void {
                         $run->posted($document, app(PostFixtureDocument::class)->handle($document));
                     },
+                    [Operations::PERIOD_CLOSED],
                 );
             }
         };
@@ -127,11 +132,14 @@ final class Operations
                 $date = $run->rng->getInt(0, 1) === 0 ? null : $run->date();
 
                 return new Step(
+                    $this->name(),
                     "{$this->name()} {$journal->journalNo} on ".($date?->toDateString() ?? 'the default date'),
                     function () use ($run, $id, $journal, $date): void {
                         app(ReverseFixtureDocument::class)->handle($journal, $date, 'Entered twice');
                         $run->reversed($id);
                     },
+                    // Dated by the rule, it lands on today when the original's month is closed: today's may be too.
+                    [Operations::PERIOD_CLOSED],
                 );
             }
         };
@@ -161,10 +169,10 @@ final class Operations
             {
                 $month = $run->pick($run->months);
 
-                return new Step("{$this->name()}: {$month->starts_on->format('M Y')}", function () use ($run, $month): void {
+                return new Step($this->name(), "{$this->name()}: {$month->starts_on->format('M Y')}", function () use ($run, $month): void {
                     $run->signInAccountant();
                     app(ClosePeriod::class)->handle($month);
-                });
+                }, ['period|ledger.period.already_closed']);
             }
         };
     }
@@ -195,10 +203,10 @@ final class Operations
                 $closed = array_values(array_filter($run->months, fn (FiscalPeriod $month): bool => $month->fresh()?->status === PeriodStatus::Closed));
                 $month = $run->pick($closed === [] || $run->rng->getInt(1, 4) === 1 ? $run->months : $closed);
 
-                return new Step("{$this->name()}: {$month->starts_on->format('M Y')}", function () use ($run, $month): void {
+                return new Step($this->name(), "{$this->name()}: {$month->starts_on->format('M Y')}", function () use ($run, $month): void {
                     $run->signInPrincipal();
                     app(ReopenPeriod::class)->handle($month, 'A late entry');
-                });
+                }, ['period|ledger.period.not_closed']);
             }
         };
     }
@@ -225,7 +233,7 @@ final class Operations
 
             public function next(MoneyProperty $run): ?Step
             {
-                return $run->last === null ? null : new Step("replay: {$run->last->description}", $run->last->apply, isReplay: true);
+                return $run->last === null ? null : new Step($this->name(), "replay: {$run->last->description}", $run->last->apply, $run->last->refusals, isReplay: true);
             }
         };
     }
