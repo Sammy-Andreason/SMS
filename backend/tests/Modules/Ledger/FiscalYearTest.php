@@ -3,11 +3,13 @@
 declare(strict_types=1);
 
 use App\Modules\Ledger\Actions\CreateFiscalYear;
+use App\Modules\Ledger\Actions\FiscalYearAlreadyMade;
 use App\Modules\Ledger\Jobs\EnsureNextFiscalYear;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\Models\FiscalYear;
 use App\Modules\Ledger\PeriodStatus;
 use App\Platform\Audit\Models\AuditEvent;
+use App\Platform\Http\FieldError;
 use App\Platform\Settings\Models\SchoolModule;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
@@ -88,14 +90,23 @@ it('years cannot overlap', function (): void {
     inSchool($a, function (): void {
         $year = app(CreateFiscalYear::class)->handle(CarbonImmutable::parse('2027-01-01'));
 
-        // The Action refuses a start inside or before the last year.
+        // The Action refuses a start inside or before the last year: that year is made already (what the job takes
+        // as done). A start after a gap is refused too, but as a plain mistake.
         foreach (['2027-07-01', '2026-01-01', '2027-01-01'] as $start) {
-            expect(refusedWith(fn () => app(CreateFiscalYear::class)->handle(CarbonImmutable::parse($start))))->toBe('starts_on|ledger.fiscal_year.not_next', $start);
+            expect(refusedWith(fn () => app(CreateFiscalYear::class)->handle(CarbonImmutable::parse($start))))->toBe('starts_on|ledger.fiscal_year.not_next', $start)
+                ->and(fn () => app(CreateFiscalYear::class)->handle(CarbonImmutable::parse($start)))->toThrow(FiscalYearAlreadyMade::class);
         }
+        try {
+            app(CreateFiscalYear::class)->handle(CarbonImmutable::parse('2029-01-01'));
+        } catch (FieldError $gap) {
+            expect($gap)->not->toBeInstanceOf(FiscalYearAlreadyMade::class)
+                ->and($gap->messageKey)->toBe('ledger.fiscal_year.not_next');
+        }
+        expect($gap ?? null)->not->toBeNull();
 
         // The database refuses an overlapping year or month however it is written.
         expectViolation(fn () => FiscalYear::factory()->create(['name' => '2027-28', 'starts_on' => '2027-07-01', 'ends_on' => '2028-06-30']), 'fiscal_years_no_overlap');
-        expectViolation(fn () => FiscalPeriod::factory()->create(['fiscal_year_id' => $year->id, 'starts_on' => '2027-03-15', 'ends_on' => '2027-04-14']), 'fiscal_periods_no_overlap');
+        expectViolation(fn () => FiscalPeriod::factory()->create(['fiscal_year_id' => $year->id, 'starts_on' => '2027-03-01', 'ends_on' => '2027-03-31']), 'fiscal_periods_no_overlap');
 
         // A period's year and dates never move once written.
         $march = FiscalPeriod::query()->where('starts_on', '2027-03-01')->firstOrFail();
@@ -105,6 +116,19 @@ it('years cannot overlap', function (): void {
 
     // Another school may have the same year.
     expect(inSchool($b, fn (): string => app(CreateFiscalYear::class)->handle(CarbonImmutable::parse('2027-01-01'))->name))->toBe('2027');
+});
+
+it('a year is twelve months and a month starts on the first, however it is written', function (): void {
+    [$a] = twoSchools();
+
+    inSchool($a, function (): void {
+        expectViolation(fn () => FiscalYear::factory()->create(['starts_on' => '3500-01-01', 'ends_on' => '3500-11-30']), 'fiscal_years_twelve_months');
+        expectViolation(fn () => FiscalYear::factory()->create(['starts_on' => '3501-01-01', 'ends_on' => '3502-01-31']), 'fiscal_years_twelve_months');
+
+        $year = FiscalYear::factory()->create();
+        expectViolation(fn () => FiscalPeriod::factory()->forYear($year)->create(['starts_on' => $year->starts_on->addDays(3)->toDateString()]), 'fiscal_periods_starts_on_first_of_month');
+        expect(FiscalPeriod::factory()->forYear($year, month: 2)->create()->starts_on->toDateString())->toBe($year->starts_on->addMonths(2)->toDateString());
+    });
 });
 
 it('refuses a start that is not the first of a month', function (): void {
@@ -195,5 +219,42 @@ it('two creates at once give one year and refuse the second', function (): void 
     } finally {
         $holder?->close();
         RaceConnection::close($school, fn () => FiscalYear::query()->get()->each(fn (FiscalYear $year) => $year->delete()));
+    }
+});
+
+/*
+ * The job against another run at the same moment. This school's 2027 is committed. The other process has written
+ * 2028 and holds its transaction open. The job, at the sixty-day mark, sees 2027 as the latest, waits at the
+ * no-overlap constraint, and returns quietly once the other commits: one 2028, and no failed job.
+ */
+it('a job that meets another run making the same year returns quietly', function (): void {
+    $school = null;
+    $holder = null;
+
+    try {
+        RaceConnection::open();
+        $school = School::factory()->create();
+        app(CurrentSchool::class)->set($school);
+        app(CreateFiscalYear::class)->handle(CarbonImmutable::parse('2027-01-01'));
+
+        $holder = RaceHolder::start('ledger_next_year_race_holder', <<<'PHP'
+            $pdo->prepare("insert into fiscal_years (id, school_id, name, starts_on, ends_on, created_at, updated_at) values (?, ?, '2028', '2028-01-01', '2028-12-31', now(), now())")
+                ->execute([$c['id'], $c['school']]);
+            echo 'created';
+            PHP, ['school' => $school->id, 'id' => (string) Str::uuid7()]);
+
+        Carbon::setTestNow(CarbonImmutable::parse('2027-11-01 09:00', 'Asia/Thimphu'));
+        ensureNextFiscalYear();
+
+        expect($holder->output())->toBe('created')
+            ->and(array_column(fiscalYears(), 0))->toBe(['2027', '2028'])
+            // Only the first year's months: the holder wrote 2028 alone, and the job's own 2028 rolled back.
+            ->and(FiscalPeriod::query()->count())->toBe(12);
+    } finally {
+        $holder?->close();
+        RaceConnection::close($school, function (): void {
+            FiscalPeriod::query()->get()->each(fn (FiscalPeriod $period) => $period->delete());
+            FiscalYear::query()->get()->each(fn (FiscalYear $year) => $year->delete());
+        });
     }
 });

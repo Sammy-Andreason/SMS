@@ -7,11 +7,10 @@ namespace App\Modules\Ledger\Database\Factories;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\Models\FiscalYear;
 use App\Modules\Ledger\PeriodStatus;
-use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Factories\Factory;
 
 /**
- * The first month of a new factory year, open.
+ * January of a new factory year, open; forYear() gives a month of a year already made.
  *
  * @extends Factory<FiscalPeriod>
  */
@@ -24,19 +23,21 @@ class FiscalPeriodFactory extends Factory
      */
     public function definition(): array
     {
+        $year = FiscalYearFactory::takeYear();
+
         return [
-            'fiscal_year_id' => FiscalYear::factory(),
-            'starts_on' => fn (array $attributes): string => self::yearStart($attributes)->toDateString(),
-            'ends_on' => fn (array $attributes): string => self::yearStart($attributes)->endOfMonth()->toDateString(),
+            'fiscal_year_id' => FiscalYear::factory()->state(FiscalYearFactory::calendarYear($year)),
+            'starts_on' => "{$year}-01-01",
+            'ends_on' => "{$year}-01-31",
             'status' => PeriodStatus::Open,
         ];
     }
 
-    /** @param  array<array-key, mixed>  $attributes */
-    private static function yearStart(array $attributes): CarbonImmutable
+    /** Month $month (0 for the first) of $year. */
+    public function forYear(FiscalYear $year, int $month = 0): static
     {
-        $id = $attributes['fiscal_year_id'] ?? null;
+        $first = $year->starts_on->addMonths($month);
 
-        return FiscalYear::query()->whereKey(is_string($id) ? $id : '')->firstOrFail()->starts_on;
+        return $this->state(['fiscal_year_id' => $year->id, 'starts_on' => $first->toDateString(), 'ends_on' => $first->endOfMonth()->toDateString()]);
     }
 }
