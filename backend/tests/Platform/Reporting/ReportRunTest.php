@@ -14,7 +14,9 @@ use App\Platform\Reporting\ReportRegistry;
 use App\Platform\Reporting\ReportStatus;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Jobs\Queues;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\QueryException;
+use Illuminate\Queue\TimeoutExceededException;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
@@ -126,4 +128,44 @@ it('freezes a run but for its status, and sets its file once', function (): void
         ->toThrow(QueryException::class, 'cannot change');
     expect(fn () => DB::transaction(fn () => DB::table('report_runs')->where('id', $run->id)->delete()))
         ->toThrow(QueryException::class);
+});
+
+it('fails a run left running by a dead job, and leaves a finished one alone', function (): void {
+    $stuck = queuedRun(ReportFormat::Xlsx);
+    $job = new RunReportJob($stuck->id);
+    expect($job->timeout)->toBeLessThan(config()->integer('queue.connections.database.retry_after'))
+        ->and($job->failOnTimeout)->toBeTrue();
+    $school = app(CurrentSchool::class)->require();
+    DB::table('report_runs')->where('id', $stuck->id)->update(['status' => ReportStatus::Running->value]);
+    $done = app(ExportReport::class)->queue(app(ReportRegistry::class)->get(FixtureReport::KEY), ['count' => 1], ReportFormat::Xlsx);
+    app(RunReport::class)->handle($done->id);
+    $doneFile = $done->refresh()->file_id;
+
+    $doneJob = new RunReportJob($done->id);
+
+    // The worker calls failed() outside the job's middleware: no school is current.
+    ActsInSchool::none();
+    $job->failed(new TimeoutExceededException('timed out'));
+    $doneJob->failed(new RuntimeException('late'));
+
+    ActsInSchool::as($school);
+    expect($stuck->refresh()->status)->toBe(ReportStatus::Failed)
+        ->and($stuck->error)->toBe(TimeoutExceededException::class)
+        ->and($stuck->finished_at)->not->toBeNull()
+        ->and($done->refresh()->status)->toBe(ReportStatus::Done)
+        ->and($done->file_id)->toBe($doneFile)
+        ->and($done->error)->toBeNull();
+});
+
+it('fails a run whose requester no longer holds the report\'s permission', function (): void {
+    [$school] = twoSchools();
+    $principal = ActsInSchool::userWithRole($school, Role::Principal);
+    ActsInSchool::as($school);
+    $run = ReportRun::factory()->create(['report_key' => FixtureReport::KEY, 'params' => ['count' => 2], 'requested_by_user_id' => $principal->id]);
+
+    app(RunReport::class)->handle($run->id);
+
+    expect($run->refresh()->status)->toBe(ReportStatus::Failed)
+        ->and($run->error)->toBe(AuthorizationException::class)
+        ->and(StoredFile::query()->count())->toBe(0);
 });
