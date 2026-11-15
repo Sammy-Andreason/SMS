@@ -36,6 +36,9 @@ final class ArchitectureRules
     /** Global identity tables with no RLS: a query on them from anywhere else is a cross-school contact lookup. */
     private const array IDENTITY_TABLES = ['user_identifiers', 'login_codes'];
 
+    /** The posted books' models, which only Modules\\Ledger references. */
+    private const array JOURNAL_CLASSES = ['App\\Modules\\Ledger\\Models\\Journal', 'App\\Modules\\Ledger\\Models\\JournalLine'];
+
     /** The only files outside Platform\Identity that may name those tables (the list of global tables). */
     private const array IDENTITY_TABLE_LISTS = ['app/Platform/Database/GlobalTables.php'];
 
@@ -746,6 +749,43 @@ final class ArchitectureRules
                     if (str_contains($string, $function) && ! $inOwner) {
                         $problems[] = "{$file->path} mentions {$function}; only Platform\\Owner may";
                     }
+                }
+            }
+        }
+
+        return array_values(array_unique($problems));
+    }
+
+    /**
+     * Only Modules\Ledger reaches the posted books (ARCHITECTURE 4.3, plan Global Constraints, Posting): no other code
+     * references the Journal or JournalLine model, or names the journals or journal_lines table in a query. Others
+     * post through Ledger\Contracts\Poster and read through the ledger's contracts.
+     *
+     * @param  list<SourceFile>  $files  every file under app/
+     * @return list<string>
+     */
+    public static function journalAccess(array $files): array
+    {
+        $problems = [];
+
+        foreach ($files as $file) {
+            if (str_starts_with($file->path, 'app/Modules/Ledger/')) {
+                continue;
+            }
+
+            foreach ($file->references() as $reference) {
+                if (in_array($reference['name'], self::JOURNAL_CLASSES, true)) {
+                    $problems[] = "{$file->path}:{$reference['line']} uses {$reference['name']}; only Modules\\Ledger may";
+                }
+            }
+
+            foreach ($file->strings() as $string) {
+                if (preg_match('/\bjournal_lines\b/', $string) === 1) {
+                    $problems[] = "{$file->path} names the journal_lines table; only Modules\\Ledger may";
+                }
+
+                if ($string === 'journals' || preg_match('/\b(from|join|into|update|table)\s+"?journals\b/i', $string) === 1) {
+                    $problems[] = "{$file->path} names the journals table; only Modules\\Ledger may";
                 }
             }
         }

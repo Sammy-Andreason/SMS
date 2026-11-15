@@ -14,8 +14,13 @@ use App\Modules\Ledger\Contracts\ChartAccounts;
 use App\Modules\Ledger\Contracts\MoneyKind;
 use App\Modules\Ledger\Contracts\PartyKind;
 use App\Modules\Ledger\Models\AccountMapping;
+use App\Modules\Ledger\Models\FiscalPeriod;
+use App\Modules\Ledger\Models\Journal;
+use App\Modules\Ledger\Models\JournalLine;
 use App\Modules\Ledger\Models\LedgerAccount;
+use App\Modules\Ledger\Support\JournalAccountUsage;
 use App\Platform\Audit\Models\AuditEvent;
+use App\Platform\Money\Money;
 use App\Platform\Tenancy\MissingSchoolContext;
 use Tests\Support\LedgerChart;
 
@@ -80,6 +85,27 @@ it('an account a module reports as used cannot be archived', function (): void {
         expect(LedgerChart::account('4040')->archived_at)->not->toBeNull()
             ->and(app(ChartAccounts::class)->idForSystemKey('fees.income.hostel'))->toBeNull()
             ->and(app(ChartAccounts::class)->idForSystemKey('fees.income.tuition'))->toBe($tuition->id);
+    });
+});
+
+it('an account with journal lines cannot be archived', function (): void {
+    [$a] = twoSchools();
+
+    inSchool($a, function (): void {
+        app(ApplyChartTemplate::class)->handle();
+        $other = LedgerChart::account('1400');
+        $period = FiscalPeriod::factory()->create();
+        $journal = Journal::factory()->create(['fiscal_period_id' => $period->id, 'fiscal_year_id' => $period->fiscal_year_id, 'entry_date' => $period->starts_on->toDateString()]);
+        JournalLine::factory()->create(['journal_id' => $journal->id, 'account_id' => $other->id]);
+        JournalLine::factory()->create(['journal_id' => $journal->id, 'account_id' => LedgerChart::account('4290')->id, 'debit_amount' => Money::zero(), 'credit_amount' => Money::chhetrum(100)]);
+
+        // Posted to, it is in use, whatever its balance; an account never posted to may go.
+        expect(refusedWith(fn () => app(ArchiveAccount::class)->handle($other)))->toBe('account|ledger.account.in_use')
+            ->and(LedgerChart::account('1400')->archived_at)->toBeNull()
+            ->and(app(JournalAccountUsage::class)->usesAccount(LedgerChart::account('4290')->id))->toBeTrue()
+            ->and(app(JournalAccountUsage::class)->usesAccount(LedgerChart::account('4220')->id))->toBeFalse();
+        app(ArchiveAccount::class)->handle(LedgerChart::account('4220'));
+        expect(LedgerChart::account('4220')->archived_at)->not->toBeNull();
     });
 });
 

@@ -703,6 +703,29 @@ it('catches the school_logins table named outside Platform\\Identity and Platfor
     expect($problems)->not->toContain('Migrations');
 });
 
+it('lets only the Ledger module reference Journal and JournalLine', function (): void {
+    expect(ArchitectureRules::journalAccess(appFiles()))->toBe([]);
+
+    $caught = ArchitectureRules::journalAccess([
+        SourceFile::snippet('app/Modules/Fees/Actions/A.php', 'namespace App\Modules\Fees\Actions; use App\Modules\Ledger\Models\Journal; class A { function f() { return Journal::query()->count(); } }'),
+        SourceFile::snippet('app/Modules/Fees/Queries/B.php', 'namespace App\Modules\Fees\Queries; class B { function f() { return \App\Modules\Ledger\Models\JournalLine::query()->count(); } }'),
+        // Round the models, by the tables' names: the same reach.
+        SourceFile::snippet('app/Modules/Fees/Queries/C.php', 'namespace App\Modules\Fees\Queries; use Illuminate\Support\Facades\DB; class C { const Q = "select sum(debit_amount) from journal_lines"; function f() { return DB::table("journals")->count(); } }'),
+        SourceFile::snippet('app/Platform/Reporting/D.php', 'namespace App\Platform\Reporting; class D { const Q = "select * from journals j join x on true"; }'),
+        SourceFile::snippet('app/Modules/Ledger/Posting/Ok.php', 'namespace App\Modules\Ledger\Posting; use App\Modules\Ledger\Models\Journal; class Ok { const Q = "select * from journal_lines"; function f() { return Journal::query()->count(); } }'),
+        // Another class of the same short name, and the word in text, are not the ledger's journals.
+        SourceFile::snippet('app/Modules/Fees/Ok.php', 'namespace App\Modules\Fees; use App\Modules\Fees\Models\Journal; class Ok { const T = "the journals of the year"; function f(Journal $j, string $journal_id) {} }'),
+    ]);
+
+    expect($caught)->toBe([
+        'app/Modules/Fees/Actions/A.php:1 uses App\Modules\Ledger\Models\Journal; only Modules\Ledger may',
+        'app/Modules/Fees/Queries/B.php:1 uses App\Modules\Ledger\Models\JournalLine; only Modules\Ledger may',
+        'app/Modules/Fees/Queries/C.php names the journal_lines table; only Modules\Ledger may',
+        'app/Modules/Fees/Queries/C.php names the journals table; only Modules\Ledger may',
+        'app/Platform/Reporting/D.php names the journals table; only Modules\Ledger may',
+    ]);
+});
+
 it('uses SmsSender only in Platform Notifications and Identity', function (): void {
     expect(ArchitectureRules::smsSenderUse(appFiles()))->toBe([]);
 
