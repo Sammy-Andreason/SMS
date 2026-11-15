@@ -305,7 +305,7 @@ Three classes of table; each table's class is stated in its migration docblock.
 
 `id, school_id, occurred_at, actor_user_id, actor_role, via (web|api|job|console|support), request_id, action ('fees.payment.recorded'), subject_type, subject_id, before jsonb, after jsonb, reason text null, ip inet null`
 
-- Config and master tables use an `Auditable` trait that writes create/update/archive/restore diffs automatically (`.restored` when `archived_at` is cleared, O17).
+- Config and master tables use an `Auditable` trait that writes create/update/archive/restore diffs automatically (`.restored` when `archived_at` is cleared, O17). A model may also name a status's own event: a status value it lists in `auditStatusVerbs()` (value => verb) is audited as `{morph}.{verb}` instead of `.updated`, with the diff and the reason (a fiscal period's `ledger.period.closed` and `ledger.period.reopened`).
 - Actions write named domain events explicitly (`ledger.period.reopened` with a required reason).
 - The plan's `support_access_logs` folds into this table with `via = support`.
 - `subject_type` uses a registered morph map of stable strings (`fees.payment`), never class names. This is one of only two places where a polymorphic reference is allowed (the other is `journals.source_*`); both are logs that reference by value, not relationships.
