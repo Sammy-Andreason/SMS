@@ -7,6 +7,7 @@ use App\Platform\Files\FileStore;
 use App\Platform\Files\Models\StoredFile;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\URL;
 use Tests\Support\ActsInSchool;
@@ -83,4 +84,30 @@ it('refuses an unsigned or altered link, and a parent', function (): void {
     http()->actingAs($staff)->get("/s/{$a->slug}/files/{$file->id}")->assertForbidden();
     http()->actingAs($staff)->get(str_replace('expires=', 'expires=9', $url))->assertForbidden();
     http()->actingAs(ActsInSchool::userWithRole($a, Role::Parent))->get($url)->assertForbidden();
+});
+
+it('downloads an upload under its stored type, whatever extension it came with', function (): void {
+    [$a] = twoSchools();
+    $file = app(CurrentSchool::class)->run($a, fn (): StoredFile => app(FileStore::class)
+        ->putUpload(UploadedFile::fake()->createWithContent('x.html', "%PDF-1.4\n<html><script>alert(1)</script></html>\n%%EOF\n"), 'fees'));
+
+    $response = http()->actingAs(ActsInSchool::userWithRole($a, Role::Accountant))->get(downloadLink($a, $file));
+
+    $response->assertOk()->assertHeader('Content-Type', 'application/pdf');
+    $disposition = (string) $response->headers->get('Content-Disposition');
+    expect($disposition)->toContain('filename=x.pdf');
+    expect($disposition)->not->toContain('html');
+});
+
+it('gives a non-ASCII name in filename* with a plain ASCII fallback', function (): void {
+    [$a] = twoSchools();
+    $file = app(CurrentSchool::class)->run($a, fn (): StoredFile => app(FileStore::class)
+        ->putGenerated("%PDF-1.4\n%%EOF\n", 'fees', 'application/pdf', 'Pemä Dechen — ཀ.pdf'));
+
+    $disposition = (string) http()->actingAs(ActsInSchool::userWithRole($a, Role::Accountant))
+        ->get(downloadLink($a, $file))->assertOk()->headers->get('Content-Disposition');
+
+    expect($disposition)->toContain("filename*=utf-8''".rawurlencode('Pemä Dechen — ཀ.pdf'));
+    preg_match('/filename="?([^";]+)"?;/', $disposition, $fallback);
+    expect($fallback[1] ?? '')->toEndWith('.pdf')->toMatch('/^[\x20-\x7E]+$/');
 });

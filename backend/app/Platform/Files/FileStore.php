@@ -116,7 +116,8 @@ final readonly class FileStore
         $school = $this->school->require();
         $id = (string) Str::uuid7();
         $disk = config()->string('files.disk');
-        $path = sprintf('schools/%s/%s/%s/%s.%s', $school->id, $module, $this->clock->today()->format('Y'), $id, $this->allowed()[$mime]);
+        $extension = $this->allowed()[$mime];
+        $path = sprintf('schools/%s/%s/%s/%s.%s', $school->id, $module, $this->clock->today()->format('Y'), $id, $extension);
 
         if (! Storage::disk($disk)->put($path, $bytes)) {
             throw new RuntimeException("The file [{$path}] could not be stored.");
@@ -130,7 +131,7 @@ final readonly class FileStore
                 'mime' => $mime,
                 'size_bytes' => strlen($bytes),
                 'sha256' => hash('sha256', $bytes),
-                'original_name' => self::cleanName($name),
+                'original_name' => self::cleanName($name, $extension),
                 'uploaded_by_user_id' => $userId === null ? null : (string) $userId,
                 'retention' => FileRetention::Keep,
             ]);
@@ -141,13 +142,18 @@ final readonly class FileStore
         }
     }
 
-    /** The name as given, without path separators or control characters (it ends up in a header), at most 255 characters. */
-    private static function cleanName(string $name): string
+    /**
+     * The name a file is stored and downloaded under: the given name's base, without path separators, control or
+     * format characters (an RTL override can make `fdp.exe` read as `exe.pdf`), then the stored type's extension. The
+     * uploader's own extension never survives, so a PDF uploaded as `slip.html` downloads as `slip.pdf`.
+     */
+    private static function cleanName(string $name, string $extension): string
     {
-        $clean = (string) preg_replace('/[\x00-\x1F\x7F]/', '', str_replace(['/', '\\'], '_', $name));
-        $clean = Str::limit(trim($clean), 255, '');
+        $clean = (string) preg_replace('/[\p{Cc}\p{Cf}]/u', '', str_replace(['/', '\\'], '_', mb_scrub($name, 'UTF-8')));
+        $dot = mb_strrpos($clean, '.');
+        $base = trim(Str::limit($dot === false ? $clean : mb_substr($clean, 0, $dot), 200, ''));
 
-        return $clean === '' ? 'file' : $clean;
+        return ($base === '' ? 'file' : $base).'.'.$extension;
     }
 
     private function checkModule(string $module): void

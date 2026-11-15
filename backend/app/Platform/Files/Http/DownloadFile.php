@@ -17,6 +17,7 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
  */
 final class DownloadFile
 {
+    /** $school is bound only so $file binds by name: the tenant middleware has already made it the current school. */
     public function __invoke(School $school, StoredFile $file): StreamedResponse
     {
         return Storage::disk($file->disk)->download($file->path, $file->original_name, [
