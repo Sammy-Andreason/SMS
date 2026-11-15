@@ -17,9 +17,17 @@ class FixtureMoneyForm extends Component
 
     public int $count = 3;
 
+    /** An optional amount (HandlesFieldErrors::moneyOrNull): blank is none. */
+    public string $discount = '';
+
     public function save(): void
     {
         $this->handleFieldErrors(fn () => app(RecordFixtureAmount::class)->handle($this->money('amount')));
+    }
+
+    public function saveDiscount(): void
+    {
+        $this->handleFieldErrors(fn () => app(RecordFixtureAmount::class)->optional($this->moneyOrNull('discount')));
     }
 
     /** Reads the money field from another property, for the kit test of a misnamed or non-string one. */

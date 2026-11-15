@@ -13,6 +13,9 @@ final class RecordFixtureAmount
     /** @var list<Money> */
     public array $saved = [];
 
+    /** @var list<Money|null> */
+    public array $optional = [];
+
     public function handle(Money $amount): void
     {
         if ($amount->isZero()) {
@@ -20,5 +23,10 @@ final class RecordFixtureAmount
         }
 
         $this->saved[] = $amount;
+    }
+
+    public function optional(?Money $amount): void
+    {
+        $this->optional[] = $amount;
     }
 }

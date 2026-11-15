@@ -75,6 +75,15 @@ trait HandlesFieldErrors
      */
     protected function money(string $property): Money
     {
+        return $this->moneyOrNull($property) ?? throw new FieldError($property, 'ui.money.required');
+    }
+
+    /**
+     * An optional money field (a part cancellation, a manual split): as money(), but blank (or only whitespace) is
+     * null, no amount given, rather than a FieldError. Text it cannot read is still the FieldError under the field.
+     */
+    protected function moneyOrNull(string $property): ?Money
+    {
         $typed = data_get($this, $property);
 
         if (! is_string($typed)) { // a misnamed or non-string property is the screen's mistake, not a blank amount
@@ -84,7 +93,7 @@ trait HandlesFieldErrors
         $typed = trim($typed, " \t\n\r\x0B"); // trim()'s default list without the NUL byte
 
         if ($typed === '') {
-            throw new FieldError($property, 'ui.money.required');
+            return null;
         }
 
         try {

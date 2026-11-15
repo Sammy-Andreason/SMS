@@ -58,3 +58,17 @@ it('renders the money field as a decimal text input in ngultrum, bound with wire
 it('treats a missing or non-string money property as a programming error, not a blank amount', function (string $property): void {
     expect(fn () => Livewire::test(FixtureMoneyForm::class)->call('saveFrom', $property))->toThrow(LogicException::class);
 })->with(['missing' => ['nope'], 'an int' => ['count']]);
+
+it('reads an optional money field as none when blank, and refuses text it cannot read', function (): void {
+    Livewire::test(FixtureMoneyForm::class)->set('discount', '  ')->call('saveDiscount')->assertHasNoErrors();
+    Livewire::test(FixtureMoneyForm::class)->set('discount', '1,500.25')->call('saveDiscount')->assertHasNoErrors();
+    Livewire::test(FixtureMoneyForm::class)->set('discount', '0')->call('saveDiscount')->assertHasNoErrors();
+
+    expect(app(RecordFixtureAmount::class)->optional)->toEqual([null, Money::chhetrum(150_025), Money::zero()]);
+
+    $form = Livewire::test(FixtureMoneyForm::class)->set('discount', '15k')->call('saveDiscount');
+    $form->assertHasErrors(['discount']);
+    expect(livewireErrors($form)->first('discount'))->toBe(__('ui.money.invalid'))
+        ->and(app(RecordFixtureAmount::class)->optional)->toHaveCount(3)
+        ->and(fn () => Livewire::test(FixtureMoneyForm::class)->call('saveFrom', 'count'))->toThrow(LogicException::class);
+});
