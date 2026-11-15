@@ -6,6 +6,8 @@ namespace App\Platform\Reporting;
 
 use App\Platform\Money\Money;
 use App\Platform\Reporting\Contracts\Report;
+use Closure;
+use Illuminate\Support\Facades\DB;
 
 /**
  * A report as a file's bytes in a format: Excel through ExcelWriter, PDF through PdfRenderer's table view. Used
@@ -13,6 +15,11 @@ use App\Platform\Reporting\Contracts\Report;
  *
  * In the PDF a Money cell is `Nu. 14,000.00` and, like a number, right-aligned; a column whose first value is a
  * number is right-aligned in its header too. More than six columns print landscape.
+ *
+ * The rows are read in one snapshot (REPEATABLE READ, READ ONLY), so a report built from several queries (income by
+ * head tied to the ledger) never shows a payment recorded mid-run in one query and not another. The isolation level
+ * can be set only on a top-level transaction: inside a caller's transaction (none in production; the tests' wrapper)
+ * the rows are read as that transaction reads.
  */
 final readonly class ReportOutput
 {
@@ -27,9 +34,29 @@ final readonly class ReportOutput
     public function bytes(Report $report, array $params, ReportFormat $format, ?string $printedBy = null): string
     {
         return match ($format) {
-            ReportFormat::Xlsx => $this->excel->write($report, $params),
+            // The workbook streams the rows as it writes them, so the snapshot spans the writing.
+            ReportFormat::Xlsx => self::inSnapshot(fn (): string => $this->excel->write($report, $params)),
             ReportFormat::Pdf => $this->pdf($report, $params, $printedBy),
         };
+    }
+
+    /**
+     * @template TResult
+     *
+     * @param  Closure(): TResult  $read
+     * @return TResult
+     */
+    private static function inSnapshot(Closure $read): mixed
+    {
+        if (DB::transactionLevel() > 0) {
+            return $read();
+        }
+
+        return DB::transaction(function () use ($read): mixed {
+            DB::statement('set transaction isolation level repeatable read, read only');
+
+            return $read();
+        });
     }
 
     /**
@@ -49,21 +76,25 @@ final readonly class ReportOutput
     private function pdf(Report $report, array $params, ?string $printedBy): string
     {
         $columns = $report->columns();
-        // Per column: whether its first value that is not null is a number.
+        // Per column: whether its first value that is not null is a number. The rows are read in the snapshot; the
+        // PDF is drawn after it.
         $numeric = [];
-        $rows = [];
-
-        foreach ($report->rows($params) as $row) {
-            $cells = [];
-            foreach ($columns as $i => $column) {
-                $value = $row[$column->key] ?? null;
-                if ($value !== null) {
-                    $numeric[$i] ??= ReportValue::isNumber($value);
+        $rows = self::inSnapshot(function () use ($report, $params, $columns, &$numeric): array {
+            $rows = [];
+            foreach ($report->rows($params) as $row) {
+                $cells = [];
+                foreach ($columns as $i => $column) {
+                    $value = $row[$column->key] ?? null;
+                    if ($value !== null) {
+                        $numeric[$i] ??= ReportValue::isNumber($value);
+                    }
+                    $cells[] = [self::text($value), ReportValue::isNumber($value)];
                 }
-                $cells[] = [self::text($value), ReportValue::isNumber($value)];
+                $rows[] = $cells;
             }
-            $rows[] = $cells;
-        }
+
+            return $rows;
+        });
 
         $headers = [];
         foreach ($columns as $i => $column) {
