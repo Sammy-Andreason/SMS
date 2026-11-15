@@ -110,6 +110,8 @@ function assertApprovalRules(string $class): void
     // names the columns it covers.
     $decides = SchemaInspector::triggerLists($table, $table.BlueprintMacros::DECIDED_SUFFIX)['decides'] ?? null;
     expect($decides)->not->toBeNull("{$table} has no {$table}_decided trigger (approvable(decides: [...]))");
+    // plpgsql resolves the trigger's columns only when it runs: a misspelt one would break every update of the table.
+    expect(Schema::hasColumns($table, $decides ?? []))->toBeTrue("{$table}_decided names a column {$table} does not have");
     if ($document->approvalAmount() !== null) {
         expect($decides)->not->toBeEmpty("{$class} has an approval amount, so approvable(decides: [...]) must list the columns the decision covers");
     }

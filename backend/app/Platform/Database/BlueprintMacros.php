@@ -389,7 +389,9 @@ final class BlueprintMacros
         // decision covers: the amount, what it is for) once old.decision is not null; and submitted_by_user_id,
         // once set, never changes (the maker cannot be swapped before the decision either). Columns not listed (a
         // status the Actions move on, a void stamp) stay free; a freezeRows() on the same table guards those. The
-        // columns are referenced directly, so a misspelt one fails the migration. Not replaceable.
+        // columns are referenced directly, so a misspelt one fails every UPDATE of the table (plpgsql resolves
+        // new."col" at run time, not when the function is made); the approvals guard rail checks each listed column
+        // exists. Not replaceable.
         PostgresGrammar::macro('compileApprovableDecided', function (Blueprint $blueprint, Fluent $command): array {
             /** @var PostgresGrammar $this */
             $name = $blueprint->getTable().BlueprintMacros::DECIDED_SUFFIX;
