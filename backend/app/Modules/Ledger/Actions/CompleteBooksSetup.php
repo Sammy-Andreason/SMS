@@ -65,10 +65,7 @@ final readonly class CompleteBooksSetup
         $names = self::bankNames($bankAccountNames);
 
         Transactions::run(function () use ($yearStartsOn, $switchOverDate, $names): void {
-            if ($this->books->isComplete()) {
-                throw self::alreadySetUp();
-            }
-
+            // Another run committed meanwhile: the year's no-overlap constraint (or "not next") refuses this one.
             try {
                 $this->createYear->handle($yearStartsOn);
             } catch (FiscalYearAlreadyMade) {

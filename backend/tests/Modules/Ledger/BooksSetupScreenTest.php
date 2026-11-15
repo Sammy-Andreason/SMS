@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Ledger\Actions\ApplyChartTemplate;
 use App\Modules\Ledger\Actions\CompleteBooksSetup;
+use App\Modules\Ledger\Actions\CreateFiscalYear;
 use App\Modules\Ledger\Contracts\BooksSetup as BooksSetupContract;
 use App\Modules\Ledger\Contracts\MoneyKind;
 use App\Modules\Ledger\Livewire\BooksSetup;
@@ -213,6 +214,14 @@ it('shows the finished setup read-only and refuses a second run', function (): v
     expect(refusedWith(fn () => completeBooks($a, $accountant, banks: ['Another bank'])))->toBe('form|ledger.books.already_set_up')
         ->and(FiscalYear::query()->count())->toBe(1)
         ->and(LedgerAccount::query()->where('money_kind', MoneyKind::Bank)->count())->toBe(1);
+
+    // Another run that got as far as the year first (or committed meanwhile) is refused the same way.
+    [$b] = twoSchools();
+    $other = ActsInSchool::userWithRole($b, Role::Accountant);
+    inSchool($b, fn () => app(CreateFiscalYear::class)->handle(CarbonImmutable::parse('2026-01-01')));
+    expect(refusedWith(fn () => completeBooks($b, $other)))->toBe('form|ledger.books.already_set_up')
+        ->and(LedgerAccount::query()->count())->toBe(0);
+    ActsInSchool::signedIn($a, $accountant);
 
     // Switched off by the school admin later: the page says so, and the accountant cannot switch it back on (R2).
     $admin = ActsInSchool::userWithRole($a, Role::SchoolAdmin);
