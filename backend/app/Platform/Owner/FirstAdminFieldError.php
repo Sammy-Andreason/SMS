@@ -13,13 +13,15 @@ use App\Platform\Http\FieldError;
  */
 final class FirstAdminFieldError extends FieldError
 {
-    private function __construct(string $field, string $messageKey)
+    /** @param  array<string, string>  $replace */
+    private function __construct(string $field, string $messageKey, array $replace)
     {
-        parent::__construct($field, $messageKey);
+        parent::__construct($field, $messageKey, $replace);
     }
 
+    /** The error under the owner form's field, its message and placeholders kept. */
     public static function from(FieldError $error): self
     {
-        return new self('admin_'.$error->field, $error->messageKey);
+        return new self('admin_'.$error->field, $error->messageKey, $error->replace);
     }
 }

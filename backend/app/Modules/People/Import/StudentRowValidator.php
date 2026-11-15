@@ -184,14 +184,25 @@ final class StudentRowValidator
 
             return null;
         } catch (FieldError $e) {
-            return self::invalid($column, $e->messageKey);
+            return self::refused($column, $e);
         }
     }
 
-    /** An Action's message, for $column. */
+    /** A rule's message ($messageKey, with no placeholders), for $column. */
     public static function invalid(string $column, string $messageKey): string
     {
-        return (string) __('people.import.error.invalid', ['column' => $column, 'message' => __($messageKey)]);
+        return self::forColumn($column, (string) __($messageKey));
+    }
+
+    /** An Action's refusal, for $column: its message with its placeholders filled (FieldError::message()). */
+    public static function refused(string $column, FieldError $error): string
+    {
+        return self::forColumn($column, $error->message());
+    }
+
+    private static function forColumn(string $column, string $message): string
+    {
+        return (string) __('people.import.error.invalid', ['column' => $column, 'message' => $message]);
     }
 
     private static function required(string $column): string

@@ -55,7 +55,7 @@ final readonly class StudentRowImporter
 
             $this->enrolStudent->handle($student, $section, $on);
         } catch (FieldError $e) {
-            throw new RowRefused($row->number, StudentRowValidator::invalid($row->columnFor($e->field), $e->messageKey));
+            throw new RowRefused($row->number, StudentRowValidator::refused($row->columnFor($e->field), $e));
         }
 
         return $student;

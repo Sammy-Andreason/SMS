@@ -46,7 +46,7 @@ final class ResetBooksSetupCommand extends Command
         try {
             $current->run($school, fn () => app(ResetBooksSetup::class)->handle($reason));
         } catch (FieldError $e) {
-            $this->components->error($school->slug.': '.__($e->messageKey));
+            $this->components->error($school->slug.': '.$e->message());
 
             return self::FAILURE;
         }

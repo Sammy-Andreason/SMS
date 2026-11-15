@@ -15,14 +15,16 @@ use Closure;
  */
 final class NestedFieldError extends FieldError
 {
-    private function __construct(string $field, string $messageKey)
+    /** @param  array<string, string>  $replace */
+    private function __construct(string $field, string $messageKey, array $replace)
     {
-        parent::__construct($field, $messageKey);
+        parent::__construct($field, $messageKey, $replace);
     }
 
+    /** The error under its part's prefix, its message and placeholders kept. */
     public static function in(string $part, FieldError $error): self
     {
-        return new self($part.'.'.$error->field, $error->messageKey);
+        return new self($part.'.'.$error->field, $error->messageKey, $error->replace);
     }
 
     /**
