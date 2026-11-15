@@ -17,9 +17,10 @@ interface Poster
      * Posts one journal for the request, or returns the one already posted for its source key when the payload is
      * the same. Throws Platform\Database\NotInTransaction outside a transaction, and PostingRefused for a request the
      * books refuse: one-sided (`ledger.posting_one_sided`), a mapping not set up (`ledger.mapping_missing`), a date
-     * with no open month (`entry_date`, `ledger.period_closed`), the source posted with other content
-     * (`ledger.source_conflict`), a line on accumulated surplus outside an opening (`ledger.surplus_opening_only`), or
-     * a race for the same source lost to another caller (`ledger.posted_meanwhile`).
+     * before the switch-over date (`entry_date`, `ledger.before_switch_over`) or any date while Books setup is not
+     * complete (`ledger.books.not_set_up`), a date with no open month (`entry_date`, `ledger.period_closed`), the
+     * source posted with other content (`ledger.source_conflict`), a line on accumulated surplus outside an opening
+     * (`ledger.surplus_opening_only`), or a race for the same source lost to another caller (`ledger.posted_meanwhile`).
      *
      * A replay returns the journal only while the request would still be posted: the refusals come first, so once
      * its month is closed the same request is refused (a posted account is never archived, so its mapping stays live). A caller's own idempotency (by its

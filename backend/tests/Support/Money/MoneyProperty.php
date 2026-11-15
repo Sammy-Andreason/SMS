@@ -26,6 +26,7 @@ use Tests\Fixtures\Modules\FixturePosting\Actions\ReverseFixtureDocument;
 use Tests\Fixtures\Modules\FixturePosting\FixtureDocument;
 use Tests\Fixtures\Modules\FixturePosting\FixtureSubledger;
 use Tests\Support\ActsInSchool;
+use Tests\Support\LedgerChart;
 use Throwable;
 
 /**
@@ -104,6 +105,7 @@ final class MoneyProperty
         ActsInSchool::as($this->school);
         app(ApplyChartTemplate::class)->handle();
         app(CreateFiscalYear::class)->handle(CarbonImmutable::parse('2027-01-01'));
+        LedgerChart::switchOverOn('2027-01-01');
 
         $this->months = array_values(FiscalPeriod::query()->where('starts_on', '<=', '2027-07-01')->orderBy('starts_on')->get()->all());
         $this->cashAccountId = app(MoneyAccounts::class)->list(MoneyKind::Cash)[0]->id ?? throw new LogicException('The chart has no cash account.');

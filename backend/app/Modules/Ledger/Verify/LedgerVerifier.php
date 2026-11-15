@@ -4,11 +4,13 @@ declare(strict_types=1);
 
 namespace App\Modules\Ledger\Verify;
 
+use App\Modules\Ledger\Contracts\BooksSetup;
 use App\Modules\Ledger\Contracts\Finding;
 use App\Modules\Ledger\Contracts\SubledgerChecks;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\Queries\VerifyQueries;
 use App\Platform\Money\Money;
+use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Container\Container;
 
 /**
@@ -16,7 +18,7 @@ use Illuminate\Contracts\Container\Container;
  * database's own triggers. Every journal balances and adds up to its total, with two lines or more; the debits and
  * credits of the books are equal; every line's account takes postings and its party fits the account; the journals of
  * each financial year are exactly the numbers handed out for it; no journal went into a month closed when it was
- * posted; every reversal mirrors its journal; and every module's subledger ties to its control account (each
+ * posted; none is dated before the switch-over date (or posted with none); every reversal mirrors its journal; and every module's subledger ties to its control account (each
  * SubledgerChecks tagged `ledger.subledger_checks`, plan N9). With $period, only that month's journals (and its
  * year's numbering); the subledger checks always run whole. Read-only.
  */
@@ -25,7 +27,7 @@ final readonly class LedgerVerifier
     /** The columns of a finding's row that are amounts in chhetrum. */
     private const array AMOUNTS = ['debit', 'credit', 'total'];
 
-    public function __construct(private Container $container) {}
+    public function __construct(private Container $container, private BooksSetup $books) {}
 
     public function run(?FiscalPeriod $period = null): VerifyResult
     {
@@ -45,6 +47,15 @@ final readonly class LedgerVerifier
             foreach ($rows as $row) {
                 $findings[] = self::finding("ledger.verify.{$check}", $row);
             }
+        }
+
+        $switchOver = $this->books->switchOverDate();
+        foreach (VerifyQueries::beforeSwitchOver($periodId, $switchOver?->toDateString()) as $row) {
+            $findings[] = self::finding('ledger.verify.before_switch_over', [
+                ...$row,
+                'date' => CarbonImmutable::parse((string) $row['date'])->translatedFormat('j F Y'),
+                'switch_over' => $switchOver?->translatedFormat('j F Y') ?? (string) __('ledger.verify.no_switch_over'),
+            ]);
         }
 
         /** @var iterable<SubledgerChecks> $subledgers */

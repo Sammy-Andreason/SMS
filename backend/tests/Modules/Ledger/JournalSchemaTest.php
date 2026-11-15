@@ -13,6 +13,7 @@ use App\Platform\Tenancy\Models\School;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Tests\Support\ActsInSchool;
+use Tests\Support\LedgerChart;
 use Tests\Support\Money\ChecksBooksAfterEach;
 
 /*
@@ -25,6 +26,7 @@ function januaryOfNewBooks(): FiscalPeriod
 {
     ActsInSchool::as(School::factory()->create());
     app(CreateFiscalYear::class)->handle(CarbonImmutable::parse('2027-01-01'));
+    LedgerChart::switchOverOn('2027-01-01');
 
     return FiscalPeriod::query()->where('starts_on', '2027-01-01')->firstOrFail();
 }

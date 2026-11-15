@@ -9,7 +9,7 @@ use Illuminate\Support\Facades\Schema;
 
 // Two deferred checks for Platform\Database\ConstraintMode's tests, standing in for a module's (the ledger's balance,
 // C7a's payment lines): `fixture_deferred_first` and `fixture_deferred_second`, each refusing a row whose own column is
-// below zero, raised under its own name. No model; rows are written through the query builder in the test.
+// below zero, raised under its own name (functions replaced, since migrate:fresh leaves them). No model; rows are written through the query builder in the test.
 return new class extends Migration
 {
     public function up(): void
@@ -22,7 +22,7 @@ return new class extends Migration
 
         foreach (['first', 'second'] as $column) {
             DB::unprepared(<<<SQL
-                create function fixture_deferred_{$column}() returns trigger language plpgsql as \$\$
+                create or replace function fixture_deferred_{$column}() returns trigger language plpgsql as \$\$
                     begin
                         if new.{$column} < 0 then
                             raise exception 'fixture_deferred_{$column}: below zero' using errcode = 'check_violation', constraint = 'fixture_deferred_{$column}';

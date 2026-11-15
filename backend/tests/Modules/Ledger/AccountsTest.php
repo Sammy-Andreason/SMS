@@ -95,6 +95,7 @@ it('an account with journal lines cannot be archived', function (): void {
         app(ApplyChartTemplate::class)->handle();
         $other = LedgerChart::account('1400');
         $period = FiscalPeriod::factory()->create();
+        LedgerChart::switchOverOn($period->starts_on->toDateString());
         $journal = Journal::factory()->forPeriod($period)->numbered()->create();
         JournalLine::factory()->create(['journal_id' => $journal->id, 'account_id' => $other->id]);
         JournalLine::factory()->create(['journal_id' => $journal->id, 'account_id' => LedgerChart::account('4290')->id, 'debit_amount' => Money::zero(), 'credit_amount' => Money::chhetrum(100)]);

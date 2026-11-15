@@ -240,6 +240,25 @@ it('verify reports a journal posted while its month was closed', function (): vo
     expect(verifyFindings())->toBe([]);
 });
 
+it('verify reports a journal dated before the switch-over date, or with no switch-over date at all', function (): void {
+    ChecksBooksAfterEach::leaveUnchecked('the switch-over date is moved past a posted journal on purpose');
+    verifyBooks();
+    $journal = Postings::post(Postings::charge((string) Str::uuid7(), 100_000, '2027-01-15'));
+    expect(verifyFindings())->toBe([]);
+
+    // The Poster refuses such a date; this finds one that got past it (the date moved, or a journal written round it).
+    LedgerChart::switchOverOn('2027-02-01');
+    expect(verifyFindings())->toBe(["ledger.verify.before_switch_over: Journal {$journal->journalNo} is dated 15 January 2027, before the switch-over date (1 February 2027)."])
+        ->and(verifyFindings(monthOf('2027-02-01')))->toBe([])
+        ->and(verifyFindings(monthOf('2027-01-01')))->toHaveCount(1);
+    // The day itself is in.
+    LedgerChart::switchOverOn('2027-01-15');
+    expect(verifyFindings())->toBe([]);
+
+    LedgerChart::switchOverOn(null);
+    expect(verifyFindings())->toBe(["ledger.verify.before_switch_over: Journal {$journal->journalNo} is dated 15 January 2027, before the switch-over date (not set)."]);
+});
+
 it('verify orders events of one earlier instant by id, reopen-first only at the posting\'s own instant', function (): void {
     ChecksBooksAfterEach::leaveUnchecked('close events are written round the close, before a journal of the month, on purpose');
     $school = verifyBooks();

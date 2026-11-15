@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Ledger\Actions\ApplyChartTemplate;
 use App\Modules\Ledger\Actions\ArchiveAccount;
 use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Actions\CreateFiscalYear;
@@ -281,6 +282,7 @@ it('a close waits for a posting in progress, then closes', function (): void {
         $user = User::factory()->create();
         ActsInSchool::as($school);
         app(CreateFiscalYear::class)->handle(CarbonImmutable::parse('2027-01-01'));
+        LedgerChart::switchOverOn('2027-01-01');
         $january = FiscalPeriod::query()->where('starts_on', '2027-01-01')->firstOrFail();
         [$debit, $credit] = [LedgerAccount::factory()->create(), LedgerAccount::factory()->create()];
         $request = fn (): PostingRequest => Postings::request([
@@ -314,7 +316,7 @@ it('a close waits for a posting in progress, then closes', function (): void {
         RaceConnection::close(null, fn () => null);
         if ($school instanceof School) {
             ActsInSchool::purgeAudit($school);
-            ActsInSchool::purgeFacts($school, ['journal_lines', 'journals', 'document_counters', 'fiscal_periods', 'fiscal_years', 'ledger_accounts']);
+            ActsInSchool::purgeFacts($school, ['journal_lines', 'journals', 'document_counters', 'fiscal_periods', 'fiscal_years', 'ledger_accounts', 'school_settings']);
         }
         isset($user) && $user->delete();
     }
@@ -367,12 +369,31 @@ it('refuses a posting dated in a closed month as a field error on the date', fun
 
     expect($refused)->toBeInstanceOf(PostingRefused::class)
         ->and([$refused?->field, $refused?->messageKey])->toBe(['entry_date', 'ledger.period_closed'])
-        // A date the books have no month for, before or after them, is refused the same way.
-        ->and(refusedWith(fn () => Postings::post(Postings::charge((string) Str::uuid7(), 100, '2026-12-31'))))->toBe('entry_date|ledger.period_closed')
+        // A date after the books' months is refused the same way (one before them is before the switch-over date).
+        ->and(refusedWith(fn () => Postings::post(Postings::charge((string) Str::uuid7(), 100, '2026-12-31'))))->toBe('entry_date|ledger.before_switch_over')
         ->and(refusedWith(fn () => Postings::post(Postings::charge((string) Str::uuid7(), 100, '2028-01-01'))))->toBe('entry_date|ledger.period_closed')
         ->and(journalNumbersTaken('2027'))->toBe(0)
         // The next month is open.
         ->and(Postings::post(Postings::charge((string) Str::uuid7(), 100, '2027-02-01'))->journalNo)->toBe('JV-2027-000001');
+});
+
+it('refuses a posting dated before the switch-over date, and every posting before Books setup', function (): void {
+    posterBooks();
+    LedgerChart::switchOverOn('2027-02-01');
+
+    // D19, design 5.4: nothing is dated before the opening balances, whichever Action posts it.
+    expect(refusedWith(fn () => Postings::post(Postings::charge((string) Str::uuid7(), 100, '2027-01-31'))))->toBe('entry_date|ledger.before_switch_over')
+        ->and(journalNumbersTaken('2027'))->toBe(0)
+        // The switch-over day itself is the first day the books take.
+        ->and(Postings::post(Postings::charge((string) Str::uuid7(), 100, '2027-02-01'))->journalNo)->toBe('JV-2027-000001');
+
+    // A school whose Books setup is not complete has no switch-over date: nothing posts, never a stand-in date.
+    $other = School::factory()->create();
+    ActsInSchool::signedIn($other, ActsInSchool::userWithRole($other, Role::Accountant));
+    app(ApplyChartTemplate::class)->handle();
+    app(CreateFiscalYear::class)->handle(CarbonImmutable::parse('2027-01-01'));
+    expect(refusedWith(fn () => Postings::post(Postings::charge((string) Str::uuid7(), 100, '2027-03-01'))))->toBe('form|ledger.books.not_set_up')
+        ->and(journalNumbersTaken('2027'))->toBe(0);
 });
 
 it('posts an opening journal with kind opening', function (): void {
@@ -454,7 +475,7 @@ function purgePostingRace(?School $school): void
     RaceConnection::close(null, fn () => null);
     if ($school instanceof School) {
         ActsInSchool::purgeAudit($school);
-        ActsInSchool::purgeFacts($school, ['journal_lines', 'journals', 'document_counters', 'fiscal_periods', 'fiscal_years', 'ledger_accounts']);
+        ActsInSchool::purgeFacts($school, ['journal_lines', 'journals', 'document_counters', 'fiscal_periods', 'fiscal_years', 'ledger_accounts', 'school_settings']);
     }
 }
 
@@ -467,6 +488,7 @@ function postingRaceBooks(School $school): array
 {
     ActsInSchool::as($school);
     app(CreateFiscalYear::class)->handle(CarbonImmutable::parse('2027-01-01'));
+    LedgerChart::switchOverOn('2027-01-01');
 
     return [FiscalPeriod::query()->where('starts_on', '2027-01-01')->firstOrFail(), LedgerAccount::factory()->create(), LedgerAccount::factory()->create()];
 }

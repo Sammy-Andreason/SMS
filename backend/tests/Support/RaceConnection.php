@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Support;
 
 use App\Platform\Database\Transactions;
+use App\Platform\Settings\Models\SchoolSetting;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
 use Closure;
@@ -63,6 +64,8 @@ final class RaceConnection
                 $current = app(CurrentSchool::class);
                 $current->set($school);
                 $deleteRows();
+                // The school's settings (the switch-over date booksOf sets) go with it.
+                SchoolSetting::query()->get()->each(fn (SchoolSetting $setting) => $setting->delete());
                 $current->clear();
                 ActsInSchool::purgeAudit($school);
                 $school->delete();

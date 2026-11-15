@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Ledger\Posting;
 
 use App\Modules\Ledger\Contracts\AccountRef;
+use App\Modules\Ledger\Contracts\BooksSetup;
 use App\Modules\Ledger\Contracts\ChartAccounts;
 use App\Modules\Ledger\Contracts\JournalRef;
 use App\Modules\Ledger\Contracts\Periods;
@@ -53,6 +54,7 @@ final readonly class LedgerPoster implements Poster
         private Numbering $numbering,
         private Settings $settings,
         private SchoolClock $clock,
+        private BooksSetup $books,
     ) {}
 
     public function post(PostingRequest $request): JournalRef
@@ -120,6 +122,13 @@ final readonly class LedgerPoster implements Poster
         // operands are uuid strings or null, which compare alike loosely or strictly.
         if (! $kind->mayPostSurplus($reverses?->kind) && in_array($this->chart->idForSystemKey(self::ACCUMULATED_SURPLUS), $accountIds, true)) { // @pest-mutate-ignore: TrueToFalse
             throw new PostingRefused('ledger.surplus_opening_only');
+        }
+
+        // D19, design 5.4: nothing is dated before the opening balances; with no switch-over date, Books setup is not
+        // complete and nothing posts at all.
+        $switchOver = $this->books->switchOverDate() ?? throw new PostingRefused('ledger.books.not_set_up');
+        if ($request->entryDate->toDateString() < $switchOver->toDateString()) {
+            throw new PostingRefused('ledger.before_switch_over', 'entry_date');
         }
 
         $period = PeriodLock::open($request->entryDate, $caller);

@@ -44,6 +44,7 @@ use Pest\TestSuite;
 use Tests\Support\ActsInSchool;
 use Tests\Support\FakeSmsSender;
 use Tests\Support\Fixtures;
+use Tests\Support\LedgerChart;
 use Tests\Support\Money\ChecksBooksAfterEach;
 use Tests\TestCase;
 
@@ -417,7 +418,8 @@ function sectionIn(AcademicYear $year, SchoolClass $class, string $name): Sectio
 // --- Shared fixtures of the ledger tests ---
 
 /**
- * The current school, with the standard chart and its 2027 books; returns January and February 2027.
+ * The current school, with the standard chart and its 2027 books, switched over on 1 January 2027 (the Poster
+ * refuses any date before it, and every date before setup); returns January and February 2027.
  *
  * @return array{FiscalPeriod, FiscalPeriod}
  */
@@ -426,6 +428,7 @@ function booksOf(School $school): array
     ActsInSchool::as($school);
     app(ApplyChartTemplate::class)->handle();
     app(CreateFiscalYear::class)->handle(CarbonImmutable::parse('2027-01-01'));
+    LedgerChart::switchOverOn('2027-01-01');
 
     return [
         FiscalPeriod::query()->where('starts_on', '2027-01-01')->firstOrFail(),

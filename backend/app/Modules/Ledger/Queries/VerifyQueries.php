@@ -127,6 +127,22 @@ final class VerifyQueries
     }
 
     /**
+     * Journals dated before the school's switch-over date $switchOver (Y-m-d; design 5.4, D19), or any journal when
+     * it has none (Books setup not complete). The Poster refuses both; this finds one that got past it.
+     *
+     * @return list<array<string, int|string>> journal, date (Y-m-d)
+     */
+    public static function beforeSwitchOver(?string $periodId, ?string $switchOver): array
+    {
+        return self::rows("
+            select j.journal_no as journal, to_char(j.entry_date, 'YYYY-MM-DD') as date
+            from scope, journals j
+            where ".self::IN_SCOPE."
+                and j.entry_date < coalesce(?::date, 'infinity'::date)
+            order by j.journal_no", $periodId, bindings: [$switchOver]);
+    }
+
+    /**
      * Reversals that do not mirror the journal they reverse (same accounts, parties and amounts, sides swapped, same
      * total), or that reverse a reversal (the Poster refuses both; design 3.14).
      *
@@ -150,16 +166,17 @@ final class VerifyQueries
     }
 
     /**
-     * $sql's rows (after the scope binding) as column => value: each of $numbers an integer, every other column a text.
+     * $sql's rows (the scope binding first, then $bindings) as column => value: each of $numbers an integer, every other column a text.
      * Anything else (a row that is no object, a numeric that came back as text) is a driver surprise, not a finding.
      *
      * @param  list<string>  $numbers  the integer columns
+     * @param  list<string|null>  $bindings  the query's own bindings, after the scope's
      * @return list<array<string, int|string>>
      */
-    private static function rows(string $sql, ?string $periodId, array $numbers = []): array
+    private static function rows(string $sql, ?string $periodId, array $numbers = [], array $bindings = []): array
     {
         $rows = [];
-        foreach (DB::select(self::SCOPE.$sql, [$periodId]) as $row) {
+        foreach (DB::select(self::SCOPE.$sql, [$periodId, ...$bindings]) as $row) {
             $typed = [];
             foreach (is_object($row) ? get_object_vars($row) : throw new LogicException('ledger:verify read a row that is no object.') as $column => $value) {
                 $number = in_array($column, $numbers, true);
