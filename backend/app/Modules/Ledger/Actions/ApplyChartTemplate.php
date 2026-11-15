@@ -12,6 +12,7 @@ use App\Modules\Ledger\Models\AccountMapping;
 use App\Modules\Ledger\Models\LedgerAccount;
 use App\Platform\Audit\AuditWriter;
 use App\Platform\Database\Transactions;
+use App\Platform\Database\Violation;
 use App\Platform\Http\FieldError;
 use App\Platform\Tenancy\CurrentSchool;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -29,6 +30,10 @@ use Illuminate\Database\UniqueConstraintViolationException;
 final readonly class ApplyChartTemplate
 {
     public const string TEMPLATE = 'school_standard';
+
+    private const string CODE_INDEX = 'ledger_accounts_school_id_code_unique';
+
+    private const string MAPPING_INDEX = 'ledger_account_mappings_school_id_mapping_key_unique';
 
     public function __construct(private CurrentSchool $current, private AuditWriter $audit) {}
 
@@ -64,8 +69,13 @@ final readonly class ApplyChartTemplate
                     'mappings' => count($template['mappings']),
                 ]);
             });
-        } catch (UniqueConstraintViolationException) {
-            throw new FieldError('chart', 'ledger.chart.already_applied');
+        } catch (UniqueConstraintViolationException $e) {
+            // Only the race this rests on; any other unique violation is a fault in the template, not "applied".
+            if (Violation::is($e, self::CODE_INDEX, self::MAPPING_INDEX)) {
+                throw new FieldError('chart', 'ledger.chart.already_applied');
+            }
+
+            throw $e;
         }
     }
 

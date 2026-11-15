@@ -18,6 +18,10 @@ use Illuminate\Contracts\Container\Container;
  * `ledger.account_usage`) reports it used, as a fee head does its income account: so a system-key account is
  * archived only once nothing that recognises it uses it. A group is refused (`ledger.account.has_children`) while a
  * live account is under it. An account already archived is left as it is.
+ *
+ * The checks run on the account's row re-read and locked (FOR UPDATE) in the archive's own transaction, never on
+ * the caller's copy, so a module that takes a share lock on the account before pointing at it (C1's fee-head save,
+ * through ChartAccounts) cannot slip in between the checks and the archive.
  */
 final readonly class ArchiveAccount
 {
@@ -25,21 +29,24 @@ final readonly class ArchiveAccount
 
     public function handle(LedgerAccount $account): void
     {
-        if ($account->archived_at !== null) {
-            return;
-        }
-
-        if (AccountMapping::query()->where('account_id', $account->id)->exists() || $this->usedByAModule($account->id)) {
-            throw new FieldError('account', 'ledger.account.in_use');
-        }
-
-        if (LedgerAccount::query()->live()->where('parent_id', $account->id)->exists()) {
-            throw new FieldError('account', 'ledger.account.has_children');
-        }
-
         Transactions::run(function () use ($account): void {
-            $account->archived_at = now();
-            $account->save();
+            $locked = LedgerAccount::query()->lockForUpdate()->findOrFail($account->id);
+
+            if ($locked->archived_at !== null) {
+                return;
+            }
+
+            if (AccountMapping::query()->where('account_id', $locked->id)->exists() || $this->usedByAModule($locked->id)) {
+                throw new FieldError('account', 'ledger.account.in_use');
+            }
+
+            if (LedgerAccount::query()->live()->where('parent_id', $locked->id)->exists()) {
+                throw new FieldError('account', 'ledger.account.has_children');
+            }
+
+            $locked->archived_at = now();
+            $locked->save();
+            $account->setRawAttributes($locked->getAttributes(), sync: true);
         });
     }
 

@@ -13,8 +13,10 @@ use App\Modules\Ledger\Contracts\AccountUsage;
 use App\Modules\Ledger\Contracts\ChartAccounts;
 use App\Modules\Ledger\Contracts\MoneyKind;
 use App\Modules\Ledger\Contracts\PartyKind;
+use App\Modules\Ledger\Models\AccountMapping;
 use App\Modules\Ledger\Models\LedgerAccount;
 use App\Platform\Audit\Models\AuditEvent;
+use App\Platform\Tenancy\MissingSchoolContext;
 
 /** The current school's account with $code. */
 function account(string $code): LedgerAccount
@@ -134,12 +136,45 @@ it('adds a second bank account with the next free code', function (): void {
         }
         expect($add->handle('Ninth')->code)->toBe('1101');
 
+        // The bank group is found by its system key, whatever its code; an archived group takes no new bank.
+        account('1000')->forceFill(['code' => '1001'])->save();
+        expect($add->handle('Renumbered')->parent_id)->toBe(account('1001')->id);
+
         // Books setup names the template's bank account; only a money account may be renamed this way.
         $named = app(NameMoneyAccount::class)->handle(account('1100'), ' Bank of Bhutan current ');
         expect($named->name)->toBe('Bank of Bhutan current')
             ->and(account('1100')->name)->toBe('Bank of Bhutan current')
             ->and(refusedWith(fn () => app(NameMoneyAccount::class)->handle(account('1200'), 'Debtors')))->toBe('account|ledger.account.not_money')
             ->and(refusedWith(fn () => app(NameMoneyAccount::class)->handle(account('1010'), '')))->toBe('name|ledger.account.name_required');
+
+        // An archived money account is not renamed; an archived bank group takes no new bank account.
+        LedgerAccount::query()->where('parent_id', account('1001')->id)->get()->each(fn (LedgerAccount $money) => app(ArchiveAccount::class)->handle($money));
+        expect(refusedWith(fn () => app(NameMoneyAccount::class)->handle(account('1010'), 'Till')))->toBe('account|ledger.account.archived');
+        app(ArchiveAccount::class)->handle(account('1001'));
+        expect(refusedWith(fn () => $add->handle('Late')))->toBe('chart|ledger.account.bank_group_archived');
+    });
+
+    // Without a school, nothing is looked up at all.
+    expect(fn () => app(AddBankAccount::class)->handle('BoB current'))->toThrow(MissingSchoolContext::class);
+});
+
+it('re-reads and locks the account before archiving or restoring it', function (): void {
+    [$a] = twoSchools();
+
+    inSchool($a, function (): void {
+        app(ApplyChartTemplate::class)->handle();
+
+        // A copy loaded before its account was mapped is still refused: the checks run on the locked row.
+        $stale = account('1300');
+        AccountMapping::factory()->create(['mapping_key' => 'tests.advances', 'account_id' => $stale->id]);
+        $locks = lockingSelects(fn () => expect(refusedWith(fn () => app(ArchiveAccount::class)->handle($stale)))->toBe('account|ledger.account.in_use'));
+        expect($locks)->not->toBeEmpty()->and($locks[0])->toContain('"ledger_accounts"');
+
+        $archive = account('1400');
+        $locks = lockingSelects(fn () => app(ArchiveAccount::class)->handle($archive));
+        expect($locks)->not->toBeEmpty();
+        $locks = lockingSelects(fn () => app(RestoreAccount::class)->handle(account('1400')));
+        expect($locks)->not->toBeEmpty()->and(account('1400')->archived_at)->toBeNull();
     });
 });
 

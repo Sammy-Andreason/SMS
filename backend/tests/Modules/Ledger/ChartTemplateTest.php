@@ -164,6 +164,8 @@ it('marks money, control and party accounts as the template says', function (): 
 
         $keys = array_filter(array_map(fn (LedgerAccount $account): ?string => $account->system_key, $chart));
         expect($keys)->toBe([
+            '1000' => 'ledger.bank_group',
+            '3100' => 'ledger.accumulated_surplus',
             '4010' => 'fees.income.tuition',
             '4020' => 'fees.income.admission',
             '4030' => 'fees.income.development',
@@ -200,7 +202,7 @@ it('marks money, control and party accounts as the template says', function (): 
         $surplus = $chart[3100] ?? throw new LogicException('No account 3100');
         $depreciation = $chart[1590] ?? throw new LogicException('No account 1590');
         expect($surplus->is_postable)->toBeTrue()
-            ->and($surplus->system_key)->toBeNull()
+            ->and($surplus->system_key)->toBe('ledger.accumulated_surplus')
             ->and($depreciation->is_postable)->toBeTrue()
             ->and($depreciation->system_key)->toBeNull();
     });

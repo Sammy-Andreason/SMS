@@ -20,10 +20,10 @@ use App\Modules\Ledger\Contracts\PartyKind;
 
 return [
     'accounts' => [
-        ['1000', 'Cash and bank', AccountType::Asset, null, false, null, null, null, null],
+        ['1000', 'Cash and bank', AccountType::Asset, null, false, null, 'ledger.bank_group', null, null],
         ['1010', 'Cash on hand', AccountType::Asset, '1000', true, null, null, MoneyKind::Cash, null],
         ['1020', 'Petty cash', AccountType::Asset, '1000', true, null, null, MoneyKind::PettyCash, null],
-        // Renamed in Books setup; AddBankAccount adds more under 1000 (D44).
+        // Renamed in Books setup; AddBankAccount adds more under the bank group (1000, ledger.bank_group) (D44).
         ['1100', 'Bank account 1', AccountType::Asset, '1000', true, null, null, MoneyKind::Bank, null],
         ['1200', 'Fees receivable', AccountType::Asset, null, true, PartyKind::Student, null, null, CashFlowActivity::Operating],
         ['1300', 'Advances and deposits paid', AccountType::Asset, null, true, null, null, null, CashFlowActivity::Operating],
@@ -47,9 +47,9 @@ return [
         ['2500', 'Loans', AccountType::Liability, null, true, null, null, null, CashFlowActivity::Financing],
 
         ['3000', 'Owner\'s capital', AccountType::Equity, null, true, null, null, null, CashFlowActivity::Financing],
-        // D47: no closing entries post here (the reports compute the year's surplus). Postable all the same, so the
-        // opening journal can carry the old books' surplus and leave 3900 at zero (design 3.16).
-        ['3100', 'Accumulated surplus', AccountType::Equity, null, true, null, null, null, null],
+        // D47: no closing entries post here (the reports compute the year's surplus). Posted only by the opening
+        // journal (kind opening), which carries the old books' surplus so 3900 can reach zero (design 3.11, 3.16).
+        ['3100', 'Accumulated surplus', AccountType::Equity, null, true, null, 'ledger.accumulated_surplus', null, null],
         // Should be zero once opening balances are complete.
         ['3900', 'Opening balance equity', AccountType::Equity, null, true, null, null, null, null],
 

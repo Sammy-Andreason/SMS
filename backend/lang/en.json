@@ -835,5 +835,7 @@
     "ledger.account.parent_archived": "This account's group is archived. Restore the group first.",
     "ledger.account.not_money": "Only a bank or cash account can be named here.",
     "ledger.account.name_required": "Enter the account name.",
-    "ledger.account.no_free_code": "There is no free code left for another bank account."
+    "ledger.account.no_free_code": "There is no free code left for another bank account.",
+    "ledger.account.archived": "This account is archived. Restore it first.",
+    "ledger.account.bank_group_archived": "The Cash and bank group is archived. Restore it before adding a bank account."
 }
