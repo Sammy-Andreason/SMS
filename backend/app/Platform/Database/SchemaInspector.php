@@ -37,7 +37,8 @@ final class SchemaInspector
     /** Log tables nothing may reference by foreign key (check 8): the three named in ARCHITECTURE 9. A prefix such as platform_ or fixture_ still matches. */
     private const string LOG_TABLE_PATTERN = '/(^|_)(notifications|audit_events|attendance_mark_events)$/';
 
-    private const string APP_ROLE = 'sms_app';
+    /** The role the application connects as: it owns nothing and gets the grants each table allows. */
+    public const string APP_ROLE = 'sms_app';
 
     private const string DEFINER_ROLE = 'sms_definer';
 
@@ -335,6 +336,40 @@ final class SchemaInspector
                 $report($table, 'check 9: '.self::APP_ROLE." lacks {$privilege}");
             }
         }
+    }
+
+    /**
+     * What lets the app role change rows of a Fact table (ARCHITECTURE 3.4): a DELETE or TRUNCATE grant, or an UPDATE
+     * grant with no enabled {table}_freeze trigger (freezeRows) behind it. Empty when the table is insert-only
+     * (insertOnly or revoked grants) or a voidable fact. The Fact tables guard rail runs it over every Fact model.
+     *
+     * @return list<string>
+     */
+    public static function factTableProblems(string $table): array
+    {
+        $row = self::rows(
+            "select has_table_privilege(?, c.oid, 'UPDATE') as may_update, has_table_privilege(?, c.oid, 'DELETE') as may_delete,
+                has_table_privilege(?, c.oid, 'TRUNCATE') as may_truncate,
+                exists (select 1 from pg_trigger t where t.tgrelid = c.oid and t.tgname = ? and t.tgenabled <> 'D') as frozen
+             from pg_class c where c.oid = to_regclass(quote_ident(current_schema()) || '.' || quote_ident(?))",
+            [self::APP_ROLE, self::APP_ROLE, self::APP_ROLE, $table.'_freeze', $table],
+        )[0] ?? null;
+
+        if ($row === null) {
+            return ["there is no table [{$table}]"];
+        }
+
+        $problems = [];
+        foreach (['DELETE' => 'may_delete', 'TRUNCATE' => 'may_truncate'] as $privilege => $key) {
+            if ($row[$key] === true) {
+                $problems[] = self::APP_ROLE." may {$privilege}";
+            }
+        }
+        if ($row['may_update'] === true && $row['frozen'] !== true) {
+            $problems[] = self::APP_ROLE." may UPDATE and there is no enabled {$table}_freeze trigger";
+        }
+
+        return $problems;
     }
 
     /** A money column (ARCHITECTURE 3.2, N8): `amount` or `*_amount`. Its type and sign CHECK are check 4. */

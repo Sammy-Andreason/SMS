@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Platform\Database;
 
+use App\Platform\Approvals\ApprovalDecision;
 use App\Platform\Identity\Phone;
 use BackedEnum;
 use Illuminate\Database\Schema\Blueprint;
@@ -199,6 +200,74 @@ final class BlueprintMacros
             ];
         });
 
+        // Insert-only (ARCHITECTURE 3.4, Fact): the app role loses UPDATE, DELETE and TRUNCATE, and a trigger named
+        // {table}_insert_only refuses any UPDATE or DELETE statement by any role, the owner included. It fires per
+        // statement, so it refuses even one that matches no row (an upsert's DO UPDATE fires it too: an insert-only
+        // table takes ON CONFLICT DO NOTHING only).
+        PostgresGrammar::macro('compileInsertOnly', function (Blueprint $blueprint, Fluent $command): array {
+            /** @var PostgresGrammar $this */
+            $name = $blueprint->getTable().'_insert_only';
+            $message = str_replace("'", "''", "{$name}: rows of {$blueprint->getTable()} never change");
+            $function = $this->wrap($name);
+            $table = $this->wrapTable($blueprint);
+
+            return [
+                "revoke update, delete, truncate on {$table} from ".SchemaInspector::APP_ROLE,
+                "create or replace function {$function}() returns trigger language plpgsql as \$body\$
+                begin
+                    raise exception using errcode = 'restrict_violation', message = '{$message}';
+                end
+                \$body\$",
+                "drop trigger if exists {$function} on {$table}",
+                "create trigger {$function} before update or delete on {$table} for each statement execute function {$function}()",
+            ];
+        });
+
+        // A voidable fact or a decided document (A4, plan N4): a BEFORE UPDATE trigger named {table}_freeze refuses a
+        // change to any column but $settableOnce, $changeable and updated_at, and a change of a settable-once column
+        // once it holds a value. The row is compared whole (jsonb), so a column added later is frozen too. With
+        // $when (SQL on OLD, written in the migration) only rows meeting it are frozen. DELETE and TRUNCATE are
+        // revoked from the app role. Re-applying replaces the trigger, so a later migration may change the lists.
+        PostgresGrammar::macro('compileFreezeRows', function (Blueprint $blueprint, Fluent $command): array {
+            /** @var PostgresGrammar $this */
+            $list = fn (string $key): array => (array) $command->get($key) === [] ? [] : BlueprintMacros::columnNames($command->get($key));
+            $settableOnce = $list('settableOnce');
+            $changeable = $list('changeable');
+            $name = $blueprint->getTable().'_freeze';
+            $function = $this->wrap($name);
+            $table = $this->wrapTable($blueprint);
+            $literal = fn (string $text): string => "'".str_replace("'", "''", $text)."'";
+            $allowed = 'array['.implode(', ', array_map($literal, array_values(array_unique([...$settableOnce, ...$changeable, 'updated_at'])))).']::text[]';
+            $setTwice = $settableOnce === [] ? 'false' : implode(' or ', array_map(
+                fn (string $column): string => "(old.{$this->wrap($column)} is not null and new.{$this->wrap($column)} is distinct from old.{$this->wrap($column)})",
+                $settableOnce,
+            ));
+            $when = $command->get('when');
+            $when = is_string($when) && $when !== '' ? $when : 'true';
+            $frozen = str_replace("'", "''", "{$name}: a frozen row of {$blueprint->getTable()} cannot change");
+            $once = str_replace("'", "''", "{$name}: ".implode(', ', $settableOnce).' can be set once only');
+
+            return [
+                "revoke delete, truncate on {$table} from ".SchemaInspector::APP_ROLE,
+                "create or replace function {$function}() returns trigger language plpgsql as \$body\$
+                begin
+                    if not ({$when}) then
+                        return new;
+                    end if;
+                    if (to_jsonb(new) - {$allowed}) is distinct from (to_jsonb(old) - {$allowed}) then
+                        raise exception using errcode = 'restrict_violation', message = '{$frozen}';
+                    end if;
+                    if {$setTwice} then
+                        raise exception using errcode = 'restrict_violation', message = '{$once}';
+                    end if;
+                    return new;
+                end
+                \$body\$",
+                "drop trigger if exists {$function} on {$table}",
+                "create trigger {$function} before update on {$table} for each row execute function {$function}()",
+            ];
+        });
+
         PostgresGrammar::macro('compileUniqueWhere', function (Blueprint $blueprint, Fluent $command): array {
             /** @var PostgresGrammar $this */
             $columns = implode(', ', array_map(fn (string $column): string => $this->wrap($column), BlueprintMacros::columnNames($command->get('columns'))));
@@ -354,6 +423,36 @@ final class BlueprintMacros
         Blueprint::macro('dropImmutableColumns', function (): void {
             /** @var Blueprint $this */
             $this->addCommand('dropMatchingParents', ['constraint' => 'immutable']);
+        });
+
+        // The approval columns of a document (ARCHITECTURE 3.13): who submitted it and when, who decided it, when, how
+        // (ApprovalDecision) and why. The state lives on the document; ApprovalGuard decides who may decide it. A
+        // decision comes with its decider and time, or none of them does (CHECK {table}_decision_complete).
+        Blueprint::macro('approvable', function (): void {
+            /** @var Blueprint $this */
+            $this->foreignUuid('submitted_by_user_id')->nullable()->constrained('users')->restrictOnDelete();
+            $this->timestampTz('submitted_at')->nullable();
+            $this->foreignUuid('decided_by_user_id')->nullable()->constrained('users')->restrictOnDelete();
+            $this->timestampTz('decided_at')->nullable();
+            $this->enum_check('decision', ApprovalDecision::class)->nullable();
+            $this->text('decision_reason')->nullable();
+            // The FKs to the global users table need an index each (check 6); they cannot lead with school_id.
+            $this->index('submitted_by_user_id');
+            $this->index('decided_by_user_id');
+            $this->checkConstraint('decision_complete', '(decision is null) = (decided_at is null) and (decision is null) = (decided_by_user_id is null)');
+        });
+
+        // Makes the table insert-only (compileInsertOnly). Call it in Schema::create or later in Schema::table.
+        Blueprint::macro('insertOnly', function (): void {
+            /** @var Blueprint $this */
+            $this->addCommand('insertOnly');
+        });
+
+        // Freezes each row once written, but for $settableOnce (set once from null) and $changeable (moved by its
+        // Actions) columns and updated_at; only rows meeting $when (SQL on OLD) when it is given (compileFreezeRows).
+        Blueprint::macro('freezeRows', function (array $settableOnce = [], array $changeable = [], ?string $when = null): void {
+            /** @var Blueprint $this */
+            $this->addCommand('freezeRows', ['settableOnce' => $settableOnce, 'changeable' => $changeable, 'when' => $when]);
         });
 
         // A unique index over $columns that only covers rows matching $where (SQL written in the migration).

@@ -791,5 +791,9 @@
     "files.unreadable": "This file could not be read. Choose another.",
     "files.image_too_large": "This image is too large. Choose a smaller one.",
     "ui.upload.preview": "Preview of :name",
-    "ui.upload.uploading": "Uploading…"
+    "ui.upload.uploading": "Uploading…",
+    "approvals.refused.permission": "You cannot decide this request.",
+    "approvals.refused.maker": "You made this request, so someone else must decide it.",
+    "approvals.refused.not_submitted": "This has not been submitted for approval yet.",
+    "approvals.refused.not_needed": "This needs no approval: it was approved when submitted."
 }

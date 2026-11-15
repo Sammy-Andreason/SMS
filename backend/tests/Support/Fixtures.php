@@ -48,6 +48,22 @@ final class Fixtures
         'provider' => GoodServiceProvider::class,
     ];
 
+    /** The permission that approves a FixtureVoucher, held by the principal only (enableApprovals). */
+    public const string VOUCHER_APPROVE = 'voucher.approve';
+
+    /** The money setting at or below which a FixtureVoucher needs no approval: Nu. 10,000 by default. */
+    public const string VOUCHER_LIMIT = 'voucher.approval_limit';
+
+    /** The fixture module behind FixtureVoucher: its approve permission and its approval limit. */
+    public const array VOUCHERS_MANIFEST = [
+        'key' => 'voucher',
+        'tier' => 'feature',
+        'permissions' => [self::VOUCHER_APPROVE => self::VOUCHER_APPROVE],
+        'roleGrants' => ['principal' => [self::VOUCHER_APPROVE]],
+        'settings' => [self::VOUCHER_LIMIT => ['type' => 'money', 'default' => 1_000_000]],
+        'provider' => GoodServiceProvider::class,
+    ];
+
     /** The container key of the fixture manifests bound in this application. */
     private const string BOUND = 'tests.fixture_manifests';
 
@@ -120,6 +136,21 @@ final class Fixtures
         });
         // Names given after a route is added are looked up only once the collection refreshes them.
         Route::getRoutes()->refreshNameLookups();
+    }
+
+    /**
+     * The voucher fixture module (VOUCHERS_MANIFEST) beside the real ones, for this test's application only, so a
+     * FixtureVoucher's approval rule names a registered permission and setting.
+     */
+    public static function enableApprovals(): void
+    {
+        if (! app()->runningUnitTests()) {
+            throw new LogicException('Fixtures can only be enabled while running tests.');
+        }
+
+        putenv('FIXTURES=1');
+
+        self::bindManifests([ModuleManifest::fromArray(self::VOUCHERS_MANIFEST)]);
     }
 
     /**
