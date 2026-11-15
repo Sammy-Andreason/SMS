@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Tests\Support\Money;
 
-use App\Modules\Ledger\Contracts\Finding;
 use App\Modules\Ledger\Verify\LedgerVerifier;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
@@ -54,19 +53,13 @@ final class ChecksBooksAfterEach
 
         $problems = [];
         foreach ($schools as $school) {
-            $findings = app(CurrentSchool::class)->run($school, fn (): array => app(LedgerVerifier::class)->run()->findings());
-            foreach ($findings as $finding) {
-                $problems[] = "{$school->slug}: ".self::line($finding);
+            foreach (app(CurrentSchool::class)->run($school, fn (): array => app(LedgerVerifier::class)->run()->lines()) as $line) {
+                $problems[] = "{$school->slug}: {$line}";
             }
         }
 
         if ($problems !== []) {
             throw new AssertionFailedError("ledger:verify after this test:\n".implode("\n", $problems));
         }
-    }
-
-    private static function line(Finding $finding): string
-    {
-        return "[{$finding->check}] {$finding->message}";
     }
 }

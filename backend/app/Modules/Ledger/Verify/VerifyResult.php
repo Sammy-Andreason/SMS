@@ -22,4 +22,14 @@ final readonly class VerifyResult
     {
         return $this->findings;
     }
+
+    /**
+     * Each finding on one line (Finding::line()).
+     *
+     * @return list<string>
+     */
+    public function lines(): array
+    {
+        return array_map(fn (Finding $finding): string => $finding->line(), $this->findings);
+    }
 }

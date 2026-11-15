@@ -22,6 +22,7 @@ use LogicException;
 use PHPUnit\Framework\AssertionFailedError;
 use Random\Engine\Mt19937;
 use Random\Randomizer;
+use Tests\Fixtures\Modules\FixturePosting\Actions\ReverseFixtureDocument;
 use Tests\Fixtures\Modules\FixturePosting\FixtureDocument;
 use Tests\Fixtures\Modules\FixturePosting\FixtureSubledger;
 use Tests\Support\ActsInSchool;
@@ -30,7 +31,8 @@ use Throwable;
 /**
  * The money property harness (design 10.2): a small school with its 2027 books, and $steps random operations
  * (Operations::all()) applied through the real Actions, each from one generator seeded with $seed, a minute apart on
- * the clock. After every step LedgerChecker checks the books (ledger:verify and the run's own model) and a replay
+ * the clock. After every step LedgerChecker checks the books (ledger:verify of the step's month, of the whole school
+ * every ten steps and at the end, and the run's own model) and a replay
  * must have changed nothing. A refusal (a FieldError: a closed month, a second close) is a valid outcome; a broken
  * invariant or any other error fails the run with the seed, the step and the trail of steps, so the run can be
  * repeated exactly. Runs inside the test's transaction, on the real database (insert-only and period triggers, and
@@ -40,6 +42,9 @@ final class MoneyProperty
 {
     /** How many of the last steps a failure message shows. */
     private const int TRAIL = 25;
+
+    /** Every so many steps (and after the last), the whole school is checked, not only the step's month. */
+    private const int WHOLE_EVERY = 10;
 
     public readonly Randomizer $rng;
 
@@ -55,6 +60,9 @@ final class MoneyProperty
     public array $documents = [];
 
     public ?Step $last = null;
+
+    /** @var array<string, int> the journals the documents should have, as "source id, event" => 1 (property 5) */
+    public array $expectedJournals = [];
 
     public FixtureSubledger $subledger;
 
@@ -114,7 +122,7 @@ final class MoneyProperty
     {
         $summary = ['taken' => 0, 'done' => 0, 'refused' => 0, 'doneBy' => []];
         $operations = Operations::all();
-        $weights = array_sum(array_map(fn (Operation $operation): int => $operation->weight(), $operations));
+        $weights = array_sum(array_map(fn (Operation $operation): int => $operation->weight, $operations));
         $trail = [];
 
         for ($number = 1; $number <= $steps; $number++) {
@@ -141,7 +149,7 @@ final class MoneyProperty
                 $this->fail($number, $trail, $step, [$e::class.': '.$e->getMessage()]);
             }
 
-            $problems = LedgerChecker::problems($this);
+            $problems = LedgerChecker::problems($this, $number % self::WHOLE_EVERY === 0 ? null : $step->month);
             if ($before !== null && self::fingerprint() !== $before) {
                 $problems[] = 'Replaying the previous operation changed the books.';
             }
@@ -155,6 +163,11 @@ final class MoneyProperty
             }
         }
 
+        $problems = LedgerChecker::problems($this);
+        if ($problems !== []) {
+            throw new AssertionFailedError(implode("\n", ["The money property failed with seed {$this->seed} after the last step:", ...$problems, ...array_slice($trail, -self::TRAIL)]));
+        }
+
         return $summary;
     }
 
@@ -163,9 +176,9 @@ final class MoneyProperty
     {
         $roll = $this->rng->getInt(1, $weights);
         foreach ($operations as $operation) {
-            $roll -= $operation->weight();
+            $roll -= $operation->weight;
             if ($roll <= 0) {
-                return $operation->next($this);
+                return ($operation->next)($this);
             }
         }
 
@@ -211,6 +224,18 @@ final class MoneyProperty
         return $values[$this->rng->getInt(0, count($values) - 1)];
     }
 
+    /** The run's month that $date lies in. */
+    public function monthOf(CarbonImmutable $date): FiscalPeriod
+    {
+        foreach ($this->months as $month) {
+            if ($month->starts_on->lte($date) && $month->ends_on->gte($date)) {
+                return $month;
+            }
+        }
+
+        throw new LogicException("{$date->toDateString()} is in none of the run's months.");
+    }
+
     /** A date in one of the run's months. */
     public function date(): CarbonImmutable
     {
@@ -225,6 +250,7 @@ final class MoneyProperty
         }
 
         $this->documents[$document->id] = ['document' => $document, 'journal' => $journal, 'reversed' => false];
+        $this->expectedJournals["{$document->id} recorded"] = 1;
         $this->subledger->owed[$document->studentId] += $document->owedChange();
     }
 
@@ -237,6 +263,7 @@ final class MoneyProperty
         }
 
         $this->documents[$documentId]['reversed'] = true;
+        $this->expectedJournals[$documentId.' '.ReverseFixtureDocument::EVENT] = 1;
         $this->subledger->owed[$entry['document']->studentId] -= $entry['document']->owedChange();
     }
 

@@ -4,51 +4,57 @@ declare(strict_types=1);
 
 namespace App\Modules\Ledger\Queries;
 
-use Closure;
 use Illuminate\Support\Facades\DB;
 use LogicException;
 
 /**
  * The reads of ledger:verify (LedgerVerifier), over the current school's books (row-level security keeps them to
- * it), each the rows that break one rule; none when the books are right. With $periodId, only the journals of that
- * month (and, for the numbering, its financial year). sum(bigint) is numeric in PostgreSQL, so sums are cast back.
+ * it), each the rows that break one rule, as column => value; none when the books are right. With $periodId, only
+ * the journals of that month (and, for the numbering, its financial year): every query reads the one binding as
+ * `scope.period_id`. sum(bigint) is numeric in PostgreSQL, so sums are cast back.
  */
 final class VerifyQueries
 {
     /** The counter the Poster numbers journals from, per financial year (scope: the year's name). */
     private const string JOURNAL_COUNTER = 'journal';
 
+    /** The month a run is limited to, or null: `scope.period_id`, joined by every query. */
+    private const string SCOPE = 'with scope as (select ?::uuid as period_id) ';
+
+    /** A journal `j` inside the run's month (any, with none). */
+    private const string IN_SCOPE = '(scope.period_id is null or j.fiscal_period_id = scope.period_id)';
+
     /**
      * Journals whose lines do not balance or do not add up to the journal's total, or that have fewer than two lines.
      *
-     * @return list<array{journal: string, lines: int, debit: int, credit: int, total: int}>
+     * @return list<array<string, int|string>> journal, lines, debit, credit, total
      */
     public static function unbalancedJournals(?string $periodId): array
     {
         return self::rows('
             select j.journal_no as journal, count(l.id)::int as lines, coalesce(sum(l.debit_amount), 0)::bigint as debit,
                 coalesce(sum(l.credit_amount), 0)::bigint as credit, j.total_amount as total
-            from journals j
+            from scope, journals j
             left join journal_lines l on l.journal_id = j.id and l.school_id = j.school_id
-            where (?::uuid is null or j.fiscal_period_id = ?::uuid)
+            where '.self::IN_SCOPE.'
             group by j.id
             having count(l.id) < 2 or coalesce(sum(l.debit_amount), 0) <> coalesce(sum(l.credit_amount), 0)
                 or coalesce(sum(l.debit_amount), 0) <> j.total_amount
-            order by j.journal_no', [$periodId, $periodId], fn (object $row): array => ['journal' => self::text($row, 'journal'), 'lines' => self::number($row, 'lines'), 'debit' => self::number($row, 'debit'), 'credit' => self::number($row, 'credit'), 'total' => self::number($row, 'total')]);
+            order by j.journal_no', $periodId);
     }
 
     /**
      * Every debit and every credit of the books (of the month's journals, with $periodId).
      *
-     * @return array{debit: int, credit: int}
+     * @return array<string, int|string> debit, credit
      */
     public static function totals(?string $periodId): array
     {
         return self::rows('
             select coalesce(sum(l.debit_amount), 0)::bigint as debit, coalesce(sum(l.credit_amount), 0)::bigint as credit
-            from journal_lines l
+            from scope, journal_lines l
             join journals j on j.id = l.journal_id and j.school_id = l.school_id
-            where (?::uuid is null or j.fiscal_period_id = ?::uuid)', [$periodId, $periodId], fn (object $row): array => ['debit' => self::number($row, 'debit'), 'credit' => self::number($row, 'credit')])[0];
+            where '.self::IN_SCOPE, $periodId)[0] ?? throw new LogicException('ledger:verify read no totals.');
     }
 
     /**
@@ -57,20 +63,20 @@ final class VerifyQueries
      * refuses each at the insert, and the posted-account guard refuses archiving an account with lines; this finds one
      * that got past them.)
      *
-     * @return list<array{journal: string, line: int, account: string}>
+     * @return list<array<string, int|string>> journal, line, account
      */
     public static function misfitLines(?string $periodId): array
     {
         return self::rows('
             select j.journal_no as journal, l.line_no as line, a.code as account
-            from journal_lines l
+            from scope, journal_lines l
             join journals j on j.id = l.journal_id and j.school_id = l.school_id
             join ledger_accounts a on a.id = l.account_id and a.school_id = l.school_id
-            where (?::uuid is null or j.fiscal_period_id = ?::uuid)
+            where '.self::IN_SCOPE.'
                 and (a.is_postable is not true or a.archived_at is not null
                     or (a.party_kind is null and (l.party_kind is not null or l.party_id is not null))
                     or (a.party_kind is not null and (l.party_id is null or l.party_kind is distinct from a.party_kind)))
-            order by j.journal_no, l.line_no', [$periodId, $periodId], fn (object $row): array => ['journal' => self::text($row, 'journal'), 'line' => self::number($row, 'line'), 'account' => self::text($row, 'account')]);
+            order by j.journal_no, l.line_no', $periodId);
     }
 
     /**
@@ -80,22 +86,22 @@ final class VerifyQueries
      * highest equals both the count of its journals and the counter's last number. Read from the numbers, not the
      * formatted journal_no, whose pattern the school may change.
      *
-     * @return list<array{year: string, journals: int, numbered: int, lowest: int, highest: int}>
+     * @return list<array<string, int|string>> year, journals, numbered, lowest, highest
      */
     public static function numberingGaps(?string $periodId): array
     {
-        return self::rows('
+        return self::rows("
             select y.name as year, count(j.id)::int as journals, coalesce(max(c.next_value) - 1, 0)::bigint as numbered,
                 coalesce(min(j.journal_seq), 0)::int as lowest, coalesce(max(j.journal_seq), 0)::int as highest
-            from fiscal_years y
+            from scope, fiscal_years y
             left join journals j on j.fiscal_year_id = y.id and j.school_id = y.school_id
-            left join document_counters c on c.school_id = y.school_id and c.counter_key = ? and c.scope = y.name
-            where (?::uuid is null or y.id = (select p.fiscal_year_id from fiscal_periods p where p.id = ?::uuid))
+            left join document_counters c on c.school_id = y.school_id and c.counter_key = '".self::JOURNAL_COUNTER."' and c.scope = y.name
+            where scope.period_id is null or y.id = (select p.fiscal_year_id from fiscal_periods p where p.id = scope.period_id)
             group by y.id, y.name
             having count(j.id) <> coalesce(max(c.next_value) - 1, 0)
                 or count(distinct j.journal_seq) <> count(j.id)
                 or (count(j.id) > 0 and (min(j.journal_seq) <> 1 or max(j.journal_seq) <> count(j.id)))
-            order by y.name', [self::JOURNAL_COUNTER, $periodId, $periodId], fn (object $row): array => ['year' => self::text($row, 'year'), 'journals' => self::number($row, 'journals'), 'numbered' => self::number($row, 'numbered'), 'lowest' => self::number($row, 'lowest'), 'highest' => self::number($row, 'highest')]);
+            order by y.name", $periodId);
     }
 
     /**
@@ -104,26 +110,26 @@ final class VerifyQueries
      * counts as before it only when it is a reopen (a posting that went through found its month open; a close at
      * that instant waited for it). Events of one instant are ordered reopen first, then by id (UUIDv7, in time order).
      *
-     * @return list<array{journal: string}>
+     * @return list<array<string, int|string>> journal
      */
     public static function postedWhileClosed(?string $periodId): array
     {
-        return self::rows("
+        return self::rows('
             select j.journal_no as journal
-            from journals j
-            where (?::uuid is null or j.fiscal_period_id = ?::uuid)
+            from scope, journals j
+            where '.self::IN_SCOPE."
                 and (select e.action from ledger_period_events e
                     where e.school_id = j.school_id and e.fiscal_period_id = j.fiscal_period_id
                         and (e.at < j.posted_at or (e.at = j.posted_at and e.action = 'reopened'))
                     order by e.at desc, (e.action = 'reopened') desc, e.id desc limit 1) = 'closed'
-            order by j.journal_no", [$periodId, $periodId], fn (object $row): array => ['journal' => self::text($row, 'journal')]);
+            order by j.journal_no", $periodId);
     }
 
     /**
      * Reversals that do not mirror the journal they reverse (same accounts, parties and amounts, sides swapped, same
      * total), or that reverse a reversal (the Poster refuses both; design 3.14).
      *
-     * @return list<array{journal: string, reverses: string}>
+     * @return list<array<string, int|string>> journal, reverses
      */
     public static function badReversals(?string $periodId): array
     {
@@ -133,48 +139,32 @@ final class VerifyQueries
             (select l.account_id, l.party_kind, l.party_id, l.credit_amount, l.debit_amount from journal_lines l where l.journal_id = %2$s.id and l.school_id = %2$s.school_id)';
 
         return self::rows('
-            select r.journal_no as journal, o.journal_no as reverses
-            from journals r
-            join journals o on o.id = r.reverses_journal_id and o.school_id = r.school_id
-            where (?::uuid is null or r.fiscal_period_id = ?::uuid)
-                and (o.kind = \'reversal\' or r.total_amount <> o.total_amount
-                    or exists ('.sprintf($mirror, 'r', 'o').') or exists ('.sprintf($mirror, 'o', 'r').'))
-            order by r.journal_no', [$periodId, $periodId], fn (object $row): array => ['journal' => self::text($row, 'journal'), 'reverses' => self::text($row, 'reverses')]);
+            select j.journal_no as journal, o.journal_no as reverses
+            from scope, journals j
+            join journals o on o.id = j.reverses_journal_id and o.school_id = j.school_id
+            where '.self::IN_SCOPE."
+                and (o.kind = 'reversal' or j.total_amount <> o.total_amount
+                    or exists (".sprintf($mirror, 'j', 'o').') or exists ('.sprintf($mirror, 'o', 'j').'))
+            order by j.journal_no', $periodId);
     }
 
     /**
-     * $sql's rows, each made by $row.
+     * $sql's rows (after the scope binding) as column => value: every value an integer or a text, anything else a
+     * driver surprise, not a finding.
      *
-     * @template TRow
-     *
-     * @param  list<mixed>  $bindings
-     * @param  Closure(object): TRow  $row
-     * @return list<TRow>
+     * @return list<array<string, int|string>>
      */
-    private static function rows(string $sql, array $bindings, Closure $row): array
+    private static function rows(string $sql, ?string $periodId): array
     {
         $rows = [];
-        foreach (DB::select($sql, $bindings) as $each) {
-            // Called as a method: a call through a variable is banned here, with float (floatInMoneyCode).
-            $rows[] = $row->__invoke(is_object($each) ? $each : throw new LogicException('ledger:verify read a row that is no object.'));
+        foreach (DB::select(self::SCOPE.$sql, [$periodId]) as $row) {
+            $typed = [];
+            foreach (is_object($row) ? get_object_vars($row) : [] as $column => $value) {
+                $typed[(string) $column] = is_int($value) || is_string($value) ? $value : throw new LogicException("ledger:verify read no integer or text for {$column}.");
+            }
+            $rows[] = $typed;
         }
 
         return $rows;
-    }
-
-    /** A text column of a row; anything else is a driver surprise, not a finding. */
-    private static function text(object $row, string $column): string
-    {
-        $value = $row->{$column} ?? null;
-
-        return is_string($value) ? $value : throw new LogicException("ledger:verify read no text for {$column}.");
-    }
-
-    /** An integer column of a row (sums are cast back to bigint); anything else is a driver surprise. */
-    private static function number(object $row, string $column): int
-    {
-        $value = $row->{$column} ?? null;
-
-        return is_int($value) ? $value : throw new LogicException("ledger:verify read no integer for {$column}.");
     }
 }

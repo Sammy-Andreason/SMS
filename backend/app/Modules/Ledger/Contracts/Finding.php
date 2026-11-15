@@ -15,4 +15,10 @@ final readonly class Finding
         public string $check,
         public string $message,
     ) {}
+
+    /** The finding on one line, as ledger:verify prints it: `[check] message`. */
+    public function line(): string
+    {
+        return "[{$this->check}] {$this->message}";
+    }
 }

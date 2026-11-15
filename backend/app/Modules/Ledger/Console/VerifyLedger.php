@@ -30,8 +30,8 @@ final class VerifyLedger extends SchoolCommand
         }
 
         $this->components->error($school->slug.': '.__('ledger.verify.failed', ['count' => count($result->findings())]));
-        foreach ($result->findings() as $finding) {
-            $this->line("  [{$finding->check}] {$finding->message}");
+        foreach ($result->lines() as $line) {
+            $this->line("  {$line}");
         }
 
         return self::FAILURE;

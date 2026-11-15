@@ -22,6 +22,9 @@ use Illuminate\Contracts\Container\Container;
  */
 final readonly class LedgerVerifier
 {
+    /** The columns of a finding's row that are amounts in chhetrum. */
+    private const array AMOUNTS = ['debit', 'credit', 'total'];
+
     public function __construct(private Container $container) {}
 
     public function run(?FiscalPeriod $period = null): VerifyResult
@@ -30,34 +33,18 @@ final readonly class LedgerVerifier
         $findings = [];
 
         foreach (VerifyQueries::unbalancedJournals($periodId) as $row) {
-            $findings[] = self::finding('ledger.verify.unbalanced', [
-                'journal' => $row['journal'],
-                'lines' => $row['lines'],
-                'debit' => self::money($row['debit']),
-                'credit' => self::money($row['credit']),
-                'total' => self::money($row['total']),
-            ]);
+            $findings[] = self::finding('ledger.verify.unbalanced', $row);
         }
 
         $totals = VerifyQueries::totals($periodId);
         if ($totals['debit'] !== $totals['credit']) {
-            $findings[] = self::finding('ledger.verify.totals', ['debit' => self::money($totals['debit']), 'credit' => self::money($totals['credit'])]);
+            $findings[] = self::finding('ledger.verify.totals', $totals);
         }
 
-        foreach (VerifyQueries::misfitLines($periodId) as $row) {
-            $findings[] = self::finding('ledger.verify.misfit_line', $row);
-        }
-
-        foreach (VerifyQueries::numberingGaps($periodId) as $row) {
-            $findings[] = self::finding('ledger.verify.numbering_gap', $row);
-        }
-
-        foreach (VerifyQueries::postedWhileClosed($periodId) as $row) {
-            $findings[] = self::finding('ledger.verify.posted_while_closed', $row);
-        }
-
-        foreach (VerifyQueries::badReversals($periodId) as $row) {
-            $findings[] = self::finding('ledger.verify.bad_reversal', $row);
+        foreach (['misfit_line' => VerifyQueries::misfitLines($periodId), 'numbering_gap' => VerifyQueries::numberingGaps($periodId), 'posted_while_closed' => VerifyQueries::postedWhileClosed($periodId), 'bad_reversal' => VerifyQueries::badReversals($periodId)] as $check => $rows) {
+            foreach ($rows as $row) {
+                $findings[] = self::finding("ledger.verify.{$check}", $row);
+            }
         }
 
         /** @var iterable<SubledgerChecks> $subledgers */
@@ -71,14 +58,19 @@ final readonly class LedgerVerifier
         return new VerifyResult($findings);
     }
 
-    /** @param  array<string, int|string>  $replace */
-    private static function finding(string $check, array $replace): Finding
+    /**
+     * The finding of $check, its message filled from $row; the amounts (debit, credit, total) shown as money.
+     *
+     * @param  array<string, int|string>  $row
+     */
+    private static function finding(string $check, array $row): Finding
     {
-        return new Finding($check, __($check, $replace));
-    }
+        foreach (self::AMOUNTS as $column) {
+            if (is_int($row[$column] ?? null)) {
+                $row[$column] = Money::chhetrum($row[$column])->format();
+            }
+        }
 
-    private static function money(int $chhetrum): string
-    {
-        return Money::chhetrum($chhetrum)->format();
+        return new Finding($check, __($check, $row));
     }
 }
