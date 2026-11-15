@@ -384,8 +384,9 @@ final class BlueprintMacros
             ];
         });
 
-        // An approvable document, once decided, keeps what was decided (ARCHITECTURE 3.13): a BEFORE UPDATE trigger
-        // named {table}_decided refuses any change to the six approval columns and to $decides (the columns the
+        // An approvable document, once decided, keeps what was decided (ARCHITECTURE 3.13): a BEFORE INSERT OR UPDATE
+        // trigger named {table}_decided refuses inserting a row already decided (a decision is made on a submitted
+        // row, by an Action that checks who decides, never written in with the row), and any change to the six approval columns and to $decides (the columns the
         // decision covers: the amount, what it is for) once old.decision is not null; and submitted_by_user_id,
         // once set, never changes (the maker cannot be swapped before the decision either). Columns not listed (a
         // status the Actions move on, a void stamp) stay free; a freezeRows() on the same table guards those. The
@@ -402,7 +403,13 @@ final class BlueprintMacros
             $kept = $decides === [] ? 'its decision' : 'its decision and '.implode(', ', $decides);
 
             return [
-                ...BlueprintMacros::triggerFor($this, $blueprint, $name, 'before update', 'for each row', "begin
+                ...BlueprintMacros::triggerFor($this, $blueprint, $name, 'before insert or update', 'for each row', "begin
+                    if tg_op = 'INSERT' then
+                        if new.decision is not null then
+                            ".BlueprintMacros::raiseFor("{$name}: a row of {$blueprint->getTable()} is decided after it is written, never with it", 'restrict_violation')."
+                        end if;
+                        return new;
+                    end if;
                     if old.{$maker} is not null and new.{$maker} is distinct from old.{$maker} then
                         ".BlueprintMacros::raiseFor("{$name}: submitted_by_user_id cannot change once set", 'restrict_violation')."
                     end if;
@@ -575,7 +582,7 @@ final class BlueprintMacros
         // (ApprovalDecision) and why. The state lives on the document; ApprovalGuard decides who may decide it. A
         // decision comes with its decider and time, or none of them does (CHECK {table}_decision_complete). Once
         // decided, the approval columns and $decides (the columns the decision covers) never change, and the maker
-        // never changes once set (trigger {table}_decided, compileApprovableDecided).
+        // never changes once set, and no row is inserted already decided (trigger {table}_decided, compileApprovableDecided).
         Blueprint::macro('approvable', function (array $decides = []): void {
             /** @var Blueprint $this */
             $this->foreignUuid('submitted_by_user_id')->nullable()->constrained('users')->restrictOnDelete();

@@ -121,6 +121,24 @@ it('a counter can only step forward by one: never reset, skipped or deleted', fu
     expect(Numbers::next($school))->toBe(3);
 });
 
+it('a counter keeps its key, scope and school: it cannot be re-keyed to start again at 1', function (): void {
+    [$school, $other] = twoSchools();
+    Numbers::next($school);
+    Numbers::next($school);
+
+    inSchool($school, function () use ($other): void {
+        foreach ([
+            ['counter_key' => 'fees.other'],
+            ['scope' => 'another-year'],
+            ['school_id' => $other->id],
+        ] as $change) {
+            expectViolation(fn () => DB::table('document_counters')->update($change), 'document_counters_step');
+        }
+    });
+
+    expect(Numbers::next($school))->toBe(3);
+});
+
 it('lets a number pattern setting save exactly the patterns NumberFormat can apply', function (string $pattern): void {
     $applies = true;
     try {

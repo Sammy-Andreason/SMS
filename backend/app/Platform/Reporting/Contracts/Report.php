@@ -37,6 +37,9 @@ interface Report
     public function columns(): array;
 
     /**
+     * The rows. Read only: rows() must not write or take a row lock (no FOR UPDATE or FOR SHARE), since in
+     * production it runs inside ReportOutput's REPEATABLE READ, READ ONLY transaction, where a write or a lock fails.
+     *
      * @param  array<string, mixed>  $params
      * @return iterable<array<string, scalar|Money|null>>
      */

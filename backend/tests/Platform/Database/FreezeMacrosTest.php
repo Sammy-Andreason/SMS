@@ -254,6 +254,20 @@ it('keeps a decided row\'s decision, its maker and what it decided', function ()
     expect(SchemaInspector::triggerLists('fixture_vouchers', 'fixture_vouchers_decided'))->toBe(['decides' => ['amount']]);
 });
 
+it('refuses inserting a row of an approvable table that is already decided', function (): void {
+    [$maker, $checker] = [User::factory()->create(), User::factory()->create()];
+
+    // A decision is made on a submitted row, never written in with it (which would skip the maker-checker rule).
+    expectViolation(fn () => insertFixtureRow('fixture_vouchers', [
+        'description' => 'Refund', 'amount' => 500_00, 'submitted_by_user_id' => $maker->id, 'submitted_at' => now(),
+        'decision' => 'approved', 'decided_by_user_id' => $checker->id, 'decided_at' => now(),
+    ]), 'fixture_vouchers_decided');
+
+    // An undecided row still goes in.
+    $id = insertFixtureRow('fixture_vouchers', ['description' => 'Refund', 'amount' => 500_00, 'submitted_by_user_id' => $maker->id, 'submitted_at' => now()]);
+    expect(fixtureRowOf('fixture_vouchers', $id)['decision'])->toBeNull();
+});
+
 it('lets a decided, paid row of an approvable table still move to void, and nothing else', function (): void {
     [$maker, $checker] = [User::factory()->create(), User::factory()->create()];
     $id = insertFixtureRow('fixture_decided_refunds', ['amount' => 500_00, 'status' => 'submitted', 'submitted_by_user_id' => $maker->id, 'submitted_at' => now()]);
