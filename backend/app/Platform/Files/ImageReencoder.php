@@ -23,7 +23,7 @@ final class ImageReencoder
     /** EXIF orientation => [flip horizontally first, then the counter-clockwise angle imagerotate() turns by]. */
     private const array ORIENTATIONS = [
         2 => [true, 0], 3 => [false, 180], 4 => [true, 180],
-        5 => [true, 270], 6 => [false, 270], 7 => [true, 90], 8 => [false, 90],
+        5 => [true, 90], 6 => [false, 270], 7 => [true, 270], 8 => [false, 90],
     ];
 
     /** Memory kept free beyond the bitmaps: the request's own working set while it encodes. */

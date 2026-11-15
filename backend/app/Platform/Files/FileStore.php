@@ -149,7 +149,8 @@ final readonly class FileStore
     {
         $clean = (string) preg_replace('/[\p{Cc}\p{Cf}]/u', '', str_replace(['/', '\\'], '_', mb_scrub($name, 'UTF-8')));
         $dot = mb_strrpos($clean, '.');
-        $base = trim(Str::limit($dot === false ? $clean : mb_substr($clean, 0, $dot), 200, ''));
+        // No leading dot: a name like `.hidden` is a hidden file once someone saves it.
+        $base = ltrim(trim(Str::limit($dot === false ? $clean : mb_substr($clean, 0, $dot), 200, '')), '.');
 
         return ($base === '' ? 'file' : $base).'.'.$extension;
     }

@@ -170,7 +170,7 @@ it('keeps a slash or a control character out of the stored original name', funct
 
     $file = app(FileStore::class)->putGenerated(Pdf::bytes(), 'fees', 'application/pdf', "../a/b\0\r\nslip.pdf");
 
-    expect($file->original_name)->toBe('.._a_bslip.pdf');
+    expect($file->original_name)->toBe('_a_bslip.pdf');
 });
 
 it('lets sms_app insert files rows but never update or delete them', function (): void {
@@ -197,10 +197,14 @@ it('names a stored file by its stored type, never the extension it was uploaded 
     'other format characters' => ["re\u{200B}ce\u{2066}ipt.pdf", 'receipt.pdf'],
     'no extension' => ['scan', 'scan.pdf'],
     'only an extension' => ['.pdf', 'file.pdf'],
+    'a hidden name' => ['.hidden.html', 'hidden.pdf'],
+    'only dots' => ['...pdf', 'file.pdf'],
+    'two dots' => ['..pdf', 'file.pdf'],
 ]);
 
 /**
- * A GD-made JPEG, left half red and right half blue, with an EXIF APP1 segment holding only the Orientation tag.
+ * A GD-made JPEG in four quadrants (top left red, top right green, bottom left blue, bottom right white), with an
+ * EXIF APP1 segment holding only the Orientation tag.
  *
  * @param  int<1, max>  $width
  * @param  int<1, max>  $height
@@ -208,8 +212,12 @@ it('names a stored file by its stored type, never the extension it was uploaded 
 function jpegWithOrientation(int $orientation, int $width = 40, int $height = 30): string
 {
     $image = imagecreatetruecolor($width, $height);
-    imagefilledrectangle($image, 0, 0, intdiv($width, 2) - 1, $height - 1, (int) imagecolorallocate($image, 255, 0, 0));
-    imagefilledrectangle($image, intdiv($width, 2), 0, $width - 1, $height - 1, (int) imagecolorallocate($image, 0, 0, 255));
+    $halfX = intdiv($width, 2);
+    $halfY = intdiv($height, 2);
+    imagefilledrectangle($image, 0, 0, $halfX - 1, $halfY - 1, (int) imagecolorallocate($image, 255, 0, 0));
+    imagefilledrectangle($image, $halfX, 0, $width - 1, $halfY - 1, (int) imagecolorallocate($image, 0, 255, 0));
+    imagefilledrectangle($image, 0, $halfY, $halfX - 1, $height - 1, (int) imagecolorallocate($image, 0, 0, 255));
+    imagefilledrectangle($image, $halfX, $halfY, $width - 1, $height - 1, (int) imagecolorallocate($image, 255, 255, 255));
     ob_start();
     imagejpeg($image, null, 95);
     $jpeg = (string) ob_get_clean();
@@ -221,34 +229,55 @@ function jpegWithOrientation(int $orientation, int $width = 40, int $height = 30
     return substr($jpeg, 0, 2)."\xFF\xE1".pack('n', strlen($app1) + 2).$app1.substr($jpeg, 2);
 }
 
-/** Whether the stored image's pixel at (x, y) is mostly red (true) or mostly blue (false). */
-function isRedAt(string $bytes, int $x, int $y): bool
+/**
+ * The stored image's size and the colour of each corner (inset 5 pixels), as [width, height, TL, TR, BL, BR].
+ *
+ * @return list<int|string>
+ */
+function cornersOf(string $bytes): array
 {
     $image = imagecreatefromstring($bytes);
-    $pixel = $image instanceof GdImage ? imagecolorat($image, $x, $y) : false;
-    $rgb = $image instanceof GdImage && is_int($pixel) ? imagecolorsforindex($image, $pixel) : ['red' => 0, 'blue' => 0];
+    if (! $image instanceof GdImage) {
+        return [];
+    }
+    $width = imagesx($image);
+    $height = imagesy($image);
 
-    return $rgb['red'] > $rgb['blue'];
+    $colour = function (int $x, int $y) use ($image): string {
+        $pixel = imagecolorat($image, $x, $y);
+        $rgb = is_int($pixel) ? imagecolorsforindex($image, $pixel) : ['red' => 0, 'green' => 0, 'blue' => 0];
+        $high = fn (int $channel): bool => $channel > 127;
+
+        return match (true) {
+            $high($rgb['red']) && $high($rgb['green']) && $high($rgb['blue']) => 'white',
+            $high($rgb['red']) => 'red',
+            $high($rgb['green']) => 'green',
+            default => 'blue',
+        };
+    };
+
+    return [$width, $height, $colour(5, 5), $colour($width - 6, 5), $colour(5, $height - 6), $colour($width - 6, $height - 6)];
 }
 
-it('turns a photo upright from its EXIF orientation before dropping the EXIF', function (): void {
+it('turns a photo upright from its EXIF orientation before dropping the EXIF', function (int $orientation, array $expected): void {
     ActsInSchool::as(School::factory()->create());
 
-    // 6: the camera was turned; shown upright, the image is rotated 90 degrees clockwise, so its left half is on top.
-    $turned = app(FileStore::class)->contents(app(FileStore::class)->putUpload(upload('portrait.jpg', jpegWithOrientation(6)), 'fees'));
-    $size = getimagesizefromstring($turned);
-    expect([$size[0] ?? null, $size[1] ?? null])->toBe([30, 40])
-        ->and(isRedAt($turned, 15, 5))->toBeTrue()
-        ->and(isRedAt($turned, 15, 35))->toBeFalse()
-        ->and($turned)->not->toContain('Exif');
+    $stored = app(FileStore::class)->contents(app(FileStore::class)->putUpload(upload('photo.jpg', jpegWithOrientation($orientation)), 'fees'));
 
-    // 2: mirrored; shown upright, the red half is on the right.
-    $mirrored = app(FileStore::class)->contents(app(FileStore::class)->putUpload(upload('selfie.jpg', jpegWithOrientation(2)), 'fees'));
-    $size = getimagesizefromstring($mirrored);
-    expect([$size[0] ?? null, $size[1] ?? null])->toBe([40, 30])
-        ->and(isRedAt($mirrored, 35, 15))->toBeTrue()
-        ->and(isRedAt($mirrored, 5, 15))->toBeFalse();
-});
+    expect(cornersOf($stored))->toBe($expected)
+        ->and($stored)->not->toContain('Exif');
+})->with([
+    // Raw quadrants: TL red, TR green, BL blue, BR white (40 x 30). Each row is the image as EXIF says to show it
+    // (TIFF 6.0 Orientation), as [width, height, TL, TR, BL, BR].
+    '1 as stored' => [1, [40, 30, 'red', 'green', 'blue', 'white']],
+    '2 mirrored' => [2, [40, 30, 'green', 'red', 'white', 'blue']],
+    '3 upside down' => [3, [40, 30, 'white', 'blue', 'green', 'red']],
+    '4 flipped' => [4, [40, 30, 'blue', 'white', 'red', 'green']],
+    '5 transposed' => [5, [30, 40, 'red', 'blue', 'green', 'white']],
+    '6 turned clockwise' => [6, [30, 40, 'blue', 'red', 'white', 'green']],
+    '7 transversed' => [7, [30, 40, 'white', 'green', 'blue', 'red']],
+    '8 turned anticlockwise' => [8, [30, 40, 'green', 'white', 'red', 'blue']],
+]);
 
 it('limits the pixels it decodes to what the memory limit leaves room for', function (): void {
     config(['files.max_image_pixels' => 40_000_000]);
