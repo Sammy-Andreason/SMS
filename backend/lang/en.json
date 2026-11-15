@@ -837,5 +837,11 @@
     "ledger.account.name_required": "Enter the account name.",
     "ledger.account.no_free_code": "There is no free code left for another bank account.",
     "ledger.account.archived": "This account is archived. Restore it first.",
-    "ledger.account.bank_group_archived": "The Cash and bank group is archived. Restore it before adding a bank account."
+    "ledger.account.bank_group_archived": "The Cash and bank group is archived. Restore it before adding a bank account.",
+    "ledger.fiscal_year.not_first_of_month": "A financial year starts on the first day of a month.",
+    "ledger.fiscal_year.not_next": "A new financial year starts the day after the last one ends.",
+    "ledger.fiscal_year.overlaps": "This financial year has just been made. Reload to see it.",
+    "ledger.period.already_closed": "This month is already closed.",
+    "ledger.period.not_closed": "This month is open.",
+    "ledger.period.reason_required": "Give the reason for reopening this month."
 }

@@ -6,6 +6,8 @@ namespace App\Modules\Ledger;
 
 use App\Modules\Ledger\Contracts\ChartAccounts;
 use App\Modules\Ledger\Models\AccountMapping;
+use App\Modules\Ledger\Models\FiscalPeriod;
+use App\Modules\Ledger\Models\FiscalYear;
 use App\Modules\Ledger\Models\LedgerAccount;
 use App\Modules\Ledger\Support\LedgerChartAccounts;
 use Illuminate\Database\Eloquent\Relations\Relation;
@@ -25,6 +27,9 @@ class LedgerServiceProvider extends ServiceProvider
         Relation::morphMap([
             'ledger.account' => LedgerAccount::class,
             'ledger.account_mapping' => AccountMapping::class,
+            'ledger.fiscal_year' => FiscalYear::class,
+            // `ledger.period`, so its close and reopen audit as ledger.period.closed and ledger.period.reopened.
+            'ledger.period' => FiscalPeriod::class,
         ]);
     }
 }

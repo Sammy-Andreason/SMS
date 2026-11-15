@@ -1,8 +1,10 @@
 <?php
 
+use App\Modules\Ledger\Jobs\EnsureNextFiscalYear;
 use App\Modules\People\Console\ExpireStudentImportsCommand;
 use App\Platform\Identity\Jobs\PruneLoginCodes;
 use App\Platform\Notifications\Console\RebuildSmsUsageCommand;
+use App\Platform\Tenancy\ForEachSchool;
 use Illuminate\Support\Facades\Schedule;
 
 // The schedule. No entry does work inline: each is a job (PlatformJob or SchoolJob), a SchoolCommand that only
@@ -14,3 +16,5 @@ Schedule::job(new PruneLoginCodes)->daily();
 Schedule::command(ExpireStudentImportsCommand::class, ['--all-schools'])->daily();
 // sms:rebuild-usage: one RebuildSmsUsageJob per active school, checking the SMS meter against the deliveries.
 Schedule::command(RebuildSmsUsageCommand::class, ['--all-schools'])->dailyAt('01:00');
+// One EnsureNextFiscalYear per active school with the ledger on: the next financial year sixty days ahead.
+Schedule::call(fn (): int => ForEachSchool::dispatch(EnsureNextFiscalYear::class, 'ledger'))->daily()->name(EnsureNextFiscalYear::SCHEDULE);
