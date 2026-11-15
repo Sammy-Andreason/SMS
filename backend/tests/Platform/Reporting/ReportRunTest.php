@@ -58,7 +58,7 @@ it('a heavy report runs as a job and stores a file', function (): void {
 
     // A worker starts with no school and nobody signed in.
     app(CurrentSchool::class)->clear();
-    expect(Artisan::call('queue:work', ['connection' => 'database', '--queue' => Queues::WORKER_LIST, '--once' => true, '--tries' => 1]))->toBe(0);
+    expect(Artisan::call('queue:work', ['connection' => Queues::REPORTS_CONNECTION, '--queue' => Queues::REPORTS, '--once' => true, '--tries' => 1]))->toBe(0);
 
     ActsInSchool::as($school);
     $run->refresh();
@@ -133,7 +133,7 @@ it('freezes a run but for its status, and sets its file once', function (): void
 it('fails a run left running by a dead job, and leaves a finished one alone', function (): void {
     $stuck = queuedRun(ReportFormat::Xlsx);
     $job = new RunReportJob($stuck->id);
-    expect($job->timeout)->toBeLessThan(config()->integer('queue.connections.database.retry_after'))
+    expect($job->timeout)->toBeLessThan(config()->integer('queue.connections.'.Queues::REPORTS_CONNECTION.'.retry_after'))
         ->and($job->failOnTimeout)->toBeTrue();
     $school = app(CurrentSchool::class)->require();
     DB::table('report_runs')->where('id', $stuck->id)->update(['status' => ReportStatus::Running->value]);
@@ -168,4 +168,31 @@ it('fails a run whose requester no longer holds the report\'s permission', funct
     expect($run->refresh()->status)->toBe(ReportStatus::Failed)
         ->and($run->error)->toBe(AuthorizationException::class)
         ->and(StoredFile::query()->count())->toBe(0);
+});
+
+it('leaves a run abandoned under its worker failed, and the worker finishes quietly', function (): void {
+    $run = queuedRun(ReportFormat::Xlsx, count: FixtureReport::ABANDONED_WHILE_RUNNING);
+
+    app(RunReport::class)->handle($run->id);
+
+    expect($run->refresh()->status)->toBe(ReportStatus::Failed)
+        ->and($run->error)->toBe(RuntimeException::class)
+        ->and($run->file_id)->toBeNull()
+        ->and(StoredFile::query()->count())->toBe(0);
+});
+
+it('runs heavy reports on their own connection, with time for a long one', function (): void {
+    $run = queuedRun(ReportFormat::Xlsx);
+    $job = new RunReportJob($run->id);
+    $retryAfter = config()->integer('queue.connections.'.Queues::REPORTS_CONNECTION.'.retry_after');
+
+    expect($job->connection)->toBe(Queues::REPORTS_CONNECTION)
+        ->and($job->queue)->toBe(Queues::REPORTS)
+        ->and(config('queue.connections.'.Queues::REPORTS_CONNECTION.'.driver'))->toBe('database')
+        ->and($retryAfter)->toBe(600)
+        ->and($job->timeout)->toBe(540)
+        ->and($job->timeout)->toBeLessThan($retryAfter)
+        ->and($job->failOnTimeout)->toBeTrue()
+        // The main worker never takes a report: it would reserve one for its own 90 s only.
+        ->and(explode(',', Queues::WORKER_LIST))->not->toContain(Queues::REPORTS);
 });

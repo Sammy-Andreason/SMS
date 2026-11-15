@@ -44,6 +44,17 @@ return [
             'after_commit' => false,
         ],
 
+        // Heavy reports (RunReportJob, Queues::REPORTS_CONNECTION): the same jobs table, its own `reports` queue and
+        // worker, and a retry_after above the job's 540 s timeout, so a long export is never handed to a second worker.
+        'reports' => [
+            'driver' => 'database',
+            'connection' => env('DB_QUEUE_CONNECTION'),
+            'table' => env('DB_QUEUE_TABLE', 'jobs'),
+            'queue' => 'reports',
+            'retry_after' => (int) env('DB_REPORTS_QUEUE_RETRY_AFTER', 600),
+            'after_commit' => false,
+        ],
+
         'beanstalkd' => [
             'driver' => 'beanstalkd',
             'host' => env('BEANSTALKD_QUEUE_HOST', 'localhost'),

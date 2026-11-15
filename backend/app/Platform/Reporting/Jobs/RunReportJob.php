@@ -21,8 +21,8 @@ final class RunReportJob extends SchoolJob
 {
     public int $tries = 1;
 
-    /** Below the database queue's retry_after (90 s), so a running report is never handed to a second worker. */
-    public int $timeout = 80;
+    /** Below the reports connection's retry_after (600 s), so a running report is never handed to a second worker. */
+    public int $timeout = 540;
 
     /** A timeout fails the job, so failed() runs instead of leaving the run running. */
     public bool $failOnTimeout = true;
@@ -30,6 +30,7 @@ final class RunReportJob extends SchoolJob
     public function __construct(public readonly string $runId)
     {
         parent::__construct();
+        $this->onConnection(Queues::REPORTS_CONNECTION);
         $this->onQueue(Queues::REPORTS);
     }
 

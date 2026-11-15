@@ -119,6 +119,8 @@ class AppServiceProvider extends ServiceProvider
             // `php artisan dev` (composer dev): the framework's worker serves `default` only, and login codes go
             // to `notifications`. Replace it with one that serves every queue.
             DevCommands::artisan('queue:listen --tries=1 --timeout=0 --queue='.Queues::WORKER_LIST, 'queue');
+            // Heavy reports have their own connection, with a longer retry_after, and so their own worker.
+            DevCommands::artisan('queue:listen '.Queues::REPORTS_CONNECTION.' --tries=1 --timeout=0 --queue='.Queues::REPORTS, 'reports');
         }
 
         // A new database session starts without app.school_id; put the current school back.

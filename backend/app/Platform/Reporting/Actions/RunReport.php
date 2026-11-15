@@ -25,8 +25,10 @@ use Throwable;
  * (printed by whoever asked), stored and set on the run with its status done, together.
  *
  * A run that throws, or whose requester may no longer export it, is failed, with the error's class (never its
- * message, which may quote the data) and the time; the error is reported to the log. Done and failed are final.
- * abandon() fails a run its job died on (a timeout, a killed worker) while it is still queued or running.
+ * message, which may quote the data) and the time; the error is reported to the log. Done and failed are final:
+ * finishing a run, either way, locks it and writes only while it is still queued or running, so a run abandoned
+ * under its worker (its job's failed() fired while the worker was still rendering) stays failed, and the worker
+ * stores no file and finishes quietly. abandon() fails a run its job died on (a timeout, a killed worker).
  */
 final readonly class RunReport
 {
@@ -61,13 +63,18 @@ final readonly class RunReport
 
             $bytes = $this->output->bytes($report, $run->params, $run->format, $requester->display_name);
 
-            DB::transaction(function () use ($run, $report, $bytes): void {
-                $file = $this->files->putGenerated($bytes, self::FILES_MODULE, $run->format->mime(), $this->output->filename($report, $run->format));
-                $run->forceFill(['file_id' => $file->id, 'status' => ReportStatus::Done, 'finished_at' => $this->clock->now()])->save();
+            DB::transaction(function () use ($runId, $report, $bytes): void {
+                $locked = $this->lockPending($runId);
+                if ($locked === null) {
+                    return; // abandoned while this worker rendered it (its job's failed() fired): nothing is stored
+                }
+
+                $file = $this->files->putGenerated($bytes, self::FILES_MODULE, $locked->format->mime(), $this->output->filename($report, $locked->format));
+                $locked->forceFill(['file_id' => $file->id, 'status' => ReportStatus::Done, 'finished_at' => $this->clock->now()])->save();
             });
         } catch (Throwable $e) {
             report($e);
-            $this->fail($run, $e);
+            $this->abandon($runId, $e);
         }
     }
 
@@ -75,16 +82,17 @@ final readonly class RunReport
     public function abandon(string $runId, ?Throwable $e): void
     {
         DB::transaction(function () use ($runId, $e): void {
-            $run = ReportRun::query()->whereKey($runId)->lockForUpdate()->first();
-
-            if ($run !== null && $run->status->isPending()) {
-                $this->fail($run, $e);
-            }
+            $this->lockPending($runId)
+                ?->forceFill(['status' => ReportStatus::Failed, 'error' => $e === null ? 'unknown' : $e::class, 'finished_at' => $this->clock->now()])
+                ->save();
         });
     }
 
-    private function fail(ReportRun $run, ?Throwable $e): void
+    /** The run, locked for this transaction, while it is still queued or running; null once it has finished. */
+    private function lockPending(string $runId): ?ReportRun
     {
-        $run->forceFill(['status' => ReportStatus::Failed, 'error' => $e === null ? 'unknown' : $e::class, 'finished_at' => $this->clock->now()])->save();
+        $run = ReportRun::query()->whereKey($runId)->lockForUpdate()->first();
+
+        return $run !== null && $run->status->isPending() ? $run : null;
     }
 }

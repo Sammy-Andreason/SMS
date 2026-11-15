@@ -32,12 +32,13 @@ php artisan migrate --database=pgsql_owner
 composer dev
 ```
 
-This starts the web server, the queue worker, the log viewer and Vite. The worker serves all three queues (`notifications`, `default`, `imports`); login codes travel on `notifications`. Locally, emailed codes go to `storage/logs/laravel.log` and texted codes to `storage/logs/sms.log`.
+This starts the web server, the queue workers, the log viewer and Vite. The main worker serves `notifications`, `default` and `imports`; login codes travel on `notifications`. A second worker serves heavy report exports on their own `reports` connection, which allows a run up to 9 minutes. Locally, emailed codes go to `storage/logs/laravel.log` and texted codes to `storage/logs/sms.log`.
 
 To run a worker by hand:
 
 ```sh
 php artisan queue:work --queue=notifications,default,imports
+php artisan queue:work reports --queue=reports
 ```
 
 ## Test
