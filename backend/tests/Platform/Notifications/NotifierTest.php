@@ -54,13 +54,13 @@ function withCap(School $school, ?int $cap): School
 }
 
 /**
- * The school's sms_usage_monthly rows, as [month, count, cost_amount].
+ * The school's sms_usage_monthly rows, as [month, count (messages), segments, cost_amount].
  *
  * @return list<array<string, mixed>>
  */
 function usageRows(School $school): array
 {
-    return inSchool($school, fn (): array => dbRows('select month::text as month, count, cost_amount from sms_usage_monthly order by month'));
+    return inSchool($school, fn (): array => dbRows('select month::text as month, count, segments, cost_amount from sms_usage_monthly order by month'));
 }
 
 it('an SMS is logged and metered to its school', function (): void {
@@ -85,23 +85,36 @@ it('an SMS is logged and metered to its school', function (): void {
         ->and($stored->sent_at)->not->toBeNull();
 
     $month = inSchool($a, fn (): string => app(SchoolClock::class)->today()->startOfMonth()->toDateString());
-    expect(usageRows($a))->toBe([['month' => $month, 'count' => 1, 'cost_amount' => 25]])
+    expect(usageRows($a))->toBe([['month' => $month, 'count' => 1, 'segments' => 1, 'cost_amount' => 25]])
         ->and(usageRows($b))->toBe([])
         ->and(inSchool($a, fn (): int => app(SmsUsage::class)->sentThisMonth()))->toBe(1)
         ->and(inSchool($b, fn (): int => app(SmsUsage::class)->sentThisMonth()))->toBe(0)
         ->and(inSchool($b, fn (): int => NotificationDelivery::query()->count()))->toBe(0);
 });
 
-it('meters a long text by its segments', function (): void {
+it('counts a long text as one message against the cap, and meters its segments for cost', function (): void {
     [$a] = twoSchools();
     withCap($a, 100);
+    config(['sms.segment_cost_amount' => 25]);
 
     notify($a, str_repeat('a', 161));
     // Outside the GSM alphabet a segment holds 70 characters, 67 once split.
     notify($a, str_repeat('ཀ', 71));
 
+    $month = inSchool($a, fn (): string => app(SchoolClock::class)->today()->startOfMonth()->toDateString());
     expect(inSchool($a, fn (): array => NotificationDelivery::query()->orderBy('created_at')->pluck('segments')->all()))->toBe([2, 2])
-        ->and(inSchool($a, fn (): int => app(SmsUsage::class)->sentThisMonth()))->toBe(4);
+        ->and(inSchool($a, fn (): int => app(SmsUsage::class)->sentThisMonth()))->toBe(2)
+        ->and(usageRows($a))->toBe([['month' => $month, 'count' => 2, 'segments' => 4, 'cost_amount' => 100]]);
+});
+
+it('a two-segment SMS uses one of the cap and two segments', function (): void {
+    [$a] = twoSchools();
+    withCap($a, 1);
+
+    notify($a, str_repeat('a', 200));
+
+    expect(inSchool($a, fn (): ?array => app(SmsUsage::class)->read(app(SchoolClock::class)->now())))->toBe(['count' => 1, 'segments' => 2, 'cost' => 0])
+        ->and(fn () => notify($a, 'One more.'))->toThrow(SmsCapReached::class);
 });
 
 it('a send at the cap is skipped', function (): void {
@@ -128,10 +141,10 @@ it('a send at the cap is skipped', function (): void {
         ->and(fakeSms()->sent)->toHaveCount(2)
         ->and(inSchool($a, fn (): int => app(SmsUsage::class)->sentThisMonth()))->toBe(2);
 
-    // A two-segment text that would pass the cap is skipped too, though one segment is left.
+    // The cap counts messages: with one place left, a two-segment text is one message and goes.
     withCap($a, 3);
-    expect(fn () => notify($a, str_repeat('a', 200)))->toThrow(SmsCapReached::class);
-    expect(inSchool($a, fn (): int => app(SmsUsage::class)->sentThisMonth()))->toBe(2);
+    notify($a, str_repeat('a', 200));
+    expect(inSchool($a, fn (): int => app(SmsUsage::class)->sentThisMonth()))->toBe(3);
 });
 
 it('uses the owner\'s fixed cap when set, else three per active student', function (): void {

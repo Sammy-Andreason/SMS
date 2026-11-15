@@ -22,13 +22,13 @@ beforeEach(function (): void {
 });
 
 /**
- * Another request's send in a second process: it meters one segment on the month's row and writes its queued
+ * Another request's send in a second process: it meters one message (of one segment) on the month's row and writes its queued
  * delivery, then holds its transaction open (RaceHolder), as a send that has not committed yet.
  */
 function startSendHolder(School $school, string $month): RaceHolder
 {
     return RaceHolder::start('sms_cap_race_holder', <<<'PHP'
-        // SmsUsage's own statement, metering one segment within a cap of 1.
+        // SmsUsage's own statement, metering one message of one segment within a cap of 1 message.
         $pdo->prepare($c['meter'])->execute([$c['usage_id'], $c['school'], $c['month'], 1, 0, 1, 1]);
         $pdo->prepare("insert into notification_deliveries (id, school_id, type, channel, recipient_kind, recipient_id, to_value, status, segments, cost_amount, created_at, updated_at)
             values (?, ?, 'notice.reminder', 'sms', 'guardian', ?, '+97517123456', 'queued', 1, 0, now(), now())")
@@ -55,7 +55,7 @@ it('two sends at once cannot both take the last place under the cap', function (
         $month = app(SchoolClock::class)->today()->startOfMonth()->toDateString();
         // Steady state: the month's row is committed before the race. Otherwise both race to create it.
         if ($rowExists) {
-            DB::table('sms_usage_monthly')->insert(['id' => (string) Str::uuid7(), 'school_id' => $school->id, 'month' => $month, 'count' => 0, 'cost_amount' => 0, 'created_at' => now(), 'updated_at' => now()]);
+            DB::table('sms_usage_monthly')->insert(['id' => (string) Str::uuid7(), 'school_id' => $school->id, 'month' => $month, 'count' => 0, 'segments' => 0, 'cost_amount' => 0, 'created_at' => now(), 'updated_at' => now()]);
         }
 
         $holder = startSendHolder($school, $month);
@@ -73,7 +73,8 @@ it('two sends at once cannot both take the last place under the cap', function (
             ->and($waited)->toBeGreaterThan(0.3) // it waited for the other send's commit
             ->and(fakeSms()->sent)->toBe([])
             ->and(DB::table('notification_deliveries')->orderBy('status')->pluck('status')->all())->toBe([DeliveryStatus::Queued->value, DeliveryStatus::SkippedCap->value])
-            ->and(DB::table('sms_usage_monthly')->pluck('count')->all())->toBe([1]);
+            ->and(DB::table('sms_usage_monthly')->pluck('count')->all())->toBe([1])
+            ->and(DB::table('sms_usage_monthly')->pluck('segments')->all())->toBe([1]);
     } finally {
         $holder?->close();
         if ($school instanceof School) {

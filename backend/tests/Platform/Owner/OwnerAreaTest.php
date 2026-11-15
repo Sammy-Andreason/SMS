@@ -311,13 +311,14 @@ function ownerRowText(string $page, School $school): string
     return trim((string) preg_replace('/\s+/', ' ', html_entity_decode(strip_tags(tableRowOf($page, $school->id)), ENT_QUOTES | ENT_HTML5)));
 }
 
-it('the owner panel shows SMS sent', function (): void {
+it('the owner panel shows SMS sent, in messages', function (): void {
     [$a, $b] = twoSchools();
     $owner = platformOwner();
     inSchool($a, function (): void {
         $usage = app(SmsUsage::class);
         $now = app(SchoolClock::class)->now();
         DB::transaction(function () use ($usage, $now): void {
+            // Two messages, of five segments and two: the panel counts messages, as the cap does.
             $usage->record(5, Money::chhetrum(100), $now);
             $usage->record(2, Money::zero(), $now);
             // Last month is not this month's count.
@@ -326,12 +327,12 @@ it('the owner panel shows SMS sent', function (): void {
     });
 
     $usage = app(OwnerUsage::class)->all();
-    expect($usage[$a->id]['sms_sent'])->toBe(7)
+    expect($usage[$a->id]['sms_sent'])->toBe(2)
         ->and($usage[$b->id]['sms_sent'])->toBe(0);
 
     $page = ownerSchoolsPage($owner);
     expect($page)->toContain(e(__('owner.schools.sms_sent')))
-        ->and(ownerRowText($page, $a))->toContain('Active 0 0 0 7')
+        ->and(ownerRowText($page, $a))->toContain('Active 0 0 0 2')
         ->and(ownerRowText($page, $b))->toContain('Active 0 0 0 0');
 });
 

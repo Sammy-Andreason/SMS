@@ -39,19 +39,18 @@ function sendIn(School $school, string $text): void
     });
 }
 
-/** @return array{count: int, cost: int} the school's stored usage for the month starting $month */
+/** @return array{count: int, segments: int, cost: int} the school's stored usage for the month starting $month */
 function storedUsage(string $month): array
 {
-    $row = dbRows('select count, cost_amount from sms_usage_monthly where month = ?', [$month])[0] ?? ['count' => 0, 'cost_amount' => 0];
-    $count = $row['count'];
-    $cost = $row['cost_amount'];
+    $row = dbRows('select count, segments, cost_amount from sms_usage_monthly where month = ?', [$month])[0] ?? ['count' => 0, 'segments' => 0, 'cost_amount' => 0];
+    $int = fn (mixed $value): int => is_int($value) ? $value : -1;
 
-    return ['count' => is_int($count) ? $count : -1, 'cost' => is_int($cost) ? $cost : -1];
+    return ['count' => $int($row['count']), 'segments' => $int($row['segments']), 'cost' => $int($row['cost_amount'])];
 }
 
 it('rebuilt usage equals incremental', function (): void {
     [$a, $b] = twoSchools();
-    $a->forceFill(['sms_monthly_cap' => 5])->save();
+    $a->forceFill(['sms_monthly_cap' => 3])->save();
     $b->forceFill(['sms_monthly_cap' => 100])->save();
 
     sendIn($a, 'One segment.');
@@ -66,7 +65,7 @@ it('rebuilt usage equals incremental', function (): void {
         }
     });
     sendIn($a, 'Failed.');
-    // Past the cap (4 of 5 used, two more asked): skipped, never counted.
+    // Past the cap (3 of 3 messages used): skipped, never counted.
     sendIn($a, str_repeat('b', 300));
 
     inSchool($a, function (): void {
@@ -76,7 +75,7 @@ it('rebuilt usage equals incremental', function (): void {
 
         expect(NotificationDelivery::query()->count())->toBe(5);
         $incremental = storedUsage($month->toDateString());
-        expect($incremental)->toBe(['count' => 4, 'cost' => 120]);
+        expect($incremental)->toBe(['count' => 3, 'segments' => 4, 'cost' => 120]);
 
         // What it read under its lock, and what it wrote: the same, so the meter had not drifted.
         expect(app(SmsUsage::class)->rebuild($month))->toBe(['stored' => $incremental, 'rebuilt' => $incremental])
@@ -84,11 +83,11 @@ it('rebuilt usage equals incremental', function (): void {
             // Any instant in the month names it.
             ->and(app(SmsUsage::class)->rebuild($month->addDays(20))['rebuilt'])->toBe($incremental)
             // Last month had no row: it gets one, from its delivery.
-            ->and(app(SmsUsage::class)->rebuild($month->subMonth()))->toBe(['stored' => ['count' => 0, 'cost' => 0], 'rebuilt' => ['count' => 3, 'cost' => 90]])
-            ->and(storedUsage($month->subMonth()->toDateString()))->toBe(['count' => 3, 'cost' => 90]);
+            ->and(app(SmsUsage::class)->rebuild($month->subMonth()))->toBe(['stored' => ['count' => 0, 'segments' => 0, 'cost' => 0], 'rebuilt' => ['count' => 1, 'segments' => 3, 'cost' => 90]])
+            ->and(storedUsage($month->subMonth()->toDateString()))->toBe(['count' => 1, 'segments' => 3, 'cost' => 90]);
     });
 
-    inSchool($b, fn () => expect(app(SmsUsage::class)->rebuild(app(SchoolClock::class)->today())['rebuilt'])->toBe(['count' => 1, 'cost' => 30]));
+    inSchool($b, fn () => expect(app(SmsUsage::class)->rebuild(app(SchoolClock::class)->today())['rebuilt'])->toBe(['count' => 1, 'segments' => 1, 'cost' => 30]));
 });
 
 it('rebuilds this month and last month when they drifted, and logs each difference', function (): void {
@@ -100,20 +99,20 @@ it('rebuilds this month and last month when they drifted, and logs each differen
     inSchool($a, function () use ($a): void {
         $month = app(SchoolClock::class)->today()->startOfMonth();
         $last = $month->subMonth()->toDateString();
-        DB::table('sms_usage_monthly')->update(['count' => 7]);
+        DB::table('sms_usage_monthly')->update(['count' => 7, 'segments' => 8]);
         // Last month's row counts SMS no delivery shows (sent late on its last day, say, then drifted).
-        DB::table('sms_usage_monthly')->insert(['id' => (string) Str::uuid7(), 'school_id' => $a->id, 'month' => $last, 'count' => 9, 'cost_amount' => 0, 'created_at' => now(), 'updated_at' => now()]);
+        DB::table('sms_usage_monthly')->insert(['id' => (string) Str::uuid7(), 'school_id' => $a->id, 'month' => $last, 'count' => 9, 'segments' => 9, 'cost_amount' => 0, 'created_at' => now(), 'updated_at' => now()]);
 
         (new RebuildSmsUsageJob)->handle(app(SmsUsage::class), app(SchoolClock::class));
 
-        expect(storedUsage($month->toDateString()))->toBe(['count' => 1, 'cost' => 30])
-            ->and(storedUsage($last))->toBe(['count' => 0, 'cost' => 0]);
+        expect(storedUsage($month->toDateString()))->toBe(['count' => 1, 'segments' => 1, 'cost' => 30])
+            ->and(storedUsage($last))->toBe(['count' => 0, 'segments' => 0, 'cost' => 0]);
     });
 
     $log->shouldHaveReceived('warning')->twice();
     $log->shouldHaveReceived('warning')->withArgs(fn (string $message, array $context): bool => str_contains($message, 'SMS usage')
-        && $context['stored'] === ['count' => 7, 'cost' => 30] && $context['rebuilt'] === ['count' => 1, 'cost' => 30]);
-    $log->shouldHaveReceived('warning')->withArgs(fn (string $message, array $context): bool => $context['stored'] === ['count' => 9, 'cost' => 0] && $context['rebuilt'] === ['count' => 0, 'cost' => 0]);
+        && $context['stored'] === ['count' => 7, 'segments' => 8, 'cost' => 30] && $context['rebuilt'] === ['count' => 1, 'segments' => 1, 'cost' => 30]);
+    $log->shouldHaveReceived('warning')->withArgs(fn (string $message, array $context): bool => $context['stored'] === ['count' => 9, 'segments' => 9, 'cost' => 0] && $context['rebuilt'] === ['count' => 0, 'segments' => 0, 'cost' => 0]);
 });
 
 it('logs nothing when the months agree, and leaves a last month with no SMS without a row', function (): void {
