@@ -739,6 +739,9 @@ it('calls the Poster from Actions, never from Http, Livewire or a listener', fun
         SourceFile::snippet('app/Modules/Fees/Http/Api/V1/PaymentController.php', 'namespace App\Modules\Fees\Http\Api\V1; '.$use),
         SourceFile::snippet('app/Modules/Fees/Listeners/PostCharge.php', 'namespace App\Modules\Fees\Listeners; '.$use),
         SourceFile::snippet('app/Modules/Fees/Support/ChargeListener.php', 'namespace App\Modules\Fees\Support; class ChargeListener { function f(\App\Modules\Ledger\Posting\LedgerPoster $p) {} }'),
+        // A provider, and any file that registers a listener, are listeners' places too.
+        SourceFile::snippet('app/Providers/AppServiceProvider.php', 'namespace App\Providers; '.$use),
+        SourceFile::snippet('app/Modules/Fees/FeesServiceProvider.php', 'namespace App\Modules\Fees; use Illuminate\Support\Facades\Event; class P { function boot() { Event::listen("x", fn (\App\Modules\Ledger\Contracts\Poster $p) => $p); } }'),
         // An Action posts.
         SourceFile::snippet('app/Modules/Fees/Actions/RecordPayment.php', 'namespace App\Modules\Fees\Actions; '.$use),
     ]);
@@ -748,6 +751,8 @@ it('calls the Poster from Actions, never from Http, Livewire or a listener', fun
         'app/Modules/Fees/Http/Api/V1/PaymentController.php:1 calls the Poster from Http; post from an Action',
         'app/Modules/Fees/Listeners/PostCharge.php:1 calls the Poster from a listener; post from an Action',
         'app/Modules/Fees/Support/ChargeListener.php:1 calls the Poster from a listener; post from an Action',
+        'app/Providers/AppServiceProvider.php:1 calls the Poster from a provider; post from an Action',
+        'app/Modules/Fees/FeesServiceProvider.php:1 calls the Poster from a listener; post from an Action',
     ]);
 });
 

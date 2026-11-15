@@ -852,5 +852,6 @@
     "ledger.already_reversed": "This journal has already been reversed.",
     "ledger.reversal_not_reversible": "A reversal cannot itself be reversed. Post a new entry instead.",
     "ledger.reversal.reason_required": "Give the reason for the reversal.",
-    "ledger.reversal.description": "Reversal of :journal: :reason"
+    "ledger.reversal.description": "Reversal of :journal: :reason",
+    "ledger.posted_meanwhile": "This was just posted by someone else. Reload to see it."
 }

@@ -763,7 +763,8 @@ final class ArchitectureRules
 
     /**
      * The Poster is called by Actions only (ARCHITECTURE 4.3): never from Http or Livewire code (thinEntryPoints says
-     * so too), and never from a listener (a Listeners directory, or a class named *Listener), since a listener runs
+     * so too), never from app/Providers, and never from a listener (a Listeners directory, a class named *Listener,
+     * or any file that registers one with Event::listen, such as a closure in a module's provider), since a listener runs
      * apart from the transaction of the document it heard about, or after it, so money could move without its
      * journal or a journal post without its document.
      *
@@ -776,10 +777,12 @@ final class ArchitectureRules
 
         foreach ($files as $file) {
             $segments = explode('/', $file->path);
+            $registersListener = array_any($file->staticCalls(), fn (array $call): bool => $call['class'] === 'Illuminate\\Support\\Facades\\Event' && $call['method'] === 'listen');
             $place = match (true) {
                 in_array('Http', $segments, true) => 'Http',
                 in_array('Livewire', $segments, true) => 'Livewire',
-                in_array('Listeners', $segments, true), str_ends_with($file->path, 'Listener.php') => 'a listener',
+                in_array('Listeners', $segments, true), str_ends_with($file->path, 'Listener.php'), $registersListener => 'a listener',
+                str_starts_with($file->path, 'app/Providers/') => 'a provider',
                 default => null,
             };
 

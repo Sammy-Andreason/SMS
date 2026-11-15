@@ -18,7 +18,13 @@ interface Poster
      * the same. Throws Platform\Database\NotInTransaction outside a transaction, and PostingRefused for a request the
      * books refuse: one-sided (`ledger.posting_one_sided`), a mapping not set up (`ledger.mapping_missing`), a date
      * with no open month (`entry_date`, `ledger.period_closed`), the source posted with other content
-     * (`ledger.source_conflict`), or a line on accumulated surplus outside an opening (`ledger.surplus_opening_only`).
+     * (`ledger.source_conflict`), a line on accumulated surplus outside an opening (`ledger.surplus_opening_only`), or
+     * a race for the same source lost to another caller (`ledger.posted_meanwhile`).
+     *
+     * A replay returns the journal only while the request would still be posted: the refusals come first, so once
+     * its month is closed or a mapping archived the same request is refused. A caller's own idempotency (by its
+     * document's id or status, design 5.3) comes before it posts. A source reversed is posted again only under a new
+     * source event (`recorded#2`): its first key is used for good.
      */
     public function post(PostingRequest $request): JournalRef;
 
@@ -28,7 +34,10 @@ interface Poster
      * the school's today otherwise (design 3.14). Called again with the same $sourceEvent, it returns the reversal
      * already posted. A journal is reversed once (`ledger.already_reversed`), and a reversal is never reversed
      * (`ledger.reversal_not_reversible`): a correction is a new posting under a new source event (ARCHITECTURE 4.3).
-     * A blank $reason is refused (`reason`, `ledger.reversal.reason_required`).
+     * A blank $reason is refused (`reason`, `ledger.reversal.reason_required`). Unlike post(), the replay returns the
+     * reversal whatever the month's state now; a race to reverse lost to another caller is `ledger.posted_meanwhile`.
+     * A caller reversing several journals (a payment and its later advance journals, C9) reverses them in entry date
+     * order, so it takes the journal counters of the years in one order.
      */
     public function reverse(JournalRef $journal, ?CarbonImmutable $entryDate, string $reason, string $sourceEvent): JournalRef;
 }

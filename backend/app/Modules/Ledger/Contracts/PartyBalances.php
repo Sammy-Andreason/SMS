@@ -16,7 +16,7 @@ interface PartyBalances
     /**
      * The balance of $partyId on the account $mappingKey points at, from the journals dated $asOf or before (all,
      * when null). Debit-positive on an asset account and credit-positive on any other, so both read as an amount
-     * owed or held; it can be negative. Refuses (`ledger.mapping_missing`) a mapping the school has not set up.
+     * owed or held; it can be negative. A mapping the school has not set up is a programming error (LogicException): a read refuses nobody.
      */
     public function balance(string $mappingKey, PartyKind $kind, string $partyId, ?CarbonImmutable $asOf = null): Money;
 }

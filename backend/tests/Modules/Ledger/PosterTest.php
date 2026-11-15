@@ -6,6 +6,7 @@ use App\Modules\Ledger\Actions\ArchiveAccount;
 use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Actions\CreateFiscalYear;
 use App\Modules\Ledger\Contracts\AccountRef;
+use App\Modules\Ledger\Contracts\JournalRef;
 use App\Modules\Ledger\Contracts\PartyKind;
 use App\Modules\Ledger\Contracts\PartyRef;
 use App\Modules\Ledger\Contracts\Poster;
@@ -30,6 +31,7 @@ use App\Platform\Settings\Models\SchoolSetting;
 use App\Platform\Settings\Settings;
 use App\Platform\Tenancy\Models\School;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -405,4 +407,150 @@ it('leaves a line on an account the database refuses to the database', function 
     }
 
     expect($thrown === null ? null : Violation::constraint($thrown))->toBe('journal_lines_account_archived');
+});
+
+it('replays a posting only while its month is open and its mappings are live', function (): void {
+    [, $january] = posterBooks();
+    $request = Postings::charge((string) Str::uuid7(), 100, '2027-01-20');
+    Postings::post($request);
+
+    // The refusals come before the look for the source: after the close, the same request is refused, not replayed.
+    app(ClosePeriod::class)->handle($january);
+    expect(refusedWith(fn () => Postings::post($request)))->toBe('entry_date|ledger.period_closed');
+});
+
+it('lets only an opening journal, or the reversal of one, carry accumulated surplus', function (): void {
+    expect(array_map(fn (JournalKind $kind): bool => $kind->mayPostSurplus(), JournalKind::cases()))->toBe([false, false, true, false])
+        ->and(JournalKind::Reversal->mayPostSurplus(JournalKind::Opening))->toBeTrue()
+        ->and(JournalKind::Reversal->mayPostSurplus(JournalKind::Normal))->toBeFalse()
+        ->and(JournalKind::Reversal->mayPostSurplus(JournalKind::Manual))->toBeFalse()
+        ->and(JournalKind::Manual->mayPostSurplus(JournalKind::Opening))->toBeFalse()
+        ->and(JournalKind::Normal->mayPostSurplus(JournalKind::Opening))->toBeFalse();
+
+    // A normal journal written round the Poster with a 3100 line cannot be reversed with it.
+    [, $january] = posterBooks();
+    $journal = Journal::factory()->forPeriod($january)->create(['total_amount' => Money::chhetrum(100)]);
+    foreach ([[1, '3900', 100, 0], [2, '3100', 0, 100]] as [$no, $code, $debit, $credit]) {
+        JournalLine::factory()->create(['journal_id' => $journal->id, 'line_no' => $no, 'account_id' => LedgerChart::account($code)->id, 'debit_amount' => Money::chhetrum($debit), 'credit_amount' => Money::chhetrum($credit)]);
+    }
+    $ref = new JournalRef($journal->id, $journal->journal_no, $journal->entry_date);
+
+    expect(refusedWith(fn () => Postings::reverse($ref)))->toBe('form|ledger.surplus_opening_only');
+});
+
+/** Removes what a race in the posting tests committed for $school, then the school. */
+function purgePostingRace(?School $school): void
+{
+    while (DB::transactionLevel() > 0) {
+        DB::rollBack();
+    }
+    RaceConnection::close(null, fn () => null);
+    if ($school instanceof School) {
+        ActsInSchool::purgeAudit($school);
+        ActsInSchool::purgeFacts($school, ['journal_lines', 'journals', 'document_counters', 'fiscal_periods', 'fiscal_years', 'ledger_accounts']);
+    }
+}
+
+/**
+ * The race school's January 2027 and two postable accounts, on the race connection.
+ *
+ * @return array{FiscalPeriod, LedgerAccount, LedgerAccount}
+ */
+function postingRaceBooks(School $school): array
+{
+    ActsInSchool::as($school);
+    app(CreateFiscalYear::class)->handle(CarbonImmutable::parse('2027-01-01'));
+
+    return [FiscalPeriod::query()->where('starts_on', '2027-01-01')->firstOrFail(), LedgerAccount::factory()->create(), LedgerAccount::factory()->create()];
+}
+
+/** The holder body: a balanced journal of Nu. 1 in January, its kind and reversal from $c. */
+const RACE_JOURNAL = <<<'PHP'
+    $pdo->prepare("insert into journals (id, school_id, journal_no, entry_date, fiscal_year_id, fiscal_period_id, kind, description, source_type, source_id, source_event, reverses_journal_id, total_amount, posted_at, payload_hash, created_at, updated_at) values (?, ?, 'JV-RACE-1', '2027-01-15', ?, ?, ?, 'Race', 'tests.source', ?, ?, ?, 100, now(), 'hash', now(), now())")
+        ->execute([$c['journal'], $c['school'], $c['year'], $c['period'], $c['kind'], $c['source'], $c['event'], $c['reverses'] === '' ? null : $c['reverses']]);
+    $line = $pdo->prepare('insert into journal_lines (id, school_id, journal_id, line_no, account_id, debit_amount, credit_amount, created_at, updated_at) values (?, ?, ?, ?, ?, ?, ?, now(), now())');
+    $line->execute([$c['first'], $c['school'], $c['journal'], 1, $c['debit'], 100, 0]);
+    $line->execute([$c['second'], $c['school'], $c['journal'], 2, $c['credit'], 0, 100]);
+    echo 'posted';
+    PHP;
+
+/**
+ * The holder's settings for RACE_JOURNAL.
+ *
+ * @return array<string, string>
+ */
+function raceJournal(School $school, FiscalPeriod $period, LedgerAccount $debit, LedgerAccount $credit, string $source, string $event, string $kind = 'normal', string $reverses = ''): array
+{
+    return [
+        'school' => $school->id, 'year' => $period->fiscal_year_id, 'period' => $period->id, 'debit' => $debit->id, 'credit' => $credit->id,
+        'journal' => (string) Str::uuid7(), 'first' => (string) Str::uuid7(), 'second' => (string) Str::uuid7(),
+        'source' => $source, 'event' => $event, 'kind' => $kind, 'reverses' => $reverses,
+    ];
+}
+
+/*
+ * Two callers post the same source at once (two connections). The other commits first; this side's select found
+ * nothing, so its insert waits on the source-key index and then loses: a field error, not a database error.
+ */
+it('tells the loser of a race for the same source that it was just posted', function (): void {
+    $school = null;
+    $holder = null;
+
+    try {
+        RaceConnection::open();
+        $school = School::factory()->create();
+        [$january, $debit, $credit] = postingRaceBooks($school);
+        $source = (string) Str::uuid7();
+
+        $holder = RaceHolder::start('ledger_source_race_holder', RACE_JOURNAL, raceJournal($school, $january, $debit, $credit, $source, 'recorded'));
+
+        $refusal = refusedWith(fn () => Postings::post(Postings::request([
+            new PostingLine(AccountRef::id($debit->id), Side::Debit, Money::chhetrum(100)),
+            new PostingLine(AccountRef::id($credit->id), Side::Credit, Money::chhetrum(100)),
+        ], sourceId: $source)));
+
+        expect($holder->output())->toBe('posted')
+            ->and($refusal)->toBe('form|ledger.posted_meanwhile')
+            ->and(Journal::query()->count())->toBe(1);
+    } finally {
+        $holder?->close();
+        purgePostingRace($school);
+    }
+});
+
+it('tells the loser of a race to reverse the same journal that it was just reversed', function (): void {
+    $school = null;
+    $holder = null;
+
+    try {
+        RaceConnection::open();
+        $school = School::factory()->create();
+        [$january, $debit, $credit] = postingRaceBooks($school);
+        $source = (string) Str::uuid7();
+        $original = Postings::post(Postings::request([
+            new PostingLine(AccountRef::id($debit->id), Side::Debit, Money::chhetrum(100)),
+            new PostingLine(AccountRef::id($credit->id), Side::Credit, Money::chhetrum(100)),
+        ], sourceId: $source));
+
+        // The other side reverses it under its own event, so only the reversal index can refuse this side.
+        $holder = RaceHolder::start('ledger_reversal_race_holder', RACE_JOURNAL, raceJournal($school, $january, $credit, $debit, $source, 'cancelled', 'reversal', $original->id));
+
+        $refusal = refusedWith(fn () => Postings::reverse($original, event: 'voided'));
+
+        expect($holder->output())->toBe('posted')
+            ->and($refusal)->toBe('form|ledger.posted_meanwhile')
+            ->and(Journal::query()->count())->toBe(2);
+    } finally {
+        $holder?->close();
+        purgePostingRace($school);
+    }
+});
+
+it('reverses only the school\'s own journals', function (): void {
+    posterBooks();
+    $theirs = Postings::post(Postings::charge((string) Str::uuid7(), 100));
+
+    posterBooks();
+    expect(fn () => Postings::reverse($theirs))->toThrow(ModelNotFoundException::class)
+        ->and(Journal::query()->count())->toBe(0);
 });

@@ -97,7 +97,8 @@ it('gives a student\'s balance on a control account', function (): void {
         ->and($balances->balance('fees.receivable', PartyKind::Supplier, $student)->chhetrum)->toBe(0)
         ->and($balances->balance('fees.receivable', PartyKind::Student, 'nobody')->chhetrum)->toBe(0)
         ->and($balances->balance('fees.receivable', PartyKind::Student, (string) Str::uuid7())->chhetrum)->toBe(0)
-        ->and(refusedWith(fn () => $balances->balance('fees.unknown', PartyKind::Student, $student)))->toBe('form|ledger.mapping_missing');
+        // A mapping the school has not set up is a programming error on a read, not a refusal of the user's.
+        ->and(fn () => $balances->balance('fees.unknown', PartyKind::Student, $student))->toThrow(LogicException::class, 'fees.unknown');
 
     // Paid beyond what is charged, the receivable reads negative (the Allocator never does this; the sign is honest).
     Postings::post(Postings::request([
@@ -107,6 +108,10 @@ it('gives a student\'s balance on a control account', function (): void {
     expect($owed())->toBe(-100_000);
 
     expect(AccountMapping::query()->where('mapping_key', 'fees.receivable')->exists())->toBeTrue();
+
+    // Another school sees nothing of this school's student.
+    booksOf(School::factory()->create());
+    expect(app(PartyBalances::class)->balance('fees.receivable', PartyKind::Student, $student)->chhetrum)->toBe(0);
 });
 
 it('says whether a date is open and which is the earliest open date', function (): void {

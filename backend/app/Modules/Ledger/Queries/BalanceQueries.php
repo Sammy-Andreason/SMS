@@ -10,6 +10,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\Query\JoinClause;
 use Illuminate\Support\Facades\DB;
+use LogicException;
 
 /** Sums over the posted lines of the current school (row-level security keeps them to it). */
 final class BalanceQueries
@@ -31,9 +32,14 @@ final class BalanceQueries
             ->selectRaw('coalesce(sum(l.debit_amount), 0)::bigint as debit, coalesce(sum(l.credit_amount), 0)::bigint as credit')
             ->first();
 
-        $debit = is_object($row) && isset($row->debit) && is_int($row->debit) ? $row->debit : 0;
-        $credit = is_object($row) && isset($row->credit) && is_int($row->credit) ? $row->credit : 0;
+        return ['debit' => self::chhetrum($row, 'debit'), 'credit' => self::chhetrum($row, 'credit')];
+    }
 
-        return ['debit' => Money::chhetrum($debit), 'credit' => Money::chhetrum($credit)];
+    /** A bigint column of an aggregate row (one always comes back), as Money; anything else is a driver surprise. */
+    private static function chhetrum(mixed $row, string $column): Money
+    {
+        $value = is_object($row) ? ($row->{$column} ?? null) : null;
+
+        return is_int($value) ? Money::chhetrum($value) : throw new LogicException("The sum of {$column} came back as no integer.");
     }
 }
