@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Fees\Livewire\ConcessionTypes\Form as ConcessionTypeForm;
 use App\Modules\Fees\Livewire\FeeHeads\Form as FeeHeadForm;
+use App\Modules\Fees\Livewire\FeeHeads\Index as FeeHeadIndex;
 use App\Modules\Fees\Livewire\Schedule;
 use App\Modules\Fees\Livewire\StartFees;
 use App\Modules\Ledger\Livewire\BooksSetup;
@@ -31,6 +32,7 @@ use App\Platform\Settings\Livewire\Modules;
 use App\Platform\Settings\Livewire\SchoolProfile;
 use App\Platform\Settings\SchoolModules;
 use App\Platform\Tenancy\Models\School;
+use App\Platform\Ui\Table\RowAction;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
@@ -124,6 +126,10 @@ it('refuses every row action of every kit table to a role that may only view the
             // A setup screen's route refuses every one of them too (the promise that lets its action share the
             // route's permission), and opens for one who holds it.
             if ($needs === $view) {
+                // A screen with no probeable route would pass the walk below by walking nothing.
+                if (ScreenPermissions::routesOf($table) === []) {
+                    $problems[] = "{$name}: a setup screen with no probeable route, so its refusal is never probed";
+                }
                 foreach (ScreenPermissions::routesOf($table) as $route) {
                     $path = RouteWalker::pathFor($route, $a);
                     foreach ($viewers as $role) {
@@ -261,6 +267,35 @@ it('refuses the module switches, mount and switch, to every role without setting
 
     expect(auditCount($a))->toBe($before)
         ->and(inSchool($a, fn (): bool => app(SchoolModules::class)->isOn('anchor')))->toBeFalse();
+});
+
+it('has every row action\'s label and confirm message in lang/en.json', function (): void {
+    [$a] = twoSchools();
+    ActsInSchool::signedIn($a, screenUser($a, Role::SchoolAdmin));
+    $actions = [];
+
+    // Every kit table, school web and owner area, archivePair's keys included (they are built, not literals the
+    // translation guard can read).
+    foreach (KitTables::components(LivewireWalker::components()) as $table) {
+        foreach (ScreenPermissions::rowActions($table) as $action) {
+            $actions["{$table}.{$action->key}"] = $action;
+        }
+    }
+
+    // A floor: the Fees lists' archivePair is among them.
+    expect($actions)->toHaveKey(FeeHeadIndex::class.'.archive')
+        ->and(ScreenPermissions::untranslatedKeys($actions))->toBe([]);
+});
+
+it('reports a row action whose label or confirm message is not in lang/en.json (canary)', function (): void {
+    $pair = RowAction::archivePair('fixture.things.manage', 'fixture.missing', fn () => null, fn () => null);
+
+    expect(ScreenPermissions::untranslatedKeys(['Fixture.archive' => $pair[0], 'Fixture.restore' => $pair[1]]))->toBe([
+        'Fixture.archive: [fixture.missing.archive]',
+        'Fixture.archive: [fixture.missing.archive_confirm]',
+        'Fixture.restore: [fixture.missing.restore]',
+        'Fixture.restore: [fixture.missing.restore_confirm]',
+    ]);
 });
 
 it('walks the known list screens (floor)', function (): void {

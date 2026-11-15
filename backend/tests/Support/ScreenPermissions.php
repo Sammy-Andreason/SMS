@@ -134,6 +134,30 @@ final class ScreenPermissions
     }
 
     /**
+     * Each row action's label and confirm keys missing from lang/en.json, as "name: [key]". RowAction::archivePair
+     * builds its keys, so the translation guard, which reads literals, cannot see them; this reads the built ones.
+     *
+     * @param  array<string, RowAction>  $actions  name => action
+     * @return list<string>
+     */
+    public static function untranslatedKeys(array $actions): array
+    {
+        /** @var array<string, string> $lang */
+        $lang = json_decode((string) file_get_contents(base_path('lang/en.json')), true, flags: JSON_THROW_ON_ERROR);
+        $problems = [];
+
+        foreach ($actions as $name => $action) {
+            foreach (array_filter([$action->labelKey, $action->confirmKey()]) as $key) {
+                if (! array_key_exists($key, $lang)) {
+                    $problems[] = "{$name}: [{$key}]";
+                }
+            }
+        }
+
+        return $problems;
+    }
+
+    /**
      * The staff role a walk signs in as to pass $permission: the school admin when granted it, else the first staff
      * role that is (Books setup is the accountant's, not the school admin's).
      */

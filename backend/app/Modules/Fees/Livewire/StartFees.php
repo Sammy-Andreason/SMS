@@ -54,10 +54,17 @@ class StartFees extends Component
     {
         $this->requirePermission(FeesPermission::SETUP);
 
-        $done = $this->attempt(fn () => app(SwitchFeesOn::class)->handle(
-            FieldInput::isDate($this->startMonth) ? CarbonImmutable::parse($this->startMonth) : throw new FieldError('start_month', 'fees.start.month_required'),
-            $this->remindOpeningArrears,
-        ), fields: self::FIELDS);
+        $done = $this->attempt(function (): void {
+            // Before Books setup there is no month to choose, so the Action's own refusal comes first.
+            if (app(FeesStartState::class)->switchOverDate() === null) {
+                throw new FieldError('form', 'fees.start.books_not_set_up');
+            }
+
+            app(SwitchFeesOn::class)->handle(
+                FieldInput::isDate($this->startMonth) ? CarbonImmutable::parse($this->startMonth) : throw new FieldError('start_month', 'fees.start.month_required'),
+                $this->remindOpeningArrears,
+            );
+        }, fields: self::FIELDS);
 
         if ($done) {
             $this->finishSave(__('fees.start.saved'), 'fees.start');

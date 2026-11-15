@@ -144,6 +144,12 @@ it('tells the accountant to finish Books setup first', function (): void {
         ->set('startMonth', '2026-11-01')
         ->call('save')
         ->assertHasErrors('formError');
+
+    // With no month to offer (there is no switch-over month yet), the save still says books first, not "choose the
+    // start month".
+    $screen = Livewire::test(StartFees::class)->assertSet('startMonth', '')->call('save')->assertSee(__('fees.start.books_not_set_up'));
+    $screen->assertHasErrors('formError');
+    $screen->assertHasNoErrors('startMonth');
 });
 
 it('adds, edits, archives and restores a fee head on its screens', function (): void {
