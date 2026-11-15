@@ -6,6 +6,7 @@ use App\Platform\Database\NotInTransaction;
 use App\Platform\Numbering\NumberFormat;
 use App\Platform\Numbering\Numbering;
 use App\Platform\Tenancy\Models\School;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Tests\Support\Numbers;
 
@@ -92,3 +93,24 @@ it('refuses a pattern it cannot fill whole', function (string $pattern, int $num
     'a stray closing brace' => ['RCT-FY}-{000000}', 1],
     'a number below 1' => ['RCT-{000000}', 0],
 ]);
+
+it('a counter can only step forward by one: never reset, skipped or deleted', function (): void {
+    $school = School::factory()->create();
+    Numbers::next($school);
+    Numbers::next($school);
+
+    inSchool($school, function (): void {
+        foreach (['next_value = 1', 'next_value = next_value + 2', 'next_value = next_value - 1'] as $set) {
+            expectViolation(fn () => DB::update("update document_counters set {$set}"), 'document_counters_step');
+        }
+        // Touching the row without moving it is fine (as the isolation guard rail does).
+        DB::transaction(fn () => DB::update('update document_counters set updated_at = now()'));
+
+        foreach (['delete from document_counters', 'truncate document_counters'] as $sql) {
+            expect(fn () => DB::transaction(fn () => DB::statement($sql)))->toThrow(QueryException::class, 'permission denied');
+        }
+    });
+
+    // The trigger names no role, so the owner is held to the same step; the counter carries on where it was.
+    expect(Numbers::next($school))->toBe(3);
+});

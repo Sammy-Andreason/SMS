@@ -58,7 +58,12 @@ it('two concurrent callers get consecutive numbers', function (bool $counterExis
             ->and(DB::table('document_counters')->count())->toBe(1);
     } finally {
         $holder?->close();
-        RaceConnection::close($school, fn () => DB::table('document_counters')->delete());
+        // The app role may not delete a counter; the table's owner may.
+        RaceConnection::close($school, fn () => DB::connection('pgsql_owner')->transaction(function () use ($school): void {
+            $owner = DB::connection('pgsql_owner');
+            $owner->select("select set_config('app.school_id', ?, true)", [$school?->id]);
+            $owner->table('document_counters')->delete();
+        }));
     }
 })->with([
     'the first use of a counter' => [false],

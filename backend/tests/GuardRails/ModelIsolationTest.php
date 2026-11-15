@@ -145,7 +145,8 @@ function tableHidesFromOtherSchoolsWrites(string $table, Closure $createInA): bo
     $createInA($a);
     ActsInSchool::as($b);
     $updated = DB::table($table)->update(['updated_at' => now()]);
-    $deleted = DB::table($table)->delete();
+    // A table the app role may not delete from at all (document_counters) needs no delete check.
+    $deleted = DB::scalar("select has_table_privilege(current_user, ?, 'DELETE')", [$table]) === true ? DB::table($table)->delete() : 0;
     ActsInSchool::as($a);
 
     return $updated === 0 && $deleted === 0 && DB::table($table)->count() === 1;
