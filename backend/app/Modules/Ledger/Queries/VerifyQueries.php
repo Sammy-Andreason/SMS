@@ -40,7 +40,7 @@ final class VerifyQueries
             group by j.id
             having count(l.id) < 2 or coalesce(sum(l.debit_amount), 0) <> coalesce(sum(l.credit_amount), 0)
                 or coalesce(sum(l.debit_amount), 0) <> j.total_amount
-            order by j.journal_no', $periodId);
+            order by j.journal_no', $periodId, ['lines', 'debit', 'credit', 'total']);
     }
 
     /**
@@ -54,7 +54,7 @@ final class VerifyQueries
             select coalesce(sum(l.debit_amount), 0)::bigint as debit, coalesce(sum(l.credit_amount), 0)::bigint as credit
             from scope, journal_lines l
             join journals j on j.id = l.journal_id and j.school_id = l.school_id
-            where '.self::IN_SCOPE, $periodId)[0] ?? throw new LogicException('ledger:verify read no totals.');
+            where '.self::IN_SCOPE, $periodId, ['debit', 'credit'])[0] ?? throw new LogicException('ledger:verify read no totals.');
     }
 
     /**
@@ -76,7 +76,7 @@ final class VerifyQueries
                 and (a.is_postable is not true or a.archived_at is not null
                     or (a.party_kind is null and (l.party_kind is not null or l.party_id is not null))
                     or (a.party_kind is not null and (l.party_id is null or l.party_kind is distinct from a.party_kind)))
-            order by j.journal_no, l.line_no', $periodId);
+            order by j.journal_no, l.line_no', $periodId, ['line']);
     }
 
     /**
@@ -101,14 +101,15 @@ final class VerifyQueries
             having count(j.id) <> coalesce(max(c.next_value) - 1, 0)
                 or count(distinct j.journal_seq) <> count(j.id)
                 or (count(j.id) > 0 and (min(j.journal_seq) <> 1 or max(j.journal_seq) <> count(j.id)))
-            order by y.name", $periodId);
+            order by y.name", $periodId, ['journals', 'numbered', 'lowest', 'highest']);
     }
 
     /**
      * Journals posted while their month was closed: by the month's close and reopen events (kept to the microsecond,
      * as posted_at is), the last event before the posting is a close. An event at the very instant of the posting
      * counts as before it only when it is a reopen (a posting that went through found its month open; a close at
-     * that instant waited for it). Events of one instant are ordered reopen first, then by id (UUIDv7, in time order).
+     * that instant waited for it). Events are ordered by time, then, at the posting's own instant only, reopen first,
+     * then by id (UUIDv7, in time order): of a reopen and a close at one earlier instant, the later by id stands.
      *
      * @return list<array<string, int|string>> journal
      */
@@ -121,7 +122,7 @@ final class VerifyQueries
                 and (select e.action from ledger_period_events e
                     where e.school_id = j.school_id and e.fiscal_period_id = j.fiscal_period_id
                         and (e.at < j.posted_at or (e.at = j.posted_at and e.action = 'reopened'))
-                    order by e.at desc, (e.action = 'reopened') desc, e.id desc limit 1) = 'closed'
+                    order by e.at desc, (e.at = j.posted_at and e.action = 'reopened') desc, e.id desc limit 1) = 'closed'
             order by j.journal_no", $periodId);
     }
 
@@ -149,18 +150,22 @@ final class VerifyQueries
     }
 
     /**
-     * $sql's rows (after the scope binding) as column => value: every value an integer or a text, anything else a
-     * driver surprise, not a finding.
+     * $sql's rows (after the scope binding) as column => value: each of $numbers an integer, every other column a text.
+     * Anything else (a row that is no object, a numeric that came back as text) is a driver surprise, not a finding.
      *
+     * @param  list<string>  $numbers  the integer columns
      * @return list<array<string, int|string>>
      */
-    private static function rows(string $sql, ?string $periodId): array
+    private static function rows(string $sql, ?string $periodId, array $numbers = []): array
     {
         $rows = [];
         foreach (DB::select(self::SCOPE.$sql, [$periodId]) as $row) {
             $typed = [];
-            foreach (is_object($row) ? get_object_vars($row) : [] as $column => $value) {
-                $typed[(string) $column] = is_int($value) || is_string($value) ? $value : throw new LogicException("ledger:verify read no integer or text for {$column}.");
+            foreach (is_object($row) ? get_object_vars($row) : throw new LogicException('ledger:verify read a row that is no object.') as $column => $value) {
+                $number = in_array($column, $numbers, true);
+                $typed[(string) $column] = ($number ? is_int($value) : is_string($value))
+                    ? $value
+                    : throw new LogicException('ledger:verify read no '.($number ? 'integer' : 'text')." for {$column}.");
             }
             $rows[] = $typed;
         }

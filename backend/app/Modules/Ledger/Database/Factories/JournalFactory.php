@@ -26,6 +26,9 @@ class JournalFactory extends Factory
 {
     protected $model = Journal::class;
 
+    /** The next default journal_seq: far above any counter's numbers, and never the same twice in a process. */
+    private static int $nextSeq = 1_000_000_000;
+
     /**
      * @return array<string, mixed>
      */
@@ -33,8 +36,9 @@ class JournalFactory extends Factory
     {
         return [
             'journal_no' => 'JV-T-'.Str::upper(Str::random(10)),
-            // Off the counter, so ledger:verify reports a gap; numbered() takes a real number.
-            'journal_seq' => random_int(1_000_000, 2_000_000_000),
+            // Off the counter, so ledger:verify reports a gap; numbered() takes a real number. A sequence, not a random
+            // number, so two factory journals of one year never collide on (school, year, journal_seq).
+            'journal_seq' => fn (): int => self::$nextSeq++,
             'fiscal_period_id' => FiscalPeriod::factory(),
             'fiscal_year_id' => fn (array $attributes): string => self::period($attributes['fiscal_period_id'])->fiscal_year_id,
             'entry_date' => fn (array $attributes): string => self::period($attributes['fiscal_period_id'])->starts_on->toDateString(),

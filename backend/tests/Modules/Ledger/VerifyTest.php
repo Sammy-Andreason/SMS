@@ -14,6 +14,7 @@ use App\Modules\Ledger\Models\Journal;
 use App\Modules\Ledger\Models\JournalLine;
 use App\Modules\Ledger\Models\LedgerPeriodEvent;
 use App\Modules\Ledger\PeriodAction;
+use App\Modules\Ledger\Queries\VerifyQueries;
 use App\Modules\Ledger\Verify\LedgerVerifier;
 use App\Platform\Audit\AuditVia;
 use App\Platform\Audit\Models\AuditEvent;
@@ -239,6 +240,36 @@ it('verify reports a journal posted while its month was closed', function (): vo
     expect(verifyFindings())->toBe([]);
 });
 
+it('verify orders events of one earlier instant by id, reopen-first only at the posting\'s own instant', function (): void {
+    ChecksBooksAfterEach::leaveUnchecked('close events are written round the close, before a journal of the month, on purpose');
+    $school = verifyBooks();
+    $january = monthOf('2027-01-01');
+    $user = ActsInSchool::userWithRole($school, Role::Accountant);
+    Carbon::setTestNow(CarbonImmutable::parse('2027-03-01 10:00:00.500000'));
+    $journal = Postings::post(Postings::charge((string) Str::uuid7(), 100_000));
+    $event = fn (string $at, PeriodAction $action) => LedgerPeriodEvent::factory()->create(['fiscal_period_id' => $january->id, 'action' => $action, 'by_user_id' => $user->id, 'at' => CarbonImmutable::parse($at), 'reason' => $action === PeriodAction::Reopened ? 'A late receipt' : null]);
+
+    // Reopened and then closed again at one instant before the posting: the close is the later (by id), so the
+    // month was closed when the journal was posted.
+    $event('2027-03-01 10:00:00.400000', PeriodAction::Reopened);
+    $event('2027-03-01 10:00:00.400000', PeriodAction::Closed);
+    expect(verifyFindings())->toBe(["ledger.verify.posted_while_closed: Journal {$journal->journalNo} was posted while its month was closed."]);
+});
+
+it('keeps the created and updated times of journals and period events to the microsecond too', function (): void {
+    verifyBooks();
+    Carbon::setTestNow(CarbonImmutable::parse('2027-03-01 10:00:00.987654'));
+    $journal = Postings::post(Postings::charge((string) Str::uuid7(), 100_000));
+    app(ClosePeriod::class)->handle(monthOf('2027-02-01'));
+
+    $times = fn (string $table): array => dbRows("select to_char(created_at at time zone 'UTC', 'HH24:MI:SS.US') as created, to_char(updated_at at time zone 'UTC', 'HH24:MI:SS.US') as updated from {$table}");
+    $kept = [['created' => '10:00:00.987654', 'updated' => '10:00:00.987654']];
+    // As posted_at and at are: a timestamp sent with microseconds is kept, not rounded to the second.
+    expect($times('journals'))->toBe($kept)
+        ->and($times('ledger_period_events'))->toBe($kept)
+        ->and($journal->id)->not->toBe('');
+});
+
 it('keeps posting and close times to the microsecond', function (): void {
     verifyBooks();
     Carbon::setTestNow(CarbonImmutable::parse('2027-03-01 10:00:00.123456'));
@@ -283,6 +314,29 @@ it('verify reports a reversal that does not mirror its journal, by each of its r
         "ledger.verify.bad_reversal: Journal {$total->journal_no} does not mirror the journal it reverses, {$other->journalNo}.",
         "ledger.verify.bad_reversal: Journal {$again->journal_no} does not mirror the journal it reverses, {$reversal->journalNo}.",
     ]);
+});
+
+it('verify reports a reversal with a line the original does not have, found from the reversal\'s side alone', function (): void {
+    ChecksBooksAfterEach::leaveUnchecked('reversals are written by hand on purpose');
+    verifyBooks();
+    $january = monthOf('2027-01-01');
+    $student = (string) Str::uuid7();
+    $original = Postings::post(Postings::charge($student, 100_000));
+
+    // Every line of the original mirrored, the same total, and an extra balanced pair: nothing of the original is
+    // missing from the reversal, so only the reversal's own side of the comparison finds it.
+    $extra = handReversal($january, $original->id, [['1200', 0, 100_000, $student], ['4010', 100_000, 0], ['1010', 50, 0], ['4210', 0, 50]], ['total_amount' => Money::chhetrum(100_000)]);
+
+    $findings = array_values(array_filter(verifyFindings(), fn (string $line): bool => str_starts_with($line, 'ledger.verify.bad_reversal')));
+    expect($findings)->toBe(["ledger.verify.bad_reversal: Journal {$extra->journal_no} does not mirror the journal it reverses, {$original->journalNo}."]);
+});
+
+it('treats a row that is not an object, or text where a number belongs, as a driver surprise', function (): void {
+    $rows = new ReflectionMethod(VerifyQueries::class, 'rows');
+
+    expect(fn () => $rows->invoke(null, 'select 1.5::numeric as debit', null, ['debit']))->toThrow(LogicException::class, 'debit')
+        ->and(fn () => $rows->invoke(null, 'select 7 as journal', null, []))->toThrow(LogicException::class, 'journal')
+        ->and($rows->invoke(null, "select 'JV-1' as journal, 3 as lines", null, ['lines']))->toBe([['journal' => 'JV-1', 'lines' => 3]]);
 });
 
 it('verify reports a line on a group, an archived account, or with the wrong party, which only the owner can write past the triggers', function (): void {
