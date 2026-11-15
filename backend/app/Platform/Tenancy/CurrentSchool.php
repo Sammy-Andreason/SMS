@@ -4,12 +4,12 @@ declare(strict_types=1);
 
 namespace App\Platform\Tenancy;
 
+use App\Platform\Database\Transactions;
 use App\Platform\Tenancy\Models\School;
 use Illuminate\Database\Connection;
 use Illuminate\Database\Events\ConnectionEstablished;
 use Illuminate\Support\Facades\Context;
 use Illuminate\Support\Facades\DB;
-use LogicException;
 use Throwable;
 
 /**
@@ -19,31 +19,9 @@ use Throwable;
  */
 final class CurrentSchool
 {
-    /** Transaction level at which a school switch is still allowed (the test wrapper's level in tests). */
-    private static int $transactionBaseline = 0;
-
     private ?School $school = null;
 
     private const string CONTEXT_KEY = 'school_id';
-
-    /** Tests only (their wrapper transaction is the baseline). Anywhere else it would switch the guard off. */
-    public static function useTransactionBaseline(int $level): void
-    {
-        if (! app()->runningUnitTests()) {
-            throw new LogicException('The transaction baseline can be moved only while running tests.');
-        }
-
-        self::$transactionBaseline = $level;
-    }
-
-    /**
-     * Whether the caller holds a transaction of its own: one open above the baseline (the test wrapper's level in
-     * tests, so a test sees what production would). Numbering and posting refuse to run without one.
-     */
-    public static function inTransaction(): bool
-    {
-        return DB::transactionLevel() > self::$transactionBaseline;
-    }
 
     public function set(School $school): void
     {
@@ -100,7 +78,7 @@ final class CurrentSchool
             // A transaction the callback opened and abandoned can never be committed now. Roll it back, or the
             // restore below would be refused (no school switch inside a transaction) and hide $e, leaving the
             // caller in the wrong school.
-            while (self::inTransaction()) {
+            while (Transactions::inTransaction()) {
                 DB::rollBack();
             }
 
@@ -156,7 +134,7 @@ final class CurrentSchool
 
     private function guardAgainstTransaction(string $action): void
     {
-        if (self::inTransaction()) {
+        if (Transactions::inTransaction()) {
             throw SchoolSwitchInTransaction::make($action);
         }
     }

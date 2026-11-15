@@ -15,6 +15,7 @@ use App\Modules\School\Models\Section;
 use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Authorization\Role;
 use App\Platform\Authorization\SchoolAccess;
+use App\Platform\Database\Transactions;
 use App\Platform\Database\Violation;
 use App\Platform\Http\FieldError;
 use App\Platform\Identity\Identifier;
@@ -48,9 +49,9 @@ pest()->extend(TestCase::class)
     ->use(DatabaseTransactions::class)
     ->in('Platform', 'Modules', 'Feature', 'Unit', 'GuardRails');
 
-// School switches are refused inside a transaction; the wrapper's own transaction is the baseline.
+// Guards that need (or refuse) the caller's own transaction count from the wrapper's level.
 pest()->beforeEach(function (): void {
-    CurrentSchool::useTransactionBaseline(DB::transactionLevel());
+    Transactions::useTestBaseline(DB::transactionLevel());
 })->in('Platform', 'Modules', 'Feature', 'Unit', 'GuardRails');
 
 // Canary fixtures (routes, modules) are switched on per test by Tests\Support\Fixtures::enable().

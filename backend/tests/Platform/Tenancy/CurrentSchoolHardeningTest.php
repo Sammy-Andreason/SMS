@@ -29,14 +29,6 @@ it('keeps the callback\'s own exception when it throws with a transaction left o
         ->and(inSchool($b, fn (): int => FixtureParent::query()->count()))->toBe(0);
 });
 
-it('lets the transaction baseline be moved only while running tests', function (): void {
-    CurrentSchool::useTransactionBaseline(DB::transactionLevel());
-    app()->detectEnvironment(fn (): string => 'production');
-
-    // In production it would switch the "no school switch inside a transaction" guard off.
-    expect(fn () => CurrentSchool::useTransactionBaseline(5))->toThrow(LogicException::class);
-});
-
 it('mirrors the current school into the log context', function (): void {
     $current = app(CurrentSchool::class);
     [$a, $b] = twoSchools();

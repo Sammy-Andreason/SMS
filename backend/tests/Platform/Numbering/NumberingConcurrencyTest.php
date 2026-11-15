@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Platform\Database\Transactions;
 use App\Platform\Numbering\Numbering;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
@@ -26,7 +27,7 @@ it('two concurrent callers get consecutive numbers', function (): void {
     try {
         DB::setDefaultConnection('race_a');
         // race_a has no wrapping transaction, so its baseline is 0.
-        CurrentSchool::useTransactionBaseline(0);
+        Transactions::useTestBaseline(0);
         $school = School::factory()->create();
 
         // Numbering's statements are private; the holder runs the very same SQL.
@@ -90,7 +91,7 @@ it('two concurrent callers get consecutive numbers', function (): void {
         }
         if ($school instanceof School) {
             DB::setDefaultConnection('race_a');
-            CurrentSchool::useTransactionBaseline(0);
+            Transactions::useTestBaseline(0);
             $current->set($school);
             DB::table('document_counters')->delete();
             $current->clear();
@@ -98,7 +99,7 @@ it('two concurrent callers get consecutive numbers', function (): void {
             $school->delete();
         }
         DB::setDefaultConnection($original);
-        CurrentSchool::useTransactionBaseline(DB::transactionLevel());
+        Transactions::useTestBaseline(DB::transactionLevel());
         DB::purge('race_a');
     }
 });

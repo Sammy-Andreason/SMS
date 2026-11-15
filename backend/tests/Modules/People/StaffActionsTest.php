@@ -9,6 +9,7 @@ use App\Modules\People\Models\Staff;
 use App\Modules\People\Models\StaffRole;
 use App\Platform\Authorization\Role;
 use App\Platform\Authorization\SchoolAccess;
+use App\Platform\Database\Transactions;
 use App\Platform\Http\FieldError;
 use App\Platform\Identity\IdentityBinder;
 use App\Platform\Identity\LoginCodeService;
@@ -197,6 +198,8 @@ it('lets only one of two concurrent admin removals succeed', function (string $f
 
     try {
         $use('race_a');
+        // The race connections have no wrapping transaction, so their baseline is 0.
+        Transactions::useTestBaseline(0);
         $school = School::factory()->create();
         $current->set($school);
         $first = app(SaveStaff::class)->handle(['name' => 'Admin One', 'roles' => ['school_admin']]);
@@ -241,6 +244,7 @@ it('lets only one of two concurrent admin removals succeed', function (string $f
             $school->delete();
         }
         DB::setDefaultConnection($original);
+        Transactions::useTestBaseline(DB::transactionLevel());
         DB::purge('race_a');
         DB::purge('race_b');
     }
@@ -261,6 +265,8 @@ it('counts an admin archived by the transaction it waited for', function (): voi
 
     try {
         DB::setDefaultConnection('race_a');
+        // race_a has no wrapping transaction, so its baseline is 0.
+        Transactions::useTestBaseline(0);
         $school = School::factory()->create();
         $current->set($school);
         $first = app(SaveStaff::class)->handle(['name' => 'Admin One', 'roles' => ['school_admin']]);
@@ -319,6 +325,7 @@ it('counts an admin archived by the transaction it waited for', function (): voi
             $school->delete();
         }
         DB::setDefaultConnection($original);
+        Transactions::useTestBaseline(DB::transactionLevel());
         DB::purge('race_a');
     }
 });

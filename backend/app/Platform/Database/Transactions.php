@@ -21,10 +21,31 @@ use LogicException;
  * An Action that retries after a unique violation (it needs the savepoint to carry on) keeps DB::transaction and
  * is never flattened. Flat is opened explicitly, never inferred from the transaction level: tests run inside a
  * wrapping transaction. It is scoped: restored in finally, so it never outlives its callback.
+ *
+ * inTransaction() is the one answer to "does the caller hold a transaction of its own?" for every guard that needs
+ * it (flat(), a school switch, Numbering, the last-admin check). It counts from a baseline: 0, except in tests,
+ * where it is the wrapping transaction's level, so a test sees what production would.
  */
 final class Transactions
 {
     private static bool $flat = false;
+
+    private static int $baseline = 0;
+
+    /** Tests only (their wrapper transaction is the baseline). Anywhere else it would switch every guard off. */
+    public static function useTestBaseline(int $level): void
+    {
+        if (! app()->runningUnitTests()) {
+            throw new LogicException('The transaction baseline can be moved only while running tests.');
+        }
+
+        self::$baseline = $level;
+    }
+
+    public static function inTransaction(): bool
+    {
+        return DB::transactionLevel() > self::$baseline;
+    }
 
     /**
      * @template TResult
@@ -46,7 +67,7 @@ final class Transactions
     public static function flat(Closure $callback): mixed
     {
         // With no transaction open, the Actions it flattens would each commit on their own: never all or nothing.
-        if (DB::transactionLevel() === 0) {
+        if (! self::inTransaction()) {
             throw new LogicException('Transactions::flat() runs only inside a transaction that a refusal rolls back.');
         }
 

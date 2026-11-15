@@ -7,6 +7,7 @@ namespace App\Modules\People\Actions;
 use App\Modules\People\Models\Staff;
 use App\Modules\People\Models\StaffRole;
 use App\Platform\Authorization\Role;
+use App\Platform\Database\Transactions;
 use App\Platform\Http\FieldError;
 use Illuminate\Database\Eloquent\Builder;
 use LogicException;
@@ -25,7 +26,7 @@ final class LastSchoolAdmin
     /** Throws FieldError('roles', 'people.staff.last_admin') if $staff is the school's last active admin. */
     public function assertNotLast(Staff $staff): void
     {
-        if (StaffRole::query()->getConnection()->transactionLevel() === 0) {
+        if (! Transactions::inTransaction()) {
             throw new LogicException('The last-admin check must run inside the saving transaction.');
         }
 

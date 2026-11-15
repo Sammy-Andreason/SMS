@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Platform\Numbering;
 
+use App\Platform\Database\Transactions;
 use App\Platform\Tenancy\CurrentSchool;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -36,7 +37,7 @@ final readonly class Numbering
 
     public function next(string $counterKey, string $scope): int
     {
-        if (! CurrentSchool::inTransaction()) {
+        if (! Transactions::inTransaction()) {
             throw NotInTransaction::make($counterKey);
         }
 
