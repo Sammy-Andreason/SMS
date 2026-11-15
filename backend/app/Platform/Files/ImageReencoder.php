@@ -17,9 +17,14 @@ final class ImageReencoder
     /** The formats it encodes: MIME => GD encoder. */
     private const array ENCODERS = ['image/jpeg' => 'jpeg', 'image/png' => 'png', 'image/webp' => 'webp'];
 
-    private const int JPEG_QUALITY = 85;
+    /** JPEG and WebP quality. */
+    private const int QUALITY = 85;
 
-    private const int WEBP_QUALITY = 85;
+    /** EXIF orientation => [flip horizontally first, then the counter-clockwise angle imagerotate() turns by]. */
+    private const array ORIENTATIONS = [
+        2 => [true, 0], 3 => [false, 180], 4 => [true, 180],
+        5 => [true, 270], 6 => [false, 270], 7 => [true, 90], 8 => [false, 90],
+    ];
 
     /** Memory kept free beyond the bitmaps: the request's own working set while it encodes. */
     public const int HEADROOM_BYTES = 32 * 1024 * 1024;
@@ -30,7 +35,8 @@ final class ImageReencoder
     /** @param  int|null  $memoryLimitBytes  the memory limit to plan for (-1: none); null reads php.ini's memory_limit */
     public function __construct(private ?int $memoryLimitBytes = null) {}
 
-    public function handles(string $mime): bool
+    /** Whether it re-encodes (and the upload field previews) this type. */
+    public static function handles(string $mime): bool
     {
         return isset(self::ENCODERS[$mime]);
     }
@@ -67,9 +73,9 @@ final class ImageReencoder
 
         ob_start();
         $written = match ($encoder) {
-            'jpeg' => imagejpeg($image, null, self::JPEG_QUALITY),
+            'jpeg' => imagejpeg($image, null, self::QUALITY),
             'png' => imagepng($image),
-            'webp' => imagewebp($image, null, self::WEBP_QUALITY),
+            'webp' => imagewebp($image, null, self::QUALITY),
         };
         $encoded = (string) ob_get_clean();
         unset($image); // the bitmap is freed now, not when the request ends
@@ -121,9 +127,9 @@ final class ImageReencoder
     /** The JPEG turned the way its EXIF orientation says (1, or none, is already upright; mirrored ones are flipped too). */
     private function upright(GdImage $image, string $bytes): GdImage
     {
+        // From a memory stream, not a data: URL, which needs allow_url_fopen. ext-exif is required (composer.json).
+        $stream = fopen('php://memory', 'r+');
         $exif = false;
-        // From a memory stream, not a data: URL, which needs allow_url_fopen.
-        $stream = function_exists('exif_read_data') ? fopen('php://memory', 'r+') : false;
         if ($stream !== false) {
             fwrite($stream, $bytes);
             rewind($stream);
@@ -131,17 +137,11 @@ final class ImageReencoder
             fclose($stream);
         }
         $orientation = is_array($exif) && is_int($exif['Orientation'] ?? null) ? $exif['Orientation'] : 1;
+        [$flip, $angle] = self::ORIENTATIONS[$orientation] ?? [false, 0];
 
-        if (in_array($orientation, [2, 4, 5, 7], true)) {
+        if ($flip) {
             imageflip($image, IMG_FLIP_HORIZONTAL);
         }
-
-        $angle = match ($orientation) {
-            3, 4 => 180,
-            5, 6 => 270,
-            7, 8 => 90,
-            default => 0,
-        };
 
         if ($angle === 0) {
             return $image;

@@ -13,10 +13,8 @@ use App\Platform\Http\FieldError;
  */
 final class UploadRefused extends FieldError
 {
-    public const string FIELD = 'file';
-
     public function __construct(string $messageKey)
     {
-        parent::__construct(self::FIELD, $messageKey);
+        parent::__construct('file', $messageKey);
     }
 }

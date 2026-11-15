@@ -26,6 +26,9 @@ use Throwable;
  * Called by Actions, inside or outside their transaction. The object is written before its row: if the row's insert
  * fails the object is removed again, but if the caller's own transaction rolls back later the object stays, with
  * no row pointing at it (harmless; a sweep of unreferenced objects can clear them).
+ *
+ * The student import (People) still keeps its upload on the local disk, because it deletes the file once the import
+ * is done or expires; it moves onto FileStore once a deletable retention class exists (FileRetention).
  */
 final readonly class FileStore
 {
@@ -42,28 +45,22 @@ final readonly class FileStore
      */
     public function putUpload(UploadedFile $file, string $module): StoredFile
     {
-        $this->checkModule($module);
-
-        $size = $file->getSize();
-        if ($size === false || $size > $this->maxUploadBytes()) {
-            throw new UploadRefused('files.too_large');
-        }
-
-        $bytes = @file_get_contents($file->getRealPath() ?: $file->getPathname());
+        // The bytes decide, not the size the upload reports: one byte past the limit is enough to refuse it.
+        $max = max(0, config()->integer('files.max_upload_bytes'));
+        $bytes = @file_get_contents($file->getRealPath() ?: $file->getPathname(), false, null, 0, $max + 1);
         if ($bytes === false) {
             throw new UploadRefused('files.unreadable');
         }
-        // The bytes themselves decide, not the size the upload reports.
-        if (strlen($bytes) > $this->maxUploadBytes()) {
+        if (strlen($bytes) > $max) {
             throw new UploadRefused('files.too_large');
         }
 
         $mime = $bytes === '' ? null : (new finfo(FILEINFO_MIME_TYPE))->buffer($bytes);
-        if (! is_string($mime) || ! isset($this->allowed()[$mime])) {
+        if (! is_string($mime) || ! isset(config()->array('files.allowed')[$mime])) {
             throw new UploadRefused('files.type_not_allowed');
         }
 
-        if ($this->images->handles($mime)) {
+        if (ImageReencoder::handles($mime)) {
             $bytes = $this->images->reencode($bytes, $mime);
         }
 
@@ -76,12 +73,6 @@ final readonly class FileStore
      */
     public function putGenerated(string $contents, string $module, string $mime, string $name): StoredFile
     {
-        $this->checkModule($module);
-
-        if (! isset($this->allowed()[$mime])) {
-            throw new LogicException("FileStore has no extension for [{$mime}] (config files.allowed).");
-        }
-
         return $this->store($contents, $module, $mime, $name, null);
     }
 
@@ -113,10 +104,17 @@ final readonly class FileStore
 
     private function store(string $bytes, string $module, string $mime, string $name, int|string|null $userId): StoredFile
     {
+        if (preg_match(self::MODULE, $module) !== 1) {
+            throw new LogicException("[{$module}] is not a module key FileStore can store under.");
+        }
+        $extension = config()->array('files.allowed')[$mime] ?? null;
+        if (! is_string($extension)) {
+            throw new LogicException("FileStore has no extension for [{$mime}] (config files.allowed).");
+        }
+
         $school = $this->school->require();
         $id = (string) Str::uuid7();
         $disk = config()->string('files.disk');
-        $extension = $this->allowed()[$mime];
         $path = sprintf('schools/%s/%s/%s/%s.%s', $school->id, $module, $this->clock->today()->format('Y'), $id, $extension);
 
         if (! Storage::disk($disk)->put($path, $bytes)) {
@@ -154,30 +152,5 @@ final readonly class FileStore
         $base = trim(Str::limit($dot === false ? $clean : mb_substr($clean, 0, $dot), 200, ''));
 
         return ($base === '' ? 'file' : $base).'.'.$extension;
-    }
-
-    private function checkModule(string $module): void
-    {
-        if (preg_match(self::MODULE, $module) !== 1) {
-            throw new LogicException("[{$module}] is not a module key FileStore can store under.");
-        }
-    }
-
-    private function maxUploadBytes(): int
-    {
-        return config()->integer('files.max_upload_bytes');
-    }
-
-    /** @return array<string, string> MIME => extension */
-    private function allowed(): array
-    {
-        $allowed = [];
-        foreach (config()->array('files.allowed') as $mime => $extension) {
-            if (is_string($mime) && is_string($extension)) {
-                $allowed[$mime] = $extension;
-            }
-        }
-
-        return $allowed;
     }
 }

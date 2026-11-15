@@ -12,8 +12,8 @@
     $accept ??= implode(',', array_keys((array) config('files.allowed')));
     $chosen = data_get(\Livewire\Livewire::current(), $name);
     $chosen = $chosen instanceof \Livewire\Features\SupportFileUploads\TemporaryUploadedFile ? $chosen : null;
-    // Only the raster types FileStore accepts are previewed (Livewire would also preview an SVG).
-    $preview = $chosen !== null && in_array($chosen->getMimeType(), ['image/jpeg', 'image/png', 'image/webp'], true) && $chosen->isPreviewable()
+    // Only the image types FileStore re-encodes are previewed (Livewire would also preview an SVG).
+    $preview = $chosen !== null && \App\Platform\Files\ImageReencoder::handles($chosen->getMimeType()) && $chosen->isPreviewable()
         ? $chosen->temporaryUrl()
         : null;
 @endphp
