@@ -32,6 +32,9 @@ trait WithExport
     #[Locked]
     public ?string $exportRunId = null;
 
+    /** This request's report() (private, so never sent to the client). */
+    private ?Report $exportReport = null;
+
     abstract protected function may(string $permission): bool;
 
     abstract protected function report(): Report;
@@ -55,7 +58,7 @@ trait WithExport
     public function export(string $format): ?StreamedResponse
     {
         $chosen = ReportFormat::tryFrom($format) ?? abort(404);
-        $report = $this->report();
+        $report = $this->exportReport();
         abort_unless($this->may($report->permission()), 403);
         $params = $this->reportParams();
 
@@ -79,7 +82,7 @@ trait WithExport
     /** Redirects to a fresh signed link to the heavy run's file; 404 until it has one. */
     public function downloadExport(): void
     {
-        abort_unless($this->may($this->report()->permission()), 403);
+        abort_unless($this->may($this->exportReport()->permission()), 403);
         $file = $this->exportRun()->file ?? abort(404);
 
         $this->redirect(app(FileStore::class)->temporaryUrl($file));
@@ -93,7 +96,7 @@ trait WithExport
      */
     protected function exportState(): ?array
     {
-        if (! $this->may($this->report()->permission())) {
+        if (! $this->may($this->exportReport()->permission())) {
             return null;
         }
 
@@ -108,6 +111,11 @@ trait WithExport
             'formats' => $formats,
             'status' => $run?->status->value,
         ];
+    }
+
+    private function exportReport(): Report
+    {
+        return $this->exportReport ??= $this->report();
     }
 
     /** The heavy run this screen queued, if it is the signed-in user's. */

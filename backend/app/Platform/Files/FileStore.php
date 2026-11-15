@@ -35,7 +35,17 @@ final readonly class FileStore
     /** A module key as it appears in the path. */
     private const string MODULE = '/^[a-z][a-z0-9_-]{0,39}$/';
 
-    public function __construct(private CurrentSchool $school, private SchoolClock $clock, private ImageReencoder $images) {}
+    /** @var array<array-key, mixed> MIME => extension: what an upload may be (files.allowed) */
+    private array $uploadTypes;
+
+    /** @var array<array-key, mixed> MIME => extension: what a generated document may be (the upload types and files.generated) */
+    private array $generatedTypes;
+
+    public function __construct(private CurrentSchool $school, private SchoolClock $clock, private ImageReencoder $images)
+    {
+        $this->uploadTypes = config()->array('files.allowed');
+        $this->generatedTypes = [...$this->uploadTypes, ...config()->array('files.generated')];
+    }
 
     /**
      * Stores an upload. Its type is sniffed from its bytes (never its name or the browser's claim) and must be on
@@ -56,7 +66,7 @@ final readonly class FileStore
         }
 
         $mime = $bytes === '' ? null : (new finfo(FILEINFO_MIME_TYPE))->buffer($bytes);
-        if (! is_string($mime) || ! isset(config()->array('files.allowed')[$mime])) {
+        if (! is_string($mime) || ! isset($this->uploadTypes[$mime])) {
             throw new UploadRefused('files.type_not_allowed');
         }
 
@@ -64,7 +74,7 @@ final readonly class FileStore
             $bytes = $this->images->reencode($bytes, $mime);
         }
 
-        return $this->store($bytes, $module, $mime, $file->getClientOriginalName(), Auth::id(), config()->array('files.allowed'));
+        return $this->store($bytes, $module, $mime, $file->getClientOriginalName(), Auth::id(), $this->uploadTypes);
     }
 
     /**
@@ -74,7 +84,7 @@ final readonly class FileStore
      */
     public function putGenerated(string $contents, string $module, string $mime, string $name): StoredFile
     {
-        return $this->store($contents, $module, $mime, $name, null, [...config()->array('files.allowed'), ...config()->array('files.generated')]);
+        return $this->store($contents, $module, $mime, $name, null, $this->generatedTypes);
     }
 
     /** The file's bytes, as stored. */
