@@ -15,7 +15,7 @@ use App\Platform\Tenancy\SchoolClock;
  * latest financial year's end, makes the year after it (design 9.1), so a posting never fails for want of a
  * period. A school that missed some days catches up, a year at a time, to sixty days ahead. A school with no year
  * yet (Books setup not done) is left alone: setup makes the first. Idempotent: it checks before creating, and a
- * create that meets another (the setup screen) at the no-overlap constraint stops the run, the year made.
+ * create that meets another (the setup screen, a second run) stops the run quietly: the year is made.
  */
 final class EnsureNextFiscalYear extends SchoolJob
 {
@@ -34,12 +34,13 @@ final class EnsureNextFiscalYear extends SchoolJob
             try {
                 $create->handle($latest->ends_on->addDay());
             } catch (FieldError $e) {
-                if ($e->messageKey !== 'ledger.fiscal_year.overlaps') {
-                    throw $e;
+                // Someone else made it at the same moment (a second run, the setup screen): met at the constraint,
+                // or committed between this read and the Action's own, so the latest year has moved. Not a failure.
+                if (in_array($e->messageKey, ['ledger.fiscal_year.overlaps', 'ledger.fiscal_year.not_next'], true)) {
+                    return;
                 }
 
-                // Someone else made it at the same moment; the next run carries on from there.
-                return;
+                throw $e;
             }
         }
     }
