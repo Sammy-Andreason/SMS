@@ -46,7 +46,7 @@ function standardChart(): array
         '2400' => ['Refundable deposits held', $l, null, true],
         '2500' => ['Loans', $l, null, true],
         '3000' => ["Owner's capital", $e, null, true],
-        '3100' => ['Accumulated surplus', $e, null, false],
+        '3100' => ['Accumulated surplus', $e, null, true],
         '3900' => ['Opening balance equity', $e, null, true],
         '4000' => ['Fee income', $i, null, false],
         '4010' => ['Tuition fees', $i, '4000', true],
@@ -195,10 +195,12 @@ it('marks money, control and party accounts as the template says', function (): 
             expect($flow($code))->toBeNull($code);
         }
 
-        // D47: accumulated surplus is computed, never posted; D48: accumulated depreciation takes manual journals.
+        // D47 and D48: neither has a posting source, but both are postable: the opening journal carries the old
+        // books' surplus (so 3900 can reach zero, design 3.16), and depreciation is a manual journal.
         $surplus = $chart[3100] ?? throw new LogicException('No account 3100');
         $depreciation = $chart[1590] ?? throw new LogicException('No account 1590');
-        expect($surplus->is_postable)->toBeFalse()
+        expect($surplus->is_postable)->toBeTrue()
+            ->and($surplus->system_key)->toBeNull()
             ->and($depreciation->is_postable)->toBeTrue()
             ->and($depreciation->system_key)->toBeNull();
     });

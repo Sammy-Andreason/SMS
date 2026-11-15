@@ -151,7 +151,7 @@ it('answers which accounts are postable, for pickers and posting', function (): 
         $chart = app(ChartAccounts::class);
 
         $equity = $chart->postable(AccountType::Equity);
-        expect(array_map(fn (AccountOption $option): string => $option->code.' '.$option->name, $equity))->toBe(["3000 Owner's capital", '3900 Opening balance equity'])
+        expect(array_map(fn (AccountOption $option): string => $option->code.' '.$option->name, $equity))->toBe(["3000 Owner's capital", '3100 Accumulated surplus', '3900 Opening balance equity'])
             ->and($equity[0]->id)->toBe(account('3000')->id)
             ->and($chart->idForMapping('fees.receivable'))->toBe(account('1200')->id)
             ->and($chart->idForMapping('payroll.net_pay_payable'))->toBeNull()
@@ -160,7 +160,7 @@ it('answers which accounts are postable, for pickers and posting', function (): 
             ->and($chart->isPostable(account('1200')->id, AccountType::Asset))->toBeTrue()
             ->and($chart->isPostable(account('1200')->id, AccountType::Liability))->toBeFalse()
             ->and($chart->isPostable(account('1000')->id))->toBeFalse()
-            ->and($chart->isPostable(account('3100')->id))->toBeFalse()
+            ->and($chart->isPostable(account('2310')->id))->toBeFalse()
             ->and($chart->isPostable('not-a-uuid'))->toBeFalse();
 
         app(ArchiveAccount::class)->handle(account('1300'));

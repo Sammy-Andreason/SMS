@@ -47,8 +47,9 @@ return [
         ['2500', 'Loans', AccountType::Liability, null, true, null, null, null, CashFlowActivity::Financing],
 
         ['3000', 'Owner\'s capital', AccountType::Equity, null, true, null, null, null, CashFlowActivity::Financing],
-        // D47: computed by the reports, never posted, so not postable.
-        ['3100', 'Accumulated surplus', AccountType::Equity, null, false, null, null, null, null],
+        // D47: no closing entries post here (the reports compute the year's surplus). Postable all the same, so the
+        // opening journal can carry the old books' surplus and leave 3900 at zero (design 3.16).
+        ['3100', 'Accumulated surplus', AccountType::Equity, null, true, null, null, null, null],
         // Should be zero once opening balances are complete.
         ['3900', 'Opening balance equity', AccountType::Equity, null, true, null, null, null, null],
 
