@@ -14,9 +14,11 @@ use App\Modules\Ledger\Contracts\PartyBalances;
 use App\Modules\Ledger\Contracts\PartyKind;
 use App\Modules\Ledger\Contracts\Periods;
 use App\Modules\Ledger\Contracts\Side;
+use App\Modules\Ledger\Contracts\SourceJournals;
 use App\Modules\Ledger\Models\AccountMapping;
 use App\Platform\Authorization\Role;
 use App\Platform\Database\NotInTransaction;
+use App\Platform\Money\Money;
 use App\Platform\Tenancy\Models\School;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Events\QueryExecuted;
@@ -112,6 +114,48 @@ it('gives a student\'s balance on a control account', function (): void {
     // Another school sees nothing of this school's student.
     booksOf(School::factory()->create());
     expect(app(PartyBalances::class)->balance('fees.receivable', PartyKind::Student, $student)->chhetrum)->toBe(0);
+});
+
+it('gives every party\'s balance on a control account in one read, leaving out those at nothing', function (): void {
+    booksOf(School::factory()->create());
+    [$owes, $paid, $over] = [(string) Str::uuid7(), (string) Str::uuid7(), (string) Str::uuid7()];
+
+    Postings::post(Postings::charge($owes, 1_400_000, '2027-01-10'));
+    Postings::post(Postings::charge($paid, 700_000, '2027-01-10'));
+    // One payment settles $paid, and credits $over, who was never charged: the direction a per-student walk misses.
+    Postings::post(Postings::request([
+        Postings::line('1100', Side::Debit, 900_000),
+        Postings::line('fees.receivable', Side::Credit, 700_000, $paid),
+        Postings::line('fees.receivable', Side::Credit, 200_000, $over),
+    ], '2027-02-05'));
+
+    $balances = app(PartyBalances::class);
+    $all = fn (?string $asOf = null): array => array_map(fn (Money $money): int => $money->chhetrum, $balances->balances('fees.receivable', PartyKind::Student, $asOf === null ? null : CarbonImmutable::parse($asOf)));
+
+    expect($all())->toEqualCanonicalizing([$owes => 1_400_000, $over => -200_000])
+        ->and(array_keys($all()))->not->toContain($paid)
+        ->and($all('2027-01-31'))->toEqualCanonicalizing([$owes => 1_400_000, $paid => 700_000])
+        ->and($all('2027-01-09'))->toBe([])
+        // A liability reads credit-positive; another kind of party has none here.
+        ->and($balances->balances('fees.advance', PartyKind::Student))->toBe([])
+        ->and($balances->balances('fees.receivable', PartyKind::Supplier))->toBe([])
+        ->and(fn () => $balances->balances('fees.unknown', PartyKind::Student))->toThrow(LogicException::class, 'fees.unknown');
+
+    // Each one agrees with the one-party read.
+    foreach ($balances->balances('fees.receivable', PartyKind::Student) as $party => $balance) {
+        expect($balance->chhetrum)->toBe($balances->balance('fees.receivable', PartyKind::Student, $party)->chhetrum);
+    }
+});
+
+it('counts the journals of a source type per document and event, for a module\'s check that each document has its journal', function (): void {
+    booksOf(School::factory()->create());
+    [$first, $second] = [(string) Str::uuid7(), (string) Str::uuid7()];
+    $charge = Postings::post(Postings::charge((string) Str::uuid7(), 100, sourceId: $first));
+    Postings::post(Postings::charge((string) Str::uuid7(), 100, sourceId: $second));
+    Postings::reverse($charge);
+
+    expect(app(SourceJournals::class)->counts('tests.source'))->toEqualCanonicalizing([$first => ['recorded' => 1, 'voided' => 1], $second => ['recorded' => 1]])
+        ->and(app(SourceJournals::class)->counts('tests.other'))->toBe([]);
 });
 
 it('says whether a date is open and which is the earliest open date', function (): void {

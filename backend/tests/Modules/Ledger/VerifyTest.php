@@ -126,6 +126,12 @@ it('verify reports a control account that disagrees', function (): void {
     $result = app(LedgerVerifier::class)->run();
     expect($result->passed())->toBeFalse()
         ->and(verifyFindings())->toBe(["fixture.receivable_per_student: Student {$student} owes 1000000 by the fixture's record, 1400000 on Fees receivable."]);
+
+    // A student the fixture's record does not know of, with a balance on Fees receivable, is found too.
+    $subledger->owed[$student] = 1_400_000;
+    $stranger = (string) Str::uuid7();
+    Postings::post(Postings::charge($stranger, 300_000));
+    expect(verifyFindings())->toBe(["fixture.receivable_per_student: Student {$stranger} owes 0 by the fixture's record, 300000 on Fees receivable."]);
 });
 
 it('verify reports a gap in journal numbers', function (): void {

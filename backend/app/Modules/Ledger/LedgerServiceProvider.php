@@ -11,6 +11,7 @@ use App\Modules\Ledger\Contracts\MoneyAccounts;
 use App\Modules\Ledger\Contracts\PartyBalances;
 use App\Modules\Ledger\Contracts\Periods;
 use App\Modules\Ledger\Contracts\Poster;
+use App\Modules\Ledger\Contracts\SourceJournals;
 use App\Modules\Ledger\Models\AccountMapping;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\Models\FiscalYear;
@@ -22,6 +23,7 @@ use App\Modules\Ledger\Support\LedgerChartAccounts;
 use App\Modules\Ledger\Support\LedgerMoneyAccounts;
 use App\Modules\Ledger\Support\LedgerPartyBalances;
 use App\Modules\Ledger\Support\LedgerPeriods;
+use App\Modules\Ledger\Support\LedgerSourceJournals;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\ServiceProvider;
 use Livewire\Livewire;
@@ -37,6 +39,7 @@ class LedgerServiceProvider extends ServiceProvider
         $this->app->bind(Periods::class, LedgerPeriods::class);
         $this->app->bind(MoneyAccounts::class, LedgerMoneyAccounts::class);
         $this->app->bind(PartyBalances::class, LedgerPartyBalances::class);
+        $this->app->bind(SourceJournals::class, LedgerSourceJournals::class);
         // Whether Books setup is done; feature modules that need the ledger ask it in their readiness.
         $this->app->bind(BooksSetup::class, LedgerBooksSetup::class);
         // An account with posted lines is in use, as a fee head's account is (ArchiveAccount asks every tagged usage).

@@ -12,7 +12,7 @@ use Illuminate\Database\Query\JoinClause;
 use Illuminate\Support\Facades\DB;
 use LogicException;
 
-/** Sums over the posted lines of the current school (row-level security keeps them to it). */
+/** Reads of the posted journals and lines of the current school (row-level security keeps them to it). */
 final class BalanceQueries
 {
     /**
@@ -33,6 +33,51 @@ final class BalanceQueries
             ->first();
 
         return ['debit' => self::chhetrum($row, 'debit'), 'credit' => self::chhetrum($row, 'credit')];
+    }
+
+    /**
+     * The debits and the credits of every party of $kind on $accountId, from journals dated $asOf or before (all,
+     * when null), by party id.
+     *
+     * @return array<string, array{debit: Money, credit: Money}>
+     */
+    public static function partiesTotals(string $accountId, PartyKind $kind, ?CarbonImmutable $asOf): array
+    {
+        $rows = DB::table('journal_lines as l')
+            ->join('journals as j', fn (JoinClause $join) => $join->on('j.id', '=', 'l.journal_id')->on('j.school_id', '=', 'l.school_id'))
+            ->where('l.account_id', $accountId)
+            ->where('l.party_kind', $kind->value)
+            ->whereNotNull('l.party_id')
+            ->when($asOf !== null, fn (Builder $query) => $query->where('j.entry_date', '<=', $asOf?->toDateString()))
+            ->groupBy('l.party_id')
+            ->selectRaw('l.party_id::text as party_id, coalesce(sum(l.debit_amount), 0)::bigint as debit, coalesce(sum(l.credit_amount), 0)::bigint as credit')
+            ->get();
+
+        $totals = [];
+        foreach ($rows as $row) {
+            $party = is_string($row->party_id ?? null) ? $row->party_id : throw new LogicException('A party id came back as no text.');
+            $totals[$party] = ['debit' => self::chhetrum($row, 'debit'), 'credit' => self::chhetrum($row, 'credit')];
+        }
+
+        return $totals;
+    }
+
+    /**
+     * The journals of $sourceType per source id and event (SourceJournals).
+     *
+     * @return array<string, array<string, int>>
+     */
+    public static function sourceCounts(string $sourceType): array
+    {
+        $counts = [];
+        foreach (DB::select('select source_id::text as source_id, source_event, count(*)::int as journals from journals where source_type = ? group by source_id, source_event', [$sourceType]) as $row) {
+            if (! is_object($row) || ! is_string($row->source_id ?? null) || ! is_string($row->source_event ?? null) || ! is_int($row->journals ?? null)) {
+                throw new LogicException('A source count came back in another shape.');
+            }
+            $counts[$row->source_id][$row->source_event] = $row->journals;
+        }
+
+        return $counts;
     }
 
     /** A bigint column of an aggregate row (one always comes back), as Money; anything else is a driver surprise. */

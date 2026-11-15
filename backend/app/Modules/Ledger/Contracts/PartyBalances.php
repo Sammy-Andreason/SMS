@@ -19,4 +19,13 @@ interface PartyBalances
      * owed or held; it can be negative. A mapping the school has not set up is a programming error (LogicException): a read refuses nobody.
      */
     public function balance(string $mappingKey, PartyKind $kind, string $partyId, ?CarbonImmutable $asOf = null): Money;
+
+    /**
+     * Every party of $kind with a balance on the account $mappingKey points at, as balance() reads it, in one read:
+     * party id => balance, the parties at nothing left out. A module's subledger check ties to it in both
+     * directions (design 10.2, property 2): a party it does not know of with a balance is caught too.
+     *
+     * @return array<string, Money>
+     */
+    public function balances(string $mappingKey, PartyKind $kind, ?CarbonImmutable $asOf = null): array;
 }
