@@ -419,8 +419,8 @@ Residual risk, inherent to OTP sign-in: a mistyped or recycled phone number give
 Expenses, leave, payroll, term results, admissions and manual journals all follow request, then approve or reject, then lock, often with an amount threshold and a "maker cannot be the only checker" rule.
 
 - **The state lives on each document** (`status` plus the approval columns). There is no `approval_requests` table as the source of truth: it would put "is it approved?" in two places and need a polymorphic pointer, which §1.3 bans. Each lock also means something different (payroll lock posts a journal, leave approval writes the leave ledger, results lock freezes marks), so it belongs to the document's own Action.
-- **Shared in Platform:** an `$table->approvable()` migration macro (`submitted_by_user_id`, `submitted_at`, `decided_by_user_id`, `decided_at`, `decision`, `decision_reason`); an `ApprovalRule` per document type (required permission, optional amount-threshold setting, maker-not-checker); and one guard that every approve Action calls.
-- **Check:** a discovered test dataset runs every approvable model through "maker cannot approve own", "threshold" and "permission".
+- **Shared in Platform:** an `$table->approvable(decides: [...])` migration macro (`submitted_by_user_id`, `submitted_at`, `decided_by_user_id`, `decided_at`, `decision`, `decision_reason`); an `ApprovalRule` per document type (required permission, optional amount-threshold setting, maker-not-checker); and one guard that every approve Action calls. The database keeps what was approved: once a decision is recorded, a trigger (`{table}_decided`) refuses any change to the approval columns and to the columns the decision covers (`decides`: the amount, what it is for), and the maker never changes once set. A correction after a decision is a new document, decided again.
+- **Check:** a discovered test dataset runs every approvable model through "maker cannot approve own", "threshold" and "permission", and checks the `{table}_decided` trigger is there, naming the amount's columns when the rule has an amount. An architecture test requires every class that writes a decision to reference the guard.
 - **The principal's inbox** is a read-only query over the registered approvable types, not a table.
 - **Multi-step approval chains are not supported.** If a school ever needs them, that is when to build an engine.
 
@@ -773,7 +773,8 @@ Postgres only. No search server. A school has at most a few thousand students an
 - **Heavy output** (a term's report cards, a year's ledger export, bulk statements) is a `report_runs` row plus a queued job that writes a file and notifies the requester. No heavy report is generated inside a web request.
 - **Summary tables** only where measured necessary. The one to build from the start is `attendance_monthly_summaries`, because month and term attendance reports are a PRD success measure and aggregate hundreds of thousands of rows. Every summary table must be rebuildable by a command from its source, and a test asserts rebuild equals incremental.
 - **Read replica**: not until about 50 schools. Reports then use a `reporting` connection; RLS applies there identically.
-- PDFs from HTML templates through one renderer for the whole system; Excel through openspout streaming. Report layouts per school are data (chosen sections, logo), not per-school templates in code.
+- PDFs from HTML templates through one renderer for the whole system (A4, or A5 for a document that asks; a report always prints its period, a receipt need not); Excel through openspout streaming. Report layouts per school are data (chosen sections, logo), not per-school templates in code.
+- A report's rows are read in one `REPEATABLE READ, READ ONLY` snapshot, so a report built from several queries never shows a payment recorded mid-run in one and not the other.
 
 ### 8.6 Caching
 
