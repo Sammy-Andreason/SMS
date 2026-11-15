@@ -1,0 +1,111 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Platform\Authorization\Role;
+use App\Platform\Reporting\PdfRenderer;
+use App\Platform\Reporting\ReportFormat;
+use App\Platform\Reporting\ReportOutput;
+use App\Platform\Reporting\ReportRegistry;
+use App\Platform\Tenancy\Models\School;
+use Illuminate\Support\Carbon;
+use Smalot\PdfParser\Parser;
+use Tests\Fixtures\Reports\FixtureReport;
+use Tests\Support\ActsInSchool;
+use Tests\Support\Fixtures;
+
+beforeEach(function (): void {
+    Fixtures::enable();
+});
+
+afterEach(function (): void {
+    ActsInSchool::none();
+    Carbon::setTestNow();
+});
+
+/**
+ * Each page's text.
+ *
+ * @return list<string>
+ */
+function pdfPages(string $bytes): array
+{
+    return array_values(array_map(fn ($page): string => $page->getText(), (new Parser)->parseContent($bytes)->getPages()));
+}
+
+it('renders a PDF with a repeated table header', function (): void {
+    ActsInSchool::as(School::factory()->create());
+    $report = app(ReportRegistry::class)->get(FixtureReport::KEY);
+
+    $bytes = app(ReportOutput::class)->bytes($report, ['count' => 150], ReportFormat::Pdf, 'Pema Wangmo');
+
+    expect($bytes)->toStartWith('%PDF-');
+    $pages = pdfPages($bytes);
+    expect(count($pages))->toBeGreaterThanOrEqual(3);
+    foreach ($pages as $text) {
+        // The column headers on every page, not only the first.
+        expect($text)->toContain('fixture.report.name')->toContain('fixture.report.amount');
+    }
+    // Every row once, the last on the last page, amounts as the kit shows them.
+    $all = implode("\n", $pages);
+    expect(substr_count($all, 'Student 150'))->toBe(1)
+        ->and(end($pages))->toContain('Student 150')
+        ->and($all)->toContain('Nu. 14,000.50')->toContain('Nu. 2,100,075.00');
+});
+
+it('prints the school name, the period and who printed it', function (): void {
+    $school = ActsInSchool::as(School::factory()->create(['name' => 'Yangchen Lower Secondary School', 'timezone' => 'Asia/Thimphu']));
+    $user = ActsInSchool::userWithRole($school, Role::Accountant);
+    $user->forceFill(['display_name' => 'Karma Choden'])->save();
+    ActsInSchool::signedIn($school, $user);
+    // 08:30 UTC is 14:30 in Thimphu.
+    Carbon::setTestNow(Carbon::parse('2026-03-10 08:30:00', 'UTC'));
+    $report = app(ReportRegistry::class)->get(FixtureReport::KEY);
+
+    $pages = pdfPages(app(ReportOutput::class)->bytes($report, ['count' => 2], ReportFormat::Pdf));
+
+    expect($pages[0])->toContain('Yangchen Lower Secondary School')
+        ->toContain('fixture.report.title')
+        ->toContain('March 2026')
+        ->toContain('10 Mar 2026, 14:30')
+        ->toContain('Karma Choden');
+
+    // A job has nobody signed in: the caller names who printed it.
+    $direct = pdfPages(app(PdfRenderer::class)->render('reporting::pdf.table', [
+        'title' => 'A title',
+        'period' => 'Term 1',
+        'printedBy' => 'Dorji Wangdi',
+        'headers' => [],
+        'rows' => [],
+    ]));
+    expect($direct[0])->toContain('A title')->toContain('Term 1')->toContain('Dorji Wangdi')->toContain('Yangchen Lower Secondary School');
+});
+
+it('refuses a PDF without a title or a period', function (): void {
+    ActsInSchool::as(School::factory()->create());
+
+    expect(fn () => app(PdfRenderer::class)->render('reporting::pdf.table', ['title' => 'x', 'headers' => [], 'rows' => []]))
+        ->toThrow(InvalidArgumentException::class);
+});
+
+it('embeds the school logo from the public directory and never fetches a remote one', function (): void {
+    $dir = public_path('images');
+    $logo = 'images/test-logo-'.bin2hex(random_bytes(4)).'.png';
+    $image = imagecreatetruecolor(20, 20);
+    imagepng($image, public_path($logo));
+
+    try {
+        ActsInSchool::as(School::factory()->create(['logo_path' => $logo]));
+        $renderer = app(PdfRenderer::class);
+        expect($renderer->logoDataUri())->toStartWith('data:image/png;base64,');
+
+        ActsInSchool::as(School::factory()->create(['logo_path' => '../.env']));
+        expect($renderer->logoDataUri())->toBeNull();
+
+        ActsInSchool::as(School::factory()->create(['logo_path' => 'https://example.com/logo.png']));
+        expect($renderer->logoDataUri())->toBeNull();
+    } finally {
+        @unlink(public_path($logo));
+    }
+    expect(is_dir($dir))->toBeTrue();
+});

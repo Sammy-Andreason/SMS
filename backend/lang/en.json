@@ -154,6 +154,11 @@
     "ui.table.pages": "Pages",
     "ui.table.previous": "Previous",
     "ui.table.next": "Next",
+    "ui.export.xlsx": "Export to Excel",
+    "ui.export.pdf": "Export to PDF",
+    "ui.export.preparing": "Preparing the export…",
+    "ui.export.download": "Download the export",
+    "ui.export.failed": "The export could not be made. Try again, or ask for help if it keeps failing.",
     "ui.confirm.reason_label": "Reason",
     "ui.confirm.reason_hint": "Kept in the school's record of changes.",
     "ui.confirm.reason_required": "Give a reason of at least :min characters.",
@@ -806,5 +811,11 @@
     "ui.upload.uploading": "Uploading…",
     "approvals.refused.permission": "You cannot decide this request.",
     "approvals.refused.maker": "You made this request, so someone else must decide it.",
-    "approvals.refused.not_submitted": "This has not been submitted for approval yet."
+    "approvals.refused.not_submitted": "This has not been submitted for approval yet.",
+    "reports.pdf.period": "Period: :period",
+    "reports.pdf.printed": "Printed :at",
+    "reports.pdf.printed_by": "Printed :at by :name",
+    "reports.pdf.page": "Page {PAGE_NUM} of {PAGE_COUNT}",
+    "reports.yes": "Yes",
+    "reports.no": "No"
 }

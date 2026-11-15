@@ -6,6 +6,7 @@ namespace App\Platform\Modules;
 
 use App\Platform\Authorization\PermissionRegistry;
 use App\Platform\Notifications\Channel;
+use App\Platform\Reporting\Contracts\Report;
 use App\Platform\Settings\SettingDefinition;
 use InvalidArgumentException;
 
@@ -34,6 +35,7 @@ final readonly class ModuleManifest
      * @param  class-string  $provider  the module's service provider
      * @param  array<string, SettingDefinition>  $settings  setting key => definition; each key starts with "{key}."
      * @param  array<string, array{channels: list<'sms'|'email'>}>  $notifications  notification type ("{key}.<name>") => its channels, in order
+     * @param  list<class-string<Report>>  $reports  the module's exportable reports (ReportRegistry)
      */
     public function __construct(
         public string $key,
@@ -47,6 +49,7 @@ final readonly class ModuleManifest
         public ?ModuleSwitch $switch = null,
         public string $path = '',
         public array $notifications = [],
+        public array $reports = [],
     ) {}
 
     /** Whether a school switches this module on and off (school_modules); otherwise it is always on. */
@@ -100,6 +103,7 @@ final readonly class ModuleManifest
             switch: $switch,
             path: $path,
             notifications: self::notificationsOf($data['notifications'] ?? [], $key),
+            reports: self::reportsOf($data['reports'] ?? [], $key),
         );
     }
 
@@ -160,6 +164,24 @@ final readonly class ModuleManifest
         }
 
         return $types;
+    }
+
+    /**
+     * Each class the module lists under `reports`: a Report.
+     *
+     * @return list<class-string<Report>>
+     */
+    private static function reportsOf(mixed $value, string $key): array
+    {
+        $reports = [];
+        foreach (self::stringList($value, $key, 'reports') as $class) {
+            if (! is_subclass_of($class, Report::class)) {
+                throw new InvalidArgumentException("Module [{$key}] report [{$class}] is not a ".Report::class.'.');
+            }
+            $reports[] = $class;
+        }
+
+        return $reports;
     }
 
     /**

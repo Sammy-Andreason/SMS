@@ -27,4 +27,10 @@ return [
         'image/webp' => 'webp',
         'application/pdf' => 'pdf',
     ],
+
+    // The types a document the system made may be (FileStore::putGenerated), beside the upload types: MIME => the
+    // extension it is stored with. Kept apart so a person can never upload one (a spreadsheet export, say).
+    'generated' => [
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' => 'xlsx',
+    ],
 ];

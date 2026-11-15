@@ -8,6 +8,7 @@ use App\Platform\Authorization\PermissionRegistry;
 use App\Platform\Modules\ModuleList;
 use App\Platform\Modules\ModuleManifest;
 use App\Platform\Modules\ModuleRegistry;
+use App\Platform\Reporting\ReportRegistry;
 use App\Platform\Settings\SchoolModules;
 use App\Platform\Settings\SettingDefinitions;
 use App\Platform\Settings\Settings;
@@ -17,6 +18,7 @@ use LogicException;
 use Tests\Fixtures\Http\FixtureThingController;
 use Tests\Fixtures\Livewire\FixtureTable;
 use Tests\Fixtures\Modules\Good\GoodServiceProvider;
+use Tests\Fixtures\Reports\FixtureReport;
 
 /**
  * Turns the deliberately broken canary fixtures on for one test.
@@ -45,6 +47,7 @@ final class Fixtures
             'principal' => ['fixture.things.view'],
             'facilitator' => ['fixture.things.view'],
         ],
+        'reports' => [FixtureReport::class],
         'provider' => GoodServiceProvider::class,
     ];
 
@@ -197,7 +200,7 @@ final class Fixtures
         app()->instance(self::BOUND, $fixtures);
 
         app()->instance(ModuleList::class, new ModuleList([...ModuleRegistry::all(), ...$fixtures]));
-        foreach ([PermissionRegistry::class, Navigation::class, SettingDefinitions::class, Settings::class, SchoolModules::class] as $built) {
+        foreach ([PermissionRegistry::class, Navigation::class, SettingDefinitions::class, Settings::class, SchoolModules::class, ReportRegistry::class] as $built) {
             app()->forgetInstance($built);
         }
         app(PermissionRegistry::class)->defineGates();

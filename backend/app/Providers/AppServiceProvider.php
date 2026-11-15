@@ -20,6 +20,8 @@ use App\Platform\Modules\ModuleRegistry;
 use App\Platform\Notifications\Console\RebuildSmsUsageCommand;
 use App\Platform\Notifications\SmsUsage;
 use App\Platform\Owner\Http\EnsurePlatformOwner;
+use App\Platform\Reporting\Models\ReportRun;
+use App\Platform\Reporting\ReportRegistry;
 use App\Platform\Settings\Http\RequireModule;
 use App\Platform\Settings\Models\SchoolModule;
 use App\Platform\Settings\Models\SchoolSetting;
@@ -61,6 +63,7 @@ class AppServiceProvider extends ServiceProvider
         $this->app->singleton(PermissionRegistry::class, fn (): PermissionRegistry => new PermissionRegistry($this->app->make(ModuleList::class)));
         $this->app->singleton(Navigation::class, fn (): Navigation => new Navigation($this->app->make(ModuleList::class)));
         $this->app->singleton(SettingDefinitions::class, fn (): SettingDefinitions => new SettingDefinitions($this->app->make(ModuleList::class)));
+        $this->app->singleton(ReportRegistry::class, fn (): ReportRegistry => new ReportRegistry($this->app->make(ModuleList::class)));
         $this->app->scoped(Settings::class);
         $this->app->scoped(SchoolModules::class);
         $this->app->scoped(SmsUsage::class);
@@ -94,6 +97,7 @@ class AppServiceProvider extends ServiceProvider
             'platform.support_grant' => SupportGrant::class,
             'platform.school_setting' => SchoolSetting::class,
             'platform.school_module' => SchoolModule::class,
+            'platform.report_run' => ReportRun::class,
         ]);
 
         AuditContext::listen();
@@ -125,7 +129,7 @@ class AppServiceProvider extends ServiceProvider
 
     /**
      * The staff web (ARCHITECTURE 1.6): the UI kit's views as the anonymous component namespace `ui`
-     * (`<x-ui::table>`, `<x-ui::field.text>`, ...) and the view namespaces `ui`, `identity`, `owner`, `support` and `settings`, and the
+     * (`<x-ui::table>`, `<x-ui::field.text>`, ...) and the view namespaces `ui`, `identity`, `owner`, `support`, `settings` and `reporting`, and the
      * web tenant middleware and the owner guard as Livewire persistent middleware. Livewire re-runs persistent middleware on every update against
      * the page's original route; Authenticate and Authorize (the route's `can:`) are persistent by default.
      */
@@ -139,6 +143,7 @@ class AppServiceProvider extends ServiceProvider
         View::addNamespace('owner', app_path('Platform/Owner/Resources/views'));
         View::addNamespace('support', app_path('Platform/Support/Resources/views'));
         View::addNamespace('settings', app_path('Platform/Settings/Resources/views'));
+        View::addNamespace('reporting', app_path('Platform/Reporting/Resources/views'));
 
         // The owner area's guard is re-run on every update of an owner screen, as the school one is on a school's;
         // and a switched-off module's open page is refused on its next update (`module:`).

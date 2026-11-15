@@ -64,16 +64,17 @@ final readonly class FileStore
             $bytes = $this->images->reencode($bytes, $mime);
         }
 
-        return $this->store($bytes, $module, $mime, $file->getClientOriginalName(), Auth::id());
+        return $this->store($bytes, $module, $mime, $file->getClientOriginalName(), Auth::id(), config()->array('files.allowed'));
     }
 
     /**
-     * Stores a document the system made (a receipt PDF). $mime is the caller's, not sniffed, and must be a type
-     * the store has an extension for; nobody is recorded as its uploader.
+     * Stores a document the system made (a receipt PDF, a report export). $mime is the caller's, not sniffed, and
+     * must be a type the store has an extension for (files.allowed or files.generated); nobody is recorded as its
+     * uploader.
      */
     public function putGenerated(string $contents, string $module, string $mime, string $name): StoredFile
     {
-        return $this->store($contents, $module, $mime, $name, null);
+        return $this->store($contents, $module, $mime, $name, null, [...config()->array('files.allowed'), ...config()->array('files.generated')]);
     }
 
     /** The file's bytes, as stored. */
@@ -102,14 +103,17 @@ final readonly class FileStore
         ]);
     }
 
-    private function store(string $bytes, string $module, string $mime, string $name, int|string|null $userId): StoredFile
+    /**
+     * @param  array<array-key, mixed>  $extensions  MIME => extension, the types this store may take
+     */
+    private function store(string $bytes, string $module, string $mime, string $name, int|string|null $userId, array $extensions): StoredFile
     {
         if (preg_match(self::MODULE, $module) !== 1) {
             throw new LogicException("[{$module}] is not a module key FileStore can store under.");
         }
-        $extension = config()->array('files.allowed')[$mime] ?? null;
+        $extension = $extensions[$mime] ?? null;
         if (! is_string($extension)) {
-            throw new LogicException("FileStore has no extension for [{$mime}] (config files.allowed).");
+            throw new LogicException("FileStore has no extension for [{$mime}] (config files.allowed, files.generated).");
         }
 
         $school = $this->school->require();

@@ -27,10 +27,10 @@ it('runs in UTC, in the app and in both database sessions', function () {
 
 it('serves every queue from the dev worker, login codes first', function () {
     // SendLoginCode goes to `notifications`; a worker on `default` alone never delivers a code.
-    expect(Queues::WORKER_LIST)->toBe('notifications,default,imports');
+    expect(Queues::WORKER_LIST)->toBe('notifications,default,reports,imports');
 
     $queue = collect(DevCommands::commands())->firstWhere('name', 'queue');
-    expect($queue['command'] ?? null)->toBe('php artisan queue:listen --tries=1 --timeout=0 --queue=notifications,default,imports');
+    expect($queue['command'] ?? null)->toBe('php artisan queue:listen --tries=1 --timeout=0 --queue=notifications,default,reports,imports');
 });
 
 it('refuses a malformed module manifest', function (array $change, string $message) {

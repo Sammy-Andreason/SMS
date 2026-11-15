@@ -1,0 +1,86 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Platform\Reporting;
+
+use App\Platform\Money\Money;
+use App\Platform\Reporting\Contracts\Report;
+
+/**
+ * A report as a file's bytes in a format: Excel through ExcelWriter, PDF through PdfRenderer's table view. Used
+ * by ExportReport (in the request) and RunReport (in the job), so both give the same file.
+ *
+ * In the PDF a Money cell is `Nu. 14,000.00` and, like a number, right-aligned; a column holding numbers is
+ * right-aligned in its header too. More than six columns print landscape.
+ */
+final readonly class ReportOutput
+{
+    private const int PORTRAIT_COLUMNS = 6;
+
+    public function __construct(private ExcelWriter $excel, private PdfRenderer $pdf) {}
+
+    /**
+     * @param  array<string, mixed>  $params
+     * @param  string|null  $printedBy  who printed it, when nobody is signed in (a job)
+     */
+    public function bytes(Report $report, array $params, ReportFormat $format, ?string $printedBy = null): string
+    {
+        return match ($format) {
+            ReportFormat::Xlsx => $this->excel->write($report, $params),
+            ReportFormat::Pdf => $this->pdf($report, $params, $printedBy),
+        };
+    }
+
+    /** The name a person downloads it under: the title and the format's extension. */
+    public function filename(Report $report, ReportFormat $format): string
+    {
+        return __($report->title()).'.'.$format->extension();
+    }
+
+    /**
+     * @param  array<string, mixed>  $params
+     */
+    private function pdf(Report $report, array $params, ?string $printedBy): string
+    {
+        $columns = $report->columns();
+        $numeric = array_fill(0, count($columns), false);
+        $rows = [];
+
+        foreach ($report->rows($params) as $row) {
+            $cells = [];
+            foreach ($columns as $i => $column) {
+                $value = $row[$column->key] ?? null;
+                $isNumber = $value instanceof Money || is_int($value) || is_float($value);
+                $numeric[$i] = $numeric[$i] || $isNumber;
+                $cells[] = [self::text($value), $isNumber];
+            }
+            $rows[] = $cells;
+        }
+
+        $headers = [];
+        foreach ($columns as $i => $column) {
+            $headers[] = [__($column->labelKey), $numeric[$i]];
+        }
+
+        return $this->pdf->render('reporting::pdf.table', [
+            'title' => __($report->title()),
+            'period' => $report->period($params),
+            'printedBy' => $printedBy,
+            'landscape' => count($columns) > self::PORTRAIT_COLUMNS,
+            'headers' => $headers,
+            'rows' => $rows,
+        ]);
+    }
+
+    /** @param  scalar|Money|null  $value */
+    private static function text(mixed $value): string
+    {
+        return match (true) {
+            $value instanceof Money => $value->format(),
+            is_bool($value) => __($value ? 'reports.yes' : 'reports.no'),
+            $value === null => '',
+            default => (string) $value,
+        };
+    }
+}
