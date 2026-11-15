@@ -9,8 +9,9 @@ use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
-use Illuminate\Support\Facades\URL;
 use Tests\Support\ActsInSchool;
+use Tests\Support\Pdf;
+use Tests\Support\RouteWalker;
 
 afterEach(function (): void {
     ActsInSchool::none();
@@ -20,7 +21,7 @@ afterEach(function (): void {
 function storedPdfIn(School $school, string $body = 'slip'): StoredFile
 {
     return app(CurrentSchool::class)->run($school, fn (): StoredFile => app(FileStore::class)
-        ->putGenerated("%PDF-1.4\n% {$body}\n%%EOF\n", 'fees', 'application/pdf', 'Bank slip.pdf'));
+        ->putGenerated(Pdf::bytes($body), 'fees', 'application/pdf', 'Bank slip.pdf'));
 }
 
 /** The link FileStore mints for $file, in $school's context. */
@@ -43,7 +44,7 @@ it('serves a file as a download, never inline', function (): void {
         ->assertHeader('X-Content-Type-Options', 'nosniff');
     expect((string) $response->headers->get('Content-Disposition'))->toStartWith('attachment;')->toContain('Bank slip.pdf')
         ->and((string) $response->headers->get('Cache-Control'))->toContain('no-store')
-        ->and($response->streamedContent())->toBe("%PDF-1.4\n% slip\n%%EOF\n");
+        ->and($response->streamedContent())->toBe(Pdf::bytes('slip'));
 });
 
 it('a file of another school is not found', function (): void {
@@ -52,11 +53,11 @@ it('a file of another school is not found', function (): void {
     $user = ActsInSchool::userWithRole($a, Role::SchoolAdmin);
 
     // A correctly signed link to B's file under A's prefix: the signature holds, the file is not A's.
-    $url = URL::temporarySignedRoute('platform.files.download', now()->addMinutes(5), ['school' => $a->slug, 'file' => $theirs->id]);
+    $url = RouteWalker::signedUrlFor('platform.files.download', ['school' => $a->slug, 'file' => $theirs->id]);
     http()->actingAs($user)->get($url)->assertNotFound();
 
     // The same answer as for a file that does not exist at all.
-    $missing = URL::temporarySignedRoute('platform.files.download', now()->addMinutes(5), ['school' => $a->slug, 'file' => '0190a5f0-0000-7000-8000-000000000000']);
+    $missing = RouteWalker::signedUrlFor('platform.files.download', ['school' => $a->slug, 'file' => '0190a5f0-0000-7000-8000-000000000000']);
     http()->actingAs($user)->get($missing)->assertNotFound();
 
     // B's own link, used by someone who is not staff of B, opens nothing either.
@@ -102,7 +103,7 @@ it('downloads an upload under its stored type, whatever extension it came with',
 it('gives a non-ASCII name in filename* with a plain ASCII fallback', function (): void {
     [$a] = twoSchools();
     $file = app(CurrentSchool::class)->run($a, fn (): StoredFile => app(FileStore::class)
-        ->putGenerated("%PDF-1.4\n%%EOF\n", 'fees', 'application/pdf', 'Pemä Dechen — ཀ.pdf'));
+        ->putGenerated(Pdf::bytes(), 'fees', 'application/pdf', 'Pemä Dechen — ཀ.pdf'));
 
     $disposition = (string) http()->actingAs(ActsInSchool::userWithRole($a, Role::Accountant))
         ->get(downloadLink($a, $file))->assertOk()->headers->get('Content-Disposition');

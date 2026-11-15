@@ -17,16 +17,11 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Tests\Support\ActsInSchool;
+use Tests\Support\Pdf;
 
 afterEach(function (): void {
     ActsInSchool::none();
 });
-
-/** The smallest bytes finfo reads as a PDF. */
-function pdfBytes(string $body = 'receipt'): string
-{
-    return "%PDF-1.4\n% {$body}\n%%EOF\n";
-}
 
 /** A real JPEG made by GD, with a comment segment carrying $marker spliced in after its start marker. */
 /**
@@ -55,7 +50,7 @@ it('stores a file under the school prefix and records its hash', function (): vo
     $school = ActsInSchool::as(School::factory()->create());
     $user = ActsInSchool::userWithRole($school, Role::Accountant);
     Auth::guard('web')->setUser($user);
-    $bytes = pdfBytes();
+    $bytes = Pdf::bytes();
 
     $file = app(FileStore::class)->putUpload(upload('Bank slip.pdf', $bytes), 'fees');
 
@@ -79,15 +74,15 @@ it('stores a file under the school prefix and records its hash', function (): vo
 it('stores a generated document with no uploader, and refuses a type it has no extension for', function (): void {
     $school = ActsInSchool::as(School::factory()->create());
 
-    $file = app(FileStore::class)->putGenerated(pdfBytes('generated'), 'fees', 'application/pdf', 'Receipt R-0001.pdf');
+    $file = app(FileStore::class)->putGenerated(Pdf::bytes('generated'), 'fees', 'application/pdf', 'Receipt R-0001.pdf');
 
     expect($file->path)->toStartWith("schools/{$school->id}/fees/")->toEndWith('.pdf')
         ->and($file->uploaded_by_user_id)->toBeNull()
         ->and($file->original_name)->toBe('Receipt R-0001.pdf')
-        ->and(app(FileStore::class)->contents($file))->toBe(pdfBytes('generated'));
+        ->and(app(FileStore::class)->contents($file))->toBe(Pdf::bytes('generated'));
 
     expect(fn () => app(FileStore::class)->putGenerated('x', 'fees', 'text/html', 'x.html'))->toThrow(LogicException::class);
-    expect(fn () => app(FileStore::class)->putGenerated(pdfBytes(), '../fees', 'application/pdf', 'x.pdf'))->toThrow(LogicException::class);
+    expect(fn () => app(FileStore::class)->putGenerated(Pdf::bytes(), '../fees', 'application/pdf', 'x.pdf'))->toThrow(LogicException::class);
 });
 
 it('an upload over the size limit is refused', function (): void {
@@ -96,7 +91,7 @@ it('an upload over the size limit is refused', function (): void {
 
     $refused = null;
     try {
-        app(FileStore::class)->putUpload(upload('big.pdf', pdfBytes(str_repeat('x', 200))), 'fees');
+        app(FileStore::class)->putUpload(upload('big.pdf', Pdf::bytes(str_repeat('x', 200))), 'fees');
     } catch (UploadRefused $e) {
         $refused = $e;
     }
@@ -173,14 +168,14 @@ it('refuses an image that would decode into more pixels than the limit', functio
 it('keeps a slash or a control character out of the stored original name', function (): void {
     ActsInSchool::as(School::factory()->create());
 
-    $file = app(FileStore::class)->putGenerated(pdfBytes(), 'fees', 'application/pdf', "../a/b\0\r\nslip.pdf");
+    $file = app(FileStore::class)->putGenerated(Pdf::bytes(), 'fees', 'application/pdf', "../a/b\0\r\nslip.pdf");
 
     expect($file->original_name)->toBe('.._a_bslip.pdf');
 });
 
 it('lets sms_app insert files rows but never update or delete them', function (): void {
     ActsInSchool::as(School::factory()->create());
-    $file = app(FileStore::class)->putGenerated(pdfBytes(), 'fees', 'application/pdf', 'r.pdf');
+    $file = app(FileStore::class)->putGenerated(Pdf::bytes(), 'fees', 'application/pdf', 'r.pdf');
 
     foreach (['update files set original_name = ?', 'delete from files where original_name <> ?'] as $sql) {
         expect(fn () => DB::transaction(fn () => DB::statement($sql, ['tampered'])))
@@ -193,7 +188,7 @@ it('lets sms_app insert files rows but never update or delete them', function ()
 it('names a stored file by its stored type, never the extension it was uploaded with', function (string $uploaded, string $stored): void {
     ActsInSchool::as(School::factory()->create());
 
-    $file = app(FileStore::class)->putUpload(upload($uploaded, pdfBytes()), 'fees');
+    $file = app(FileStore::class)->putUpload(upload($uploaded, Pdf::bytes()), 'fees');
 
     expect($file->original_name)->toBe($stored)->and($file->path)->toEndWith('.pdf');
 })->with([

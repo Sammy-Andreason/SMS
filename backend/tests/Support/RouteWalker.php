@@ -388,7 +388,7 @@ final class RouteWalker
         // A signed route (a file download) is called with a valid signature, as its links are, so the probes reach
         // the tenant, permission and binding checks behind it instead of stopping at the signature.
         if (in_array('signed', $route->gatherMiddleware(), true)) {
-            return URL::temporarySignedRoute((string) $route->getName(), now()->addMinutes(5), $parameters);
+            return self::signedUrlFor((string) $route->getName(), $parameters);
         }
 
         foreach ($parameters as $name => $value) {
@@ -396,6 +396,16 @@ final class RouteWalker
         }
 
         return $path;
+    }
+
+    /**
+     * A link to the named route signed for five minutes, as FileStore::temporaryUrl() makes them.
+     *
+     * @param  array<string, string>  $parameters
+     */
+    public static function signedUrlFor(string $name, array $parameters): string
+    {
+        return URL::temporarySignedRoute($name, now()->addMinutes(5), $parameters);
     }
 
     /**

@@ -10,6 +10,7 @@ use App\Platform\Tenancy\CurrentSchool;
 use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Tests\Support\Pdf;
 
 /**
  * Tests only: real files are stored by FileStore. A small PDF of the current school, its bytes written to the
@@ -21,14 +22,13 @@ class StoredFileFactory extends Factory
 {
     protected $model = StoredFile::class;
 
-    public const string CONTENTS = "%PDF-1.4\n% factory\n%%EOF\n";
-
     /**
      * @return array<string, mixed>
      */
     public function definition(): array
     {
         $id = (string) Str::uuid7();
+        $contents = Pdf::bytes('factory');
         $school = app(CurrentSchool::class)->require();
 
         return [
@@ -36,8 +36,8 @@ class StoredFileFactory extends Factory
             'disk' => (string) config('files.disk'),
             'path' => "schools/{$school->id}/tests/2026/{$id}.pdf",
             'mime' => 'application/pdf',
-            'size_bytes' => strlen(self::CONTENTS),
-            'sha256' => hash('sha256', self::CONTENTS),
+            'size_bytes' => strlen($contents),
+            'sha256' => hash('sha256', $contents),
             'original_name' => 'document.pdf',
             'uploaded_by_user_id' => null,
             'retention' => FileRetention::Keep,
@@ -47,7 +47,7 @@ class StoredFileFactory extends Factory
     public function configure(): static
     {
         return $this->afterCreating(function (StoredFile $file): void {
-            Storage::disk($file->disk)->put($file->path, self::CONTENTS);
+            Storage::disk($file->disk)->put($file->path, Pdf::bytes('factory'));
         });
     }
 }
