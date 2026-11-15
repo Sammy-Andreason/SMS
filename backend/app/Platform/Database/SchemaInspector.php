@@ -348,8 +348,9 @@ final class SchemaInspector
     /**
      * What lets rows of a Fact table change (ARCHITECTURE 3.4): a DELETE or TRUNCATE grant for the app role; an
      * UPDATE grant with no enabled {table}_freeze trigger behind it (freezeRows); or, with no UPDATE grant, no
-     * enabled {table}_insert_only trigger (insertOnly), which refuses the owner too. Empty when the table is
-     * insert-only or a voidable fact. The Fact tables guard rail runs it over every Fact model.
+     * enabled {table}_insert_only trigger (insertOnly), which refuses the owner too; or a money column its freeze
+     * lists as changeable. Empty when the table is insert-only or a voidable fact. The Fact tables guard rail runs it
+     * over every Fact model.
      *
      * @return list<string>
      */
@@ -378,6 +379,14 @@ final class SchemaInspector
         }
         if ($row['may_update'] === true && $row['frozen'] !== true) {
             $problems[] = self::APP_ROLE." may UPDATE and there is no enabled {$freeze} trigger";
+        }
+        // A fact's money never changes after it is written: a void or a reversal is how it is undone.
+        if ($row['frozen'] === true) {
+            foreach (self::triggerLists($table, $freeze)['changeable'] ?? [] as $column) {
+                if (self::isMoneyColumn($column)) {
+                    $problems[] = "money column {$column} is changeable in {$freeze}";
+                }
+            }
         }
         if ($row['may_update'] !== true && $row['insert_only'] !== true && ! in_array($table, self::LEGACY_INSERT_ONLY, true)) {
             $problems[] = "there is no enabled {$insertOnly} trigger";

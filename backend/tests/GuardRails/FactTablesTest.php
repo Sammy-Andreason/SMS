@@ -51,7 +51,9 @@ it('excuses only the legacy insert-only table from the insert-only trigger', fun
 it('reports a Fact table the app role may update or delete (canary)', function (): void {
     $found = unprotectedFactTables(ModelWalker::FIXTURES);
 
-    expect(array_keys($found))->toBe(['fixture_loose_facts', 'fixture_revoked_facts'])
+    expect(array_keys($found))->toEqualCanonicalizing(['fixture_loose_facts', 'fixture_loose_money', 'fixture_revoked_facts'])
+        // Frozen, yet its amount may change: a fact's money is never changeable.
+        ->and($found['fixture_loose_money'])->toBe(['money column amount is changeable in fixture_loose_money_freeze'])
         ->and($found['fixture_loose_facts'])->toBe([
             'sms_app may DELETE',
             'sms_app may UPDATE and there is no enabled fixture_loose_facts_freeze trigger',
