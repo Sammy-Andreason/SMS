@@ -27,7 +27,7 @@
                     <span @class(['ui-pill', $feesOn ? 'ui-pill-good' : 'ui-pill-mute'])>{{ __($feesOn ? 'fees.start.fees_on' : 'fees.start.fees_off') }}</span>
                 </div>
                 @if (! $feesOn)
-                    <p class="ui-note ui-note-warn m-0">{{ __('fees.start.fees_off_hint') }}</p>
+                    <p class="ui-note ui-note-warn m-0">{{ __($ledgerOn ? 'fees.start.fees_off_hint' : 'fees.start.ledger_off_hint') }}</p>
                 @endif
                 <dl class="m-0 grid gap-x-4 gap-y-1.5 sm:grid-cols-[max-content_1fr]">
                     <dt class="text-muted">{{ __('fees.start.switch_over') }}</dt>

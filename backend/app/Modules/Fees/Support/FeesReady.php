@@ -4,20 +4,24 @@ declare(strict_types=1);
 
 namespace App\Modules\Fees\Support;
 
-use App\Modules\Ledger\Contracts\BooksSetup;
 use App\Platform\Http\FieldError;
 use App\Platform\Settings\Contracts\ModuleReadiness;
 
 /**
- * Fees' readiness (`switch.readiness`): not switched on until the ledger's Books setup is complete (plan note N1),
- * whoever switches it, the accountant's start page or the school admin's module switches.
+ * Fees' readiness (`switch.readiness`), whoever switches them on: not until the ledger's Books setup is complete
+ * (plan note N1), and not until the start page has set the fees start month and copied the template in, so fees are
+ * only ever switched on the first time through that page.
  */
 final readonly class FeesReady implements ModuleReadiness
 {
-    public function __construct(private BooksSetup $books) {}
+    public function __construct(private FeesStartState $start) {}
 
     public function refusal(): ?FieldError
     {
-        return $this->books->isComplete() ? null : new FieldError('module', 'fees.start.books_not_set_up');
+        return match (true) {
+            $this->start->switchOverDate() === null => new FieldError('module', 'fees.start.books_not_set_up'),
+            $this->start->startMonth() === null => new FieldError('module', 'fees.start.not_started'),
+            default => null,
+        };
     }
 }

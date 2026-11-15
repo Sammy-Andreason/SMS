@@ -69,6 +69,8 @@ function auditCount(School $school): int
 
 it('refuses every row action of every kit table to a role that may only view the screen', function (): void {
     [$a] = twoSchools();
+    // Every switchable module on, so a setup screen's route answers its holder (below) rather than with its 404.
+    RouteWalker::switchModulesOn($a);
     $admin = screenUser($a, Role::SchoolAdmin);
     $checked = [];
     $problems = [];
@@ -116,6 +118,25 @@ it('refuses every row action of every kit table to a role that may only view the
                 if (auditCount($a) !== $before) {
                     $problems[] = "{$name} wrote something for a {$role->value}";
                 }
+            }
+
+            // A setup screen's route refuses every one of them too (the promise that lets its action share the
+            // route's permission), and opens for one who holds it.
+            if ($needs === $view) {
+                foreach (ScreenPermissions::routesOf($table) as $route) {
+                    $path = RouteWalker::pathFor($route, $a);
+                    foreach ($viewers as $role) {
+                        $status = RouteWalker::callAs(screenUser($a, $role), $route, $path)->getStatusCode();
+                        if ($status !== 403) {
+                            $problems[] = "{$name}: /{$route->uri()} answered {$status} to a {$role->value}, who lacks [{$needs}]";
+                        }
+                    }
+                    $status = RouteWalker::callAs(screenUser($a, ScreenPermissions::roleWith($needs)), $route, $path)->getStatusCode();
+                    if ($status !== 200) {
+                        $problems[] = "{$name}: /{$route->uri()} answered {$status} to its holder";
+                    }
+                }
+                ActsInSchool::none();
             }
 
             // The positive control as one who holds the permission (the school admin, or the accountant for fees).

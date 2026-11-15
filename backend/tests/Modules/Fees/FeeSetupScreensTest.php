@@ -12,6 +12,7 @@ use App\Modules\Fees\Models\FeeHead;
 use App\Modules\Ledger\Livewire\BooksSetup;
 use App\Platform\Authorization\Role;
 use App\Platform\Authorization\SchoolAccess;
+use App\Platform\Settings\Actions\SwitchModule;
 use App\Platform\Settings\SchoolModules;
 use App\Platform\Settings\Settings;
 use App\Platform\Ui\Navigation;
@@ -73,6 +74,12 @@ it('the Books setup done page links to switching fees on', function (): void {
         ->assertSee(__('fees.module.name'))
         ->assertSee(route('fees.start', ['school' => $a]));
 
+    // Once fees are on, the done page says so beside the link.
+    app(SwitchFeesOn::class)->handle(CarbonImmutable::parse('2026-11-01'));
+    Livewire::test(BooksSetup::class)
+        ->assertSee(__('ledger.books.module_on', ['module' => __('fees.module.name')]))
+        ->assertDontSee(__('ledger.books.start_module', ['module' => __('fees.module.name')]));
+
     // And Fees shows in the navigation while it is off: its one entry is the start page.
     $routes = inSchool($a, fn (): array => array_map(
         fn (NavItem $item): string => $item->route,
@@ -108,6 +115,22 @@ it('switches fees on from the start page, the start month defaulting to the swit
         ->call('save')
         ->assertHasNoErrors();
     expect(app(Settings::class)->dateOrNull('fees.start_month')?->toDateString())->toBe('2026-11-01');
+});
+
+it('says the ledger is off, not that fees were switched off, when the ledger keeps fees off', function (): void {
+    [$a] = twoSchools();
+    $accountant = feesBooksOf($a);
+    ActsInSchool::none();
+    ActsInSchool::setupAdmin($a);
+    app(SwitchModule::class)->handle('ledger', false);
+    ActsInSchool::signedIn($a, $accountant);
+
+    Livewire::test(StartFees::class)->call('save')->assertHasNoErrors();
+
+    Livewire::test(StartFees::class)
+        ->assertSee(__('fees.start.fees_off'))
+        ->assertSee(__('fees.start.ledger_off_hint'))
+        ->assertDontSee(__('fees.start.fees_off_hint'));
 });
 
 it('tells the accountant to finish Books setup first', function (): void {

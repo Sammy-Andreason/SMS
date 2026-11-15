@@ -7,6 +7,7 @@ namespace App\Modules\Fees\Actions;
 use App\Modules\Fees\FeeAppliesTo;
 use App\Modules\Fees\FeeBasis;
 use App\Modules\Fees\Models\FeeHead;
+use App\Modules\Fees\Queries\FeeHeadQueries;
 use App\Modules\Ledger\Contracts\AccountType;
 use App\Modules\Ledger\Contracts\ChartAccounts;
 use App\Platform\Database\Transactions;
@@ -19,14 +20,15 @@ use LogicException;
 
 /**
  * Creates or updates a fee head of the current school (design 3.2). Keys of $data (each optional on update):
- *  - code: required, kept in capitals, unique within the school (`fees.head.code_taken`), at most MAX_CODE long;
+ *  - code: required, kept in capitals, only letters, digits and hyphens (`fees.head.code_invalid`), unique within
+ *    the school (`fees.head.code_taken`), at most MAX_CODE long;
  *  - name: required;
  *  - basis (FeeBasis) and applies_to (FeeAppliesTo): required on create; a system head's are fixed
  *    (`fees.head.system_fixed`), since the module relies on them (the opening balance head is ad hoc for all);
  *  - income_account_id and concession_account_id: required, each a live postable income account of the school
  *    (the concession account is a contra-income one), or `fees.head.income_account_invalid` /
  *    `fees.head.concession_account_invalid`.
- * A new head goes at the end of the list (position). $systemKey is given only by the template's seed
+ * A new head goes at the end of the list (position), read under the school's head-list lock (FeeHeadQueries). $systemKey is given only by the template's seed
  * (SwitchFeesOn), on create.
  *
  * Both accounts are checked inside this transaction through ChartAccounts::lockPostable, which holds each account's
@@ -45,7 +47,7 @@ final readonly class SaveFeeHead
      */
     public function handle(array $data, ?FeeHead $head = null, ?string $systemKey = null): FeeHead
     {
-        $this->current->require();
+        $school = $this->current->require();
 
         $head ??= new FeeHead;
         if ($systemKey !== null && $head->exists) {
@@ -58,6 +60,9 @@ final readonly class SaveFeeHead
         if (array_key_exists('code', $data) || $creating) {
             $required = new FieldError('code', 'fees.head.code_required');
             $attributes['code'] = Str::upper(FieldInput::text($data['code'] ?? null, $required, self::MAX_CODE) ?? throw $required);
+            if (preg_match('/^[A-Z0-9-]+$/', $attributes['code']) !== 1) {
+                throw new FieldError('code', 'fees.head.code_invalid');
+            }
         }
 
         if (array_key_exists('name', $data) || $creating) {
@@ -95,10 +100,11 @@ final readonly class SaveFeeHead
         }
 
         try {
-            return Transactions::run(function () use ($head, $attributes, $accounts, $creating): FeeHead {
+            return Transactions::run(function () use ($school, $head, $attributes, $accounts, $creating): FeeHead {
                 $this->lockAccounts($accounts);
 
                 if ($creating) {
+                    FeeHeadQueries::lockHeadList($school->id);
                     $last = FeeHead::query()->max('position');
                     $attributes['position'] = (is_int($last) ? $last : 0) + 1;
                 }

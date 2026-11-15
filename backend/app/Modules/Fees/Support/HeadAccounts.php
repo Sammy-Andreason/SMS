@@ -13,9 +13,6 @@ use App\Modules\Ledger\Contracts\ChartAccounts;
  */
 final readonly class HeadAccounts
 {
-    /** The template's concession account (D8), every head's by default. */
-    public const string CONCESSIONS = 'fees.concessions';
-
     public function __construct(private ChartAccounts $accounts) {}
 
     /** @return array<string, string> account id => "code name", in code order */
@@ -29,9 +26,9 @@ final readonly class HeadAccounts
         return $options;
     }
 
-    /** The live concession account of the template, if the chart still has it. */
+    /** The template's concession account (D8), every head's by default, if the chart still has it. */
     public function defaultConcessionAccount(): ?string
     {
-        return $this->accounts->idForSystemKey(self::CONCESSIONS);
+        return $this->accounts->idForSystemKey(FeesTemplate::rows()['concession_account']);
     }
 }

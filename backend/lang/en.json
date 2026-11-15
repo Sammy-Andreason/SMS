@@ -972,7 +972,7 @@
     "fees.start.form_title": "Start month",
     "fees.start.form_intro": "Fees are billed from this month. What a student owed before it comes in as an opening balance. The books start on :date.",
     "fees.start.change_title": "Change the start month",
-    "fees.start.change_intro": "You can change it until the first fee is charged. The books start on :date.",
+    "fees.start.change_intro": "You can change it until the first student's fees are set up. The books start on :date.",
     "fees.start.start_month": "Fees start month",
     "fees.start.start_month_hint": "No month before the switch-over month.",
     "fees.start.remind_opening_arrears": "Send SMS reminders for opening arrears",
@@ -987,7 +987,7 @@
     "fees.start.month_required": "Choose the start month.",
     "fees.start.not_first_of_month": "The start month begins on the first of a month.",
     "fees.start.before_switch_over": "The start month cannot be before the books' switch-over date.",
-    "fees.start.frozen": "Fees have been charged, so the start month can no longer change.",
+    "fees.start.frozen": "Students' fees have been set up, so the start month can no longer change.",
     "fees.start.template_account_missing": "An income account the standard fee heads use is archived or missing from the chart.",
     "fees.start.template_clash": "A fee head or concession type already uses a standard code or name.",
     "fees.heads.intro": "What the school charges for, and the income account each one posts to.",
@@ -1030,5 +1030,9 @@
     "fees.types.restore_confirm": "Restore this concession type?",
     "fees.concession_type.name_required": "Enter the name.",
     "fees.concession_type.name_taken": "Another concession type has this name.",
-    "fees.concession_type.system": "The system uses this concession type, so it cannot be archived."
+    "fees.concession_type.system": "The system uses this concession type, so it cannot be archived.",
+    "fees.start.not_started": "Open Fees, Start first: fees are switched on there, once the start month is set.",
+    "fees.head.code_invalid": "Use only letters, digits and hyphens, up to 10.",
+    "fees.start.ledger_off_hint": "Fees cannot be on while the ledger is off. Ask the school admin to switch the ledger on under Settings, Modules.",
+    "ledger.books.module_on": ":module on"
 }

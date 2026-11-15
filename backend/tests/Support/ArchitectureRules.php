@@ -116,7 +116,7 @@ final class ArchitectureRules
                 $reported = [];
                 // A factory makes the rows its own rows hang off through the owning module's factory (a fee head's
                 // income account, by the ledger's), never its model: so one factory may name another's.
-                $inFactories = str_contains($file->path, '/Database/Factories/');
+                $inFactories = str_starts_with($file->path, $module['directory'].'/Database/Factories/');
 
                 foreach ($file->references() as $reference) {
                     $other = self::moduleOf($reference['name'], $modules);

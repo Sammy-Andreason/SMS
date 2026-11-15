@@ -12,8 +12,8 @@ use App\Modules\Fees\Models\FeeHead;
  * schedule's default prices (Nu. 14,000 a month for tuition) and C3 the calendar's defaults.
  *
  * Each head is [code, name, basis, applies to, income account system key, head system key], in list order. Every
- * head's concessions post to the account with the system key `concession_account`. Plain rows, read by
- * SwitchFeesOn::template().
+ * head's concessions post to the account whose system key is `concession_account` (`fees.concessions`). Plain rows,
+ * read by Support\FeesTemplate::rows().
  */
 
 return [

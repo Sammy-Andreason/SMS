@@ -41,7 +41,13 @@
                     <h3 class="m-0 mb-2 text-[15px]">{{ __('ledger.books.next_modules') }}</h3>
                     <ul class="m-0 flex list-none flex-wrap gap-2 p-0">
                         @foreach ($done['next'] as $module)
-                            <li><a href="{{ $module['url'] }}" class="ui-btn ui-btn-primary">{{ __('ledger.books.start_module', ['module' => $module['label']]) }}</a></li>
+                            <li>
+                                @if ($module['on'])
+                                    <a href="{{ $module['url'] }}" class="ui-btn">{{ __('ledger.books.module_on', ['module' => $module['label']]) }}</a>
+                                @else
+                                    <a href="{{ $module['url'] }}" class="ui-btn ui-btn-primary">{{ __('ledger.books.start_module', ['module' => $module['label']]) }}</a>
+                                @endif
+                            </li>
                         @endforeach
                     </ul>
                 </section>

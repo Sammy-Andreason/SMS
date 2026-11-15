@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Fees\Livewire;
 
 use App\Modules\Fees\Actions\SwitchFeesOn;
-use App\Modules\Fees\Support\FeesStart;
+use App\Modules\Fees\Support\FeesStartState;
 use App\Platform\Http\FieldError;
 use App\Platform\Http\FieldInput;
 use App\Platform\Settings\SchoolModules;
@@ -49,9 +49,9 @@ class StartFees extends Component
     {
         $this->requirePermission(self::PERMISSION);
 
-        $start = app(FeesStart::class)->startMonth() ?? app(FeesStart::class)->switchOverDate()?->startOfMonth();
+        $start = app(FeesStartState::class)->startMonth() ?? app(FeesStartState::class)->switchOverDate()?->startOfMonth();
         $this->startMonth = $start?->toDateString() ?? '';
-        $this->remindOpeningArrears = app(Settings::class)->bool(FeesStart::OPENING_ARREARS_REMINDERS);
+        $this->remindOpeningArrears = app(Settings::class)->bool(FeesStartState::OPENING_ARREARS_REMINDERS);
     }
 
     public function save(): void
@@ -59,7 +59,7 @@ class StartFees extends Component
         $this->requirePermission(self::PERMISSION);
 
         $done = $this->attempt(function (): void {
-            if (app(FeesStart::class)->switchOverDate() === null) {
+            if (app(FeesStartState::class)->switchOverDate() === null) {
                 throw new FieldError('form', 'fees.start.books_not_set_up');
             }
             if (! FieldInput::isDate($this->startMonth)) {
@@ -76,7 +76,7 @@ class StartFees extends Component
 
     public function render(): View
     {
-        $start = app(FeesStart::class);
+        $start = app(FeesStartState::class);
         $switchOver = $start->switchOverDate();
         $startMonth = $start->startMonth();
 
@@ -86,7 +86,8 @@ class StartFees extends Component
             'switchOver' => $switchOver?->translatedFormat('j F Y'),
             'started' => $startMonth?->translatedFormat('F Y'),
             'feesOn' => app(SchoolModules::class)->isOn('fees'),
-            'frozen' => $start->chargesExist(),
+            'ledgerOn' => app(SchoolModules::class)->isOn('ledger'),
+            'frozen' => $start->isFrozen(),
             'months' => $switchOver === null ? [] : self::months($switchOver, $startMonth),
         ])->title(__('fees.start.title'));
     }

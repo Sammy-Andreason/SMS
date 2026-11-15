@@ -118,15 +118,18 @@ it('refuses an income account that is not a postable income account', function (
     expect(headRefusal(['code' => '']))->toBe('code|fees.head.code_required')
         ->and(headRefusal(['code' => 'TUI']))->toBe('code|fees.head.code_taken')
         ->and(headRefusal(['code' => 'tui']))->toBe('code|fees.head.code_taken')
+        ->and(headRefusal(['code' => 'TR P']))->toBe('code|fees.head.code_invalid')
+        ->and(headRefusal(['code' => 'TRÉ']))->toBe('code|fees.head.code_invalid')
+        ->and(headRefusal(['code' => 'TR_P']))->toBe('code|fees.head.code_invalid')
         ->and(headRefusal(['name' => ' ']))->toBe('name|fees.head.name_required')
         ->and(headRefusal(['basis' => 'weekly']))->toBe('basis|fees.head.basis_invalid')
         ->and(headRefusal(['applies_to' => 'some']))->toBe('applies_to|fees.head.applies_to_invalid')
         ->and(FeeHead::query()->count())->toBe(8);
 
-    // A good one is added at the end of the list, its code in capitals.
-    $trip = app(SaveFeeHead::class)->handle(headData(['code' => 'trp']));
+    // A good one is added at the end of the list, its code in capitals (letters, digits and hyphens).
+    $trip = app(SaveFeeHead::class)->handle(headData(['code' => 'trp-2']));
     expect([$trip->code, $trip->basis, $trip->applies_to, $trip->position, $trip->system_key])
-        ->toBe(['TRP', FeeBasis::AdHoc, FeeAppliesTo::All, 9, null])
+        ->toBe(['TRP-2', FeeBasis::AdHoc, FeeAppliesTo::All, 9, null])
         ->and(auditTextIn($a, $trip->id)[0])->toStartWith('fees.head.created ');
 });
 
@@ -255,6 +258,40 @@ it('a fee-head save waits for an archive of its account in progress, then refuse
             ->and($refusal)->toBe('income_account_id|fees.head.income_account_invalid')
             ->and($waited)->toBeGreaterThan(0.5)
             ->and(FeeHead::query()->count())->toBe(0);
+    } finally {
+        $holder?->close();
+        purgeRacedHeads($school);
+    }
+});
+
+it('two fee heads added at once never share a position: the second waits for the first', function (): void {
+    $school = null;
+    $holder = null;
+
+    try {
+        RaceConnection::open();
+        $school = School::factory()->create();
+        [$income, $concession] = racedHeadAccounts($school);
+
+        // The other side adds a head as SaveFeeHead does: the school's head-list lock, then the head at position 1,
+        // held open; this side's save waits on the lock, then puts its head after it.
+        $holder = RaceHolder::start('fees_head_position_race_holder', <<<'PHP'
+            $pdo->prepare("select pg_advisory_xact_lock(hashtext(?))")->execute(['fee_heads:'.$c['school']]);
+            $pdo->prepare("insert into fee_heads (id, school_id, code, name, basis, applies_to, income_account_id, concession_account_id, position, created_at, updated_at) values (?, ?, 'ONE', 'One', 'ad_hoc', 'all', ?, ?, 1, now(), now())")
+                ->execute([$c['head'], $c['school'], $c['income'], $c['concession']]);
+            echo 'adding';
+            PHP, ['school' => $school->id, 'income' => $income->id, 'concession' => $concession->id, 'head' => (string) Str::uuid7()]);
+
+        $started = microtime(true);
+        $two = app(SaveFeeHead::class)->handle([
+            'code' => 'TWO', 'name' => 'Two', 'basis' => 'ad_hoc', 'applies_to' => 'all',
+            'income_account_id' => $income->id, 'concession_account_id' => $concession->id,
+        ]);
+        $waited = microtime(true) - $started;
+
+        expect($holder->output())->toBe('adding')
+            ->and($waited)->toBeGreaterThan(0.5)
+            ->and($two->position)->toBe(2);
     } finally {
         $holder?->close();
         purgeRacedHeads($school);

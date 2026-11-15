@@ -192,7 +192,7 @@ class BooksSetup extends Component
     /**
      * What setup made, read back.
      *
-     * @return array{switchOver: string, years: list<array{name: string, from: string, to: string}>, accounts: int, money: list<array{code: string, name: string}>, ledger: 'on'|'off', next: list<array{label: string, url: string}>}
+     * @return array{switchOver: string, years: list<array{name: string, from: string, to: string}>, accounts: int, money: list<array{code: string, name: string}>, ledger: 'on'|'off', next: list<array{label: string, url: string, on: bool}>}
      */
     private function done(): array
     {
@@ -217,9 +217,9 @@ class BooksSetup extends Component
 
     /**
      * The modules that need the ledger and have a start page the user may open, from the manifests: each one's name
-     * (`<key>.module.name`) and the link to its start route.
+     * (`<key>.module.name`), the link to its start route, and whether it is on.
      *
-     * @return list<array{label: string, url: string}>
+     * @return list<array{label: string, url: string, on: bool}>
      */
     private function nextModules(): array
     {
@@ -231,7 +231,7 @@ class BooksSetup extends Component
                 || ($switch->setupPermission !== null && ! $this->may($switch->setupPermission))) {
                 continue;
             }
-            $next[] = ['label' => __("{$manifest->key}.module.name"), 'url' => route($switch->startRoute, ['school' => $school])];
+            $next[] = ['label' => __("{$manifest->key}.module.name"), 'url' => route($switch->startRoute, ['school' => $school]), 'on' => app(SchoolModules::class)->isOn($manifest->key)];
         }
 
         return $next;

@@ -104,6 +104,7 @@ it('catches the undeclared import in the Bad fixture module', function (): void 
         'Database/Factories/BadThingFactory.php uses Database\\Factories\\ThingFactory',
         'Database/Factories/BadThingFactory.php uses Models\\Thing',
         'Models/BadThing.php uses Models\\Thing',
+        'Support/NamesGoodFactory.php uses Database\\Factories\\ThingFactory',
     ]);
     foreach ($problems as $problem) {
         expect($problem)->toContain('does not declare a dependency on [good]');
@@ -171,6 +172,7 @@ it('lets a module read and relate to the models and root enums of a core module 
     expect(fixtureFindings($problems))->toBe([
         'Actions/ReachesIntoGood.php uses Actions\\DoThing',
         'Actions/ReachesIntoGood.php uses ThingRules',
+        'Support/NamesGoodFactory.php uses Database\\Factories\\ThingFactory',
     ])
         ->and(implode("\n", $problems))->toContain('not under Contracts\\ or Events\\')
         ->and(ArchitectureRules::modelsStayInModule($modules))->toBe([]);
@@ -208,9 +210,9 @@ it('reports writes to another module\'s model, declared core or not, except from
 it('still refuses a feature module\'s models, even when declared', function (): void {
     $modules = withTiers(withDependencies(fixtureModules(), [1 => ['good']]), [0 => 'feature']);
 
-    // A factory may name the declared module's factory, not its model.
+    // A factory may name the declared module's factory, not its model; and no other file may name the factory.
     $findings = fixtureFindings(ArchitectureRules::moduleImports($modules));
-    expect($findings)->toContain('Database/Factories/BadThingFactory.php uses Models\\Thing');
+    expect($findings)->toContain('Database/Factories/BadThingFactory.php uses Models\\Thing', 'Support/NamesGoodFactory.php uses Database\\Factories\\ThingFactory');
     expect(in_array('Database/Factories/BadThingFactory.php uses Database\\Factories\\ThingFactory', $findings, true))->toBeFalse();
     expect(implode("\n", ArchitectureRules::moduleImports($modules)))->toContain('not under Contracts\\ or Events\\')
         ->and(ArchitectureRules::modelsStayInModule($modules))->toHaveCount(1);

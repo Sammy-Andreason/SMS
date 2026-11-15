@@ -4,9 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Fees\Actions;
 
-use App\Modules\Fees\FeeAppliesTo;
-use App\Modules\Fees\FeeBasis;
-use App\Modules\Fees\Support\FeesStart;
+use App\Modules\Fees\Support\FeesStartState;
+use App\Modules\Fees\Support\FeesTemplate;
 use App\Modules\Ledger\Contracts\BooksSetup;
 use App\Modules\Ledger\Contracts\ChartAccounts;
 use App\Platform\Authorization\AccessContext;
@@ -27,7 +26,7 @@ use Illuminate\Auth\Access\AuthorizationException;
  * nothing, and fees the school admin switched off stay off for them to switch back on.
  *
  * Run again, it is the day-one correction (ruling C1): the start month and the reminders choice are saved again,
- * nothing is seeded twice, until the first fee charge exists (`start_month`, `fees.start.frozen`).
+ * nothing is seeded twice, until the first fee enrolment exists (`start_month`, `fees.start.frozen`).
  *
  * Needs fees.setup.manage. Refused while Books setup is not complete (`form`, `fees.start.books_not_set_up`); for a
  * start month that is not a first of month (`start_month`, `fees.start.not_first_of_month`) or is before the
@@ -45,7 +44,7 @@ final readonly class SwitchFeesOn
         private CurrentSchool $current,
         private BooksSetup $books,
         private ChartAccounts $accounts,
-        private FeesStart $start,
+        private FeesStartState $start,
         private SaveFeeHead $saveHead,
         private SaveConcessionType $saveType,
         private SaveSetting $saveSetting,
@@ -60,17 +59,18 @@ final readonly class SwitchFeesOn
         $switchOver = $this->books->switchOverDate() ?? throw new FieldError('form', 'fees.start.books_not_set_up');
         self::checkStartMonth($startMonth, $switchOver);
 
-        if ($this->start->chargesExist()) {
-            throw new FieldError('start_month', 'fees.start.frozen');
-        }
-
         Transactions::run(function () use ($startMonth, $remindOpeningArrears): void {
             // The settings first: SaveSetting takes the school's settings lock, held to the commit, so a second run
             // at the same moment waits here and then finds the template already copied.
             $this->saveSetting->many([
-                FeesStart::START_MONTH => $startMonth->toDateString(),
-                FeesStart::OPENING_ARREARS_REMINDERS => $remindOpeningArrears,
+                FeesStartState::START_MONTH => $startMonth->toDateString(),
+                FeesStartState::OPENING_ARREARS_REMINDERS => $remindOpeningArrears,
             ]);
+
+            // Under that lock (C4: EnsureFeeEnrolment takes it too before reading the start month).
+            if ($this->start->isFrozen()) {
+                throw new FieldError('start_month', 'fees.start.frozen');
+            }
 
             if (! $this->start->isSeeded()) {
                 $this->seed();
@@ -97,22 +97,9 @@ final readonly class SwitchFeesOn
         }
     }
 
-    /**
-     * The template's rows.
-     *
-     * @return array{heads: list<array{string, string, FeeBasis, FeeAppliesTo, string, string|null}>, concession_account: string, concession_types: list<string>}
-     */
-    public static function template(): array
-    {
-        /** @var array{heads: list<array{string, string, FeeBasis, FeeAppliesTo, string, string|null}>, concession_account: string, concession_types: list<string>} $template */
-        $template = require dirname(__DIR__).'/Templates/school_standard.php';
-
-        return $template;
-    }
-
     private function seed(): void
     {
-        $template = self::template();
+        $template = FeesTemplate::rows();
         $concessions = $this->templateAccount($template['concession_account']);
 
         try {

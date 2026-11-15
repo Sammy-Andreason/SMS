@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Fees\Actions\SaveFeeHead;
 use App\Modules\Fees\Actions\SwitchFeesOn;
 use App\Modules\Fees\FeeAppliesTo;
 use App\Modules\Fees\FeeBasis;
@@ -190,9 +191,50 @@ it('refuses to seed a head whose template account is gone, and seeds nothing', f
         ->and(feesAreOn())->toBeFalse();
 });
 
-it('has no fee charges yet, so the start month is never frozen (C5b freezes it once the first charge exists)', function (): void {
-    // A tripwire for the C1 ruling: the start month may change until the first fee charge, then not. Charges arrive
-    // in C5b, which replaces FeesStart::chargesExist() with a read of fee_charges, adds the refusal's test, and
-    // deletes this one.
-    expect(Schema::hasTable('fee_charges'))->toBeFalse();
+it('has no fee enrolments yet, so the start month is never frozen (C4 freezes it at the first one)', function (): void {
+    // A tripwire for ruling C1: the start month may be corrected by re-running the start page until the first fee
+    // enrolment (EnsureFeeEnrolment bakes it into billing_from), then not. C4 makes FeesStartState::isFrozen() read
+    // fee_enrolments inside SwitchFeesOn's transaction, under a lock EnsureFeeEnrolment also takes, adds the refusal's
+    // test, and deletes this one; fee_charges (C5b) come after a fee enrolment, so they are covered by it.
+    expect(Schema::hasTable('fee_enrolments'))->toBeFalse()
+        ->and(Schema::hasTable('fee_charges'))->toBeFalse();
+});
+
+it('refuses to seed over a head the school made under a template code, and keeps nothing', function (): void {
+    [$a] = twoSchools();
+    feesBooksOf($a);
+    // Fees on round the start page (only a forced row can do it now: FeesReady wants the start month), and a head
+    // made under the template's tuition code.
+    SchoolModule::query()->create(['module_key' => 'fees', 'enabled_at' => now()]);
+    app(SchoolModules::class)->forget();
+    app(SaveFeeHead::class)->handle([
+        'code' => 'TUI', 'name' => 'Tuition (ours)', 'basis' => 'plan', 'applies_to' => 'all',
+        'income_account_id' => LedgerChart::account('4010')->id, 'concession_account_id' => LedgerChart::account('4100')->id,
+    ]);
+
+    expect(refusedWith(fn () => switchFeesOn()))->toBe('form|fees.start.template_clash')
+        ->and(FeeHead::query()->pluck('code')->all())->toBe(['TUI'])
+        ->and(FeeConcessionType::query()->count())->toBe(0)
+        // The settings saved first in the same transaction went with it.
+        ->and(app(Settings::class)->dateOrNull('fees.start_month'))->toBeNull();
+});
+
+it('lets fees be switched on only through the start page', function (): void {
+    [$a] = twoSchools();
+    feesBooksOf($a);
+
+    // Books setup is complete, but no start month is set: the school admin's switch is refused, with a message.
+    ActsInSchool::none();
+    $admin = ActsInSchool::setupAdmin($a);
+    expect(refusedWith(fn () => app(SwitchModule::class)->handle('fees', true)))->toBe('module|fees.start.not_started')
+        ->and(feesAreOn())->toBeFalse();
+
+    // Once the start page has run, the school admin's switches work as before.
+    ActsInSchool::none();
+    ActsInSchool::signedIn($a, ActsInSchool::userWithRole($a, Role::Accountant));
+    switchFeesOn();
+    ActsInSchool::signedIn($a, $admin);
+    app(SwitchModule::class)->handle('fees', false);
+    app(SwitchModule::class)->handle('fees', true);
+    expect(feesAreOn())->toBeTrue();
 });
