@@ -5,12 +5,15 @@ declare(strict_types=1);
 use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Authorization\Role;
 use App\Platform\Identity\Models\User;
+use App\Platform\Modules\ModuleList;
 use App\Platform\Modules\ModuleManifest;
 use App\Platform\Money\Money;
+use App\Platform\Numbering\NumberFormat;
 use App\Platform\Settings\Actions\SaveSetting;
 use App\Platform\Settings\InvalidSettingValue;
 use App\Platform\Settings\Models\SchoolSetting;
 use App\Platform\Settings\SettingDefinition;
+use App\Platform\Settings\SettingDefinitions;
 use App\Platform\Settings\Settings;
 use App\Platform\Settings\SettingType;
 use App\Platform\Settings\UnregisteredSetting;
@@ -333,4 +336,15 @@ it('updates the row another request inserted first, when the two first saves rac
         DB::setDefaultConnection($original);
         DB::purge('race_a');
     }
+});
+
+it('checks a default against its rules when the settings are first read, not while the manifests load', function (): void {
+    // A manifest is read while the providers register, before the validator exists: only the type is checked then.
+    $definition = SettingDefinition::fromArray('good.x', ['type' => 'string', 'default' => 'JV-{000}-{000}', 'rules' => [NumberFormat::rule('FY')]]);
+
+    expect(fn () => $definition->checkDefault())->toThrow(InvalidSettingValue::class, 'has a default that does not pass its rules')
+        ->and(fn () => SettingDefinition::fromArray('good.x', ['type' => 'string', 'default' => 7]))->toThrow(InvalidSettingValue::class, 'not a valid string');
+
+    // Every registered setting's default passes its own rules.
+    expect(fn () => new SettingDefinitions(app(ModuleList::class)))->not->toThrow(InvalidSettingValue::class);
 });

@@ -9,7 +9,9 @@ use LogicException;
 
 /**
  * Every registered setting: the Platform's own and every manifest's, keyed by setting key. A key registered twice
- * is refused. A singleton (AppServiceProvider), built from the ModuleList.
+ * is refused, and so is a default that fails its own rules (checked here, not when the manifests are read: the
+ * validator does not exist yet while the providers register). A singleton (AppServiceProvider), built from the
+ * ModuleList.
  */
 final readonly class SettingDefinitions
 {
@@ -30,6 +32,10 @@ final readonly class SettingDefinitions
                 }
                 $definitions[$key] = $definition;
             }
+        }
+
+        foreach ($definitions as $definition) {
+            $definition->checkDefault();
         }
 
         $this->definitions = $definitions;

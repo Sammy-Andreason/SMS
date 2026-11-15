@@ -38,11 +38,21 @@ final readonly class SettingDefinition
     {
         $definition = new self($key, $type, $default, $rules, $permission, $nullable);
 
-        if (! $default instanceof ComputedDefault && ! $definition->accepts($default)) {
+        // Only the type here: manifests are read while the providers register, before the validator exists, so the
+        // default meets its rules in checkDefault() (SettingDefinitions, when the settings are first read).
+        if (! $default instanceof ComputedDefault && ! ($default === null ? $nullable : $type->accepts($default))) {
             throw InvalidSettingValue::in($key, 'has a default that is not a valid '.$type->value);
         }
 
         return $definition;
+    }
+
+    /** Refuses a plain default that fails the setting's own rules (a computed default is worked out per school). */
+    public function checkDefault(): void
+    {
+        if (! $this->default instanceof ComputedDefault && ! $this->accepts($this->default)) {
+            throw InvalidSettingValue::in($this->key, 'has a default that does not pass its rules');
+        }
     }
 
     /**
