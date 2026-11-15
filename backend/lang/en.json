@@ -906,6 +906,7 @@
     "ledger.books.money_accounts": "Bank and cash accounts",
     "ledger.books.not_set_up": "Finish Books setup first.",
     "ledger.books.already_set_up": "The books are already set up.",
+    "ledger.books.too_many_banks": "That is more bank accounts than setup takes. Add the rest after setup.",
     "ledger.account_type.asset": "Asset",
     "ledger.account_type.liability": "Liability",
     "ledger.account_type.equity": "Equity",

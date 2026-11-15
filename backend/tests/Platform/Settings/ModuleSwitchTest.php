@@ -205,3 +205,37 @@ it('refuses the setup permission switching back on a module the school admin swi
     switchAs($a, $admin, 'anchor', true);
     expect(isOn($a, 'anchor'))->toBeTrue();
 });
+
+it('switches a module on at the end of its setup only if it was never switched', function (): void {
+    [$a, $b, $c] = [...twoSchools(), School::factory()->create()];
+    $accountant = ActsInSchool::userWithRole($a, Role::Accountant);
+    $principal = ActsInSchool::userWithRole($a, Role::Principal);
+    $atSetup = function (School $school, User $user, string $module): bool {
+        try {
+            ActsInSchool::signedIn($school, $user);
+
+            return app(SwitchModule::class)->switchOnAtSetup($module);
+        } finally {
+            ActsInSchool::none();
+        }
+    };
+
+    // Never switched: switched on, as its setup permission may the first time.
+    expect($atSetup($a, $accountant, 'anchor'))->toBeTrue()
+        ->and(isOn($a, 'anchor'))->toBeTrue()
+        // Already on: nothing to do.
+        ->and($atSetup($a, $accountant, 'anchor'))->toBeFalse();
+
+    // Switched off by the school admin (a row with enabled_at null): left off, and no refusal, for the setup has
+    // done its work; only settings.modules.manage switches it back on.
+    $offAccountant = ActsInSchool::userWithRole($b, Role::Accountant);
+    moduleRow($b, 'anchor', on: false);
+    expect($atSetup($b, $offAccountant, 'anchor'))->toBeFalse()
+        ->and(isOn($b, 'anchor'))->toBeFalse();
+
+    // Still the module's own rules, and still a permission: neither setup nor modules permission is refused.
+    $cAccountant = ActsInSchool::userWithRole($c, Role::Accountant);
+    expect(refusedWith(fn () => $atSetup($c, $cAccountant, 'annex')))->toBe('module|settings.module.requires')
+        ->and(fn () => $atSetup($a, $principal, 'annex'))->toThrow(AuthorizationException::class)
+        ->and(isOn($a, 'annex'))->toBeFalse();
+});

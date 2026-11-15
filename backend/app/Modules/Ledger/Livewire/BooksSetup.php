@@ -40,12 +40,12 @@ class BooksSetup extends Component
     /** The steps, in order. */
     public const array STEPS = ['year', 'chart', 'banks'];
 
-    /** At most this many bank accounts at setup; more are added later. */
-    public const int MAX_BANKS = 10;
+    /** Action fields shown under another name here. */
+    private const array FIELDS = ['year_starts_on' => 'startMonth'];
 
-    /** The step (an index of STEPS). Moved only by next() and back(). */
+    /** The step open (one of STEPS). Moved only by next() and back(). */
     #[Locked]
-    public int $step = 0;
+    public string $step = 'year';
 
     /** The financial year's first month, 1 to 12, as the select sends it. */
     public string $startMonth = '1';
@@ -53,7 +53,7 @@ class BooksSetup extends Component
     /** The switch-over date as typed (Y-m-d). */
     public string $switchOverDate = '';
 
-    /** @var list<string> the template bank's new name, then each bank to add */
+    /** @var array<array-key, mixed> the template bank's new name, then each bank to add (text, unless a client sends otherwise) */
     public array $bankAccounts = [];
 
     public function mount(): void
@@ -68,22 +68,22 @@ class BooksSetup extends Component
     {
         $this->requirePermission(self::PERMISSION);
 
-        if ($this->step === 0 && ! $this->attempt(fn () => CompleteBooksSetup::checkDates(...$this->dates()), fields: self::FIELDS)) {
+        if ($this->step === 'year' && ! $this->attempt(fn () => CompleteBooksSetup::checkDates(...$this->dates()), fields: self::FIELDS)) {
             return;
         }
 
-        $this->step = min($this->step + 1, count(self::STEPS) - 1);
+        $this->step = self::STEPS[min(self::index($this->step) + 1, count(self::STEPS) - 1)];
     }
 
     public function back(): void
     {
-        $this->step = max(0, $this->step - 1);
+        $this->step = self::STEPS[max(0, self::index($this->step) - 1)];
         $this->resetErrorBag();
     }
 
     public function addBank(): void
     {
-        if (count($this->bankAccounts) < self::MAX_BANKS) {
+        if (count($this->bankAccounts) < CompleteBooksSetup::MAX_BANKS) {
             $this->bankAccounts[] = '';
         }
     }
@@ -103,7 +103,7 @@ class BooksSetup extends Component
 
         $done = $this->attempt(function (): void {
             [$yearStartsOn, $switchOverDate] = $this->dates();
-            app(CompleteBooksSetup::class)->handle($yearStartsOn, $switchOverDate, array_map(strval(...), $this->bankAccounts));
+            app(CompleteBooksSetup::class)->handle($yearStartsOn, $switchOverDate, $this->bankNames());
         }, fields: self::FIELDS);
 
         if ($done) {
@@ -114,22 +114,43 @@ class BooksSetup extends Component
     public function render(): View
     {
         $complete = app(BooksSetupState::class)->isComplete();
+        $open = $complete ? null : $this->step;
 
         return view('ledger::livewire.books-setup', [
             'complete' => $complete,
             'steps' => self::STEPS,
-            'stepLabels' => ['year' => __('ledger.books.step.year'), 'chart' => __('ledger.books.step.chart'), 'banks' => __('ledger.books.step.banks')],
-            'intros' => ['year' => __('ledger.books.intro.year'), 'chart' => __('ledger.books.intro.chart'), 'banks' => __('ledger.books.intro.banks')],
-            'months' => self::months(),
-            'template' => ! $complete && self::STEPS[$this->step] === 'chart' ? self::templateRows() : [],
-            'moneyAccounts' => self::templateMoneyAccounts(),
-            'yearPreview' => $complete ? null : $this->yearPreview(),
+            'index' => self::index($this->step),
+            'months' => $open === 'year' ? self::months() : [],
+            'template' => $open === 'chart' ? self::templateRows() : [],
+            'moneyAccounts' => $open === 'banks' ? self::templateMoneyAccounts() : [],
+            'yearPreview' => $open === 'banks' ? $this->yearPreview() : null,
+            'canAddBank' => count($this->bankAccounts) < CompleteBooksSetup::MAX_BANKS,
             'done' => $complete ? $this->done() : null,
         ])->title(__('ledger.books.title'));
     }
 
-    /** Action fields shown under another name here. */
-    private const array FIELDS = ['year_starts_on' => 'startMonth'];
+    /** $step's place in STEPS (a step not among them, which #[Locked] keeps out, is the first). */
+    private static function index(string $step): int
+    {
+        $index = array_search($step, self::STEPS, true);
+
+        return is_int($index) ? $index : 0;
+    }
+
+    /**
+     * The bank names as typed; anything that is not text is refused under its field.
+     *
+     * @return list<string>
+     */
+    private function bankNames(): array
+    {
+        $names = [];
+        foreach (array_values($this->bankAccounts) as $index => $name) {
+            $names[] = is_string($name) ? $name : throw new FieldError("bank_accounts.{$index}", 'ledger.account.name_required');
+        }
+
+        return $names;
+    }
 
     /**
      * The year's start (the start month on or before the switch-over date) and the switch-over date, as typed.

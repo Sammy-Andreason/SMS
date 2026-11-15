@@ -1,7 +1,9 @@
 {{--
-    Books setup: three steps ($steps; $step is the one open), written only at the last step's confirm. Once
-    complete ($done), what was set, read-only.
+    Books setup: three steps ($steps; $step is the one open, $index its place), written only at the last step's
+    confirm. Once complete ($done), what was set, read-only.
 --}}
+@php($stepLabels = ['year' => __('ledger.books.step.year'), 'chart' => __('ledger.books.step.chart'), 'banks' => __('ledger.books.step.banks')])
+@php($intros = ['year' => __('ledger.books.intro.year'), 'chart' => __('ledger.books.intro.chart'), 'banks' => __('ledger.books.intro.banks')])
 <div class="flex flex-col gap-5">
     <x-ui::page-header :eyebrow="__('ledger.books.eyebrow')" :title="__('ledger.books.title')" :subtitle="$complete ? null : __('ledger.books.subtitle')" />
 
@@ -37,24 +39,24 @@
         </section>
     @else
         <ol class="m-0 flex list-none flex-wrap gap-1 p-0" aria-label="{{ __('ledger.books.steps_label') }}">
-            @foreach ($steps as $index => $key)
-                <li @class(['rounded-full border px-3 py-1 text-[13px] font-semibold', 'border-accent bg-accent text-white' => $index === $step, 'border-line text-ink' => $index < $step, 'border-line text-muted opacity-60' => $index > $step])
-                    @if ($index === $step) aria-current="step" @endif>
-                    {{ $index + 1 }}. {{ $stepLabels[$key] }}
+            @foreach ($steps as $position => $key)
+                <li @class(['rounded-full border px-3 py-1 text-[13px] font-semibold', 'border-accent bg-accent text-white' => $position === $index, 'border-line text-ink' => $position < $index, 'border-line text-muted opacity-60' => $position > $index])
+                    @if ($position === $index) aria-current="step" @endif>
+                    {{ $position + 1 }}. {{ $stepLabels[$key] }}
                 </li>
             @endforeach
         </ol>
 
         <div class="ui-panel">
-            <h2 class="mt-0 mb-1 text-[18px]">{{ $stepLabels[$steps[$step]] }}</h2>
-            <p class="mt-0 mb-4 text-muted">{{ $intros[$steps[$step]] }}</p>
+            <h2 class="mt-0 mb-1 text-[18px]">{{ $stepLabels[$step] }}</h2>
+            <p class="mt-0 mb-4 text-muted">{{ $intros[$step] }}</p>
 
-            @php($last = $step === count($steps) - 1)
+            @php($last = $index === count($steps) - 1)
             <x-ui::form :submit="$last ? 'save' : 'next'" :submit-label="$last ? __('ledger.books.save') : __('ledger.books.next')">
-                @if ($steps[$step] === 'year')
+                @if ($step === 'year')
                     <x-ui::field.select name="startMonth" :label="__('ledger.books.start_month')" :hint="__('ledger.books.start_month_hint')" :options="$months" :placeholder="false" required />
                     <x-ui::field.date name="switchOverDate" :label="__('ledger.books.switch_over_date')" :hint="__('ledger.books.switch_over_hint')" required />
-                @elseif ($steps[$step] === 'chart')
+                @elseif ($step === 'chart')
                     <div class="md:col-span-2 overflow-x-auto">
                         <table class="w-full text-[14px]">
                             <thead>
@@ -76,17 +78,17 @@
                         </table>
                     </div>
                 @else
-                    @foreach ($bankAccounts as $index => $name)
-                        <div class="flex items-end gap-2 md:col-span-2" wire:key="bank-{{ $index }}">
+                    @foreach (array_keys($bankAccounts) as $bank)
+                        <div class="flex items-end gap-2 md:col-span-2" wire:key="bank-{{ $bank }}">
                             <div class="flex-1">
-                                <x-ui::field.text :name="'bankAccounts.'.$index" :label="$index === 0 ? __('ledger.books.bank_name') : __('ledger.books.bank_name_more', ['number' => $index + 1])" :hint="$index === 0 ? __('ledger.books.bank_name_hint') : null" maxlength="120" required />
+                                <x-ui::field.text :name="'bankAccounts.'.$bank" :label="$bank === 0 ? __('ledger.books.bank_name') : __('ledger.books.bank_name_more', ['number' => $bank + 1])" :hint="$bank === 0 ? __('ledger.books.bank_name_hint') : null" maxlength="120" required />
                             </div>
-                            @if ($index > 0)
-                                <button type="button" class="ui-btn ui-btn-sm" wire:click="removeBank({{ $index }})">{{ __('ledger.books.remove_bank') }}</button>
+                            @if ($bank > 0)
+                                <button type="button" class="ui-btn ui-btn-sm" wire:click="removeBank({{ $bank }})">{{ __('ledger.books.remove_bank') }}</button>
                             @endif
                         </div>
                     @endforeach
-                    @if (count($bankAccounts) < \App\Modules\Ledger\Livewire\BooksSetup::MAX_BANKS)
+                    @if ($canAddBank)
                         <div class="md:col-span-2">
                             <button type="button" class="ui-btn ui-btn-sm" wire:click="addBank">{{ __('ledger.books.add_bank') }}</button>
                         </div>
@@ -98,7 +100,7 @@
                         @endif
                     </div>
                 @endif
-                @if ($step > 0)
+                @if ($index > 0)
                     <x-slot:secondary>
                         <button type="button" class="ui-btn" wire:click="back">{{ __('ledger.books.previous') }}</button>
                     </x-slot:secondary>

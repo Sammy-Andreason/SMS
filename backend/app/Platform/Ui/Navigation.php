@@ -12,10 +12,10 @@ use App\Platform\Settings\SettingsPages;
 /**
  * The school web's left navigation: the Platform's home, then every module's manifest `nav` entries, in module
  * order, then the Platform's settings and support access. A user sees only the entries whose permission their
- * access in this school grants, and no entry of a module that is off in the current school (SchoolModules), but
- * its start route (`switch.startRoute`, the page that switches it on). The
- * Settings entry shows to whoever may open any settings page, and links to the first one they may. A singleton
- * (AppServiceProvider), built from the ModuleList.
+ * access in this school grants. Of a module that is off in the current school (SchoolModules) they see only the
+ * entry of its start route (`switch.startRoute`), the page that switches it on. The Settings entry shows to whoever
+ * may open any settings page, and links to the first one they may. A singleton (AppServiceProvider), built from the
+ * ModuleList.
  */
 final readonly class Navigation
 {

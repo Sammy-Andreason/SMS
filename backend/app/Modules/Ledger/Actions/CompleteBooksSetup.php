@@ -14,28 +14,31 @@ use App\Platform\Database\Transactions;
 use App\Platform\Http\FieldError;
 use App\Platform\Settings\Actions\SaveSetting;
 use App\Platform\Settings\Actions\SwitchModule;
-use App\Platform\Settings\SchoolModules;
 use App\Platform\Tenancy\CurrentSchool;
 use Carbon\CarbonImmutable;
+use Illuminate\Auth\Access\AuthorizationException;
 
 /**
  * Books setup (design 7.1, B6), as the accountant confirms it: in one transaction, the financial year that holds the
  * switch-over date (D35, CreateFiscalYear), the standard chart (ApplyChartTemplate), the bank accounts (the first
  * names the template's bank, NameMoneyAccount; each other one is added, AddBankAccount; D44), and last the
  * switch-over date (D46, `ledger.switch_over_date`), which is what makes setup complete (LedgerBooksSetup). Then,
- * after it commits, the ledger is switched on (SwitchModule, as its setup permission may the first time, R2) unless
- * the ledger has a school_modules row already: on, there is nothing to do; switched off by the school admin, only
- * they switch it back on.
+ * after it commits, the ledger is switched on if it was never switched (SwitchModule::switchOnAtSetup, R2): one
+ * already on needs nothing, and one the school admin switched off stays off for them to switch back on.
  *
  * Needs ledger.setup.manage. Refuses a second run (`form`, `ledger.books.already_set_up`), also when another run
- * commits first (they meet at the financial years' no-overlap constraint); a switch-over date that is not a first
- * of month; a year start that is not a first of month or a year that does not hold the switch-over date; and a
- * blank or missing bank account name (`bank_accounts.<n>`). There is no way to redo setup: years are never deleted
- * (O12). Until the accountant confirms, nothing is written, so the start month is freely changed until then.
+ * commits first (they meet at the financial years' no-overlap constraint, or at the chart's unique code); a
+ * switch-over date that is not a first of month; a year start that is not a first of month or a year that does
+ * not hold the switch-over date; a blank or missing bank account name (`bank_accounts.<n>`); and more than
+ * MAX_BANKS banks. There is no way to redo setup: years are never deleted (O12). Until the accountant confirms,
+ * nothing is written, so the start month is freely changed until then.
  */
 final readonly class CompleteBooksSetup
 {
     public const string PERMISSION = 'ledger.setup.manage';
+
+    /** At most this many bank accounts at setup; more are added later. */
+    public const int MAX_BANKS = 10;
 
     public function __construct(
         private CurrentSchool $current,
@@ -45,7 +48,6 @@ final readonly class CompleteBooksSetup
         private NameMoneyAccount $nameAccount,
         private AddBankAccount $addBank,
         private SaveSetting $saveSetting,
-        private SchoolModules $modules,
         private SwitchModule $switchModule,
     ) {}
 
@@ -65,14 +67,16 @@ final readonly class CompleteBooksSetup
         $names = self::bankNames($bankAccountNames);
 
         Transactions::run(function () use ($yearStartsOn, $switchOverDate, $names): void {
-            // Another run committed meanwhile: the year's no-overlap constraint (or "not next") refuses this one.
+            // Another setup committed meanwhile: its year (the no-overlap constraint, or "not next") or its chart
+            // (the unique code index) refuses this one, with the second run's message.
             try {
                 $this->createYear->handle($yearStartsOn);
+                $this->applyChart->handle();
             } catch (FiscalYearAlreadyMade) {
                 throw self::alreadySetUp();
+            } catch (FieldError $e) {
+                throw $e->messageKey === 'ledger.chart.already_applied' ? self::alreadySetUp() : $e;
             }
-
-            $this->applyChart->handle();
 
             $bank = LedgerAccount::query()->where('money_kind', MoneyKind::Bank)->orderBy('code')->firstOrFail();
             $this->nameAccount->handle($bank, array_shift($names));
@@ -83,9 +87,12 @@ final readonly class CompleteBooksSetup
             $this->saveSetting->handle(LedgerBooksSetup::SWITCH_OVER_DATE, $switchOverDate->toDateString());
         });
 
-        $this->modules->forget();
-        if ($this->modules->row('ledger') === null) {
-            $this->switchModule->handle('ledger', true);
+        // The books are set up whatever happens here: a ledger the school admin switched off stays off (the setup
+        // page then says so), and so does one a refusal leaves off.
+        try {
+            $this->switchModule->switchOnAtSetup('ledger');
+        } catch (AuthorizationException|FieldError) {
+            // Nothing to undo; the done page shows "Ledger off".
         }
     }
 
@@ -115,22 +122,20 @@ final readonly class CompleteBooksSetup
     }
 
     /**
+     * Each name parsed (none at all is a blank first name), and at most MAX_BANKS of them.
+     *
      * @param  list<string>  $names
      * @return non-empty-list<string>
      */
     private static function bankNames(array $names): array
     {
-        if ($names === []) {
-            throw new FieldError('bank_accounts.0', 'ledger.account.name_required');
+        if (count($names) > self::MAX_BANKS) {
+            throw new FieldError('bank_accounts.'.self::MAX_BANKS, 'ledger.books.too_many_banks');
         }
 
         $parsed = [];
-        foreach ($names as $index => $name) {
-            try {
-                $parsed[] = AccountName::parse($name);
-            } catch (FieldError) { // AccountName's one refusal: blank or too long
-                throw new FieldError("bank_accounts.{$index}", 'ledger.account.name_required');
-            }
+        foreach ($names === [] ? [''] : $names as $index => $name) {
+            $parsed[] = AccountName::parse($name, "bank_accounts.{$index}");
         }
 
         return $parsed;

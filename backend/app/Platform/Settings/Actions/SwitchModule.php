@@ -13,6 +13,7 @@ use App\Platform\Settings\Contracts\ModuleReadiness;
 use App\Platform\Settings\Models\SchoolModule;
 use App\Platform\Settings\SchoolModules;
 use App\Platform\Tenancy\CurrentSchool;
+use Closure;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
 
@@ -37,18 +38,48 @@ final readonly class SwitchModule
 
     public function handle(string $moduleKey, bool $on): void
     {
+        $this->locked($moduleKey, fn (string $key, ModuleSwitch $switch) => $on ? $this->switchOn($key, $switch) : $this->switchOff($key));
+    }
+
+    /**
+     * The last step of a module's setup (Books setup, Fees' start page): switches it on only if it has never been
+     * switched, as its setup permission may (R2), and says whether it did. A module already on, or switched off by
+     * the school admin (only settings.modules.manage switches that back on), is left as it is, with no refusal:
+     * the setup has done its part. Decided under the same lock as handle(), so a switch-off that lands between the
+     * setup's commit and this call is seen. Otherwise refuses as handle() does (requires, readiness, permission).
+     */
+    public function switchOnAtSetup(string $moduleKey): bool
+    {
+        return $this->locked($moduleKey, function (string $key, ModuleSwitch $switch): bool {
+            if ($this->modules->row($key) !== null) {
+                return false;
+            }
+
+            $this->switchOn($key, $switch);
+
+            return true;
+        });
+    }
+
+    /**
+     * Runs $then for a switchable module, in a transaction holding the school's switch lock (a transaction-scoped
+     * advisory lock), with the remembered rows forgotten.
+     *
+     * @template TResult
+     *
+     * @param  Closure(string, ModuleSwitch): TResult  $then
+     * @return TResult
+     */
+    private function locked(string $moduleKey, Closure $then): mixed
+    {
         $school = $this->current->require();
-        $manifest = $this->list->manifest($moduleKey);
+        $switch = $this->list->manifest($moduleKey)->switch ?? throw new FieldError('module', 'settings.module.not_switchable');
 
-        if ($manifest?->switch === null) {
-            throw new FieldError('module', 'settings.module.not_switchable');
-        }
-
-        DB::transaction(function () use ($school, $manifest, $on): void {
+        return DB::transaction(function () use ($school, $moduleKey, $switch, $then): mixed {
             DB::select('select pg_advisory_xact_lock(hashtext(?))', ['school_modules:'.$school->id]);
             $this->modules->forget();
 
-            $on ? $this->switchOn($manifest->key, $manifest->switch) : $this->switchOff($manifest->key);
+            return $then($moduleKey, $switch);
         });
     }
 

@@ -61,18 +61,18 @@ it('completes setup in three steps', function (): void {
 
     // Step 1: the defaults are January (D35) and the first of this month (D46).
     $screen = Livewire::test(BooksSetup::class)
-        ->assertSet('step', 0)
+        ->assertSet('step', 'year')
         ->assertSet('startMonth', '1')
         ->assertSet('switchOverDate', '2026-11-01')
         ->set('startMonth', '7')
         ->call('next');
     $screen->assertHasNoErrors();
     // Step 2: the accounts the template will create; nothing is written yet.
-    $screen->assertSet('step', 1)
+    $screen->assertSet('step', 'chart')
         ->assertSee('Fees receivable')->assertSee('Opening balance equity')
         ->call('next')
         // Step 3: the bank account, by default the template's name (D44), and Cash on hand and Petty cash.
-        ->assertSet('step', 2)
+        ->assertSet('step', 'banks')
         ->assertSet('bankAccounts', ['Bank account 1'])
         ->assertSee('Cash on hand')->assertSee('Petty cash');
 
@@ -133,6 +133,15 @@ it('shows Books setup in the navigation while the ledger is off', function (): v
     // The ledger's start route is the way it gets switched on, so its entry shows before the ledger is on.
     expect($routes())->toContain('ledger.books.setup');
 
+    // But only to whoever holds its permission.
+    foreach ([Role::Principal, Role::SchoolAdmin, Role::Facilitator] as $role) {
+        $user = ActsInSchool::userWithRole($a, $role);
+        expect(inSchool($a, fn (): array => array_map(
+            fn (NavItem $item): string => $item->route,
+            app(Navigation::class)->for(app(SchoolAccess::class)->resolve($user, $a)),
+        )))->not->toContain('ledger.books.setup');
+    }
+
     completeBooks($a, $accountant);
     ActsInSchool::none();
     expect($routes())->toContain('ledger.books.setup');
@@ -174,6 +183,9 @@ it('refuses a switch-over date that is not the first of a month', function (): v
         // A bank account needs a name.
         ->and(refusedWith(fn () => completeBooks($a, $accountant, banks: [])))->toBe('bank_accounts.0|ledger.account.name_required')
         ->and(refusedWith(fn () => completeBooks($a, $accountant, banks: ['Bank of Bhutan', '  '])))->toBe('bank_accounts.1|ledger.account.name_required')
+        // At most MAX_BANKS at setup; more are added later.
+        ->and(refusedWith(fn () => completeBooks($a, $accountant, banks: array_map(fn (int $n): string => "Bank {$n}", range(1, CompleteBooksSetup::MAX_BANKS + 1)))))
+        ->toBe('bank_accounts.'.CompleteBooksSetup::MAX_BANKS.'|ledger.books.too_many_banks')
         ->and(LedgerAccount::query()->count())->toBe(0)
         ->and(FiscalYear::query()->count())->toBe(0)
         ->and(app(BooksSetupContract::class)->isComplete())->toBeFalse()
@@ -183,9 +195,9 @@ it('refuses a switch-over date that is not the first of a month', function (): v
     ActsInSchool::signedIn($a, $accountant);
     $screen = Livewire::test(BooksSetup::class)->set('switchOverDate', '2026-11-15')->call('next');
     $screen->assertHasErrors('switchOverDate');
-    $screen->assertSet('step', 0)->set('switchOverDate', 'not a date')->call('next');
+    $screen->assertSet('step', 'year')->set('switchOverDate', 'not a date')->call('next');
     $screen->assertHasErrors('switchOverDate');
-    $screen->assertSet('step', 0);
+    $screen->assertSet('step', 'year');
 
     // A blank bank name shows under its own field.
     Livewire::test(BooksSetup::class)
@@ -193,7 +205,25 @@ it('refuses a switch-over date that is not the first of a month', function (): v
         ->set('bankAccounts.0', ' ')
         ->call('save')
         ->assertHasErrors('bankAccounts.0');
+
+    // Something that is not text, sent in place of a name, is refused under its field, not a server error.
+    $screen = Livewire::test(BooksSetup::class)->call('next')->call('next')->set('bankAccounts.0', ['not', 'a', 'name'])->call('save');
+    $screen->assertOk();
+    $screen->assertHasErrors('bankAccounts.0');
     expect(LedgerAccount::query()->count())->toBe(0);
+});
+
+it('finishes setup but leaves the ledger off when the school admin switched it off meanwhile', function (): void {
+    [$a] = twoSchools();
+    $accountant = ActsInSchool::userWithRole($a, Role::Accountant);
+    // A school_modules row with enabled_at null, as the school admin's switch-off leaves (here before setup ends).
+    inSchool($a, fn () => SchoolModule::factory()->create(['module_key' => 'ledger', 'enabled_at' => null]));
+
+    completeBooks($a, $accountant);
+
+    expect(app(BooksSetupContract::class)->isComplete())->toBeTrue()
+        ->and(ledgerIsOn())->toBeFalse();
+    Livewire::test(BooksSetup::class)->assertSee(__('ledger.books.ledger_off'))->assertSee(__('ledger.books.ledger_off_hint'));
 });
 
 it('shows the finished setup read-only and refuses a second run', function (): void {
