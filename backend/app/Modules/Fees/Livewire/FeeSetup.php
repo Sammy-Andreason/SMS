@@ -20,6 +20,7 @@ use App\Modules\Fees\Support\FeeEnrolmentMonths;
 use App\Modules\Fees\Support\FeeEnrolmentView;
 use App\Modules\Fees\Support\FeesStartState;
 use App\Modules\Fees\Support\MonthLabels;
+use App\Modules\People\EnrolmentStatus;
 use App\Modules\People\Models\Enrolment;
 use App\Modules\School\Models\AcademicYear;
 use App\Modules\School\Models\Section;
@@ -347,6 +348,8 @@ class FeeSetup extends Component
         $section = $this->sectionModel();
         abort_unless($section !== null && Str::isUuid($enrolmentId), 404);
         $enrolment = Enrolment::query()->whereKey($enrolmentId)->with(['student', 'placements', 'academicYear'])->firstOrFail();
+        // A void enrolment is not listed, so it is not found by its id either (it has no fees, O12).
+        abort_if($enrolment->status === EnrolmentStatus::Void, 404);
         $last = $enrolment->placements->sortBy(fn ($placement): string => $placement->starts_on->toDateString())->last();
         abort_unless($last?->section_id === $section->id, 404);
 

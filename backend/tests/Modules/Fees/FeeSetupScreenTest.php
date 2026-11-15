@@ -155,6 +155,16 @@ it('sets one student\'s billing period and heads from the screen', function (): 
     $screen->call('endHead', $theirs->id)->assertNotFound();
 });
 
+it('does not open a void enrolment for editing', function (): void {
+    ['section' => $section] = FeeEnrolments::school();
+    $tashi = FeeEnrolments::enrol($section, 'Tashi');
+    app(VoidEnrolment::class)->handle($tashi);
+
+    // Still placed in the section, but void: not listed, and not found by its id either.
+    Livewire::test(FeeSetup::class)->set('section', $section->id)->call('edit', $tashi->id)->assertNotFound();
+    expect(FeeEnrolment::query()->count())->toBe(0);
+});
+
 it('says the year has no calendar yet, and offers no change', function (): void {
     ['section' => $section] = FeeEnrolments::school(calendar: false);
     FeeEnrolments::enrol($section, 'Pema');
