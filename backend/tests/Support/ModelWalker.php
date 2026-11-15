@@ -50,10 +50,12 @@ final class ModelWalker
     }
 
     /**
+     * Every concrete model under the roots, tenant or global.
+     *
      * @param  array<string, string>  $roots
      * @return list<class-string<Model>>
      */
-    private static function models(array $roots): array
+    public static function models(array $roots = self::APP): array
     {
         $models = [];
 
