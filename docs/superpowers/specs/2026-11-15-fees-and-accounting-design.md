@@ -1208,7 +1208,7 @@ Each row is a drafted rule. Please mark each **confirm** or write the correction
 | # | Rule | Default | Ask |
 |---|------|---------|-----|
 | D30 | Reminder schedule | 3, 10 and 20 days after the due date, then every 30 days while overdue. Sent at 10:00. One SMS per student, to the primary guardian (else Father, Mother, Guardian). The text names the child by first name and gives the amount. The school can change the days and the text, or switch reminders off. | Owner |
-| D31 | Who pays for SMS, and the cap | Included in the platform's price up to a monthly cap of **3 messages per active student**, counted per school and set by the platform owner. At the cap, reminders stop for the month and the accountant is told. Login codes do not count. Until the owner sets a fixed number for a school, its cap follows its roll: 3 × its active students. | Owner |
+| D31 | Who pays for SMS, and the cap | Included in the platform's price up to a monthly cap of **3 messages per active student**, counted per school and set by the platform owner. At the cap, reminders stop for the month and the accountant is told. Login codes do not count. Until the owner sets a fixed number for a school, its cap follows its roll: 3 × its active students. Counted in SMS segments, the unit a gateway bills. | Owner |
 
 ### Who may do what
 
