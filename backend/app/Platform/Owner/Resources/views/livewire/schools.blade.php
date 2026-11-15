@@ -15,7 +15,7 @@
         <div class="ui-panel flex flex-col gap-3" wire:key="sms-cap-{{ $capSchool->id }}">
             <div>
                 <h2 class="m-0 text-[15px] font-semibold">{{ __('owner.sms_cap.title') }}: {{ $capSchool->name }}</h2>
-                <p class="ui-hint m-0">{{ __('owner.sms_cap.intro', ['rate' => $capRate, 'students' => $capStudents, 'cap' => $capRate * $capStudents]) }}</p>
+                <p class="ui-hint m-0">{{ __('owner.sms_cap.intro', ['rate' => $capRate, 'students' => $capStudents, 'cap' => $capDefault]) }}</p>
             </div>
             <x-ui::form submit="saveSmsCap" :submit-label="__('owner.sms_cap.save')">
                 <x-ui::field.text name="cap" :label="__('owner.sms_cap.cap')" :hint="__('owner.sms_cap.hint')" inputmode="numeric" />

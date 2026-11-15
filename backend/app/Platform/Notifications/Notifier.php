@@ -38,12 +38,9 @@ final readonly class Notifier
      * delivery is written and SmsCapReached thrown, so the caller can stop for the month. That delivery is kept only
      * if the caller's transaction commits: catch SmsCapReached inside it (SmsCapReached).
      *
-     * @param  array<string, mixed>  $meta  the caller's context for the message; not stored (the delivery keeps no
-     *                                      text or content) and unused by the SMS channel
-     *
      * @throws SmsCapReached
      */
-    public function send(string $type, Recipient $to, string $text, array $meta = []): NotificationDelivery
+    public function send(string $type, Recipient $to, string $text): NotificationDelivery
     {
         $this->current->require();
         $notification = NotificationType::named($type);
@@ -65,8 +62,8 @@ final readonly class Notifier
         $at = $this->clock->now();
 
         [$delivery, $capped] = DB::transaction(function () use ($type, $to, $text, $segments, $cost, $at): array {
-            // Locks the month: the check and the count it allows are one step.
-            $capped = $this->usage->lockMonth($at) + $segments > $this->usage->cap();
+            // One statement meters the send within the cap, locking the month's row (SmsUsage::METER).
+            $capped = ! $this->usage->record($segments, $cost, $at, $this->usage->cap());
 
             $delivery = NotificationDelivery::query()->create([
                 'type' => $type,
@@ -83,7 +80,6 @@ final readonly class Notifier
             ]);
 
             if (! $capped) {
-                $this->usage->record($segments, $cost, $at);
                 SendSmsDelivery::dispatch($delivery->id, $text);
             }
 

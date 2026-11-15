@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Platform\Owner;
 
+use App\Platform\Database\Rows;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -23,20 +24,13 @@ final class OwnerUsage
             }
 
             $usage[$row->school_id] = [
-                'students' => self::count($row, 'students'),
-                'staff' => self::count($row, 'staff'),
-                'active_users' => self::count($row, 'active_users'),
-                'sms_sent' => self::count($row, 'sms_sent'),
+                'students' => Rows::int($row, 'students'),
+                'staff' => Rows::int($row, 'staff'),
+                'active_users' => Rows::int($row, 'active_users'),
+                'sms_sent' => Rows::int($row, 'sms_sent'),
             ];
         }
 
         return $usage;
-    }
-
-    private static function count(object $row, string $column): int
-    {
-        $value = $row->{$column} ?? 0;
-
-        return is_numeric($value) ? (int) $value : 0;
     }
 }

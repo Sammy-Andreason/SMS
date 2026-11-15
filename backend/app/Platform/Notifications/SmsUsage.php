@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace App\Platform\Notifications;
 
+use App\Platform\Database\Rows;
 use App\Platform\Money\Money;
 use App\Platform\Notifications\Contracts\ActiveStudentCount;
 use App\Platform\Settings\RequestMemo;
 use App\Platform\Tenancy\CurrentSchool;
-use App\Platform\Tenancy\Models\School;
 use App\Platform\Tenancy\SchoolClock;
 use Carbon\CarbonImmutable;
 use DateTimeInterface;
@@ -21,7 +21,7 @@ use LogicException;
  *
  * Both the meter and the cap are in SMS segments, the unit a gateway bills (a long or non-Latin text is several).
  * What counts: every SMS segment the Notifier queued, sent or failed (a gateway may charge for a failed attempt);
- * never a skipped one, and never a login code (Identity sends those itself). record() and rebuild() share that rule,
+ * never a skipped one, and never a login code (Identity sends those itself). record() and rebuild() share that rule (record() is the only meter write),
  * so a rebuild equals the meter kept send by send. The cap is remembered per school for the request or job
  * (scoped); the count never is.
  */
@@ -36,33 +36,43 @@ final class SmsUsage implements RequestMemo
         private readonly ActiveStudentCount $students,
     ) {}
 
-    /** Adds $segments and $cost to the month of $at (default now). Runs in the send transaction. */
-    public function record(int $segments, Money $cost, ?DateTimeInterface $at = null): void
+    /**
+     * Meters one send in one statement. The upsert locks the month's row until the transaction ends, so the cap
+     * check and the count it allows are one step: a second send waits for the first to commit, then checks against
+     * its count (two sends at once cannot both take the last place).
+     *
+     * @internal public for the concurrency test, whose second process runs this very statement
+     */
+    public const string METER = <<<'SQL'
+        insert into sms_usage_monthly as u (id, school_id, month, count, cost_amount, created_at, updated_at)
+        values (?, ?, ?, ?, ?, now(), now())
+        on conflict (school_id, month) do update
+            set count = u.count + excluded.count, cost_amount = u.cost_amount + excluded.cost_amount, updated_at = now()
+            where cast(? as integer) is null or u.count + excluded.count <= cast(? as integer)
+        returning id
+        SQL;
+
+    /**
+     * Adds $segments and $cost to the month of $at (default now), in the send transaction. With $cap, only if the
+     * month stays within it: false (nothing added) when it would not.
+     */
+    public function record(int $segments, Money $cost, ?DateTimeInterface $at = null, ?int $cap = null): bool
     {
-        DB::statement(
-            'insert into sms_usage_monthly as u (id, school_id, month, count, cost_amount, created_at, updated_at)
-             values (?, ?, ?, ?, ?, now(), now())
-             on conflict (school_id, month)
-             do update set count = u.count + excluded.count, cost_amount = u.cost_amount + excluded.cost_amount, updated_at = now()',
-            [(string) Str::uuid7(), $this->current->require()->id, $this->monthOf($at)->toDateString(), $segments, $cost->chhetrum],
-        );
+        if ($cap !== null && $segments > $cap) {
+            return false;
+        }
+
+        $metered = DB::select(self::METER, [
+            (string) Str::uuid7(), $this->current->require()->id, $this->monthOf($at)->toDateString(), $segments, $cost->chhetrum, $cap, $cap,
+        ]);
+
+        return $metered !== [];
     }
 
     /** The segments metered so far in the school's current month. */
     public function sentThisMonth(): int
     {
         return $this->read($this->clock->now())['count'] ?? 0;
-    }
-
-    /**
-     * The month's count with its row locked until the transaction ends, so a cap check and the send it allows are
-     * one step: two sends at once cannot both take the last place.
-     *
-     * @internal for the Notifier
-     */
-    public function lockMonth(DateTimeInterface $at): int
-    {
-        return $this->lockedRow($this->monthOf($at))['count'];
     }
 
     /**
@@ -73,12 +83,13 @@ final class SmsUsage implements RequestMemo
     {
         $school = $this->current->require();
 
-        if (! isset($this->caps[$school->id])) {
-            $fixed = School::query()->whereKey($school->id)->value('sms_monthly_cap');
-            $this->caps[$school->id] = is_int($fixed) ? $fixed : self::rate() * $this->students->current();
-        }
+        return $this->caps[$school->id] ??= $school->sms_monthly_cap ?? self::defaultCap($this->students->current());
+    }
 
-        return $this->caps[$school->id];
+    /** The cap of a school the owner has set no number for, with $students active students (D31, ruling R3). */
+    public static function defaultCap(int $students): int
+    {
+        return self::rate() * $students;
     }
 
     /** The default cap per active student (D31). */
@@ -138,7 +149,7 @@ final class SmsUsage implements RequestMemo
             [$this->monthOf($at)->toDateString()],
         );
 
-        return $row === null ? null : ['count' => self::int($row, 'count'), 'cost' => self::int($row, 'cost')];
+        return $row === null ? null : ['count' => Rows::int($row, 'count'), 'cost' => Rows::int($row, 'cost')];
     }
 
     /** @return array{count: int, cost: int} what the month's deliveries add up to (record()'s rule) */
@@ -151,7 +162,7 @@ final class SmsUsage implements RequestMemo
             [Channel::Sms->value, DeliveryStatus::SkippedCap->value, $month->setTimezone('UTC'), $month->addMonth()->setTimezone('UTC')],
         );
 
-        return ['count' => self::int($row, 'count'), 'cost' => self::int($row, 'cost')];
+        return ['count' => Rows::int($row, 'count'), 'cost' => Rows::int($row, 'cost')];
     }
 
     private function insertEmpty(CarbonImmutable $month): void
@@ -172,20 +183,5 @@ final class SmsUsage implements RequestMemo
     public function forget(): void
     {
         $this->caps = [];
-    }
-
-    /** @return array{count: int, cost: int} */
-    private function lockedRow(CarbonImmutable $month): array
-    {
-        $this->insertEmpty($month);
-
-        return $this->read($month, lock: true) ?? ['count' => 0, 'cost' => 0];
-    }
-
-    private static function int(mixed $row, string $column): int
-    {
-        $value = is_object($row) ? ($row->{$column} ?? 0) : 0;
-
-        return is_numeric($value) ? (int) $value : 0;
     }
 }

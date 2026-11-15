@@ -125,7 +125,7 @@ class Schools extends Component
     {
         return $school->sms_monthly_cap !== null
             ? (string) $school->sms_monthly_cap
-            : (string) __('owner.schools.sms_cap_default', ['cap' => SmsUsage::rate() * $this->usageOf($school)['students']]);
+            : (string) __('owner.schools.sms_cap_default', ['cap' => SmsUsage::defaultCap($this->usageOf($school)['students'])]);
     }
 
     /** Opens the cap editor for $school, holding the number the owner set (empty: the default rate). */
@@ -146,13 +146,12 @@ class Schools extends Component
         $school = School::query()->findOrFail($this->capSchoolId);
         $typed = trim($this->cap);
 
-        $saved = $this->attempt(function () use ($school, $typed): void {
-            if ($typed !== '' && preg_match('/^\d{1,9}$/D', $typed) !== 1) {
-                throw new FieldError('cap', 'owner.sms_cap.invalid');
-            }
-
-            app(SetSmsCap::class)->handle($school, $typed === '' ? null : (int) $typed);
-        });
+        // The screen only reads the number; SetSmsCap decides which numbers a cap may be.
+        $saved = $this->attempt(fn () => app(SetSmsCap::class)->handle($school, match (true) {
+            $typed === '' => null,
+            ctype_digit($typed) => (int) $typed,
+            default => throw new FieldError('cap', 'owner.sms_cap.invalid'),
+        }));
 
         if ($saved) {
             $this->cancelSmsCap();
@@ -180,7 +179,8 @@ class Schools extends Component
         return view('owner::livewire.schools', [
             'capSchool' => $editing,
             'capRate' => SmsUsage::rate(),
-            'capStudents' => $editing === null ? 0 : $this->usageOf($editing)['students'],
+            'capStudents' => $students = $editing === null ? 0 : $this->usageOf($editing)['students'],
+            'capDefault' => SmsUsage::defaultCap($students),
             'eyebrow' => 'owner.eyebrow',
             'title' => 'owner.schools.title',
             'subtitle' => 'owner.schools.subtitle',

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Platform\Modules;
 
 use App\Platform\Authorization\PermissionRegistry;
+use App\Platform\Notifications\Channel;
 use App\Platform\Settings\SettingDefinition;
 use InvalidArgumentException;
 
@@ -147,10 +148,8 @@ final readonly class ModuleManifest
 
             $channels = [];
             foreach (self::stringList($data['channels'] ?? null, $key, "notifications.{$type}.channels") as $channel) {
-                if ($channel !== 'sms' && $channel !== 'email') {
-                    throw new InvalidArgumentException("Module [{$key}] notification [{$type}] names the unknown channel [{$channel}].");
-                }
-                $channels[] = $channel;
+                $channels[] = (Channel::tryFrom($channel)
+                    ?? throw new InvalidArgumentException("Module [{$key}] notification [{$type}] names the unknown channel [{$channel}]."))->value;
             }
 
             if ($channels === []) {

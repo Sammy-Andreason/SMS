@@ -6,6 +6,7 @@ use App\Platform\Notifications\DeliveryStatus;
 use App\Platform\Notifications\Notifier;
 use App\Platform\Notifications\Recipient;
 use App\Platform\Notifications\SmsCapReached;
+use App\Platform\Notifications\SmsUsage;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
 use App\Platform\Tenancy\SchoolClock;
@@ -27,15 +28,13 @@ beforeEach(function (): void {
 function startSendHolder(School $school, string $month): RaceHolder
 {
     return RaceHolder::start('sms_cap_race_holder', <<<'PHP'
-        $pdo->prepare("insert into sms_usage_monthly as u (id, school_id, month, count, cost_amount, created_at, updated_at)
-            values (?, ?, ?, 1, 0, now(), now())
-            on conflict (school_id, month) do update set count = u.count + 1, updated_at = now()")
-            ->execute([$c['usage_id'], $c['school'], $c['month']]);
+        // SmsUsage's own statement, metering one segment within a cap of 1.
+        $pdo->prepare($c['meter'])->execute([$c['usage_id'], $c['school'], $c['month'], 1, 0, 1, 1]);
         $pdo->prepare("insert into notification_deliveries (id, school_id, type, channel, recipient_kind, recipient_id, to_value, status, segments, cost_amount, created_at, updated_at)
             values (?, ?, 'notice.reminder', 'sms', 'guardian', ?, '+97517123456', 'queued', 1, 0, now(), now())")
             ->execute([$c['delivery_id'], $c['school'], $c['recipient_id']]);
         PHP, [
-        'school' => $school->id, 'month' => $month, 'usage_id' => (string) Str::uuid7(),
+        'school' => $school->id, 'month' => $month, 'usage_id' => (string) Str::uuid7(), 'meter' => SmsUsage::METER,
         'delivery_id' => (string) Str::uuid7(), 'recipient_id' => (string) Str::uuid7(),
     ]);
 }
