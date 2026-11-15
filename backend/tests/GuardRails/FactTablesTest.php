@@ -43,9 +43,9 @@ it('gives every Fact table no update grant or the freeze trigger', function (): 
     expect(unprotectedFactTables())->toBe([]);
 });
 
-it('excuses only the two legacy insert-only tables from the insert-only trigger', function (): void {
-    // audit_events and files revoked their grants before insertOnly() existed (their migrations have run).
-    expect(SchemaInspector::LEGACY_INSERT_ONLY)->toBe(['audit_events', 'files']);
+it('excuses only the legacy insert-only table from the insert-only trigger', function (): void {
+    // audit_events revoked its grants before insertOnly() existed (its migration has run); files has the trigger now.
+    expect(SchemaInspector::LEGACY_INSERT_ONLY)->toBe(['audit_events']);
 });
 
 it('reports a Fact table the app role may update or delete (canary)', function (): void {

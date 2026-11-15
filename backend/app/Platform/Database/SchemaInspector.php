@@ -341,9 +341,9 @@ final class SchemaInspector
     /**
      * Insert-only tables made before insertOnly() existed: their migrations revoke the grants by hand and have run.
      * They have no {table}_insert_only trigger, so the table owner could still change them (the audit purge of race
-     * tests relies on that). Every new insert-only table uses the macro.
+     * tests relies on that). Every new insert-only table uses the macro; files has it since its follow-up migration.
      */
-    public const array LEGACY_INSERT_ONLY = ['audit_events', 'files'];
+    public const array LEGACY_INSERT_ONLY = ['audit_events'];
 
     /**
      * What lets rows of a Fact table change (ARCHITECTURE 3.4): a DELETE or TRUNCATE grant for the app role; an

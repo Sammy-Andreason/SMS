@@ -183,6 +183,18 @@ it('lets sms_app insert files rows but never update or delete them', function ()
     }
 
     expect(StoredFile::query()->whereKey($file->id)->value('original_name'))->toBe('r.pdf');
+
+    // The owner is refused too (files_insert_only): a stored receipt is evidence, and its sha256 proves a reprint.
+    $owner = DB::connection('pgsql_owner');
+    foreach (['update files set original_name = original_name', 'delete from files'] as $sql) {
+        $thrown = null;
+        try {
+            $owner->transaction(fn () => $owner->statement($sql));
+        } catch (QueryException $e) {
+            $thrown = $e;
+        }
+        expect($thrown?->getMessage())->toContain('files_insert_only: rows of files never change');
+    }
 });
 
 it('names a stored file by its stored type, never the extension it was uploaded with', function (string $uploaded, string $stored): void {
