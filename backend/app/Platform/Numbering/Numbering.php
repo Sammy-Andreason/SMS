@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Platform\Numbering;
 
+use App\Platform\Database\NotInTransaction;
 use App\Platform\Database\Transactions;
 use App\Platform\Tenancy\CurrentSchool;
 use Illuminate\Support\Facades\DB;
@@ -42,7 +43,7 @@ final readonly class Numbering
         }
 
         if (! Transactions::inTransaction()) {
-            throw NotInTransaction::make($counterKey);
+            throw NotInTransaction::make("Numbering::next() for [{$counterKey}]");
         }
 
         $number = DB::scalar(self::NEXT, [(string) Str::uuid7(), $this->school->require()->id, $counterKey, $scope]);

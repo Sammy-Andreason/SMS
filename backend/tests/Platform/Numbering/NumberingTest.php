@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-use App\Platform\Numbering\NotInTransaction;
+use App\Platform\Database\NotInTransaction;
 use App\Platform\Numbering\NumberFormat;
 use App\Platform\Numbering\Numbering;
 use App\Platform\Tenancy\Models\School;
@@ -57,7 +57,7 @@ it('next() outside a transaction throws', function (): void {
 
     // The test's own wrapping transaction is the baseline: at that level next() has no transaction of its own.
     expect(fn () => inSchool($school, fn () => app(Numbering::class)->next('fees.receipt', '2027')))
-        ->toThrow(NotInTransaction::class)
+        ->toThrow(NotInTransaction::class, 'Numbering::next() for [fees.receipt] runs only inside the transaction that saves its document.')
         ->and(inSchool($school, fn () => DB::table('document_counters')->count()))->toBe(0)
         ->and(Numbers::next($school))->toBe(1);
 });
