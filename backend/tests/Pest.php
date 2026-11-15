@@ -5,7 +5,6 @@ declare(strict_types=1);
 use App\Modules\Ledger\Actions\ApplyChartTemplate;
 use App\Modules\Ledger\Actions\CreateFiscalYear;
 use App\Modules\Ledger\Models\FiscalPeriod;
-use App\Modules\Ledger\Queries\ConstraintMode;
 use App\Modules\People\Actions\SaveGuardian;
 use App\Modules\People\Actions\SaveStudent;
 use App\Modules\People\Authorization\HealthAccess;
@@ -19,6 +18,7 @@ use App\Modules\School\Models\Section;
 use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Authorization\Role;
 use App\Platform\Authorization\SchoolAccess;
+use App\Platform\Database\ConstraintMode;
 use App\Platform\Database\Transactions;
 use App\Platform\Database\Violation;
 use App\Platform\Http\FieldError;
@@ -179,7 +179,7 @@ function expectViolation(Closure $write, string $constraint, bool $atCommit = fa
  */
 function runDeferredChecks(): void
 {
-    ConstraintMode::check(all: true);
+    ConstraintMode::checkAll();
 }
 
 /** Swaps the SMS gateway for a recorder. */

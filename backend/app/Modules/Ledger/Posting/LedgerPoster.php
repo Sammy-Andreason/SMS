@@ -16,9 +16,10 @@ use App\Modules\Ledger\Contracts\Side;
 use App\Modules\Ledger\JournalKind;
 use App\Modules\Ledger\Models\Journal;
 use App\Modules\Ledger\Models\JournalLine;
-use App\Modules\Ledger\Queries\ConstraintMode;
+use App\Modules\Ledger\Queries\Schema\JournalTriggers;
 use App\Modules\Ledger\Support\PeriodLock;
 use App\Platform\Authorization\AccessContext;
+use App\Platform\Database\ConstraintMode;
 use App\Platform\Database\Transactions;
 use App\Platform\Database\Violation;
 use App\Platform\Money\Money;
@@ -34,7 +35,7 @@ use Illuminate\Database\QueryException;
  * source, comes before the journal number is taken, so neither a refusal nor a replay leaves a gap. The locks, in
  * design 5.5's order: the month FOR SHARE (step 7), then the journal counter (step 8), then each line's account
  * FOR SHARE in the lines trigger (step 9). The database checks every invariant again; the balance check is run at
- * the end of each call (ConstraintMode), so a bad journal fails inside it.
+ * the end of each call (Platform\Database\ConstraintMode), so a bad journal fails inside it.
  */
 final readonly class LedgerPoster implements Poster
 {
@@ -167,7 +168,7 @@ final readonly class LedgerPoster implements Poster
             ]);
         }
 
-        ConstraintMode::check();
+        ConstraintMode::check(JournalTriggers::BALANCE);
 
         return self::ref($journal);
     }

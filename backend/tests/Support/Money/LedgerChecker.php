@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace Tests\Support\Money;
 
 use App\Modules\Ledger\Models\FiscalPeriod;
-use App\Modules\Ledger\Queries\ConstraintMode;
 use App\Modules\Ledger\Verify\LedgerVerifier;
+use App\Platform\Database\ConstraintMode;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Tests\Fixtures\Modules\FixturePosting\FixtureDocument;
@@ -26,7 +26,7 @@ final class LedgerChecker
     public static function problems(MoneyProperty $run, ?FiscalPeriod $month = null): array
     {
         try {
-            ConstraintMode::check(all: true);
+            ConstraintMode::checkAll();
         } catch (QueryException $e) {
             return ['A deferred check fails: '.$e->getMessage()];
         }
