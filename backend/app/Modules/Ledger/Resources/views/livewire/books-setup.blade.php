@@ -36,6 +36,16 @@
                     @endforeach
                 </ul>
             </section>
+            @if ($done['next'] !== [])
+                <section>
+                    <h3 class="m-0 mb-2 text-[15px]">{{ __('ledger.books.next_modules') }}</h3>
+                    <ul class="m-0 flex list-none flex-wrap gap-2 p-0">
+                        @foreach ($done['next'] as $module)
+                            <li><a href="{{ $module['url'] }}" class="ui-btn ui-btn-primary">{{ __('ledger.books.start_module', ['module' => $module['label']]) }}</a></li>
+                        @endforeach
+                    </ul>
+                </section>
+            @endif
         </section>
     @else
         <ol class="m-0 flex list-none flex-wrap gap-1 p-0" aria-label="{{ __('ledger.books.steps_label') }}">

@@ -2,7 +2,6 @@
 
 declare(strict_types=1);
 
-use App\Platform\Authorization\Role;
 use App\Platform\Identity\Models\User;
 use App\Platform\Tenancy\Models\School;
 use Illuminate\Routing\Route;
@@ -263,8 +262,10 @@ it('catches the fixture routes that skip the tenant middleware', function (): vo
 it('answers 403 or 404 to a user of another school', function (): void {
     Fixtures::enable();
     [$a, $b] = twoSchools();
-    // Each route as the role that holds its permission (the school admin, or the accountant for Books setup), in A
-    // and in B.
+    // Every switchable module on in A, so its routes answer its own user by permission, not with their 404.
+    RouteWalker::switchModulesOn($a);
+    // Each route as the role that holds its permission (the school admin, or the accountant for Books setup and
+    // fees setup), in A and in B.
     $users = [];
     $userFor = function (School $school, Route $route) use (&$users): User {
         $role = ScreenPermissions::roleWith((string) RouteWalker::permissionOf($route));
@@ -298,7 +299,15 @@ it('answers 403 or 404 to a user of another school', function (): void {
 it('answers 404 when a model parameter belongs to another school', function (): void {
     Fixtures::enable();
     [$a, $b] = twoSchools();
-    $admin = ActsInSchool::userWithRole($a, Role::SchoolAdmin);
+    // Every switchable module on in A (its routes would answer 404 for the module, not the record), and each route
+    // as the role that holds its permission, so the positive control gets past the permission check.
+    RouteWalker::switchModulesOn($a);
+    $users = [];
+    $userFor = function (Route $route) use (&$users, $a): User {
+        $role = ScreenPermissions::roleWith((string) RouteWalker::permissionOf($route));
+
+        return $users[$role->value] ??= ActsInSchool::userWithRole($a, $role);
+    };
 
     $probed = [];
     $leaks = [];
@@ -313,19 +322,20 @@ it('answers 404 when a model parameter belongs to another school', function (): 
         $probed[] = "{$method} {$route->uri()}";
 
         // Positive control: A's own record is found under A's prefix.
-        $own = RouteWalker::callAs($admin, $route, RouteWalker::pathFor($route, $a))->getStatusCode();
-        if ($own === 404) {
-            $leaks[] = "{$method} {$route->uri()} did not find school A's own record";
+        $own = RouteWalker::callAs($userFor($route), $route, RouteWalker::pathFor($route, $a))->getStatusCode();
+        if (in_array($own, [403, 404], true)) {
+            $leaks[] = "{$method} {$route->uri()} did not let its holder reach school A's own record";
         }
 
         // B's record under A's prefix: not found, as if it did not exist.
-        $response = RouteWalker::callAs($admin, $route, RouteWalker::pathFor($route, $a, $theirs));
+        $response = RouteWalker::callAs($userFor($route), $route, RouteWalker::pathFor($route, $a, $theirs));
         if (! RouteWalker::refusedWith($route, $response, 404)) {
             $leaks[] = "{$method} {$route->uri()} answered {$response->getStatusCode()} for another school's record";
         }
     }
 
-    // The fixture route with a model parameter proves the walk ran; real routes with one are probed too.
-    expect($probed)->toContain('GET api/v1/schools/{school}/fixture/things/{thing}')
+    // The fixture route with a model parameter proves the walk ran; real routes with one are probed too (a fees
+    // route among them, behind module:fees and the accountant's permission).
+    expect($probed)->toContain('GET api/v1/schools/{school}/fixture/things/{thing}', 'GET s/{school}/fees/heads/{head}/edit')
         ->and($leaks)->toBe([]);
 });

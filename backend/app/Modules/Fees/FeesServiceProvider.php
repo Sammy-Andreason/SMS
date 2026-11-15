@@ -1,0 +1,38 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Fees;
+
+use App\Modules\Fees\Ledger\FeesAccountUsage;
+use App\Modules\Fees\Models\FeeConcessionType;
+use App\Modules\Fees\Models\FeeHead;
+use App\Modules\Ledger\Contracts\ChartAccounts;
+use Illuminate\Database\Eloquent\Relations\Relation;
+use Illuminate\Support\Facades\Blade;
+use Illuminate\Support\ServiceProvider;
+use Livewire\Livewire;
+
+class FeesServiceProvider extends ServiceProvider
+{
+    public function register(): void
+    {
+        // A fee head's income and concession accounts are in use: the ledger never archives them (ArchiveAccount).
+        $this->app->tag([FeesAccountUsage::class], ChartAccounts::USAGE_TAG);
+    }
+
+    public function boot(): void
+    {
+        // The fees screens' views (`fees::livewire.*`) and components (`<x-fees::setup.tabs>`), and Livewire's name
+        // for this module's screens.
+        $this->loadViewsFrom(__DIR__.'/Resources/views', 'fees');
+        Livewire::addNamespace('fees', classNamespace: 'App\\Modules\\Fees\\Livewire');
+        Blade::anonymousComponentPath(__DIR__.'/Resources/views/components', 'fees');
+
+        // Stable audit subject names (merged into the map; never class names).
+        Relation::morphMap([
+            'fees.head' => FeeHead::class,
+            'fees.concession_type' => FeeConcessionType::class,
+        ]);
+    }
+}

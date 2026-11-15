@@ -1,0 +1,26 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Fees\Ledger;
+
+use App\Modules\Fees\Models\FeeHead;
+use App\Modules\Ledger\Contracts\AccountUsage;
+
+/**
+ * Fees' use of the ledger's accounts (tagged `ledger.account_usage`): an account is used while any fee head, archived
+ * or not, names it as its income or concession account, so ArchiveAccount refuses it (and ResetBooksSetup refuses
+ * the reset). An archived head counts, so RestoreFeeHead finds its accounts as they were.
+ *
+ * A plain read with no lock (design 5.5 rule 1): ArchiveAccount asks it while it holds the account FOR UPDATE, and
+ * SaveFeeHead holds the account FOR SHARE until its head commits, so the two never cross.
+ */
+final readonly class FeesAccountUsage implements AccountUsage
+{
+    public function usesAccount(string $accountId): bool
+    {
+        return FeeHead::query()
+            ->where(fn ($query) => $query->where('income_account_id', $accountId)->orWhere('concession_account_id', $accountId))
+            ->exists();
+    }
+}

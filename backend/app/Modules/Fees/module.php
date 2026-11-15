@@ -1,0 +1,86 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Fees\FeesServiceProvider;
+use App\Modules\Fees\Support\FeesReady;
+use App\Platform\Authorization\PermissionRegistry;
+use App\Platform\Money\RoundingMode;
+use App\Platform\Numbering\NumberFormat;
+
+// Fees (design 3.2 to 3.8; permissions and grants design 6.1, D33). Reads School and People models directly and
+// reaches the ledger only through Ledger\Contracts. Switched on by its start page (/fees/start) once Books setup is
+// complete; nothing is charged until a schedule is published and a calendar made (R2).
+$view = ['fees.status.view', 'fees.report.view'];
+$numbered = ['required', NumberFormat::rule('FY')];
+
+return [
+    'key' => 'fees',
+    'tier' => 'feature',
+    'dependsOn' => ['school', 'people', 'ledger'],
+    'permissions' => [
+        'fees.setup.manage' => 'permission.fees.setup.manage',
+        'fees.enrolment.manage' => 'permission.fees.enrolment.manage',
+        'fees.status.view' => 'permission.fees.status.view',
+        'fees.payment.record' => 'permission.fees.payment.record',
+        'fees.payment.void' => 'permission.fees.payment.void',
+        'fees.charge.adjust' => 'permission.fees.charge.adjust',
+        'fees.concession.manage' => 'permission.fees.concession.manage',
+        'fees.concession.approve' => 'permission.fees.concession.approve',
+        'fees.refund.request' => 'permission.fees.refund.request',
+        'fees.writeoff.request' => 'permission.fees.writeoff.request',
+        'fees.refund.approve' => 'permission.fees.refund.approve',
+        'fees.writeoff.approve' => 'permission.fees.writeoff.approve',
+        'fees.cancellation.approve' => 'permission.fees.cancellation.approve',
+        'fees.reminder.manage' => 'permission.fees.reminder.manage',
+        'fees.report.view' => 'permission.fees.report.view',
+    ],
+    'roleGrants' => [
+        'accountant' => [
+            'fees.setup.manage', 'fees.enrolment.manage', 'fees.status.view', 'fees.payment.record', 'fees.charge.adjust',
+            'fees.concession.manage', 'fees.refund.request', 'fees.writeoff.request', 'fees.reminder.manage', 'fees.report.view',
+        ],
+        'principal' => [
+            'fees.status.view', 'fees.payment.void', 'fees.concession.approve', 'fees.refund.approve', 'fees.writeoff.approve',
+            'fees.cancellation.approve', 'fees.report.view',
+        ],
+        'school_admin' => $view,
+        'support' => $view,
+        // Facilitator, librarian, parent and student: nothing (D33: a class facilitator does not see who has paid).
+    ],
+    'nav' => [
+        // The Fees group: one entry, the start page (switch.startRoute, so it shows while fees are off too), current
+        // on every fees page; the start page links the setup lists once fees are on.
+        ['route' => 'fees.start', 'labelKey' => 'fees.nav.fees', 'icon' => 'fees', 'permission' => 'fees.setup.manage', 'active' => 'fees.*'],
+    ],
+    'settings' => [
+        // D53: the first month the system bills; set by SwitchFeesOn (the switch-over month by default), and changed
+        // again on the start page until the first fee charge exists (ruling C1).
+        'fees.start_month' => ['type' => 'date', 'default' => null, 'nullable' => true, 'permission' => 'fees.setup.manage'],
+        // D53: a charge created late is due this many days after it is created, never already overdue.
+        'fees.late_issue_due_days' => ['type' => 'int', 'default' => 10, 'rules' => ['integer', 'between:0,90'], 'permission' => 'fees.setup.manage'],
+        // D4: no grace days.
+        'fees.grace_days' => ['type' => 'int', 'default' => 0, 'rules' => ['integer', 'between:0,90'], 'permission' => 'fees.setup.manage'],
+        // D5: a new student's plan until the office sets another.
+        'fees.default_plan' => ['type' => 'string', 'default' => 'monthly', 'rules' => ['in:monthly,half_yearly,annual'], 'permission' => 'fees.setup.manage'],
+        // D3: the month the last instalment is issued in; null is the calendar's twelfth month (CreateFeeCalendar, C3).
+        'fees.calendar.last_issue_month' => ['type' => 'int', 'default' => null, 'nullable' => true, 'rules' => ['integer', 'between:1,12'], 'permission' => 'fees.setup.manage'],
+        // D2: calculated amounts round half-up to the ngultrum.
+        'fees.rounding' => ['type' => 'string', 'default' => RoundingMode::HalfUpNgultrum->value, 'rules' => ['in:'.implode(',', array_column(RoundingMode::cases(), 'value'))], 'permission' => 'fees.setup.manage'],
+        // D28: document numbers, gapless per financial year; the receipt and refund formats are the money settings'
+        // (design 6.1, settings.money.manage), the opening balances' the accountant's (C15).
+        'fees.receipt.format' => ['type' => 'string', 'default' => 'RCT-{FY}-{000000}', 'rules' => $numbered, 'permission' => PermissionRegistry::SETTINGS_MONEY],
+        'fees.refund.format' => ['type' => 'string', 'default' => 'RF-{FY}-{000000}', 'rules' => $numbered, 'permission' => PermissionRegistry::SETTINGS_MONEY],
+        'fees.opening.format' => ['type' => 'string', 'default' => 'OPN-{FY}-{000000}', 'rules' => $numbered, 'permission' => 'fees.setup.manage'],
+        // D53: opening arrears get no SMS reminder unless the school asks (set on the start page).
+        'fees.opening_arrears_reminders' => ['type' => 'bool', 'default' => false, 'permission' => 'fees.setup.manage'],
+    ],
+    'switch' => [
+        'requires' => ['ledger'],
+        // Switches fees on the first time only (R2); after the school admin switches them off, only they switch back.
+        'setupPermission' => 'fees.setup.manage',
+        'readiness' => FeesReady::class,
+        'startRoute' => 'fees.start',
+    ],
+    'provider' => FeesServiceProvider::class,
+];

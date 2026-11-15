@@ -2,6 +2,9 @@
 
 declare(strict_types=1);
 
+use App\Modules\Fees\Livewire\ConcessionTypes\Form as ConcessionTypeForm;
+use App\Modules\Fees\Livewire\FeeHeads\Form as FeeHeadForm;
+use App\Modules\Fees\Livewire\StartFees;
 use App\Modules\Ledger\Livewire\BooksSetup;
 use App\Modules\People\Livewire\Staff\Form as StaffForm;
 use App\Modules\People\Livewire\Staff\Index as StaffIndex;
@@ -81,13 +84,17 @@ it('refuses every row action of every kit table to a role that may only view the
             $needs = $action->requiredPermission();
             $declared[$name] = $needs;
 
-            if ($needs === $view) {
+            // A screen whose route needs the action's own permission (Fees setup: fees.setup.manage, the list too)
+            // is written to by its holders only, and must be a screen no viewing permission opens: so it is probed
+            // with every staff role without the permission, the route refusing them too. A list on a view
+            // permission (School setup) keeps its own, narrower write permission, probed with its viewers.
+            if ($needs === $view && ! in_array($view, ScreenPermissions::SETUP_SCREEN_PERMISSIONS, true)) {
                 $problems[] = "{$name} needs only the permission of its screen's route [{$view}]";
 
                 continue;
             }
 
-            $viewers = ScreenPermissions::rolesWithout($needs, has: $view);
+            $viewers = $needs === $view ? ScreenPermissions::rolesWithout($needs) : ScreenPermissions::rolesWithout($needs, has: $view);
             if ($viewers === []) {
                 $problems[] = "{$name}: no staff role may view the screen without [{$needs}], so its refusal cannot be probed";
 
@@ -111,7 +118,8 @@ it('refuses every row action of every kit table to a role that may only view the
                 }
             }
 
-            ActsInSchool::signedIn($a, $admin);
+            // The positive control as one who holds the permission (the school admin, or the accountant for fees).
+            ActsInSchool::signedIn($a, screenUser($a, ScreenPermissions::roleWith($needs)));
             Livewire::test($table)->call('runRowAction', $action->key, $rowId, 'a reason long enough')->assertNotFound();
 
             $checked[] = $name;
@@ -129,6 +137,10 @@ it('refuses every row action of every kit table to a role that may only view the
             'AcademicYears.reopen' => 'school.year.reopen',
             'Classes.archive' => 'school.class.manage',
             'Classes.restore' => 'school.class.manage',
+            'ConcessionTypes.archive' => 'fees.setup.manage',
+            'ConcessionTypes.restore' => 'fees.setup.manage',
+            'FeeHeads.archive' => 'fees.setup.manage',
+            'FeeHeads.restore' => 'fees.setup.manage',
             'Sections.void' => 'school.class.manage',
             'Staff.archive' => 'people.staff.manage',
             'Staff.restore' => 'people.staff.manage',
@@ -183,6 +195,9 @@ it('refuses mount and save on every form screen without its permission', functio
 
     // Pinned, as the row actions' are: a new form is added here with the permission its Action is written under.
     expect($checked)->toBe([
+        ConcessionTypeForm::class => 'fees.setup.manage',
+        FeeHeadForm::class => 'fees.setup.manage',
+        StartFees::class => 'fees.setup.manage',
         BooksSetup::class => 'ledger.setup.manage',
         StaffForm::class => 'people.staff.manage',
         ChangeSectionForm::class => 'people.student.manage',

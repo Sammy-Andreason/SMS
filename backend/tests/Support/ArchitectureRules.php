@@ -100,7 +100,8 @@ final class ArchitectureRules
      * A module imports another only through Contracts\ or Events\, and only if it declares the dependency. A
      * declared core module (manifest tier 'core') may also be read directly: its Models\ classes and the enums at
      * its root (ARCHITECTURE 1.2: "every feature module may read their models directly"). Its Actions and other
-     * internals stay off limits. Reading is all this gives: writes go through the owning module's Actions, which
+     * internals stay off limits. A module's Database\Factories may name a declared module's factories (not its
+     * models), to make the rows its own rows point at. Reading is all this gives: writes go through the owning module's Actions, which
      * crossModuleWrites checks as far as source text can show and review checks for the rest.
      *
      * @param  list<array{key: string, namespace: string, directory: string, dependsOn: list<string>, tier?: string}>  $modules
@@ -113,6 +114,9 @@ final class ArchitectureRules
         foreach ($modules as $module) {
             foreach (SourceFile::in([$module['directory']]) as $file) {
                 $reported = [];
+                // A factory makes the rows its own rows hang off through the owning module's factory (a fee head's
+                // income account, by the ledger's), never its model: so one factory may name another's.
+                $inFactories = str_contains($file->path, '/Database/Factories/');
 
                 foreach ($file->references() as $reference) {
                     $other = self::moduleOf($reference['name'], $modules);
@@ -125,7 +129,8 @@ final class ArchitectureRules
 
                     $inside = substr($reference['name'], strlen($other['namespace']) + 1);
                     $public = in_array(explode('\\', $inside)[0], ['Contracts', 'Events'], true)
-                        || self::isReadableCoreClass($reference['name'], $other);
+                        || self::isReadableCoreClass($reference['name'], $other)
+                        || ($inFactories && str_starts_with($inside, 'Database\\Factories\\'));
 
                     if (! in_array($other['key'], $module['dependsOn'], true)) {
                         $problems[] = "{$file->path}:{$reference['line']} module [{$module['key']}] uses [{$reference['name']}] but does not declare a dependency on [{$other['key']}]";

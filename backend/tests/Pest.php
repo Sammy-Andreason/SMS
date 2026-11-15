@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\Ledger\Actions\ApplyChartTemplate;
+use App\Modules\Ledger\Actions\CompleteBooksSetup;
 use App\Modules\Ledger\Actions\CreateFiscalYear;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\People\Actions\SaveGuardian;
@@ -435,6 +436,20 @@ function booksOf(School $school): array
         FiscalPeriod::query()->where('starts_on', '2027-01-01')->firstOrFail(),
         FiscalPeriod::query()->where('starts_on', '2027-02-01')->firstOrFail(),
     ];
+}
+
+/**
+ * $school with Books setup complete as its accountant would finish it (financial year from 1 January 2026, switched
+ * over on 1 November 2026, the ledger on), with that accountant signed in; for the fees tests. Needs a test clock in
+ * November 2026 (the switch-over date is bounded by today).
+ */
+function feesBooksOf(School $school): User
+{
+    $accountant = ActsInSchool::userWithRole($school, Role::Accountant);
+    ActsInSchool::signedIn($school, $accountant);
+    app(CompleteBooksSetup::class)->handle(CarbonImmutable::parse('2026-01-01'), CarbonImmutable::parse('2026-11-01'), ['Bank of Bhutan']);
+
+    return $accountant;
 }
 
 /**

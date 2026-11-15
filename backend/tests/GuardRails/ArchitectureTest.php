@@ -101,6 +101,7 @@ it('catches the undeclared import in the Bad fixture module', function (): void 
         'Actions/ReachesIntoGood.php uses ThingKind',
         'Actions/ReachesIntoGood.php uses ThingRules',
         'BadServiceProvider.php uses Models\\Thing',
+        'Database/Factories/BadThingFactory.php uses Database\\Factories\\ThingFactory',
         'Database/Factories/BadThingFactory.php uses Models\\Thing',
         'Models/BadThing.php uses Models\\Thing',
     ]);
@@ -207,6 +208,10 @@ it('reports writes to another module\'s model, declared core or not, except from
 it('still refuses a feature module\'s models, even when declared', function (): void {
     $modules = withTiers(withDependencies(fixtureModules(), [1 => ['good']]), [0 => 'feature']);
 
+    // A factory may name the declared module's factory, not its model.
+    $findings = fixtureFindings(ArchitectureRules::moduleImports($modules));
+    expect($findings)->toContain('Database/Factories/BadThingFactory.php uses Models\\Thing');
+    expect(in_array('Database/Factories/BadThingFactory.php uses Database\\Factories\\ThingFactory', $findings, true))->toBeFalse();
     expect(implode("\n", ArchitectureRules::moduleImports($modules)))->toContain('not under Contracts\\ or Events\\')
         ->and(ArchitectureRules::modelsStayInModule($modules))->toHaveCount(1);
 });

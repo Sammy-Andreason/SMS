@@ -12,7 +12,9 @@ use App\Modules\Ledger\Models\FiscalYear;
 use App\Modules\Ledger\Models\LedgerAccount;
 use App\Platform\Http\FieldError;
 use App\Platform\Http\FieldInput;
+use App\Platform\Modules\ModuleList;
 use App\Platform\Settings\SchoolModules;
+use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
 use App\Platform\Ui\Forms\HandlesFieldErrors;
 use App\Platform\Ui\Forms\RequiresPermission;
@@ -28,7 +30,9 @@ use Livewire\Component;
  * default); the chart the template will create; the bank account's name (D44), more banks if any, beside Cash on
  * hand and Petty cash. Next checks the dates (CompleteBooksSetup::checkDates); nothing is written until the last
  * step's confirm (CompleteBooksSetup, one transaction, then the ledger switched on). Once setup is complete the page
- * shows what was set, read-only. ledger.setup.manage, re-checked on every write.
+ * shows what was set, read-only, and links the start page of each module that needs the ledger (its manifest's
+ * `switch.startRoute`, for whoever holds its setup permission; Fees' `/fees/start`, plan note N1), without knowing
+ * the modules. ledger.setup.manage, re-checked on every write.
  */
 #[Layout('ui::layouts.school')]
 class BooksSetup extends Component
@@ -188,7 +192,7 @@ class BooksSetup extends Component
     /**
      * What setup made, read back.
      *
-     * @return array{switchOver: string, years: list<array{name: string, from: string, to: string}>, accounts: int, money: list<array{code: string, name: string}>, ledger: 'on'|'off'}
+     * @return array{switchOver: string, years: list<array{name: string, from: string, to: string}>, accounts: int, money: list<array{code: string, name: string}>, ledger: 'on'|'off', next: list<array{label: string, url: string}>}
      */
     private function done(): array
     {
@@ -207,7 +211,30 @@ class BooksSetup extends Component
             'accounts' => LedgerAccount::query()->count(),
             'money' => $money,
             'ledger' => app(SchoolModules::class)->isOn('ledger') ? 'on' : 'off',
+            'next' => $this->nextModules(),
         ];
+    }
+
+    /**
+     * The modules that need the ledger and have a start page the user may open, from the manifests: each one's name
+     * (`<key>.module.name`) and the link to its start route.
+     *
+     * @return list<array{label: string, url: string}>
+     */
+    private function nextModules(): array
+    {
+        $school = app(CurrentSchool::class)->require();
+        $next = [];
+        foreach (app(ModuleList::class)->switchable() as $manifest) {
+            $switch = $manifest->switch;
+            if ($switch === null || $switch->startRoute === null || ! in_array('ledger', $switch->requires, true)
+                || ($switch->setupPermission !== null && ! $this->may($switch->setupPermission))) {
+                continue;
+            }
+            $next[] = ['label' => __("{$manifest->key}.module.name"), 'url' => route($switch->startRoute, ['school' => $school])];
+        }
+
+        return $next;
     }
 
     /** @return array<int, string> month number => its name (the select sends the number as a string) */

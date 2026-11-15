@@ -31,9 +31,10 @@ it('grants facilitator app.sections.view and denies people.staff.manage', functi
 
 it('maps every role exactly as Stage 1 specifies', function (): void {
     // The ledger's views go to the school admin and support too (D33); its work to the accountant, and its approvals
-    // and the powers that undo something to the principal.
+    // and the powers that undo something to the principal. Fees likewise (D33, design 6.1): the school admin and
+    // support see fee status and reports; the accountant records and prepares; the principal approves and voids late.
     $admin = [
-        'ledger.journal.view', 'ledger.report.view', 'people.enrolment.promote', 'people.staff.manage', 'people.staff.view', 'people.student.health.view',
+        'fees.report.view', 'fees.status.view', 'ledger.journal.view', 'ledger.report.view', 'people.enrolment.promote', 'people.staff.manage', 'people.staff.view', 'people.student.health.view',
         'people.student.import', 'people.student.manage', 'people.student.partnership.view', 'people.student.readmit', 'people.student.view', 'platform.files.download', 'platform.support.manage',
         'school.class.manage', 'school.section.edit_closed', 'school.structure.view', 'school.subject.manage',
         'school.year.manage', 'school.year.reopen', 'settings.modules.manage', 'settings.money.manage', 'settings.school.manage',
@@ -41,8 +42,8 @@ it('maps every role exactly as Stage 1 specifies', function (): void {
 
     expect(registry()->map())->toBe([
         'school_admin' => $admin,
-        'principal' => ['ledger.budget.approve', 'ledger.control.override', 'ledger.journal.view', 'ledger.period.reopen', 'ledger.report.view', 'people.staff.view', 'people.student.health.view', 'people.student.partnership.view', 'people.student.view', 'platform.files.download', 'school.structure.view', 'settings.money.manage'],
-        'accountant' => ['ledger.budget.manage', 'ledger.journal.post', 'ledger.journal.view', 'ledger.period.close', 'ledger.report.view', 'ledger.setup.manage', 'platform.files.download', 'school.structure.view'],
+        'principal' => ['fees.cancellation.approve', 'fees.concession.approve', 'fees.payment.void', 'fees.refund.approve', 'fees.report.view', 'fees.status.view', 'fees.writeoff.approve', 'ledger.budget.approve', 'ledger.control.override', 'ledger.journal.view', 'ledger.period.reopen', 'ledger.report.view', 'people.staff.view', 'people.student.health.view', 'people.student.partnership.view', 'people.student.view', 'platform.files.download', 'school.structure.view', 'settings.money.manage'],
+        'accountant' => ['fees.charge.adjust', 'fees.concession.manage', 'fees.enrolment.manage', 'fees.payment.record', 'fees.refund.request', 'fees.reminder.manage', 'fees.report.view', 'fees.setup.manage', 'fees.status.view', 'fees.writeoff.request', 'ledger.budget.manage', 'ledger.journal.post', 'ledger.journal.view', 'ledger.period.close', 'ledger.report.view', 'ledger.setup.manage', 'platform.files.download', 'school.structure.view'],
         'facilitator' => ['app.sections.view', 'people.student.view', 'platform.files.download', 'school.structure.view'],
         'librarian' => ['platform.files.download', 'school.structure.view'],
         'parent' => ['app.children.view'],
@@ -63,6 +64,10 @@ it('maps every role exactly as Stage 1 specifies', function (): void {
         'settings.modules.manage', 'settings.money.manage', 'settings.school.manage', 'platform.files.download',
         'ledger.setup.manage', 'ledger.journal.view', 'ledger.report.view', 'ledger.journal.post', 'ledger.control.override',
         'ledger.period.close', 'ledger.period.reopen', 'ledger.budget.manage', 'ledger.budget.approve',
+        'fees.setup.manage', 'fees.enrolment.manage', 'fees.status.view', 'fees.payment.record', 'fees.payment.void',
+        'fees.charge.adjust', 'fees.concession.manage', 'fees.concession.approve', 'fees.refund.request',
+        'fees.writeoff.request', 'fees.refund.approve', 'fees.writeoff.approve', 'fees.cancellation.approve',
+        'fees.reminder.manage', 'fees.report.view',
     ]);
 });
 
