@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\Ledger\Actions\ClosePeriod;
+use App\Modules\Ledger\Actions\CreateFiscalYear;
 use App\Modules\Ledger\Actions\ReopenPeriod;
 use App\Modules\Ledger\Contracts\Finding;
 use App\Modules\Ledger\Contracts\PartyKind;
@@ -11,6 +12,7 @@ use App\Modules\Ledger\Contracts\Side;
 use App\Modules\Ledger\Jobs\VerifyLedgerJob;
 use App\Modules\Ledger\JournalKind;
 use App\Modules\Ledger\Models\FiscalPeriod;
+use App\Modules\Ledger\Models\FiscalYear;
 use App\Modules\Ledger\Models\Journal;
 use App\Modules\Ledger\Models\JournalLine;
 use App\Modules\Ledger\Models\LedgerPeriodEvent;
@@ -402,6 +404,30 @@ it('verify reports a line on accumulated surplus outside an opening journal or t
     });
 });
 
+it('verify reports a journal dated outside its month, or of a month of another year, which only the owner can write', function (): void {
+    ChecksBooksAfterEach::leaveUnchecked('runs on the owner connection, in a transaction of its own that is rolled back');
+
+    asOwnerPastTriggers([['journals', 'journals_period']], function (Closure $disableTriggers): void {
+        booksOf(School::factory()->create());
+        $january = monthOf('2027-01-01');
+        app(CreateFiscalYear::class)->handle(CarbonImmutable::parse('2028-01-01'));
+        $nextYear = FiscalYear::query()->where('name', '2028')->sole();
+        Postings::post(Postings::charge((string) Str::uuid7(), 100, '2027-01-31'));
+        expect(verifyFindings())->toBe([]);
+
+        $disableTriggers();
+        $outside = Postings::handWritten($january, [['1010', 100, 0], ['4090', 0, 100]], ['entry_date' => '2027-02-01']);
+        $before = Postings::handWritten($january, [['1010', 100, 0], ['4090', 0, 100]], ['entry_date' => '2026-12-31']);
+        $otherYear = Postings::handWritten($january, [['1010', 100, 0], ['4090', 0, 100]], ['fiscal_year_id' => $nextYear->id], numbered: false);
+
+        expect(array_values(array_filter(verifyFindings(), fn (string $line): bool => str_starts_with($line, 'ledger.verify.misdated'))))->toEqualCanonicalizing([
+            "ledger.verify.misdated: Journal {$outside->journal_no} is dated 1 February 2027, outside its month (January 2027) or of a month of another year.",
+            "ledger.verify.misdated: Journal {$before->journal_no} is dated 31 December 2026, outside its month (January 2027) or of a month of another year.",
+            "ledger.verify.misdated: Journal {$otherYear->journal_no} is dated 1 January 2027, outside its month (January 2027) or of a month of another year.",
+        ])->and(array_filter(verifyFindings(monthOf('2027-02-01')), fn (string $line): bool => str_starts_with($line, 'ledger.verify.misdated')))->toBe([]);
+    });
+});
+
 it('the command exits non-zero on a finding', function (): void {
     ChecksBooksAfterEach::leaveUnchecked('the fixture subledger disagrees with the books on purpose');
     $school = verifyBooks();
@@ -418,14 +444,20 @@ it('the command exits non-zero on a finding', function (): void {
         ->toContain("[fixture.receivable_per_student] Student {$student} owes 0 by the fixture's record, 1400000 on Fees receivable.");
 });
 
-it('the nightly job writes ledger.verify.failed to the audit log when the books are wrong, and nothing when right', function (): void {
+it('the nightly job writes ledger.verify.failed to the audit log when the books are wrong, and ledger.verify.passed when right', function (): void {
     ChecksBooksAfterEach::leaveUnchecked('the fixture subledger disagrees with the books on purpose');
     $school = verifyBooks();
     $student = (string) Str::uuid7();
     Postings::post(Postings::charge($student, 1_400_000));
 
+    // A passing run leaves its time where the accountant's "last verified" (L2) can read it: the audit log.
+    Carbon::setTestNow(CarbonImmutable::parse('2027-03-01 20:00:00'));
     VerifyLedgerJob::dispatchSync();
-    expect(inSchool($school, fn (): int => AuditEvent::query()->where('action', VerifyLedgerJob::FAILED)->count()))->toBe(0);
+    $passed = inSchool($school, fn (): AuditEvent => AuditEvent::query()->where('action', VerifyLedgerJob::PASSED)->sole());
+    expect(inSchool($school, fn (): int => AuditEvent::query()->where('action', VerifyLedgerJob::FAILED)->count()))->toBe(0)
+        ->and($passed->occurred_at->toDateTimeString())->toBe('2027-03-01 20:00:00')
+        ->and($passed->after)->toBe(['journals' => 1]);
+    Carbon::setTestNow();
 
     FixtureSubledger::install()->owed[$student] = 0;
     VerifyLedgerJob::dispatchSync();

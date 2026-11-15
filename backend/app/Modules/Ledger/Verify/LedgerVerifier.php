@@ -16,7 +16,7 @@ use Illuminate\Contracts\Container\Container;
 /**
  * ledger:verify (design 5.1, 10.2): checks the current school's books again, from the posted rows, apart from the
  * database's own triggers. Every journal balances and adds up to its total, with two lines or more; the debits and
- * credits of the books are equal; every line's account takes postings and its party fits the account; only an opening journal, or its reversal, posts
+ * credits of the books are equal; every journal is dated inside its month, of its year; every line's account takes postings and its party fits the account; only an opening journal, or its reversal, posts
  * accumulated surplus; the journals of
  * each financial year are exactly the numbers handed out for it; no journal went into a month closed when it was
  * posted; none is dated before the switch-over date (or posted with none); every reversal mirrors its journal; and every module's subledger ties to its control account (each
@@ -50,11 +50,19 @@ final readonly class LedgerVerifier
             }
         }
 
+        foreach (VerifyQueries::misdatedJournals($periodId) as $row) {
+            $findings[] = self::finding('ledger.verify.misdated', [
+                ...$row,
+                'date' => self::date($row['date']),
+                'month' => CarbonImmutable::parse((string) $row['month'])->translatedFormat('F Y'),
+            ]);
+        }
+
         $switchOver = $this->books->switchOverDate();
         foreach (VerifyQueries::beforeSwitchOver($periodId, $switchOver?->toDateString()) as $row) {
             $findings[] = self::finding('ledger.verify.before_switch_over', [
                 ...$row,
-                'date' => CarbonImmutable::parse((string) $row['date'])->translatedFormat('j F Y'),
+                'date' => self::date($row['date']),
                 'switch_over' => $switchOver?->translatedFormat('j F Y') ?? (string) __('ledger.verify.no_switch_over'),
             ]);
         }
@@ -68,6 +76,12 @@ final readonly class LedgerVerifier
         }
 
         return new VerifyResult($findings);
+    }
+
+    /** A Y-m-d date of a finding's row, as the message shows it. */
+    private static function date(int|string $date): string
+    {
+        return CarbonImmutable::parse((string) $date)->translatedFormat('j F Y');
     }
 
     /**

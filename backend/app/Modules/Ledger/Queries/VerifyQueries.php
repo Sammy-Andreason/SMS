@@ -128,6 +128,23 @@ final class VerifyQueries
     }
 
     /**
+     * Journals whose entry date lies outside their month, or whose month is of another financial year than theirs
+     * (the journals trigger refuses both at the insert; this finds one that got past it).
+     *
+     * @return list<array<string, int|string>> journal, date (Y-m-d), month (its first day, Y-m-d)
+     */
+    public static function misdatedJournals(?string $periodId): array
+    {
+        return self::rows("
+            select j.journal_no as journal, to_char(j.entry_date, 'YYYY-MM-DD') as date, to_char(p.starts_on, 'YYYY-MM-DD') as month
+            from scope, journals j
+            join fiscal_periods p on p.id = j.fiscal_period_id and p.school_id = j.school_id
+            where ".self::IN_SCOPE.'
+                and (j.entry_date < p.starts_on or j.entry_date > p.ends_on or p.fiscal_year_id <> j.fiscal_year_id)
+            order by j.journal_no', $periodId);
+    }
+
+    /**
      * Lines on accumulated surplus (the account with JournalTriggers::ACCUMULATED_SURPLUS) whose journal is neither an
      * opening one nor the reversal of one (N11). The Poster and the lines trigger refuse each; this finds one that got
      * past them.

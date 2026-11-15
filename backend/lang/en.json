@@ -864,6 +864,7 @@
     "ledger.verify.numbering_gap": "Journal numbers of :year have a gap: :numbered numbers given out, :journals journals numbered :lowest to :highest.",
     "ledger.verify.posted_while_closed": "Journal :journal was posted while its month was closed.",
     "ledger.verify.bad_reversal": "Journal :journal does not mirror the journal it reverses, :reverses.",
+    "ledger.verify.misdated": "Journal :journal is dated :date, outside its month (:month) or of a month of another year.",
     "ledger.verify.before_switch_over": "Journal :journal is dated :date, before the switch-over date (:switch_over).",
     "ledger.verify.no_switch_over": "not set",
     "ledger.verify.passed": "The books check out.",
