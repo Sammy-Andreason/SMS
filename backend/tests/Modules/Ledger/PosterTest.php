@@ -74,7 +74,10 @@ it('post outside a transaction throws', function (): void {
     posterBooks();
     $request = Postings::charge((string) Str::uuid7(), 100);
 
-    expect(fn () => app(Poster::class)->post($request))->toThrow(NotInTransaction::class, 'Poster::post() runs only inside the transaction');
+    expect(fn () => app(Poster::class)->post($request))->toThrow(NotInTransaction::class, 'Poster::post() runs only inside the transaction')
+        // Before any refusal: a request the books would refuse is still told about the transaction first.
+        ->and(fn () => app(Poster::class)->post(Postings::request([])))->toThrow(NotInTransaction::class, 'Poster::post() runs only inside the transaction')
+        ->and(fn () => app(Poster::class)->post(Postings::charge((string) Str::uuid7(), 100, '2030-01-01')))->toThrow(NotInTransaction::class, 'Poster::post()');
 
     $posted = Postings::post($request);
     expect(fn () => app(Poster::class)->reverse($posted, null, 'Entered twice', 'voided'))->toThrow(NotInTransaction::class, 'Poster::reverse() runs only inside the transaction');
@@ -413,7 +416,7 @@ it('leaves a line on an account the database refuses to the database', function 
     expect($thrown === null ? null : Violation::constraint($thrown))->toBe('journal_lines_account_archived');
 });
 
-it('replays a posting only while its month is open and its mappings are live', function (): void {
+it('replays a posting only while its month is open', function (): void {
     [, $january] = posterBooks();
     $request = Postings::charge((string) Str::uuid7(), 100, '2027-01-20');
     Postings::post($request);

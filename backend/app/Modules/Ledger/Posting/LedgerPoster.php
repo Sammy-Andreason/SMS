@@ -56,6 +56,8 @@ final readonly class LedgerPoster implements Poster
 
     public function post(PostingRequest $request): JournalRef
     {
+        Transactions::requireTransaction('Poster::post()');
+
         return $this->write($request, JournalKind::from($request->kind->value), null, 'Poster::post()');
     }
 
@@ -101,14 +103,11 @@ final readonly class LedgerPoster implements Poster
         ), JournalKind::Reversal, $original, 'Poster::reverse()');
     }
 
-    /**
-     * $caller names the call when PeriodLock finds no transaction: post() asks no sooner, since the refusals and
-     * reads before the lock change nothing; reverse() asks first, as its replay returns before any lock.
-     */
+    /** $caller names the public call, for the period lock. */
     private function write(PostingRequest $request, JournalKind $kind, ?Journal $reverses, string $caller): JournalRef
     {
         // The total is the debits; which side is counted cannot be seen, since the lines check refuses at this call
-        // any request whose two sides differ, under the same constraint either way.
+        // any request whose two sides differ, under the same constraint either way, and the one-sided check is symmetric.
         $debits = array_filter($request->lines, fn (PostingLine $line): bool => $line->side === Side::Debit); // @pest-mutate-ignore: IdenticalToNotIdentical
         if ($debits === [] || count($debits) === count($request->lines)) {
             throw new PostingRefused('ledger.posting_one_sided');
@@ -116,8 +115,9 @@ final readonly class LedgerPoster implements Poster
 
         $accountIds = $this->accountIds($request->lines);
 
-        // Only an opening journal carries the old books' surplus, and only the reversal of one takes it back.
-        if (! $kind->mayPostSurplus($reverses?->kind) && in_array($this->chart->idForSystemKey(self::ACCUMULATED_SURPLUS), $accountIds)) {
+        // Only an opening journal carries the old books' surplus, and only the reversal of one takes it back. The
+        // operands are uuid strings or null, which compare alike loosely or strictly.
+        if (! $kind->mayPostSurplus($reverses?->kind) && in_array($this->chart->idForSystemKey(self::ACCUMULATED_SURPLUS), $accountIds, true)) { // @pest-mutate-ignore: TrueToFalse
             throw new PostingRefused('ledger.surplus_opening_only');
         }
 

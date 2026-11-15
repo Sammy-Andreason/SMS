@@ -22,7 +22,7 @@ interface Poster
      * a race for the same source lost to another caller (`ledger.posted_meanwhile`).
      *
      * A replay returns the journal only while the request would still be posted: the refusals come first, so once
-     * its month is closed or a mapping archived the same request is refused. A caller's own idempotency (by its
+     * its month is closed the same request is refused (a posted account is never archived, so its mapping stays live). A caller's own idempotency (by its
      * document's id or status, design 5.3) comes before it posts. A source reversed is posted again only under a new
      * source event (`recorded#2`): its first key is used for good.
      */

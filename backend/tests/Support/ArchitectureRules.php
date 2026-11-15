@@ -41,6 +41,9 @@ final class ArchitectureRules
     private const array JOURNAL_CLASSES = ['App\\Modules\\Ledger\\Models\\Journal', 'App\\Modules\\Ledger\\Models\\JournalLine'];
 
     /** The posting contract and its one implementation. */
+    /** The Ledger module, whose own provider binds the Poster. */
+    private const string POSTER_HOME = 'app/Modules/Ledger/';
+
     private const array POSTER_CLASSES = ['App\\Modules\\Ledger\\Contracts\\Poster', 'App\\Modules\\Ledger\\Posting\\LedgerPoster'];
 
     /** The only files outside Platform\Identity that may name those tables (the list of global tables). */
@@ -763,8 +766,9 @@ final class ArchitectureRules
 
     /**
      * The Poster is called by Actions only (ARCHITECTURE 4.3): never from Http or Livewire code (thinEntryPoints says
-     * so too), never from app/Providers, and never from a listener (a Listeners directory, a class named *Listener,
-     * or any file that registers one with Event::listen, such as a closure in a module's provider), since a listener runs
+     * so too), never from a provider (app/Providers or any *ServiceProvider but the Ledger's own, which binds it), and
+     * never from a listener (a Listeners directory, a class named *Listener, or any file that registers one: Event::listen
+     * or ::subscribe, ->listen on a dispatcher variable or on app('events')), since a listener runs
      * apart from the transaction of the document it heard about, or after it, so money could move without its
      * journal or a journal post without its document.
      *
@@ -777,12 +781,13 @@ final class ArchitectureRules
 
         foreach ($files as $file) {
             $segments = explode('/', $file->path);
-            $registersListener = array_any($file->staticCalls(), fn (array $call): bool => $call['class'] === 'Illuminate\\Support\\Facades\\Event' && $call['method'] === 'listen');
+            $registersListener = array_any($file->staticCalls(), fn (array $call): bool => $call['class'] === 'Illuminate\\Support\\Facades\\Event' && in_array($call['method'], ['listen', 'subscribe'], true))
+                || array_any($file->chainedCalls(), fn (array $call): bool => $call['method'] === 'listen' && in_array($call['root'], ['variable', 'function:app', 'function:resolve'], true));
             $place = match (true) {
                 in_array('Http', $segments, true) => 'Http',
                 in_array('Livewire', $segments, true) => 'Livewire',
                 in_array('Listeners', $segments, true), str_ends_with($file->path, 'Listener.php'), $registersListener => 'a listener',
-                str_starts_with($file->path, 'app/Providers/') => 'a provider',
+                (str_starts_with($file->path, 'app/Providers/') || str_ends_with($file->path, 'ServiceProvider.php')) && ! str_starts_with($file->path, self::POSTER_HOME) => 'a provider',
                 default => null,
             };
 

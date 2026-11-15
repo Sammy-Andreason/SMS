@@ -742,6 +742,13 @@ it('calls the Poster from Actions, never from Http, Livewire or a listener', fun
         // A provider, and any file that registers a listener, are listeners' places too.
         SourceFile::snippet('app/Providers/AppServiceProvider.php', 'namespace App\Providers; '.$use),
         SourceFile::snippet('app/Modules/Fees/FeesServiceProvider.php', 'namespace App\Modules\Fees; use Illuminate\Support\Facades\Event; class P { function boot() { Event::listen("x", fn (\App\Modules\Ledger\Contracts\Poster $p) => $p); } }'),
+        // Any module's provider, though it registers no listener; the Ledger's own binds the contract and may.
+        SourceFile::snippet('app/Modules/Payables/PayablesServiceProvider.php', 'namespace App\Modules\Payables; '.$use),
+        SourceFile::snippet('app/Modules/Ledger/LedgerServiceProvider.php', 'namespace App\Modules\Ledger; '.$use),
+        // Every way of registering a listener: a subscriber, the dispatcher in a variable, or from the container.
+        SourceFile::snippet('app/Modules/Fees/Support/Subscribe.php', 'namespace App\Modules\Fees\Support; use Illuminate\Support\Facades\Event; class S { function f() { Event::subscribe(Poster::class); } } use App\Modules\Ledger\Contracts\Poster;'),
+        SourceFile::snippet('app/Modules/Fees/Support/Dispatcher.php', 'namespace App\Modules\Fees\Support; class D { function f($events) { $events->listen("x", fn (\App\Modules\Ledger\Contracts\Poster $p) => $p); } }'),
+        SourceFile::snippet('app/Modules/Fees/Support/Container.php', 'namespace App\Modules\Fees\Support; class C { function f() { app("events")->listen("x", fn (\App\Modules\Ledger\Contracts\Poster $p) => $p); } }'),
         // An Action posts.
         SourceFile::snippet('app/Modules/Fees/Actions/RecordPayment.php', 'namespace App\Modules\Fees\Actions; '.$use),
     ]);
@@ -753,6 +760,10 @@ it('calls the Poster from Actions, never from Http, Livewire or a listener', fun
         'app/Modules/Fees/Support/ChargeListener.php:1 calls the Poster from a listener; post from an Action',
         'app/Providers/AppServiceProvider.php:1 calls the Poster from a provider; post from an Action',
         'app/Modules/Fees/FeesServiceProvider.php:1 calls the Poster from a listener; post from an Action',
+        'app/Modules/Payables/PayablesServiceProvider.php:1 calls the Poster from a provider; post from an Action',
+        'app/Modules/Fees/Support/Subscribe.php:1 calls the Poster from a listener; post from an Action',
+        'app/Modules/Fees/Support/Dispatcher.php:1 calls the Poster from a listener; post from an Action',
+        'app/Modules/Fees/Support/Container.php:1 calls the Poster from a listener; post from an Action',
     ]);
 });
 
