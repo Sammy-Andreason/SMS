@@ -544,16 +544,17 @@ final class ArchitectureRules
         return $problems;
     }
 
-    /** Where money rules are written: any module's Posting or Calculation directory. */
-    public const string MONEY_RULE_PATHS = '#^app/Modules/[^/]+/(Posting|Calculation)/#';
+    /** Where money rules are written: any Posting or Calculation directory (as in MONEY_PATHS). */
+    public const string MONEY_RULE_PATHS = '#^app/.*/(Posting|Calculation)/#';
 
     /** The only numbers a money rule may write: nothing, one, and a hundred (a percentage). */
     private const array ALLOWED_LITERALS = [0, 1, 100];
 
     /**
      * No numeric literal but 0, 1 and 100 in `*\Calculation` and `*\Posting` (plan Global Constraints, "defaults
-     * are data"): every D-number default (months, days, rates, places) reaches a rule as an input, from a setting, a
-     * template row or a seed, never as a number written into it.
+     * are data"), and no numeric string but '0', '1' and '100' (a rate is a decimal string): every D-number default
+     * (months, days, rates, places) reaches a rule as an input, from a setting, a template row or a seed, never as a
+     * number written into it.
      *
      * @param  list<SourceFile>  $files
      * @return list<string>

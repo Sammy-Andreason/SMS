@@ -869,11 +869,12 @@ it('bans numeric literals other than 0, 1 and 100 in Calculation and Posting', f
     expect(ArchitectureRules::numericLiteralsInMoneyRules(appFiles()))->toBe([]);
 
     // A default is data (a setting, a template row or a seed), never a number written into a rule: 12 months, 10
-    // days, 6 places. Zero, one and a hundred (a percentage) stay; so does a negative one, which is the literal 1.
+    // days, 6 places, a 5% rate. Zero, one and a hundred (a percentage) stay, as numbers or as strings; so does a
+    // negative one, which is the literal 1. A string that is not a number is not this rule's business.
     $caught = ArchitectureRules::numericLiteralsInMoneyRules([
         SourceFile::snippet('app/Modules/Fees/Calculation/A.php', 'namespace App\Modules\Fees\Calculation; class A { const M = 12; function f(int $a): array { return [$a + 0, $a * 1, $a / 100, -1, $a - 10, 0x10, 1_400_000, 2.5]; } }'),
         SourceFile::snippet('app/Modules/Ledger/Posting/B.php', 'namespace App\Modules\Ledger\Posting; class B { function f(): int { return 2; } }'),
-        SourceFile::snippet('app/Modules/Fees/Posting/C.php', "namespace App\\Modules\\Fees\\Posting; class C { function f(): string { return '12'; } }"),
+        SourceFile::snippet('app/Modules/Fees/Posting/C.php', "namespace App\\Modules\\Fees\\Posting; class C { function f(): array { return ['12', '0.05', '0', '1', '100', 'fees.charge', '2026-03-01', '1e3']; } }"),
     ]);
 
     expect($caught)->toBe([
@@ -883,12 +884,16 @@ it('bans numeric literals other than 0, 1 and 100 in Calculation and Posting', f
         'app/Modules/Fees/Calculation/A.php:1 has the numeric literal 1400000',
         'app/Modules/Fees/Calculation/A.php:1 has the numeric literal 2.5',
         'app/Modules/Ledger/Posting/B.php:1 has the numeric literal 2',
+        "app/Modules/Fees/Posting/C.php:1 has the numeric literal '12'",
+        "app/Modules/Fees/Posting/C.php:1 has the numeric literal '0.05'",
+        "app/Modules/Fees/Posting/C.php:1 has the numeric literal '1e3'",
     ]);
 
     // Elsewhere (an Action, a template, Platform\Money) a number is not this rule's business.
     expect(ArchitectureRules::numericLiteralsInMoneyRules([
         SourceFile::snippet('app/Modules/Fees/Actions/D.php', 'namespace App\Modules\Fees\Actions; class D { const DAYS = 10; }'),
         SourceFile::snippet('app/Platform/Money/E.php', 'namespace App\Platform\Money; class E { const PLACES = 6; }'),
+        SourceFile::snippet('app/Modules/Fees/Templates/F.php', "namespace App\\Modules\\Fees\\Templates; class F { const RATE = '0.05'; }"),
     ]))->toBe([]);
 });
 

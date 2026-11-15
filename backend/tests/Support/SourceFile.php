@@ -363,19 +363,26 @@ final class SourceFile
     }
 
     /**
-     * Every numeric literal (an int in any base, with or without `_`, or a float) whose value is not in $allowed, with
-     * its line. A negative number is a unary minus on its literal, so `-1` is the literal 1.
+     * Every numeric literal (an int in any base, with or without `_`, or a float) whose value is not in $allowed, and
+     * every numeric string (`'0.05'`, `'12'`: rates are decimal strings) that is not one of them written as a string,
+     * with its line. A negative number is a unary minus on its literal, so `-1` is the literal 1.
      *
      * @param  list<int>  $allowed
-     * @return list<array{value: int|float, line: int}>
+     * @return list<array{value: string, line: int}>
      */
     public function numericLiterals(array $allowed): array
     {
         $literals = [];
+        $allowedStrings = array_map(strval(...), $allowed);
 
         foreach ($this->find(Node::class) as $node) {
-            if (($node instanceof Node\Scalar\Int_ || $node instanceof Node\Scalar\Float_) && ! in_array($node->value, $allowed, true)) {
-                $literals[] = ['value' => $node->value, 'line' => $node->getStartLine()];
+            $value = match (true) {
+                ($node instanceof Node\Scalar\Int_ || $node instanceof Node\Scalar\Float_) && ! in_array($node->value, $allowed, true) => (string) $node->value,
+                $node instanceof String_ && is_numeric($node->value) && ! in_array($node->value, $allowedStrings, true) => "'{$node->value}'",
+                default => null,
+            };
+            if ($value !== null) {
+                $literals[] = ['value' => $value, 'line' => $node->getStartLine()];
             }
         }
 
