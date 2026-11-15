@@ -109,4 +109,5 @@ The Task 14 carries were taken up in Task 14; anything deferred is in the ledger
 
 - The owner answers briefly, often mid-run, and may pause, resume or add scope. When they pause, tell the running subagent to stop at a clean point and write its state to its report file.
 - Update the PRD, roadmap and ARCHITECTURE when scope changes; docs come before code.
+- The money property test (fees B5) runs fixed seeds in `composer test`. `cd backend && composer test:nightly` runs it with random seeds (NIGHTLY=1, 10 seeds of 300 steps); a failure prints its seed, and `MoneyProperty::run(<seed>, <steps>)` repeats it exactly. `composer mutate` runs the mutation job locally (needs PCOV).
 - Prototype for Task 12's look: `cd prototype && python3 -m http.server 8765 --bind 127.0.0.1`.
