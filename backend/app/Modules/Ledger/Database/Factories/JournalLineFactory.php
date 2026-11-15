@@ -11,16 +11,14 @@ use App\Platform\Money\Money;
 use Illuminate\Database\Eloquent\Factories\Factory;
 
 /**
- * A debit of Nu. 1 on a new postable account, in a new factory journal (tests only). Each line made takes the next
- * line number, so two lines of one journal never clash.
+ * A debit of Nu. 1 on a new postable account, in a new factory journal, numbered after its journal's last line
+ * (tests only).
  *
  * @extends Factory<JournalLine>
  */
 class JournalLineFactory extends Factory
 {
     protected $model = JournalLine::class;
-
-    private static int $nextLineNo = 1;
 
     /**
      * @return array<string, mixed>
@@ -29,7 +27,7 @@ class JournalLineFactory extends Factory
     {
         return [
             'journal_id' => Journal::factory(),
-            'line_no' => self::$nextLineNo++,
+            'line_no' => fn (array $attributes): int => self::nextLineNo($attributes['journal_id']),
             'account_id' => LedgerAccount::factory(),
             'debit_amount' => Money::chhetrum(100),
             'credit_amount' => Money::zero(),
@@ -37,5 +35,12 @@ class JournalLineFactory extends Factory
             'party_id' => null,
             'memo' => null,
         ];
+    }
+
+    private static function nextLineNo(mixed $journalId): int
+    {
+        $last = JournalLine::query()->where('journal_id', $journalId)->max('line_no');
+
+        return (is_numeric($last) ? (int) $last : 0) + 1;
     }
 }

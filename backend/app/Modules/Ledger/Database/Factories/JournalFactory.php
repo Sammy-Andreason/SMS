@@ -10,12 +10,11 @@ use App\Modules\Ledger\Models\Journal;
 use App\Platform\Money\Money;
 use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Support\Str;
-use LogicException;
 
 /**
- * A journal of Nu. 1 on the first day of a new factory period, of that period's year, with no lines (tests only:
- * code posts through the Poster). Its deferred balance check refuses it at commit until two lines that add up are
- * written; tests that keep it never commit.
+ * A journal of Nu. 1 with no lines, on the first day of a new factory period (or of forPeriod()'s), of that period's
+ * year (tests only: code posts through the Poster). Its deferred balance check refuses it at commit until two lines
+ * that add up are written; tests that keep it never commit.
  *
  * @extends Factory<Journal>
  */
@@ -46,9 +45,18 @@ class JournalFactory extends Factory
         ];
     }
 
-    /** The period the journal is made in (its id, as the factory resolved it). */
+    /** In $period, of its year, dated its first day. */
+    public function forPeriod(FiscalPeriod $period): static
+    {
+        return $this->state([
+            'fiscal_period_id' => $period->id,
+            'fiscal_year_id' => $period->fiscal_year_id,
+            'entry_date' => $period->starts_on->toDateString(),
+        ]);
+    }
+
     private static function period(mixed $id): FiscalPeriod
     {
-        return FiscalPeriod::query()->whereKey(is_string($id) ? $id : throw new LogicException('A journal names its period by id.'))->firstOrFail();
+        return FiscalPeriod::query()->whereKey($id)->firstOrFail();
     }
 }

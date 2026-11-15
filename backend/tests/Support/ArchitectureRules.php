@@ -8,6 +8,7 @@ use App\Platform\Approvals\ApprovalGuard;
 use App\Platform\Modules\ModuleManifest;
 use App\Platform\Tenancy\Jobs\PlatformJob;
 use App\Platform\Tenancy\Jobs\SchoolJob;
+use Closure;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Mail\Mailable;
 use Illuminate\Notifications\Notification;
@@ -692,27 +693,24 @@ final class ArchitectureRules
      */
     public static function identityAccess(array $files): array
     {
-        $problems = [];
+        // Migrations may name the tables (they create them, or point a foreign key at them); the list of global tables
+        // and the definer functions' allow-list name them too.
+        $mayName = fn (SourceFile $file): bool => self::inMigrations($file) || in_array($file->path, [...self::IDENTITY_TABLE_LISTS, self::DEFINER_FUNCTIONS_FILE], true);
+
+        $problems = [
+            ...self::reservedTo($files, 'Platform\\Identity', ['app/Platform/Identity/'], ['App\\Platform\\Identity\\Models\\UserIdentifier', 'App\\Platform\\Identity\\Models\\LoginCode'], array_combine(self::IDENTITY_TABLES, array_map(fn (string $table): string => '/\b'.$table.'\b/', self::IDENTITY_TABLES)), $mayName),
+            ...self::reservedTo($files, 'Platform\\Identity and Platform\\Authorization', ['app/Platform/Identity/', 'app/Platform/Authorization/'], ['App\\Platform\\Identity\\Models\\SchoolLogin'], ['school_logins' => '/\bschool_logins\b/'], $mayName),
+        ];
 
         foreach ($files as $file) {
-            $inModules = str_starts_with($file->path, 'app/Modules/');
             $inIdentity = str_starts_with($file->path, 'app/Platform/Identity/');
-            $inAuthorisation = str_starts_with($file->path, 'app/Platform/Authorization/');
-            $inOwner = str_starts_with($file->path, 'app/Platform/Owner/');
 
-            foreach ($file->references() as $reference) {
-                $short = self::last($reference['name']);
-
-                if (! in_array($short, self::IDENTITY_CLASSES, true)) {
-                    continue;
-                }
-
-                if ($inModules) {
-                    $problems[] = "{$file->path}:{$reference['line']} module code uses {$short}";
-                } elseif ($short === 'SchoolLogin' && ! $inIdentity && ! $inAuthorisation) {
-                    $problems[] = "{$file->path}:{$reference['line']} only Platform\\Identity and Platform\\Authorization may use SchoolLogin";
-                } elseif (in_array($short, ['UserIdentifier', 'LoginCode'], true) && ! $inIdentity) {
-                    $problems[] = "{$file->path}:{$reference['line']} only Platform\\Identity may use {$short}";
+            if (str_starts_with($file->path, 'app/Modules/')) {
+                foreach ($file->references() as $reference) {
+                    $short = self::last($reference['name']);
+                    if (in_array($short, self::IDENTITY_CLASSES, true)) {
+                        $problems[] = "{$file->path}:{$reference['line']} module code uses {$short}";
+                    }
                 }
             }
 
@@ -720,25 +718,12 @@ final class ArchitectureRules
                 continue; // the allow-list of function names lives here
             }
 
-            // Migrations may name the table (they create it, or point a foreign key at it).
-            $inMigrations = str_contains($file->path, '/Database/Migrations/') || str_starts_with($file->path, 'database/migrations/');
-
             $inTenancy = str_starts_with($file->path, 'app/Platform/Tenancy/') || str_starts_with($file->path, 'app/Platform/Database/');
 
             foreach ($file->strings() as $string) {
-                foreach (self::IDENTITY_TABLES as $table) {
-                    if (preg_match('/\b'.$table.'\b/', $string) === 1 && ! $inIdentity && ! $inMigrations && ! in_array($file->path, self::IDENTITY_TABLE_LISTS, true)) {
-                        $problems[] = "{$file->path} names the {$table} table; only Platform\\Identity may";
-                    }
-                }
-
                 // The RLS setting is written by CurrentSchool and read by the policy the tenant() macro creates.
                 if ((str_contains($string, 'app.school_id') || preg_match('/\bset_config\b/', $string) === 1) && ! $inTenancy) {
                     $problems[] = "{$file->path} touches the app.school_id setting; only Platform\\Tenancy and Platform\\Database may";
-                }
-
-                if (preg_match('/\bschool_logins\b/', $string) === 1 && ! $inIdentity && ! $inAuthorisation && ! $inMigrations) {
-                    $problems[] = "{$file->path} names the school_logins table; only Platform\\Identity and Platform\\Authorization may";
                 }
 
                 if (preg_match('/\bidentity_[a-z_]+/', $string) === 1 && ! $inIdentity) {
@@ -746,7 +731,7 @@ final class ArchitectureRules
                 }
 
                 foreach (self::OWNER_FUNCTIONS as $function) {
-                    if (str_contains($string, $function) && ! $inOwner) {
+                    if (str_contains($string, $function) && ! str_starts_with($file->path, 'app/Platform/Owner/')) {
                         $problems[] = "{$file->path} mentions {$function}; only Platform\\Owner may";
                     }
                 }
@@ -757,40 +742,66 @@ final class ArchitectureRules
     }
 
     /**
-     * Only Modules\Ledger reaches the posted books (ARCHITECTURE 4.3, plan Global Constraints, Posting): no other code
-     * references the Journal or JournalLine model, or names the journals or journal_lines table in a query. Others
-     * post through Ledger\Contracts\Poster and read through the ledger's contracts.
+     * Only Modules\Ledger reaches the posted books (ARCHITECTURE 4.3): others post through Ledger\Contracts\Poster
+     * and read through the ledger's contracts.
      *
      * @param  list<SourceFile>  $files  every file under app/
      * @return list<string>
      */
     public static function journalAccess(array $files): array
     {
+        return self::reservedTo($files, 'Modules\\Ledger', ['app/Modules/Ledger/'], self::JOURNAL_CLASSES, [
+            'journal_lines' => '/\bjournal_lines\b/',
+            'journals' => '/^journals$|\b(from|join|into|update|table)\s+"?journals\b/i',
+        ]);
+    }
+
+    /**
+     * Classes and tables only $owner (the code under $paths) may reach: elsewhere, a reference to one of $classes
+     * (fully qualified) or a string matching a table's pattern is a problem, unless $mayNameTables lets that file
+     * name the tables.
+     *
+     * @param  list<SourceFile>  $files
+     * @param  list<string>  $paths
+     * @param  list<string>  $classes
+     * @param  array<string, string>  $tables  table => the pattern a string naming it matches
+     * @param  (Closure(SourceFile): bool)|null  $mayNameTables
+     * @return list<string>
+     */
+    public static function reservedTo(array $files, string $owner, array $paths, array $classes, array $tables, ?Closure $mayNameTables = null): array
+    {
         $problems = [];
 
         foreach ($files as $file) {
-            if (str_starts_with($file->path, 'app/Modules/Ledger/')) {
+            if (array_any($paths, fn (string $path): bool => str_starts_with($file->path, $path))) {
                 continue;
             }
 
             foreach ($file->references() as $reference) {
-                if (in_array($reference['name'], self::JOURNAL_CLASSES, true)) {
-                    $problems[] = "{$file->path}:{$reference['line']} uses {$reference['name']}; only Modules\\Ledger may";
+                if (in_array($reference['name'], $classes, true)) {
+                    $problems[] = "{$file->path}:{$reference['line']} only {$owner} may use ".self::last($reference['name']);
                 }
             }
 
-            foreach ($file->strings() as $string) {
-                if (preg_match('/\bjournal_lines\b/', $string) === 1) {
-                    $problems[] = "{$file->path} names the journal_lines table; only Modules\\Ledger may";
-                }
+            if ($mayNameTables !== null && $mayNameTables($file)) {
+                continue;
+            }
 
-                if ($string === 'journals' || preg_match('/\b(from|join|into|update|table)\s+"?journals\b/i', $string) === 1) {
-                    $problems[] = "{$file->path} names the journals table; only Modules\\Ledger may";
+            foreach ($file->strings() as $string) {
+                foreach ($tables as $table => $pattern) {
+                    if (preg_match($pattern, $string) === 1) {
+                        $problems[] = "{$file->path} names the {$table} table; only {$owner} may";
+                    }
                 }
             }
         }
 
         return array_values(array_unique($problems));
+    }
+
+    private static function inMigrations(SourceFile $file): bool
+    {
+        return str_contains($file->path, '/Database/Migrations/') || str_starts_with($file->path, 'database/migrations/');
     }
 
     /**

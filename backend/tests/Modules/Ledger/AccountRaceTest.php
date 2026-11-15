@@ -65,7 +65,7 @@ it('makes a posting wait for an archive in progress, then refuses its line', fun
 
         $started = microtime(true);
         expectViolation(function () use ($january, $debit): void {
-            $journal = Journal::factory()->create(['fiscal_period_id' => $january->id, 'fiscal_year_id' => $january->fiscal_year_id, 'entry_date' => '2027-01-15']);
+            $journal = Journal::factory()->forPeriod($january)->create();
             JournalLine::factory()->create(['journal_id' => $journal->id, 'line_no' => 1, 'account_id' => $debit->id]);
         }, 'journal_lines_account_archived');
         $waited = microtime(true) - $started;

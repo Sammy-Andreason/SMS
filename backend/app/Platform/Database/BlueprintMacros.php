@@ -95,12 +95,18 @@ final class BlueprintMacros
         $table = $grammar->wrapTable($blueprint);
 
         return [
-            "create or replace function {$function}() returns trigger language plpgsql as \$body\$
-                {$body}
-                \$body\$",
+            self::functionFor($grammar, $name, $body),
             ...($replace ? ["drop trigger if exists {$function} on {$table}"] : []),
             "create trigger {$function} {$timing} on {$table} {$level} execute function {$function}()",
         ];
+    }
+
+    /** The statement making (or replacing) the plpgsql trigger function {$name}() with $body. */
+    public static function functionFor(PostgresGrammar $grammar, string $name, string $body): string
+    {
+        return "create or replace function {$grammar->wrap($name)}() returns trigger language plpgsql as \$body\$
+                {$body}
+                \$body\$";
     }
 
     /**
@@ -425,58 +431,49 @@ final class BlueprintMacros
             ];
         });
 
-        // The lines of a parent add up to it (ARCHITECTURE 4.2; a journal's debits and credits, a payment's lines):
+        // The lines of a parent add up to it (ARCHITECTURE 4.2: a journal's debits and credits; a payment's lines):
         // each of $sums, summed over the parent's lines, equals the parent's $total, and the parent has at least
         // $minLines lines. A deferred constraint trigger named {lines}_sum checks it at commit, or when the writer
         // runs `set constraints {lines}_sum immediate`. It sits on both tables under the one name (SET CONSTRAINTS
         // takes every trigger of that name), so a parent written with no line at all is refused too: a trigger on
         // the lines alone never fires for it. Both run the one function, told by their argument which column of
-        // the row names the parent. It reads, never locks (an insert-only table cannot be locked by the app role).
+        // the row names the parent. It reads, never locks (an insert-only table cannot be locked by the app role),
+        // and runs once per row written: a parent of n lines is summed n + 1 times at commit (about 0.2 ms a line).
         // Meant for insert-only lines and a parent whose total never changes, so it fires on INSERT only. The two
-        // refusals are named apart: {lines}_sum (the sums) and {lines}_sum_count (too few lines).
+        // refusals are named apart: {lines}_sum_count (too few lines) and {lines}_sum (the sums).
         PostgresGrammar::macro('compileLinesSumTo', function (Blueprint $blueprint, Fluent $command): array {
             /** @var PostgresGrammar $this */
             $lines = $blueprint->getTable();
             $name = $lines.BlueprintMacros::LINES_SUM_SUFFIX;
             $function = $this->wrap($name);
             $parentTable = $command->string('parentTable')->toString();
-            $parent = $this->wrapTable($parentTable);
             $foreignKey = $command->string('foreignKey')->toString();
-            $total = $this->wrap($command->string('total')->toString());
+            $total = $command->string('total')->toString();
             $sums = BlueprintMacros::columnNames($command->get('sums'));
             $minLines = $command->integer('minLines');
-            $declare = $select = $differs = [];
-            foreach ($sums as $index => $column) {
-                $declare[] = "sum_{$index} bigint;";
-                $select[] = "coalesce(sum(l.{$this->wrap($column)}), 0)";
-                $differs[] = "sum_{$index} is distinct from parent_total";
-            }
-            $into = implode(', ', array_map(fn (int $index): string => "sum_{$index}", array_keys($sums)));
+            $addsUp = implode(' and ', array_map(fn (string $column): string => "sum(l.{$this->wrap($column)}) = p.{$this->wrap($total)}", $sums));
             $tooFew = BlueprintMacros::raiseFor("{$name}_count: a row of {$parentTable} needs at least {$minLines} {$lines}", 'check_violation');
-            $wrong = BlueprintMacros::raiseFor("{$name}: the ".implode(', ', $sums)." of the {$lines} of a row of {$parentTable} do not each add up to its {$command->string('total')}", 'check_violation');
+            $wrong = BlueprintMacros::raiseFor("{$name}: the ".implode(', ', $sums)." of the {$lines} of a row of {$parentTable} do not each add up to its {$total}", 'check_violation');
 
             return [
-                "create or replace function {$function}() returns trigger language plpgsql as \$body\$
-                declare
+                BlueprintMacros::functionFor($this, $name, "declare
                     parent_id uuid := (to_jsonb(new) ->> tg_argv[0])::uuid;
-                    parent_total bigint;
-                    line_count bigint;
-                    ".implode("\n", $declare)."
+                    enough boolean;
+                    adds_up boolean;
                 begin
-                    select p.{$total} into parent_total from {$parent} p where p.id = parent_id;
-                    select count(*), ".implode(', ', $select)." into line_count, {$into}
-                        from {$this->wrapTable($blueprint)} l where l.{$this->wrap($foreignKey)} = parent_id;
-                    if line_count < {$minLines} then
+                    select count(*) >= {$minLines}, ({$addsUp}) is true into enough, adds_up
+                        from {$this->wrapTable($blueprint)} l join {$this->wrapTable($parentTable)} p on p.id = l.{$this->wrap($foreignKey)}
+                        where l.{$this->wrap($foreignKey)} = parent_id group by p.id;
+                    if enough is not true then
                         {$tooFew}
                     end if;
-                    if ".implode(' or ', $differs)." then
+                    if adds_up is not true then
                         {$wrong}
                     end if;
                     return null;
-                end
-                \$body\$",
+                end"),
                 "create constraint trigger {$function} after insert on {$this->wrapTable($blueprint)} deferrable initially deferred for each row execute function {$function}(".BlueprintMacros::sqlLiteral($foreignKey).')',
-                "create constraint trigger {$function} after insert on {$parent} deferrable initially deferred for each row execute function {$function}('id')",
+                "create constraint trigger {$function} after insert on {$this->wrapTable($parentTable)} deferrable initially deferred for each row execute function {$function}('id')",
             ];
         });
 
@@ -681,9 +678,7 @@ final class BlueprintMacros
             $this->addCommand('freezeRows', ['settableOnce' => $settableOnce, 'changeable' => $changeable, 'when' => $when, 'exitTo' => $exitTo]);
         });
 
-        // Each of $sums over this table's rows of one parent ($foreignKey into $parentTable) equals the parent's
-        // $total, and the parent has at least $minLines rows here: checked at commit, or when set immediate, by the
-        // constraint trigger {table}_sum on both tables (compileLinesSumTo).
+        // This table's rows of one parent add up to it, and are at least $minLines (compileLinesSumTo).
         Blueprint::macro('linesSumTo', function (string $foreignKey, string $parentTable, string $total, array $sums, int $minLines = 1): void {
             /** @var Blueprint $this */
             if ($minLines < 1) {

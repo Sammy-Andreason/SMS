@@ -718,8 +718,8 @@ it('lets only the Ledger module reference Journal and JournalLine', function ():
     ]);
 
     expect($caught)->toBe([
-        'app/Modules/Fees/Actions/A.php:1 uses App\Modules\Ledger\Models\Journal; only Modules\Ledger may',
-        'app/Modules/Fees/Queries/B.php:1 uses App\Modules\Ledger\Models\JournalLine; only Modules\Ledger may',
+        'app/Modules/Fees/Actions/A.php:1 only Modules\Ledger may use Journal',
+        'app/Modules/Fees/Queries/B.php:1 only Modules\Ledger may use JournalLine',
         'app/Modules/Fees/Queries/C.php names the journal_lines table; only Modules\Ledger may',
         'app/Modules/Fees/Queries/C.php names the journals table; only Modules\Ledger may',
         'app/Platform/Reporting/D.php names the journals table; only Modules\Ledger may',

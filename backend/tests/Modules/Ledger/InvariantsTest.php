@@ -59,13 +59,7 @@ function booksOf(School $school): array
  */
 function journalIn(FiscalPeriod $period, int $total, array $overrides = []): Journal
 {
-    return Journal::factory()->create([
-        'fiscal_period_id' => $period->id,
-        'fiscal_year_id' => $period->fiscal_year_id,
-        'entry_date' => $period->starts_on->toDateString(),
-        'total_amount' => Money::chhetrum($total),
-        ...$overrides,
-    ]);
+    return Journal::factory()->forPeriod($period)->create(['total_amount' => Money::chhetrum($total), ...$overrides]);
 }
 
 /**
