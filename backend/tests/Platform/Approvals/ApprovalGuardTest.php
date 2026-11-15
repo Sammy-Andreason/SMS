@@ -17,6 +17,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Str;
 use Tests\Fixtures\Models\FixtureVoucher;
 use Tests\Support\ActsInSchool;
+use Tests\Support\Approvals;
 use Tests\Support\Fixtures;
 
 /** A user signed in to $school holding each of $roles there, bound the real way (one staff record, its roles). */
@@ -42,20 +43,6 @@ function voucherBy(User $maker, int $ngultrum = 20_000): FixtureVoucher
     return FixtureVoucher::factory()->create(['amount' => Money::ngultrum($ngultrum), 'submitted_by_user_id' => $maker->id]);
 }
 
-/** The message key ApprovalGuard::assertMayDecide refuses $voucher with, or null when it allows it. */
-function refusalOf(FixtureVoucher $voucher): ?string
-{
-    try {
-        app(ApprovalGuard::class)->assertMayDecide($voucher);
-    } catch (ApprovalRefused $refused) {
-        expect($refused->field)->toBe('decision');
-
-        return $refused->messageKey;
-    }
-
-    return null;
-}
-
 beforeEach(function (): void {
     Fixtures::enableApprovals();
 });
@@ -65,11 +52,11 @@ it('the maker cannot approve their own', function (): void {
     $principal = approverWith($school, Role::Principal);
     $voucher = voucherBy($principal);
 
-    expect(refusalOf($voucher))->toBe(ApprovalRefused::MAKER);
+    expect(Approvals::refusal($voucher))->toBe(ApprovalRefused::MAKER);
 
     // A second principal may decide the same voucher: the refusal was the maker's, not the permission's.
     approverWith($school, Role::Principal);
-    expect(refusalOf($voucher))->toBeNull();
+    expect(Approvals::refusal($voucher))->toBeNull();
 });
 
 it('the maker cannot approve their own even holding both roles', function (): void {
@@ -78,10 +65,10 @@ it('the maker cannot approve their own even holding both roles', function (): vo
     $both = approverWith($school, Role::Accountant, Role::Principal);
     $voucher = voucherBy($both);
 
-    expect(refusalOf($voucher))->toBe(ApprovalRefused::MAKER);
+    expect(Approvals::refusal($voucher))->toBe(ApprovalRefused::MAKER);
 
     approverWith($school, Role::Principal);
-    expect(refusalOf($voucher))->toBeNull();
+    expect(Approvals::refusal($voucher))->toBeNull();
 });
 
 it('approval needs the permission', function (): void {
@@ -91,25 +78,25 @@ it('approval needs the permission', function (): void {
 
     // Every staff role but the principal lacks voucher.approve.
     approverWith($school, Role::Accountant, Role::SchoolAdmin, Role::Facilitator, Role::Librarian);
-    expect(refusalOf($voucher))->toBe(ApprovalRefused::PERMISSION);
+    expect(Approvals::refusal($voucher))->toBe(ApprovalRefused::PERMISSION);
 
     // Support holds no approve permission either.
     ActsInSchool::asSupport($school);
-    expect(refusalOf($voucher))->toBe(ApprovalRefused::PERMISSION);
+    expect(Approvals::refusal($voucher))->toBe(ApprovalRefused::PERMISSION);
 
     // A principal may decide it ...
     $principal = approverWith($school, Role::Principal);
-    expect(refusalOf($voucher))->toBeNull();
+    expect(Approvals::refusal($voucher))->toBeNull();
 
     // ... but not through an access resolved for somebody else than the signed-in user ...
     Auth::guard('web')->setUser(User::factory()->create());
-    expect(refusalOf($voucher))->toBe(ApprovalRefused::PERMISSION);
+    expect(Approvals::refusal($voucher))->toBe(ApprovalRefused::PERMISSION);
 
     // ... nor with no access bound (a job, the console): refused, never assumed.
     Auth::guard('web')->setUser($principal);
-    expect(refusalOf($voucher))->toBeNull();
+    expect(Approvals::refusal($voucher))->toBeNull();
     app()->forgetInstance(AccessContext::class);
-    expect(refusalOf($voucher))->toBe(ApprovalRefused::PERMISSION);
+    expect(Approvals::refusal($voucher))->toBe(ApprovalRefused::PERMISSION);
 });
 
 it('refuses a document nobody has submitted', function (): void {
@@ -117,7 +104,7 @@ it('refuses a document nobody has submitted', function (): void {
     approverWith($school, Role::Principal);
     $voucher = FixtureVoucher::factory()->create(['amount' => Money::ngultrum(20_000)]);
 
-    expect(refusalOf($voucher))->toBe(ApprovalRefused::NOT_SUBMITTED);
+    expect(Approvals::refusal($voucher))->toBe(ApprovalRefused::NOT_SUBMITTED);
 });
 
 it('the threshold decides who may approve', function (): void {
@@ -128,18 +115,31 @@ it('the threshold decides who may approve', function (): void {
     $above = FixtureVoucher::factory()->create(['amount' => $limit->plus(Money::chhetrum(1)), 'submitted_by_user_id' => $accountant->id]);
     $guard = app(ApprovalGuard::class);
 
-    // At or below the limit no approval is needed: the caller approves on submit, and nobody decides it.
+    // At or below the limit no approval is needed: the submit Action approves it under the submitter's name.
+    // Above it, the document waits for someone holding the permission.
     expect($guard->needsApproval($atLimit))->toBeFalse()
         ->and($guard->needsApproval($above))->toBeTrue();
 
     approverWith($school, Role::Principal);
-    expect(refusalOf($atLimit))->toBe(ApprovalRefused::NOT_NEEDED)
-        ->and(refusalOf($above))->toBeNull();
+    expect(Approvals::refusal($above))->toBeNull();
 
     // The limit is the school's setting, read as it is now.
     inSchool($school, fn () => SchoolSetting::query()->create(['key' => Fixtures::VOUCHER_LIMIT, 'value' => 500_000]));
-    expect($guard->needsApproval($atLimit))->toBeTrue()
-        ->and(refusalOf($atLimit))->toBeNull();
+    expect($guard->needsApproval($atLimit))->toBeTrue();
+});
+
+it('a submitted voucher is still decidable after the limit rises', function (): void {
+    $school = School::factory()->create();
+    $accountant = approverWith($school, Role::Accountant);
+    $voucher = voucherBy($accountant, 20_000); // above the Nu. 10,000 limit, so it waits
+
+    // The school raises the limit above the waiting voucher. The threshold is read at submit only: the voucher
+    // is still the principal's to approve or reject, never stuck.
+    inSchool($school, fn () => SchoolSetting::query()->create(['key' => Fixtures::VOUCHER_LIMIT, 'value' => Money::ngultrum(50_000)->chhetrum]));
+    expect(app(ApprovalGuard::class)->needsApproval($voucher))->toBeFalse();
+
+    approverWith($school, Role::Principal);
+    expect(Approvals::refusal($voucher))->toBeNull();
 });
 
 it('needs approval always when the rule has no threshold, and lets a rule allow its maker', function (): void {

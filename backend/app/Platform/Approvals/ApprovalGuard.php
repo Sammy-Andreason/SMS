@@ -10,46 +10,39 @@ use Illuminate\Support\Facades\Auth;
 use LogicException;
 
 /**
- * The one check every approve and reject Action makes first (ARCHITECTURE 3.13). It reads the request's access
- * only: with none bound for the signed-in user (a job, the console), nobody may decide.
+ * The approval checks of ARCHITECTURE 3.13. The submit Action asks needsApproval() (no: it approves at once under
+ * the submitter's name); every approve and reject Action calls assertMayDecide() first. Both read the request's
+ * access only: with none bound for the signed-in user (a job, the console), nobody may decide.
  */
 final readonly class ApprovalGuard
 {
     public function __construct(private Settings $settings) {}
 
     /**
-     * Refuses unless the current user holds the rule's permission, is not the document's maker (D34: even holding
-     * both the maker's and the approver's roles), and the document needs approval at all.
+     * Refuses unless the current user holds the rule's permission and is not the document's maker (D34: even
+     * holding both the maker's and the approver's roles). The threshold is not asked again: it was settled at
+     * submit, so a document waiting for a decision stays decidable when the school's limit changes.
      *
      * @throws ApprovalRefused
      */
     public function assertMayDecide(Approvable $document): void
     {
         $rule = $document->approvalRule();
-        $access = AccessContext::current();
 
-        if ($access === null || $access->userId !== Auth::id() || ! $access->can($rule->permission)) {
+        if (! AccessContext::currentCan($rule->permission)) {
             throw new ApprovalRefused(ApprovalRefused::PERMISSION);
         }
 
-        $maker = $document->makerUserId();
+        $maker = $document->makerUserId() ?? throw new ApprovalRefused(ApprovalRefused::NOT_SUBMITTED);
 
-        if ($maker === null) {
-            throw new ApprovalRefused(ApprovalRefused::NOT_SUBMITTED);
-        }
-
-        if (! $rule->makerMayApprove && $maker === $access->userId) {
+        if (! $rule->makerMayApprove && $maker === Auth::id()) {
             throw new ApprovalRefused(ApprovalRefused::MAKER);
-        }
-
-        if (! $this->needsApproval($document)) {
-            throw new ApprovalRefused(ApprovalRefused::NOT_NEEDED);
         }
     }
 
     /**
-     * Whether the document waits for a decision: always, unless its rule has a threshold and its amount is at or
-     * below the school's setting (then the submit Action approves it under the submitter's name).
+     * Whether a document being submitted must wait for a decision: always, unless its rule has a threshold and its
+     * amount is at or below the school's setting as it is now. Only the submit Action asks.
      */
     public function needsApproval(Approvable $document): bool
     {

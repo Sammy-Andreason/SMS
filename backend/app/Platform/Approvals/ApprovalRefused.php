@@ -15,8 +15,6 @@ final class ApprovalRefused extends FieldError
 
     public const string NOT_SUBMITTED = 'approvals.refused.not_submitted';
 
-    public const string NOT_NEEDED = 'approvals.refused.not_needed';
-
     public function __construct(string $messageKey)
     {
         parent::__construct('decision', $messageKey);

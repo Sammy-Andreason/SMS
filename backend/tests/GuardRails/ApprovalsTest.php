@@ -5,7 +5,6 @@ declare(strict_types=1);
 use App\Platform\Approvals\Approvable;
 use App\Platform\Approvals\ApprovalGuard;
 use App\Platform\Approvals\ApprovalRefused;
-use App\Platform\Approvals\ApprovalRegistry;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Authorization\PermissionRegistry;
 use App\Platform\Authorization\Role;
@@ -21,17 +20,29 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Schema;
 use Tests\Fixtures\Models\FixtureVoucher;
 use Tests\Support\ActsInSchool;
+use Tests\Support\Approvals;
 use Tests\Support\Fixtures;
 use Tests\Support\ModelWalker;
 
 /**
+ * The approvable tenant models under $roots.
+ *
+ * @param  array<string, string>  $roots
+ * @return list<class-string<Model>>
+ */
+function approvableModels(array $roots = ModelWalker::APP): array
+{
+    return array_values(array_filter(ModelWalker::tenantModels($roots), fn (string $class): bool => is_subclass_of($class, Approvable::class)));
+}
+
+/**
  * The approvable models of the app, plus FixtureVoucher until C6 adds the real ones.
  *
- * @return list<class-string<Approvable>>
+ * @return list<class-string<Model>>
  */
 function approvableDataset(): array
 {
-    return [...ApprovalRegistry::models(), ...ApprovalRegistry::models(ModelWalker::FIXTURES)];
+    return [...approvableModels(), ...approvableModels(ModelWalker::FIXTURES)];
 }
 
 /**
@@ -59,25 +70,27 @@ function submittedBy(string $class, User $maker): Approvable
     return $document;
 }
 
-function guardRefusal(Approvable $document): ?string
-{
-    try {
-        app(ApprovalGuard::class)->assertMayDecide($document);
-    } catch (ApprovalRefused $refused) {
-        return $refused->messageKey;
-    }
-
-    return null;
-}
-
 it('discovers FixtureVoucher among the approvable models', function (): void {
-    expect(ApprovalRegistry::models(ModelWalker::FIXTURES))->toBe([FixtureVoucher::class]);
+    expect(approvableModels(ModelWalker::FIXTURES))->toBe([FixtureVoucher::class]);
     expect(approvableDataset())->toContain(FixtureVoucher::class);
 });
 
-it('runs every approvable model through maker, permission and threshold', function (string $class): void {
+it('runs every approvable model through maker, permission and threshold', function (): void {
     Fixtures::enableApprovals();
     ActsInSchool::as(School::factory()->create());
+
+    // Discovered in the test, not as a dataset: reading app/ loads route files, which need the booted app.
+    $dataset = approvableDataset();
+    expect($dataset)->toContain(FixtureVoucher::class);
+
+    foreach ($dataset as $class) {
+        assertApprovalRules($class);
+    }
+});
+
+/** Runs $class through maker, permission and threshold, in the current school. */
+function assertApprovalRules(string $class): void
+{
     $permissions = app(PermissionRegistry::class);
 
     $maker = User::factory()->create();
@@ -85,10 +98,16 @@ it('runs every approvable model through maker, permission and threshold', functi
     $rule = $document->approvalRule();
     expect($permissions->permissions())->toHaveKey($rule->permission);
 
-    // The approvable() columns are on its table.
+    // The approvable() columns are on its table, and a real model never takes its maker or decider from input
+    // (FixtureVoucher, a test fixture, fills its maker directly).
     $table = $document instanceof Model ? $document->getTable() : throw new LogicException("{$class} is no model");
     expect(Schema::hasColumns($table, ['submitted_by_user_id', 'submitted_at', 'decided_by_user_id', 'decided_at', 'decision', 'decision_reason']))
         ->toBeTrue("{$table} lacks the approvable() columns");
+    if (! str_starts_with($class, 'Tests\\')) {
+        foreach (['submitted_by_user_id', 'decided_by_user_id'] as $column) {
+            expect($document->isFillable($column))->toBeFalse("{$class} lets {$column} be mass-assigned");
+        }
+    }
 
     $granting = array_values(array_filter(Role::cases(), fn (Role $role): bool => $permissions->allows($role, $rule->permission)));
     $others = array_values(array_filter(Role::cases(), fn (Role $role): bool => ! in_array($role, $granting, true)));
@@ -111,21 +130,22 @@ it('runs every approvable model through maker, permission and threshold', functi
 
     // Maker: refused even holding every role that grants the permission, and every other role.
     decideAs($maker, Role::cases());
-    expect(guardRefusal($document))->toBe(ApprovalRefused::MAKER);
+    expect(Approvals::refusal($document))->toBe(ApprovalRefused::MAKER);
 
     // Permission: someone else holding every role but the granting ones is refused.
     decideAs(User::factory()->create(), $others);
-    expect(guardRefusal($document))->toBe(ApprovalRefused::PERMISSION);
+    expect(Approvals::refusal($document))->toBe(ApprovalRefused::PERMISSION);
 
     // Someone else with a granting role may decide.
     decideAs(User::factory()->create(), [$approver]);
-    expect(guardRefusal($document))->toBeNull();
+    expect(Approvals::refusal($document))->toBeNull();
 
     if ($rule->thresholdSetting !== null) {
         $amount = $document->approvalAmount();
         assert($amount instanceof Money);
         $setLimit($amount);
+        // At the limit it would need no approval when submitted now; one already waiting stays decidable.
         expect(app(ApprovalGuard::class)->needsApproval($document))->toBeFalse()
-            ->and(guardRefusal($document))->toBe(ApprovalRefused::NOT_NEEDED);
+            ->and(Approvals::refusal($document))->toBeNull();
     }
-})->with(fn (): array => approvableDataset());
+}

@@ -794,6 +794,5 @@
     "ui.upload.uploading": "Uploading…",
     "approvals.refused.permission": "You cannot decide this request.",
     "approvals.refused.maker": "You made this request, so someone else must decide it.",
-    "approvals.refused.not_submitted": "This has not been submitted for approval yet.",
-    "approvals.refused.not_needed": "This needs no approval: it was approved when submitted."
+    "approvals.refused.not_submitted": "This has not been submitted for approval yet."
 }

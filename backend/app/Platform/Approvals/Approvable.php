@@ -8,7 +8,8 @@ use App\Platform\Money\Money;
 
 /**
  * A document that is approved or rejected (ARCHITECTURE 3.13): its table has the approvable() columns, and its
- * approve Action asks ApprovalGuard first. ApprovalRegistry finds every model implementing this.
+ * approve Action asks ApprovalGuard first. The approvals guard rail runs every model
+ * implementing it through maker, permission and threshold.
  */
 interface Approvable
 {
