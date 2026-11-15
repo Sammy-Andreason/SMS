@@ -52,10 +52,16 @@ return [
         // The Fees group: one entry, the start page (switch.startRoute, so it shows while fees are off too), current
         // on every fees page; the start page links the setup lists once fees are on.
         ['route' => 'fees.start', 'labelKey' => 'fees.nav.fees', 'icon' => 'fees', 'permission' => 'fees.setup.manage', 'active' => 'fees.*'],
+        // Each student's plan, billing period and own heads, a section at a time (design 7.1).
+        ['route' => 'fees.setup', 'labelKey' => 'fees.nav.setup', 'icon' => 'list', 'permission' => 'fees.enrolment.manage'],
+    ],
+    // People's student page links the student's fees (plan note: People cannot import Fees).
+    'studentLinks' => [
+        ['route' => 'fees.students.show', 'labelKey' => 'fees.student.tab', 'permission' => 'fees.status.view'],
     ],
     'settings' => [
         // D53: the first month the system bills; set by SwitchFeesOn (the switch-over month by default), and changed
-        // again on the start page until the first fee charge exists (ruling C1).
+        // again on the start page until the first fee enrolment exists (ruling C1).
         'fees.start_month' => ['type' => 'date', 'default' => null, 'nullable' => true, 'permission' => 'fees.setup.manage'],
         // D53: a charge created late is due this many days after it is created, never already overdue.
         'fees.late_issue_due_days' => ['type' => 'int', 'default' => 10, 'rules' => ['integer', 'between:0,90'], 'permission' => 'fees.setup.manage'],

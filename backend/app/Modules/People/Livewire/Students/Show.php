@@ -14,9 +14,11 @@ use App\Modules\People\Questionnaires\Definition;
 use App\Modules\People\Questionnaires\QuestionnaireView;
 use App\Modules\People\StudentStatus;
 use App\Modules\People\Support\ChangeableEnrolment;
+use App\Platform\Authorization\AccessContext;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
 use App\Platform\Ui\Forms\RequiresPermission;
+use App\Platform\Ui\StudentLinks;
 use Illuminate\Contracts\View\View;
 use Illuminate\Support\Collection;
 use Livewire\Attributes\Layout;
@@ -28,6 +30,10 @@ use Livewire\Component;
  * `/students/{student}`: the student's record to read, in the form's sections as tabs, for anyone who may view
  * students (principal and facilitator read; a manager also gets Edit). The CID and passport number show only to
  * those who may edit the student; the allergy badge to every viewer (O25).
+ *
+ * The header also links the pages other modules keep about the student (manifest `studentLinks`, Ui\StudentLinks:
+ * Fees' student fees page), each for a module switched on here and a viewer who holds its permission; People names
+ * no module.
  *
  * The Questionnaire tab (QuestionnaireParts) shows the parts the viewer may see. No answer is component state: each
  * render reads the partnership and profile answers it shows. The health part starts closed; openHealth() reads it
@@ -181,6 +187,7 @@ class Show extends Component
             'changeSectionUrl' => $managers && $enrolments !== null && ($changeable = ChangeableEnrolment::among($enrolments)) !== null && app(ChangeSection::class)->mayChangeIn($changeable)
                 ? route('people.students.change-section', ['school' => $school, 'student' => $student]) : null,
             'backUrl' => route('people.students', ['school' => $school]),
+            'moduleLinks' => ($access = AccessContext::current()) === null ? [] : app(StudentLinks::class)->for($access, $school, $student->id),
         ])->title($name);
     }
 }

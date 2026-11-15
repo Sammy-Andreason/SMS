@@ -16,6 +16,9 @@ use InvalidArgumentException;
  * The platform never imports from `Modules\`: the provider is carried here as a
  * class-name string and only resolved by the container.
  *
+ * `studentLinks` are the module's pages about one student (route parameter `student`), which People's student page
+ * links while the module is on and the viewer holds the entry's permission, one of the module's own.
+ *
  * `switch` is null for a module that is always on (every core module, and a feature module that declares none); a
  * switchable feature module declares one (ModuleSwitch). `path` is the module's directory (where its `module.php`,
  * `Routes/` and `Database/Migrations` are).
@@ -36,6 +39,7 @@ final readonly class ModuleManifest
      * @param  array<string, SettingDefinition>  $settings  setting key => definition; each key starts with "{key}."
      * @param  array<string, array{channels: list<'sms'|'email'>}>  $notifications  notification type ("{key}.<name>") => its channels, in order
      * @param  list<class-string<Report>>  $reports  the module's exportable reports (ReportRegistry)
+     * @param  list<array{route: string, labelKey: string, permission: string}>  $studentLinks  pages about one student (Ui\StudentLinks)
      */
     public function __construct(
         public string $key,
@@ -50,6 +54,7 @@ final readonly class ModuleManifest
         public string $path = '',
         public array $notifications = [],
         public array $reports = [],
+        public array $studentLinks = [],
     ) {}
 
     /** Whether a school switches this module on and off (school_modules); otherwise it is always on. */
@@ -104,6 +109,7 @@ final readonly class ModuleManifest
             path: $path,
             notifications: self::notificationsOf($data['notifications'] ?? [], $key),
             reports: self::reportsOf($data['reports'] ?? [], $key),
+            studentLinks: self::studentLinksOf($data['studentLinks'] ?? [], $key, $permissions),
         );
     }
 
@@ -182,6 +188,35 @@ final readonly class ModuleManifest
         }
 
         return $reports;
+    }
+
+    /**
+     * Each page of the module about one student that People's student page links (plan note: a feature module cannot
+     * add a tab there, and People must not import it): a route, a label key and a permission of the module's own.
+     *
+     * @param  array<string, string>  $permissions  the module's own permissions
+     * @return list<array{route: string, labelKey: string, permission: string}>
+     */
+    private static function studentLinksOf(mixed $value, string $key, array $permissions): array
+    {
+        if (! is_array($value) || ! array_is_list($value)) {
+            throw new InvalidArgumentException("Module [{$key}] studentLinks must be a list of entries.");
+        }
+
+        $links = [];
+        foreach ($value as $entry) {
+            $field = fn (string $name): string => is_array($entry) && is_string($entry[$name] ?? null) && $entry[$name] !== ''
+                ? $entry[$name]
+                : throw new InvalidArgumentException("Module [{$key}] studentLinks entries need a string route, labelKey and permission.");
+            $link = ['route' => $field('route'), 'labelKey' => $field('labelKey'), 'permission' => $field('permission')];
+
+            if (! array_key_exists($link['permission'], $permissions)) {
+                throw new InvalidArgumentException("Module [{$key}] studentLinks permission [{$link['permission']}] is not one of its permissions.");
+            }
+            $links[] = $link;
+        }
+
+        return $links;
     }
 
     /**

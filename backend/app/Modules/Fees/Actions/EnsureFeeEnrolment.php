@@ -1,0 +1,97 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Fees\Actions;
+
+use App\Modules\Fees\FeePlan;
+use App\Modules\Fees\Models\FeeEnrolment;
+use App\Modules\Fees\Models\FeeEnrolmentPlan;
+use App\Modules\Fees\Queries\FeeMonths;
+use App\Modules\Fees\Queries\FeesStartLock;
+use App\Modules\Fees\Support\FeeEnrolmentMonths;
+use App\Modules\Fees\Support\FeesStartState;
+use App\Modules\People\EnrolmentStatus;
+use App\Modules\People\Models\Enrolment;
+use App\Modules\School\Models\AcademicYear;
+use App\Platform\Database\Transactions;
+use App\Platform\Http\FieldError;
+use App\Platform\Settings\Settings;
+use App\Platform\Tenancy\CurrentSchool;
+
+/**
+ * The enrolment's fee enrolment, made the first time it is needed, with the defaults (design 3.5): billed the
+ * year's fee months (Queries\FeeMonths), from no earlier than the month the student joined and no earlier than the
+ * fees start month (D53), to the year's last fee month, full year (D7), on the school's default plan
+ * (`fees.default_plan`, monthly, D5) from the first billed month. When no fee month is left, the year's last month
+ * marked not billed (Support\FeeEnrolmentMonths). Idempotent: an enrolment that has one gets it back unchanged.
+ *
+ * People never calls this: every money Action does, first, for the enrolment concerned (and C5b's generation for
+ * each active enrolment), and the fee setup screens before they change a student's fees. It checks no permission
+ * and confirms nothing (confirmed_by_user_id stays null: the defaults), so a job may run it.
+ *
+ * The first fee enrolment freezes the fees start month (ruling C1), which it bakes into billing_from: a new one is
+ * made under the school's fees-start lock (Queries\FeesStartLock, which SwitchFeesOn takes before it asks whether
+ * the month is frozen), with the settings read afresh under it. One that exists is returned without the lock.
+ *
+ * Refused for a void enrolment (`enrolment`, `fees.enrolment.void`: it counts for nothing, O12), before the
+ * enrolment's year has a fee calendar (`calendar`, `fees.calendar.missing`: no billing period yet), and before fees
+ * are started (`form`, `fees.start.not_started`: no start month).
+ */
+final readonly class EnsureFeeEnrolment
+{
+    public function __construct(private CurrentSchool $current, private Settings $settings) {}
+
+    public function handle(Enrolment $enrolment): FeeEnrolment
+    {
+        $school = $this->current->require();
+
+        return Transactions::run(function () use ($enrolment, $school): FeeEnrolment {
+            $existing = self::existing($enrolment);
+            if ($existing !== null) {
+                return $existing;
+            }
+
+            FeesStartLock::hold($school->id);
+            // Under the lock: one made by a run that held it first is found, not made twice.
+            $existing = self::existing($enrolment);
+            if ($existing !== null) {
+                return $existing;
+            }
+
+            $enrolment = Enrolment::query()->findOrFail($enrolment->id);
+            if ($enrolment->status === EnrolmentStatus::Void) {
+                throw new FieldError('enrolment', 'fees.enrolment.void');
+            }
+
+            $feeMonths = FeeMonths::forYear(AcademicYear::query()->findOrFail($enrolment->academic_year_id));
+            if ($feeMonths === []) {
+                throw new FieldError('calendar', 'fees.calendar.missing');
+            }
+
+            // The start month as committed now (a correction that held the lock first is seen), not as remembered.
+            $this->settings->forget();
+            $start = $this->settings->dateOrNull(FeesStartState::START_MONTH) ?? throw new FieldError('form', 'fees.start.not_started');
+            $period = FeeEnrolmentMonths::of($enrolment, $feeMonths, $start)->defaultPeriod();
+
+            $feeEnrolment = FeeEnrolment::query()->create([
+                'enrolment_id' => $enrolment->id,
+                'billing_from' => $period['from']->toDateString(),
+                'billing_to' => $period['to']->toDateString(),
+                'period_kind' => $period['kind'],
+            ]);
+            FeeEnrolmentPlan::query()->create([
+                'fee_enrolment_id' => $feeEnrolment->id,
+                'plan' => FeePlan::from($this->settings->string('fees.default_plan')),
+                'effective_from' => $period['from']->toDateString(),
+            ]);
+
+            return $feeEnrolment;
+        });
+    }
+
+    private static function existing(Enrolment $enrolment): ?FeeEnrolment
+    {
+        return FeeEnrolment::query()->where('enrolment_id', $enrolment->id)->first();
+    }
+}

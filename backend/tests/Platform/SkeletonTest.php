@@ -56,6 +56,9 @@ it('refuses a malformed module manifest', function (array $change, string $messa
     'nav not a list' => [['nav' => 'x'], 'nav must be a list of entries'],
     'nav of non-entries' => [['nav' => ['x']], 'nav must be a list of entries'],
     'nav entry keyed by number' => [['nav' => [[1 => 'x']]], 'nav entries must be keyed by string'],
+    'studentLinks not a list' => [['studentLinks' => 'x'], 'studentLinks must be a list of entries'],
+    'studentLink without a route' => [['permissions' => ['probe.view' => 'probe.view'], 'studentLinks' => [['labelKey' => 'probe.tab', 'permission' => 'probe.view']]], 'studentLinks entries need a string route, labelKey and permission'],
+    'studentLink with another module\'s permission' => [['studentLinks' => [['route' => 'probe.show', 'labelKey' => 'probe.tab', 'permission' => 'people.student.view']]], 'studentLinks permission [people.student.view] is not one of its permissions'],
 ]);
 
 it('connects as sms_app', fn () => expect(DB::scalar('select current_user'))->toBe('sms_app'));

@@ -19,8 +19,8 @@ use App\Platform\Settings\Settings;
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Carbon;
-use Illuminate\Support\Facades\Schema;
 use Tests\Support\ActsInSchool;
+use Tests\Support\FeeEnrolments;
 use Tests\Support\LedgerChart;
 
 beforeEach(function (): void {
@@ -121,7 +121,7 @@ it('sets the fees start month and refuses one before the switch-over date', func
         ->and(app(Settings::class)->bool('fees.opening_arrears_reminders'))->toBeTrue()
         ->and(feesAreOn())->toBeTrue();
 
-    // The day-one correction (ruling C1): until the first fee charge, the start page sets it again, seeding nothing.
+    // The day-one correction (ruling C1): until the first fee enrolment, the start page sets it again, seeding nothing.
     switchFeesOn('2026-11-01');
 
     expect(app(Settings::class)->dateOrNull('fees.start_month')?->toDateString())->toBe('2026-11-01')
@@ -194,13 +194,19 @@ it('refuses to seed a head whose template account is gone, and seeds nothing', f
         ->and(feesAreOn())->toBeFalse();
 });
 
-it('has no fee enrolments yet, so the start month is never frozen (C4 freezes it at the first one)', function (): void {
-    // A tripwire for ruling C1: the start month may be corrected by re-running the start page until the first fee
-    // enrolment (EnsureFeeEnrolment bakes it into billing_from), then not. C4 makes FeesStartState::isFrozen() read
-    // fee_enrolments inside SwitchFeesOn's transaction, under a lock EnsureFeeEnrolment also takes, adds the refusal's
-    // test, and deletes this one; fee_charges (C5b) come after a fee enrolment, so they are covered by it.
-    expect(Schema::hasTable('fee_enrolments'))->toBeFalse()
-        ->and(Schema::hasTable('fee_charges'))->toBeFalse();
+it('freezes the start month at the first fee enrolment', function (): void {
+    // Ruling C1: the start page corrects the month until the first fee enrolment bakes it into billing_from.
+    ['section' => $section] = FeeEnrolments::school();
+    switchFeesOn('2026-12-01', remind: true);
+    expect(app(Settings::class)->dateOrNull('fees.start_month')?->toDateString())->toBe('2026-12-01');
+
+    $fe = FeeEnrolments::ensure(FeeEnrolments::enrol($section));
+    expect($fe->billing_from->toDateString())->toBe('2026-12-01');
+
+    // From then on the month and the reminders choice stay as they are.
+    expect(refusedWith(fn () => switchFeesOn('2026-11-01')))->toBe('start_month|fees.start.frozen')
+        ->and(app(Settings::class)->dateOrNull('fees.start_month')?->toDateString())->toBe('2026-12-01')
+        ->and(app(Settings::class)->bool('fees.opening_arrears_reminders'))->toBeTrue();
 });
 
 it('refuses to seed over a head the school made under a template code, and keeps nothing', function (): void {

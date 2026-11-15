@@ -1,0 +1,80 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Fees\Actions\AssignFeeHead;
+use App\Modules\Fees\Actions\SetFeePlan;
+use App\Modules\Fees\FeePlan;
+use App\Modules\Fees\Models\FeeEnrolment;
+use App\Modules\Fees\Models\FeeHead;
+use App\Modules\People\Models\Student;
+use App\Platform\Authorization\Role;
+use App\Platform\Settings\Actions\SwitchModule;
+use App\Platform\Tenancy\Models\School;
+use Carbon\CarbonImmutable;
+use Illuminate\Support\Carbon;
+use Tests\Support\ActsInSchool;
+use Tests\Support\FeeEnrolments;
+
+beforeEach(function (): void {
+    Carbon::setTestNow('2026-11-15 10:00:00');
+});
+
+afterEach(function (): void {
+    Carbon::setTestNow();
+    ActsInSchool::none();
+});
+
+it('the student page links to fees for those who may see them', function (): void {
+    ['school' => $school, 'section' => $section, 'accountant' => $accountant] = FeeEnrolments::school();
+    $enrolment = FeeEnrolments::enrol($section);
+    $fe = FeeEnrolments::ensure($enrolment);
+    app(SetFeePlan::class)->handle($fe, FeePlan::Annual, CarbonImmutable::parse('2027-01-01'));
+    app(AssignFeeHead::class)->handle($fe, FeeHead::query()->where('code', 'HOS')->sole(), CarbonImmutable::parse('2026-12-01'));
+    $student = Student::query()->findOrFail($enrolment->student_id);
+    $principal = ActsInSchool::userWithRole($school, Role::Principal);
+    $facilitator = ActsInSchool::userWithRole($school, Role::Facilitator);
+    ActsInSchool::none();
+    $studentPage = "/s/{$school->slug}/students/{$student->id}";
+    $feesPage = "/s/{$school->slug}/fees/students/{$student->id}";
+
+    // The principal may see the student and their fees: the student page links to them.
+    http()->actingAs($principal, 'web')->get($studentPage)->assertOk()->assertSee($feesPage)->assertSee(__('fees.student.tab'));
+    http()->actingAs($principal, 'web')->get($feesPage)->assertOk()->assertSee('Pema Dorji');
+
+    // A facilitator sees the student, not who has paid (D33): no link, and the page is closed.
+    http()->actingAs($facilitator, 'web')->get($studentPage)->assertOk()->assertDontSee($feesPage);
+    http()->actingAs($facilitator, 'web')->get($feesPage)->assertForbidden();
+
+    // The accountant reads the enrolment's fee side: the billing period, the plan history and the assigned heads.
+    http()->actingAs($accountant, 'web')->get($feesPage)->assertOk()
+        ->assertSee('November 2026 to February 2027')
+        ->assertSee(__('fees.plan.monthly'))->assertSee(__('fees.plan.annual'))->assertSee('January 2027')
+        ->assertSee('Hostel')->assertSee('December 2026');
+
+    // Fees switched off: no link, and the page answers as if it were not there.
+    ActsInSchool::setupAdmin($school);
+    app(SwitchModule::class)->handle('fees', false);
+    ActsInSchool::none();
+    http()->actingAs($principal, 'web')->get($studentPage)->assertOk()->assertDontSee($feesPage);
+    http()->actingAs($principal, 'web')->get($feesPage)->assertNotFound();
+});
+
+it('answers 404 for another school\'s student', function (): void {
+    ['school' => $school, 'accountant' => $accountant] = FeeEnrolments::school();
+    $b = School::factory()->create();
+    $theirs = inSchool($b, fn (): Student => Student::factory()->create());
+    ActsInSchool::none();
+
+    http()->actingAs($accountant, 'web')->get("/s/{$school->slug}/fees/students/{$theirs->id}")->assertNotFound();
+});
+
+it('shows a student with no fee enrolment yet as on the defaults, making none', function (): void {
+    ['school' => $school, 'section' => $section, 'accountant' => $accountant] = FeeEnrolments::school();
+    $enrolment = FeeEnrolments::enrol($section);
+    ActsInSchool::none();
+
+    http()->actingAs($accountant, 'web')->get("/s/{$school->slug}/fees/students/{$enrolment->student_id}")->assertOk()
+        ->assertSee(__('fees.student.not_set_up'));
+    expect(inSchool($school, fn (): int => FeeEnrolment::query()->count()))->toBe(0);
+});

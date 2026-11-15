@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Fees\Support;
 
+use App\Modules\Fees\Models\FeeEnrolment;
 use App\Modules\Fees\Models\FeeHead;
 use App\Modules\Ledger\Contracts\BooksSetup;
 use App\Platform\Settings\Settings;
@@ -15,8 +16,8 @@ use Carbon\CarbonImmutable;
  * the start month is frozen.
  *
  * Ruling C1: the start month may be corrected by re-running the start page until the first fee enrolment, which
- * bakes it into billing_from (C4's EnsureFeeEnrolment); then it is frozen. Fee enrolments arrive in C4, which makes
- * isFrozen() read them; until then no school has one.
+ * bakes it into billing_from (EnsureFeeEnrolment); then it is frozen. Both read under the school's fees-start lock
+ * (Queries\FeesStartLock), so the answer a caller acts on inside that lock stays true until it commits.
  */
 final readonly class FeesStartState
 {
@@ -43,9 +44,12 @@ final readonly class FeesStartState
         return FeeHead::query()->where('system_key', FeeHead::OPENING_BALANCE)->exists();
     }
 
-    /** Whether a fee enrolment exists, which freezes the start month. None can before C4 adds fee_enrolments. */
+    /**
+     * Whether a fee enrolment exists, which freezes the start month (any row: a fee enrolment never goes, and
+     * fee_charges come after one). SwitchFeesOn asks it under the fees-start lock.
+     */
     public function isFrozen(): bool
     {
-        return false;
+        return FeeEnrolment::query()->exists();
     }
 }

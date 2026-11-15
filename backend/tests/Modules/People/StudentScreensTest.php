@@ -39,6 +39,7 @@ use App\Platform\Authorization\AccessContext;
 use App\Platform\Authorization\Role;
 use App\Platform\Identity\LoginCodeService;
 use App\Platform\Identity\Models\User;
+use App\Platform\Settings\Models\SchoolModule;
 use App\Platform\Tenancy\Models\School;
 use App\Platform\Tenancy\SchoolClock;
 use App\Platform\Ui\Table\TableView;
@@ -457,6 +458,27 @@ it('lets a facilitator view but not edit students', function (): void {
     ActsInSchool::signedIn($a, $facilitator);
     Livewire::test(StudentCreate::class)->assertForbidden();
     Livewire::test(StudentEdit::class, ['student' => $student])->assertForbidden();
+});
+
+it('links the student page to each switched-on module\'s page the viewer may use, from the manifests', function (): void {
+    [$a] = twoSchools();
+    studentScreenSetup($a);
+    $principal = ActsInSchool::userWithRole($a, Role::Principal);
+    $facilitator = ActsInSchool::userWithRole($a, Role::Facilitator);
+    $student = inSchool($a, fn (): Student => Student::factory()->create(['first_name' => 'Pema', 'last_name' => 'Dorji']));
+    $fees = "/s/{$a->slug}/fees/students/{$student->id}";
+
+    // Fees never started here: no module link, for anyone (People knows no module by name: the manifests'
+    // studentLinks say what to link).
+    http()->actingAs($principal, 'web')->get("/s/{$a->slug}/students/{$student->id}")->assertOk()->assertDontSee($fees);
+
+    // Fees on: the principal (fees.status.view) gets the link; a facilitator (no fee permission, D33) does not.
+    inSchool($a, function (): void {
+        SchoolModule::query()->create(['module_key' => 'ledger', 'enabled_at' => now()]);
+        SchoolModule::query()->create(['module_key' => 'fees', 'enabled_at' => now()]);
+    });
+    http()->actingAs($principal, 'web')->get("/s/{$a->slug}/students/{$student->id}")->assertOk()->assertSee($fees);
+    http()->actingAs($facilitator, 'web')->get("/s/{$a->slug}/students/{$student->id}")->assertOk()->assertDontSee($fees);
 });
 
 it('returns no other school\'s students from list search', function (): void {

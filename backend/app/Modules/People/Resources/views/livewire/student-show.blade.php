@@ -1,8 +1,11 @@
-{{-- A student's record to read: header (admission no, allergy badge, O25), the sections as tabs. --}}
+{{-- A student's record to read: header (admission no, allergy badge, O25; other modules' pages about the student), the sections as tabs. --}}
 <div class="flex flex-col gap-5">
     <x-ui::page-header :eyebrow="__('people.students.title')" :title="$name" :subtitle="__('people.students.admission_no_is', ['no' => $student->admission_no])">
         <x-slot:actions>
             <a href="{{ $backUrl }}" class="ui-btn">{{ __('people.students.back') }}</a>
+            @foreach ($moduleLinks as $link)
+                <a href="{{ $link['url'] }}" class="ui-btn">{{ $link['label'] }}</a>
+            @endforeach
             @if ($editUrl !== null)
                 <a href="{{ $editUrl }}" class="ui-btn ui-btn-primary">{{ __('people.students.edit_button') }}</a>
             @endif

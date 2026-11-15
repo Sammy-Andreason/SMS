@@ -1,0 +1,69 @@
+{{--
+    One student's fees: per enrolment, newest year first, the billing period and what was agreed, the plan history
+    and the student's own heads (the defaults while no fee enrolment exists). Charges, payments and the balance
+    come with later tasks.
+--}}
+<div class="flex flex-col gap-5">
+    <x-ui::page-header :eyebrow="__('fees.student.eyebrow')" :title="$name" :subtitle="__('people.students.admission_no_is', ['no' => $student->admission_no])">
+        @if ($studentUrl !== null)
+            <x-slot:actions>
+                <a href="{{ $studentUrl }}" class="ui-btn">{{ __('fees.student.back') }}</a>
+            </x-slot:actions>
+        @endif
+    </x-ui::page-header>
+
+    @if ($enrolments === [])
+        <x-ui::empty-state :title="__('fees.student.no_enrolments')" />
+    @endif
+
+    @foreach ($enrolments as $enrolment)
+        <section class="ui-panel flex flex-col gap-3" aria-labelledby="student-fees-{{ $enrolment['id'] }}" wire:key="student-fees-{{ $enrolment['id'] }}">
+            <div class="flex flex-wrap items-center gap-2">
+                <h2 id="student-fees-{{ $enrolment['id'] }}" class="m-0 text-[18px]">{{ __('fees.student.enrolment', ['year' => $enrolment['year'], 'class' => $enrolment['class']]) }}</h2>
+                <span class="ui-pill ui-pill-mute">{{ $enrolment['status'] }}</span>
+                @if ($enrolment['onDefaults'])
+                    <span class="ui-pill ui-pill-mute">{{ __('fees.setup.on_defaults') }}</span>
+                @endif
+            </div>
+
+            @if (! $enrolment['setUp'])
+                <p class="m-0 text-muted">{{ __('fees.student.not_set_up') }}</p>
+            @endif
+
+            @if ($enrolment['period'] !== '')
+                <dl class="m-0 grid gap-x-4 gap-y-1.5 sm:grid-cols-[max-content_1fr]">
+                    <dt class="text-muted">{{ __('fees.setup.period') }}</dt>
+                    <dd class="m-0">{{ $enrolment['period'] }} · {{ $enrolment['kind'] }}</dd>
+                </dl>
+
+                <div class="overflow-x-auto">
+                    <table class="ui-table">
+                        <caption class="text-left text-[15px] font-semibold">{{ __('fees.student.plans') }}</caption>
+                        <thead><tr><th scope="col">{{ __('fees.student.plan_from') }}</th><th scope="col">{{ __('fees.setup.plan') }}</th></tr></thead>
+                        <tbody>
+                            @foreach ($enrolment['plans'] as $plan)
+                                <tr><td>{{ $plan['from'] }}</td><td>{{ $plan['plan'] }}</td></tr>
+                            @endforeach
+                        </tbody>
+                    </table>
+                </div>
+
+                @if ($enrolment['heads'] !== [])
+                    <div class="overflow-x-auto">
+                        <table class="ui-table">
+                            <caption class="text-left text-[15px] font-semibold">{{ __('fees.setup.heads') }}</caption>
+                            <thead><tr><th scope="col">{{ __('fees.setup.head') }}</th><th scope="col">{{ __('fees.setup.head_from_month') }}</th><th scope="col">{{ __('fees.setup.head_to_month') }}</th></tr></thead>
+                            <tbody>
+                                @foreach ($enrolment['heads'] as $head)
+                                    <tr><td>{{ $head['head'] }}</td><td>{{ $head['from'] }}</td><td>{{ $head['to'] === '' ? __('fees.setup.open_ended') : $head['to'] }}</td></tr>
+                                @endforeach
+                            </tbody>
+                        </table>
+                    </div>
+                @endif
+            @elseif ($enrolment['setUp'] === false)
+                <p class="m-0 text-muted">{{ __('fees.calendar.missing') }}</p>
+            @endif
+        </section>
+    @endforeach
+</div>
