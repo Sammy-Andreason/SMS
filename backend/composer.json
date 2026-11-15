@@ -63,16 +63,17 @@
             "Composer\\Config::disableProcessTimeout",
             "@php artisan dev"
         ],
-        "test": [
+        "test-db": [
             "@php artisan config:clear --ansi @no_additional_args",
             "@php bin/assert-test-database.php @no_additional_args",
-            "@php artisan migrate:fresh --database=pgsql_owner --env=testing --force @no_additional_args",
+            "@php artisan migrate:fresh --database=pgsql_owner --env=testing --force @no_additional_args"
+        ],
+        "test": [
+            "@test-db",
             "@php vendor/bin/pest @additional_args"
         ],
         "mutate": [
-            "@php artisan config:clear --ansi @no_additional_args",
-            "@php bin/assert-test-database.php @no_additional_args",
-            "@php artisan migrate:fresh --database=pgsql_owner --env=testing --force @no_additional_args",
+            "@test-db",
             "@php bin/mutate.php @additional_args"
         ],
         "post-autoload-dump": [

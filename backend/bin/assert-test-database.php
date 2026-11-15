@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Foundation\Application;
 use Illuminate\Support\Facades\DB;
+use Tests\Support\TestDatabaseSessions;
 
 // Run by `composer test` before `migrate:fresh`, which drops every table. Boots the
 // app exactly as `artisan --env=testing` does, opens each real connection and asks
@@ -37,18 +38,29 @@ try {
         exit(1);
     }
 
+    $ours = []; // this script's own sessions, for the check below
     foreach (['pgsql_owner', 'pgsql'] as $connection) {
         $db = DB::connection($connection);
 
         foreach (['write' => $db->getPdo(), 'read' => $db->getReadPdo()] as $side => $pdo) {
-            $statement = $pdo->query('select current_database()');
-            $database = $statement === false ? false : $statement->fetchColumn();
+            $statement = $pdo->query('select current_database(), pg_backend_pid()');
+            $row = $statement === false ? false : $statement->fetch(PDO::FETCH_NUM);
+            [$database, $pid] = is_array($row) ? $row : [false, 0];
+            $ours[] = is_int($pid) ? $pid : 0;
 
             if ($database !== 'sms_test') {
                 fwrite(STDERR, "Refusing to run: connection [{$connection}] ({$side}) reached ".var_export($database, true).", not 'sms_test'.\n");
                 exit(1);
             }
         }
+    }
+
+    // One run at a time (Tests\Support\TestDatabaseSessions says why).
+    $others = TestDatabaseSessions::others(DB::connection('pgsql_owner')->getPdo(), $ours);
+
+    if ($others !== []) {
+        fwrite(STDERR, 'Refusing to run: another session is using the test database (backend pid '.implode(', ', $others)."). Wait for the other test run to finish.\n");
+        exit(1);
     }
 
     // The app needs PostgreSQL 16 or newer: the kit table checks a client's cursor with pg_input_is_valid().

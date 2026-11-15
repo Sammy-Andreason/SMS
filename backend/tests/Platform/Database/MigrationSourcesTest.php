@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Platform\Modules\ModuleRegistry;
 use App\Providers\AppServiceProvider;
 use Illuminate\Support\Facades\DB;
+use Tests\Support\TestDatabaseSessions;
 
 // One source for migrations (final review I6): `php artisan migrate` and `composer test` both run what the
 // migrator has been told about, and the Platform tells it about every module from the registry.
@@ -58,4 +59,19 @@ it('runs the test migration from the registered paths, with no hand-kept path li
 
     expect($composer)->toContain('artisan migrate:fresh --database=pgsql_owner --env=testing --force @no_additional_args');
     expect($composer)->not->toContain('--path');
+});
+
+it('sees another session on the test database, and not its own', function (): void {
+    // What bin/assert-test-database.php refuses to migrate under: here the owner connection is the other session.
+    $app = DB::connection('pgsql')->getPdo();
+    $owner = DB::connection('pgsql_owner')->getPdo();
+    $pid = fn (PDO $pdo): int => intval(($pdo->query('select pg_backend_pid()') ?: null)?->fetchColumn());
+
+    // Under --parallel the other workers' sessions are there too, so only these two are pinned.
+    $others = TestDatabaseSessions::others($app, [$pid($app)]);
+    $othersThanBoth = TestDatabaseSessions::others($app, [$pid($app), $pid($owner)]);
+
+    expect(in_array($pid($owner), $others, true))->toBeTrue()
+        ->and(in_array($pid($app), $others, true))->toBeFalse()
+        ->and(in_array($pid($owner), $othersThanBoth, true))->toBeFalse();
 });

@@ -4,14 +4,20 @@ declare(strict_types=1);
 
 namespace Tests\Support;
 
+use Pest\Support\Coverage;
+use RecursiveDirectoryIterator;
+use RecursiveIteratorIterator;
+use SimpleXMLElement;
+use SplFileInfo;
+
 /**
  * The namespaces the mutation job mutates (`composer mutate`, through bin/mutate.php; the CI `mutation` job). Every
  * covered mutant in them must be killed (`--min=100`). Only covered lines are mutated (`--covered-only`): line
  * coverage never counts a constant's value or a `match (true) {` opener as run, so their mutants could never be
- * tested. The price: a line no test runs makes no mutant either. A truly equivalent mutant is ignored only by a
+ * tested. A whole file no test runs would then make no mutant at all, so bin/mutate.php also fails the run on a
+ * file in scope that no test executed (unexecutedFiles). A truly equivalent mutant is ignored only by a
  * `// @pest-mutate-ignore: <Mutator>` comment on its line (the plugin reads every word after the colon as a
- * mutator name), with the written reason in the comment above. Later tasks widen the list (B4, B5, C5a, C7a,
- * C16); MutationScopeTest checks the job runs exactly this list.
+ * mutator name), with the written reason in the comment above. Later tasks widen the list (B4, B5, C5a, C7a, C16).
  */
 final class MutationScope
 {
@@ -22,11 +28,12 @@ final class MutationScope
 
     /**
      * What bin/mutate.php gives Pest: mutate the covered lines of the scope's directories, in parallel, and fail
-     * below a score of 100 (one surviving mutant).
+     * below a score of 100 (one surviving mutant); and write the first run's coverage as Clover to $clover too.
+     * Asking for a coverage report stops the plugin adding its own, so its PHP report is named here as well.
      *
      * @return list<string>
      */
-    public static function pestArguments(): array
+    public static function pestArguments(string $clover): array
     {
         return [
             '--mutate',
@@ -34,6 +41,8 @@ final class MutationScope
             '--min=100',
             '--covered-only',
             '--path='.implode(',', array_map(self::path(...), self::NAMESPACES)),
+            '--coverage-php='.Coverage::getPath(),
+            '--coverage-clover='.$clover,
         ];
     }
 
@@ -41,5 +50,53 @@ final class MutationScope
     public static function path(string $namespace): string
     {
         return 'app/'.str_replace('\\', '/', substr($namespace, strlen('App\\')));
+    }
+
+    /** backend/, without the app: bin/mutate.php runs this with no container booted. */
+    private static function root(): string
+    {
+        return dirname(__DIR__, 2);
+    }
+
+    /**
+     * The PHP files of a namespace's directory, relative to backend/, sorted.
+     *
+     * @return list<string>
+     */
+    public static function classFiles(string $namespace): array
+    {
+        $directory = self::root().'/'.self::path($namespace);
+        if (! is_dir($directory)) {
+            return [];
+        }
+
+        $files = [];
+        /** @var SplFileInfo $file */
+        foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($directory, RecursiveDirectoryIterator::SKIP_DOTS)) as $file) {
+            if ($file->getExtension() === 'php') {
+                $files[] = substr($file->getPathname(), strlen(self::root()) + 1);
+            }
+        }
+        sort($files);
+
+        return $files;
+    }
+
+    /**
+     * The files in scope that the Clover report shows no test executing: not in it, or none of their statements run.
+     *
+     * @return list<string>
+     */
+    public static function unexecutedFiles(string $cloverXml): array
+    {
+        $hits = [];
+        foreach ((new SimpleXMLElement($cloverXml))->xpath('//file') ?: [] as $file) {
+            $counts = array_map(fn (SimpleXMLElement $line): int => (int) $line['count'], $file->xpath('line[@type="stmt"]') ?: []);
+            $hits[(string) $file['name']] = array_sum($counts);
+        }
+
+        $files = array_merge(...array_map(self::classFiles(...), self::NAMESPACES));
+
+        return array_values(array_filter($files, fn (string $file): bool => ($hits[self::root().'/'.$file] ?? 0) === 0));
     }
 }

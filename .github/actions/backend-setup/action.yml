@@ -1,0 +1,44 @@
+name: Backend setup
+description: PHP, the PostgreSQL client, Composer dependencies, the env files and the database roles, for a job whose Postgres service runs on 127.0.0.1:5432 and whose env sets SMS_DB_* and PGPASSWORD.
+
+inputs:
+  coverage:
+    description: The coverage driver setup-php installs (none, or pcov for mutation testing).
+    default: none
+
+runs:
+  using: composite
+  steps:
+    - uses: shivammathur/setup-php@v2
+      with:
+        php-version: '8.5'
+        extensions: pdo_pgsql, mbstring, intl, bcmath, gd, exif, fileinfo
+        coverage: ${{ inputs.coverage }}
+        tools: composer:v2
+
+    - name: Install the PostgreSQL client
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y postgresql-client
+
+    - name: Install dependencies
+      shell: bash
+      working-directory: backend
+      run: composer install --no-interaction --prefer-dist --no-progress
+
+    # APP_ENV=testing (job env) would make artisan load .env.testing; this step is about the application's own .env.
+    - name: Create the env files
+      shell: bash
+      working-directory: backend
+      env:
+        APP_ENV: local
+      run: |
+        cp .env.example .env
+        cp .env.testing.example .env.testing
+        php artisan key:generate --no-interaction
+
+    - name: Create the database roles and databases
+      shell: bash
+      working-directory: backend
+      run: bin/setup-db.sh

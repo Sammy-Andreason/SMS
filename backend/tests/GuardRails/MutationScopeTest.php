@@ -5,69 +5,66 @@ declare(strict_types=1);
 use Symfony\Component\Yaml\Yaml;
 use Tests\Support\MutationScope;
 
-/**
- * The commands of `composer mutate`.
- *
- * @return list<string>
- */
-function mutateScript(): array
-{
-    /** @var array{scripts: array<string, list<string>|string>} $composer */
+it('keeps at least the scope the plan has reached', function (): void {
+    // A ratchet: later tasks add their namespaces (B4, B5, C5a, C7a, C16), and none is taken out again.
+    expect(MutationScope::NAMESPACES)->toContain('App\Platform\Money');
+});
+
+it('mutates every namespace in the declared scope, at a score of 100', function (): void {
+    $arguments = MutationScope::pestArguments('/tmp/clover.xml');
+    $paths = array_merge(...array_map(
+        fn (string $argument): array => explode(',', substr($argument, strlen('--path='))),
+        array_values(array_filter($arguments, fn (string $argument): bool => str_starts_with($argument, '--path='))),
+    ));
+
+    expect($paths)->toBe(array_map(MutationScope::path(...), MutationScope::NAMESPACES))
+        ->and($arguments)->toContain('--mutate', '--parallel', '--min=100', '--covered-only', '--coverage-clover=/tmp/clover.xml');
+
+    foreach (MutationScope::NAMESPACES as $namespace) {
+        expect(MutationScope::classFiles($namespace))->not->toBeEmpty($namespace);
+    }
+});
+
+it('finds a file in scope that no test executed', function (): void {
+    // Clover XML with one file per entry of $hits: path relative to backend/ => line => hit count.
+    $cloverOf = function (array $hits): string {
+        $files = '';
+        /** @var array<string, array<int, int>> $hits */
+        foreach ($hits as $path => $counts) {
+            $lines = implode('', array_map(fn (int $count, int $line): string => "<line num=\"{$line}\" type=\"stmt\" count=\"{$count}\"/>", $counts, array_keys($counts)));
+            $files .= '<file name="'.base_path($path).'">'.$lines.'</file>';
+        }
+
+        return "<?xml version=\"1.0\"?><coverage><project>{$files}</project></coverage>";
+    };
+    $files = MutationScope::classFiles('App\Platform\Money');
+    [$first, $second] = $files;
+    $executed = array_fill_keys($files, [10 => 1, 11 => 0]);
+
+    expect(MutationScope::unexecutedFiles($cloverOf($executed)))->toBe([])
+        // --covered-only makes no mutant on a line no test ran, so a file nothing ran would pass unseen.
+        ->and(MutationScope::unexecutedFiles($cloverOf([...$executed, $first => [10 => 0, 11 => 0]])))->toBe([$first])
+        ->and(MutationScope::unexecutedFiles($cloverOf(array_diff_key($executed, [$second => true]))))->toBe([$second]);
+});
+
+it('runs composer mutate in CI with a coverage driver, and lets nothing skip or excuse it', function (): void {
+    /** @var array{jobs: array<string, array<string, mixed>>} $workflow */
+    $workflow = Yaml::parseFile(base_path('../.github/workflows/ci.yml'));
+    /** @var array{runs: array{steps: list<array{uses?: string, with?: array<string, string>}>}} $setup */
+    $setup = Yaml::parseFile(base_path('../.github/actions/backend-setup/action.yml'));
+    /** @var array{scripts: array<string, list<string>>} $composer */
     $composer = json_decode((string) file_get_contents(base_path('composer.json')), true, flags: JSON_THROW_ON_ERROR);
 
-    return (array) ($composer['scripts']['mutate'] ?? []);
-}
-
-/**
- * The steps of the CI workflow's `mutation` job.
- *
- * @return list<array{uses?: string, run?: string, with?: array<string, string>}>
- */
-function mutationJobSteps(): array
-{
-    /** @var array{jobs: array<string, array{steps: list<array{uses?: string, run?: string, with?: array<string, string>}>}>} $workflow */
-    $workflow = Yaml::parseFile(base_path('../.github/workflows/ci.yml'));
-
     expect($workflow['jobs'])->toHaveKey('mutation');
+    $job = $workflow['jobs']['mutation'];
+    /** @var list<array{uses?: string, run?: string, if?: mixed, continue-on-error?: mixed, with?: array<string, string>}> $steps */
+    $steps = $job['steps'];
 
-    return $workflow['jobs']['mutation']['steps'];
-}
-
-it('mutates every namespace in the declared scope', function (): void {
-    // composer mutate migrates the test database, then runs bin/mutate.php, which hands Pest the scope's arguments.
-    expect(mutateScript())->toContain('@php bin/mutate.php @additional_args')
-        ->and((string) file_get_contents(base_path('bin/mutate.php')))->toContain('...MutationScope::pestArguments(),');
-
-    $arguments = MutationScope::pestArguments();
-    $paths = [];
-    foreach ($arguments as $argument) {
-        if (str_starts_with($argument, '--path=')) {
-            $paths = [...$paths, ...explode(',', substr($argument, strlen('--path=')))];
-        }
-    }
-    $declared = array_map(MutationScope::path(...), MutationScope::NAMESPACES);
-    sort($paths);
-    sort($declared);
-
-    // Exactly the declared scope, and one surviving mutant fails the run.
-    expect($paths)->toBe($declared)
-        ->and($arguments)->toContain('--mutate', '--parallel', '--min=100', '--covered-only')
-        ->and(array_filter($arguments, fn (string $argument): bool => str_starts_with($argument, '--class=')))->toBeEmpty();
-
-    // Each declared namespace is real code: a directory holding classes of that namespace.
-    foreach (MutationScope::NAMESPACES as $namespace) {
-        $files = glob(base_path(MutationScope::path($namespace)).'/*.php') ?: [];
-        $inNamespace = array_filter($files, fn (string $file): bool => str_contains((string) file_get_contents($file), "namespace {$namespace};"));
-
-        expect($inNamespace)->not->toBeEmpty($namespace);
-    }
-
-    // The CI job runs that command with a coverage driver, which mutation testing needs.
-    $steps = mutationJobSteps();
-    $php = array_values(array_filter($steps, fn (array $step): bool => str_starts_with($step['uses'] ?? '', 'shivammathur/setup-php')));
-    $runs = array_map(fn (array $step): string => $step['run'] ?? '', $steps);
-
-    expect($php)->toHaveCount(1)
-        ->and($php[0]['with']['coverage'] ?? null)->toBe('pcov')
-        ->and(array_filter($runs, fn (string $run): bool => trim($run) === 'composer mutate'))->toHaveCount(1);
+    expect($job)->not->toHaveKey('if')
+        ->and($job)->not->toHaveKey('continue-on-error')
+        ->and(array_filter($steps, fn (array $step): bool => array_key_exists('if', $step) || array_key_exists('continue-on-error', $step)))->toBe([])
+        ->and(array_filter($steps, fn (array $step): bool => ($step['uses'] ?? null) === './.github/actions/backend-setup' && ($step['with']['coverage'] ?? null) === 'pcov'))->toHaveCount(1)
+        ->and(array_filter($steps, fn (array $step): bool => ($step['run'] ?? null) === 'composer mutate'))->toHaveCount(1)
+        ->and(array_filter($setup['runs']['steps'], fn (array $step): bool => str_starts_with($step['uses'] ?? '', 'shivammathur/setup-php') && ($step['with']['coverage'] ?? null) === '${{ inputs.coverage }}'))->toHaveCount(1)
+        ->and($composer['scripts']['mutate'])->toBe(['@test-db', '@php bin/mutate.php @additional_args']);
 });
