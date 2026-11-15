@@ -14,7 +14,9 @@ return [
     'max_upload_bytes' => (int) env('FILES_MAX_UPLOAD_BYTES', 10 * 1024 * 1024),
 
     // The largest image accepted, in pixels (width x height), so a small file that decodes into a huge bitmap is
-    // refused before it is decoded.
+    // refused before it is decoded. ImageReencoder lowers it further to what memory_limit leaves room for (about 10
+    // bytes a pixel), so the PHP workers that take uploads want memory_limit of 256M or more: a 12-megapixel phone
+    // photo needs about 120 MB while it is turned upright and re-encoded.
     'max_image_pixels' => 40_000_000,
 
     // The types an upload may be, as sniffed from its bytes (never its name or the browser's claim): MIME => the

@@ -38,3 +38,19 @@ it('renders a file input bound with wire:model, with its label, hint and accepte
         ->toContain('accept="image/jpeg,image/png,image/webp,application/pdf"');
     expect(substr_count($html, 'wire:model="photo"'))->toBe(1);
 });
+
+it('serves the preview of a chosen upload private and uncached', function (): void {
+    $form = Livewire::test(FixtureUploadForm::class)->set('photo', UploadedFile::fake()->image('class-photo.jpg', 40, 30));
+    preg_match('/<img [^>]*src="([^"]+)"/', $form->html(), $match);
+    $url = html_entity_decode($match[1] ?? '');
+    expect($url)->toContain('preview-file');
+
+    $response = http()->get($url);
+
+    $response->assertOk();
+    $cacheControl = (string) $response->headers->get('Cache-Control');
+    expect($cacheControl)->toContain('no-store')->toContain('private');
+    expect($cacheControl)->not->toContain('public');
+    expect($response->headers->has('Expires'))->toBeFalse();
+    expect($response->headers->has('Last-Modified'))->toBeFalse();
+});

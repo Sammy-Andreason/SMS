@@ -8,6 +8,7 @@ use App\Platform\Audit\AuditContext;
 use App\Platform\Authorization\Http\SetSchoolTenant;
 use App\Platform\Authorization\PermissionRegistry;
 use App\Platform\Database\BlueprintMacros;
+use App\Platform\Files\Http\NoStoreFilePreview;
 use App\Platform\Http\TrustedProxies;
 use App\Platform\Identity\Console\MakePlatformOwner;
 use App\Platform\Identity\LoginCodeService;
@@ -34,6 +35,7 @@ use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\View;
 use Illuminate\Support\ServiceProvider;
+use Livewire\Features\SupportFileUploads\FilePreviewController;
 use Livewire\Livewire;
 
 class AppServiceProvider extends ServiceProvider
@@ -75,6 +77,11 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         BlueprintMacros::register();
+
+        // Livewire's preview of a chosen upload is the file as uploaded, EXIF and all: never cached (NoStoreFilePreview).
+        if (! in_array(NoStoreFilePreview::class, FilePreviewController::$middleware, true)) {
+            FilePreviewController::$middleware[] = NoStoreFilePreview::class;
+        }
 
         // Polymorphic references (audit subjects, Sanctum's tokenable) store stable aliases, never class names.
         // Platform registers its own; each module's provider merges in its own with Relation::morphMap([...]).

@@ -21,6 +21,15 @@ final class ImageReencoder
 
     private const int WEBP_QUALITY = 85;
 
+    /** Memory kept free beyond the bitmaps: the request's own working set while it encodes. */
+    public const int HEADROOM_BYTES = 32 * 1024 * 1024;
+
+    /** GD holds a truecolor pixel in 4 bytes; a turned photo briefly holds a rotated copy as well, and the encoder a little more. */
+    private const float BYTES_PER_PIXEL = 4 * 2.5;
+
+    /** @param  int|null  $memoryLimitBytes  the memory limit to plan for (-1: none); null reads php.ini's memory_limit */
+    public function __construct(private ?int $memoryLimitBytes = null) {}
+
     public function handles(string $mime): bool
     {
         return isset(self::ENCODERS[$mime]);
@@ -40,7 +49,7 @@ final class ImageReencoder
         if ($size === false || $size[0] < 1 || $size[1] < 1) {
             throw new UploadRefused('files.unreadable');
         }
-        if (config()->integer('files.max_image_pixels') < $size[0] * $size[1]) {
+        if ($this->maxPixels() < $size[0] * $size[1]) {
             throw new UploadRefused('files.image_too_large');
         }
 
@@ -63,6 +72,7 @@ final class ImageReencoder
             'webp' => imagewebp($image, null, self::WEBP_QUALITY),
         };
         $encoded = (string) ob_get_clean();
+        unset($image); // the bitmap is freed now, not when the request ends
 
         if (! $written || $encoded === '') {
             throw new UploadRefused('files.unreadable');
@@ -71,12 +81,55 @@ final class ImageReencoder
         return $encoded;
     }
 
+    /**
+     * The most pixels an image may decode into: files.max_image_pixels, or less when the memory limit leaves room for
+     * fewer (what is free after current usage and HEADROOM_BYTES, at BYTES_PER_PIXEL), so a large photo is refused
+     * as too large instead of exhausting memory. Upload workers want memory_limit of 256M or more (config/files.php).
+     */
+    public function maxPixels(): int
+    {
+        $configured = config()->integer('files.max_image_pixels');
+        $limit = $this->memoryLimitBytes ?? self::bytesOf((string) ini_get('memory_limit'));
+
+        if ($limit < 0) {
+            return $configured;
+        }
+
+        $free = $limit - memory_get_usage() - self::HEADROOM_BYTES;
+
+        return max(0, min($configured, (int) floor($free / self::BYTES_PER_PIXEL)));
+    }
+
+    /** A php.ini size (`-1`, `134217728`, `512K`, `256M`, `1G`) in bytes; -1 is no limit. */
+    public static function bytesOf(string $ini): int
+    {
+        $ini = trim($ini);
+        $number = (int) $ini;
+
+        if ($number < 0) {
+            return -1;
+        }
+
+        return match (strtolower(substr($ini, -1))) {
+            'g' => $number * 1024 ** 3,
+            'm' => $number * 1024 ** 2,
+            'k' => $number * 1024,
+            default => $number,
+        };
+    }
+
     /** The JPEG turned the way its EXIF orientation says (1, or none, is already upright; mirrored ones are flipped too). */
     private function upright(GdImage $image, string $bytes): GdImage
     {
-        $exif = function_exists('exif_read_data')
-            ? @exif_read_data('data://image/jpeg;base64,'.base64_encode($bytes))
-            : false;
+        $exif = false;
+        // From a memory stream, not a data: URL, which needs allow_url_fopen.
+        $stream = function_exists('exif_read_data') ? fopen('php://memory', 'r+') : false;
+        if ($stream !== false) {
+            fwrite($stream, $bytes);
+            rewind($stream);
+            $exif = @exif_read_data($stream);
+            fclose($stream);
+        }
         $orientation = is_array($exif) && is_int($exif['Orientation'] ?? null) ? $exif['Orientation'] : 1;
 
         if (in_array($orientation, [2, 4, 5, 7], true)) {

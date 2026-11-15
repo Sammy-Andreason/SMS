@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Platform\Authorization\Role;
 use App\Platform\Files\FileRetention;
 use App\Platform\Files\FileStore;
+use App\Platform\Files\ImageReencoder;
 use App\Platform\Files\Models\StoredFile;
 use App\Platform\Files\UploadRefused;
 use App\Platform\Http\FieldError;
@@ -188,3 +189,99 @@ it('lets sms_app insert files rows but never update or delete them', function ()
 
     expect(StoredFile::query()->whereKey($file->id)->value('original_name'))->toBe('r.pdf');
 });
+
+it('names a stored file by its stored type, never the extension it was uploaded with', function (string $uploaded, string $stored): void {
+    ActsInSchool::as(School::factory()->create());
+
+    $file = app(FileStore::class)->putUpload(upload($uploaded, pdfBytes()), 'fees');
+
+    expect($file->original_name)->toBe($stored)->and($file->path)->toEndWith('.pdf');
+})->with([
+    'a PDF uploaded as html' => ['slip.html', 'slip.pdf'],
+    'an RTL override hiding the real extension' => ["invoice\u{202E}fdp.exe", 'invoicefdp.pdf'],
+    'other format characters' => ["re\u{200B}ce\u{2066}ipt.pdf", 'receipt.pdf'],
+    'no extension' => ['scan', 'scan.pdf'],
+    'only an extension' => ['.pdf', 'file.pdf'],
+]);
+
+/**
+ * A GD-made JPEG, left half red and right half blue, with an EXIF APP1 segment holding only the Orientation tag.
+ *
+ * @param  int<1, max>  $width
+ * @param  int<1, max>  $height
+ */
+function jpegWithOrientation(int $orientation, int $width = 40, int $height = 30): string
+{
+    $image = imagecreatetruecolor($width, $height);
+    imagefilledrectangle($image, 0, 0, intdiv($width, 2) - 1, $height - 1, (int) imagecolorallocate($image, 255, 0, 0));
+    imagefilledrectangle($image, intdiv($width, 2), 0, $width - 1, $height - 1, (int) imagecolorallocate($image, 0, 0, 255));
+    ob_start();
+    imagejpeg($image, null, 95);
+    $jpeg = (string) ob_get_clean();
+
+    // TIFF header (big-endian), one IFD entry: 0x0112 Orientation, SHORT, count 1, the value, then no next IFD.
+    $tiff = "MM\x00\x2A\x00\x00\x00\x08"."\x00\x01"."\x01\x12\x00\x03\x00\x00\x00\x01".pack('n', $orientation)."\x00\x00"."\x00\x00\x00\x00";
+    $app1 = "Exif\x00\x00".$tiff;
+
+    return substr($jpeg, 0, 2)."\xFF\xE1".pack('n', strlen($app1) + 2).$app1.substr($jpeg, 2);
+}
+
+/** Whether the stored image's pixel at (x, y) is mostly red (true) or mostly blue (false). */
+function isRedAt(string $bytes, int $x, int $y): bool
+{
+    $image = imagecreatefromstring($bytes);
+    $pixel = $image instanceof GdImage ? imagecolorat($image, $x, $y) : false;
+    $rgb = $image instanceof GdImage && is_int($pixel) ? imagecolorsforindex($image, $pixel) : ['red' => 0, 'blue' => 0];
+
+    return $rgb['red'] > $rgb['blue'];
+}
+
+it('turns a photo upright from its EXIF orientation before dropping the EXIF', function (): void {
+    ActsInSchool::as(School::factory()->create());
+
+    // 6: the camera was turned; shown upright, the image is rotated 90 degrees clockwise, so its left half is on top.
+    $turned = app(FileStore::class)->contents(app(FileStore::class)->putUpload(upload('portrait.jpg', jpegWithOrientation(6)), 'fees'));
+    $size = getimagesizefromstring($turned);
+    expect([$size[0] ?? null, $size[1] ?? null])->toBe([30, 40])
+        ->and(isRedAt($turned, 15, 5))->toBeTrue()
+        ->and(isRedAt($turned, 15, 35))->toBeFalse()
+        ->and($turned)->not->toContain('Exif');
+
+    // 2: mirrored; shown upright, the red half is on the right.
+    $mirrored = app(FileStore::class)->contents(app(FileStore::class)->putUpload(upload('selfie.jpg', jpegWithOrientation(2)), 'fees'));
+    $size = getimagesizefromstring($mirrored);
+    expect([$size[0] ?? null, $size[1] ?? null])->toBe([40, 30])
+        ->and(isRedAt($mirrored, 35, 15))->toBeTrue()
+        ->and(isRedAt($mirrored, 5, 15))->toBeFalse();
+});
+
+it('limits the pixels it decodes to what the memory limit leaves room for', function (): void {
+    config(['files.max_image_pixels' => 40_000_000]);
+    $headroom = ImageReencoder::HEADROOM_BYTES;
+
+    // No memory limit, or a generous one: the configured limit.
+    expect((new ImageReencoder(-1))->maxPixels())->toBe(40_000_000)
+        ->and((new ImageReencoder(8 * 1024 ** 3))->maxPixels())->toBe(40_000_000);
+
+    // A tight one: what is left after current usage and headroom, at 4 bytes a pixel times 2.5 (a rotated copy).
+    $limit = memory_get_usage() + $headroom + 10_000;
+    $pixels = (new ImageReencoder($limit))->maxPixels();
+    expect($pixels)->toBeLessThanOrEqual(1_000)->toBeGreaterThan(0);
+
+    // An image over that limit is refused as too large, not left to exhaust memory.
+    expect(fn () => (new ImageReencoder(memory_get_usage() + $headroom + 10_000))->reencode(jpegWithComment('x', 40, 30), 'image/jpeg'))
+        ->toThrow(UploadRefused::class, 'files.image_too_large');
+
+    // Already over the limit: nothing can be decoded.
+    expect((new ImageReencoder(1024))->maxPixels())->toBe(0);
+});
+
+it('reads the memory limit from php.ini in its forms', function (string $ini, int $bytes): void {
+    expect(ImageReencoder::bytesOf($ini))->toBe($bytes);
+})->with([
+    'unlimited' => ['-1', -1],
+    'megabytes' => ['256M', 256 * 1024 ** 2],
+    'gigabytes' => ['1G', 1024 ** 3],
+    'kilobytes' => ['512k', 512 * 1024],
+    'bytes' => ['134217728', 134_217_728],
+]);
