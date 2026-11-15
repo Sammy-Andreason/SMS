@@ -694,11 +694,15 @@ it('catches the school_logins table named outside Platform\\Identity and Platfor
         SourceFile::snippet('app/Platform/Identity/Ok.php', 'namespace App\Platform\Identity; class Ok { const Q = "select * from school_logins"; }'),
         SourceFile::snippet('app/Platform/Authorization/Ok.php', 'namespace App\Platform\Authorization; class Ok { const Q = "select * from school_logins"; }'),
         SourceFile::snippet('app/Modules/People/Database/Migrations/2026_01_01_000000_x.php', 'return new class { const T = "school_logins"; };'),
+        // The global-table list may name the identity tables, but school_logins is a tenant table on no list.
+        SourceFile::snippet('app/Platform/Database/GlobalTables.php', 'namespace App\Platform\Database; class GlobalTables { const ALL = ["user_identifiers", "school_logins"]; }'),
     ]));
 
     expect($problems)
         ->toContain('app/Modules/People/Q.php names the school_logins table')
-        ->toContain('app/Platform/Tenancy/R.php names the school_logins table');
+        ->toContain('app/Platform/Tenancy/R.php names the school_logins table')
+        ->toContain('app/Platform/Database/GlobalTables.php names the school_logins table');
+    expect($problems)->not->toContain('GlobalTables.php names the user_identifiers table');
     expect($problems)->not->toContain('Ok.php');
     expect($problems)->not->toContain('Migrations');
 });

@@ -61,15 +61,17 @@ final class JournalTriggers
     }
 
     /**
-     * Before an account changes: once it has journal lines, it keeps the type, postability and party kind they were
-     * posted under, and is not archived (ArchiveAccount refuses first, with its own message). Name and code may change.
+     * Before an account changes: once it has journal lines, it keeps the type, postability, control flag, party kind and
+     * money kind they were posted under, and is not archived (ArchiveAccount refuses first, with its own message).
+     * Its parent, name and code may change. The lines trigger holds the account FOR SHARE, so this waits for a
+     * posting in progress and then sees its lines.
      */
     public static function createPostedAccountGuard(): void
     {
         Triggers::install('ledger_accounts', 'ledger_accounts_posted', 'before update', 'begin
                 '.Triggers::checks([[
-            '(new.type is distinct from old.type or new.is_postable is distinct from old.is_postable or new.party_kind is distinct from old.party_kind or (old.archived_at is null and new.archived_at is not null)) and exists (select 1 from journal_lines l where l.school_id = old.school_id and l.account_id = old.id)',
-            'ledger_accounts_posted: an account with journal lines keeps its type, postability and party kind, and is not archived',
+            '(new.type is distinct from old.type or new.is_postable is distinct from old.is_postable or new.is_control is distinct from old.is_control or new.party_kind is distinct from old.party_kind or new.money_kind is distinct from old.money_kind or (old.archived_at is null and new.archived_at is not null)) and exists (select 1 from journal_lines l where l.school_id = old.school_id and l.account_id = old.id)',
+            'ledger_accounts_posted: an account with journal lines keeps its type, postability, control flag, party kind and money kind, and is not archived',
         ]]).'
                 return new;
             end');

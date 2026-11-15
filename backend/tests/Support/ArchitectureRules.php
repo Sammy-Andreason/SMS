@@ -693,13 +693,15 @@ final class ArchitectureRules
      */
     public static function identityAccess(array $files): array
     {
-        // Migrations may name the tables (they create them, or point a foreign key at them); the list of global tables
-        // and the definer functions' allow-list name them too.
+        // Migrations may name the global identity tables (they create them, or point a foreign key at them); the list of
+        // global tables and the definer functions' allow-list name them too.
         $mayName = fn (SourceFile $file): bool => self::inMigrations($file) || in_array($file->path, [...self::IDENTITY_TABLE_LISTS, self::DEFINER_FUNCTIONS_FILE], true);
 
         $problems = [
             ...self::reservedTo($files, 'Platform\\Identity', ['app/Platform/Identity/'], ['App\\Platform\\Identity\\Models\\UserIdentifier', 'App\\Platform\\Identity\\Models\\LoginCode'], array_combine(self::IDENTITY_TABLES, array_map(fn (string $table): string => '/\b'.$table.'\b/', self::IDENTITY_TABLES)), $mayName),
-            ...self::reservedTo($files, 'Platform\\Identity and Platform\\Authorization', ['app/Platform/Identity/', 'app/Platform/Authorization/'], ['App\\Platform\\Identity\\Models\\SchoolLogin'], ['school_logins' => '/\bschool_logins\b/'], $mayName),
+            // school_logins is a tenant table on no list of global tables: outside Identity and Authorization, only the
+            // migrations and the definer functions' lookup list name it.
+            ...self::reservedTo($files, 'Platform\\Identity and Platform\\Authorization', ['app/Platform/Identity/', 'app/Platform/Authorization/'], ['App\\Platform\\Identity\\Models\\SchoolLogin'], ['school_logins' => '/\bschool_logins\b/'], fn (SourceFile $file): bool => self::inMigrations($file) || $file->path === self::DEFINER_FUNCTIONS_FILE),
         ];
 
         foreach ($files as $file) {

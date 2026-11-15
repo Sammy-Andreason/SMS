@@ -10,6 +10,7 @@ use App\Modules\Ledger\Models\JournalLine;
 use App\Modules\Ledger\Models\LedgerAccount;
 use App\Platform\Tenancy\Models\School;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Tests\Support\ActsInSchool;
 use Tests\Support\RaceConnection;
@@ -47,6 +48,19 @@ function purgeRacedBooks(?School $school): void
         ActsInSchool::purgeAudit($school);
         ActsInSchool::purgeFacts($school, ['journal_lines', 'journals', 'fiscal_periods', 'fiscal_years', 'ledger_accounts']);
     }
+}
+
+/** The holder's posting: a balanced journal of Nu. 1 on the debit and credit accounts, written and held open. */
+function postingHolder(): string
+{
+    return <<<'PHP'
+            $pdo->prepare("insert into journals (id, school_id, journal_no, entry_date, fiscal_year_id, fiscal_period_id, kind, description, source_type, source_id, source_event, total_amount, posted_at, payload_hash, created_at, updated_at) values (?, ?, 'JV-RACE-1', '2027-01-15', ?, ?, 'normal', 'Race', 'tests.race', ?, 'recorded', 100, now(), 'hash', now(), now())")
+                ->execute([$c['journal'], $c['school'], $c['year'], $c['period'], $c['source']]);
+            $line = $pdo->prepare('insert into journal_lines (id, school_id, journal_id, line_no, account_id, debit_amount, credit_amount, created_at, updated_at) values (?, ?, ?, ?, ?, ?, ?, now(), now())');
+            $line->execute([$c['first'], $c['school'], $c['journal'], 1, $c['debit'], 100, 0]);
+            $line->execute([$c['second'], $c['school'], $c['journal'], 2, $c['credit'], 0, 100]);
+            echo 'posting';
+        PHP;
 }
 
 it('makes a posting wait for an archive in progress, then refuses its line', function (): void {
@@ -88,14 +102,7 @@ it('makes an archive wait for a posting in progress, then refuses the account', 
         $school = School::factory()->create();
         [$january, $debit, $credit] = racedBooks($school);
 
-        $holder = RaceHolder::start('ledger_posting_race_holder', <<<'PHP'
-            $pdo->prepare("insert into journals (id, school_id, journal_no, entry_date, fiscal_year_id, fiscal_period_id, kind, description, source_type, source_id, source_event, total_amount, posted_at, payload_hash, created_at, updated_at) values (?, ?, 'JV-RACE-1', '2027-01-15', ?, ?, 'normal', 'Race', 'tests.race', ?, 'recorded', 100, now(), 'hash', now(), now())")
-                ->execute([$c['journal'], $c['school'], $c['year'], $c['period'], $c['source']]);
-            $line = $pdo->prepare('insert into journal_lines (id, school_id, journal_id, line_no, account_id, debit_amount, credit_amount, created_at, updated_at) values (?, ?, ?, ?, ?, ?, ?, now(), now())');
-            $line->execute([$c['first'], $c['school'], $c['journal'], 1, $c['debit'], 100, 0]);
-            $line->execute([$c['second'], $c['school'], $c['journal'], 2, $c['credit'], 0, 100]);
-            echo 'posting';
-            PHP, [
+        $holder = RaceHolder::start('ledger_posting_race_holder', postingHolder(), [
             'school' => $school->id, 'year' => $january->fiscal_year_id, 'period' => $january->id,
             'debit' => $debit->id, 'credit' => $credit->id, 'journal' => (string) Str::uuid7(),
             'source' => (string) Str::uuid7(), 'first' => (string) Str::uuid7(), 'second' => (string) Str::uuid7(),
@@ -110,6 +117,35 @@ it('makes an archive wait for a posting in progress, then refuses the account', 
             ->and($waited)->toBeGreaterThan(0.5)
             ->and($debit->fresh()?->archived_at)->toBeNull()
             ->and(JournalLine::query()->count())->toBe(2);
+    } finally {
+        $holder?->close();
+        purgeRacedBooks($school);
+    }
+});
+
+it('makes a change of a posted account wait for a posting in progress, then refuses it', function (): void {
+    $school = null;
+    $holder = null;
+
+    try {
+        RaceConnection::open();
+        $school = School::factory()->create();
+        [$january, $debit, $credit] = racedBooks($school);
+
+        $holder = RaceHolder::start('ledger_posted_race_holder', postingHolder(), [
+            'school' => $school->id, 'year' => $january->fiscal_year_id, 'period' => $january->id,
+            'debit' => $debit->id, 'credit' => $credit->id, 'journal' => (string) Str::uuid7(),
+            'source' => (string) Str::uuid7(), 'first' => (string) Str::uuid7(), 'second' => (string) Str::uuid7(),
+        ]);
+
+        // A raw write, round every Action: the guard waits on the lines trigger's share lock, then sees the lines.
+        $started = microtime(true);
+        expectViolation(fn () => DB::update('update ledger_accounts set is_postable = false where id = ?', [$debit->id]), 'ledger_accounts_posted');
+        $waited = microtime(true) - $started;
+
+        expect($holder->output())->toBe('posting')
+            ->and($waited)->toBeGreaterThan(0.5)
+            ->and($debit->fresh()?->is_postable)->toBeTrue();
     } finally {
         $holder?->close();
         purgeRacedBooks($school);

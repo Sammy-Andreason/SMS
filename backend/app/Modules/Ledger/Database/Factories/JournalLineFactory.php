@@ -9,16 +9,21 @@ use App\Modules\Ledger\Models\JournalLine;
 use App\Modules\Ledger\Models\LedgerAccount;
 use App\Platform\Money\Money;
 use Illuminate\Database\Eloquent\Factories\Factory;
+use LogicException;
 
 /**
  * A debit of Nu. 1 on a new postable account, in a new factory journal, numbered after its journal's last line
- * (tests only).
+ * (tests only): after the larger of the last one stored and the last one this factory handed out, so a batch made
+ * at once (count(2), whose lines are all numbered before any is saved) never clashes.
  *
  * @extends Factory<JournalLine>
  */
 class JournalLineFactory extends Factory
 {
     protected $model = JournalLine::class;
+
+    /** @var array<string, int> journal id => the last line number handed out for it */
+    private static array $lastLineNo = [];
 
     /**
      * @return array<string, mixed>
@@ -39,8 +44,9 @@ class JournalLineFactory extends Factory
 
     private static function nextLineNo(mixed $journalId): int
     {
-        $last = JournalLine::query()->where('journal_id', $journalId)->max('line_no');
+        $key = is_string($journalId) ? $journalId : throw new LogicException('A line names its journal by id.');
+        $stored = JournalLine::query()->where('journal_id', $key)->max('line_no');
 
-        return (is_numeric($last) ? (int) $last : 0) + 1;
+        return self::$lastLineNo[$key] = max(is_numeric($stored) ? (int) $stored : 0, self::$lastLineNo[$key] ?? 0) + 1;
     }
 }
