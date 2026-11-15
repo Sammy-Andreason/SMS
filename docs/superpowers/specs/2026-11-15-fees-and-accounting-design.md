@@ -717,8 +717,13 @@ Every Action takes its locks in this order. Because the order is one, two Action
 5. (no row locks on fee_charges or other insert-only tables: the app role has no UPDATE grant on them, so it cannot lock them; step 4 covers them)
 6. fee_payment / fee_payment_lines, bills, bank account row
 7. fiscal_period      (FOR SHARE; taken explicitly by Poster before numbering, and again by the journals trigger)
-8. document_counters  (FOR UPDATE)      last, held shortest
+8. document_counters  (FOR UPDATE)      held shortest
+9. ledger_account     (FOR SHARE; taken by the journal_lines trigger on each line's account, after the counter)
 ```
+
+Two rules keep step 9 out of any cycle:
+- A transaction that write-locks a `ledger_accounts` row (`FOR UPDATE`, or an UPDATE: archive, restore, rename) takes no lock of steps 1–8 after it. It may read; it never posts.
+- Such a transaction write-locks at most one account row. Two archives that each held one account and wanted the other's would otherwise deadlock.
 
 | Race | What happens |
 |------|--------------|
@@ -728,13 +733,14 @@ Every Action takes its locks in this order. Because the order is one, two Action
 | Dues generation races `ChangeClass`, `VoidEnrolment`, leaving or re-admission | People's Action holds the enrolment `FOR UPDATE`; generation asks `FOR SHARE` and waits, then reads the new state. In the other order, People waits and then `EnrolmentChangeGate` sees the new charges. |
 | Two generation runs for one enrolment (job and screen) | Step 4 serialises them; the second finds nothing to add. The exclusion constraint is the backstop. |
 | A refund races an allocation of the same advance | Both hold the student's fee enrolment locks (step 4); the trigger on the line's total is the backstop. |
+| An archive races a posting to the same account | The lines trigger holds the account `FOR SHARE` (step 9) until the posting commits; `ArchiveAccount` holds it `FOR UPDATE` before it looks for lines. Whichever is first, the other waits, then sees it: the line is refused on the archived account, or the archive is refused as the account is in use. A posted account keeps its type, postability and party kind, and is never archived (trigger on `ledger_accounts`). |
 | Month close races a posting | Close takes the period `FOR UPDATE`; a posting holds it `FOR SHARE` (ARCHITECTURE §4.2). The posting either commits before the close or is refused after it. The close checklist runs **inside** the close transaction, after the lock, so nothing slips in between check and close. |
 | Many receipts at once | The receipt counter row serialises them per school for a few milliseconds each. Acceptable at one accounts office per school. |
 | The same statement imported twice at once | The file hash index refuses the second. |
 | Two people match the same line | Both lock the bank account row; the trigger checks totals. |
 | A bill approved twice, or approved while being edited | The Action locks the bill; the second finds it approved. |
 
-Journals cannot be row-locked by the app role (it has no UPDATE grant on them, and Postgres needs one for `FOR UPDATE` and `FOR SHARE`). Nothing here needs to: matching locks the bank account row instead. **(verify at build)** that the journals trigger's share lock on `fiscal_periods` works under `sms_app`'s grants.
+Journals cannot be row-locked by the app role (it has no UPDATE grant on them, and Postgres needs one for `FOR UPDATE` and `FOR SHARE`). Nothing here needs to: matching locks the bank account row instead. Verified at build (B3): the journals trigger's share lock on `fiscal_periods` works under `sms_app`'s grants, and a posting that waits behind a close is refused once the close commits.
 
 ---
 
