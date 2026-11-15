@@ -17,6 +17,8 @@ use Illuminate\Database\Eloquent\Model;
  *  - `{morph}.archived` instead of `.updated` (never both) when archived_at goes from null to set, or status
  *    changes to one of auditArchivedStatuses(); before/after still carry the whole diff;
  *  - `{morph}.restored` instead of `.updated` when archived_at goes from set back to null (owner decision O17);
+ *  - `{morph}.{verb}` instead of `.updated` when status changes to a value auditStatusVerbs() names (a period's
+ *    `closed`, its `open` as `reopened`), when the change is not an archive or a restore;
  *  - `{morph}.deleted`  before = the row, for hard deletes (e.g. a role taken off a staff member).
  *
  * `{morph}` is the model's morph-map alias (requireMorphMap makes a class name impossible). Attributes named by
@@ -63,7 +65,7 @@ trait Auditable
                 match (true) {
                     $model->auditIsArchive($before, $changes) => 'archived',
                     $model->auditIsRestore($before, $changes) => 'restored',
-                    default => 'updated',
+                    default => $model->auditStatusVerb($changes) ?? 'updated',
                 },
                 $model->auditValues($before),
                 $model->auditValues($changes),
@@ -128,6 +130,29 @@ trait Auditable
     protected function auditArchivedStatuses(): array
     {
         return [];
+    }
+
+    /**
+     * Status values that name their own event, value => verb (a period's ['closed' => 'closed', 'open' =>
+     * 'reopened']). None by default.
+     *
+     * @return array<string, string>
+     */
+    protected function auditStatusVerbs(): array
+    {
+        return [];
+    }
+
+    /**
+     * The verb auditStatusVerbs() gives the status this save moved to, or null.
+     *
+     * @param  array<string, mixed>  $changes
+     */
+    private function auditStatusVerb(array $changes): ?string
+    {
+        $status = $changes['status'] ?? null;
+
+        return is_string($status) ? ($this->auditStatusVerbs()[$status] ?? null) : null;
     }
 
     /**

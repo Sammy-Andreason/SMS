@@ -15,7 +15,8 @@ use Illuminate\Database\Eloquent\Model;
 use Tests\Fixtures\Factories\FixtureAuditedFactory;
 
 /**
- * Test-only master model that uses Auditable; its status 'closed' means archived. Its morph alias is
+ * Test-only master model that uses Auditable; its status 'closed' means archived, and 'held' and
+ * 'released' name their own events. Its morph alias is
  * registered by the tests that use it (fixture.audited).
  *
  * @property string $id
@@ -45,5 +46,13 @@ class FixtureAudited extends Model
     protected function auditArchivedStatuses(): array
     {
         return ['closed'];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    protected function auditStatusVerbs(): array
+    {
+        return ['held' => 'held', 'released' => 'released'];
     }
 }

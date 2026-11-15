@@ -67,6 +67,20 @@ it('writes archived when status changes to the model archived value', function (
     expect($actions)->toBe(['fixture.audited.created', 'fixture.audited.archived', 'fixture.audited.updated']);
 });
 
+it('names the event after a status the model gives a verb, carrying the diff and the reason', function (): void {
+    $thing = FixtureAudited::factory()->create();
+    $thing->update(['status' => 'held']);
+    $thing->withAuditReason('Checked again')->update(['status' => 'released']);
+    $thing->update(['name' => 'Renamed']);
+
+    $events = eventsFor($thing);
+    expect(array_map(fn (AuditEvent $event): string => $event->action, $events))
+        ->toBe(['fixture.audited.created', 'fixture.audited.held', 'fixture.audited.released', 'fixture.audited.updated'])
+        ->and($events[1]->before)->toBe(['status' => 'open'])
+        ->and($events[1]->after)->toBe(['status' => 'held'])
+        ->and($events[2]->reason)->toBe('Checked again');
+});
+
 it('audits a student leaving as archived', function (): void {
     $student = Student::factory()->create();
     $student->update(['status' => StudentStatus::Left]);
