@@ -456,7 +456,7 @@ budget_lines           budget_id, account_id, fiscal_period_id null, amount
 
 | Code | Account | Type | Notes |
 |------|---------|------|-------|
-| 1000 | Cash and bank | asset | group |
+| 1000 | Cash and bank | asset | group; `ledger.bank_group` (where AddBankAccount adds banks) |
 | 1010 | Cash on hand | asset | money: cash |
 | 1020 | Petty cash | asset | money: petty cash |
 | 1100 | Bank account 1 | asset | money: bank; renamed in Books setup; more can be added |
@@ -473,7 +473,7 @@ budget_lines           budget_id, account_id, fiscal_period_id null, amount
 | 2400 | Refundable deposits held | liability | |
 | 2500 | Loans | liability | financing |
 | 3000 | Owner's capital | equity | financing |
-| 3100 | Accumulated surplus | equity | computed at year end, never posted (D47) |
+| 3100 | Accumulated surplus | equity | `ledger.accumulated_surplus`; no closing entries (D47). **Amended (B1 review): 3100 is posted only by the opening journal (`kind = opening`); G1 adds its posted balance to the computed accumulated surplus.** |
 | 3900 | Opening balance equity | equity | `ledger.opening_equity`; should be zero once opening balances are complete |
 | 4000 | Fee income | income | group |
 | 4010 | Tuition fees | income | head: Tuition |
@@ -924,6 +924,7 @@ Direct method (D50), with no extra bookkeeping:
 - Because a journal balances, the net movement of money in it equals the sum of its **non-money** lines (credits minus debits).
 - Group those non-money lines by their account's `cash_flow_activity` (operating, investing, financing), and within each by account.
 - Transfers between money accounts have no non-money lines and drop out.
+- Opening journals (`kind = opening`) are left out: an opening balance is not a cash movement of the period, so the check compares with the change in the money accounts after their opening balances (amended, B1 review).
 
 The total always equals the change in the money accounts' balances, which the report prints as its own check. Receivable lines appear as "Fees received", payable lines as "Paid to suppliers"; labels come from a small map by `system_key`, falling back to the account name.
 
@@ -1131,8 +1132,8 @@ For the plan that follows this design. Each task is sized for one implementer an
 
 | # | Task | Tests (names) |
 |---|------|---------------|
-| G1 | Income and expenditure; balance sheet | `surplus equals income less expenditure`; `the balance sheet balances with computed accumulated surplus`; `prior-year surplus rolls into accumulated surplus` |
-| G2 | Cash flow | `net cash flow equals the change in money accounts`; `a transfer between money accounts does not appear` |
+| G1 | Income and expenditure; balance sheet. Accumulated surplus = computed prior-year surplus + 3100's posted (opening) balance | `surplus equals income less expenditure`; `the balance sheet balances with computed accumulated surplus`; `prior-year surplus rolls into accumulated surplus`; `the opening surplus on 3100 is part of accumulated surplus` |
+| G2 | Cash flow (opening journals excluded) | `net cash flow equals the change in money accounts`; `a transfer between money accounts does not appear`; `an opening journal does not appear` |
 | G3 | Budgets with approval; budget against actual | `one approved budget per year`; `a yearly line spreads evenly with the remainder last`; `actuals equal the ledger` |
 | G4 | Month close: checklist, close, reopen, events | `cannot close with a failing check`; `cannot close out of order`; `nothing posts into a closed month`; `reopen needs the principal and a reason and is logged`; `close racing a posting leaves no journal in a closed month` |
 | G5 | Month-end pack; the full property generator (every module); mutation scope complete | `the pack's figures equal the single reports`; `property: all operations`; `no mutant survives in the money namespaces` |
