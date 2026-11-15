@@ -1,0 +1,72 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Fees\Calculation;
+
+use App\Modules\Fees\FeeBasis;
+use App\Platform\Money\Money;
+use Carbon\CarbonImmutable;
+
+/**
+ * One charge that should exist and does not (design 3.6, 3.7), as GenerateDues will insert it: the head and its
+ * basis, the months it covers (the first of the first month to the last day of the last, and how many), the
+ * instalment and the schedule line it was priced from, its unit amount (one month's price for a plan head, the
+ * whole price for a once head) and its amount, the days it is issued and due, and the translation key of its
+ * description.
+ */
+final readonly class ExpectedCharge
+{
+    public string $headId;
+
+    public FeeBasis $basis;
+
+    public CarbonImmutable $coversFrom;
+
+    public CarbonImmutable $coversTo;
+
+    public int $months;
+
+    public ?string $instalmentId;
+
+    public ?string $scheduleLineId;
+
+    public Money $unitAmount;
+
+    public Money $amount;
+
+    public CarbonImmutable $issuedOn;
+
+    public CarbonImmutable $dueOn;
+
+    public string $descriptionKey;
+
+    // Not promoted: the assignments are statements the coverage sees (PricedLine says why).
+    public function __construct(
+        string $headId,
+        FeeBasis $basis,
+        CarbonImmutable $coversFrom,
+        CarbonImmutable $coversTo,
+        int $months,
+        ?string $instalmentId,
+        ?string $scheduleLineId,
+        Money $unitAmount,
+        Money $amount,
+        CarbonImmutable $issuedOn,
+        CarbonImmutable $dueOn,
+        string $descriptionKey,
+    ) {
+        $this->headId = $headId;
+        $this->basis = $basis;
+        $this->coversFrom = $coversFrom;
+        $this->coversTo = $coversTo;
+        $this->months = $months;
+        $this->instalmentId = $instalmentId;
+        $this->scheduleLineId = $scheduleLineId;
+        $this->unitAmount = $unitAmount;
+        $this->amount = $amount;
+        $this->issuedOn = $issuedOn;
+        $this->dueOn = $dueOn;
+        $this->descriptionKey = $descriptionKey;
+    }
+}
