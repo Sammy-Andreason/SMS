@@ -21,20 +21,23 @@ final class ChargeTriggers
 
     /**
      * Before a charge is inserted: its student is its enrolment's (design 3.6, "matching parents"). The enrolment is
-     * read as the writer reads it (under RLS) and held FOR SHARE (GenerateDues holds it so already); one it cannot see
-     * is left to the foreign key and RLS. (matchingParents compares a column the two parents share, and a student row
-     * has no student_id, so this is its own trigger.)
+     * read as the writer reads it (under RLS), with no lock: an enrolment's student never changes (the People
+     * enrolments_immutable trigger), so there is nothing to hold, and a charge writer that locks its fee enrolments
+     * first never takes the People row late (design 5.5). One it cannot see is left to the foreign key and RLS.
+     * (matchingParents compares a column the two parents share, and a student row has no student_id, so this is its
+     * own trigger.)
      */
     public static function createStudentMatchesCheck(): void
     {
         $name = self::STUDENT_MATCHES;
+        $raise = BlueprintMacros::raiseFor("{$name}: the student of a charge is its enrolment's", 'check_violation');
 
-        Triggers::install('fee_charges', $name, 'before insert', Triggers::lockedParentCheck(
-            'student_id',
-            'enrolments',
-            'id = new.enrolment_id and school_id = new.school_id',
-            [['parent.student_id is distinct from new.student_id', "{$name}: the student of a charge is its enrolment's"]],
-        ));
+        Triggers::install('fee_charges', $name, 'before insert', "begin
+                if exists (select 1 from enrolments e where e.id = new.enrolment_id and e.school_id = new.school_id and e.student_id is distinct from new.student_id) then
+                    {$raise}
+                end if;
+                return new;
+            end");
     }
 
     /**
