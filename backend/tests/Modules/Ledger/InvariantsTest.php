@@ -2,7 +2,6 @@
 
 declare(strict_types=1);
 
-use App\Modules\Ledger\Actions\ApplyChartTemplate;
 use App\Modules\Ledger\Actions\ArchiveAccount;
 use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Actions\CreateFiscalYear;
@@ -34,23 +33,6 @@ use Tests\Support\RaceHolder;
  * The database half of design 5.1, attempted as sms_app (the default connection): each write here is one the
  * Poster (B4) would never make, and the database refuses it on its own.
  */
-
-/**
- * The current school, with the standard chart and its 2027 books; returns January and February 2027.
- *
- * @return array{FiscalPeriod, FiscalPeriod}
- */
-function booksOf(School $school): array
-{
-    ActsInSchool::as($school);
-    app(ApplyChartTemplate::class)->handle();
-    app(CreateFiscalYear::class)->handle(CarbonImmutable::parse('2027-01-01'));
-
-    return [
-        FiscalPeriod::query()->where('starts_on', '2027-01-01')->firstOrFail(),
-        FiscalPeriod::query()->where('starts_on', '2027-02-01')->firstOrFail(),
-    ];
-}
 
 /**
  * A journal of $total chhetrum in $period, dated its first day unless $overrides say otherwise.

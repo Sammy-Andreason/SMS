@@ -40,6 +40,9 @@ final class ArchitectureRules
     /** The posted books' models, which only Modules\\Ledger references. */
     private const array JOURNAL_CLASSES = ['App\\Modules\\Ledger\\Models\\Journal', 'App\\Modules\\Ledger\\Models\\JournalLine'];
 
+    /** The posting contract and its one implementation. */
+    private const array POSTER_CLASSES = ['App\\Modules\\Ledger\\Contracts\\Poster', 'App\\Modules\\Ledger\\Posting\\LedgerPoster'];
+
     /** The only files outside Platform\Identity that may name those tables (the list of global tables). */
     private const array IDENTITY_TABLE_LISTS = ['app/Platform/Database/GlobalTables.php'];
 
@@ -756,6 +759,42 @@ final class ArchitectureRules
             'journal_lines' => '/\bjournal_lines\b/',
             'journals' => '/^journals$|\b(from|join|into|update|table)\s+"?journals\b/i',
         ]);
+    }
+
+    /**
+     * The Poster is called by Actions only (ARCHITECTURE 4.3): never from Http or Livewire code (thinEntryPoints says
+     * so too), and never from a listener (a Listeners directory, or a class named *Listener), since a listener runs
+     * apart from the transaction of the document it heard about, or after it, so money could move without its
+     * journal or a journal post without its document.
+     *
+     * @param  list<SourceFile>  $files  every file under app/
+     * @return list<string>
+     */
+    public static function posterCallers(array $files): array
+    {
+        $problems = [];
+
+        foreach ($files as $file) {
+            $segments = explode('/', $file->path);
+            $place = match (true) {
+                in_array('Http', $segments, true) => 'Http',
+                in_array('Livewire', $segments, true) => 'Livewire',
+                in_array('Listeners', $segments, true), str_ends_with($file->path, 'Listener.php') => 'a listener',
+                default => null,
+            };
+
+            if ($place === null) {
+                continue;
+            }
+
+            foreach ($file->references() as $reference) {
+                if (in_array($reference['name'], self::POSTER_CLASSES, true)) {
+                    $problems[] = "{$file->path}:{$reference['line']} calls the Poster from {$place}; post from an Action";
+                }
+            }
+        }
+
+        return array_values(array_unique($problems));
     }
 
     /**

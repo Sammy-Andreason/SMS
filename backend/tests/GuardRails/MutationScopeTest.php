@@ -37,7 +37,7 @@ it('finds a file in scope that no test executed', function (): void {
 
         return "<?xml version=\"1.0\"?><coverage><project>{$files}</project></coverage>";
     };
-    $files = MutationScope::classFiles('App\Platform\Money');
+    $files = array_merge(...array_map(MutationScope::classFiles(...), MutationScope::NAMESPACES));
     [$first, $second] = $files;
     $executed = array_fill_keys($files, [10 => 1, 11 => 0]);
 

@@ -1,0 +1,39 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Ledger\Queries;
+
+use App\Modules\Ledger\Contracts\PartyKind;
+use App\Platform\Money\Money;
+use Carbon\CarbonImmutable;
+use Illuminate\Database\Query\Builder;
+use Illuminate\Database\Query\JoinClause;
+use Illuminate\Support\Facades\DB;
+
+/** Sums over the posted lines of the current school (row-level security keeps them to it). */
+final class BalanceQueries
+{
+    /**
+     * The debits and the credits of $partyId's lines on $accountId, from journals dated $asOf or before (all, when
+     * null). sum(bigint) is numeric in PostgreSQL, so it is cast back to bigint.
+     *
+     * @return array{debit: Money, credit: Money}
+     */
+    public static function partyTotals(string $accountId, PartyKind $kind, string $partyId, ?CarbonImmutable $asOf): array
+    {
+        $row = DB::table('journal_lines as l')
+            ->join('journals as j', fn (JoinClause $join) => $join->on('j.id', '=', 'l.journal_id')->on('j.school_id', '=', 'l.school_id'))
+            ->where('l.account_id', $accountId)
+            ->where('l.party_kind', $kind->value)
+            ->where('l.party_id', $partyId)
+            ->when($asOf !== null, fn (Builder $query) => $query->where('j.entry_date', '<=', $asOf?->toDateString()))
+            ->selectRaw('coalesce(sum(l.debit_amount), 0)::bigint as debit, coalesce(sum(l.credit_amount), 0)::bigint as credit')
+            ->first();
+
+        $debit = is_object($row) && isset($row->debit) && is_int($row->debit) ? $row->debit : 0;
+        $credit = is_object($row) && isset($row->credit) && is_int($row->credit) ? $row->credit : 0;
+
+        return ['debit' => Money::chhetrum($debit), 'credit' => Money::chhetrum($credit)];
+    }
+}

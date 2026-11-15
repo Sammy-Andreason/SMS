@@ -1,0 +1,44 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Ledger\Queries;
+
+use App\Modules\Ledger\Models\FiscalPeriod;
+use App\Modules\Ledger\Models\FiscalYear;
+use App\Modules\Ledger\PeriodStatus;
+use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Builder;
+
+/** The current school's months and years, by date. */
+final class PeriodQueries
+{
+    /** The month $date lies in, if the books have one; held FOR SHARE until the transaction ends when $lock. */
+    public static function periodOn(CarbonImmutable $date, bool $lock = false): ?FiscalPeriod
+    {
+        return self::covering(FiscalPeriod::query(), $date)->when($lock, fn (Builder $query) => $query->sharedLock())->first();
+    }
+
+    /** The financial year $date lies in, if any. */
+    public static function yearOn(CarbonImmutable $date): ?FiscalYear
+    {
+        return self::covering(FiscalYear::query(), $date)->first();
+    }
+
+    /** The earliest open month. */
+    public static function earliestOpen(): ?FiscalPeriod
+    {
+        return FiscalPeriod::query()->where('status', PeriodStatus::Open)->orderBy('starts_on')->first();
+    }
+
+    /**
+     * @template TModel of FiscalPeriod|FiscalYear
+     *
+     * @param  Builder<TModel>  $query
+     * @return Builder<TModel>
+     */
+    private static function covering(Builder $query, CarbonImmutable $date): Builder
+    {
+        return $query->where('starts_on', '<=', $date->toDateString())->where('ends_on', '>=', $date->toDateString());
+    }
+}

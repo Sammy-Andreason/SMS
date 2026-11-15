@@ -730,6 +730,27 @@ it('lets only the Ledger module reference Journal and JournalLine', function ():
     ]);
 });
 
+it('calls the Poster from Actions, never from Http, Livewire or a listener', function (): void {
+    expect(ArchitectureRules::posterCallers(appFiles()))->toBe([]);
+
+    $use = 'use App\Modules\Ledger\Contracts\Poster; class X { function __construct(private Poster $poster) {} }';
+    $caught = ArchitectureRules::posterCallers([
+        SourceFile::snippet('app/Modules/Fees/Livewire/RecordPayment.php', 'namespace App\Modules\Fees\Livewire; '.$use),
+        SourceFile::snippet('app/Modules/Fees/Http/Api/V1/PaymentController.php', 'namespace App\Modules\Fees\Http\Api\V1; '.$use),
+        SourceFile::snippet('app/Modules/Fees/Listeners/PostCharge.php', 'namespace App\Modules\Fees\Listeners; '.$use),
+        SourceFile::snippet('app/Modules/Fees/Support/ChargeListener.php', 'namespace App\Modules\Fees\Support; class ChargeListener { function f(\App\Modules\Ledger\Posting\LedgerPoster $p) {} }'),
+        // An Action posts.
+        SourceFile::snippet('app/Modules/Fees/Actions/RecordPayment.php', 'namespace App\Modules\Fees\Actions; '.$use),
+    ]);
+
+    expect($caught)->toBe([
+        'app/Modules/Fees/Livewire/RecordPayment.php:1 calls the Poster from Livewire; post from an Action',
+        'app/Modules/Fees/Http/Api/V1/PaymentController.php:1 calls the Poster from Http; post from an Action',
+        'app/Modules/Fees/Listeners/PostCharge.php:1 calls the Poster from a listener; post from an Action',
+        'app/Modules/Fees/Support/ChargeListener.php:1 calls the Poster from a listener; post from an Action',
+    ]);
+});
+
 it('uses SmsSender only in Platform Notifications and Identity', function (): void {
     expect(ArchitectureRules::smsSenderUse(appFiles()))->toBe([]);
 

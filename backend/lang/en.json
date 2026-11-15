@@ -843,5 +843,14 @@
     "ledger.fiscal_year.overlaps": "This financial year has just been made. Reload to see it.",
     "ledger.period.already_closed": "This month is already closed.",
     "ledger.period.not_closed": "This month is open.",
-    "ledger.period.reason_required": "Give the reason for reopening this month."
+    "ledger.period.reason_required": "Give the reason for reopening this month.",
+    "ledger.posting_one_sided": "A journal needs at least one debit and one credit.",
+    "ledger.mapping_missing": "An account this posting needs is not set up in the chart of accounts.",
+    "ledger.period_closed": "This date is in a month that is closed or not in the books.",
+    "ledger.source_conflict": "This was already posted with different amounts. Reload and check it.",
+    "ledger.surplus_opening_only": "Accumulated surplus is posted only by the opening balances.",
+    "ledger.already_reversed": "This journal has already been reversed.",
+    "ledger.reversal_not_reversible": "A reversal cannot itself be reversed. Post a new entry instead.",
+    "ledger.reversal.reason_required": "Give the reason for the reversal.",
+    "ledger.reversal.description": "Reversal of :journal: :reason"
 }

@@ -1,0 +1,145 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Ledger\Actions\ClosePeriod;
+use App\Modules\Ledger\Contracts\PartyBalances;
+use App\Modules\Ledger\Contracts\PartyKind;
+use App\Modules\Ledger\Contracts\PostingKind;
+use App\Modules\Ledger\Contracts\Side;
+use App\Modules\Ledger\JournalKind;
+use App\Modules\Ledger\Models\FiscalPeriod;
+use App\Modules\Ledger\Models\Journal;
+use App\Modules\Ledger\Models\JournalLine;
+use App\Platform\Authorization\Role;
+use App\Platform\Tenancy\Models\School;
+use Illuminate\Support\Str;
+use Tests\Support\ActsInSchool;
+use Tests\Support\Postings;
+
+/*
+ * Poster::reverse (ARCHITECTURE 4.3, design 3.14): the mirror journal, once, dated into an open month.
+ */
+
+/** The school's 2027 books with an accountant signed in. */
+function reverseBooks(): School
+{
+    $school = School::factory()->create();
+    $accountant = ActsInSchool::userWithRole($school, Role::Accountant);
+    booksOf($school);
+    ActsInSchool::signedIn($school, $accountant);
+
+    return $school;
+}
+
+/**
+ * The lines of a journal as [account code, debit, credit, party kind, party id, memo], in line order.
+ *
+ * @return list<array{string, int, int, PartyKind|null, string|null, string|null}>
+ */
+function linesOf(string $journalId): array
+{
+    return array_values(array_map(fn (JournalLine $line): array => [
+        $line->account()->firstOrFail()->code, $line->debit_amount->chhetrum, $line->credit_amount->chhetrum,
+        $line->party_kind, $line->party_id, $line->memo,
+    ], Journal::query()->findOrFail($journalId)->lines()->get()->all()));
+}
+
+it('reverse mirrors the lines and parties', function (): void {
+    reverseBooks();
+    $student = (string) Str::uuid7();
+    $sibling = (string) Str::uuid7();
+    $request = Postings::request([
+        Postings::line('1100', Side::Debit, 1_500_000, memo: 'mBoB 777'),
+        Postings::line('fees.receivable', Side::Credit, 1_000_000, $student, 'Tuition'),
+        Postings::line('fees.receivable', Side::Credit, 300_000, $sibling),
+        Postings::line('fees.advance', Side::Credit, 200_000, $student),
+    ], '2027-01-20');
+    $original = Postings::post($request);
+
+    $reversal = Postings::reverse($original, event: 'voided', reason: '  Bounced transfer  ');
+    $journal = Journal::query()->findOrFail($reversal->id);
+
+    expect($journal->kind)->toBe(JournalKind::Reversal)
+        ->and($journal->reverses_journal_id)->toBe($original->id)
+        ->and([$journal->source_type, $journal->source_id, $journal->source_event])->toBe(['tests.source', $request->sourceId, 'voided'])
+        ->and($journal->entry_date->toDateString())->toBe('2027-01-20')
+        ->and($reversal->entryDate->toDateString())->toBe('2027-01-20')
+        ->and($reversal->journalNo)->toBe('JV-2027-000002')
+        ->and($journal->description)->toBe('Reversal of JV-2027-000001: Bounced transfer')
+        ->and($journal->total_amount->chhetrum)->toBe(1_500_000)
+        ->and(linesOf($reversal->id))->toBe([
+            ['1100', 0, 1_500_000, null, null, 'mBoB 777'],
+            ['1200', 1_000_000, 0, PartyKind::Student, $student, 'Tuition'],
+            ['1200', 300_000, 0, PartyKind::Student, $sibling, null],
+            ['2100', 200_000, 0, PartyKind::Student, $student, null],
+        ]);
+
+    // The two together leave nothing on any party.
+    $balances = app(PartyBalances::class);
+    expect($balances->balance('fees.receivable', PartyKind::Student, $student)->chhetrum)->toBe(0)
+        ->and($balances->balance('fees.advance', PartyKind::Student, $student)->chhetrum)->toBe(0)
+        ->and($balances->balance('fees.receivable', PartyKind::Student, $sibling)->chhetrum)->toBe(0);
+});
+
+it('reverse dates into the open period when the original\'s is closed', function (): void {
+    reverseBooks();
+    $january = Postings::post(Postings::charge((string) Str::uuid7(), 100, '2027-01-20'));
+    $another = Postings::post(Postings::charge((string) Str::uuid7(), 100, '2027-01-21'));
+    $third = Postings::post(Postings::charge((string) Str::uuid7(), 100, '2027-01-22'));
+    app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2027-01-01')->firstOrFail());
+    http()->travelTo('2027-03-10 12:00:00');
+
+    // No date given: the school's today, since January is closed.
+    expect(Postings::reverse($january)->entryDate->toDateString())->toBe('2027-03-10')
+        // A date given is used as it is, when its month is open...
+        ->and(Postings::reverse($another, '2027-02-05')->entryDate->toDateString())->toBe('2027-02-05')
+        // ...and refused on the date when it is not.
+        ->and(refusedWith(fn () => Postings::reverse($third, '2027-01-31')))->toBe('entry_date|ledger.period_closed');
+});
+
+it('reverses a journal once and refuses a second reversal', function (): void {
+    reverseBooks();
+    $original = Postings::post(Postings::charge((string) Str::uuid7(), 1_400_000));
+
+    expect(refusedWith(fn () => Postings::reverse($original, reason: '   ')))->toBe('reason|ledger.reversal.reason_required');
+
+    $reversal = Postings::reverse($original, event: 'voided');
+
+    // The same reversal asked again (a retry) is the one already posted, whatever date or reason it carries.
+    expect(Postings::reverse($original, '2027-02-01', 'voided', 'Again'))->toEqual($reversal)
+        // Any other is a second reversal.
+        ->and(refusedWith(fn () => Postings::reverse($original, event: 'cancelled')))->toBe('form|ledger.already_reversed')
+        ->and(Journal::query()->count())->toBe(2)
+        ->and(Postings::post(Postings::charge((string) Str::uuid7(), 100))->journalNo)->toBe('JV-2027-000003');
+});
+
+it('refuses a reversal under a source event the source already used', function (): void {
+    reverseBooks();
+    $original = Postings::post(Postings::charge((string) Str::uuid7(), 100));
+
+    // `recorded` is the original's own key: another payload under it is a conflict, not a reversal.
+    expect(refusedWith(fn () => Postings::reverse($original, event: 'recorded')))->toBe('form|ledger.source_conflict')
+        ->and(Journal::query()->count())->toBe(1);
+});
+
+it('decides whether a reversal may be reversed, and lets an opening journal\'s reversal carry 3100', function (): void {
+    reverseBooks();
+
+    // A reversal is final: correcting it is a new posting under a new source event (ARCHITECTURE 4.3).
+    $reversal = Postings::reverse(Postings::post(Postings::charge((string) Str::uuid7(), 100)));
+    expect(refusedWith(fn () => Postings::reverse($reversal, event: 'restored')))->toBe('form|ledger.reversal_not_reversible');
+
+    // An opening journal carries the old books' surplus; its reversal takes it back, though it is a reversal.
+    $opening = Postings::post(Postings::request([
+        Postings::line('3900', Side::Debit, 500_000),
+        Postings::line('3100', Side::Credit, 500_000),
+    ], '2027-01-01', kind: PostingKind::Opening));
+    $undone = Postings::reverse($opening);
+
+    expect(Journal::query()->findOrFail($undone->id)->kind)->toBe(JournalKind::Reversal)
+        ->and(linesOf($undone->id))->toBe([
+            ['3900', 0, 500_000, null, null, null],
+            ['3100', 500_000, 0, null, null, null],
+        ]);
+});

@@ -9,6 +9,8 @@ use App\Modules\Ledger\Contracts\AccountType;
 use App\Modules\Ledger\Contracts\ChartAccounts;
 use App\Modules\Ledger\Models\AccountMapping;
 use App\Modules\Ledger\Models\LedgerAccount;
+use App\Platform\Database\NotInTransaction;
+use App\Platform\Database\Transactions;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Str;
 
@@ -42,8 +44,22 @@ final readonly class LedgerChartAccounts implements ChartAccounts
 
     public function isPostable(string $accountId, ?AccountType $type = null): bool
     {
-        return Str::isUuid($accountId) && LedgerAccount::query()->live()->whereKey($accountId)->where('is_postable', true)
-            ->when($type !== null, fn (Builder $query) => $query->where('type', $type))
-            ->exists();
+        return Str::isUuid($accountId) && self::postableRow($accountId, $type)->exists();
+    }
+
+    public function lockPostable(string $accountId, ?AccountType $type = null): bool
+    {
+        if (! Transactions::inTransaction()) {
+            throw NotInTransaction::make('ChartAccounts::lockPostable()');
+        }
+
+        return Str::isUuid($accountId) && self::postableRow($accountId, $type)->sharedLock()->first() !== null;
+    }
+
+    /** @return Builder<LedgerAccount> */
+    private static function postableRow(string $accountId, ?AccountType $type): Builder
+    {
+        return LedgerAccount::query()->live()->whereKey($accountId)->where('is_postable', true)
+            ->when($type !== null, fn (Builder $query) => $query->where('type', $type));
     }
 }

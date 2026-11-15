@@ -29,4 +29,12 @@ interface ChartAccounts
 
     /** Whether $accountId is a live postable account of the school (and of $type, when given). */
     public function isPostable(string $accountId, ?AccountType $type = null): bool;
+
+    /**
+     * isPostable(), and the live postable row held FOR SHARE until the transaction ends: a module that points a
+     * record at the account (C1's fee head) re-checks it this way inside its own transaction, so ArchiveAccount,
+     * which locks the row FOR UPDATE before its checks, waits for it and then sees the account in use. Throws
+     * Platform\Database\NotInTransaction outside a transaction, where the lock would end with the statement.
+     */
+    public function lockPostable(string $accountId, ?AccountType $type = null): bool;
 }

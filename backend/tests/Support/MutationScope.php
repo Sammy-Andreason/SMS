@@ -24,6 +24,7 @@ final class MutationScope
     /** @var list<string> */
     public const array NAMESPACES = [
         'App\Platform\Money',
+        'App\Modules\Ledger\Posting',
     ];
 
     /**

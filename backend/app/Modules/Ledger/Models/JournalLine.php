@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Ledger\Models;
 
 use App\Modules\Ledger\Contracts\PartyKind;
+use App\Modules\Ledger\Contracts\PartyRef;
 use App\Modules\Ledger\Database\Factories\JournalLineFactory;
 use App\Platform\Database\Classified;
 use App\Platform\Database\DataClass;
@@ -54,6 +55,12 @@ class JournalLine extends Model
     public function account(): BelongsTo
     {
         return $this->belongsTo(LedgerAccount::class, 'account_id');
+    }
+
+    /** The party the line carries (both columns, or neither: the lines trigger). */
+    public function party(): ?PartyRef
+    {
+        return $this->party_kind === null || $this->party_id === null ? null : new PartyRef($this->party_kind, $this->party_id);
     }
 
     /**

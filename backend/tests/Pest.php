@@ -2,6 +2,9 @@
 
 declare(strict_types=1);
 
+use App\Modules\Ledger\Actions\ApplyChartTemplate;
+use App\Modules\Ledger\Actions\CreateFiscalYear;
+use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\People\Actions\SaveGuardian;
 use App\Modules\People\Actions\SaveStudent;
 use App\Modules\People\Authorization\HealthAccess;
@@ -25,6 +28,7 @@ use App\Platform\Identity\Sms\SmsSender;
 use App\Platform\Support\Models\SupportGrant;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
@@ -36,6 +40,7 @@ use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 use Livewire\LivewireManager;
 use Pest\TestSuite;
+use Tests\Support\ActsInSchool;
 use Tests\Support\FakeSmsSender;
 use Tests\Support\Fixtures;
 use Tests\TestCase;
@@ -395,6 +400,25 @@ function yearAndClassV(string $startsOn = '2026-03-01', string $endsOn = '2026-1
 function sectionIn(AcademicYear $year, SchoolClass $class, string $name): Section
 {
     return Section::factory()->create(['academic_year_id' => $year->id, 'class_id' => $class->id, 'name' => $name]);
+}
+
+// --- Shared fixtures of the ledger tests ---
+
+/**
+ * The current school, with the standard chart and its 2027 books; returns January and February 2027.
+ *
+ * @return array{FiscalPeriod, FiscalPeriod}
+ */
+function booksOf(School $school): array
+{
+    ActsInSchool::as($school);
+    app(ApplyChartTemplate::class)->handle();
+    app(CreateFiscalYear::class)->handle(CarbonImmutable::parse('2027-01-01'));
+
+    return [
+        FiscalPeriod::query()->where('starts_on', '2027-01-01')->firstOrFail(),
+        FiscalPeriod::query()->where('starts_on', '2027-02-01')->firstOrFail(),
+    ];
 }
 
 // --- Shared helpers of the screen tests ---

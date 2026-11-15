@@ -5,12 +5,20 @@ declare(strict_types=1);
 namespace App\Modules\Ledger;
 
 use App\Modules\Ledger\Contracts\ChartAccounts;
+use App\Modules\Ledger\Contracts\MoneyAccounts;
+use App\Modules\Ledger\Contracts\PartyBalances;
+use App\Modules\Ledger\Contracts\Periods;
+use App\Modules\Ledger\Contracts\Poster;
 use App\Modules\Ledger\Models\AccountMapping;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\Models\FiscalYear;
 use App\Modules\Ledger\Models\LedgerAccount;
+use App\Modules\Ledger\Posting\LedgerPoster;
 use App\Modules\Ledger\Support\JournalAccountUsage;
 use App\Modules\Ledger\Support\LedgerChartAccounts;
+use App\Modules\Ledger\Support\LedgerMoneyAccounts;
+use App\Modules\Ledger\Support\LedgerPartyBalances;
+use App\Modules\Ledger\Support\LedgerPeriods;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\ServiceProvider;
 
@@ -20,6 +28,11 @@ class LedgerServiceProvider extends ServiceProvider
     {
         // Fees (and later Payables, Banking) find accounts through this contract, never the models.
         $this->app->bind(ChartAccounts::class, LedgerChartAccounts::class);
+        // The one way money reaches the books, and what the posting modules read of them.
+        $this->app->bind(Poster::class, LedgerPoster::class);
+        $this->app->bind(Periods::class, LedgerPeriods::class);
+        $this->app->bind(MoneyAccounts::class, LedgerMoneyAccounts::class);
+        $this->app->bind(PartyBalances::class, LedgerPartyBalances::class);
         // An account with posted lines is in use, as a fee head's account is (ArchiveAccount asks every tagged usage).
         $this->app->tag([JournalAccountUsage::class], ChartAccounts::USAGE_TAG);
     }

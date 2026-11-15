@@ -1,0 +1,22 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Ledger\Contracts;
+
+use App\Platform\Money\Money;
+use Carbon\CarbonImmutable;
+
+/**
+ * A party's balance on a control account, from the posted lines (nothing stored): what a student owes on Fees
+ * receivable, or what the school holds for them on Fees received in advance.
+ */
+interface PartyBalances
+{
+    /**
+     * The balance of $partyId on the account $mappingKey points at, from the journals dated $asOf or before (all,
+     * when null). Debit-positive on an asset account and credit-positive on any other, so both read as an amount
+     * owed or held; it can be negative. Refuses (`ledger.mapping_missing`) a mapping the school has not set up.
+     */
+    public function balance(string $mappingKey, PartyKind $kind, string $partyId, ?CarbonImmutable $asOf = null): Money;
+}
