@@ -11,12 +11,12 @@ use App\Platform\Audit\Auditable;
 use App\Platform\Database\Classified;
 use App\Platform\Database\DataClass;
 use App\Platform\Tenancy\BelongsToSchool;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\UseFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
-use Illuminate\Support\Carbon;
 
 /**
  * One instalment of a plan in an academic year's fee calendar (design 3.3): the whole months it covers, the day it
@@ -29,10 +29,10 @@ use Illuminate\Support\Carbon;
  * @property string $academic_year_id
  * @property FeePlan $plan
  * @property int $seq
- * @property Carbon $covers_from a first of month
- * @property Carbon $covers_to a last of month
- * @property Carbon $issue_on
- * @property Carbon $due_on
+ * @property CarbonImmutable $covers_from a first of month
+ * @property CarbonImmutable $covers_to a last of month
+ * @property CarbonImmutable $issue_on
+ * @property CarbonImmutable $due_on
  * @property-read AcademicYear $academicYear
  */
 #[Fillable(['academic_year_id', 'plan', 'seq', 'covers_from', 'covers_to', 'issue_on', 'due_on'])]
@@ -59,10 +59,10 @@ class FeePlanInstalment extends Model
         return [
             'plan' => FeePlan::class,
             'seq' => 'integer',
-            'covers_from' => 'date',
-            'covers_to' => 'date',
-            'issue_on' => 'date',
-            'due_on' => 'date',
+            'covers_from' => 'immutable_date',
+            'covers_to' => 'immutable_date',
+            'issue_on' => 'immutable_date',
+            'due_on' => 'immutable_date',
         ];
     }
 }

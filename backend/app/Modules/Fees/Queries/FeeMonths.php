@@ -18,16 +18,9 @@ final class FeeMonths
     /** @return list<CarbonImmutable> */
     public static function forYear(AcademicYear $year): array
     {
-        $months = [];
-        $rows = FeePlanInstalment::query()->where('academic_year_id', $year->id)->where('plan', FeePlan::Monthly)->orderBy('covers_from')->get();
-        foreach ($rows as $row) {
-            $month = CarbonImmutable::parse($row->covers_from->toDateString());
-            $to = CarbonImmutable::parse($row->covers_to->toDateString());
-            for (; $month->lessThanOrEqualTo($to); $month = $month->addMonth()) {
-                $months[] = $month;
-            }
-        }
-
-        return $months;
+        // A monthly row covers one month (the template's 12 x 1).
+        return array_values(FeePlanInstalment::query()->where('academic_year_id', $year->id)->where('plan', FeePlan::Monthly)
+            ->orderBy('covers_from')->get(['id', 'covers_from'])
+            ->map(fn (FeePlanInstalment $row): CarbonImmutable => $row->covers_from)->all());
     }
 }

@@ -40,10 +40,10 @@ final readonly class SaveInstalment
         Transactions::run(function () use ($row, $issueOn, $dueOn): void {
             $locked = FeePlanInstalment::query()->whereKey($row->id)->lockForUpdate()->firstOrFail();
 
-            if ($this->use->rowIsUsed($locked)) {
+            if (in_array($locked->id, $this->use->usedRowIds($locked->academicYear), true)) {
                 throw new FieldError('form', 'fees.calendar.row_used');
             }
-            if ($issueOn->toDateString() > $locked->covers_to->toDateString()) {
+            if ($issueOn->greaterThan($locked->covers_to)) {
                 throw new FieldError('issue_on', 'fees.calendar.issue_after_months');
             }
 

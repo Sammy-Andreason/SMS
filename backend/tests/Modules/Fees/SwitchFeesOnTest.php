@@ -48,6 +48,8 @@ it('fees cannot be switched on before setup', function (): void {
     ActsInSchool::signedIn($a, $accountant);
 
     expect(refusedWith(fn () => switchFeesOn()))->toBe('form|fees.start.books_not_set_up')
+        // With no month at all (the start page has none to offer yet), Books setup is still the refusal.
+        ->and(refusedWith(fn () => app(SwitchFeesOn::class)->handle(null)))->toBe('form|fees.start.books_not_set_up')
         ->and(FeeHead::query()->count())->toBe(0)
         ->and(FeeConcessionType::query()->count())->toBe(0)
         ->and(app(Settings::class)->dateOrNull('fees.start_month'))->toBeNull()
@@ -109,6 +111,7 @@ it('sets the fees start month and refuses one before the switch-over date', func
     // Before the switch-over month (1 November 2026, D53), and not a first of month.
     expect(refusedWith(fn () => switchFeesOn('2026-10-01')))->toBe('start_month|fees.start.before_switch_over')
         ->and(refusedWith(fn () => switchFeesOn('2026-11-15')))->toBe('start_month|fees.start.not_first_of_month')
+        ->and(refusedWith(fn () => app(SwitchFeesOn::class)->handle(null)))->toBe('start_month|fees.start.month_required')
         ->and(FeeHead::query()->count())->toBe(0)
         ->and(feesAreOn())->toBeFalse();
 

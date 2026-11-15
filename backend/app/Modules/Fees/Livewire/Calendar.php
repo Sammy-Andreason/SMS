@@ -12,6 +12,7 @@ use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Models\FeePlanInstalment;
 use App\Modules\Fees\Support\CalendarUse;
 use App\Modules\Fees\Support\DefaultCalendar;
+use App\Modules\Fees\Support\FeeYear;
 use App\Modules\School\Models\AcademicYear;
 use App\Platform\Http\FieldError;
 use App\Platform\Http\FieldInput;
@@ -155,7 +156,7 @@ class Calendar extends Component
     {
         $year = $this->yearModel();
         $rows = $year === null ? [] : FeePlanInstalment::query()->where('academic_year_id', $year->id)->orderBy('seq')->get()->all();
-        $use = app(CalendarUse::class);
+        $used = $year === null ? [] : app(CalendarUse::class)->usedRowIds($year);
 
         $plans = [];
         foreach (Options::fromEnum(FeePlan::class, 'fees.plan.') as $plan => $label) {
@@ -168,34 +169,45 @@ class Calendar extends Component
                 'months' => self::monthsLabel($row->covers_from, $row->covers_to),
                 'issue' => $row->issue_on->translatedFormat('j M Y'),
                 'due' => $row->due_on->translatedFormat('j M Y'),
-                'used' => $use->rowIsUsed($row),
+                'used' => in_array($row->id, $used, true),
             ];
         }
 
-        $after = $year === null ? [] : array_map(fn (CarbonImmutable $month): string => $month->toDateString(), DefaultCalendar::monthsAfterYearEnds($year));
+        $preview = $year !== null && $rows === [] ? self::preview($year, $this->previewChoice()) : [];
+
+        return view('fees::livewire.calendar', [
+            'yearModel' => $year,
+            'yearOptions' => AcademicYear::pickerOptions(),
+            'made' => $rows !== [],
+            'used' => $used !== [],
+            'plans' => $plans,
+            'preview' => $preview,
+            'choices' => $year === null ? [] : self::choices($year),
+            'endsOn' => $year?->ends_on->translatedFormat('j F Y'),
+        ])->title(__('fees.calendar.title'));
+    }
+
+    /**
+     * The monthly rows the default calendar would write with $lastIssueMonth, each fee month marked when it starts
+     * after the year ends.
+     *
+     * @return list<array{month: string, after: bool, issue: string, due: string}>
+     */
+    private static function preview(AcademicYear $year, ?int $lastIssueMonth): array
+    {
         $preview = [];
-        foreach ($year === null || $rows !== [] ? [] : DefaultCalendar::rows($year, $this->previewChoice()) as $row) {
+        foreach (DefaultCalendar::rows($year, $lastIssueMonth) as $row) {
             if ($row['plan'] === FeePlan::Monthly) {
                 $preview[] = [
                     'month' => $row['covers_from']->translatedFormat('F Y'),
-                    'after' => in_array($row['covers_from']->toDateString(), $after, true),
+                    'after' => DefaultCalendar::startsAfterYearEnds($year, $row['covers_from']),
                     'issue' => $row['issue_on']->translatedFormat('j F Y'),
                     'due' => $row['due_on']->translatedFormat('j F Y'),
                 ];
             }
         }
 
-        return view('fees::livewire.calendar', [
-            'yearModel' => $year,
-            'yearOptions' => AcademicYear::pickerOptions(),
-            'made' => $rows !== [],
-            'used' => $year !== null && $use->yearIsUsed($year),
-            'plans' => $plans,
-            'preview' => $preview,
-            'hasAfter' => $after !== [],
-            'choices' => $year === null ? [] : self::choices($year),
-            'endsOn' => $year?->ends_on->translatedFormat('j F Y'),
-        ])->title(__('fees.calendar.title'));
+        return $preview;
     }
 
     /** Resets the screen to the year shown (the URL's, else current, else latest) and the stored choice. */
@@ -234,11 +246,9 @@ class Calendar extends Component
     /** The fee month that holds the year's last day, when a fee month starts after it; else null (no choice). */
     private static function lastMonthInSession(AcademicYear $year): ?CarbonImmutable
     {
-        if (DefaultCalendar::monthsAfterYearEnds($year) === []) {
-            return null;
-        }
-
-        return CarbonImmutable::parse($year->ends_on->toDateString())->startOfMonth();
+        return DefaultCalendar::startsAfterYearEnds($year, FeeYear::firstMonth($year)->addMonths(FeeYear::MONTHS - 1))
+            ? CarbonImmutable::parse($year->ends_on->toDateString())->startOfMonth()
+            : null;
     }
 
     /** The choice the preview follows: a month offered, else the default. */

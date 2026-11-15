@@ -84,16 +84,9 @@ final class DefaultCalendar
         return $first->addMonths(($month - $first->month + FeeYear::MONTHS) % FeeYear::MONTHS);
     }
 
-    /**
-     * The fee months that start after the academic year's last day (the pilot's January and February): the
-     * instalments a school may choose to bill with an earlier month.
-     *
-     * @return list<CarbonImmutable>
-     */
-    public static function monthsAfterYearEnds(AcademicYear $year): array
+    /** Whether fee month $month starts after the academic year's last day (the pilot's January and February). */
+    public static function startsAfterYearEnds(AcademicYear $year, CarbonImmutable $month): bool
     {
-        $ends = CarbonImmutable::parse($year->ends_on->toDateString());
-
-        return array_values(array_filter(FeeYear::months($year), fn (CarbonImmutable $month): bool => $month->greaterThan($ends)));
+        return $month->toDateString() > $year->ends_on->toDateString();
     }
 }

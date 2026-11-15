@@ -35,10 +35,12 @@ use Illuminate\Auth\Access\AuthorizationException;
  * Run again, it is the day-one correction (ruling C1): the start month and the reminders choice are saved again,
  * nothing is seeded twice, until the first fee enrolment exists (`start_month`, `fees.start.frozen`).
  *
- * Needs fees.setup.manage. Refused while Books setup is not complete (`form`, `fees.start.books_not_set_up`); for a
- * start month that is not a first of month (`start_month`, `fees.start.not_first_of_month`) or is before the
- * switch-over date (`fees.start.before_switch_over`: what was owed before it comes in as opening balances); and when a
- * template head's account is gone from the chart (`form`, `fees.start.template_account_missing`), seeding nothing.
+ * Needs fees.setup.manage. Refused while Books setup is not complete (`form`, `fees.start.books_not_set_up`), first,
+ * whatever the month; for no start month (`start_month`, `fees.start.month_required`: the start page sends null for
+ * none chosen); for a start month that is not a first of month (`start_month`, `fees.start.not_first_of_month`) or
+ * is before the switch-over date (`fees.start.before_switch_over`: what was owed before it comes in as opening
+ * balances); and when a template head's account is gone from the chart (`form`, `fees.start.template_account_missing`),
+ * seeding nothing.
  * A head or type the school already made under a template code or name refuses it too (`fees.start.template_clash`).
  * Two runs at once are serialised by the school's settings lock (SaveSetting, taken first), so the second sees the
  * first's heads and seeds nothing.
@@ -57,12 +59,13 @@ final readonly class SwitchFeesOn
         private StartScheduleDraft $startDraft,
     ) {}
 
-    public function handle(CarbonImmutable $startMonth, bool $remindOpeningArrears = false): void
+    public function handle(?CarbonImmutable $startMonth, bool $remindOpeningArrears = false): void
     {
         $this->current->require();
         AccessContext::require(FeesPermission::SETUP);
 
         $switchOver = $this->books->switchOverDate() ?? throw new FieldError('form', 'fees.start.books_not_set_up');
+        $startMonth ??= throw new FieldError('start_month', 'fees.start.month_required');
         self::checkStartMonth($startMonth, $switchOver);
 
         Transactions::run(function () use ($startMonth, $remindOpeningArrears): void {

@@ -3,22 +3,20 @@
 declare(strict_types=1);
 
 use App\Modules\Fees\Actions\CreateFeeCalendar;
-use App\Modules\Fees\Actions\SwitchFeesOn;
 use App\Modules\Fees\FeePlan;
 use App\Modules\Fees\Livewire\Calendar;
 use App\Modules\Fees\Models\FeePlanInstalment;
 use App\Modules\School\Models\AcademicYear;
 use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Authorization\Role;
-use App\Platform\Identity\Models\User;
 use App\Platform\Settings\Models\SchoolSetting;
 use App\Platform\Settings\Settings;
 use App\Platform\Tenancy\Models\School;
-use Carbon\CarbonImmutable;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
+use Tests\Support\FeeCalendars;
 
 beforeEach(function (): void {
     Carbon::setTestNow('2026-11-15 10:00:00');
@@ -29,28 +27,8 @@ afterEach(function (): void {
     ActsInSchool::none();
 });
 
-/**
- * A fees school, its 2026 year (1 March to 15 December) current, its accountant signed in; no calendar yet.
- *
- * @return array{School, AcademicYear, User}
- */
-function calendarScreenSchool(): array
-{
-    [$a] = twoSchools();
-    $accountant = feesBooksOf($a);
-    $year = yearAndClassV()['year'];
-    app(SwitchFeesOn::class)->handle(CarbonImmutable::parse('2026-11-01'));
-
-    return [$a, $year, $accountant];
-}
-
-function screenInstalment(AcademicYear $year, FeePlan $plan, int $seq): FeePlanInstalment
-{
-    return FeePlanInstalment::query()->where('academic_year_id', $year->id)->where('plan', $plan)->where('seq', $seq)->sole();
-}
-
 it('creates the default calendar from the screen and edits a date', function (): void {
-    [, $year] = calendarScreenSchool();
+    ['year' => $year] = FeeCalendars::year();
 
     // Bill January and February with December's instalment, then create.
     $screen = Livewire::test(Calendar::class)
@@ -64,12 +42,12 @@ it('creates the default calendar from the screen and edits a date', function ():
     $afterCreate = $settingWrites();
     expect(app(Settings::class)->intOrNull('fees.calendar.last_issue_month'))->toBe(12)
         ->and(FeePlanInstalment::query()->count())->toBe(15)
-        ->and(screenInstalment($year, FeePlan::Monthly, 11)->issue_on->toDateString())->toBe('2026-12-01')
-        ->and(screenInstalment($year, FeePlan::Monthly, 12)->due_on->toDateString())->toBe('2026-12-10');
+        ->and(FeeCalendars::instalmentOf($year, FeePlan::Monthly, 11)->issue_on->toDateString())->toBe('2026-12-01')
+        ->and(FeeCalendars::instalmentOf($year, FeePlan::Monthly, 12)->due_on->toDateString())->toBe('2026-12-10');
     $screen->assertSee('January 2027')->assertSee('1 Dec 2026')->assertSee('March 2026 to August 2026');
 
     // Edit March's dates: due before issued is refused under its field; then saved.
-    $march = screenInstalment($year, FeePlan::Monthly, 1);
+    $march = FeeCalendars::instalmentOf($year, FeePlan::Monthly, 1);
     $screen->call('edit', $march->id)
         ->assertSet('editingId', $march->id)
         ->assertSet('issueOn', '2026-03-01')
@@ -87,7 +65,7 @@ it('creates the default calendar from the screen and edits a date', function ():
     // A real row of another year of the school, while this one is shown, is not found (M1).
     $next = AcademicYear::factory()->create(['name' => '2027', 'starts_on' => '2027-03-01', 'ends_on' => '2027-12-15']);
     app(CreateFeeCalendar::class)->handle($next, 12);
-    Livewire::test(Calendar::class)->assertSet('year', $year->id)->call('edit', screenInstalment($next, FeePlan::Monthly, 1)->id)->assertNotFound();
+    Livewire::test(Calendar::class)->assertSet('year', $year->id)->call('edit', FeeCalendars::instalmentOf($next, FeePlan::Monthly, 1)->id)->assertNotFound();
 
     // Recreate needs its confirm, then puts March back.
     $screen->call('edit', (string) Str::uuid7())->assertNotFound();
@@ -106,7 +84,7 @@ it('creates the default calendar from the screen and edits a date', function ():
 });
 
 it('marks the instalments that fall after the academic year ends, before the calendar is made', function (): void {
-    calendarScreenSchool();
+    FeeCalendars::year();
 
     // The year ends 15 December: January and February 2027 are marked, the other ten are not, and by default each
     // is billed in its own month.
@@ -132,10 +110,7 @@ it('marks the instalments that fall after the academic year ends, before the cal
 });
 
 it('offers no choice for a year whose fee months all fall within it', function (): void {
-    [$a] = twoSchools();
-    feesBooksOf($a);
-    yearAndClassV('2026-01-01', '2026-12-31');
-    app(SwitchFeesOn::class)->handle(CarbonImmutable::parse('2026-11-01'));
+    FeeCalendars::year('2026-01-01', '2026-12-31');
 
     $screen = Livewire::test(Calendar::class)
         ->assertSee(__('fees.calendar.create'))
@@ -147,7 +122,7 @@ it('offers no choice for a year whose fee months all fall within it', function (
 });
 
 it('the calendar screen and each of its writes need fees.setup.manage', function (): void {
-    [$school, $year, $user] = calendarScreenSchool();
+    ['school' => $school, 'year' => $year, 'accountant' => $user] = FeeCalendars::year();
     ActsInSchool::none();
 
     http()->actingAs($user)->get("/s/{$school->slug}/fees/calendar")->assertOk()->assertSee(__('fees.calendar.title'));

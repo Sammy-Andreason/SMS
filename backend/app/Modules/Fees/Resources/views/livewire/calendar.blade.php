@@ -46,7 +46,7 @@
                         </tbody>
                     </table>
                 </div>
-                <x-fees::calendar.choice :choices="$choices" :has-after="$hasAfter" :ends-on="$endsOn" />
+                <x-fees::calendar.choice :choices="$choices" :ends-on="$endsOn" />
                 <div><button type="button" class="ui-btn ui-btn-primary" wire:click="create">{{ __('fees.calendar.create') }}</button></div>
             </section>
         @else
@@ -104,7 +104,7 @@
                     <p class="m-0 text-muted">{{ __('fees.calendar.recreate_used') }}</p>
                 @else
                     <p class="m-0 text-muted">{{ __('fees.calendar.recreate_intro') }}</p>
-                    <x-fees::calendar.choice :choices="$choices" :has-after="$hasAfter" :ends-on="$endsOn" />
+                    <x-fees::calendar.choice :choices="$choices" :ends-on="$endsOn" />
                     <div><button type="button" class="ui-btn" wire:click="askRecreate">{{ __('fees.calendar.recreate') }}</button></div>
                 @endif
             </section>
