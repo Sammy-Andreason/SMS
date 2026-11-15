@@ -63,7 +63,9 @@ it('lists enrolments still on defaults', function (): void {
     // Pema has no fee enrolment yet and Karma's is unconfirmed: both on the defaults (monthly, D5). Sonam's is set.
     $screen = Livewire::test(FeeSetup::class)->set('section', $section->id);
     expect(feeSetupRows($screen))->toBe(['Karma Dorji: Monthly (defaults)', 'Pema Dorji: Monthly (defaults)', 'Sonam Dorji: Annual']);
-    $screen->assertSee('November 2026 to February 2027')->assertSee(__('fees.setup.on_defaults'));
+    // The months offered start at the fees start month (D53): nothing before November is billed.
+    $screen->assertSee('November 2026 to February 2027')->assertSee(__('fees.setup.on_defaults'))
+        ->assertSee('February 2027')->assertDontSee('October 2026');
 
     $screen->set('defaultsOnly', true);
     expect(feeSetupRows($screen))->toBe(['Karma Dorji: Monthly (defaults)', 'Pema Dorji: Monthly (defaults)']);

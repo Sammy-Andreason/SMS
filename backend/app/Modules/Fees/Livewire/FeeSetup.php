@@ -18,11 +18,13 @@ use App\Modules\Fees\PeriodKind;
 use App\Modules\Fees\Queries\FeeMonths;
 use App\Modules\Fees\Queries\FeeSetupRows;
 use App\Modules\Fees\Support\FeeEnrolmentView;
+use App\Modules\Fees\Support\FeesStartState;
 use App\Modules\People\Models\Enrolment;
 use App\Modules\School\Models\AcademicYear;
 use App\Modules\School\Models\Section;
 use App\Platform\Http\FieldError;
 use App\Platform\Http\FieldInput;
+use App\Platform\Settings\Settings;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
 use App\Platform\Tenancy\SchoolClock;
@@ -212,7 +214,7 @@ class FeeSetup extends Component
         $rows = $section === null ? [] : FeeSetupRows::forSection($section);
         $month = app(SchoolClock::class)->today()->startOfMonth();
         $school = app(CurrentSchool::class)->require();
-        $months = $year === null ? [] : self::monthOptions(FeeMonths::forYear($year));
+        $months = $year === null ? [] : self::monthOptions(self::offeredMonths($year));
 
         $shown = [];
         $editing = null;
@@ -234,7 +236,7 @@ class FeeSetup extends Component
             'rows' => $shown,
             'editing' => $editing,
             'months' => $months,
-            'hasCalendar' => $months !== [],
+            'hasCalendar' => $year !== null && FeeMonths::forYear($year) !== [],
             'planOptions' => Options::fromEnum(FeePlan::class, 'fees.plan.'),
             'kindOptions' => Options::fromEnum(PeriodKind::class, 'fees.period_kind.'),
             'headOptions' => FeeHead::query()->live()->where('applies_to', FeeAppliesTo::Selected)->orderBy('position')->pluck('name', 'id')->all(),
@@ -289,7 +291,7 @@ class FeeSetup extends Component
         $this->section = $this->sectionModel()->id ?? '';
         $this->selected = [];
         $this->editingId = null;
-        $months = $year === null ? [] : FeeMonths::forYear($year);
+        $months = $year === null ? [] : self::offeredMonths($year);
         $now = app(SchoolClock::class)->today()->startOfMonth();
         $this->fromMonth = (collect($months)->first(fn (CarbonImmutable $m): bool => ! $m->lessThan($now)) ?? $months[0] ?? null)?->toDateString() ?? '';
         $this->resetErrorBag();
@@ -377,13 +379,26 @@ class FeeSetup extends Component
         return FieldInput::isDate($value) ? CarbonImmutable::parse($value) : throw new FieldError($field, 'fees.setup.month_required');
     }
 
-    /** $value as one of the section's year's fee months (the months the screen offers), or the refusal under $field. */
+    /** $value as one of the months the screen offers (offeredMonths()), or the refusal under $field. */
     private function feeMonth(string $value, string $field, Section $section): CarbonImmutable
     {
         $month = self::month($value, $field);
-        $months = array_map(fn (CarbonImmutable $m): string => $m->toDateString(), FeeMonths::forYear(AcademicYear::query()->findOrFail($section->academic_year_id)));
+        $months = array_map(fn (CarbonImmutable $m): string => $m->toDateString(), self::offeredMonths(AcademicYear::query()->findOrFail($section->academic_year_id)));
 
         return in_array($month->toDateString(), $months, true) ? $month : throw new FieldError($field, 'fees.setup.month_required');
+    }
+
+    /**
+     * The year's fee months the screen offers: none before the fees start month (D53), which nothing is billed
+     * before; all of them while fees have no start month.
+     *
+     * @return list<CarbonImmutable>
+     */
+    private static function offeredMonths(AcademicYear $year): array
+    {
+        $start = app(Settings::class)->dateOrNull(FeesStartState::START_MONTH);
+
+        return array_values(array_filter(FeeMonths::forYear($year), fn (CarbonImmutable $month): bool => $start === null || ! $month->lessThan($start)));
     }
 
     /**
