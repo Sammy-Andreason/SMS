@@ -7,6 +7,7 @@ namespace App\Modules\Fees;
 use App\Modules\Fees\Ledger\FeesAccountUsage;
 use App\Modules\Fees\Models\FeeConcessionType;
 use App\Modules\Fees\Models\FeeHead;
+use App\Modules\Fees\Models\FeePlanInstalment;
 use App\Modules\Fees\Models\FeeScheduleLine;
 use App\Modules\Fees\Models\FeeSchedulePlanTerm;
 use App\Modules\Fees\Models\FeeScheduleVersion;
@@ -39,6 +40,7 @@ class FeesServiceProvider extends ServiceProvider
             'fees.schedule' => FeeScheduleVersion::class,
             'fees.schedule_line' => FeeScheduleLine::class,
             'fees.schedule_plan_term' => FeeSchedulePlanTerm::class,
+            'fees.instalment' => FeePlanInstalment::class,
         ]);
     }
 }

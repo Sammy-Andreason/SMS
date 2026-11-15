@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Fees\Livewire\Calendar;
 use App\Modules\Fees\Livewire\ConcessionTypes;
 use App\Modules\Fees\Livewire\FeeHeads;
 use App\Modules\Fees\Livewire\Schedule;
@@ -25,4 +26,7 @@ Route::prefix('fees')->name('fees.')->middleware(['can:fees.setup.manage', 'modu
 
     // An academic year's fee schedule (?year=, ?version=): the draft to edit and publish, earlier versions read-only.
     Route::livewire('/schedule', Schedule::class)->name('schedule');
+
+    // An academic year's fee calendar (?year=): its instalments' dates, and the default calendar to create.
+    Route::livewire('/calendar', Calendar::class)->name('calendar');
 });

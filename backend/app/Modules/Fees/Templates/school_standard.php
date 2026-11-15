@@ -10,7 +10,7 @@ use App\Modules\Fees\Models\FeeHead;
  * The standard school's fee setup (design 3.2; defaults D8 to D11): fixed reference data, copied into a school by
  * SwitchFeesOn once, the first time fees are switched on; after that the school owns its lists. The schedule's
  * default prices (Nu. 14,000 a month for tuition) go into the first draft of a year that has no published schedule
- * (StartScheduleDraft); C3 adds the calendar's dates.
+ * (StartScheduleDraft); the calendar's instalments and dates into each year's fee calendar (CreateFeeCalendar).
  *
  * Each head is [code, name, basis, applies to, income account system key, head system key], in list order. Every
  * head's concessions post to the account whose system key is `concession_account` (`fees.concessions`). Plain rows,
@@ -49,6 +49,9 @@ return [
     ],
 
     'calendar' => [
+        // D4: each instalment is issued on this day of its first month and due on this day of it (no grace days).
+        'issue_day' => 1,
+        'due_day' => 10,
         // D2: each plan's instalments in a year and the months each covers, by FeePlan value: 12 of one month, 2 of
         // six, 1 of twelve, so Nu. 14,000, Nu. 84,000 and Nu. 168,000 (CreateFeeCalendar in C3; the schedule
         // screen's totals).

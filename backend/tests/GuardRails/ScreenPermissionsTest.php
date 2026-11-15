@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Fees\Livewire\Calendar;
 use App\Modules\Fees\Livewire\ConcessionTypes\Form as ConcessionTypeForm;
 use App\Modules\Fees\Livewire\FeeHeads\Form as FeeHeadForm;
 use App\Modules\Fees\Livewire\FeeHeads\Index as FeeHeadIndex;
@@ -223,6 +224,7 @@ it('refuses mount and save on every form screen without its permission', functio
 
     // Pinned, as the row actions' are: a new form is added here with the permission its Action is written under.
     expect($checked)->toBe([
+        Calendar::class => 'fees.setup.manage',
         ConcessionTypeForm::class => 'fees.setup.manage',
         FeeHeadForm::class => 'fees.setup.manage',
         Schedule::class => 'fees.setup.manage',
