@@ -867,7 +867,7 @@
     "ledger.verify.bad_reversal": "Journal :journal does not mirror the journal it reverses, :reverses.",
     "ledger.verify.misdated": "Journal :journal is dated :date, outside its month (:month) or of a month of another year.",
     "ledger.verify.before_switch_over": "Journal :journal is dated :date, before the switch-over date (:switch_over).",
-    "ledger.verify.no_switch_over": "not set",
+    "ledger.verify.no_switch_over": "Journal :journal is dated :date, and the books have no switch-over date: Books setup is not complete.",
     "ledger.verify.passed": "The books check out.",
     "ledger.verify.failed": "The books have :count problems.",
     "ledger.nav.books_setup": "Books setup",

@@ -240,7 +240,7 @@ it('verify reports a journal dated before the switch-over date, or with no switc
     expect(verifyFindings())->toBe([]);
 
     LedgerChart::switchOverOn(null);
-    expect(verifyFindings())->toBe(["ledger.verify.before_switch_over: Journal {$journal->journalNo} is dated 15 January 2027, before the switch-over date (not set)."]);
+    expect(verifyFindings())->toBe(["ledger.verify.before_switch_over: Journal {$journal->journalNo} is dated 15 January 2027, and the books have no switch-over date: Books setup is not complete."]);
 });
 
 it('verify orders events of one earlier instant by id, reopen-first only at the posting\'s own instant', function (): void {

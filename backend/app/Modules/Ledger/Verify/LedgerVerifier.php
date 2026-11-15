@@ -54,17 +54,15 @@ final readonly class LedgerVerifier
             $findings[] = self::finding('ledger.verify.misdated', [
                 ...$row,
                 'date' => self::date($row['date']),
-                'month' => CarbonImmutable::parse((string) $row['month'])->translatedFormat('F Y'),
+                'month' => self::date($row['month'], 'F Y'),
             ]);
         }
 
         $switchOver = $this->books->switchOverDate();
         foreach (VerifyQueries::beforeSwitchOver($periodId, $switchOver?->toDateString()) as $row) {
-            $findings[] = self::finding('ledger.verify.before_switch_over', [
-                ...$row,
-                'date' => self::date($row['date']),
-                'switch_over' => $switchOver?->translatedFormat('j F Y') ?? (string) __('ledger.verify.no_switch_over'),
-            ]);
+            $findings[] = $switchOver === null
+                ? self::finding('ledger.verify.before_switch_over', [...$row, 'date' => self::date($row['date'])], 'ledger.verify.no_switch_over')
+                : self::finding('ledger.verify.before_switch_over', [...$row, 'date' => self::date($row['date']), 'switch_over' => $switchOver->translatedFormat('j F Y')]);
         }
 
         /** @var iterable<SubledgerChecks> $subledgers */
@@ -78,18 +76,20 @@ final readonly class LedgerVerifier
         return new VerifyResult($findings);
     }
 
-    /** A Y-m-d date of a finding's row, as the message shows it. */
-    private static function date(int|string $date): string
+    /** A Y-m-d date of a finding's row (always text), as the message shows it. */
+    private static function date(int|string $date, string $format = 'j F Y'): string
     {
-        return CarbonImmutable::parse((string) $date)->translatedFormat('j F Y');
+        // The cast only narrows the row's type: a date column is read as text, and Carbon would parse either alike.
+        return CarbonImmutable::parse((string) $date)->translatedFormat($format); // @pest-mutate-ignore: RemoveStringCast
     }
 
     /**
-     * The finding of $check, its message filled from $row; the amounts (debit, credit, total) shown as money.
+     * The finding of $check, its message ($messageKey, or the check's own) filled from $row; the amounts (debit,
+     * credit, total) shown as money.
      *
      * @param  array<string, int|string>  $row
      */
-    private static function finding(string $check, array $row): Finding
+    private static function finding(string $check, array $row, ?string $messageKey = null): Finding
     {
         foreach (self::AMOUNTS as $column) {
             if (is_int($row[$column] ?? null)) {
@@ -97,6 +97,6 @@ final readonly class LedgerVerifier
             }
         }
 
-        return new Finding($check, __($check, $row));
+        return new Finding($check, __($messageKey ?? $check, $row));
     }
 }
