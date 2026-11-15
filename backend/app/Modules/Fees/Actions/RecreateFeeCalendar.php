@@ -12,11 +12,13 @@ use App\Modules\School\Models\AcademicYear;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Database\Transactions;
 use App\Platform\Http\FieldError;
+use App\Platform\Settings\Actions\SaveSetting;
 use App\Platform\Settings\Settings;
 use App\Platform\Tenancy\CurrentSchool;
 
 /**
- * Writes $year's fee calendar again, from the template and `fees.calendar.last_issue_month` as they are now (design
+ * Writes $year's fee calendar again, from the template and $lastIssueMonth, saved as `fees.calendar.last_issue_month`
+ * in the same transaction as CreateFeeCalendar saves it (design
  * 3.3; D3, ruling R4): how a calendar made before D3 was settled, or with dates moved by hand, is put right. The rows
  * are always the same ones, keyed by plan and seq, so each is updated in place and nothing is deleted; Auditable
  * writes each change as `fees.instalment.updated` (a row already right writes nothing).
@@ -29,14 +31,15 @@ use App\Platform\Tenancy\CurrentSchool;
  */
 final readonly class RecreateFeeCalendar
 {
-    public function __construct(private CurrentSchool $current, private Settings $settings, private CalendarUse $use) {}
+    public function __construct(private CurrentSchool $current, private Settings $settings, private SaveSetting $saveSetting, private CalendarUse $use) {}
 
-    public function handle(AcademicYear $year): void
+    /** @param  int|null  $lastIssueMonth  `fees.calendar.last_issue_month` to save with it (null: each in its own month) */
+    public function handle(AcademicYear $year, ?int $lastIssueMonth): void
     {
         $this->current->require();
         AccessContext::require(FeesPermission::SETUP);
 
-        Transactions::run(function () use ($year): void {
+        Transactions::run(function () use ($year, $lastIssueMonth): void {
             $locked = AcademicYear::query()->whereKey($year->id)->lockForUpdate()->firstOrFail();
 
             $existing = [];
@@ -50,8 +53,12 @@ final readonly class RecreateFeeCalendar
                 throw new FieldError('form', 'fees.calendar.used');
             }
 
+            if ($lastIssueMonth !== $this->settings->intOrNull(DefaultCalendar::LAST_ISSUE_MONTH)) {
+                $this->saveSetting->handle(DefaultCalendar::LAST_ISSUE_MONTH, $lastIssueMonth);
+            }
+
             $wanted = [];
-            foreach (DefaultCalendar::rows($locked, $this->settings->intOrNull(DefaultCalendar::LAST_ISSUE_MONTH)) as $row) {
+            foreach (DefaultCalendar::rows($locked, $lastIssueMonth) as $row) {
                 $wanted[$row['plan']->value][] = DefaultCalendar::attributes($row);
             }
 

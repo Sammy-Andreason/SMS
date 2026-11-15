@@ -1100,7 +1100,7 @@
     "fees.calendar.actions": "Actions",
     "fees.calendar.after_year_ends": "After the year ends",
     "fees.calendar.choice": "Months after the academic year ends (:date)",
-    "fees.calendar.choice_hint": "Bill them in their own month, or with an earlier month's instalment.",
+    "fees.calendar.choice_hint": "Bill them in their own month, or with the instalment of the year's last month.",
     "fees.calendar.own_month": "Each in its own month",
     "fees.calendar.with_month": "With the instalment of :month",
     "fees.calendar.create": "Create default calendar",
@@ -1121,5 +1121,6 @@
     "fees.calendar.used": "Fees have been charged on this calendar, so it can no longer be recreated.",
     "fees.calendar.row_used": "Fees have been charged on this instalment, so its dates can no longer change.",
     "fees.calendar.due_before_issue": "The due date cannot be before the issue date.",
+    "fees.calendar.issue_after_months": "An instalment cannot be issued after the last month it covers.",
     "fees.calendar.date_required": "Enter a date."
 }

@@ -14,8 +14,9 @@ use Carbon\CarbonImmutable;
  * on the template's issue day of its first month and due on its due day (the 1st and the 10th). With a last issue
  * month (`fees.calendar.last_issue_month`, a calendar month 1 to 12), every instalment whose first month comes after
  * that month in the fee year is issued and due in that month instead: 12, for a March year, bills the January and
- * February instalments with December's. Null moves nothing. CreateFeeCalendar and RecreateFeeCalendar write it; the
- * calendar screen previews it.
+ * February instalments with December's. Null moves nothing. Any calendar month is understood here, as a place in
+ * the fee year; the calendar screen offers only R4's choice, the month holding the year's last day (ruling I1), but
+ * the meaning stays general. CreateFeeCalendar and RecreateFeeCalendar write it; the calendar screen previews it.
  */
 final class DefaultCalendar
 {

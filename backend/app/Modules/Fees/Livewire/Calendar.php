@@ -12,11 +12,9 @@ use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Models\FeePlanInstalment;
 use App\Modules\Fees\Support\CalendarUse;
 use App\Modules\Fees\Support\DefaultCalendar;
-use App\Modules\Fees\Support\FeeYear;
 use App\Modules\School\Models\AcademicYear;
 use App\Platform\Http\FieldError;
 use App\Platform\Http\FieldInput;
-use App\Platform\Settings\Actions\SaveSetting;
 use App\Platform\Settings\Settings;
 use App\Platform\Ui\Forms\HandlesFieldErrors;
 use App\Platform\Ui\Forms\Options;
@@ -33,11 +31,12 @@ use Livewire\Component;
 /**
  * `/fees/calendar?year=`: one academic year's fee calendar (design 7.1; D3, D4, ruling R4). Before it is made, the
  * twelve fee months as the default calendar would bill them, every month that starts after the academic year ends
- * marked (the pilot's January and February), with the choice of billing those with the instalment of an earlier
- * month (`fees.calendar.last_issue_month`, saved through SaveSetting), then "Create default calendar"
- * (CreateFeeCalendar). Once made: per plan its rows, each row's issue and due dates editable (SaveInstalment, the
- * public save()) until a charge uses it, and "Recreate" from the template and the choice (RecreateFeeCalendar,
- * confirmed) while no row is used. fees.setup.manage, re-checked on every write.
+ * marked (the pilot's January and February), with R4's two choices for those (ruling I1): each in its own month, or
+ * with the instalment of the year's last month in session (December), then "Create default calendar"
+ * (CreateFeeCalendar, which saves the choice as `fees.calendar.last_issue_month`). Once made: per plan its rows,
+ * each row's issue and due dates editable (SaveInstalment, the public save()) until a charge uses it, and
+ * "Recreate" from the template and the choice (RecreateFeeCalendar, confirmed) while no row is used.
+ * fees.setup.manage, re-checked on every write.
  */
 #[Layout('ui::layouts.school')]
 class Calendar extends Component
@@ -63,6 +62,7 @@ class Calendar extends Component
     public string $dueOn = '';
 
     /** Whether the recreate confirm dialog is open. Set only by askRecreate(); recreate() needs it. */
+    #[Locked]
     public bool $confirmingRecreate = false;
 
     public function mount(): void
@@ -81,10 +81,7 @@ class Calendar extends Component
         $this->requirePermission(FeesPermission::SETUP);
         $year = $this->yearModel();
 
-        if ($year !== null && $this->attempt(function () use ($year): void {
-            $this->saveChoice();
-            app(CreateFeeCalendar::class)->handle($year);
-        }, fields: self::FIELDS)) {
+        if ($year !== null && $this->attempt(fn () => app(CreateFeeCalendar::class)->handle($year, $this->choice($year)), fields: self::FIELDS)) {
             $this->load();
             $this->showSaved(__('fees.calendar.created'));
         }
@@ -112,10 +109,7 @@ class Calendar extends Component
         $this->confirmingRecreate = false;
         $year = $this->yearModel();
 
-        if ($year !== null && $this->attempt(function () use ($year): void {
-            $this->saveChoice();
-            app(RecreateFeeCalendar::class)->handle($year);
-        }, fields: self::FIELDS)) {
+        if ($year !== null && $this->attempt(fn () => app(RecreateFeeCalendar::class)->handle($year, $this->choice($year)), fields: self::FIELDS)) {
             $this->load();
             $this->showSaved(__('fees.calendar.recreated'));
         }
@@ -162,7 +156,6 @@ class Calendar extends Component
         $year = $this->yearModel();
         $rows = $year === null ? [] : FeePlanInstalment::query()->where('academic_year_id', $year->id)->orderBy('seq')->get()->all();
         $use = app(CalendarUse::class);
-        $choice = $this->choice();
 
         $plans = [];
         foreach (Options::fromEnum(FeePlan::class, 'fees.plan.') as $plan => $label) {
@@ -181,7 +174,7 @@ class Calendar extends Component
 
         $after = $year === null ? [] : array_map(fn (CarbonImmutable $month): string => $month->toDateString(), DefaultCalendar::monthsAfterYearEnds($year));
         $preview = [];
-        foreach ($year === null || $rows !== [] ? [] : DefaultCalendar::rows($year, $choice) as $row) {
+        foreach ($year === null || $rows !== [] ? [] : DefaultCalendar::rows($year, $this->previewChoice()) as $row) {
             if ($row['plan'] === FeePlan::Monthly) {
                 $preview[] = [
                     'month' => $row['covers_from']->translatedFormat('F Y'),
@@ -200,7 +193,7 @@ class Calendar extends Component
             'plans' => $plans,
             'preview' => $preview,
             'hasAfter' => $after !== [],
-            'choices' => $year === null ? [] : self::choices($year, $after),
+            'choices' => $year === null ? [] : self::choices($year),
             'endsOn' => $year?->ends_on->translatedFormat('j F Y'),
         ])->title(__('fees.calendar.title'));
     }
@@ -222,23 +215,36 @@ class Calendar extends Component
         return AcademicYear::resolve($this->year === '' ? null : $this->year);
     }
 
-    /** The choice as the setting holds it: null, or a calendar month 1 to 12 (anything else is the Action's to refuse). */
-    private function choice(): ?int
+    /**
+     * The choice as the Actions take it: null (each month in its own), or the calendar month of the year's last fee
+     * month in session, the only other one offered (ruling I1); anything else is refused under the choice.
+     */
+    private function choice(AcademicYear $year): ?int
     {
-        return $this->lastIssueMonth === '' ? null : (int) $this->lastIssueMonth;
+        if ($this->lastIssueMonth === '') {
+            return null;
+        }
+        $last = self::lastMonthInSession($year);
+
+        return $last !== null && $this->lastIssueMonth === (string) $last->month
+            ? $last->month
+            : throw new FieldError(DefaultCalendar::LAST_ISSUE_MONTH, 'settings.invalid');
     }
 
-    /**
-     * Saves the choice, when it differs from the stored one, before the calendar is written from it (SaveSetting
-     * refuses a month outside 1 to 12).
-     */
-    private function saveChoice(): void
+    /** The fee month that holds the year's last day, when a fee month starts after it; else null (no choice). */
+    private static function lastMonthInSession(AcademicYear $year): ?CarbonImmutable
     {
-        $typed = trim($this->lastIssueMonth);
-        $month = $typed === '' ? null : (ctype_digit($typed) ? (int) $typed : throw new FieldError(DefaultCalendar::LAST_ISSUE_MONTH, 'settings.invalid'));
-        if ($month !== app(Settings::class)->intOrNull(DefaultCalendar::LAST_ISSUE_MONTH)) {
-            app(SaveSetting::class)->handle(DefaultCalendar::LAST_ISSUE_MONTH, $month);
+        if (DefaultCalendar::monthsAfterYearEnds($year) === []) {
+            return null;
         }
+
+        return CarbonImmutable::parse($year->ends_on->toDateString())->startOfMonth();
+    }
+
+    /** The choice the preview follows: a month offered, else the default. */
+    private function previewChoice(): ?int
+    {
+        return ctype_digit($this->lastIssueMonth) ? (int) $this->lastIssueMonth : null;
     }
 
     /** The year's row $id, or 404. */
@@ -251,22 +257,19 @@ class Calendar extends Component
     }
 
     /**
-     * The choices for the months after the year ends: each in its own month, or with the instalment of a fee month
-     * the year is still running in.
+     * The two choices for the months after the year ends (ruling I1, R4): each in its own month, or with the
+     * instalment of the year's last month in session (December for the pilot). None when no month falls after it.
      *
-     * @param  list<string>  $after  the fee months after the year ends (Y-m-d)
      * @return array<int|string, string> setting value => label
      */
-    private static function choices(AcademicYear $year, array $after): array
+    private static function choices(AcademicYear $year): array
     {
-        $choices = ['' => __('fees.calendar.own_month')];
-        foreach (FeeYear::months($year) as $month) {
-            if (! in_array($month->toDateString(), $after, true)) {
-                $choices[(string) $month->month] = __('fees.calendar.with_month', ['month' => $month->translatedFormat('F Y')]);
-            }
-        }
+        $last = self::lastMonthInSession($year);
 
-        return $choices;
+        return $last === null ? [] : [
+            '' => __('fees.calendar.own_month'),
+            (string) $last->month => __('fees.calendar.with_month', ['month' => $last->translatedFormat('F Y')]),
+        ];
     }
 
     private static function monthsLabel(CarbonInterface $from, CarbonInterface $to): string

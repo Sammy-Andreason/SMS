@@ -13,7 +13,7 @@ use App\Modules\School\Models\AcademicYear;
 use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Authorization\Role;
 use App\Platform\Http\FieldError;
-use App\Platform\Settings\Actions\SaveSetting;
+use App\Platform\Settings\Settings;
 use App\Platform\Tenancy\CurrentSchool;
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -63,7 +63,7 @@ function instalmentOf(AcademicYear $year, FeePlan $plan, int $seq): FeePlanInsta
 
 it('creates 12, 2 and 1 instalments covering the same twelve months', function (): void {
     $year = calendarYear();
-    app(CreateFeeCalendar::class)->handle($year);
+    app(CreateFeeCalendar::class)->handle($year, null);
 
     $monthly = calendarRows($year, FeePlan::Monthly);
     expect($monthly)->toHaveCount(12)
@@ -88,13 +88,13 @@ it('creates 12, 2 and 1 instalments covering the same twelve months', function (
 
     // Audited row by row, and refused a second time, adding nothing.
     expect(AuditEvent::query()->where('action', 'fees.instalment.created')->count())->toBe(15);
-    expect(fn () => app(CreateFeeCalendar::class)->handle($year))->toThrow(FieldError::class, 'fees.calendar.exists');
+    expect(fn () => app(CreateFeeCalendar::class)->handle($year, null))->toThrow(FieldError::class, 'fees.calendar.exists');
     expect(FeePlanInstalment::query()->count())->toBe(15);
 });
 
 it('instalments of a plan cannot overlap', function (): void {
     $year = calendarYear();
-    app(CreateFeeCalendar::class)->handle($year);
+    app(CreateFeeCalendar::class)->handle($year, null);
 
     // A thirteenth monthly row over April, as the app's own role: the exclusion constraint refuses it.
     expect(fn () => FeePlanInstalment::factory()->create([
@@ -117,7 +117,7 @@ it('instalments of a plan cannot overlap', function (): void {
 
 it('due dates fall on the 10th of months 1 and 7 for half-yearly', function (): void {
     $year = calendarYear();
-    app(CreateFeeCalendar::class)->handle($year);
+    app(CreateFeeCalendar::class)->handle($year, null);
 
     expect(array_column(calendarRows($year, FeePlan::HalfYearly), 3))->toBe(['2026-03-10', '2026-09-10'])
         ->and(array_column(calendarRows($year, FeePlan::Annual), 3))->toBe(['2026-03-10']);
@@ -127,7 +127,7 @@ it('starts the fee months at the academic year\'s first month', function (): voi
     // A year from 14 January 2027 to the end of November: the fee months are January to December, whatever its last
     // day; a leap February has its 29th.
     $year = calendarYear('2027-01-14', '2027-11-30');
-    app(CreateFeeCalendar::class)->handle($year);
+    app(CreateFeeCalendar::class)->handle($year, null);
 
     $monthly = calendarRows($year, FeePlan::Monthly);
     expect($monthly[0])->toBe(['2027-01-01', '2027-01-31', '2027-01-01', '2027-01-10'])
@@ -138,7 +138,7 @@ it('starts the fee months at the academic year\'s first month', function (): voi
     ActsInSchool::none();
     feesBooksOf($b);
     $leap = AcademicYear::factory()->create(['name' => '2027-28', 'starts_on' => '2027-09-01', 'ends_on' => '2028-06-30']);
-    app(CreateFeeCalendar::class)->handle($leap);
+    app(CreateFeeCalendar::class)->handle($leap, null);
     expect(calendarRows($leap, FeePlan::Monthly)[5])->toBe(['2028-02-01', '2028-02-29', '2028-02-01', '2028-02-10'])
         ->and(calendarRows($leap, FeePlan::HalfYearly)[0][1])->toBe('2028-02-29');
 });
@@ -146,8 +146,9 @@ it('starts the fee months at the academic year\'s first month', function (): voi
 it('bills the months after the last issue month with that month when the setting is set', function (): void {
     $year = calendarYear();
     // 12: the January and February instalments are billed with December's.
-    app(SaveSetting::class)->handle('fees.calendar.last_issue_month', 12);
-    app(CreateFeeCalendar::class)->handle($year);
+    app(CreateFeeCalendar::class)->handle($year, 12);
+    // Saved with the calendar, so a recreate later starts from it.
+    expect(app(Settings::class)->intOrNull('fees.calendar.last_issue_month'))->toBe(12);
 
     $monthly = calendarRows($year, FeePlan::Monthly);
     expect($monthly[9])->toBe(['2026-12-01', '2026-12-31', '2026-12-01', '2026-12-10'])
@@ -157,14 +158,13 @@ it('bills the months after the last issue month with that month when the setting
         ->and($monthly[8][2])->toBe('2026-11-01')
         ->and(array_column(calendarRows($year, FeePlan::HalfYearly), 2))->toBe(['2026-03-01', '2026-09-01']);
 
-    // The month is a place in the fee year, not a number: 7 (September) moves the second half-year to nothing
-    // later, but every monthly row from October on to September.
+    // The month is a place in the fee year, not a number: 9 (September) moves no half-yearly row (the second starts
+    // in September), but every monthly row from October on to September.
     ActsInSchool::none();
     [$b] = twoSchools();
     feesBooksOf($b);
     $other = yearAndClassV()['year'];
-    app(SaveSetting::class)->handle('fees.calendar.last_issue_month', 9);
-    app(CreateFeeCalendar::class)->handle($other);
+    app(CreateFeeCalendar::class)->handle($other, 9);
     $monthly = calendarRows($other, FeePlan::Monthly);
     expect(array_column($monthly, 2))->toBe([
         '2026-03-01', '2026-04-01', '2026-05-01', '2026-06-01', '2026-07-01', '2026-08-01', '2026-09-01',
@@ -172,15 +172,30 @@ it('bills the months after the last issue month with that month when the setting
     ])->and(array_column(calendarRows($other, FeePlan::HalfYearly), 3))->toBe(['2026-03-10', '2026-09-10']);
 });
 
+it('refuses a last issue month outside 1 to 12, writing nothing', function (): void {
+    $year = calendarYear();
+
+    expect(fn () => app(CreateFeeCalendar::class)->handle($year, 13))->toThrow(FieldError::class, 'settings.invalid');
+    expect(FeePlanInstalment::query()->count())->toBe(0)
+        ->and(app(Settings::class)->intOrNull('fees.calendar.last_issue_month'))->toBeNull();
+});
+
 it('lets a row\'s dates come before its months', function (): void {
     $year = calendarYear();
-    app(CreateFeeCalendar::class)->handle($year);
+    app(CreateFeeCalendar::class)->handle($year, null);
     $january = instalmentOf($year, FeePlan::Monthly, 11);
 
     // January billed ahead, on 20 November, due 5 December: allowed, audited, its months unchanged.
     app(SaveInstalment::class)->handle($january, CarbonImmutable::parse('2026-11-20'), CarbonImmutable::parse('2026-12-05'));
     expect(calendarRows($year, FeePlan::Monthly)[10])->toBe(['2027-01-01', '2027-01-31', '2026-11-20', '2026-12-05'])
         ->and(AuditEvent::query()->where('action', 'fees.instalment.updated')->where('subject_id', $january->id)->count())->toBe(1);
+
+    // Issued after its last month is refused (M2), here and by the database.
+    expect(fn () => app(SaveInstalment::class)->handle($january, CarbonImmutable::parse('2027-02-01'), CarbonImmutable::parse('2027-02-10')))
+        ->toThrow(FieldError::class, 'fees.calendar.issue_after_months');
+    expect(fn () => FeePlanInstalment::factory()->create(['academic_year_id' => $year->id, 'plan' => FeePlan::Monthly, 'seq' => 13,
+        'covers_from' => '2027-03-01', 'covers_to' => '2027-03-31', 'issue_on' => '2027-04-01', 'due_on' => '2027-04-10']))
+        ->toThrow(QueryException::class, 'issue_within_months');
 
     // Due before issued is refused, and changes nothing; so is anyone without fees.setup.manage.
     expect(fn () => app(SaveInstalment::class)->handle($january, CarbonImmutable::parse('2026-12-05'), CarbonImmutable::parse('2026-12-04')))
@@ -189,24 +204,23 @@ it('lets a row\'s dates come before its months', function (): void {
     ActsInSchool::signedIn($school, ActsInSchool::userWithRole($school, Role::Principal));
     expect(fn () => app(SaveInstalment::class)->handle($january, CarbonImmutable::parse('2027-01-01'), CarbonImmutable::parse('2027-01-10')))
         ->toThrow(AuthorizationException::class);
-    expect(fn () => app(CreateFeeCalendar::class)->handle($year))->toThrow(AuthorizationException::class);
-    expect(fn () => app(RecreateFeeCalendar::class)->handle($year))->toThrow(AuthorizationException::class);
+    expect(fn () => app(CreateFeeCalendar::class)->handle($year, null))->toThrow(AuthorizationException::class);
+    expect(fn () => app(RecreateFeeCalendar::class)->handle($year, null))->toThrow(AuthorizationException::class);
     expect(calendarRows($year, FeePlan::Monthly)[10])->toBe(['2027-01-01', '2027-01-31', '2026-11-20', '2026-12-05']);
 });
 
 it('recreates an unused calendar from the template and the setting', function (): void {
     $year = calendarYear();
-    expect(fn () => app(RecreateFeeCalendar::class)->handle($year))->toThrow(FieldError::class, 'fees.calendar.missing');
+    expect(fn () => app(RecreateFeeCalendar::class)->handle($year, null))->toThrow(FieldError::class, 'fees.calendar.missing');
 
-    app(CreateFeeCalendar::class)->handle($year);
+    app(CreateFeeCalendar::class)->handle($year, null);
     $ids = FeePlanInstalment::query()->orderBy('id')->pluck('id')->all();
     app(SaveInstalment::class)->handle(instalmentOf($year, FeePlan::Monthly, 4), CarbonImmutable::parse('2026-06-02'), CarbonImmutable::parse('2026-06-12'));
 
     // D3 settled the other way after the calendar was made: recreating bills January and February with December
     // and puts June's hand-moved dates back, in the same fifteen rows.
-    app(SaveSetting::class)->handle('fees.calendar.last_issue_month', 12);
     $updates = AuditEvent::query()->where('action', 'fees.instalment.updated')->count();
-    app(RecreateFeeCalendar::class)->handle($year);
+    app(RecreateFeeCalendar::class)->handle($year, 12);
 
     expect(FeePlanInstalment::query()->orderBy('id')->pluck('id')->all())->toBe($ids)
         ->and(calendarRows($year, FeePlan::Monthly)[3])->toBe(['2026-06-01', '2026-06-30', '2026-06-01', '2026-06-10'])
@@ -216,7 +230,8 @@ it('recreates an unused calendar from the template and the setting', function ()
 
     // The year's start moved a month later since: every row moves with it, through no overlap.
     $year->forceFill(['starts_on' => '2026-04-01', 'ends_on' => '2027-01-15'])->save();
-    app(RecreateFeeCalendar::class)->handle($year);
+    app(RecreateFeeCalendar::class)->handle($year, null);
+    expect(app(Settings::class)->intOrNull('fees.calendar.last_issue_month'))->toBeNull();
     expect(calendarRows($year, FeePlan::Monthly)[0])->toBe(['2026-04-01', '2026-04-30', '2026-04-01', '2026-04-10'])
         ->and(calendarRows($year, FeePlan::Monthly)[11][0])->toBe('2027-03-01')
         ->and(calendarRows($year, FeePlan::HalfYearly)[1][0])->toBe('2026-10-01')

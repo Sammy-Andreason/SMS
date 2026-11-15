@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Fees\Actions\CreateFeeCalendar;
 use App\Modules\Fees\Actions\SwitchFeesOn;
 use App\Modules\Fees\FeePlan;
 use App\Modules\Fees\Livewire\Calendar;
@@ -83,7 +84,12 @@ it('creates the default calendar from the screen and edits a date', function ():
     expect($march->refresh()->issue_on->toDateString())->toBe('2026-02-20')
         ->and($march->due_on->toDateString())->toBe('2026-03-05');
 
-    // A row of another year is not found; Recreate needs its confirm, then puts March back.
+    // A real row of another year of the school, while this one is shown, is not found (M1).
+    $next = AcademicYear::factory()->create(['name' => '2027', 'starts_on' => '2027-03-01', 'ends_on' => '2027-12-15']);
+    app(CreateFeeCalendar::class)->handle($next, 12);
+    Livewire::test(Calendar::class)->assertSet('year', $year->id)->call('edit', screenInstalment($next, FeePlan::Monthly, 1)->id)->assertNotFound();
+
+    // Recreate needs its confirm, then puts March back.
     $screen->call('edit', (string) Str::uuid7())->assertNotFound();
     Livewire::test(Calendar::class)->call('recreate');
     expect($march->refresh()->issue_on->toDateString())->toBe('2026-02-20');
@@ -107,6 +113,8 @@ it('marks the instalments that fall after the academic year ends, before the cal
     $screen = Livewire::test(Calendar::class)
         ->assertSee(__('fees.calendar.choice', ['date' => '15 December 2026']))
         ->assertSee(__('fees.calendar.with_month', ['month' => 'December 2026']))
+        // Two choices only (ruling I1): their own months, or with December's, the year's last month.
+        ->assertDontSee(__('fees.calendar.with_month', ['month' => 'October 2026']))
         ->assertDontSee(__('fees.calendar.with_month', ['month' => 'January 2027']))
         ->assertSee('1 January 2027')
         ->assertSee('10 February 2027');
@@ -121,6 +129,21 @@ it('marks the instalments that fall after the academic year ends, before the cal
     $screen->set('lastIssueMonth', '')->call('create')->assertSee(__('fees.calendar.created'));
     expect(FeePlanInstalment::query()->count())->toBe(15)
         ->and(SchoolSetting::query()->where('key', 'fees.calendar.last_issue_month')->exists())->toBeFalse();
+});
+
+it('offers no choice for a year whose fee months all fall within it', function (): void {
+    [$a] = twoSchools();
+    feesBooksOf($a);
+    yearAndClassV('2026-01-01', '2026-12-31');
+    app(SwitchFeesOn::class)->handle(CarbonImmutable::parse('2026-11-01'));
+
+    $screen = Livewire::test(Calendar::class)
+        ->assertSee(__('fees.calendar.create'))
+        ->assertDontSee(__('fees.calendar.after_year_ends'))
+        ->assertDontSee(__('fees.calendar.own_month'));
+    // A month sent anyway is not the screen's to offer: refused, nothing written.
+    $screen->set('lastIssueMonth', '10')->call('create')->assertHasErrors('lastIssueMonth');
+    expect(FeePlanInstalment::query()->count())->toBe(0);
 });
 
 it('the calendar screen and each of its writes need fees.setup.manage', function (): void {

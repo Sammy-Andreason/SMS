@@ -16,9 +16,11 @@ use Carbon\CarbonImmutable;
 /**
  * Moves one fee calendar row's issue and due dates (design 3.3; D3), while no charge uses that row: so the January
  * and February rows of the monthly plan stay movable until each is issued, long after the year's first charge. The
- * issue date may come before the row's months (months billed ahead); the months it covers never change.
+ * issue date may come before the row's months (months billed ahead), never after them; the months it covers never
+ * change.
  *
- * Refused: a due date before the issue date (`due_on`, `fees.calendar.due_before_issue`); a row a charge uses
+ * Refused: an issue date after the row's last month (`issue_on`, `fees.calendar.issue_after_months`, ruling M2; a
+ * CHECK is the backstop); a due date before the issue date (`due_on`, `fees.calendar.due_before_issue`); a row a charge uses
  * (`form`, `fees.calendar.row_used`; CalendarUse, from C5b, whose freeze trigger is the backstop). The row is held
  * FOR UPDATE while it is checked. Needs fees.setup.manage. Auditable writes `fees.instalment.updated`.
  */
@@ -40,6 +42,9 @@ final readonly class SaveInstalment
 
             if ($this->use->rowIsUsed($locked)) {
                 throw new FieldError('form', 'fees.calendar.row_used');
+            }
+            if ($issueOn->toDateString() > $locked->covers_to->toDateString()) {
+                throw new FieldError('issue_on', 'fees.calendar.issue_after_months');
             }
 
             $locked->fill(['issue_on' => $issueOn->toDateString(), 'due_on' => $dueOn->toDateString()])->save();
