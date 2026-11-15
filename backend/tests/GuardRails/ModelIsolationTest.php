@@ -111,7 +111,16 @@ function rejectsForeignSchoolInsert(string $class): bool
 }
 
 /**
- * Tenant tables (not global, not fixtures) that are not the table of exactly one of the given models.
+ * Tenant tables that Platform writes with its own SQL and that have no model by design (the fees plan's notes), each
+ * with the test that proves its isolation instead of the model-walking checks below.
+ */
+const MODEL_LESS_TENANT_TABLES = [
+    'document_counters' => 'tests/Platform/Numbering/NumberingTest.php: numbers are gapless and per school',
+];
+
+/**
+ * Tenant tables (not global, not fixtures, not model-less by design) that are not the table of exactly one of the
+ * given models.
  *
  * @param  list<string>  $tables
  * @param  list<class-string<Model>>  $models
@@ -131,6 +140,10 @@ function tenantTablesWithoutOneModel(array $tables, array $models): array
         }
 
         $found = $byTable[$table] ?? [];
+
+        if ($found === [] && array_key_exists($table, MODEL_LESS_TENANT_TABLES)) {
+            continue;
+        }
 
         if ($found === []) {
             $problems[] = "tenant table [{$table}] has no model, so the isolation checks never run on it";

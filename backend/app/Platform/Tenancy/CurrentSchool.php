@@ -36,6 +36,15 @@ final class CurrentSchool
         self::$transactionBaseline = $level;
     }
 
+    /**
+     * Whether the caller holds a transaction of its own: one open above the baseline (the test wrapper's level in
+     * tests, so a test sees what production would). Numbering and posting refuse to run without one.
+     */
+    public static function inTransaction(): bool
+    {
+        return DB::transactionLevel() > self::$transactionBaseline;
+    }
+
     public function set(School $school): void
     {
         $this->guardAgainstTransaction('set');
@@ -91,7 +100,7 @@ final class CurrentSchool
             // A transaction the callback opened and abandoned can never be committed now. Roll it back, or the
             // restore below would be refused (no school switch inside a transaction) and hide $e, leaving the
             // caller in the wrong school.
-            while (DB::transactionLevel() > self::$transactionBaseline) {
+            while (self::inTransaction()) {
                 DB::rollBack();
             }
 
@@ -147,7 +156,7 @@ final class CurrentSchool
 
     private function guardAgainstTransaction(string $action): void
     {
-        if (DB::transactionLevel() > self::$transactionBaseline) {
+        if (self::inTransaction()) {
             throw SchoolSwitchInTransaction::make($action);
         }
     }

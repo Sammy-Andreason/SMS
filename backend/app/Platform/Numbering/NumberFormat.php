@@ -1,0 +1,39 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Platform\Numbering;
+
+use InvalidArgumentException;
+
+/**
+ * A document number from its pattern (D28): `RCT-{FY}-{000000}` with FY 2027 and 123 is `RCT-2027-000123`.
+ *
+ * `{000000}`, one run of zeros in braces, is the number padded to that width (a wider number is printed whole).
+ * Any other `{NAME}` is replaced by $tokens['NAME'], such as the financial year's `FY`. A pattern with no zero run or
+ * two, a token not given, or a number below 1 is a programming error: a receipt number is never printed half-made.
+ */
+final class NumberFormat
+{
+    /** @param  array<string, string>  $tokens */
+    public static function apply(string $pattern, int $number, array $tokens): string
+    {
+        if ($number < 1) {
+            throw new InvalidArgumentException("A document number starts at 1; [{$number}] was given.");
+        }
+
+        if (preg_match_all('/\{0+\}/', $pattern) !== 1) {
+            throw new InvalidArgumentException("The number pattern [{$pattern}] needs exactly one zero run such as {000000}.");
+        }
+
+        return (string) preg_replace_callback('/\{([^{}]+)\}/', function (array $match) use ($pattern, $number, $tokens): string {
+            $name = $match[1];
+
+            if (preg_match('/^0+$/', $name) === 1) {
+                return str_pad((string) $number, strlen($name), '0', STR_PAD_LEFT);
+            }
+
+            return $tokens[$name] ?? throw new InvalidArgumentException("The number pattern [{$pattern}] uses {{$name}}, which was not given.");
+        }, $pattern);
+    }
+}
