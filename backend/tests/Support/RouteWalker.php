@@ -14,6 +14,7 @@ use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Routing\Route;
 use Illuminate\Support\Facades\Route as RouteFacade;
+use Illuminate\Support\Facades\URL;
 use Illuminate\Testing\TestResponse;
 use Laravel\Sanctum\Sanctum;
 use LogicException;
@@ -375,15 +376,26 @@ final class RouteWalker
             throw new LogicException("/{$route->uri()} takes {".implode('}, {', $untyped).'} without a typed model; the route walkers cannot probe it.');
         }
 
+        $parameters = [];
         foreach (self::modelParameters($route) as $name => $class) {
             $record = $records[$name] ?? self::makeIn($school, $class);
             $key = $record->getRouteKey();
-            $path = str_replace('{'.$name.'}', is_string($key) || is_int($key) ? (string) $key : throw new LogicException("[{$class}] has no route key."), $path);
+            $parameters[$name] = is_string($key) || is_int($key) ? (string) $key : throw new LogicException("[{$class}] has no route key.");
         }
 
-        $key = $route->bindingFieldFor('school') === 'slug' ? $school->slug : $school->id;
+        $parameters['school'] = $route->bindingFieldFor('school') === 'slug' ? $school->slug : $school->id;
 
-        return str_replace('{school}', $key, $path);
+        // A signed route (a file download) is called with a valid signature, as its links are, so the probes reach
+        // the tenant, permission and binding checks behind it instead of stopping at the signature.
+        if (in_array('signed', $route->gatherMiddleware(), true)) {
+            return URL::temporarySignedRoute((string) $route->getName(), now()->addMinutes(5), $parameters);
+        }
+
+        foreach ($parameters as $name => $value) {
+            $path = str_replace('{'.$name.'}', $value, $path);
+        }
+
+        return $path;
     }
 
     /**

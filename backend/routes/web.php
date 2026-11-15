@@ -33,6 +33,8 @@ Route::middleware(['auth', 'school.web'])->prefix('s/{school:slug}')->group(func
     Route::group([], app_path('Platform/Support/Routes/web.php'));
     // The school's settings and module switches.
     Route::group([], app_path('Platform/Settings/Routes/web.php'));
+    // Stored files, downloaded through a signed link.
+    Route::group([], app_path('Platform/Files/Routes/web.php'));
 
     // Each module's web screens (app/Modules/<Module>/Routes/web.php), in module order, each tagged with its module
     // so the route walker can require `module:<key>` on a switchable module's routes.

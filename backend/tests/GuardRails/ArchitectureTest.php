@@ -12,6 +12,7 @@ use Tests\Fixtures\Jobs\TouchesTenantPlatformJob;
 use Tests\Fixtures\Livewire\FixtureForm;
 use Tests\Fixtures\Livewire\FixtureMoneyForm;
 use Tests\Fixtures\Livewire\FixtureTable;
+use Tests\Fixtures\Livewire\FixtureUploadForm;
 use Tests\Fixtures\Livewire\SavesModelDirectly;
 use Tests\Fixtures\Livewire\UnlockedId;
 use Tests\Support\ArchitectureRules;
@@ -397,13 +398,13 @@ it('catches the fixture component that saves a model and the one with an unlocke
     Fixtures::enable();
 
     $components = LivewireWalker::components(Fixtures::livewireRoots());
-    expect($components)->toBe([FixtureForm::class, FixtureMoneyForm::class, FixtureTable::class, SavesModelDirectly::class, UnlockedId::class]);
+    expect($components)->toBe([FixtureForm::class, FixtureMoneyForm::class, FixtureTable::class, FixtureUploadForm::class, SavesModelDirectly::class, UnlockedId::class]);
 
     $sources = array_combine($components, livewireSources(Fixtures::livewireRoots()));
     $load = fn (string $class): SourceFile => $sources[$class];
 
     // The kit fixtures are the clean controls: they write through Actions and hold no unlocked id.
-    foreach ([FixtureForm::class, FixtureMoneyForm::class, FixtureTable::class] as $clean) {
+    foreach ([FixtureForm::class, FixtureMoneyForm::class, FixtureTable::class, FixtureUploadForm::class] as $clean) {
         expect(ArchitectureRules::livewireWrites($load($clean)))->toBe([])
             ->and(ArchitectureRules::livewireUnlockedIds($load($clean)))->toBe([]);
     }

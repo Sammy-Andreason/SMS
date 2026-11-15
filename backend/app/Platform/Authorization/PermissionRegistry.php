@@ -26,18 +26,29 @@ final class PermissionRegistry
     /** The school profile: short name and address. */
     public const string SETTINGS_SCHOOL = 'settings.school.manage';
 
+    /**
+     * Downloading a stored file through a signed link (FileStore::temporaryUrl). Every staff role and support hold
+     * it: the real check is the permission of the screen that minted the link.
+     */
+    public const string FILES_DOWNLOAD = 'platform.files.download';
+
     /** Permissions the Platform itself owns: permission key => label translation key. */
     public const array PLATFORM_PERMISSIONS = [
         'platform.support.manage' => 'permission.platform.support.manage',
         self::SETTINGS_MODULES => 'permission.'.self::SETTINGS_MODULES,
         self::SETTINGS_MONEY => 'permission.'.self::SETTINGS_MONEY,
         self::SETTINGS_SCHOOL => 'permission.'.self::SETTINGS_SCHOOL,
+        self::FILES_DOWNLOAD => 'permission.'.self::FILES_DOWNLOAD,
     ];
 
     /** @var array<string, list<string>> */
     public const array PLATFORM_GRANTS = [
-        'school_admin' => ['platform.support.manage', self::SETTINGS_MODULES, self::SETTINGS_MONEY, self::SETTINGS_SCHOOL],
-        'principal' => [self::SETTINGS_MONEY],
+        'school_admin' => ['platform.support.manage', self::SETTINGS_MODULES, self::SETTINGS_MONEY, self::SETTINGS_SCHOOL, self::FILES_DOWNLOAD],
+        'principal' => [self::SETTINGS_MONEY, self::FILES_DOWNLOAD],
+        'accountant' => [self::FILES_DOWNLOAD],
+        'facilitator' => [self::FILES_DOWNLOAD],
+        'librarian' => [self::FILES_DOWNLOAD],
+        'support' => [self::FILES_DOWNLOAD],
     ];
 
     /** @var array<string, string> permission key => label translation key */

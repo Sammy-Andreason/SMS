@@ -87,6 +87,7 @@
     "permission.people.student.import": "Import students",
     "permission.people.enrolment.promote": "Promote students to the next year",
     "permission.platform.support.manage": "Grant and revoke platform support access",
+    "permission.platform.files.download": "Download files through a link a screen gives",
     "permission.app.children.view": "See my children in the app",
     "permission.app.sections.view": "See my sections in the app",
     "permission.app.student.self": "See my own record in the app",
@@ -784,5 +785,11 @@
     "settings.modules.none_title": "No optional modules yet",
     "settings.modules.none_body": "Modules such as Fees will appear here once they are available.",
     "ui.money.required": "Enter an amount in ngultrum.",
-    "ui.money.invalid": "Enter an amount in ngultrum, such as 14,000 or 14000.50."
+    "ui.money.invalid": "Enter an amount in ngultrum, such as 14,000 or 14000.50.",
+    "files.too_large": "This file is too large. Choose a smaller one.",
+    "files.type_not_allowed": "Choose a JPEG, PNG or WebP photo, or a PDF.",
+    "files.unreadable": "This file could not be read. Choose another.",
+    "files.image_too_large": "This image is too large. Choose a smaller one.",
+    "ui.upload.preview": "Preview of :name",
+    "ui.upload.uploading": "Uploading…"
 }

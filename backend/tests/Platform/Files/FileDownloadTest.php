@@ -1,0 +1,86 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Platform\Authorization\Role;
+use App\Platform\Files\FileStore;
+use App\Platform\Files\Models\StoredFile;
+use App\Platform\Tenancy\CurrentSchool;
+use App\Platform\Tenancy\Models\School;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\URL;
+use Tests\Support\ActsInSchool;
+
+afterEach(function (): void {
+    ActsInSchool::none();
+});
+
+/** A stored PDF of $school, made in its context. */
+function storedPdfIn(School $school, string $body = 'slip'): StoredFile
+{
+    return app(CurrentSchool::class)->run($school, fn (): StoredFile => app(FileStore::class)
+        ->putGenerated("%PDF-1.4\n% {$body}\n%%EOF\n", 'fees', 'application/pdf', 'Bank slip.pdf'));
+}
+
+/** The link FileStore mints for $file, in $school's context. */
+function downloadLink(School $school, StoredFile $file, int $minutes = 5): string
+{
+    return app(CurrentSchool::class)->run($school, fn (): string => app(FileStore::class)->temporaryUrl($file, $minutes));
+}
+
+it('serves a file as a download, never inline', function (): void {
+    [$a] = twoSchools();
+    $file = storedPdfIn($a);
+    $url = downloadLink($a, $file);
+
+    expect($url)->toContain("/s/{$a->slug}/files/{$file->id}")->toContain('signature=')->toContain('expires=');
+
+    $response = http()->actingAs(ActsInSchool::userWithRole($a, Role::Accountant))->get($url);
+
+    $response->assertOk()
+        ->assertHeader('Content-Type', 'application/pdf')
+        ->assertHeader('X-Content-Type-Options', 'nosniff');
+    expect((string) $response->headers->get('Content-Disposition'))->toStartWith('attachment;')->toContain('Bank slip.pdf')
+        ->and((string) $response->headers->get('Cache-Control'))->toContain('no-store')
+        ->and($response->streamedContent())->toBe("%PDF-1.4\n% slip\n%%EOF\n");
+});
+
+it('a file of another school is not found', function (): void {
+    [$a, $b] = twoSchools();
+    $theirs = storedPdfIn($b);
+    $user = ActsInSchool::userWithRole($a, Role::SchoolAdmin);
+
+    // A correctly signed link to B's file under A's prefix: the signature holds, the file is not A's.
+    $url = URL::temporarySignedRoute('platform.files.download', now()->addMinutes(5), ['school' => $a->slug, 'file' => $theirs->id]);
+    http()->actingAs($user)->get($url)->assertNotFound();
+
+    // The same answer as for a file that does not exist at all.
+    $missing = URL::temporarySignedRoute('platform.files.download', now()->addMinutes(5), ['school' => $a->slug, 'file' => '0190a5f0-0000-7000-8000-000000000000']);
+    http()->actingAs($user)->get($missing)->assertNotFound();
+
+    // B's own link, used by someone who is not staff of B, opens nothing either.
+    http()->actingAs($user)->get(downloadLink($b, $theirs))->assertForbidden();
+});
+
+it('a download link expires', function (): void {
+    [$a] = twoSchools();
+    $file = storedPdfIn($a);
+    $url = downloadLink($a, $file);
+    $user = ActsInSchool::userWithRole($a, Role::Facilitator);
+
+    http()->actingAs($user)->get($url)->assertOk();
+
+    Carbon::setTestNow(now()->addMinutes(6));
+    http()->actingAs($user)->get($url)->assertForbidden();
+});
+
+it('refuses an unsigned or altered link, and a parent', function (): void {
+    [$a] = twoSchools();
+    $file = storedPdfIn($a);
+    $staff = ActsInSchool::userWithRole($a, Role::Librarian);
+    $url = downloadLink($a, $file);
+
+    http()->actingAs($staff)->get("/s/{$a->slug}/files/{$file->id}")->assertForbidden();
+    http()->actingAs($staff)->get(str_replace('expires=', 'expires=9', $url))->assertForbidden();
+    http()->actingAs(ActsInSchool::userWithRole($a, Role::Parent))->get($url)->assertForbidden();
+});

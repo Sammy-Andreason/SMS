@@ -29,6 +29,7 @@ use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\MessageBag;
 use Livewire\Component;
 use Livewire\Features\SupportTesting\Testable;
@@ -52,6 +53,8 @@ pest()->extend(TestCase::class)
 // Guards that need (or refuse) the caller's own transaction count from the wrapper's level.
 pest()->beforeEach(function (): void {
     Transactions::useTestBaseline(DB::transactionLevel());
+    // Stored files (Platform\Files) go to a fresh fake of their disk in every test, never to the real one.
+    Storage::fake(config()->string('files.disk'));
 })->in('Platform', 'Modules', 'Feature', 'Unit', 'GuardRails');
 
 // Canary fixtures (routes, modules) are switched on per test by Tests\Support\Fixtures::enable().

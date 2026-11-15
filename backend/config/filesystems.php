@@ -38,6 +38,15 @@ return [
             'report' => false,
         ],
 
+        // Platform\Files in development and tests (config/files.php). Private: nothing here is served directly;
+        // a file is downloaded only through the signed platform.files.download route.
+        'files' => [
+            'driver' => 'local',
+            'root' => storage_path('app/private'),
+            'throw' => true,
+            'report' => false,
+        ],
+
         'public' => [
             'driver' => 'local',
             'root' => storage_path('app/public'),
