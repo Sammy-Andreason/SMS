@@ -6,7 +6,6 @@ namespace App\Modules\Fees\Actions;
 
 use App\Modules\Fees\Actions\Concerns\ChangesFeeEnrolment;
 use App\Modules\Fees\FeesPermission;
-use App\Modules\Fees\Models\FeeEnrolment;
 use App\Modules\Fees\Models\FeeEnrolmentPlan;
 use App\Modules\Fees\PeriodKind;
 use App\Modules\Fees\Queries\FeeMonths;
@@ -33,16 +32,17 @@ use Carbon\CarbonImmutable;
  * start (`to`, `fees.enrolment.period_reversed`); a start before the first month the enrolment may be billed: the
  * year's first fee month, the month the student joined, the fees start month (`from`,
  * `fees.enrolment.before_earliest`, D53); an end after the year's last fee month (`to`,
- * `fees.enrolment.after_year`). Needs fees.enrolment.manage. The fee enrolment is locked FOR UPDATE while it changes,
- * and confirmed.
+ * `fees.enrolment.after_year`). Needs fees.enrolment.manage. In one transaction: the enrolment's fee enrolment, made
+ * with the defaults if it has none (EnsureFeeEnrolment), locked FOR UPDATE, changed and confirmed; a refusal makes
+ * nothing.
  */
 final readonly class SetBillingPeriod
 {
     use ChangesFeeEnrolment;
 
-    public function __construct(private CurrentSchool $current, private Settings $settings) {}
+    public function __construct(private CurrentSchool $current, private Settings $settings, private EnsureFeeEnrolment $ensure) {}
 
-    public function handle(FeeEnrolment $fe, PeriodKind $kind, CarbonImmutable $from, CarbonImmutable $to): void
+    public function handle(Enrolment $enrolment, PeriodKind $kind, CarbonImmutable $from, CarbonImmutable $to): void
     {
         $this->current->require();
         $userId = AccessContext::require(FeesPermission::ENROLMENT)->userId;
@@ -52,15 +52,11 @@ final readonly class SetBillingPeriod
             throw new FieldError('to', 'fees.enrolment.period_reversed');
         }
 
-        Transactions::run(function () use ($fe, $kind, $from, $to, $userId): void {
-            $locked = self::lockFeeEnrolment($fe);
+        Transactions::run(function () use ($enrolment, $kind, $from, $to, $userId): void {
+            $locked = self::lockFeeEnrolment($this->ensure->handle($enrolment));
             $enrolment = Enrolment::query()->findOrFail($locked->enrolment_id);
-            $feeMonths = FeeMonths::forYear(AcademicYear::query()->findOrFail($enrolment->academic_year_id));
-            if ($feeMonths === []) {
-                throw new FieldError('calendar', 'fees.calendar.missing');
-            }
-            $start = $this->settings->dateOrNull(FeesStartState::START_MONTH) ?? throw new FieldError('form', 'fees.start.not_started');
-            $months = FeeEnrolmentMonths::of($enrolment, $feeMonths, $start);
+            // Made by EnsureFeeEnrolment, so the year has its fee months and fees their start month.
+            $months = FeeEnrolmentMonths::of($enrolment, FeeMonths::forYear(AcademicYear::query()->findOrFail($enrolment->academic_year_id)), $this->settings->date(FeesStartState::START_MONTH));
 
             if ($from->lessThan($months->earliest)) {
                 throw new FieldError('from', 'fees.enrolment.before_earliest');
@@ -78,7 +74,5 @@ final readonly class SetBillingPeriod
             $locked->fill(['billing_from' => $from->toDateString(), 'billing_to' => $to->endOfMonth()->toDateString(), 'period_kind' => $kind]);
             self::confirm($locked, $userId);
         });
-
-        $fe->refresh();
     }
 }

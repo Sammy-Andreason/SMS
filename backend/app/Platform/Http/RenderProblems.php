@@ -39,7 +39,7 @@ final class RenderProblems
         return match (true) {
             $e instanceof Problem => $e,
             $e instanceof ValidationException => new Problem(422, ProblemCodes::VALIDATION_FAILED, self::messages($e->errors())),
-            $e instanceof FieldError => new Problem(422, ProblemCodes::VALIDATION_FAILED, [$e->field => [__($e->messageKey)]]),
+            $e instanceof FieldError => new Problem(422, ProblemCodes::VALIDATION_FAILED, [$e->field => [$e->message()]]),
             $e instanceof AuthenticationException => new Problem(401, ProblemCodes::AUTH_UNAUTHENTICATED),
             $e instanceof HttpExceptionInterface => self::fromHttp($e),
             default => new Problem(500, ProblemCodes::SERVER_ERROR),

@@ -13,8 +13,17 @@ use DomainException;
  */
 class FieldError extends DomainException
 {
-    public function __construct(public readonly string $field, public readonly string $messageKey)
+    /**
+     * @param  array<string, string>  $replace  the message's placeholders (`:name`), from the current school only
+     */
+    public function __construct(public readonly string $field, public readonly string $messageKey, public readonly array $replace = [])
     {
         parent::__construct($messageKey);
+    }
+
+    /** The translated message, its placeholders filled. */
+    public function message(): string
+    {
+        return (string) __($this->messageKey, $this->replace);
     }
 }

@@ -1093,7 +1093,6 @@
     "fees.calendar.default_intro": "Twelve fee months from the month the academic year starts. Each instalment is issued on the 1st of its first month and due on the 10th. Half-yearly is due in months 1 and 7, annual in month 1.",
     "fees.calendar.month": "Fee month",
     "fees.calendar.months": "Months covered",
-    "fees.calendar.months_range": ":from to :to",
     "fees.calendar.seq": "No.",
     "fees.calendar.issue_on": "Issued on",
     "fees.calendar.due_on": "Due on",
@@ -1174,7 +1173,6 @@
     "fees.setup.head_ended": "Head ended.",
     "fees.setup.head_from": ":head from :from",
     "fees.setup.head_from_to": ":head, :from to :to",
-    "fees.setup.months_range": ":from to :to",
     "fees.setup.none_selected": "Choose at least one student.",
     "fees.setup.not_found": "A chosen student is no longer in this section. Reload and choose again.",
     "fees.setup.plan_required": "Choose a plan.",
@@ -1198,5 +1196,9 @@
     "fees.enrolment.months_reversed": "The last month cannot come before the first.",
     "fees.enrolment.head_overlaps": "The student already has this head for some of those months.",
     "fees.enrolment.head_ended": "This head has already ended.",
-    "fees.setup.plan_then": ":plan from :from"
+    "fees.setup.plan_then": ":plan from :from",
+    "fees.months_range": ":from to :to",
+    "fees.setup.month_after_period_for": ":name: that month is after their billing period.",
+    "fees.calendar.months_range": ":from to :to",
+    "fees.setup.months_range": ":from to :to"
 }

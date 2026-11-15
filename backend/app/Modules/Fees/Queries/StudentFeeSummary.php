@@ -25,11 +25,9 @@ final class StudentFeeSummary
             ->with(['student', 'academicYear', 'schoolClass'])->get()
             ->sortByDesc(fn (Enrolment $enrolment): string => $enrolment->academicYear->starts_on->toDateString());
 
-        $rows = [];
-        foreach ($enrolments as $enrolment) {
-            $rows[] = FeeSetupRows::rows([$enrolment], $enrolment->academicYear)[0];
-        }
+        // One read of the fee side for every year, then back in year order.
+        $rows = FeeSetupRows::rows($enrolments->all());
 
-        return $rows;
+        return array_values(array_map(fn (Enrolment $enrolment): array => $rows[$enrolment->id], $enrolments->all()));
     }
 }

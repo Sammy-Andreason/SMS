@@ -109,6 +109,27 @@ final class Settings implements RequestMemo
         return is_array($value) ? array_values(array_filter($value, is_string(...))) : throw self::notType($key);
     }
 
+    /**
+     * Reads $key's stored value again (or its absence) into the memo and returns these settings, for a typed read
+     * that must see what is committed now: `fresh('fees.start_month')->dateOrNull('fees.start_month')`, under a lock
+     * another writer of the key also takes. Every other key keeps its remembered value.
+     */
+    public function fresh(string $key): self
+    {
+        $school = $this->current->require();
+        $this->definition($key);
+        $this->values[$school->id] ??= SchoolSetting::query()->pluck('value', 'key')->all();
+
+        $row = SchoolSetting::query()->where('key', $key)->first(['key', 'value']);
+        if ($row === null) {
+            unset($this->values[$school->id][$key]);
+        } else {
+            $this->values[$school->id][$key] = $row->value;
+        }
+
+        return $this;
+    }
+
     /** Forgets every remembered value (after any write to school_settings). */
     public function forget(): void
     {

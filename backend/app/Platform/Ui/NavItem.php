@@ -14,8 +14,8 @@ final readonly class NavItem
     public array $active;
 
     /**
-     * @param  string|null  $active  the route pattern the entry is current on (`school.setup.*`); by default its
-     *                               route and the routes under it (`people.staff`, `people.staff.*`)
+     * @param  string|list<string>|null  $active  the route pattern(s) the entry is current on (`school.setup.*`); by
+     *                                            default its route and the routes under it (`people.staff`, `people.staff.*`)
      * @param  string|null  $module  the key of the module whose manifest declares the entry (null for the Platform's)
      */
     public function __construct(
@@ -23,14 +23,19 @@ final readonly class NavItem
         public string $labelKey,
         public string $icon,
         public string $permission,
-        ?string $active = null,
+        string|array|null $active = null,
         public ?string $module = null,
     ) {
-        $this->active = $active === null ? [$route, $route.'.*'] : [$active];
+        $this->active = match (true) {
+            $active === null => [$route, $route.'.*'],
+            is_string($active) => [$active],
+            default => $active,
+        };
     }
 
     /**
      * @param  array<string, mixed>  $entry  a manifest `nav` entry: route, labelKey, icon, permission, optional active
+     *                                       (a route pattern, or a non-empty list of them)
      */
     public static function fromManifest(string $module, array $entry): self
     {
@@ -40,12 +45,28 @@ final readonly class NavItem
             return is_string($value) && $value !== '' ? $value : throw new LogicException("Module [{$module}] has a nav entry without a string [{$name}].");
         };
 
-        $active = $entry['active'] ?? null;
-        if ($active !== null && (! is_string($active) || $active === '')) {
-            throw new LogicException("Module [{$module}] has a nav entry whose [active] is not a route pattern.");
-        }
+        $active = self::patterns($module, $entry['active'] ?? null);
 
         return new self($field('route'), $field('labelKey'), $field('icon'), $field('permission'), $active, $module);
+    }
+
+    /**
+     * A manifest entry's `active`: null, one route pattern, or a non-empty list of them.
+     *
+     * @return string|list<string>|null
+     */
+    private static function patterns(string $module, mixed $active): string|array|null
+    {
+        if ($active === null || (is_string($active) && $active !== '')) {
+            return $active;
+        }
+
+        $patterns = [];
+        foreach (is_array($active) && array_is_list($active) ? $active : [null] as $pattern) {
+            $patterns[] = is_string($pattern) && $pattern !== '' ? $pattern : throw new LogicException("Module [{$module}] has a nav entry whose [active] is not a route pattern.");
+        }
+
+        return $patterns !== [] ? $patterns : throw new LogicException("Module [{$module}] has a nav entry whose [active] is not a route pattern.");
     }
 
     /** The entry's URL in $school (a named route under /s/{school:slug}). */

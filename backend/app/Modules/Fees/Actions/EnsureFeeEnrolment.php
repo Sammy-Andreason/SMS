@@ -7,8 +7,8 @@ namespace App\Modules\Fees\Actions;
 use App\Modules\Fees\FeePlan;
 use App\Modules\Fees\Models\FeeEnrolment;
 use App\Modules\Fees\Models\FeeEnrolmentPlan;
+use App\Modules\Fees\Queries\FeeEnrolmentLocks;
 use App\Modules\Fees\Queries\FeeMonths;
-use App\Modules\Fees\Queries\FeesStartLock;
 use App\Modules\Fees\Support\FeeEnrolmentMonths;
 use App\Modules\Fees\Support\FeesStartState;
 use App\Modules\People\EnrolmentStatus;
@@ -26,13 +26,16 @@ use App\Platform\Tenancy\CurrentSchool;
  * (`fees.default_plan`, monthly, D5) from the first billed month. When no fee month is left, the year's last month
  * marked not billed (Support\FeeEnrolmentMonths). Idempotent: an enrolment that has one gets it back unchanged.
  *
- * People never calls this: every money Action does, first, for the enrolment concerned (and C5b's generation for
- * each active enrolment), and the fee setup screens before they change a student's fees. It checks no permission
- * and confirms nothing (confirmed_by_user_id stays null: the defaults), so a job may run it.
+ * People never calls this. Every Action that changes a student's fees or money calls it inside its own
+ * transaction, after checking its own input, so a refusal makes nothing (C5b's generation does the same for each
+ * active enrolment). It checks no permission and confirms nothing (confirmed_by_user_id stays null: the defaults),
+ * so a job may run it.
  *
- * The first fee enrolment freezes the fees start month (ruling C1), which it bakes into billing_from: a new one is
- * made under the school's fees-start lock (Queries\FeesStartLock, which SwitchFeesOn takes before it asks whether
- * the month is frozen), with the settings read afresh under it. One that exists is returned without the lock.
+ * The first fee enrolment freezes the fees start month (ruling C1), which it bakes into billing_from. While no fee
+ * enrolment exists, a new one is made under the school's fees-start lock (which SwitchFeesOn takes before it asks
+ * whether the month is frozen), with the month read afresh under it. Once one exists the freeze is for good, so a
+ * new one takes only the enrolment's own creation lock (taken on both paths, after fees-start): two at once make
+ * one. One that exists is returned with no lock at all.
  *
  * Refused for a void enrolment (`enrolment`, `fees.enrolment.void`: it counts for nothing, O12), before the
  * enrolment's year has a fee calendar (`calendar`, `fees.calendar.missing`: no billing period yet), and before fees
@@ -52,7 +55,10 @@ final readonly class EnsureFeeEnrolment
                 return $existing;
             }
 
-            FeesStartLock::hold($school->id);
+            if (! FeeEnrolment::query()->exists()) {
+                FeeEnrolmentLocks::feesStart($school->id);
+            }
+            FeeEnrolmentLocks::creation($enrolment->id);
             // Under the lock: one made by a run that held it first is found, not made twice.
             $existing = self::existing($enrolment);
             if ($existing !== null) {
@@ -70,8 +76,8 @@ final readonly class EnsureFeeEnrolment
             }
 
             // The start month as committed now (a correction that held the lock first is seen), not as remembered.
-            $this->settings->forget();
-            $start = $this->settings->dateOrNull(FeesStartState::START_MONTH) ?? throw new FieldError('form', 'fees.start.not_started');
+            $start = $this->settings->fresh(FeesStartState::START_MONTH)->dateOrNull(FeesStartState::START_MONTH)
+                ?? throw new FieldError('form', 'fees.start.not_started');
             $period = FeeEnrolmentMonths::of($enrolment, $feeMonths, $start)->defaultPeriod();
 
             $feeEnrolment = FeeEnrolment::query()->create([

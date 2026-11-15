@@ -17,7 +17,7 @@ use Carbon\CarbonImmutable;
  *
  * Ruling C1: the start month may be corrected by re-running the start page until the first fee enrolment, which
  * bakes it into billing_from (EnsureFeeEnrolment); then it is frozen. Both read under the school's fees-start lock
- * (Queries\FeesStartLock), so the answer a caller acts on inside that lock stays true until it commits.
+ * (Queries\FeeEnrolmentLocks::feesStart), so the answer a caller acts on inside that lock stays true until it commits.
  */
 final readonly class FeesStartState
 {

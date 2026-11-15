@@ -6,7 +6,6 @@ namespace App\Modules\Fees\Livewire;
 
 use App\Modules\Fees\Actions\AssignFeeHead;
 use App\Modules\Fees\Actions\EndFeeHead;
-use App\Modules\Fees\Actions\EnsureFeeEnrolment;
 use App\Modules\Fees\Actions\SetBillingPeriod;
 use App\Modules\Fees\Actions\SetPlanForMany;
 use App\Modules\Fees\FeeAppliesTo;
@@ -17,8 +16,10 @@ use App\Modules\Fees\Models\FeeHead;
 use App\Modules\Fees\PeriodKind;
 use App\Modules\Fees\Queries\FeeMonths;
 use App\Modules\Fees\Queries\FeeSetupRows;
+use App\Modules\Fees\Support\FeeEnrolmentMonths;
 use App\Modules\Fees\Support\FeeEnrolmentView;
 use App\Modules\Fees\Support\FeesStartState;
+use App\Modules\Fees\Support\MonthLabels;
 use App\Modules\People\Models\Enrolment;
 use App\Modules\School\Models\AcademicYear;
 use App\Modules\School\Models\Section;
@@ -32,8 +33,8 @@ use App\Platform\Ui\Forms\HandlesFieldErrors;
 use App\Platform\Ui\Forms\Options;
 use App\Platform\Ui\Forms\RequiresPermission;
 use Carbon\CarbonImmutable;
-use Carbon\CarbonInterface;
 use Illuminate\Contracts\View\View;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
@@ -46,9 +47,10 @@ use Livewire\Component;
  * shown alone. "Set plan for selected" puts the chosen students on a plan from a fee month (SetPlanForMany); a
  * student's row opens their billing period (SetBillingPeriod) and own heads (AssignFeeHead, EndFeeHead).
  *
- * Showing the screen makes nothing: a student with no fee enrolment is shown on the defaults, and their fee
- * enrolment is made (EnsureFeeEnrolment) only when the office first changes their fees. Every student id the
- * browser sends is checked against the section's students again. fees.enrolment.manage, re-checked on every write.
+ * Showing the screen makes nothing: a student with no fee enrolment is shown on the defaults. The Actions take the
+ * People enrolment and make its fee enrolment inside their own transaction, so a refused change makes none. Every
+ * student id the browser sends is checked against the section's students again. fees.enrolment.manage, re-checked
+ * on every write.
  */
 #[Layout('ui::layouts.school')]
 class FeeSetup extends Component
@@ -74,7 +76,8 @@ class FeeSetup extends Component
      */
     public array $selected = [];
 
-    public string $plan = 'monthly';
+    /** The plan for the chosen students; the school's default plan (D5) to start with. */
+    public string $plan = '';
 
     /** The fee month the plan applies from (`Y-m-d`). */
     public string $fromMonth = '';
@@ -99,9 +102,18 @@ class FeeSetup extends Component
     /** The last month billed for "end" on one of the student's heads. */
     public string $endMonth = '';
 
+    /** This request's year, sections and section (not state: private, resolved once). */
+    private ?AcademicYear $yearMemo = null;
+
+    /** @var Collection<int, Section>|null */
+    private ?Collection $sectionsMemo = null;
+
+    private bool $resolved = false;
+
     public function mount(): void
     {
         $this->requirePermission(FeesPermission::ENROLMENT);
+        $this->plan = app(Settings::class)->string('fees.default_plan');
         $this->load();
     }
 
@@ -125,14 +137,11 @@ class FeeSetup extends Component
             return;
         }
 
-        if ($this->attempt(function () use ($section): void {
-            $enrolments = $this->chosen($section);
-            $plan = FeePlan::tryFrom($this->plan) ?? throw new FieldError('plan', 'fees.setup.plan_required');
-            $from = $this->feeMonth($this->fromMonth, 'from_month', $section);
-
-            $ids = array_map(fn (Enrolment $enrolment): string => app(EnsureFeeEnrolment::class)->handle($enrolment)->id, $enrolments);
-            app(SetPlanForMany::class)->handle($ids, $plan, $from);
-        }, fields: ['from_month' => 'fromMonth'])) {
+        if ($this->attempt(fn () => app(SetPlanForMany::class)->handle(
+            $this->chosen($section),
+            FeePlan::tryFrom($this->plan) ?? throw new FieldError('plan', 'fees.setup.plan_required'),
+            $this->offeredMonth($this->fromMonth, 'from_month'),
+        ), fields: ['from_month' => 'fromMonth'])) {
             $this->selected = [];
             $this->showSaved(__('fees.setup.plan_set'));
         }
@@ -167,7 +176,7 @@ class FeeSetup extends Component
         $row = $this->editingRow();
 
         if ($this->attempt(fn () => app(SetBillingPeriod::class)->handle(
-            app(EnsureFeeEnrolment::class)->handle($row['enrolment']),
+            $row['enrolment'],
             PeriodKind::tryFrom($this->periodKind) ?? throw new FieldError('period_kind', 'fees.setup.kind_required'),
             self::month($this->periodFrom, 'from'),
             self::month($this->periodTo, 'to'),
@@ -182,7 +191,7 @@ class FeeSetup extends Component
         $row = $this->editingRow();
 
         if ($this->attempt(fn () => app(AssignFeeHead::class)->handle(
-            app(EnsureFeeEnrolment::class)->handle($row['enrolment']),
+            $row['enrolment'],
             (Str::isUuid($this->chosenHead) ? FeeHead::query()->whereKey($this->chosenHead)->first() : null) ?? throw new FieldError('fee_head_id', 'fees.setup.head_required'),
             self::month($this->headFrom, 'from_month'),
             $this->headTo === '' ? null : self::month($this->headTo, 'to_month'),
@@ -214,28 +223,31 @@ class FeeSetup extends Component
         $rows = $section === null ? [] : FeeSetupRows::forSection($section);
         $month = app(SchoolClock::class)->today()->startOfMonth();
         $school = app(CurrentSchool::class)->require();
-        $months = $year === null ? [] : self::monthOptions(self::offeredMonths($year));
 
         $shown = [];
-        $editing = null;
         foreach ($rows as $row) {
-            $view = self::rowView($row['enrolment'], $row['fees'], $month, $school);
-            if ($row['enrolment']->id === $this->editingId) {
-                $editing = $view + ['allHeads' => self::headLabels($row['fees']->heads)];
-            }
             if (! $this->defaultsOnly || $row['fees']->onDefaults) {
-                $shown[] = $view;
+                $shown[] = self::rowView($row['enrolment'], $row['fees'], $month, $school);
             }
+        }
+        $editing = $this->editingId === null || ! isset($rows[$this->editingId]) ? null : [
+            'name' => $rows[$this->editingId]['enrolment']->student->fullName(),
+            'allHeads' => $rows[$this->editingId]['fees']->headLabels(),
+        ];
+
+        $sectionOptions = [];
+        foreach ($this->sections() as $option) {
+            $sectionOptions[$option->id] = $option->label();
         }
 
         return view('fees::livewire.fee-setup', [
             'yearModel' => $year,
             'yearOptions' => AcademicYear::pickerOptions(),
-            'sectionOptions' => $year === null ? [] : self::sectionOptions($year),
+            'sectionOptions' => $sectionOptions,
             'sectionModel' => $section,
             'rows' => $shown,
             'editing' => $editing,
-            'months' => $months,
+            'months' => MonthLabels::options($this->offeredMonths()),
             'hasCalendar' => $year !== null && FeeMonths::forYear($year) !== [],
             'planOptions' => Options::fromEnum(FeePlan::class, 'fees.plan.'),
             'kindOptions' => Options::fromEnum(PeriodKind::class, 'fees.period_kind.'),
@@ -251,103 +263,82 @@ class FeeSetup extends Component
      */
     private static function rowView(Enrolment $enrolment, FeeEnrolmentView $fees, CarbonImmutable $month, School $school): array
     {
-        $plan = $fees->planAt($month);
-        $next = $fees->nextPlanAfter($month);
-
         return [
             'enrolmentId' => $enrolment->id,
             'name' => $enrolment->student->fullName(),
             'admissionNo' => $enrolment->student->admission_no,
-            'plan' => $plan === null ? '' : (string) __('fees.plan.'.$plan->value),
-            'planNext' => $next === null ? '' : (string) __('fees.setup.plan_then', ['plan' => __('fees.plan.'.$next['plan']->value), 'from' => $next['from']->translatedFormat('F Y')]),
+            'plan' => FeeEnrolmentView::planLabel($fees->planAt($month)),
+            'planNext' => $fees->nextPlanLabel($month),
             'onDefaults' => $fees->onDefaults,
-            'period' => $fees->billingFrom === null || $fees->billingTo === null ? '' : self::monthsLabel($fees->billingFrom, $fees->billingTo),
-            'kind' => $fees->kind === null ? '' : (string) __('fees.period_kind.'.$fees->kind->value),
-            'heads' => array_column(self::headLabels($fees->headsFrom($month)), 'label'),
+            'period' => $fees->periodLabel(),
+            'kind' => $fees->kindLabel(),
+            'heads' => array_column($fees->headLabels($fees->headsFrom($month)), 'label'),
             'feesUrl' => route('fees.students.show', ['school' => $school, 'student' => $enrolment->student_id]),
         ];
-    }
-
-    /**
-     * @param  list<array{id: string, head: string, from: CarbonImmutable, to: ?CarbonImmutable}>  $heads
-     * @return list<array{id: string, label: string, open: bool}>
-     */
-    private static function headLabels(array $heads): array
-    {
-        return array_map(fn (array $row): array => [
-            'id' => $row['id'],
-            'label' => $row['to'] === null
-                ? __('fees.setup.head_from', ['head' => $row['head'], 'from' => $row['from']->translatedFormat('F Y')])
-                : __('fees.setup.head_from_to', ['head' => $row['head'], 'from' => $row['from']->translatedFormat('F Y'), 'to' => $row['to']->translatedFormat('F Y')]),
-            'open' => $row['to'] === null,
-        ], $heads);
     }
 
     /** Resets the screen to the year and section shown (the URL's, else the first). */
     private function load(): void
     {
-        $year = $this->yearModel();
-        $this->year = $year->id ?? '';
+        $this->resolved = false;
+        $this->year = $this->yearModel()->id ?? '';
         $this->section = $this->sectionModel()->id ?? '';
         $this->selected = [];
         $this->editingId = null;
-        $months = $year === null ? [] : self::offeredMonths($year);
         $now = app(SchoolClock::class)->today()->startOfMonth();
+        $months = $this->offeredMonths();
         $this->fromMonth = (collect($months)->first(fn (CarbonImmutable $m): bool => ! $m->lessThan($now)) ?? $months[0] ?? null)?->toDateString() ?? '';
         $this->resetErrorBag();
     }
 
+    /** Resolves the year (the section's, else the URL's, else current or latest) and its sections, once per request. */
+    private function resolve(): void
+    {
+        if ($this->resolved) {
+            return;
+        }
+        $section = Str::isUuid($this->section) ? Section::query()->whereKey($this->section)->first() : null;
+        $this->yearMemo = AcademicYear::resolve($section->academic_year_id ?? ($this->year === '' ? null : $this->year));
+        $this->sectionsMemo = $this->yearMemo === null ? new Collection : Section::query()->placeableIn($this->yearMemo)->with('schoolClass')->get();
+        $this->resolved = true;
+    }
+
     private function yearModel(): ?AcademicYear
     {
-        $section = Str::isUuid($this->section) ? Section::query()->whereKey($this->section)->first() : null;
+        $this->resolve();
 
-        return AcademicYear::resolve($section->academic_year_id ?? ($this->year === '' ? null : $this->year));
+        return $this->yearMemo;
+    }
+
+    /** @return Collection<int, Section> the year's sections a student may be in */
+    private function sections(): Collection
+    {
+        $this->resolve();
+
+        return $this->sectionsMemo ?? new Collection;
     }
 
     /** The section shown: the URL's when it is one of the year's, else the year's first. */
     private function sectionModel(): ?Section
     {
-        $year = $this->yearModel();
-        if ($year === null) {
-            return null;
-        }
-        $sections = Section::query()->placeableIn($year)->with('schoolClass')->get();
-
-        return $sections->firstWhere('id', $this->section) ?? $sections->first();
-    }
-
-    /** @return array<string, string> section id => "V · A" */
-    private static function sectionOptions(AcademicYear $year): array
-    {
-        $options = [];
-        foreach (Section::query()->placeableIn($year)->with('schoolClass')->get() as $section) {
-            $options[$section->id] = $section->label();
-        }
-
-        return $options;
+        return $this->sections()->firstWhere('id', $this->section) ?? $this->sections()->first();
     }
 
     /**
-     * The chosen enrolments, each one of the section's students; else the refusal under the form.
+     * The chosen enrolment ids, each one of the section's students; else the refusal under the form.
      *
-     * @return list<Enrolment>
+     * @return list<string>
      */
     private function chosen(Section $section): array
     {
         $chosen = array_values(array_unique(array_filter($this->selected, is_string(...))));
-        if ($chosen === []) {
-            throw new FieldError('form', 'fees.setup.none_selected');
-        }
-        $rows = [];
-        foreach (FeeSetupRows::forSection($section) as $row) {
-            $rows[$row['enrolment']->id] = $row['enrolment'];
-        }
+        $rows = FeeSetupRows::forSection($section);
 
-        return array_map(fn (string $id): Enrolment => $rows[$id] ?? throw new FieldError('form', 'fees.setup.not_found'), $chosen);
+        return array_map(fn (string $id): string => isset($rows[$id]) ? $id : throw new FieldError('form', 'fees.setup.not_found'), $chosen);
     }
 
     /**
-     * The section's row of $enrolmentId, or 404.
+     * The section's row of $enrolmentId (that one enrolment read), or 404.
      *
      * @return array{enrolment: Enrolment, fees: FeeEnrolmentView}
      */
@@ -355,14 +346,11 @@ class FeeSetup extends Component
     {
         $section = $this->sectionModel();
         abort_unless($section !== null && Str::isUuid($enrolmentId), 404);
+        $enrolment = Enrolment::query()->whereKey($enrolmentId)->with(['student', 'placements', 'academicYear'])->firstOrFail();
+        $last = $enrolment->placements->sortBy(fn ($placement): string => $placement->starts_on->toDateString())->last();
+        abort_unless($last?->section_id === $section->id, 404);
 
-        foreach (FeeSetupRows::forSection($section) as $row) {
-            if ($row['enrolment']->id === $enrolmentId) {
-                return $row;
-            }
-        }
-
-        abort(404);
+        return FeeSetupRows::rows([$enrolment])[$enrolment->id];
     }
 
     /** @return array{enrolment: Enrolment, fees: FeeEnrolmentView} */
@@ -379,46 +367,25 @@ class FeeSetup extends Component
         return FieldInput::isDate($value) ? CarbonImmutable::parse($value) : throw new FieldError($field, 'fees.setup.month_required');
     }
 
-    /** $value as one of the months the screen offers (offeredMonths()), or the refusal under $field. */
-    private function feeMonth(string $value, string $field, Section $section): CarbonImmutable
+    /** $value as one of the months the screen offers, or the refusal under $field. */
+    private function offeredMonth(string $value, string $field): CarbonImmutable
     {
         $month = self::month($value, $field);
-        $months = array_map(fn (CarbonImmutable $m): string => $m->toDateString(), self::offeredMonths(AcademicYear::query()->findOrFail($section->academic_year_id)));
+        $offered = array_map(fn (CarbonImmutable $m): string => $m->toDateString(), $this->offeredMonths());
 
-        return in_array($month->toDateString(), $months, true) ? $month : throw new FieldError($field, 'fees.setup.month_required');
+        return in_array($month->toDateString(), $offered, true) ? $month : throw new FieldError($field, 'fees.setup.month_required');
     }
 
     /**
-     * The year's fee months the screen offers: none before the fees start month (D53), which nothing is billed
-     * before; all of them while fees have no start month.
+     * The year's fee months from the fees start month (FeeEnrolmentMonths::fromStart; the Actions hold each student
+     * to their own months).
      *
      * @return list<CarbonImmutable>
      */
-    private static function offeredMonths(AcademicYear $year): array
+    private function offeredMonths(): array
     {
-        $start = app(Settings::class)->dateOrNull(FeesStartState::START_MONTH);
+        $year = $this->yearModel();
 
-        return array_values(array_filter(FeeMonths::forYear($year), fn (CarbonImmutable $month): bool => $start === null || ! $month->lessThan($start)));
-    }
-
-    /**
-     * @param  list<CarbonImmutable>  $months
-     * @return array<string, string> `Y-m-d` => "November 2026"
-     */
-    private static function monthOptions(array $months): array
-    {
-        $options = [];
-        foreach ($months as $month) {
-            $options[$month->toDateString()] = $month->translatedFormat('F Y');
-        }
-
-        return $options;
-    }
-
-    private static function monthsLabel(CarbonInterface $from, CarbonInterface $to): string
-    {
-        return $from->format('Y-m') === $to->format('Y-m')
-            ? $from->translatedFormat('F Y')
-            : __('fees.setup.months_range', ['from' => $from->translatedFormat('F Y'), 'to' => $to->translatedFormat('F Y')]);
+        return $year === null ? [] : FeeEnrolmentMonths::fromStart(FeeMonths::forYear($year), app(Settings::class)->dateOrNull(FeesStartState::START_MONTH));
     }
 }

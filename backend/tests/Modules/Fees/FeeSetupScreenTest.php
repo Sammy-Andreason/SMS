@@ -8,10 +8,12 @@ use App\Modules\Fees\Livewire\FeeSetup;
 use App\Modules\Fees\Models\FeeEnrolment;
 use App\Modules\Fees\Models\FeeEnrolmentHead;
 use App\Modules\Fees\Models\FeeHead;
+use App\Modules\Fees\Support\FeesStartState;
 use App\Modules\People\Actions\VoidEnrolment;
 use App\Modules\People\Models\Enrolment;
 use App\Modules\School\Models\SchoolClass;
 use App\Platform\Authorization\Role;
+use App\Platform\Settings\Actions\SaveSetting;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Carbon;
 use Livewire\Component;
@@ -54,7 +56,7 @@ it('lists enrolments still on defaults', function (): void {
     $karma = FeeEnrolments::enrol($section, 'Karma');
     $sonam = FeeEnrolments::enrol($section, 'Sonam');
     FeeEnrolments::ensure($karma);
-    app(SetFeePlan::class)->handle(FeeEnrolments::ensure($sonam), FeePlan::Annual, CarbonImmutable::parse('2026-11-01'));
+    app(SetFeePlan::class)->handle($sonam, FeePlan::Annual, CarbonImmutable::parse('2026-11-01'));
     // Not of this section, and void: not listed.
     FeeEnrolments::enrol(sectionIn($year, SchoolClass::query()->where('name', 'V')->sole(), 'B'), 'Dawa');
     app(VoidEnrolment::class)->handle(FeeEnrolments::enrol($section, 'Tashi'));
@@ -116,6 +118,15 @@ it('sets one student\'s billing period and heads from the screen', function (): 
     $pema = FeeEnrolments::enrol($section, 'Pema');
     $hostel = FeeHead::query()->where('code', 'HOS')->sole();
 
+    // Refused changes make no fee enrolment, and the start month stays open: no head chosen; a period before the
+    // fees start month.
+    $screen = Livewire::test(FeeSetup::class)->set('section', $section->id)->call('edit', $pema->id)->call('assignHead');
+    $screen->assertHasErrors('chosenHead');
+    $screen->set('periodFrom', '2026-10-01')->call('savePeriod');
+    $screen->assertHasErrors('periodFrom');
+    expect(FeeEnrolment::query()->count())->toBe(0)
+        ->and(app(FeesStartState::class)->isFrozen())->toBeFalse();
+
     $screen = Livewire::test(FeeSetup::class)->set('section', $section->id)
         ->call('edit', $pema->id)
         ->assertSet('periodFrom', '2026-11-01')->assertSet('periodTo', '2027-02-01')
@@ -142,4 +153,22 @@ it('sets one student\'s billing period and heads from the screen', function (): 
     $karma = FeeEnrolments::ensure(FeeEnrolments::enrol($section, 'Karma'));
     $theirs = FeeEnrolmentHead::factory()->create(['fee_enrolment_id' => $karma->id, 'fee_head_id' => $hostel->id]);
     $screen->call('endHead', $theirs->id)->assertNotFound();
+});
+
+it('says the year has no calendar yet, and offers no change', function (): void {
+    ['section' => $section] = FeeEnrolments::school(calendar: false);
+    FeeEnrolments::enrol($section, 'Pema');
+
+    Livewire::test(FeeSetup::class)->set('section', $section->id)
+        ->assertSee(__('fees.calendar.missing'))
+        ->assertSee('Pema Dorji')
+        ->assertDontSee(__('fees.setup.set_plan'))
+        ->assertDontSee(__('fees.setup.edit_student', ['name' => 'Pema Dorji']));
+});
+
+it('starts the bulk plan at the school\'s default plan', function (): void {
+    ['section' => $section] = FeeEnrolments::school();
+    app(SaveSetting::class)->handle('fees.default_plan', 'annual');
+
+    Livewire::test(FeeSetup::class)->set('section', $section->id)->assertSet('plan', 'annual');
 });

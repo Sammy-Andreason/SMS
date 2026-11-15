@@ -7,12 +7,14 @@ use App\Modules\Fees\Actions\SetFeePlan;
 use App\Modules\Fees\FeePlan;
 use App\Modules\Fees\Models\FeeEnrolment;
 use App\Modules\Fees\Models\FeeHead;
+use App\Modules\People\Livewire\Students\Show as StudentShow;
 use App\Modules\People\Models\Student;
 use App\Platform\Authorization\Role;
 use App\Platform\Settings\Actions\SwitchModule;
 use App\Platform\Tenancy\Models\School;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Carbon;
+use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
 use Tests\Support\FeeEnrolments;
 
@@ -28,9 +30,8 @@ afterEach(function (): void {
 it('the student page links to fees for those who may see them', function (): void {
     ['school' => $school, 'section' => $section, 'accountant' => $accountant] = FeeEnrolments::school();
     $enrolment = FeeEnrolments::enrol($section);
-    $fe = FeeEnrolments::ensure($enrolment);
-    app(SetFeePlan::class)->handle($fe, FeePlan::Annual, CarbonImmutable::parse('2027-01-01'));
-    app(AssignFeeHead::class)->handle($fe, FeeHead::query()->where('code', 'HOS')->sole(), CarbonImmutable::parse('2026-12-01'));
+    app(SetFeePlan::class)->handle($enrolment, FeePlan::Annual, CarbonImmutable::parse('2027-01-01'));
+    app(AssignFeeHead::class)->handle($enrolment, FeeHead::query()->where('code', 'HOS')->sole(), CarbonImmutable::parse('2026-12-01'));
     $student = Student::query()->findOrFail($enrolment->student_id);
     $principal = ActsInSchool::userWithRole($school, Role::Principal);
     $facilitator = ActsInSchool::userWithRole($school, Role::Facilitator);
@@ -45,6 +46,16 @@ it('the student page links to fees for those who may see them', function (): voi
     // A facilitator sees the student, not who has paid (D33): no link, and the page is closed.
     http()->actingAs($facilitator, 'web')->get($studentPage)->assertOk()->assertDontSee($feesPage);
     http()->actingAs($facilitator, 'web')->get($feesPage)->assertForbidden();
+
+    // The accountant may see the student (ruling, C4 review) and their fees: the link too. The questionnaire's
+    // health and partnership parts stay behind their own permissions.
+    http()->actingAs($accountant, 'web')->get($studentPage)->assertOk()->assertSee($feesPage);
+    $access = ActsInSchool::signedIn($school, $accountant);
+    expect($access->can('people.student.health.view'))->toBeFalse()
+        ->and($access->can('people.student.partnership.view'))->toBeFalse()
+        ->and($access->can('people.student.manage'))->toBeFalse();
+    Livewire::test(StudentShow::class, ['student' => $student])->set('tab', 'questionnaire')->call('openHealth')->assertForbidden();
+    ActsInSchool::none();
 
     // The accountant reads the enrolment's fee side: the billing period, the plan history and the assigned heads.
     http()->actingAs($accountant, 'web')->get($feesPage)->assertOk()

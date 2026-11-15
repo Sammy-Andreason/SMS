@@ -44,7 +44,7 @@ trait HandlesFieldErrors
             $target = $prefix.($fields[$e->field] ?? Str::camel($e->field));
             $this->refusedField = $this->hasFormField($target) ? $target : 'formError';
 
-            $this->addError($this->refusedField, __($e->messageKey));
+            $this->addError($this->refusedField, $e->message());
             $this->dispatch('ui-form-invalid');
 
             return null;

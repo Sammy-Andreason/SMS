@@ -104,4 +104,47 @@ final readonly class FeeEnrolmentView
     {
         return array_values(array_filter($this->heads, fn (array $row): bool => $row['to'] === null || ! $row['to']->lessThan($month->startOfMonth())));
     }
+
+    // --- Labels, as both fee screens show them ---
+
+    /** "November 2026 to February 2027", or '' with no period yet. */
+    public function periodLabel(): string
+    {
+        return $this->billingFrom === null || $this->billingTo === null ? '' : MonthLabels::range($this->billingFrom, $this->billingTo);
+    }
+
+    public function kindLabel(): string
+    {
+        return $this->kind === null ? '' : (string) __('fees.period_kind.'.$this->kind->value);
+    }
+
+    public static function planLabel(?FeePlan $plan): string
+    {
+        return $plan === null ? '' : (string) __('fees.plan.'.$plan->value);
+    }
+
+    /** "Half-yearly from January 2027" for the next change after $month, or ''. */
+    public function nextPlanLabel(CarbonImmutable $month): string
+    {
+        $next = $this->nextPlanAfter($month);
+
+        return $next === null ? '' : (string) __('fees.setup.plan_then', ['plan' => self::planLabel($next['plan']), 'from' => MonthLabels::month($next['from'])]);
+    }
+
+    /**
+     * $heads (all of them by default) as "Hostel from December 2026" or "Hostel, December 2026 to January 2027".
+     *
+     * @param  list<array{id: string, head: string, from: CarbonImmutable, to: ?CarbonImmutable}>|null  $heads
+     * @return list<array{id: string, label: string, open: bool}>
+     */
+    public function headLabels(?array $heads = null): array
+    {
+        return array_map(fn (array $row): array => [
+            'id' => $row['id'],
+            'label' => $row['to'] === null
+                ? (string) __('fees.setup.head_from', ['head' => $row['head'], 'from' => MonthLabels::month($row['from'])])
+                : (string) __('fees.setup.head_from_to', ['head' => $row['head'], 'from' => MonthLabels::month($row['from']), 'to' => MonthLabels::month($row['to'])]),
+            'open' => $row['to'] === null,
+        ], $heads ?? $this->heads);
+    }
 }

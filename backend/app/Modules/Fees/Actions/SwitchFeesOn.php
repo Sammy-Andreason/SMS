@@ -6,7 +6,7 @@ namespace App\Modules\Fees\Actions;
 
 use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Models\FeeScheduleVersion;
-use App\Modules\Fees\Queries\FeesStartLock;
+use App\Modules\Fees\Queries\FeeEnrolmentLocks;
 use App\Modules\Fees\Support\FeesStartState;
 use App\Modules\Fees\Support\FeesTemplate;
 use App\Modules\Ledger\Contracts\BooksSetup;
@@ -79,7 +79,7 @@ final readonly class SwitchFeesOn
 
             // Then the fees-start lock, which EnsureFeeEnrolment takes before it reads the start month: a first fee
             // enrolment committed before this point is seen here, and one after it reads the month saved here.
-            FeesStartLock::hold($this->current->require()->id);
+            FeeEnrolmentLocks::feesStart($this->current->require()->id);
             if ($this->start->isFrozen()) {
                 throw new FieldError('start_month', 'fees.start.frozen');
             }

@@ -16,10 +16,19 @@ use Carbon\CarbonImmutable;
  */
 final readonly class FeeEnrolmentMonths
 {
+    private function __construct(public CarbonImmutable $earliest, public CarbonImmutable $last) {}
+
     /**
-     * @param  list<CarbonImmutable>  $feeMonths  the year's fee months (firsts of months, in order); never empty
+     * The year's fee months from the fees start month: the months any enrolment of the year may be billed (the fee
+     * setup screen offers these; the Actions hold each student to their own, from their joining month too).
+     *
+     * @param  list<CarbonImmutable>  $feeMonths
+     * @return list<CarbonImmutable>
      */
-    private function __construct(public CarbonImmutable $earliest, public CarbonImmutable $last, private array $feeMonths) {}
+    public static function fromStart(array $feeMonths, ?CarbonImmutable $startMonth): array
+    {
+        return array_values(array_filter($feeMonths, fn (CarbonImmutable $month): bool => $startMonth === null || ! $month->lessThan($startMonth->startOfMonth())));
+    }
 
     /**
      * @param  list<CarbonImmutable>  $feeMonths  the year's fee months, in order; the caller refuses an empty list
@@ -30,7 +39,7 @@ final readonly class FeeEnrolmentMonths
         $last = $feeMonths[count($feeMonths) - 1];
         $joined = CarbonImmutable::parse($enrolment->joined_on->toDateString())->startOfMonth();
 
-        return new self(max($first, $joined, $startMonth->startOfMonth()), $last, $feeMonths);
+        return new self(max($first, $joined, $startMonth->startOfMonth()), $last);
     }
 
     /**
@@ -45,16 +54,5 @@ final readonly class FeeEnrolmentMonths
         return $this->earliest->greaterThan($this->last)
             ? ['from' => $this->last, 'to' => $this->last->endOfMonth(), 'kind' => PeriodKind::NotBilled]
             : ['from' => $this->earliest, 'to' => $this->last->endOfMonth(), 'kind' => PeriodKind::FullYear];
-    }
-
-    /**
-     * The months a billing period may hold, from the earliest to the year's last fee month (none when no fee month
-     * is left).
-     *
-     * @return list<CarbonImmutable>
-     */
-    public function billable(): array
-    {
-        return array_values(array_filter($this->feeMonths, fn (CarbonImmutable $month): bool => ! $month->lessThan($this->earliest)));
     }
 }

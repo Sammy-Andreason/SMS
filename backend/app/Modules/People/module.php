@@ -37,6 +37,9 @@ return [
         'support' => $manage,
         'principal' => ['people.staff.view', 'people.student.view', 'people.student.health.view', 'people.student.partnership.view'],
         'facilitator' => ['people.student.view'],
+        // The accountant finds a student and their fees from the student page (ruling, fees C4 review); the
+        // questionnaire's health and partnership parts stay behind their own permissions.
+        'accountant' => ['people.student.view'],
         'parent' => ['app.children.view'],
         'student' => ['app.student.self'],
     ],

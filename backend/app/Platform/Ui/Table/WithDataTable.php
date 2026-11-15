@@ -466,7 +466,7 @@ trait WithDataTable
             $action->run($row, $reason);
         } catch (FieldError $e) {
             // An Action's own refusal (a rule about this row), shown above the table.
-            $this->addError('rowAction', __($e->messageKey));
+            $this->addError('rowAction', $e->message());
         } finally {
             // What applies to which row may have changed: the render after this asks rowActions() again.
             $this->tableRowActions = null;

@@ -9,6 +9,7 @@ use App\Modules\Fees\FeePlan;
 use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Models\FeeEnrolment;
 use App\Modules\Fees\Models\FeeEnrolmentPlan;
+use App\Modules\People\Models\Enrolment;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Database\Transactions;
 use App\Platform\Http\FieldError;
@@ -23,26 +24,27 @@ use Carbon\CarbonImmutable;
  * charges; generation (C5) charges the rest under the plan in force.
  *
  * Refused: a month that is not a first of month (`from_month`, `fees.enrolment.not_first_of_month`) or is after the
- * billing period (`from_month`, `fees.enrolment.month_after_period`). Needs fees.enrolment.manage. The fee enrolment
- * is locked FOR UPDATE while it changes, and confirmed (confirmed_by_user_id).
+ * billing period (`from_month`, `fees.enrolment.month_after_period`). Needs fees.enrolment.manage. In one
+ * transaction: the enrolment's fee enrolment, made with the defaults if it has none (EnsureFeeEnrolment), locked FOR
+ * UPDATE, changed and confirmed (confirmed_by_user_id); a refusal makes nothing.
+ *
+ * C5b adds D6's refusal of a month already charged (`from_month`), once charges exist.
  */
 final readonly class SetFeePlan
 {
     use ChangesFeeEnrolment;
 
-    public function __construct(private CurrentSchool $current) {}
+    public function __construct(private CurrentSchool $current, private EnsureFeeEnrolment $ensure) {}
 
-    public function handle(FeeEnrolment $fe, FeePlan $plan, CarbonImmutable $fromMonth): void
+    public function handle(Enrolment $enrolment, FeePlan $plan, CarbonImmutable $fromMonth): void
     {
         $this->current->require();
         $userId = AccessContext::require(FeesPermission::ENROLMENT)->userId;
         $fromMonth = self::firstOfMonth($fromMonth, 'from_month');
 
-        Transactions::run(function () use ($fe, $plan, $fromMonth, $userId): void {
-            self::applyLocked(self::lockFeeEnrolment($fe), $plan, $fromMonth, $userId);
+        Transactions::run(function () use ($enrolment, $plan, $fromMonth, $userId): void {
+            self::applyLocked(self::lockFeeEnrolment($this->ensure->handle($enrolment)), $plan, $fromMonth, $userId);
         });
-
-        $fe->refresh();
     }
 
     /**

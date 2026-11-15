@@ -10,6 +10,7 @@ use App\Platform\Modules\ModuleManifest;
 use App\Platform\Modules\ModuleRegistry;
 use App\Platform\Ui\Navigation;
 use App\Platform\Ui\NavItem;
+use Illuminate\Support\Str;
 use Tests\Support\Fixtures;
 
 /** The fixture manifest with nav entries, one per fixture permission. */
@@ -87,4 +88,20 @@ it('shows Settings to whoever may open any settings page, linking to the first t
         ->and($settings(Role::Principal))->toBeNull()
         ->and($settings(Role::Librarian, ['settings.money.manage']))->toBeNull()
         ->and($settings(Role::Facilitator))->toBeNull();
+});
+
+it('takes an entry\'s current routes as one pattern or a list of them', function (): void {
+    $entry = ['route' => 'fixture.things', 'labelKey' => 'fixture.nav.things', 'icon' => 'list', 'permission' => 'fixture.things.view'];
+
+    expect(NavItem::fromManifest('fixture', $entry)->active)->toBe(['fixture.things', 'fixture.things.*'])
+        ->and(NavItem::fromManifest('fixture', [...$entry, 'active' => 'fixture.*'])->active)->toBe(['fixture.*'])
+        ->and(NavItem::fromManifest('fixture', [...$entry, 'active' => ['fixture.things', 'fixture.more.*']])->active)->toBe(['fixture.things', 'fixture.more.*'])
+        ->and(fn () => NavItem::fromManifest('fixture', [...$entry, 'active' => ['fixture.things', 7]]))->toThrow(LogicException::class, 'is not a route pattern')
+        ->and(fn () => NavItem::fromManifest('fixture', [...$entry, 'active' => []]))->toThrow(LogicException::class, 'is not a route pattern');
+
+    // Fees: the start entry is current on the setup lists, not on Fee setup by class, which has its own entry.
+    $fees = array_map(fn (array $entry): NavItem => NavItem::fromManifest('fees', $entry), app(ModuleList::class)->manifest('fees')->nav ?? []);
+    $current = fn (string $route): array => array_map(fn (NavItem $item): string => $item->route, array_filter($fees, fn (NavItem $item): bool => collect($item->active)->contains(fn (string $pattern): bool => Str::is($pattern, $route))));
+    expect(array_values($current('fees.setup')))->toBe(['fees.setup'])
+        ->and(array_values($current('fees.heads.edit')))->toBe(['fees.start']);
 });

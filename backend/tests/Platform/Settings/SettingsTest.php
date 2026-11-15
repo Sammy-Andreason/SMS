@@ -146,6 +146,28 @@ it('reads a module\'s own registered setting', function (): void {
     expect(inSchool($a, fn () => app(Settings::class)->bool('annex.ready')))->toBeTrue();
 });
 
+it('reads one setting afresh past the request\'s memo with fresh()', function (): void {
+    Fixtures::enableSwitchableModules();
+    [$a] = twoSchools();
+    saveSettingIn($a, 'annex.fee_cap', 1_400_000);
+
+    inSchool($a, function (): void {
+        $settings = app(Settings::class);
+        expect($settings->money('annex.fee_cap'))->toEqual(Money::chhetrum(1_400_000))
+            ->and($settings->bool('annex.ready'))->toBeFalse();
+
+        // Another request saves new values (here, round the model, so nothing forgets the memo).
+        DB::table('school_settings')->where('key', 'annex.fee_cap')->update(['value' => '1500000']);
+        DB::table('school_settings')->insert(['id' => (string) Str::uuid7(), 'school_id' => app(CurrentSchool::class)->require()->id, 'key' => 'annex.ready', 'value' => 'true', 'created_at' => now(), 'updated_at' => now()]);
+
+        // The memo still answers; fresh() reads the one key again, and only that key.
+        expect($settings->money('annex.fee_cap'))->toEqual(Money::chhetrum(1_400_000))
+            ->and($settings->fresh('annex.fee_cap')->money('annex.fee_cap'))->toEqual(Money::chhetrum(1_500_000))
+            ->and($settings->bool('annex.ready'))->toBeFalse()
+            ->and($settings->fresh('annex.ready')->bool('annex.ready'))->toBeTrue();
+    });
+});
+
 it('reads a money setting as Money, stored as chhetrum', function (): void {
     Fixtures::enableSwitchableModules();
     [$a] = twoSchools();
