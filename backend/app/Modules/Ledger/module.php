@@ -38,8 +38,9 @@ return [
     'settings' => [
         // D28: the journal number pattern; only one NumberFormat can apply may be saved.
         'ledger.journal.format' => ['type' => 'string', 'default' => 'JV-{FY}-{000000}', 'rules' => ['required', NumberFormat::rule('FY')]],
-        // D46: the first day the school's books are kept here; not set until Books setup, which saves it last.
-        'ledger.switch_over_date' => ['type' => 'date', 'default' => null, 'nullable' => true, 'permission' => 'ledger.setup.manage'],
+        // D46: the first day the school's books are kept here; not set until Books setup, which saves it last, once
+        // (write-once: only the platform owner's ledger:reset-books clears it).
+        'ledger.switch_over_date' => ['type' => 'date', 'default' => null, 'nullable' => true, 'writeOnce' => true, 'permission' => 'ledger.setup.manage'],
     ],
     'switch' => [
         'requires' => [],

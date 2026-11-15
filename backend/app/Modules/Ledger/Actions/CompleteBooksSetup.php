@@ -32,7 +32,8 @@ use Illuminate\Auth\Access\AuthorizationException;
  * commits first (they meet at the financial years' no-overlap constraint, or at the chart's unique code); a
  * switch-over date that is not a first of month, or is before last financial year or more than twelve months ahead; a year start that is not a first of month or a year that does
  * not hold the switch-over date; a blank or missing bank account name (`bank_accounts.<n>`); and more than
- * MAX_BANKS banks. There is no way to redo setup: years are never deleted (O12). Until the accountant confirms,
+ * MAX_BANKS banks. The school cannot redo setup; only the platform owner's ledger:reset-books (ResetBooksSetup), while
+ * nothing is posted, takes it back to before setup. Until the accountant confirms,
  * nothing is written, so the start month is freely changed until then.
  */
 final readonly class CompleteBooksSetup

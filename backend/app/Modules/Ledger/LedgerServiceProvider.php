@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Ledger;
 
+use App\Modules\Ledger\Console\ResetBooksSetupCommand;
 use App\Modules\Ledger\Console\VerifyLedger;
 use App\Modules\Ledger\Contracts\BooksSetup;
 use App\Modules\Ledger\Contracts\ChartAccounts;
@@ -45,7 +46,7 @@ class LedgerServiceProvider extends ServiceProvider
         // An account with posted lines is in use, as a fee head's account is (ArchiveAccount asks every tagged usage).
         $this->app->tag([JournalAccountUsage::class], ChartAccounts::USAGE_TAG);
 
-        $this->commands([VerifyLedger::class]);
+        $this->commands([VerifyLedger::class, ResetBooksSetupCommand::class]);
     }
 
     public function boot(): void
