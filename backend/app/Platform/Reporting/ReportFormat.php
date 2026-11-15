@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\Platform\Reporting;
 
-/** What a report is exported as: an Excel workbook (ExcelWriter) or a PDF (PdfRenderer). */
+use App\Platform\Files\XlsxBytes;
+
+/** What a report is exported as: an Excel workbook (ExcelWriter) or a PDF (PdfRenderer). The value is the extension. */
 enum ReportFormat: string
 {
     case Xlsx = 'xlsx';
@@ -13,7 +15,7 @@ enum ReportFormat: string
     public function mime(): string
     {
         return match ($this) {
-            self::Xlsx => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            self::Xlsx => XlsxBytes::MIME,
             self::Pdf => 'application/pdf',
         };
     }
@@ -25,10 +27,5 @@ enum ReportFormat: string
             self::Xlsx => __('ui.export.xlsx'),
             self::Pdf => __('ui.export.pdf'),
         };
-    }
-
-    public function extension(): string
-    {
-        return $this->value;
     }
 }

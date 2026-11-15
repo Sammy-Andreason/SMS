@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Platform\Reporting;
 
+use App\Platform\Files\XlsxBytes;
 use App\Platform\Money\Money;
 use App\Platform\Reporting\Contracts\Report;
 use App\Platform\Ui\Table\Column;
@@ -15,12 +16,10 @@ use OpenSpout\Common\Entity\Cell\StringCell;
 use OpenSpout\Common\Entity\Row;
 use OpenSpout\Common\Entity\Style\Style;
 use OpenSpout\Writer\XLSX\Writer;
-use RuntimeException;
 
 /**
  * A report as an Excel workbook (fees design 8.2): one sheet, a bold header row of the column labels, then a row per
- * report row, written with openspout's streaming writer to a temporary file, so the rows are never all in memory.
- * Returns the workbook's bytes.
+ * report row, streamed through XlsxBytes, so the rows are never all in memory. Returns the workbook's bytes.
  *
  * A Money cell is a number in ngultrum (14000.5), shown with two decimals and grouped thousands, never the text
  * "Nu. 14,000.50", so a sum over the column works. Text is always a text cell, even one starting with "=": an export
@@ -36,15 +35,10 @@ final class ExcelWriter
      */
     public function write(Report $report, array $params): string
     {
-        $path = tempnam(sys_get_temp_dir(), 'report-');
-        $path = is_string($path) ? $path : throw new RuntimeException('Could not create a temporary file for the export.');
-
-        try {
+        return XlsxBytes::build(function (Writer $writer) use ($report, $params): void {
             $columns = $report->columns();
             $money = (new Style)->withFormat(self::MONEY_FORMAT);
 
-            $writer = new Writer;
-            $writer->openToFile($path);
             $writer->addRow(Row::fromValuesWithStyle(
                 array_map(fn (Column $column): string => __($column->labelKey), $columns),
                 (new Style)->withFontBold(true),
@@ -53,15 +47,7 @@ final class ExcelWriter
             foreach ($report->rows($params) as $row) {
                 $writer->addRow(new Row(array_map(fn (Column $column): Cell => self::cell($row[$column->key] ?? null, $money), $columns)));
             }
-
-            $writer->close();
-
-            $bytes = file_get_contents($path);
-
-            return is_string($bytes) ? $bytes : throw new RuntimeException('Could not read the export back.');
-        } finally {
-            @unlink($path);
-        }
+        });
     }
 
     /** @param  scalar|Money|null  $value */
@@ -69,7 +55,7 @@ final class ExcelWriter
     {
         return match (true) {
             $value instanceof Money => new NumericCell((float) $value->formatPlain(), $money),
-            is_int($value), is_float($value) => new NumericCell($value),
+            ReportValue::isNumber($value) => new NumericCell($value),
             is_bool($value) => new BooleanCell($value),
             $value === null, $value === '' => new EmptyCell(null),
             default => new StringCell((string) $value),

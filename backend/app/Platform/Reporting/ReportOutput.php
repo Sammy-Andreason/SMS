@@ -11,8 +11,8 @@ use App\Platform\Reporting\Contracts\Report;
  * A report as a file's bytes in a format: Excel through ExcelWriter, PDF through PdfRenderer's table view. Used
  * by ExportReport (in the request) and RunReport (in the job), so both give the same file.
  *
- * In the PDF a Money cell is `Nu. 14,000.00` and, like a number, right-aligned; a column holding numbers is
- * right-aligned in its header too. More than six columns print landscape.
+ * In the PDF a Money cell is `Nu. 14,000.00` and, like a number, right-aligned; a column whose first value is a
+ * number is right-aligned in its header too. More than six columns print landscape.
  */
 final readonly class ReportOutput
 {
@@ -40,7 +40,7 @@ final readonly class ReportOutput
     {
         $title = trim((string) preg_replace('/[\p{Cc}\p{Cf}]/u', '', str_replace(['/', '\\'], '_', mb_scrub(__($report->title()), 'UTF-8'))));
 
-        return ($title === '' ? 'report' : $title).'.'.$format->extension();
+        return ($title === '' ? 'report' : $title).'.'.$format->value;
     }
 
     /**
@@ -49,23 +49,25 @@ final readonly class ReportOutput
     private function pdf(Report $report, array $params, ?string $printedBy): string
     {
         $columns = $report->columns();
-        $numeric = array_fill(0, count($columns), false);
+        // Per column: whether its first value that is not null is a number.
+        $numeric = [];
         $rows = [];
 
         foreach ($report->rows($params) as $row) {
             $cells = [];
             foreach ($columns as $i => $column) {
                 $value = $row[$column->key] ?? null;
-                $isNumber = $value instanceof Money || is_int($value) || is_float($value);
-                $numeric[$i] = $numeric[$i] || $isNumber;
-                $cells[] = [self::text($value), $isNumber];
+                if ($value !== null) {
+                    $numeric[$i] ??= ReportValue::isNumber($value);
+                }
+                $cells[] = [self::text($value), ReportValue::isNumber($value)];
             }
             $rows[] = $cells;
         }
 
         $headers = [];
         foreach ($columns as $i => $column) {
-            $headers[] = [__($column->labelKey), $numeric[$i]];
+            $headers[] = [__($column->labelKey), $numeric[$i] ?? false];
         }
 
         return $this->pdf->render('reporting::pdf.table', [

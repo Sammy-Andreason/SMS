@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\People\Import;
 
 use App\Modules\People\GuardianRole;
+use App\Platform\Files\XlsxBytes;
 use OpenSpout\Common\Entity\Row;
 use OpenSpout\Common\Entity\Style\Style;
 use OpenSpout\Writer\XLSX\Writer;
@@ -63,21 +64,12 @@ final class ImportTemplate
 
     public static function download(): StreamedResponse
     {
-        $path = tempnam(sys_get_temp_dir(), 'student-import-template-');
-        $path = is_string($path) ? $path : throw new \RuntimeException('Could not create a temporary file for the template.');
-
-        try {
-            $writer = new Writer;
-            $writer->openToFile($path);
+        $bytes = XlsxBytes::build(function (Writer $writer): void {
             $writer->addRow(Row::fromValuesWithStyle(self::columns(), (new Style)->withFontBold(true)));
-            $writer->close();
-            $bytes = (string) file_get_contents($path);
-        } finally {
-            @unlink($path);
-        }
+        });
 
         return response()->streamDownload(function () use ($bytes): void {
             echo $bytes;
-        }, self::FILENAME, ['Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet']);
+        }, self::FILENAME, ['Content-Type' => XlsxBytes::MIME]);
     }
 }
