@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Support;
 
+use App\Platform\Approvals\ApprovalGuard;
 use App\Platform\Modules\ModuleManifest;
 use App\Platform\Tenancy\Jobs\PlatformJob;
 use App\Platform\Tenancy\Jobs\SchoolJob;
@@ -511,6 +512,54 @@ final class ArchitectureRules
 
             foreach ($file->floatUses() as $use) {
                 $problems[] = "{$file->path}:{$use['line']} uses {$use['what']}";
+            }
+        }
+
+        return $problems;
+    }
+
+    /**
+     * Outside Platform\Money, `->chhetrum` is read only to cast, query or store it, never as an operand of arithmetic
+     * (Phase A review M8): sums, splits and rates go through Money, whose arithmetic detects overflow and rounds
+     * by its rules. Covers every path, not only MONEY_PATHS: a Fees Action or Query is outside those.
+     *
+     * @param  list<SourceFile>  $files
+     * @return list<string>
+     */
+    public static function chhetrumArithmetic(array $files): array
+    {
+        $problems = [];
+
+        foreach ($files as $file) {
+            if (str_starts_with($file->path, 'app/Platform/Money/')) {
+                continue;
+            }
+
+            foreach ($file->chhetrumArithmetic() as $line) {
+                $problems[] = "{$file->path}:{$line} does arithmetic on ->chhetrum";
+            }
+        }
+
+        return $problems;
+    }
+
+    /**
+     * A class that writes a decision (`decided_by_user_id`) references ApprovalGuard (ARCHITECTURE 3.13): the
+     * database keeps a decided row as it was ({table}_decided), but only the guard can say who may decide it.
+     *
+     * @param  list<SourceFile>  $files
+     * @return list<string>
+     */
+    public static function decisionsWithoutGuard(array $files): array
+    {
+        $problems = [];
+
+        foreach ($files as $file) {
+            $writes = $file->decisionWrites();
+            $guarded = in_array(ApprovalGuard::class, array_column($file->references(), 'name'), true);
+
+            if ($writes !== [] && ! $guarded) {
+                $problems[] = "{$file->path}:{$writes[0]} writes decided_by_user_id without ApprovalGuard";
             }
         }
 

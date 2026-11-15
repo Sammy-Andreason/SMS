@@ -759,6 +759,36 @@ it('bans float in the money namespaces', function (): void {
     ]))->toBe([]);
 });
 
+it('never does arithmetic on ->chhetrum outside Platform\\Money', function (): void {
+    expect(ArchitectureRules::chhetrumArithmetic(appFiles()))->toBe([]);
+
+    // Each operator, either side, and the compound assignments; reading it (a cast, a query, a writer) is fine.
+    $caught = ArchitectureRules::chhetrumArithmetic([
+        SourceFile::snippet('app/Modules/Fees/Actions/A.php', 'namespace App\Modules\Fees\Actions; class A { function f($a, $b, int $t): mixed { $t += $a->chhetrum; $t -= $b?->chhetrum; return [$a->chhetrum + 1, 2 - $b->chhetrum, $a->chhetrum * 3, $a->chhetrum % 7, -$a->chhetrum, $a->chhetrum / 2, $a->chhetrum ** 2]; } }'),
+        SourceFile::snippet('app/Modules/Fees/Queries/Ok.php', 'namespace App\Modules\Fees\Queries; class Ok { function f($a): mixed { return [\DB::table("x")->where("amount", ">", $a->chhetrum), (string) $a->chhetrum, [$a->chhetrum], $a->chhetrum === 0, $a->chhetrum > 5]; } }'),
+        SourceFile::snippet('app/Platform/Money/Money.php', 'namespace App\Platform\Money; class Money { function plus(self $o): int { return $this->chhetrum + $o->chhetrum; } }'),
+    ]);
+
+    expect($caught)->toBe(array_fill(0, 9, 'app/Modules/Fees/Actions/A.php:1 does arithmetic on ->chhetrum'));
+});
+
+it('makes every class that writes a decision use ApprovalGuard', function (): void {
+    expect(ArchitectureRules::decisionsWithoutGuard(appFiles()))->toBe([]);
+
+    $caught = ArchitectureRules::decisionsWithoutGuard([
+        SourceFile::snippet('app/Modules/Fees/Actions/ApproveA.php', 'namespace App\Modules\Fees\Actions; class ApproveA { function f($d, $u) { $d->forceFill(["decision" => "approved", "decided_by_user_id" => $u])->save(); } }'),
+        SourceFile::snippet('app/Modules/Fees/Actions/ApproveB.php', 'namespace App\Modules\Fees\Actions; class ApproveB { function f($d, $u) { $d->decided_by_user_id = $u; } }'),
+        SourceFile::snippet('app/Modules/Fees/Actions/ApproveOk.php', 'namespace App\Modules\Fees\Actions; use App\Platform\Approvals\ApprovalGuard; class ApproveOk { function __construct(private ApprovalGuard $g) {} function f($d, $u) { $this->g->assertMayDecide($d); $d->decided_by_user_id = $u; } }'),
+        // Reading it, or naming it in a list, writes nothing.
+        SourceFile::snippet('app/Modules/Fees/Queries/Ok.php', 'namespace App\Modules\Fees\Queries; class Ok { function f($d) { return [$d->decided_by_user_id, ["decided_by_user_id"], $d->where("decided_by_user_id", 1)]; } }'),
+    ]);
+
+    expect($caught)->toBe([
+        'app/Modules/Fees/Actions/ApproveA.php:1 writes decided_by_user_id without ApprovalGuard',
+        'app/Modules/Fees/Actions/ApproveB.php:1 writes decided_by_user_id without ApprovalGuard',
+    ]);
+});
+
 it('names the fact purge setting only in BlueprintMacros and the test support helpers', function (): void {
     // Built here, so this file does not name them itself: the setting, and the constant that holds it.
     $names = ['sms.'.'purge_facts', 'PURGE_'.'FACTS'];

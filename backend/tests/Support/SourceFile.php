@@ -399,6 +399,68 @@ final class SourceFile
         return $uses;
     }
 
+    /**
+     * Lines where a `->chhetrum` (or `?->chhetrum`) read is an operand of arithmetic: `+ - * / % **`, their compound
+     * assignments, or a unary minus. Comparing, casting, passing or storing it is not arithmetic.
+     *
+     * @return list<int>
+     */
+    public function chhetrumArithmetic(): array
+    {
+        $isChhetrum = fn (Node $node): bool => ($node instanceof Node\Expr\PropertyFetch || $node instanceof Node\Expr\NullsafePropertyFetch)
+            && $node->name instanceof Identifier && $node->name->name === 'chhetrum';
+        $arithmetic = [
+            Node\Expr\BinaryOp\Plus::class, Node\Expr\BinaryOp\Minus::class, Node\Expr\BinaryOp\Mul::class,
+            Node\Expr\BinaryOp\Div::class, Node\Expr\BinaryOp\Mod::class, Node\Expr\BinaryOp\Pow::class,
+        ];
+        $assigning = [
+            Node\Expr\AssignOp\Plus::class, Node\Expr\AssignOp\Minus::class, Node\Expr\AssignOp\Mul::class,
+            Node\Expr\AssignOp\Div::class, Node\Expr\AssignOp\Mod::class, Node\Expr\AssignOp\Pow::class,
+        ];
+        $lines = [];
+
+        foreach ($this->find(Node::class) as $node) {
+            $operands = match (true) {
+                $node instanceof Node\Expr\BinaryOp && in_array($node::class, $arithmetic, true) => [$node->left, $node->right],
+                $node instanceof Node\Expr\AssignOp && in_array($node::class, $assigning, true) => [$node->var, $node->expr],
+                $node instanceof Node\Expr\UnaryMinus => [$node->expr],
+                default => [],
+            };
+
+            if (array_filter($operands, $isChhetrum) !== []) {
+                $lines[] = $node->getStartLine();
+            }
+        }
+
+        return $lines;
+    }
+
+    /**
+     * Lines that write `decided_by_user_id`: an array item keyed by it (forceFill, update, create) or an assignment
+     * to the property. Reading it, or naming it in a list, is not a write.
+     *
+     * @return list<int>
+     */
+    public function decisionWrites(): array
+    {
+        $lines = [];
+
+        foreach ($this->find(Node::class) as $node) {
+            $writes = match (true) {
+                $node instanceof Node\ArrayItem => $node->key instanceof String_ && $node->key->value === 'decided_by_user_id',
+                $node instanceof Node\Expr\Assign => ($node->var instanceof Node\Expr\PropertyFetch || $node->var instanceof Node\Expr\NullsafePropertyFetch)
+                    && $node->var->name instanceof Identifier && $node->var->name->name === 'decided_by_user_id',
+                default => false,
+            };
+
+            if ($writes) {
+                $lines[] = $node->getStartLine();
+            }
+        }
+
+        return $lines;
+    }
+
     /** `sqrt() as a callable` when a callable-taking call is handed a banned function's name as a string literal. */
     private static function floatCallable(FuncCall $call): ?string
     {
