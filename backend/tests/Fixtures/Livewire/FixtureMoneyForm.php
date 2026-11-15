@@ -15,9 +15,17 @@ class FixtureMoneyForm extends Component
 
     public string $amount = '';
 
+    public int $count = 3;
+
     public function save(): void
     {
         $this->handleFieldErrors(fn () => app(RecordFixtureAmount::class)->handle($this->money('amount')));
+    }
+
+    /** Reads the money field from another property, for the kit test of a misnamed or non-string one. */
+    public function saveFrom(string $property): void
+    {
+        $this->handleFieldErrors(fn () => app(RecordFixtureAmount::class)->handle($this->money($property)));
     }
 
     public function render(): string

@@ -54,3 +54,7 @@ it('renders the money field as a decimal text input in ngultrum, bound with wire
         ->toContain('aria-describedby="amount-hint"')
         ->toContain('required');
 });
+
+it('treats a missing or non-string money property as a programming error, not a blank amount', function (string $property): void {
+    expect(fn () => Livewire::test(FixtureMoneyForm::class)->call('saveFrom', $property))->toThrow(LogicException::class);
+})->with(['missing' => ['nope'], 'an int' => ['count']]);

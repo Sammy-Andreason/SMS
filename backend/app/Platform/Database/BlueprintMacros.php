@@ -286,9 +286,11 @@ final class BlueprintMacros
                 throw new InvalidArgumentException("A money column is named amount or *_amount, not [{$column}].");
             }
 
+            // The column first: on an existing table (Schema::table) its CHECK can only name a column already added.
+            $definition = $this->bigInteger($column);
             $this->checkConstraint("{$column}_sign", "\"{$column}\" ".($positive ? '> 0' : '>= 0'));
 
-            return $this->bigInteger($column);
+            return $definition;
         });
 
         // A named CHECK on the table. $expression is SQL written in the migration, never user input.

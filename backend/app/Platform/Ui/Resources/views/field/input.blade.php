@@ -1,4 +1,4 @@
-@props(['name', 'label', 'type' => 'text', 'hint' => null, 'required' => false, 'full' => false, 'prefix' => null, 'inputClass' => null])
+@props(['name', 'label', 'type' => 'text', 'hint' => null, 'required' => false, 'full' => false, 'prefix' => null, 'inputClass' => ''])
 {{--
     One text-like input (text, email, date, tel) in its frame. The field.text/email/date/phone/money wrappers set the
     type. $prefix is shown before the input and hidden from screen readers (the label names the unit); $inputClass is
@@ -10,7 +10,7 @@
         <div class="flex items-center gap-2">
             <span class="ui-hint" aria-hidden="true">{{ $prefix }}</span>
     @endif
-    <input type="{{ $type }}" id="{{ $field->id }}" @class(['ui-input', $inputClass => $inputClass !== null]) wire:model="{{ $name }}"
+    <input type="{{ $type }}" id="{{ $field->id }}" @class(['ui-input', $inputClass => $inputClass !== '']) wire:model="{{ $name }}"
         @required($required)
         @if ($field->invalid) aria-invalid="true" @endif
         @if ($field->describedBy !== null) aria-describedby="{{ $field->describedBy }}" @endif

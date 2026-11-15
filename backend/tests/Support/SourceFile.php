@@ -30,10 +30,16 @@ final class SourceFile
 {
     /** Functions that return a float, or (settype) can make one. */
     private const array FLOAT_FUNCTIONS = [
-        'floatval', 'doubleval', 'settype', 'round', 'floor', 'ceil', 'fdiv', 'fmod', 'number_format', 'pow', 'sqrt',
+        'floatval', 'doubleval', 'settype', 'round', 'floor', 'ceil', 'fdiv', 'fmod', 'fpow', 'number_format', 'pow', 'sqrt',
         'exp', 'expm1', 'log', 'log10', 'log1p', 'pi', 'hypot', 'sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'atan2',
         'sinh', 'cosh', 'tanh', 'asinh', 'acosh', 'atanh', 'deg2rad', 'rad2deg', 'lcg_value', 'microtime',
         'array_sum', 'array_product',
+    ];
+
+    /** Functions that call a callable they are given, which may be a banned function's name as a string. */
+    private const array CALLABLE_TAKERS = [
+        'call_user_func', 'call_user_func_array', 'forward_static_call', 'forward_static_call_array', 'array_map',
+        'array_filter', 'array_reduce', 'array_walk', 'array_walk_recursive', 'usort', 'uasort', 'uksort', 'iterator_apply',
     ];
 
     /** @var list<Node>|null */
@@ -360,8 +366,10 @@ final class SourceFile
      * The ways a float enters the code that the syntax tree shows: a `float` type (on a property, parameter or
      * return), a `(float)` cast, a float literal, `/` and `/=`, `**` and `**=` (a negative power is a float), the
      * functions and constants that give one, and any call through a variable function name (`$f = 'round'`).
-     * `is_float()` is allowed: it only asks. Not complete by construction: arithmetic on numeric-string operands
-     * (`'1' / '3'`) looks like any other expression here, and PHPStan's types are what catch it.
+     * A banned function handed by name to call_user_func, array_map, usort and the like counts too. `is_float()` is
+     * allowed: it only asks. Not complete by construction: arithmetic on numeric-string operands (`'1' / '3'`) looks
+     * like any other expression here, and PHPStan's types are what catch it; nor can the tree tell that
+     * `abs(PHP_INT_MIN)` is a float (Money guards that case itself).
      *
      * @return list<array{what: string, line: int}>
      */
@@ -378,6 +386,7 @@ final class SourceFile
                 $node instanceof Node\Expr\BinaryOp\Pow, $node instanceof Node\Expr\AssignOp\Pow => 'a power',
                 $node instanceof FuncCall && ! $node->name instanceof Name => 'a call through a variable function name',
                 $node instanceof FuncCall && in_array(strtolower($node->name->getLast()), self::FLOAT_FUNCTIONS, true) => $node->name->getLast().'()',
+                $node instanceof FuncCall && in_array(strtolower($node->name->getLast()), self::CALLABLE_TAKERS, true) => self::floatCallable($node),
                 $node instanceof Node\Expr\ConstFetch && self::isFloatConstant($node->name->getLast()) => 'the '.$node->name->getLast().' constant',
                 default => null,
             };
@@ -388,6 +397,18 @@ final class SourceFile
         }
 
         return $uses;
+    }
+
+    /** `sqrt() as a callable` when a callable-taking call is handed a banned function's name as a string literal. */
+    private static function floatCallable(FuncCall $call): ?string
+    {
+        foreach ($call->getArgs() as $arg) {
+            if ($arg->value instanceof String_ && in_array(strtolower($arg->value->value), self::FLOAT_FUNCTIONS, true)) {
+                return $arg->value->value.'() as a callable';
+            }
+        }
+
+        return null;
     }
 
     private static function isFloatConstant(string $name): bool

@@ -81,7 +81,9 @@ final readonly class Money
         $total = 0;
 
         foreach ($amounts as $amount) {
-            $total += $amount->chhetrum; // a float from the first overflow on, so one check at the end is enough
+            // A float from the first overflow on, so one check at the end is enough. Fail-safe: an overflow part-way
+            // is refused even if later negative amounts would bring the total back within range.
+            $total += $amount->chhetrum;
         }
 
         return new self(self::checked($total));

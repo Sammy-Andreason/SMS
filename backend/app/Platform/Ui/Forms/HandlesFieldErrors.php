@@ -10,6 +10,7 @@ use App\Platform\Money\Money;
 use App\Platform\Tenancy\CurrentSchool;
 use Closure;
 use Illuminate\Support\Str;
+use LogicException;
 
 /** For a Livewire component whose form calls a module Action: the Action's FieldError shows under its field. */
 trait HandlesFieldErrors
@@ -75,8 +76,12 @@ trait HandlesFieldErrors
     protected function money(string $property): Money
     {
         $typed = data_get($this, $property);
-        // trim()'s default list without the NUL byte.
-        $typed = is_string($typed) ? trim($typed, " \t\n\r\x0B") : '';
+
+        if (! is_string($typed)) { // a misnamed or non-string property is the screen's mistake, not a blank amount
+            throw new LogicException("The money field [{$property}] is not a string property of this screen.");
+        }
+
+        $typed = trim($typed, " \t\n\r\x0B"); // trim()'s default list without the NUL byte
 
         if ($typed === '') {
             throw new FieldError($property, 'ui.money.required');

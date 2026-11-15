@@ -63,4 +63,11 @@ it('names a money column amount or *_amount', function (): void {
 
     expect($sql)->toContain('"unit_amount" bigint not null')
         ->toContain('add constraint "things_unit_amount_sign" check ("unit_amount" > 0)');
+
+    // On an existing table (Schema::table) the column must be added before its CHECK can name it.
+    $column = strpos($sql, 'add column "unit_amount"');
+    $check = strpos($sql, 'add constraint "things_unit_amount_sign"');
+    expect($column)->toBeInt()
+        ->and($check)->toBeInt()
+        ->and($column < $check)->toBeTrue($sql);
 });
