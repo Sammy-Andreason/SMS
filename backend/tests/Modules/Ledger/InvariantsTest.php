@@ -7,12 +7,14 @@ use App\Modules\Ledger\Actions\ArchiveAccount;
 use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Actions\CreateFiscalYear;
 use App\Modules\Ledger\Actions\ReopenPeriod;
+use App\Modules\Ledger\Contracts\AccountType;
 use App\Modules\Ledger\Contracts\PartyKind;
 use App\Modules\Ledger\JournalKind;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\Models\FiscalYear;
 use App\Modules\Ledger\Models\Journal;
 use App\Modules\Ledger\Models\JournalLine;
+use App\Modules\Ledger\Models\LedgerAccount;
 use App\Modules\Ledger\Queries\Schema\JournalTriggers;
 use App\Platform\Authorization\Role;
 use App\Platform\Identity\Models\User;
@@ -298,6 +300,27 @@ it('rejects a line on a group, archived or other-school account', function (): v
     expectViolation(fn () => lineOf($journal, 1, '1010', 100, 0, ['account_id' => $otherCash]), 'journal_lines_school_id_account_id_foreign');
 
     expect(JournalLine::query()->count())->toBe(0);
+});
+
+it('keeps a posted account as it was posted', function (): void {
+    [$january] = booksOf(School::factory()->create());
+    balancedJournalIn($january);
+    $cash = fn (): LedgerAccount => LedgerChart::account('1010');
+
+    // Lines on it: its type, postability and party kind stay, and it is not archived, even by a write round the Action.
+    expectViolation(fn () => $cash()->forceFill(['is_postable' => false])->save(), 'ledger_accounts_posted');
+    expectViolation(fn () => $cash()->forceFill(['type' => AccountType::Liability])->save(), 'ledger_accounts_posted');
+    expectViolation(fn () => $cash()->forceFill(['is_control' => true, 'party_kind' => PartyKind::Student])->save(), 'ledger_accounts_posted');
+    expectViolation(fn () => $cash()->forceFill(['archived_at' => now()])->save(), 'ledger_accounts_posted');
+
+    // Its name and code may change; an account never posted to changes freely.
+    $cash()->forceFill(['name' => 'Cash in the office', 'code' => '1011'])->save();
+    LedgerChart::account('1400')->forceFill(['is_postable' => false, 'type' => AccountType::Liability])->save();
+    LedgerChart::account('1300')->forceFill(['archived_at' => now()])->save();
+
+    expect(LedgerChart::account('1011')->name)->toBe('Cash in the office')
+        ->and(LedgerChart::account('1011')->is_postable)->toBeTrue()
+        ->and(LedgerChart::account('1400')->is_postable)->toBeFalse();
 });
 
 it('rejects a receivable line with no student', function (): void {

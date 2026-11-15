@@ -18,7 +18,11 @@ use Illuminate\Support\Facades\DB;
  */
 final class JournalTriggers
 {
-    /** The deferred check that a journal's lines balance and add up to its total (linesSumTo on journal_lines). */
+    /**
+     * The deferred check that a journal has two lines or more, that balance and add up to its total (linesSumTo on
+     * journal_lines). The Poster sets it immediate after writing its lines, then deferred again, so a second posting
+     * in the same transaction is checked at its own call too.
+     */
     public const string BALANCE = 'journal_lines_sum';
 
     /**
@@ -82,11 +86,35 @@ final class JournalTriggers
             end');
     }
 
-    /** The function $name and its BEFORE INSERT row trigger on $table (`create or replace`: migrate:fresh keeps functions). */
-    private static function create(string $table, string $name, string $body): void
+    /**
+     * BEFORE UPDATE on ledger_accounts: an account with journal lines keeps the type, postability and party kind its
+     * lines were posted under, and is not archived (ArchiveAccount refuses first, with its own message; this holds
+     * for any write). Its name and code may change.
+     */
+    public static function createPostedAccountGuard(): void
+    {
+        self::create('ledger_accounts', 'ledger_accounts_posted', '
+            begin
+                if (new.type is distinct from old.type or new.is_postable is distinct from old.is_postable
+                        or new.party_kind is distinct from old.party_kind or (old.archived_at is null and new.archived_at is not null))
+                    and exists (select 1 from journal_lines l where l.school_id = old.school_id and l.account_id = old.id) then
+                    '.BlueprintMacros::raiseFor('ledger_accounts_posted: an account with journal lines keeps its type, postability and party kind, and is not archived', 'check_violation').'
+                end if;
+                return new;
+            end', 'before update');
+    }
+
+    /** Removes createPostedAccountGuard's trigger (for the migration's down()). */
+    public static function dropPostedAccountGuard(): void
+    {
+        DB::statement('drop trigger if exists "ledger_accounts_posted" on "ledger_accounts"');
+    }
+
+    /** The function $name and its $timing row trigger on $table (`create or replace`: migrate:fresh keeps functions). */
+    private static function create(string $table, string $name, string $body, string $timing = 'before insert'): void
     {
         DB::statement("create or replace function \"{$name}\"() returns trigger language plpgsql as \$body\${$body}\$body\$");
         DB::statement("drop trigger if exists \"{$name}\" on \"{$table}\"");
-        DB::statement("create trigger \"{$name}\" before insert on \"{$table}\" for each row execute function \"{$name}\"()");
+        DB::statement("create trigger \"{$name}\" {$timing} on \"{$table}\" for each row execute function \"{$name}\"()");
     }
 }

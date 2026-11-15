@@ -13,8 +13,9 @@ return new class extends Migration
     /**
      * The lines of a posted journal (ARCHITECTURE 4.1; Fact, insert-only). A line has one side, never negative. A
      * journal has at least two lines, its debits equal its credits and both its total (journal_lines_sum, deferred;
-     * the Poster sets it immediate). The journal_lines_account trigger keeps lines on postable, live accounts with
-     * the party their account needs; the composite foreign key keeps them on the school's own chart.
+     * the Poster sets it immediate after its lines, then deferred again). The journal_lines_account trigger keeps
+     * lines on postable, live accounts with the party their account needs; the composite foreign key keeps them on
+     * the school's own chart.
      */
     public function up(): void
     {
