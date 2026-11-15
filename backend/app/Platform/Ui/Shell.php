@@ -10,6 +10,7 @@ use App\Platform\Authorization\Role;
 use App\Platform\Identity\Models\User;
 use App\Platform\Identity\StaffSchools;
 use App\Platform\Tenancy\CurrentSchool;
+use App\Platform\Tenancy\SchoolLogo;
 use Illuminate\Http\Request;
 use LogicException;
 
@@ -52,7 +53,7 @@ final readonly class Shell
 
         return new ShellView(
             school: $school,
-            logoUrl: $school->logo_path === null || $school->logo_path === '' ? null : asset($school->logo_path),
+            logoUrl: SchoolLogo::url($school),
             schoolInitials: self::initials($school->name),
             items: $items,
             personName: $person,

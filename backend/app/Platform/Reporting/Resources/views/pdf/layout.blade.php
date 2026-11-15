@@ -28,12 +28,7 @@
 </head>
 <body>
     <div class="footer">
-        {{ $school }} &middot; {{ $title }} &middot; {{ $period }} &middot;
-        @if ($printedBy !== null)
-            {{ __('reports.pdf.printed_by', ['at' => $printedAt, 'name' => $printedBy]) }}
-        @else
-            {{ __('reports.pdf.printed', ['at' => $printedAt]) }}
-        @endif
+        {{ $school }} &middot; {{ $title }} &middot; {{ $period }} &middot; {{ $printed }}
     </div>
 
     <table class="masthead">
@@ -45,12 +40,7 @@
                 <div class="school">{{ $school }}</div>
                 <h1>{{ $title }}</h1>
                 <div class="meta">
-                    {{ __('reports.pdf.period', ['period' => $period]) }} &middot;
-                    @if ($printedBy !== null)
-                        {{ __('reports.pdf.printed_by', ['at' => $printedAt, 'name' => $printedBy]) }}
-                    @else
-                        {{ __('reports.pdf.printed', ['at' => $printedAt]) }}
-                    @endif
+                    {{ __('reports.pdf.period', ['period' => $period]) }} &middot; {{ $printed }}
                 </div>
             </td>
         </tr>

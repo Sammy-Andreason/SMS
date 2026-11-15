@@ -7,9 +7,9 @@ namespace App\Platform\Reporting;
 use App\Platform\Identity\Models\User;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
+use App\Platform\Tenancy\SchoolLogo;
 use Dompdf\Dompdf;
 use Dompdf\Options;
-use finfo;
 use Illuminate\Support\Facades\Auth;
 use InvalidArgumentException;
 use RuntimeException;
@@ -20,7 +20,7 @@ use RuntimeException;
  *
  * Every PDF carries the school's name and logo, the title, the period, the time printed (the school's wall clock)
  * and who printed it: $data must give `title` and `period` (text, already translated); the renderer adds `school`,
- * `logo`, `printedAt` and `printedBy` for the layout. `printedBy` is the signed-in user's name unless $data names
+ * `logo` (SchoolLogo::dataUri) and `printed` ("Printed 10 Mar 2026, 14:30 by Karma Choden") for the layout. `printedBy` is the signed-in user's name unless $data names
  * one, as a queued job must (nobody is signed in to a worker). The layout repeats them in a footer on every page,
  * with the page number; a table's header row repeats on every page too.
  *
@@ -33,9 +33,6 @@ final readonly class PdfRenderer
 {
     /** How the time printed is shown, in the school's time zone: 10 Mar 2026, 14:30. */
     public const string PRINTED_FORMAT = 'j M Y, H:i';
-
-    /** The logo types embedded. */
-    private const array LOGO_TYPES = ['image/png', 'image/jpeg'];
 
     public function __construct(private CurrentSchool $school, private SchoolClock $clock) {}
 
@@ -60,12 +57,14 @@ final readonly class PdfRenderer
             $printedBy = $user instanceof User ? $user->display_name : null;
         }
 
+        $school = $this->school->require();
+        $at = $this->clock->local($this->clock->now())->format(self::PRINTED_FORMAT);
+
         $html = view($view, [
             ...$data,
-            'school' => $this->school->require()->name,
-            'logo' => $this->logoDataUri(),
-            'printedAt' => $this->clock->local($this->clock->now())->format(self::PRINTED_FORMAT),
-            'printedBy' => $printedBy,
+            'school' => $school->name,
+            'logo' => SchoolLogo::dataUri($school),
+            'printed' => $printedBy === null ? __('reports.pdf.printed', ['at' => $at]) : __('reports.pdf.printed_by', ['at' => $at, 'name' => $printedBy]),
         ])->render();
 
         $options = new Options;
@@ -85,28 +84,5 @@ final readonly class PdfRenderer
         $canvas->page_text($canvas->get_width() - 110, $canvas->get_height() - 28, __('reports.pdf.page'), $font, 7, [0.4, 0.4, 0.4]);
 
         return (string) $dompdf->output();
-    }
-
-    /**
-     * The school's logo (schools.logo_path, under the public directory) as a data URI, or null when it has none,
-     * it is not a PNG or JPEG, or the path leads out of the public directory or off the server.
-     */
-    public function logoDataUri(): ?string
-    {
-        $path = $this->school->require()->logo_path;
-        if ($path === null || $path === '' || str_contains($path, '://')) {
-            return null;
-        }
-
-        $public = realpath(public_path());
-        $file = realpath(public_path($path));
-        if ($public === false || $file === false || ! str_starts_with($file, $public.DIRECTORY_SEPARATOR) || ! is_file($file)) {
-            return null;
-        }
-
-        $bytes = file_get_contents($file);
-        $mime = is_string($bytes) && $bytes !== '' ? (new finfo(FILEINFO_MIME_TYPE))->buffer($bytes) : false;
-
-        return is_string($bytes) && in_array($mime, self::LOGO_TYPES, true) ? "data:{$mime};base64,".base64_encode($bytes) : null;
     }
 }

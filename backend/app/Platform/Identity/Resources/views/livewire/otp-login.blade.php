@@ -1,7 +1,7 @@
 <div class="flex flex-col gap-5">
     <div class="flex items-center gap-3">
-        @if ($school !== null && $school->logo_path)
-            <img src="{{ asset($school->logo_path) }}" alt="{{ __('ui.shell.logo_alt', ['school' => $school->name]) }}" class="size-12 rounded-full bg-white object-contain">
+        @if ($school !== null && ($logo = \App\Platform\Tenancy\SchoolLogo::url($school)) !== null)
+            <img src="{{ $logo }}" alt="{{ __('ui.shell.logo_alt', ['school' => $school->name]) }}" class="size-12 rounded-full bg-white object-contain">
         @endif
         <div>
             @if ($school !== null)

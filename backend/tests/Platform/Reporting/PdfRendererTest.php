@@ -8,6 +8,7 @@ use App\Platform\Reporting\ReportFormat;
 use App\Platform\Reporting\ReportOutput;
 use App\Platform\Reporting\ReportRegistry;
 use App\Platform\Tenancy\Models\School;
+use App\Platform\Tenancy\SchoolLogo;
 use Illuminate\Support\Carbon;
 use Smalot\PdfParser\Parser;
 use Tests\Fixtures\Reports\FixtureReport;
@@ -95,15 +96,12 @@ it('embeds the school logo from the public directory and never fetches a remote 
     imagepng($image, public_path($logo));
 
     try {
-        ActsInSchool::as(School::factory()->create(['logo_path' => $logo]));
-        $renderer = app(PdfRenderer::class);
-        expect($renderer->logoDataUri())->toStartWith('data:image/png;base64,');
-
-        ActsInSchool::as(School::factory()->create(['logo_path' => '../.env']));
-        expect($renderer->logoDataUri())->toBeNull();
-
-        ActsInSchool::as(School::factory()->create(['logo_path' => 'https://example.com/logo.png']));
-        expect($renderer->logoDataUri())->toBeNull();
+        expect(SchoolLogo::dataUri(School::factory()->make(['logo_path' => $logo])))->toStartWith('data:image/png;base64,')
+            ->and(SchoolLogo::url(School::factory()->make(['logo_path' => $logo])))->toBe(asset($logo))
+            ->and(SchoolLogo::dataUri(School::factory()->make(['logo_path' => '../.env'])))->toBeNull()
+            ->and(SchoolLogo::url(School::factory()->make(['logo_path' => '../.env'])))->toBeNull()
+            ->and(SchoolLogo::dataUri(School::factory()->make(['logo_path' => 'https://example.com/logo.png'])))->toBeNull()
+            ->and(SchoolLogo::url(School::factory()->make(['logo_path' => 'images/missing.png'])))->toBeNull();
     } finally {
         @unlink(public_path($logo));
     }
