@@ -8,6 +8,7 @@ use App\Modules\Fees\FeeBasis;
 use App\Modules\Fees\Models\FeeConcessionType;
 use App\Modules\Fees\Models\FeeHead;
 use App\Modules\Ledger\Actions\ArchiveAccount;
+use App\Modules\Ledger\Actions\ResetBooksSetup;
 use App\Modules\Ledger\Models\LedgerAccount;
 use App\Platform\Authorization\Role;
 use App\Platform\Settings\Actions\SwitchModule;
@@ -94,6 +95,10 @@ it('seeds the default heads on switch-on', function (): void {
 
     // Each head and type was audited as it was made.
     expect(auditTextIn($a, FeeHead::query()->where('code', 'TUI')->sole()->id)[0])->toStartWith('fees.head.created ');
+
+    // And the books can no longer be reset (ledger:reset-books): the heads use the chart's accounts. The start month is
+    // what the start page itself corrects (ruling C1).
+    expect(refusedWith(fn () => app(ResetBooksSetup::class)->handle('A typo before go-live')))->toBe('form|ledger.books.reset.accounts_in_use');
 });
 
 it('sets the fees start month and refuses one before the switch-over date', function (): void {
