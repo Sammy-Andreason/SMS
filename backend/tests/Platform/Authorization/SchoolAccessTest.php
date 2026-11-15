@@ -13,6 +13,7 @@ use App\Platform\Authorization\SchoolAccess;
 use App\Platform\Identity\IdentityBinder;
 use App\Platform\Identity\Models\User;
 use App\Platform\Tenancy\Models\School;
+use Illuminate\Auth\Access\AuthorizationException;
 use Tests\Support\ActsInSchool;
 
 function accessIn(School $school, User $user): AccessContext
@@ -119,4 +120,18 @@ it('must be called with the school as the current school', function (): void {
 
     expect(fn () => app(SchoolAccess::class)->resolve($user, $a))->toThrow(LogicException::class);
     expect(fn () => inSchool($b, fn () => app(SchoolAccess::class)->resolve($user, $a)))->toThrow(LogicException::class);
+});
+
+it('require hands back the request\'s own access when it grants the permission, and refuses anyone else', function (): void {
+    $school = School::factory()->create();
+    $accountant = ActsInSchool::userWithRole($school, Role::Accountant);
+
+    // Nobody signed in (a job, the console): refused.
+    expect(fn () => AccessContext::require('ledger.period.close'))->toThrow(AuthorizationException::class);
+
+    $access = ActsInSchool::signedIn($school, $accountant);
+    expect(AccessContext::require('ledger.period.close'))->toBe($access)
+        ->and(fn () => AccessContext::require('ledger.period.reopen'))->toThrow(AuthorizationException::class);
+
+    ActsInSchool::none();
 });

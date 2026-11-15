@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Platform\Authorization;
 
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\Auth;
 
 /**
@@ -54,6 +55,21 @@ final readonly class AccessContext
         $access = self::current();
 
         return $access !== null && $access->userId === Auth::id() && $access->can($permission);
+    }
+
+    /**
+     * The request's own access when it grants $permission (currentCan), for the Action that then needs who it is;
+     * AuthorizationException otherwise, a job or the console included.
+     */
+    public static function require(string $permission): self
+    {
+        $access = self::current();
+
+        if ($access === null || ! self::currentCan($permission)) {
+            throw new AuthorizationException;
+        }
+
+        return $access;
     }
 
     public function hasAnyRole(): bool

@@ -581,8 +581,8 @@ final class BlueprintMacros
         // The approval columns of a document (ARCHITECTURE 3.13): who submitted it and when, who decided it, when, how
         // (ApprovalDecision) and why. The state lives on the document; ApprovalGuard decides who may decide it. A
         // decision comes with its decider and time, or none of them does (CHECK {table}_decision_complete). Once
-        // decided, the approval columns and $decides (the columns the decision covers) never change, and the maker
-        // never changes once set, and no row is inserted already decided (trigger {table}_decided, compileApprovableDecided).
+        // decided, the approval columns and $decides (the columns the decision covers) never change; the maker never
+        // changes once set; and no row is inserted already decided (trigger {table}_decided, compileApprovableDecided).
         Blueprint::macro('approvable', function (array $decides = []): void {
             /** @var Blueprint $this */
             $this->foreignUuid('submitted_by_user_id')->nullable()->constrained('users')->restrictOnDelete();
