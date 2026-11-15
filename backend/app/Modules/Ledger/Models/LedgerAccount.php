@@ -71,6 +71,17 @@ class LedgerAccount extends Model
     }
 
     /**
+     * Accounts a line may post to: live, and not a group.
+     *
+     * @param  Builder<self>  $query
+     */
+    #[Scope]
+    protected function postable(Builder $query): void
+    {
+        $query->whereNull('archived_at')->where('is_postable', true);
+    }
+
+    /**
      * @return array<string, string>
      */
     protected function casts(): array

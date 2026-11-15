@@ -48,6 +48,17 @@ final class Transactions
     }
 
     /**
+     * Throws NotInTransaction unless the caller holds a transaction of its own: for a call whose writes or locks
+     * must last as long as its caller's document's transaction. $caller names the call in the message.
+     */
+    public static function requireTransaction(string $caller): void
+    {
+        if (! self::inTransaction()) {
+            throw NotInTransaction::make($caller);
+        }
+    }
+
+    /**
      * @template TResult
      *
      * @param  Closure(): TResult  $callback

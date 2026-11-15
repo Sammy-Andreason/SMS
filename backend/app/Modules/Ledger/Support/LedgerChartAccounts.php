@@ -9,7 +9,6 @@ use App\Modules\Ledger\Contracts\AccountType;
 use App\Modules\Ledger\Contracts\ChartAccounts;
 use App\Modules\Ledger\Models\AccountMapping;
 use App\Modules\Ledger\Models\LedgerAccount;
-use App\Platform\Database\NotInTransaction;
 use App\Platform\Database\Transactions;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Str;
@@ -26,40 +25,51 @@ final readonly class LedgerChartAccounts implements ChartAccounts
 
     public function idForMapping(string $key): ?string
     {
-        $id = AccountMapping::query()
-            ->join('ledger_accounts', 'ledger_accounts.id', '=', 'ledger_account_mappings.account_id')
-            ->where('ledger_account_mappings.mapping_key', $key)
-            ->whereNull('ledger_accounts.archived_at')
-            ->value('ledger_account_mappings.account_id');
+        return $this->idsForMappings([$key])[$key] ?? null;
+    }
 
-        return is_string($id) ? $id : null;
+    public function idsForMappings(array $keys): array
+    {
+        $ids = [];
+        foreach (AccountMapping::query()
+            ->join('ledger_accounts', 'ledger_accounts.id', '=', 'ledger_account_mappings.account_id')
+            ->whereIn('ledger_account_mappings.mapping_key', array_values(array_unique($keys)))
+            ->whereNull('ledger_accounts.archived_at')
+            ->get(['ledger_account_mappings.mapping_key', 'ledger_account_mappings.account_id']) as $mapping) {
+            $ids[$mapping->mapping_key] = $mapping->account_id;
+        }
+
+        return $ids;
     }
 
     public function postable(AccountType $type): array
     {
-        return array_values(LedgerAccount::query()->live()->where('is_postable', true)->where('type', $type)->orderBy('code')->get()
+        return array_values(LedgerAccount::query()->postable()->where('type', $type)->orderBy('code')->get()
             ->map(fn (LedgerAccount $account): AccountOption => new AccountOption($account->id, $account->code, $account->name))
             ->all());
     }
 
     public function isPostable(string $accountId, ?AccountType $type = null): bool
     {
-        return Str::isUuid($accountId) && self::postableRow($accountId, $type)->exists();
+        return self::postableRow($accountId, $type)?->exists() ?? false;
     }
 
     public function lockPostable(string $accountId, ?AccountType $type = null): bool
     {
-        if (! Transactions::inTransaction()) {
-            throw NotInTransaction::make('ChartAccounts::lockPostable()');
-        }
+        Transactions::requireTransaction('ChartAccounts::lockPostable()');
 
-        return Str::isUuid($accountId) && self::postableRow($accountId, $type)->sharedLock()->first() !== null;
+        return self::postableRow($accountId, $type)?->sharedLock()->first() !== null;
     }
 
-    /** @return Builder<LedgerAccount> */
-    private static function postableRow(string $accountId, ?AccountType $type): Builder
+    /**
+     * The live postable account $accountId (of $type, when given); null for an id that is no uuid, which no row has.
+     *
+     * @return Builder<LedgerAccount>|null
+     */
+    private static function postableRow(string $accountId, ?AccountType $type): ?Builder
     {
-        return LedgerAccount::query()->live()->whereKey($accountId)->where('is_postable', true)
-            ->when($type !== null, fn (Builder $query) => $query->where('type', $type));
+        return Str::isUuid($accountId)
+            ? LedgerAccount::query()->postable()->whereKey($accountId)->when($type !== null, fn (Builder $query) => $query->where('type', $type))
+            : null;
     }
 }

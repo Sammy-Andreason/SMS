@@ -15,14 +15,15 @@ use Illuminate\Support\Facades\DB;
  */
 final class ConstraintMode
 {
-    /** Runs the check now, for every journal written so far in the transaction. */
-    public static function immediate(): void
+    /**
+     * Runs the balance check now, for every journal written so far in the transaction, and defers it again, in one
+     * round trip; with $all, every deferred constraint, as a commit would run them (the tests' runDeferredChecks). A
+     * failing check throws its QueryException there (PostgreSQL then leaves the mode as it was).
+     */
+    public static function check(bool $all = false): void
     {
-        DB::statement('set constraints '.JournalTriggers::BALANCE.' immediate');
-    }
-
-    public static function deferred(): void
-    {
-        DB::statement('set constraints '.JournalTriggers::BALANCE.' deferred');
+        DB::unprepared($all
+            ? 'set constraints all immediate; set constraints all deferred'
+            : 'set constraints '.JournalTriggers::BALANCE.' immediate; set constraints '.JournalTriggers::BALANCE.' deferred');
     }
 }

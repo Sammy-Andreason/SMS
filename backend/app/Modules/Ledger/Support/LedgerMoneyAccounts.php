@@ -30,7 +30,7 @@ final readonly class LedgerMoneyAccounts implements MoneyAccounts
     /** @return Builder<LedgerAccount> */
     private static function money(?MoneyKind $kind): Builder
     {
-        return LedgerAccount::query()->live()->where('is_postable', true)->whereNotNull('money_kind')
+        return LedgerAccount::query()->postable()->whereNotNull('money_kind')
             ->when($kind !== null, fn (Builder $query) => $query->where('money_kind', $kind));
     }
 }

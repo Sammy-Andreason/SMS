@@ -9,10 +9,4 @@ enum Side
 {
     case Debit;
     case Credit;
-
-    /** The other side, which a reversal posts a line to. */
-    public function opposite(): self
-    {
-        return $this === self::Debit ? self::Credit : self::Debit;
-    }
 }

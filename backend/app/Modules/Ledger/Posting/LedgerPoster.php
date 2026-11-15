@@ -7,6 +7,7 @@ namespace App\Modules\Ledger\Posting;
 use App\Modules\Ledger\Contracts\AccountRef;
 use App\Modules\Ledger\Contracts\ChartAccounts;
 use App\Modules\Ledger\Contracts\JournalRef;
+use App\Modules\Ledger\Contracts\Periods;
 use App\Modules\Ledger\Contracts\Poster;
 use App\Modules\Ledger\Contracts\PostingLine;
 use App\Modules\Ledger\Contracts\PostingRefused;
@@ -16,9 +17,8 @@ use App\Modules\Ledger\JournalKind;
 use App\Modules\Ledger\Models\Journal;
 use App\Modules\Ledger\Models\JournalLine;
 use App\Modules\Ledger\Queries\ConstraintMode;
-use App\Modules\Ledger\Support\LedgerPeriods;
+use App\Modules\Ledger\Support\PeriodLock;
 use App\Platform\Authorization\AccessContext;
-use App\Platform\Database\NotInTransaction;
 use App\Platform\Database\Transactions;
 use App\Platform\Database\Violation;
 use App\Platform\Money\Money;
@@ -48,7 +48,7 @@ final readonly class LedgerPoster implements Poster
 
     public function __construct(
         private ChartAccounts $chart,
-        private LedgerPeriods $periods,
+        private Periods $periods,
         private Numbering $numbering,
         private Settings $settings,
         private SchoolClock $clock,
@@ -61,9 +61,7 @@ final readonly class LedgerPoster implements Poster
 
     public function reverse(JournalRef $journal, ?CarbonImmutable $entryDate, string $reason, string $sourceEvent): JournalRef
     {
-        if (! Transactions::inTransaction()) {
-            throw NotInTransaction::make('Poster::reverse()');
-        }
+        Transactions::requireTransaction('Poster::reverse()');
 
         $reason = trim($reason);
         if ($reason === '') {
@@ -83,10 +81,11 @@ final readonly class LedgerPoster implements Poster
 
         $mirror = [];
         foreach ($original->lines as $line) {
+            $isDebit = $line->debit_amount->isPositive();
             $mirror[] = new PostingLine(
                 AccountRef::id($line->account_id),
-                $line->debit_amount->isPositive() ? Side::Credit : Side::Debit,
-                $line->debit_amount->max($line->credit_amount),
+                $isDebit ? Side::Credit : Side::Debit,
+                $isDebit ? $line->debit_amount : $line->credit_amount,
                 $line->party(),
                 $line->memo,
             );
@@ -102,25 +101,27 @@ final readonly class LedgerPoster implements Poster
         ), JournalKind::Reversal, $original, 'Poster::reverse()');
     }
 
+    /**
+     * $caller names the call when PeriodLock finds no transaction: post() asks no sooner, since the refusals and
+     * reads before the lock change nothing; reverse() asks first, as its replay returns before any lock.
+     */
     private function write(PostingRequest $request, JournalKind $kind, ?Journal $reverses, string $caller): JournalRef
     {
-        if (! Transactions::inTransaction()) {
-            throw NotInTransaction::make($caller);
-        }
-
-        $debits = array_filter($request->lines, fn (PostingLine $line): bool => $line->side === Side::Debit);
+        // The total is the debits; which side is counted cannot be seen, since the lines check refuses at this call
+        // any request whose two sides differ, under the same constraint either way.
+        $debits = array_filter($request->lines, fn (PostingLine $line): bool => $line->side === Side::Debit); // @pest-mutate-ignore: IdenticalToNotIdentical
         if ($debits === [] || count($debits) === count($request->lines)) {
             throw new PostingRefused('ledger.posting_one_sided');
         }
 
-        $accountIds = array_map($this->accountId(...), $request->lines);
+        $accountIds = $this->accountIds($request->lines);
 
         // Only an opening journal carries the old books' surplus, and only the reversal of one takes it back.
         if (! $kind->mayPostSurplus($reverses?->kind) && in_array($this->chart->idForSystemKey(self::ACCUMULATED_SURPLUS), $accountIds)) {
             throw new PostingRefused('ledger.surplus_opening_only');
         }
 
-        $period = $this->periods->lockOpenPeriod($request->entryDate, $caller);
+        $period = PeriodLock::open($request->entryDate, $caller);
 
         $hash = $request->payloadHash();
         $posted = Journal::query()
@@ -132,7 +133,7 @@ final readonly class LedgerPoster implements Poster
             return $posted->payload_hash === $hash ? self::ref($posted) : throw new PostingRefused('ledger.source_conflict');
         }
 
-        $year = $period->fiscalYear()->firstOrFail()->name;
+        $year = $period->fiscalYear->name;
         $number = NumberFormat::apply($this->settings->string('ledger.journal.format'), $this->numbering->next('journal', $year), ['FY' => $year]);
 
         $journal = $this->insert([
@@ -165,8 +166,7 @@ final readonly class LedgerPoster implements Poster
             ]);
         }
 
-        ConstraintMode::immediate();
-        ConstraintMode::deferred();
+        ConstraintMode::check();
 
         return self::ref($journal);
     }
@@ -187,13 +187,25 @@ final readonly class LedgerPoster implements Poster
         }
     }
 
-    private function accountId(PostingLine $line): string
+    /**
+     * Each line's account id, in line order: its mapping resolved (all of them in one read), or its id as given.
+     *
+     * @param  list<PostingLine>  $lines
+     * @return list<string>
+     */
+    private function accountIds(array $lines): array
     {
-        $account = $line->account;
+        $keys = [];
+        foreach ($lines as $line) {
+            if ($line->account->isMapping) {
+                $keys[] = $line->account->value;
+            }
+        }
+        $mapped = $this->chart->idsForMappings($keys);
 
-        return $account->isMapping
-            ? $this->chart->idForMapping($account->value) ?? throw new PostingRefused('ledger.mapping_missing')
-            : $account->value;
+        return array_map(fn (PostingLine $line): string => $line->account->isMapping
+            ? $mapped[$line->account->value] ?? throw new PostingRefused('ledger.mapping_missing')
+            : $line->account->value, $lines);
     }
 
     private static function ref(Journal $journal): JournalRef

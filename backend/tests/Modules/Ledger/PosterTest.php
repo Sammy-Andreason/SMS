@@ -77,9 +77,13 @@ it('post outside a transaction throws', function (): void {
     expect(fn () => app(Poster::class)->post($request))->toThrow(NotInTransaction::class, 'Poster::post() runs only inside the transaction');
 
     $posted = Postings::post($request);
+    expect(fn () => app(Poster::class)->reverse($posted, null, 'Entered twice', 'voided'))->toThrow(NotInTransaction::class, 'Poster::reverse() runs only inside the transaction');
+
+    // A replay too, though it would write nothing: the caller's transaction is the contract.
+    Postings::reverse($posted, event: 'voided');
     expect(fn () => app(Poster::class)->reverse($posted, null, 'Entered twice', 'voided'))->toThrow(NotInTransaction::class, 'Poster::reverse() runs only inside the transaction')
-        ->and(Journal::query()->count())->toBe(1)
-        ->and(journalNumbersTaken('2027'))->toBe(1);
+        ->and(Journal::query()->count())->toBe(2)
+        ->and(journalNumbersTaken('2027'))->toBe(2);
 });
 
 it('writes the journal and its lines as the request gives them', function (): void {

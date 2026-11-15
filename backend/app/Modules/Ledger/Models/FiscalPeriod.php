@@ -32,6 +32,7 @@ use Illuminate\Support\Carbon;
  * @property PeriodStatus $status
  * @property Carbon|null $closed_at
  * @property string|null $closed_by_user_id
+ * @property-read FiscalYear $fiscalYear
  */
 #[Fillable(['fiscal_year_id', 'starts_on', 'ends_on', 'status', 'closed_at', 'closed_by_user_id'])]
 #[Classified(DataClass::Config)]

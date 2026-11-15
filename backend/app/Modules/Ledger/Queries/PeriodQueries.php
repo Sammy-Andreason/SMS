@@ -13,10 +13,13 @@ use Illuminate\Database\Eloquent\Builder;
 /** The current school's months and years, by date. */
 final class PeriodQueries
 {
-    /** The month $date lies in, if the books have one; held FOR SHARE until the transaction ends when $lock. */
+    /**
+     * The month $date lies in, with its year, if the books have one; held FOR SHARE until the transaction ends when
+     * $lock (the period row only: the year is read after, unlocked).
+     */
     public static function periodOn(CarbonImmutable $date, bool $lock = false): ?FiscalPeriod
     {
-        return self::covering(FiscalPeriod::query(), $date)->when($lock, fn (Builder $query) => $query->sharedLock())->first();
+        return self::covering(FiscalPeriod::query()->with('fiscalYear'), $date)->when($lock, fn (Builder $query) => $query->sharedLock())->first();
     }
 
     /** The financial year $date lies in, if any. */

@@ -21,6 +21,14 @@ interface ChartAccounts
     public function idForMapping(string $key): ?string;
 
     /**
+     * idForMapping() for several keys in one read: key => account id, leaving out a key with no live account.
+     *
+     * @param  list<string>  $keys
+     * @return array<string, string>
+     */
+    public function idsForMappings(array $keys): array;
+
+    /**
      * The live postable accounts of $type, in code order, for pickers.
      *
      * @return list<AccountOption>
