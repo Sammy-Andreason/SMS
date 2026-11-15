@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Ledger\Jobs\EnsureNextFiscalYear;
+use App\Modules\Ledger\Jobs\VerifyLedgerJob;
 use App\Modules\People\Console\ExpireStudentImportsCommand;
 use App\Platform\Identity\Jobs\PruneLoginCodes;
 use App\Platform\Notifications\Console\RebuildSmsUsageCommand;
@@ -18,3 +19,6 @@ Schedule::command(ExpireStudentImportsCommand::class, ['--all-schools'])->daily(
 Schedule::command(RebuildSmsUsageCommand::class, ['--all-schools'])->dailyAt('01:00');
 // One EnsureNextFiscalYear per active school with the ledger on: the next financial year sixty days ahead.
 Schedule::call(fn (): int => ForEachSchool::dispatch(EnsureNextFiscalYear::class, 'ledger'))->daily()->name(EnsureNextFiscalYear::SCHEDULE);
+// One VerifyLedgerJob per active school with the ledger on: ledger:verify nightly (20:00 UTC is 02:00 in Bhutan), its
+// failure written to the school's audit log.
+Schedule::call(fn (): int => ForEachSchool::dispatch(VerifyLedgerJob::class, 'ledger'))->dailyAt('20:00')->name(VerifyLedgerJob::SCHEDULE);

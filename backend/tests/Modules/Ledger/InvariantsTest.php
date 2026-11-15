@@ -34,6 +34,9 @@ use Tests\Support\RaceHolder;
  * Poster (B4) would never make, and the database refuses it on its own.
  */
 
+// These tests write journals round the Poster, unnumbered and often unbalanced, to probe the database's own checks.
+beforeEach(fn () => leaveBooksUnchecked('journals written round the Poster to probe the database'));
+
 /**
  * A journal of $total chhetrum in $period, dated its first day unless $overrides say otherwise.
  *

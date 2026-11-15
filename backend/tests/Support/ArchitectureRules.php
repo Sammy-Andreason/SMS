@@ -806,6 +806,36 @@ final class ArchitectureRules
     }
 
     /**
+     * Every Action that calls the Poster is driven by an operation of the money property generator (design 10.2,
+     * ARCHITECTURE 1.5 step 6): a class in an Actions directory that references the Poster, and is not one of
+     * $registered (the Action classes Operations::all() names), is reported.
+     *
+     * @param  list<SourceFile>  $files
+     * @param  list<string>  $registered
+     * @return list<string>
+     */
+    public static function unregisteredPosterActions(array $files, array $registered): array
+    {
+        $problems = [];
+
+        foreach ($files as $file) {
+            if (! in_array('Actions', explode('/', $file->path), true)) {
+                continue;
+            }
+
+            $class = $file->className();
+            foreach ($file->references() as $reference) {
+                if (in_array($reference['name'], self::POSTER_CLASSES, true) && ! in_array($class, $registered, true)) {
+                    $problems[] = "{$file->path}:{$reference['line']} {$class} calls the Poster but has no operation in tests/Support/Money/Operations.php";
+                    break;
+                }
+            }
+        }
+
+        return $problems;
+    }
+
+    /**
      * Classes and tables only $owner (the code under $paths) may reach: elsewhere, a reference to one of $classes
      * (fully qualified) or a string matching a table's pattern is a problem, unless $mayNameTables lets that file
      * name the tables.

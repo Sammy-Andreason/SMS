@@ -19,6 +19,9 @@ use Tests\Support\ActsInSchool;
  * bigint, and the line factory's numbering.
  */
 
+// These tests write journals round the Poster, unnumbered and often unbalanced, to probe the database's own checks.
+beforeEach(fn () => leaveBooksUnchecked('journals written round the Poster to probe the database'));
+
 /** A new school's January 2027, current. */
 function januaryOfNewBooks(): FiscalPeriod
 {

@@ -435,6 +435,7 @@ it('lets only an opening journal, or the reversal of one, carry accumulated surp
         ->and(JournalKind::Normal->mayPostSurplus(JournalKind::Opening))->toBeFalse();
 
     // A normal journal written round the Poster with a 3100 line cannot be reversed with it.
+    leaveBooksUnchecked('the journal is written round the Poster, with no number');
     [, $january] = posterBooks();
     $journal = Journal::factory()->forPeriod($january)->create(['total_amount' => Money::chhetrum(100)]);
     foreach ([[1, '3900', 100, 0], [2, '3100', 0, 100]] as [$no, $code, $debit, $credit]) {
