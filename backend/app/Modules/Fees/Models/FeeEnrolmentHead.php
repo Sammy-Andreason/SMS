@@ -52,14 +52,6 @@ class FeeEnrolmentHead extends Model
         return $this->belongsTo(FeeHead::class, 'fee_head_id');
     }
 
-    /** Whether the assignment covers $month (a first of month). */
-    public function covers(CarbonImmutable $month): bool
-    {
-        $day = $month->toDateString();
-
-        return $this->from_month->toDateString() <= $day && ($this->to_month === null || $this->to_month->toDateString() >= $day);
-    }
-
     /**
      * @return array<string, string>
      */

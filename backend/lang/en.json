@@ -1198,7 +1198,5 @@
     "fees.enrolment.head_ended": "This head has already ended.",
     "fees.setup.plan_then": ":plan from :from",
     "fees.months_range": ":from to :to",
-    "fees.setup.month_after_period_for": ":name: that month is after their billing period.",
-    "fees.calendar.months_range": ":from to :to",
-    "fees.setup.months_range": ":from to :to"
+    "fees.setup.month_after_period_for": ":name: that month is after their billing period."
 }

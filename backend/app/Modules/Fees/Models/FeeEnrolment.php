@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Modules\Fees\Models;
 
 use App\Modules\Fees\Database\Factories\FeeEnrolmentFactory;
-use App\Modules\Fees\FeePlan;
 use App\Modules\Fees\PeriodKind;
 use App\Modules\People\Models\Enrolment;
 use App\Platform\Audit\Auditable;
@@ -67,16 +66,6 @@ class FeeEnrolment extends Model
     public function heads(): HasMany
     {
         return $this->hasMany(FeeEnrolmentHead::class);
-    }
-
-    /** The plan in force for $month: the row with the greatest effective_from on or before it (none before the first). */
-    public function planFor(CarbonImmutable $month): ?FeePlan
-    {
-        $day = $month->toDateString();
-
-        return $this->plans->filter(fn (FeeEnrolmentPlan $row): bool => $row->effective_from->toDateString() <= $day)
-            ->sortByDesc(fn (FeeEnrolmentPlan $row): string => $row->effective_from->toDateString())
-            ->first()?->plan;
     }
 
     /** Whether $month (a first of month) is one of the months billed. */

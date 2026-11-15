@@ -11,8 +11,9 @@ use App\Platform\Tenancy\Models\School;
 
 /**
  * The links People's student page shows to other modules' pages about the student (manifest `studentLinks`; Fees'
- * student fees page, plan note): one per entry of a module that is on in the current school (a module without a
- * switch is always on) whose permission $access holds, in module order. People names no module: it renders these.
+ * student fees page, plan note): one per entry of a module that is on in the current school (SchoolModules::isOn,
+ * as Navigation asks it: a module without a switch is always on) whose permission $access holds, in module order.
+ * Each module is asked once. People names no module: it renders these.
  */
 final readonly class StudentLinks
 {
@@ -25,8 +26,11 @@ final readonly class StudentLinks
     {
         $links = [];
         foreach ($this->modules->all as $manifest) {
+            if ($manifest->studentLinks === [] || ! $this->schoolModules->isOn($manifest->key)) {
+                continue;
+            }
             foreach ($manifest->studentLinks as $link) {
-                if ($access->can($link['permission']) && (! $manifest->isSwitchable() || $this->schoolModules->isOn($manifest->key))) {
+                if ($access->can($link['permission'])) {
                     $links[] = [
                         'label' => (string) __($link['labelKey']),
                         'url' => route($link['route'], ['school' => $school, 'student' => $studentId]),

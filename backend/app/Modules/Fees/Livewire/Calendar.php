@@ -13,6 +13,7 @@ use App\Modules\Fees\Models\FeePlanInstalment;
 use App\Modules\Fees\Support\CalendarUse;
 use App\Modules\Fees\Support\DefaultCalendar;
 use App\Modules\Fees\Support\FeeYear;
+use App\Modules\Fees\Support\MonthLabels;
 use App\Modules\School\Models\AcademicYear;
 use App\Platform\Http\FieldError;
 use App\Platform\Http\FieldInput;
@@ -21,7 +22,6 @@ use App\Platform\Ui\Forms\HandlesFieldErrors;
 use App\Platform\Ui\Forms\Options;
 use App\Platform\Ui\Forms\RequiresPermission;
 use Carbon\CarbonImmutable;
-use Carbon\CarbonInterface;
 use Illuminate\Contracts\View\View;
 use Illuminate\Support\Str;
 use Livewire\Attributes\Layout;
@@ -166,7 +166,7 @@ class Calendar extends Component
             $plans[$row->plan->value]['rows'][] = [
                 'id' => $row->id,
                 'seq' => $row->seq,
-                'months' => self::monthsLabel($row->covers_from, $row->covers_to),
+                'months' => MonthLabels::range($row->covers_from, $row->covers_to),
                 'issue' => $row->issue_on->translatedFormat('j M Y'),
                 'due' => $row->due_on->translatedFormat('j M Y'),
                 'used' => in_array($row->id, $used, true),
@@ -282,12 +282,5 @@ class Calendar extends Component
             '' => __('fees.calendar.own_month'),
             (string) $last->month => __('fees.calendar.with_month', ['month' => $last->translatedFormat('F Y')]),
         ];
-    }
-
-    private static function monthsLabel(CarbonInterface $from, CarbonInterface $to): string
-    {
-        return $from->format('Y-m') === $to->format('Y-m')
-            ? $from->translatedFormat('F Y')
-            : __('fees.calendar.months_range', ['from' => $from->translatedFormat('F Y'), 'to' => $to->translatedFormat('F Y')]);
     }
 }

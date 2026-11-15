@@ -7,10 +7,10 @@ namespace App\Modules\Fees\Livewire;
 use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Queries\StudentFeeSummary;
 use App\Modules\Fees\Support\FeeEnrolmentView;
+use App\Modules\Fees\Support\MonthLabels;
 use App\Modules\People\Models\Student;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Ui\Forms\RequiresPermission;
-use Carbon\CarbonImmutable;
 use Illuminate\Contracts\View\View;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
@@ -65,15 +65,13 @@ class StudentFees extends Component
      */
     private static function fees(FeeEnrolmentView $fees): array
     {
-        $month = fn (CarbonImmutable $day): string => $day->translatedFormat('F Y');
-
         return [
             'setUp' => $fees->feeEnrolmentId !== null,
             'onDefaults' => $fees->onDefaults,
-            'period' => $fees->billingFrom === null || $fees->billingTo === null ? '' : (string) __('fees.setup.months_range', ['from' => $month($fees->billingFrom), 'to' => $month($fees->billingTo)]),
-            'kind' => $fees->kind === null ? '' : (string) __('fees.period_kind.'.$fees->kind->value),
-            'plans' => array_map(fn (array $row): array => ['from' => $month($row['from']), 'plan' => (string) __('fees.plan.'.$row['plan']->value)], $fees->plans),
-            'heads' => array_map(fn (array $row): array => ['head' => $row['head'], 'from' => $month($row['from']), 'to' => $row['to'] === null ? '' : $month($row['to'])], $fees->heads),
+            'period' => $fees->periodLabel(),
+            'kind' => $fees->kindLabel(),
+            'plans' => array_map(fn (array $row): array => ['from' => MonthLabels::month($row['from']), 'plan' => FeeEnrolmentView::planLabel($row['plan'])], $fees->plans),
+            'heads' => array_map(fn (array $row): array => ['head' => $row['head'], 'from' => MonthLabels::month($row['from']), 'to' => $row['to'] === null ? '' : MonthLabels::month($row['to'])], $fees->heads),
         ];
     }
 }
