@@ -10,6 +10,7 @@ use App\Modules\School\Models\AcademicYear;
 use App\Platform\Audit\Auditable;
 use App\Platform\Database\Classified;
 use App\Platform\Database\DataClass;
+use App\Platform\Money\Money;
 use App\Platform\Tenancy\BelongsToSchool;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\UseFactory;
@@ -68,6 +69,33 @@ class FeeScheduleVersion extends Model
     public function terms(): HasMany
     {
         return $this->hasMany(FeeSchedulePlanTerm::class, 'fee_schedule_version_id');
+    }
+
+    /**
+     * Its plan discounts, by FeePlan value (from the terms, loaded once).
+     *
+     * @return array<string, string>
+     */
+    public function rates(): array
+    {
+        $rates = [];
+        foreach ($this->terms as $term) {
+            $rates[$term->plan->value] = $term->discount_rate;
+        }
+
+        return $rates;
+    }
+
+    /**
+     * Its prices as PriceVersion and the screen read them (from the lines, loaded once).
+     *
+     * @return list<array{id: string, head_id: string, class_id: string|null, amount: Money}>
+     */
+    public function priceLines(): array
+    {
+        return array_values($this->lines->map(fn (FeeScheduleLine $line): array => [
+            'id' => $line->id, 'head_id' => $line->fee_head_id, 'class_id' => $line->class_id, 'amount' => $line->amount,
+        ])->all());
     }
 
     /** @return array<string, string> publishing is its own event, `fees.schedule.published` */

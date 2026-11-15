@@ -100,6 +100,24 @@ it('rounds a percentage half-up to the ngultrum', function (): void {
         ->and(Money::chhetrum(1_234_567_890_123_456_789)->percentage('1', RoundingMode::HalfUpNgultrum)->chhetrum)->toBe(1_234_567_890_123_456_800);
 });
 
+it('takes a rate off an amount, rounding the rest once', function (): void {
+    // What is left after a discount, rounded once from the exact product: Nu. 101 at a half off is 50.50, so 51
+    // half-up (never 101 less a rounded 51), 50 rounding down, 50.50 to the chhetrum.
+    expect(Money::ngultrum(101)->percentageOff('0.5', RoundingMode::HalfUpNgultrum)->chhetrum)->toBe(5_100)
+        ->and(Money::ngultrum(101)->percentageOff('0.500000', RoundingMode::DownNgultrum)->chhetrum)->toBe(5_000)
+        ->and(Money::ngultrum(101)->percentageOff('0.5', RoundingMode::HalfUpChhetrum)->chhetrum)->toBe(5_050)
+        // A rate of six places exactly: Nu. 1,000,000 at 0.000001 off is Nu. 999,999.
+        ->and(Money::ngultrum(1_000_000)->percentageOff('0.000001', RoundingMode::HalfUpNgultrum)->chhetrum)->toBe(99_999_900)
+        ->and(Money::ngultrum(14_000)->percentageOff('0', RoundingMode::HalfUpNgultrum)->chhetrum)->toBe(1_400_000)
+        ->and(Money::ngultrum(14_000)->percentageOff('1', RoundingMode::HalfUpNgultrum)->isZero())->toBeTrue()
+        ->and(Money::ngultrum(14_000)->percentageOff('1.000000', RoundingMode::HalfUpNgultrum)->isZero())->toBeTrue();
+
+    // A rate off is from 0 to 1, of at most six places.
+    foreach (['', 'five', '1.5', '-0.1', '1.0000001', '0.1234567', '2', '1.000001', '.5'] as $rate) {
+        expect(fn () => Money::ngultrum(100)->percentageOff($rate, RoundingMode::HalfUpNgultrum))->toThrow(InvalidArgumentException::class, null, $rate);
+    }
+});
+
 it('formats and parses ngultrum', function (): void {
     expect(Money::ngultrum(14_000)->format())->toBe('Nu. 14,000.00')
         ->and(Money::chhetrum(1_234_567_805)->format())->toBe('Nu. 12,345,678.05')

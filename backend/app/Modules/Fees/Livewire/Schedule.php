@@ -10,10 +10,10 @@ use App\Modules\Fees\Actions\StartScheduleDraft;
 use App\Modules\Fees\Calculation\InstalmentAmount;
 use App\Modules\Fees\FeeBasis;
 use App\Modules\Fees\FeePlan;
+use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Models\FeeHead;
-use App\Modules\Fees\Models\FeeScheduleLine;
 use App\Modules\Fees\Models\FeeScheduleVersion;
-use App\Modules\Fees\ScheduleStatus;
+use App\Modules\Fees\Support\DiscountRate;
 use App\Modules\Fees\Support\FeesTemplate;
 use App\Modules\Fees\Support\FeeYear;
 use App\Modules\School\Models\AcademicYear;
@@ -40,23 +40,19 @@ use Livewire\Component;
  * generated heads by class (every class, then each class overriding it), each a money field holding the monthly
  * price of a plan head or the whole of a once head, and the three plans' discounts in percent; the plans'
  * instalments and year totals are shown as calculated (InstalmentAmount, with the template's instalments and months
- * per plan). Save draft keeps it (SaveScheduleDraft); Publish asks for the effective month, one of the year's twelve
- * fee months, and confirms, then saves and publishes (PublishSchedule), so what is published is what is shown.
- * Published versions are read-only; a year with none or with only published ones gets "Start a draft"
- * (StartScheduleDraft, from the latest published prices). fees.setup.manage, re-checked on every write.
+ * per plan). Save draft keeps it (SaveScheduleDraft). Publish asks for the effective month (one of the year's twelve
+ * fee months, the first no published version has by default) and confirms; then PublishSchedule writes the grid
+ * shown and publishes it in one transaction, so what is published is what was submitted (ruling I1). Published
+ * versions are read-only; a year with no draft gets "Start a draft" (StartScheduleDraft, from the latest published
+ * prices). fees.setup.manage, re-checked on every write.
  */
 #[Layout('ui::layouts.school')]
 class Schedule extends Component
 {
     use HandlesFieldErrors, RequiresPermission;
 
-    public const string PERMISSION = 'fees.setup.manage';
-
     /** The key of the every-class column in $amounts. */
     public const string EVERY_CLASS = 'all';
-
-    /** A discount as typed, in percent: up to 99.9999. */
-    private const string PERCENT = '/^\d{1,2}(?:\.\d{1,4})?$/D';
 
     /** The year shown: URL state, checked against the school's own years. */
     #[Url]
@@ -73,18 +69,21 @@ class Schedule extends Component
     /** @var array<string, array<string, string>> head id => class id (or EVERY_CLASS) => the amount as typed */
     public array $amounts = [];
 
-    /** @var array<string, string> FeePlan value => the discount as typed, in percent */
-    public array $rates = [];
+    /** @var array<string, string> FeePlan value => the discount as typed, in percent (the Action's plan_rates) */
+    public array $planRates = [];
 
     /** The effective month chosen for publishing (Y-m-d, a first of month). */
     public string $effectiveFrom = '';
 
-    /** Whether the publish confirm dialog is open. Set only by askPublish(). */
+    /** Whether the publish confirm dialog is open. Set only by askPublish(); publish() needs it. */
     public bool $confirming = false;
+
+    /** @var array{year: AcademicYear|null, versions: list<FeeScheduleVersion>, shown: FeeScheduleVersion|null, heads: list<FeeHead>, classes: array<string, string>}|null this request's reads (state()) */
+    private ?array $state = null;
 
     public function mount(): void
     {
-        $this->requirePermission(self::PERMISSION);
+        $this->requirePermission(FeesPermission::SETUP);
         $this->load();
     }
 
@@ -96,37 +95,27 @@ class Schedule extends Component
 
     public function startDraft(): void
     {
-        $this->requirePermission(self::PERMISSION);
-        $year = $this->resolvedYear();
+        $this->requirePermission(FeesPermission::SETUP);
+        $year = $this->state()['year'];
 
         if ($year !== null) {
-            $draft = app(StartScheduleDraft::class)->handle($year);
-            $this->version = $draft->id;
+            $this->version = app(StartScheduleDraft::class)->handle($year)->id;
             $this->load();
         }
     }
 
     public function save(): void
     {
-        $this->requirePermission(self::PERMISSION);
+        $this->requirePermission(FeesPermission::SETUP);
 
-        if ($this->saveDraft()) {
+        if ($this->draftId !== null && $this->submit(fn (array $lines, array $rates) => app(SaveScheduleDraft::class)->handle($this->draft(), $lines, $rates))) {
             $this->showSaved(__('fees.schedule.saved'));
         }
     }
 
     public function askPublish(): void
     {
-        $this->requirePermission(self::PERMISSION);
-        $this->resetErrorBag();
-        $year = $this->resolvedYear();
-
-        if ($year === null || ! FieldInput::isDate($this->effectiveFrom) || ! FeeYear::isFeeMonth($year, CarbonImmutable::parse($this->effectiveFrom))) {
-            $this->addError('effectiveFrom', __('fees.schedule.month_outside_year'));
-
-            return;
-        }
-
+        $this->requirePermission(FeesPermission::SETUP);
         $this->confirming = $this->draftId !== null;
     }
 
@@ -137,16 +126,19 @@ class Schedule extends Component
 
     public function publish(): void
     {
-        $this->requirePermission(self::PERMISSION);
-        $this->confirming = false;
+        $this->requirePermission(FeesPermission::SETUP);
 
-        if (! $this->saveDraft()) {
+        // Only from the confirm dialog (M5).
+        if (! $this->confirming || $this->draftId === null) {
             return;
         }
+        $this->confirming = false;
 
-        $published = $this->attempt(fn () => app(PublishSchedule::class)->handle(
+        $published = $this->submit(fn (array $lines, array $rates) => app(PublishSchedule::class)->handle(
             $this->draft(),
             FieldInput::isDate($this->effectiveFrom) ? CarbonImmutable::parse($this->effectiveFrom) : throw new FieldError('effective_from', 'fees.schedule.month_outside_year'),
+            $lines,
+            $rates,
         ));
 
         if ($published) {
@@ -156,148 +148,117 @@ class Schedule extends Component
 
     public function render(): View
     {
-        $year = $this->resolvedYear();
-        $version = $this->shownVersion();
-        $heads = $this->heads($version);
-        $classes = $this->classes($version);
+        ['year' => $year, 'versions' => $versions, 'shown' => $shown, 'heads' => $heads, 'classes' => $classes] = $this->state();
+        $months = [];
+        foreach ($year === null ? [] : FeeYear::months($year) as $month) {
+            $months[$month->toDateString()] = $month->translatedFormat('F Y');
+        }
 
         return view('fees::livewire.schedule', [
             'yearModel' => $year,
             'yearOptions' => AcademicYear::pickerOptions(),
-            'shown' => $version,
-            'versions' => $year === null ? [] : $this->versions($year),
-            'hasDraft' => $year !== null && FeeScheduleVersion::query()->where('academic_year_id', $year->id)->where('status', ScheduleStatus::Draft)->exists(),
+            'shown' => $shown,
+            'versions' => array_map(fn (FeeScheduleVersion $version): array => [
+                'id' => $version->id,
+                'label' => $version->isDraft()
+                    ? __('fees.schedule.version_draft')
+                    : __('fees.schedule.version_published', ['month' => $version->effective_from->translatedFormat('F Y')]),
+                'current' => $version->id === $shown?->id,
+            ], $versions),
+            'hasDraft' => array_filter($versions, fn (FeeScheduleVersion $version): bool => $version->isDraft()) !== [],
             'heads' => $heads,
             'classes' => $classes,
-            'publishedLines' => $version !== null && ! $version->isDraft() ? $this->linesOf($version) : [],
+            'publishedLines' => $shown !== null && ! $shown->isDraft() ? $this->linesOf($heads, $classes) : [],
             'planLabels' => Options::fromEnum(FeePlan::class, 'fees.plan.'),
-            'totals' => $this->totals($version, $heads, $classes),
-            'months' => $year === null ? [] : array_combine(
-                array_map(fn (CarbonImmutable $month): string => $month->toDateString(), FeeYear::months($year)),
-                array_map(fn (CarbonImmutable $month): string => $month->translatedFormat('F Y'), FeeYear::months($year)),
-            ),
+            'totals' => $shown === null ? [] : $this->totals($heads, $classes),
+            'months' => $months,
         ])->title(__('fees.schedule.title'));
     }
 
-    /** Saves the grid into the draft; false when it was refused (the message is under its field). */
-    private function saveDraft(): bool
+    /**
+     * Runs $action with the grid as the Actions take it, each line keyed by its cell, so a refusal shows under its
+     * cell (or field); true when it went through.
+     *
+     * @param  \Closure(array<string, array{head_id: string, class_id: string|null, amount: Money}>, array<string, string>): mixed  $action
+     */
+    private function submit(\Closure $action): bool
     {
-        if ($this->draftId === null) {
-            return false;
-        }
-
-        return $this->attempt(function (): void {
+        return $this->attempt(function () use ($action): void {
             $lines = [];
             foreach ($this->amounts as $headId => $row) {
-                foreach ($row as $classKey => $typed) {
-                    $property = "amounts.{$headId}.{$classKey}";
-                    $amount = $this->moneyOrNull($property);
+                foreach (array_keys($row) as $classKey) {
+                    $cell = "amounts.{$headId}.{$classKey}";
+                    $amount = $this->moneyOrNull($cell);
                     if ($amount !== null) {
-                        $lines[] = ['head_id' => (string) $headId, 'class_id' => $classKey === self::EVERY_CLASS ? null : (string) $classKey, 'amount' => $amount];
+                        $lines[$cell] = ['head_id' => (string) $headId, 'class_id' => $classKey === self::EVERY_CLASS ? null : (string) $classKey, 'amount' => $amount];
                     }
                 }
             }
 
-            app(SaveScheduleDraft::class)->handle($this->draft(), $lines, $this->typedRates());
-        }, fields: function (): array {
-            // The grid's fields keep their names (a head's id is no camelCase), a line's refusal goes to its cell
-            // (the lines are the cells not left blank, in order), and a plan's rate to its field.
-            $fields = [];
-            $index = 0;
-            foreach ($this->amounts as $headId => $row) {
-                foreach ($row as $classKey => $typed) {
-                    $property = "amounts.{$headId}.{$classKey}";
-                    $fields[$property] = $property;
-                    if (trim($typed) !== '') {
-                        $fields['lines.'.$index++] = $property;
-                    }
-                }
-            }
+            $rates = [];
             foreach (FeePlan::cases() as $plan) {
-                $fields["plan_rates.{$plan->value}"] = "rates.{$plan->value}";
+                $rates[$plan->value] = DiscountRate::fromPercent($this->planRates[$plan->value] ?? '') ?? throw new FieldError("plan_rates.{$plan->value}", 'fees.schedule.rate_invalid');
             }
 
-            return $fields;
+            $action($lines, $rates);
+        }, fields: function (): array {
+            // A cell keeps its name (a head's id is no camelCase); `plan_rates.x` is `planRates.x` as it is.
+            $cells = [];
+            foreach ($this->amounts as $headId => $row) {
+                foreach (array_keys($row) as $classKey) {
+                    $cells["amounts.{$headId}.{$classKey}"] = "amounts.{$headId}.{$classKey}";
+                }
+            }
+
+            return $cells;
         });
-    }
-
-    /**
-     * The discounts typed, as rates (`5` percent is `0.05`); blank is none.
-     *
-     * @return array<string, string>
-     */
-    private function typedRates(): array
-    {
-        $rates = [];
-        foreach (FeePlan::cases() as $plan) {
-            $rates[$plan->value] = self::rateOf($this->rates[$plan->value] ?? '') ?? throw new FieldError("rates.{$plan->value}", 'fees.schedule.rate_invalid');
-        }
-
-        return $rates;
-    }
-
-    /** A percent as typed, as a rate of six places; blank is 0; null when it is not a percent below 100. */
-    private static function rateOf(string $typed): ?string
-    {
-        $typed = trim($typed);
-
-        if ($typed === '') {
-            return '0';
-        }
-
-        return preg_match(self::PERCENT, $typed) === 1 && is_numeric($typed) ? bcdiv($typed, '100', 6) : null;
-    }
-
-    /** A rate as the percent the field shows: `0.050000` is `5`, `0.125000` is `12.5`. */
-    private static function percentOf(string $rate): string
-    {
-        $percent = is_numeric($rate) ? bcmul($rate, '100', 4) : '0';
-
-        return str_contains($percent, '.') ? rtrim(rtrim($percent, '0'), '.') : $percent;
     }
 
     /** Fills the grid and the discounts from the version shown, and the publish month's default. */
     private function load(): void
     {
-        $year = $this->resolvedYear();
+        $this->state = null;
+        ['year' => $year, 'versions' => $versions, 'shown' => $shown, 'heads' => $heads, 'classes' => $classes] = $this->state();
         $this->year = $year->id ?? '';
-        $version = $this->shownVersion();
-        $this->version = $version->id ?? '';
-        $this->draftId = $version !== null && $version->isDraft() ? $version->id : null;
+        $this->version = $shown->id ?? '';
+        $this->draftId = $shown !== null && $shown->isDraft() ? $shown->id : null;
         $this->confirming = false;
         $this->resetErrorBag();
+        $this->amounts = $this->planRates = [];
 
-        $this->amounts = [];
-        $this->rates = [];
-        if ($version === null) {
+        if ($year === null || $shown === null) {
             return;
         }
 
-        foreach ($this->heads($version) as $head) {
-            foreach ([self::EVERY_CLASS, ...array_keys($this->classes($version))] as $classKey) {
+        foreach ($heads as $head) {
+            foreach ([self::EVERY_CLASS, ...array_keys($classes)] as $classKey) {
                 $this->amounts[$head->id][$classKey] = '';
             }
         }
-        foreach ($version->lines as $line) {
-            $this->amounts[$line->fee_head_id][$line->class_id ?? self::EVERY_CLASS] = $line->amount->formatPlain();
+        foreach ($shown->priceLines() as $line) {
+            $this->amounts[$line['head_id']][$line['class_id'] ?? self::EVERY_CLASS] = $line['amount']->formatPlain();
         }
+        $rates = $shown->rates();
         foreach (FeePlan::cases() as $plan) {
-            $this->rates[$plan->value] = '0';
-        }
-        foreach ($version->terms as $term) {
-            $this->rates[$term->plan->value] = self::percentOf($term->discount_rate);
+            $this->planRates[$plan->value] = DiscountRate::toPercent($rates[$plan->value] ?? '0');
         }
 
-        if ($year !== null) {
-            $this->effectiveFrom = $this->defaultMonth($year)->toDateString();
-        }
+        $this->effectiveFrom = self::defaultMonth($year, $versions)->toDateString();
     }
 
-    /** The first fee month no published version has, else the year's first (the screen refuses a taken one). */
-    private function defaultMonth(AcademicYear $year): CarbonImmutable
+    /**
+     * The first fee month no published version has, else the year's first (the Action refuses a taken one).
+     *
+     * @param  list<FeeScheduleVersion>  $versions
+     */
+    private static function defaultMonth(AcademicYear $year, array $versions): CarbonImmutable
     {
-        $taken = FeeScheduleVersion::query()->where('academic_year_id', $year->id)->where('status', ScheduleStatus::Published)
-            ->pluck('effective_from')->map(fn (mixed $date): string => CarbonImmutable::parse(is_string($date) ? $date : '')->toDateString())->all();
+        $taken = [];
+        foreach ($versions as $version) {
+            if (! $version->isDraft()) {
+                $taken[] = $version->effective_from->toDateString();
+            }
+        }
 
         foreach (FeeYear::months($year) as $month) {
             if (! in_array($month->toDateString(), $taken, true)) {
@@ -308,24 +269,33 @@ class Schedule extends Component
         return FeeYear::firstMonth($year);
     }
 
-    private function resolvedYear(): ?AcademicYear
+    /**
+     * This request's reads, once: the year (`year`, else current, else latest), its versions (the draft first, then
+     * latest effective month first), the version shown (the URL's if it is one of them, else the draft, else the
+     * latest published), and the grid's heads and classes.
+     *
+     * @return array{year: AcademicYear|null, versions: list<FeeScheduleVersion>, shown: FeeScheduleVersion|null, heads: list<FeeHead>, classes: array<string, string>}
+     */
+    private function state(): array
     {
-        return AcademicYear::resolve($this->year === '' ? null : $this->year);
-    }
-
-    /** The version named in the URL if it is one of the year's, else the year's draft, else its latest published. */
-    private function shownVersion(): ?FeeScheduleVersion
-    {
-        $year = $this->resolvedYear();
-        if ($year === null) {
-            return null;
+        if ($this->state !== null) {
+            return $this->state;
         }
 
-        $versions = FeeScheduleVersion::query()->where('academic_year_id', $year->id)->with(['lines', 'terms']);
+        $year = AcademicYear::resolve($this->year === '' ? null : $this->year);
+        $versions = $year === null ? [] : array_values(FeeScheduleVersion::query()->where('academic_year_id', $year->id)
+            ->with(['lines', 'terms'])->orderByDesc('effective_from')->get()
+            ->sortBy(fn (FeeScheduleVersion $version): int => $version->isDraft() ? 0 : 1)->values()->all());
 
-        return (Str::isUuid($this->version) ? (clone $versions)->whereKey($this->version)->first() : null)
-            ?? (clone $versions)->where('status', ScheduleStatus::Draft)->first()
-            ?? (clone $versions)->orderByDesc('effective_from')->first();
+        $shown = null;
+        foreach ($versions as $version) {
+            if (Str::isUuid($this->version) && $version->id === $this->version) {
+                $shown = $version;
+            }
+        }
+        $shown ??= $versions[0] ?? null;
+
+        return $this->state = ['year' => $year, 'versions' => $versions, 'shown' => $shown, 'heads' => self::heads($shown), 'classes' => self::classes($shown)];
     }
 
     private function draft(): FeeScheduleVersion
@@ -338,7 +308,7 @@ class Schedule extends Component
      *
      * @return list<FeeHead>
      */
-    private function heads(?FeeScheduleVersion $version): array
+    private static function heads(?FeeScheduleVersion $version): array
     {
         $priced = $version?->lines->pluck('fee_head_id')->all() ?? [];
 
@@ -352,7 +322,7 @@ class Schedule extends Component
      *
      * @return array<string, string> class id => name
      */
-    private function classes(?FeeScheduleVersion $version): array
+    private static function classes(?FeeScheduleVersion $version): array
     {
         $priced = array_filter($version?->lines->pluck('class_id')->all() ?? []);
 
@@ -365,34 +335,26 @@ class Schedule extends Component
     }
 
     /**
-     * The published version's lines, for its read-only view: [head, class, amount], in the heads' order, every class
-     * first and then the classes' order.
+     * The published version's lines, for its read-only view, in the grid's order (heads, then every class and each
+     * class): [head, class, amount], from the cells filled.
      *
+     * @param  list<FeeHead>  $heads
+     * @param  array<string, string>  $classes
      * @return list<array{string, string, string}>
      */
-    private function linesOf(FeeScheduleVersion $version): array
+    private function linesOf(array $heads, array $classes): array
     {
-        $heads = $classes = [];
-        foreach (FeeHead::query()->get() as $head) {
-            $heads[$head->id] = $head->name;
-        }
-        $classOrder = [];
-        foreach (SchoolClass::query()->get() as $class) {
-            $classes[$class->id] = $class->name;
-            $classOrder[$class->id] = $class->position;
+        $lines = [];
+        foreach ($heads as $head) {
+            foreach ([self::EVERY_CLASS => __('fees.schedule.every_class'), ...$classes] as $classKey => $className) {
+                $amount = self::readAmount($this->amounts[$head->id][$classKey] ?? '');
+                if ($amount !== null) {
+                    $lines[] = [$head->name, $className, $amount->format()];
+                }
+            }
         }
 
-        $positions = FeeHead::query()->pluck('position', 'id')->all();
-        $lines = $version->lines->sortBy([
-            fn (FeeScheduleLine $x, FeeScheduleLine $y): int => ($positions[$x->fee_head_id] ?? 0) <=> ($positions[$y->fee_head_id] ?? 0),
-            fn (FeeScheduleLine $x, FeeScheduleLine $y): int => [$x->class_id !== null, $classOrder[$x->class_id ?? ''] ?? 0] <=> [$y->class_id !== null, $classOrder[$y->class_id ?? ''] ?? 0],
-        ]);
-
-        return array_values($lines->map(fn (FeeScheduleLine $line): array => [
-            $heads[$line->fee_head_id] ?? '',
-            $line->class_id === null ? __('fees.schedule.every_class') : ($classes[$line->class_id] ?? ''),
-            $line->amount->format(),
-        ])->all());
+        return $lines;
     }
 
     /**
@@ -403,17 +365,13 @@ class Schedule extends Component
      * @param  array<string, string>  $classes
      * @return list<array{label: string, plans: array<string, array{count: int, each: string, year: string}>}>
      */
-    private function totals(?FeeScheduleVersion $version, array $heads, array $classes): array
+    private function totals(array $heads, array $classes): array
     {
-        if ($version === null) {
-            return [];
-        }
-
         $plans = FeesTemplate::rows()['calendar']['plans'];
         $rounding = RoundingMode::from(app(Settings::class)->string('fees.rounding'));
         $rates = [];
         foreach (FeePlan::cases() as $plan) {
-            $rates[$plan->value] = self::rateOf($this->rates[$plan->value] ?? '');
+            $rates[$plan->value] = DiscountRate::fromPercent($this->planRates[$plan->value] ?? '');
         }
 
         $totals = [];
@@ -452,24 +410,5 @@ class Schedule extends Component
         }
 
         return $amount->isPositive() ? $amount : null;
-    }
-
-    /**
-     * The year's versions, latest effective month first, the draft on top.
-     *
-     * @return list<array{id: string, label: string, current: bool}>
-     */
-    private function versions(AcademicYear $year): array
-    {
-        $versions = FeeScheduleVersion::query()->where('academic_year_id', $year->id)->orderByDesc('effective_from')->get()
-            ->sortBy(fn (FeeScheduleVersion $version): int => $version->isDraft() ? 0 : 1)->values();
-
-        return array_values($versions->map(fn (FeeScheduleVersion $version): array => [
-            'id' => $version->id,
-            'label' => $version->isDraft()
-                ? __('fees.schedule.version_draft')
-                : __('fees.schedule.version_published', ['month' => $version->effective_from->translatedFormat('F Y')]),
-            'current' => $version->id === $this->version,
-        ])->all());
     }
 }

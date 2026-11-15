@@ -28,6 +28,9 @@ final readonly class Money
     /** A rate as numeric(9,6) stores it: a plain decimal, at most three whole digits and six places. */
     private const string RATE = '/^\d{1,3}(?:\.\d{1,6})?$/D';
 
+    /** A rate taken off (percentageOff): from 0 to 1, at most six places. */
+    private const string RATE_OFF = '/^(?:0(?:\.\d{1,6})?|1(?:\.0{1,6})?)$/D';
+
     /** PHP_INT_MAX and PHP_INT_MIN as bcmath compares them. */
     private const string INT_MAX = '9223372036854775807';
 
@@ -137,6 +140,21 @@ final readonly class Money
 
         // Scale 0 truncates toward zero.
         return new self(self::exact(bcmul(bcadd($units, '0', 0), $unit, 0)));
+    }
+
+    /**
+     * What is left of this amount with $rate taken off (a discount: `'0.05'` off Nu. 100 leaves Nu. 95), rounded
+     * once from the exact product, so the rest is rounded, never the part taken off. $rate is from 0 to 1, of at
+     * most six places (numeric(9,6)).
+     */
+    public function percentageOff(string $rate, RoundingMode $mode): self
+    {
+        if (preg_match(self::RATE_OFF, $rate) !== 1 || ! is_numeric($rate)) {
+            throw new InvalidArgumentException('A rate off is a decimal from 0 to 1, of at most six places.');
+        }
+
+        // 1 - rate is exact at six places, the most a rate has.
+        return $this->percentage(bcsub('1', $rate, 6), $mode);
     }
 
     /** Half-up rounds an exact half away from zero; down rounds toward zero. */

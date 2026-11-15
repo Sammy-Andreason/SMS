@@ -55,9 +55,12 @@ function scheduleSchool(School $school): array
     ];
 }
 
+/** Publishes $draft from $month with the grid it holds (as the screen submits it). */
 function publishSchedule(FeeScheduleVersion $draft, string $month): void
 {
-    app(PublishSchedule::class)->handle($draft, CarbonImmutable::parse($month));
+    $draft->load(['lines', 'terms']);
+    $lines = array_map(fn (array $line): array => ['head_id' => $line['head_id'], 'class_id' => $line['class_id'], 'amount' => $line['amount']], $draft->priceLines());
+    app(PublishSchedule::class)->handle($draft, CarbonImmutable::parse($month), $lines, $draft->rates());
 }
 
 /**
@@ -84,6 +87,17 @@ function scheduleLines(FeeScheduleVersion $version): array
 function saveDraft(FeeScheduleVersion $draft, array $lines, array $rates = []): void
 {
     app(SaveScheduleDraft::class)->handle($draft, $lines, $rates);
+}
+
+/**
+ * Publishes $draft from March 2026 with $lines and $rates, as the screen submits them.
+ *
+ * @param  array<array-key, array{head_id: string, class_id: string|null, amount: Money}>  $lines
+ * @param  array<string, string>  $rates
+ */
+function publishGrid(FeeScheduleVersion $draft, array $lines, array $rates = []): void
+{
+    app(PublishSchedule::class)->handle($draft, CarbonImmutable::parse('2026-03-01'), $lines, $rates);
 }
 
 /** @return array<string, string> plan => rate */
@@ -178,11 +192,11 @@ it('saves a draft: a class price over every class, the plan discounts, and refus
         refusedWith(fn () => saveDraft($draft, [], ['weekly' => '0'])),
     ];
     expect($refusals)->toBe([
-        'lines.0|fees.schedule.head_invalid',
-        'lines.0|fees.schedule.head_invalid',
-        'lines.0|fees.schedule.class_invalid',
-        'lines.0|fees.schedule.amount_positive',
-        'lines.1|fees.schedule.line_duplicate',
+        '0|fees.schedule.head_invalid',
+        '0|fees.schedule.head_invalid',
+        '0|fees.schedule.class_invalid',
+        '0|fees.schedule.amount_positive',
+        '1|fees.schedule.line_duplicate',
         'plan_rates.annual|fees.schedule.rate_invalid',
         'plan_rates.annual|fees.schedule.rate_invalid',
         'plan_rates.annual|fees.schedule.rate_invalid',
@@ -192,6 +206,48 @@ it('saves a draft: a class price over every class, the plan discounts, and refus
     // fees.setup.manage: the principal does not set prices.
     ActsInSchool::signedIn($a, ActsInSchool::userWithRole($a, Role::Principal));
     expect(fn () => saveDraft($draft, []))->toThrow(AuthorizationException::class);
+});
+
+it('publishes exactly the grid it is given, in one go, and refuses an empty one', function (): void {
+    [$a] = twoSchools();
+    ['five' => $five, 'draft' => $draft, 'tuition' => $tuition] = scheduleSchool($a);
+
+    // Ruling M3: a draft that prices nothing is not published (the year would charge nothing from that month).
+    expect(refusedWith(fn () => publishGrid($draft, [])))->toBe('form|fees.schedule.no_lines')
+        ->and($draft->refresh()->status)->toBe(ScheduleStatus::Draft)
+        ->and(scheduleLines($draft))->toBe([['TUI', null, 'Nu. 14,000.00']]);
+
+    // A refused line refuses the publish too, and changes nothing.
+    expect(refusedWith(fn () => publishGrid($draft, ['cell' => ['head_id' => $tuition->id, 'class_id' => null, 'amount' => Money::zero()]])))->toBe('cell|fees.schedule.amount_positive')
+        ->and($draft->refresh()->status)->toBe(ScheduleStatus::Draft);
+
+    // What the publisher submitted is what is published (ruling I1), whatever the draft held.
+    publishGrid($draft, [
+        ['head_id' => $tuition->id, 'class_id' => null, 'amount' => Money::ngultrum(14_000)],
+        ['head_id' => $tuition->id, 'class_id' => $five->id, 'amount' => Money::ngultrum(15_000)],
+    ], ['annual' => '0.05']);
+    expect($draft->refresh()->status)->toBe(ScheduleStatus::Published)
+        ->and(scheduleLines($draft))->toBe([['TUI', null, 'Nu. 14,000.00'], ['TUI', 'V', 'Nu. 15,000.00']])
+        ->and(scheduleRates($draft)['annual'])->toBe('0.050000');
+});
+
+it('a new draft copied from a published version leaves out heads and classes archived since', function (): void {
+    [$a] = twoSchools();
+    ['year' => $year, 'five' => $five, 'draft' => $draft, 'tuition' => $tuition] = scheduleSchool($a);
+    $hostel = FeeHead::query()->where('code', 'HOS')->sole();
+    saveDraft($draft, [
+        ['head_id' => $tuition->id, 'class_id' => null, 'amount' => Money::ngultrum(14_000)],
+        ['head_id' => $tuition->id, 'class_id' => $five->id, 'amount' => Money::ngultrum(15_000)],
+        ['head_id' => $hostel->id, 'class_id' => null, 'amount' => Money::ngultrum(5_000)],
+    ]);
+    publishSchedule($draft, '2026-03-01');
+
+    $hostel->forceFill(['archived_at' => now()])->save();
+    $five->forceFill(['archived_at' => now()])->save();
+
+    // As the template path does: a copy prices only what can still be priced, so the draft saves as it starts.
+    $next = app(StartScheduleDraft::class)->handle($year);
+    expect(scheduleLines($next))->toBe([['TUI', null, 'Nu. 14,000.00']]);
 });
 
 it('a published version cannot be changed', function (): void {

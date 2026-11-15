@@ -54,7 +54,7 @@
                     <legend class="mb-1 text-[16px] font-semibold">{{ __('fees.schedule.discounts') }}</legend>
                     <div class="grid gap-3 sm:grid-cols-3">
                         @foreach ($planLabels as $plan => $planLabel)
-                            <x-ui::field.text :name="'rates.'.$plan" :label="__('fees.schedule.discount_for', ['plan' => $planLabel])" :hint="__('fees.schedule.discount_hint')" inputmode="decimal" />
+                            <x-ui::field.text :name="'planRates.'.$plan" :label="__('fees.schedule.discount_for', ['plan' => $planLabel])" :hint="__('fees.schedule.discount_hint')" inputmode="decimal" />
                         @endforeach
                     </div>
                 </fieldset>
@@ -73,7 +73,7 @@
                 <h2 id="schedule-published" class="m-0 text-[18px]">{{ __('fees.schedule.version_published', ['month' => $shown->effective_from->translatedFormat('F Y')]) }}</h2>
                 <p class="m-0 text-muted">{{ __('fees.schedule.read_only') }}</p>
                 @if ($publishedLines === [])
-                    <p class="m-0">{{ __('fees.schedule.no_lines') }}</p>
+                    <p class="m-0">{{ __('fees.schedule.prices_nothing') }}</p>
                 @else
                     <div class="overflow-x-auto">
                         <table class="ui-table">
@@ -89,7 +89,7 @@
                 <dl class="m-0 grid gap-x-4 gap-y-1.5 sm:grid-cols-[max-content_1fr]">
                     @foreach ($planLabels as $plan => $planLabel)
                         <dt class="text-muted">{{ __('fees.schedule.discount_for', ['plan' => $planLabel]) }}</dt>
-                        <dd class="m-0">{{ $rates[$plan] ?? '0' }}%</dd>
+                        <dd class="m-0">{{ $planRates[$plan] ?? '0' }}%</dd>
                     @endforeach
                 </dl>
             </section>

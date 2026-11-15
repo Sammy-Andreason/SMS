@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Fees\Actions\PublishSchedule;
 use App\Modules\Fees\Actions\SwitchFeesOn;
 use App\Modules\Fees\Livewire\Schedule;
 use App\Modules\Fees\Models\FeeHead;
@@ -10,6 +11,7 @@ use App\Modules\Fees\Models\FeeScheduleVersion;
 use App\Modules\Fees\ScheduleStatus;
 use App\Modules\School\Models\SchoolClass;
 use App\Platform\Authorization\Role;
+use App\Platform\Money\Money;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Carbon;
 use Livewire\Livewire;
@@ -49,7 +51,7 @@ it('shows the three plan totals as calculated', function (): void {
 
     // As typed: 5% off half-yearly is 2 x Nu. 79,800; a class's own price gets its own totals.
     $five = SchoolClass::query()->where('name', 'V')->sole();
-    $screen->set('rates.half_yearly', '5')
+    $screen->set('planRates.half_yearly', '5')
         ->set("amounts.{$tuition->id}.{$five->id}", '15,000')
         ->assertSee(__('fees.schedule.instalments', ['count' => 2, 'amount' => 'Nu. 79,800.00']))
         ->assertSee(__('fees.schedule.instalments', ['count' => 2, 'amount' => 'Nu. 85,500.00']))
@@ -63,7 +65,7 @@ it('shows the three plan totals as calculated', function (): void {
     // A refusal shows under its own cell or field, and saves nothing.
     $screen->set("amounts.{$tuition->id}.all", '0')->call('save')->assertHasErrors(["amounts.{$tuition->id}.all"]);
     $screen->set("amounts.{$tuition->id}.all", 'fourteen')->call('save')->assertHasErrors(["amounts.{$tuition->id}.all"]);
-    $screen->set("amounts.{$tuition->id}.all", '14000')->set('rates.annual', '100')->call('save')->assertHasErrors(['rates.annual']);
+    $screen->set("amounts.{$tuition->id}.all", '14000')->set('planRates.annual', '100')->call('save')->assertHasErrors(['planRates.annual']);
     expect(FeeScheduleLine::query()->whereNull('class_id')->sole()->amount->format())->toBe('Nu. 14,000.00');
 });
 
@@ -75,7 +77,12 @@ it('publishes from the screen with a confirm', function (): void {
     $screen = Livewire::test(Schedule::class);
     $screen->assertSet('effectiveFrom', '2026-03-01')
         ->set("amounts.{$tuition->id}.all", '14,500')
-        ->set('effectiveFrom', '2027-03-01')->call('askPublish')
+        // Publish without the dialog having been opened does nothing (M5).
+        ->call('publish');
+    expect($draft->refresh()->status)->toBe(ScheduleStatus::Draft);
+
+    // A month outside the year is the Action's refusal, under the month.
+    $screen->set('effectiveFrom', '2027-03-01')->call('askPublish')->assertSet('confirming', true)->call('publish')
         ->assertHasErrors(['effectiveFrom']);
     $screen->assertSet('confirming', false)
         ->set('effectiveFrom', '2026-04-01')->call('askPublish')
@@ -102,6 +109,15 @@ it('publishes from the screen with a confirm', function (): void {
         ->assertSet("amounts.{$tuition->id}.all", '14500.00')
         ->assertSee(__('fees.schedule.save'));
     expect(FeeScheduleVersion::query()->where('status', ScheduleStatus::Draft)->count())->toBe(1);
+});
+
+it('offers the first fee month no published version has', function (): void {
+    $draft = scheduleScreenSchool();
+    $tuition = FeeHead::query()->where('code', 'TUI')->sole();
+    app(PublishSchedule::class)->handle($draft, CarbonImmutable::parse('2026-03-01'), [['head_id' => $tuition->id, 'class_id' => null, 'amount' => Money::ngultrum(14_000)]], []);
+
+    // March is taken, so a new draft is offered April.
+    Livewire::test(Schedule::class)->call('startDraft')->assertSet('effectiveFrom', '2026-04-01');
 });
 
 it('the schedule screen needs fees.setup.manage and fees on', function (): void {

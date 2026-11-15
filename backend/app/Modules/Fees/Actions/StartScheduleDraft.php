@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\Modules\Fees\Actions;
 
+use App\Modules\Fees\FeeBasis;
 use App\Modules\Fees\FeePlan;
+use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Models\FeeHead;
 use App\Modules\Fees\Models\FeeScheduleLine;
 use App\Modules\Fees\Models\FeeSchedulePlanTerm;
@@ -13,6 +15,7 @@ use App\Modules\Fees\ScheduleStatus;
 use App\Modules\Fees\Support\FeesTemplate;
 use App\Modules\Fees\Support\FeeYear;
 use App\Modules\School\Models\AcademicYear;
+use App\Modules\School\Models\SchoolClass;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Database\Transactions;
 use App\Platform\Money\Money;
@@ -22,8 +25,8 @@ use App\Platform\Tenancy\CurrentSchool;
  * The draft of $year's fee schedule (design 3.3), to edit and publish: the year's draft when it has one (a year has
  * at most one), else a new one copied from the school's latest published version (this year's, or failing that the
  * last of an earlier year), else from the template's defaults (Templates/school_standard.php: tuition Nu. 14,000 a
- * month for every class, no plan discount; D1, D2), with every plan's term. A template line whose head the school no
- * longer has live (by code) is left out. The draft's month is provisional, the year's first fee month, until it is
+ * month for every class, no plan discount; D1, D2), with every plan's term. A line of a head or class no longer
+ * live is left out of either. The draft's month is provisional, the year's first fee month, until it is
  * published.
  *
  * Needs fees.setup.manage. The year's row is held FOR UPDATE while the draft is looked for and made, so two starts
@@ -32,14 +35,12 @@ use App\Platform\Tenancy\CurrentSchool;
  */
 final readonly class StartScheduleDraft
 {
-    public const string PERMISSION = 'fees.setup.manage';
-
     public function __construct(private CurrentSchool $current) {}
 
     public function handle(AcademicYear $year): FeeScheduleVersion
     {
         $this->current->require();
-        AccessContext::require(self::PERMISSION);
+        AccessContext::require(FeesPermission::SETUP);
 
         return Transactions::run(function () use ($year): FeeScheduleVersion {
             AcademicYear::query()->whereKey($year->id)->lockForUpdate()->firstOrFail();
@@ -69,11 +70,19 @@ final readonly class StartScheduleDraft
 
     /**
      * The lines and rates to start from: the latest published version on or before $year's, else the template's.
+     * Either way only what can still be priced: a line of a head archived (or now ad hoc) or of a class archived since
+     * is left out, so the draft saves as it starts.
      *
      * @return array{list<array{fee_head_id: string, class_id: string|null, amount: Money}>, array<string, string>}
      */
     private function source(AcademicYear $year): array
     {
+        $heads = [];
+        foreach (FeeHead::query()->live()->where('basis', '<>', FeeBasis::AdHoc)->get() as $head) {
+            $heads[$head->code] = $head->id;
+        }
+        $classes = SchoolClass::query()->active()->pluck('id')->all();
+
         $latest = FeeScheduleVersion::query()
             ->join('academic_years', 'academic_years.id', '=', 'fee_schedule_versions.academic_year_id')
             ->where('fee_schedule_versions.status', ScheduleStatus::Published)
@@ -85,21 +94,17 @@ final readonly class StartScheduleDraft
             ->first();
 
         if ($latest !== null) {
-            $rates = [];
-            foreach ($latest->terms as $term) {
-                $rates[$term->plan->value] = $term->discount_rate;
+            $lines = [];
+            foreach ($latest->priceLines() as $line) {
+                if (in_array($line['head_id'], $heads, true) && ($line['class_id'] === null || in_array($line['class_id'], $classes, true))) {
+                    $lines[] = ['fee_head_id' => $line['head_id'], 'class_id' => $line['class_id'], 'amount' => $line['amount']];
+                }
             }
 
-            return [array_values($latest->lines->map(fn (FeeScheduleLine $line): array => [
-                'fee_head_id' => $line->fee_head_id, 'class_id' => $line->class_id, 'amount' => $line->amount,
-            ])->all()), $rates];
+            return [$lines, $latest->rates()];
         }
 
         $template = FeesTemplate::rows()['schedule'];
-        $heads = [];
-        foreach (FeeHead::query()->live()->get() as $head) {
-            $heads[$head->code] = $head->id;
-        }
         $lines = [];
         foreach ($template['lines'] as $line) {
             if (isset($heads[$line['head']])) {
