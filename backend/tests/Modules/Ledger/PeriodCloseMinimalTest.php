@@ -41,8 +41,9 @@ it('closes and reopens a period with an event row and an audit event each', func
     [$school, $accountant, $principal, $january] = schoolWithAYear();
 
     ActsInSchool::signedIn($school, $accountant);
-    app(ClosePeriod::class)->handle($january);
+    $january = app(ClosePeriod::class)->handle($january);
 
+    // The period comes back as closed and stored.
     expect($january->status)->toBe(PeriodStatus::Closed)
         ->and($january->fresh()?->status)->toBe(PeriodStatus::Closed)
         ->and($january->closed_by_user_id)->toBe($accountant->id)
@@ -61,11 +62,10 @@ it('closes and reopens a period with an event row and an audit event each', func
         ->and(LedgerPeriodEvent::query()->count())->toBe(1);
 
     ActsInSchool::signedIn($school, $principal);
-    app(ReopenPeriod::class)->handle($january, '  A receipt was missed  ');
+    $january = app(ReopenPeriod::class)->handle($january, '  A receipt was missed  ');
 
-    expect($january->fresh()?->status)->toBe(PeriodStatus::Open)
-        ->and($january->fresh()?->closed_at)->toBeNull()
-        ->and($january->fresh()?->closed_by_user_id)->toBeNull();
+    expect([$january->status, $january->closed_at, $january->closed_by_user_id])->toBe([PeriodStatus::Open, null, null])
+        ->and($january->fresh()?->status)->toBe(PeriodStatus::Open);
 
     $reopened = LedgerPeriodEvent::query()->where('action', PeriodAction::Reopened)->sole();
     expect([$reopened->reason, $reopened->by_user_id])->toBe(['A receipt was missed', $principal->id]);
