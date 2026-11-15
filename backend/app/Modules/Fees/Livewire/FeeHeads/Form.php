@@ -7,6 +7,7 @@ namespace App\Modules\Fees\Livewire\FeeHeads;
 use App\Modules\Fees\Actions\SaveFeeHead;
 use App\Modules\Fees\FeeAppliesTo;
 use App\Modules\Fees\FeeBasis;
+use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Models\FeeHead;
 use App\Modules\Fees\Support\HeadAccounts;
 use App\Platform\Tenancy\CurrentSchool;
@@ -32,8 +33,6 @@ class Form extends Component
 {
     use HandlesFieldErrors, RequiresPermission;
 
-    public const string PERMISSION = 'fees.setup.manage';
-
     /** Action fields shown under another name here (an account picked is no locked id, so not named `...Id`). */
     private const array FIELDS = ['income_account_id' => 'incomeAccount', 'concession_account_id' => 'concessionAccount'];
 
@@ -57,7 +56,7 @@ class Form extends Component
 
     public function mount(?FeeHead $head = null): void
     {
-        $this->requirePermission(self::PERMISSION);
+        $this->requirePermission(FeesPermission::SETUP);
 
         if ($head?->exists) {
             $this->recordId = $head->id;
@@ -77,7 +76,7 @@ class Form extends Component
 
     public function save(): void
     {
-        $this->requirePermission(self::PERMISSION);
+        $this->requirePermission(FeesPermission::SETUP);
         $head = $this->recordId === null ? null : FeeHead::query()->whereKey($this->recordId)->firstOrFail();
 
         $saved = $this->handleFieldErrors(fn (): FeeHead => app(SaveFeeHead::class)->handle([

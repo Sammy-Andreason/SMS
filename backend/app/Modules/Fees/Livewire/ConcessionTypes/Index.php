@@ -6,6 +6,7 @@ namespace App\Modules\Fees\Livewire\ConcessionTypes;
 
 use App\Modules\Fees\Actions\ArchiveConcessionType;
 use App\Modules\Fees\Actions\RestoreConcessionType;
+use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Models\FeeConcessionType;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Ui\Forms\RequiresPermission;
@@ -23,8 +24,6 @@ use Livewire\Component;
 class Index extends Component
 {
     use RequiresPermission, WithDataTable;
-
-    public const string PERMISSION = 'fees.setup.manage';
 
     /** @return Builder<FeeConcessionType> */
     protected function query(): Builder
@@ -56,7 +55,7 @@ class Index extends Component
     protected function rowActions(): array
     {
         return RowAction::archivePair(
-            self::PERMISSION,
+            FeesPermission::SETUP,
             'fees.types',
             fn (FeeConcessionType $row, ?string $reason) => app(ArchiveConcessionType::class)->handle($row, $reason),
             fn (FeeConcessionType $row, ?string $reason) => app(RestoreConcessionType::class)->handle($row, $reason),
@@ -69,7 +68,7 @@ class Index extends Component
         return view('fees::livewire.setup-list', [
             'tab' => 'types',
             'table' => $this->table(),
-            'addUrl' => $this->addUrlFor(self::PERMISSION, 'fees.concession-types.create'),
+            'addUrl' => $this->addUrlFor(FeesPermission::SETUP, 'fees.concession-types.create'),
             'addLabel' => 'fees.types.add',
             'intro' => 'fees.types.intro',
         ])->title(__('fees.setup.tabs.types'));

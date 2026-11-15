@@ -6,6 +6,7 @@ namespace App\Modules\Fees\Livewire\FeeHeads;
 
 use App\Modules\Fees\Actions\ArchiveFeeHead;
 use App\Modules\Fees\Actions\RestoreFeeHead;
+use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Models\FeeHead;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Ui\Forms\RequiresPermission;
@@ -26,8 +27,6 @@ use Livewire\Component;
 class Index extends Component
 {
     use RequiresPermission, WithDataTable;
-
-    public const string PERMISSION = 'fees.setup.manage';
 
     /** @return Builder<FeeHead> */
     protected function query(): Builder
@@ -63,7 +62,7 @@ class Index extends Component
     protected function rowActions(): array
     {
         return RowAction::archivePair(
-            self::PERMISSION,
+            FeesPermission::SETUP,
             'fees.heads',
             fn (FeeHead $row, ?string $reason) => app(ArchiveFeeHead::class)->handle($row, $reason),
             fn (FeeHead $row, ?string $reason) => app(RestoreFeeHead::class)->handle($row, $reason),
@@ -76,7 +75,7 @@ class Index extends Component
         return view('fees::livewire.setup-list', [
             'tab' => 'heads',
             'table' => $this->table(),
-            'addUrl' => $this->addUrlFor(self::PERMISSION, 'fees.heads.create'),
+            'addUrl' => $this->addUrlFor(FeesPermission::SETUP, 'fees.heads.create'),
             'addLabel' => 'fees.heads.add',
             'intro' => 'fees.heads.intro',
         ])->title(__('fees.setup.tabs.heads'));

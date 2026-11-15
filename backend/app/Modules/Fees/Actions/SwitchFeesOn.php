@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Fees\Actions;
 
+use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Models\FeeScheduleVersion;
 use App\Modules\Fees\Support\FeesStartState;
 use App\Modules\Fees\Support\FeesTemplate;
@@ -44,8 +45,6 @@ use Illuminate\Auth\Access\AuthorizationException;
  */
 final readonly class SwitchFeesOn
 {
-    public const string PERMISSION = 'fees.setup.manage';
-
     public function __construct(
         private CurrentSchool $current,
         private BooksSetup $books,
@@ -61,7 +60,7 @@ final readonly class SwitchFeesOn
     public function handle(CarbonImmutable $startMonth, bool $remindOpeningArrears = false): void
     {
         $this->current->require();
-        AccessContext::require(self::PERMISSION);
+        AccessContext::require(FeesPermission::SETUP);
 
         $switchOver = $this->books->switchOverDate() ?? throw new FieldError('form', 'fees.start.books_not_set_up');
         self::checkStartMonth($startMonth, $switchOver);

@@ -32,6 +32,9 @@ final class FeeYear
     /** Whether $month is the first of one of the year's fee months. */
     public static function isFeeMonth(AcademicYear $year, CarbonImmutable $month): bool
     {
-        return in_array($month->toDateString(), array_map(fn (CarbonImmutable $m): string => $m->toDateString(), self::months($year)), true);
+        $first = self::firstMonth($year);
+        $offset = ($month->year - $first->year) * self::MONTHS + $month->month - $first->month;
+
+        return $month->day === 1 && $offset >= 0 && $offset < self::MONTHS;
     }
 }

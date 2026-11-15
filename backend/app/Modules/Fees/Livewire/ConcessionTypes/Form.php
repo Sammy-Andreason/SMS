@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Fees\Livewire\ConcessionTypes;
 
 use App\Modules\Fees\Actions\SaveConcessionType;
+use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Models\FeeConcessionType;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Ui\Forms\HandlesFieldErrors;
@@ -20,8 +21,6 @@ class Form extends Component
 {
     use HandlesFieldErrors, RequiresPermission;
 
-    public const string PERMISSION = 'fees.setup.manage';
-
     #[Locked]
     public ?string $recordId = null;
 
@@ -29,7 +28,7 @@ class Form extends Component
 
     public function mount(?FeeConcessionType $type = null): void
     {
-        $this->requirePermission(self::PERMISSION);
+        $this->requirePermission(FeesPermission::SETUP);
 
         if ($type?->exists) {
             $this->recordId = $type->id;
@@ -39,7 +38,7 @@ class Form extends Component
 
     public function save(): void
     {
-        $this->requirePermission(self::PERMISSION);
+        $this->requirePermission(FeesPermission::SETUP);
         $type = $this->recordId === null ? null : FeeConcessionType::query()->whereKey($this->recordId)->firstOrFail();
 
         $saved = $this->handleFieldErrors(fn (): FeeConcessionType => app(SaveConcessionType::class)->handle(['name' => $this->name], $type));

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Fees\Livewire;
 
 use App\Modules\Fees\Actions\SwitchFeesOn;
+use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Support\FeesStartState;
 use App\Platform\Http\FieldError;
 use App\Platform\Http\FieldInput;
@@ -30,8 +31,6 @@ class StartFees extends Component
 {
     use HandlesFieldErrors, RequiresPermission;
 
-    public const string PERMISSION = 'fees.setup.manage';
-
     private const int MONTHS_OFFERED = 12;
 
     /** Action fields shown under another name here. */
@@ -44,7 +43,7 @@ class StartFees extends Component
 
     public function mount(): void
     {
-        $this->requirePermission(self::PERMISSION);
+        $this->requirePermission(FeesPermission::SETUP);
 
         $state = app(FeesStartState::class);
         $this->startMonth = ($state->startMonth() ?? $state->switchOverDate()?->startOfMonth())?->toDateString() ?? '';
@@ -53,7 +52,7 @@ class StartFees extends Component
 
     public function save(): void
     {
-        $this->requirePermission(self::PERMISSION);
+        $this->requirePermission(FeesPermission::SETUP);
 
         $done = $this->attempt(fn () => app(SwitchFeesOn::class)->handle(
             FieldInput::isDate($this->startMonth) ? CarbonImmutable::parse($this->startMonth) : throw new FieldError('start_month', 'fees.start.month_required'),
