@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Ledger;
 
 use App\Modules\Ledger\Console\VerifyLedger;
+use App\Modules\Ledger\Contracts\BooksSetup;
 use App\Modules\Ledger\Contracts\ChartAccounts;
 use App\Modules\Ledger\Contracts\MoneyAccounts;
 use App\Modules\Ledger\Contracts\PartyBalances;
@@ -16,12 +17,14 @@ use App\Modules\Ledger\Models\FiscalYear;
 use App\Modules\Ledger\Models\LedgerAccount;
 use App\Modules\Ledger\Posting\LedgerPoster;
 use App\Modules\Ledger\Support\JournalAccountUsage;
+use App\Modules\Ledger\Support\LedgerBooksSetup;
 use App\Modules\Ledger\Support\LedgerChartAccounts;
 use App\Modules\Ledger\Support\LedgerMoneyAccounts;
 use App\Modules\Ledger\Support\LedgerPartyBalances;
 use App\Modules\Ledger\Support\LedgerPeriods;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\ServiceProvider;
+use Livewire\Livewire;
 
 class LedgerServiceProvider extends ServiceProvider
 {
@@ -34,6 +37,8 @@ class LedgerServiceProvider extends ServiceProvider
         $this->app->bind(Periods::class, LedgerPeriods::class);
         $this->app->bind(MoneyAccounts::class, LedgerMoneyAccounts::class);
         $this->app->bind(PartyBalances::class, LedgerPartyBalances::class);
+        // Whether Books setup is done; feature modules that need the ledger ask it in their readiness.
+        $this->app->bind(BooksSetup::class, LedgerBooksSetup::class);
         // An account with posted lines is in use, as a fee head's account is (ArchiveAccount asks every tagged usage).
         $this->app->tag([JournalAccountUsage::class], ChartAccounts::USAGE_TAG);
 
@@ -42,6 +47,10 @@ class LedgerServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
+        // The Books setup screen's views (`ledger::livewire.*`), and Livewire's name for this module's screens.
+        $this->loadViewsFrom(__DIR__.'/Resources/views', 'ledger');
+        Livewire::addNamespace('ledger', classNamespace: 'App\\Modules\\Ledger\\Livewire');
+
         // Stable audit subject names (merged into the map; never class names).
         Relation::morphMap([
             'ledger.account' => LedgerAccount::class,

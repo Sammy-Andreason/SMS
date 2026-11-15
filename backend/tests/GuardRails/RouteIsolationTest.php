@@ -3,6 +3,8 @@
 declare(strict_types=1);
 
 use App\Platform\Authorization\Role;
+use App\Platform\Identity\Models\User;
+use App\Platform\Tenancy\Models\School;
 use Illuminate\Routing\Route;
 use Illuminate\Support\Facades\Route as RouteFacade;
 use Tests\Fixtures\Http\FixtureThingController;
@@ -10,6 +12,7 @@ use Tests\Fixtures\Models\FixtureParent;
 use Tests\Support\ActsInSchool;
 use Tests\Support\Fixtures;
 use Tests\Support\RouteWalker;
+use Tests\Support\ScreenPermissions;
 
 /**
  * @return list<string>
@@ -260,8 +263,14 @@ it('catches the fixture routes that skip the tenant middleware', function (): vo
 it('answers 403 or 404 to a user of another school', function (): void {
     Fixtures::enable();
     [$a, $b] = twoSchools();
-    $insider = ActsInSchool::userWithRole($a, Role::SchoolAdmin);
-    $outsider = ActsInSchool::userWithRole($b, Role::SchoolAdmin);
+    // Each route as the role that holds its permission (the school admin, or the accountant for Books setup), in A
+    // and in B.
+    $users = [];
+    $userFor = function (School $school, Route $route) use (&$users): User {
+        $role = ScreenPermissions::roleWith((string) RouteWalker::permissionOf($route));
+
+        return $users[$school->id.$role->value] ??= ActsInSchool::userWithRole($school, $role);
+    };
     // What is probed is checked by 'probes every real school route and every fixture route'.
     expect(RouteWalker::probeableRoutes())->not->toBeEmpty();
 
@@ -272,12 +281,12 @@ it('answers 403 or 404 to a user of another school', function (): void {
 
         // Positive control: A's own admin gets past the tenant and permission checks on the same path. (Each
         // route is called the way its clients call it: a token for the API, a session for the web.)
-        $own = RouteWalker::callAs($insider, $route, $path)->getStatusCode();
+        $own = RouteWalker::callAs($userFor($a, $route), $route, $path)->getStatusCode();
         if (in_array($own, [302, 401, 403, 404], true)) {
             $leaks[] = "{$method} {$path} answered {$own} to its own school's admin";
         }
 
-        $other = RouteWalker::callAs($outsider, $route, $path)->getStatusCode();
+        $other = RouteWalker::callAs($userFor($b, $route), $route, $path)->getStatusCode();
         if (! in_array($other, [403, 404], true)) {
             $leaks[] = "{$method} {$path} answered {$other} to another school's admin";
         }

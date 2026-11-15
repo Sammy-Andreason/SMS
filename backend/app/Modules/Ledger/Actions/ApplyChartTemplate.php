@@ -37,8 +37,7 @@ final readonly class ApplyChartTemplate
     {
         $this->current->require();
 
-        /** @var array{accounts: list<array{string, string, AccountType, string|null, bool, PartyKind|null, string|null, MoneyKind|null, CashFlowActivity|null}>, mappings: array<string, string>} $template fixed reference data of this module, in the shape its header documents */
-        $template = require __DIR__.'/../Templates/'.self::TEMPLATE.'.php';
+        $template = self::template();
 
         try {
             Transactions::run(function () use ($template): void {
@@ -78,6 +77,19 @@ final readonly class ApplyChartTemplate
             // Only the race this rests on; any other unique violation is a fault in the template, not "applied".
             throw Violation::is($e, self::CODE_INDEX, self::MAPPING_INDEX) ? self::alreadyApplied() : $e;
         }
+    }
+
+    /**
+     * The template's rows, as its header documents them (Books setup shows them before they are applied).
+     *
+     * @return array{accounts: list<array{string, string, AccountType, string|null, bool, PartyKind|null, string|null, MoneyKind|null, CashFlowActivity|null}>, mappings: array<string, string>}
+     */
+    public static function template(): array
+    {
+        /** @var array{accounts: list<array{string, string, AccountType, string|null, bool, PartyKind|null, string|null, MoneyKind|null, CashFlowActivity|null}>, mappings: array<string, string>} $template fixed reference data of this module, in the shape its header documents */
+        $template = require __DIR__.'/../Templates/'.self::TEMPLATE.'.php';
+
+        return $template;
     }
 
     private static function alreadyApplied(): FieldError

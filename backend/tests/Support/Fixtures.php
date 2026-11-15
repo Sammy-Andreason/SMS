@@ -167,6 +167,22 @@ final class Fixtures
         self::bindManifests([ModuleManifest::fromArray(self::VOUCHERS_MANIFEST)]);
     }
 
+    /**
+     * The fixture module that needs the real ledger (tests/Fixtures/Modules/NeedsLedger: requires `ledger`, ready
+     * once Books setup is complete) beside the real ones, for this test's application only (plan note N1).
+     */
+    public static function enableNeedsLedger(): void
+    {
+        if (! app()->runningUnitTests()) {
+            throw new LogicException('Fixtures can only be enabled while running tests.');
+        }
+
+        putenv('FIXTURES=1');
+
+        $data = require SourceFile::root().'/tests/Fixtures/Modules/NeedsLedger/module.php';
+        self::bindManifests([ModuleManifest::fromArray(is_array($data) ? $data : [], SourceFile::root().'/tests/Fixtures/Modules/NeedsLedger')]);
+    }
+
     /** The notice fixture module (NOTICES_MANIFEST) beside the real ones, for this test's application only. */
     public static function enableNotifications(): void
     {

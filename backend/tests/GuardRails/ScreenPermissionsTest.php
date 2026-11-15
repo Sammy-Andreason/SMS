@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Ledger\Livewire\BooksSetup;
 use App\Modules\People\Livewire\Staff\Form as StaffForm;
 use App\Modules\People\Livewire\Staff\Index as StaffIndex;
 use App\Modules\People\Livewire\Students\ChangeSection as ChangeSectionForm;
@@ -138,7 +139,6 @@ it('refuses every row action of every kit table to a role that may only view the
 
 it('refuses mount and save on every form screen without its permission', function (): void {
     [$a] = twoSchools();
-    $admin = screenUser($a, Role::SchoolAdmin);
     $checked = [];
 
     foreach (ScreenPermissions::forms(LivewireWalker::components()) as $form) {
@@ -158,6 +158,8 @@ it('refuses mount and save on every form screen without its permission', functio
         foreach (RouteWalker::modelParameters($routes[0]) as $name => $class) {
             $parameters[$name] = RouteWalker::makeIn($a, $class);
         }
+        // The school admin, or the role that holds the permission when the admin does not (Books setup).
+        $mayUser = screenUser($a, ScreenPermissions::roleWith($permission));
         ActsInSchool::none();
         $before = auditCount($a);
 
@@ -166,7 +168,7 @@ it('refuses mount and save on every form screen without its permission', functio
             Livewire::test($form, $parameters)->assertForbidden();
 
             // Mounted by someone who may, then saved by someone who may not (the access is resolved per request).
-            ActsInSchool::signedIn($a, $admin);
+            ActsInSchool::signedIn($a, $mayUser);
             $mounted = Livewire::test($form, $parameters)->assertOk();
             ActsInSchool::signedIn($a, $outsider);
             $mounted->call('save')->assertForbidden();
@@ -181,6 +183,7 @@ it('refuses mount and save on every form screen without its permission', functio
 
     // Pinned, as the row actions' are: a new form is added here with the permission its Action is written under.
     expect($checked)->toBe([
+        BooksSetup::class => 'ledger.setup.manage',
         StaffForm::class => 'people.staff.manage',
         ChangeSectionForm::class => 'people.student.manage',
         StudentCreate::class => 'people.student.manage',

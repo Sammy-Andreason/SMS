@@ -12,7 +12,8 @@ use App\Platform\Settings\SettingsPages;
 /**
  * The school web's left navigation: the Platform's home, then every module's manifest `nav` entries, in module
  * order, then the Platform's settings and support access. A user sees only the entries whose permission their
- * access in this school grants, and no entry of a module that is off in the current school (SchoolModules). The
+ * access in this school grants, and no entry of a module that is off in the current school (SchoolModules), but
+ * its start route (`switch.startRoute`, the page that switches it on). The
  * Settings entry shows to whoever may open any settings page, and links to the first one they may. A singleton
  * (AppServiceProvider), built from the ModuleList.
  */
@@ -48,9 +49,11 @@ final readonly class Navigation
         $visible = [];
 
         foreach ($this->items as $item) {
-            // Only a switchable module's entry asks SchoolModules (so only then is a current school needed).
-            $switchable = $item->module !== null && $this->modules->manifest($item->module)?->isSwitchable() === true;
-            if ($access->can($item->permission) && (! $switchable || ($modules ??= app(SchoolModules::class))->isOn((string) $item->module))) {
+            // Only a switchable module's entry asks SchoolModules (so only then is a current school needed). Its
+            // start route, the page that switches it on, shows while it is off too.
+            $switch = $item->module === null ? null : $this->modules->manifest($item->module)?->switch;
+            $gated = $switch !== null && $item->route !== $switch->startRoute;
+            if ($access->can($item->permission) && (! $gated || ($modules ??= app(SchoolModules::class))->isOn((string) $item->module))) {
                 $visible[] = $item;
             }
         }
