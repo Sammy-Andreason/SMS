@@ -226,7 +226,8 @@ final class BlueprintMacros
         // A voidable fact or a decided document (A4, plan N4): a BEFORE UPDATE trigger named {table}_freeze refuses a
         // change to any column but $settableOnce, $changeable and updated_at, and a change of a settable-once column
         // once it holds a value. The row is compared whole (jsonb), so a column added later is frozen too. With
-        // $when (SQL on OLD, written in the migration) only rows meeting it are frozen. DELETE and TRUNCATE are
+        // $when (SQL on OLD, written in the migration) only rows meeting it are frozen; a condition that is null (a null
+        // status) freezes the row, failing closed. DELETE and TRUNCATE are
         // revoked from the app role. Re-applying replaces the trigger, so a later migration may change the lists.
         PostgresGrammar::macro('compileFreezeRows', function (Blueprint $blueprint, Fluent $command): array {
             /** @var PostgresGrammar $this */

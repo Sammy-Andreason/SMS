@@ -43,7 +43,8 @@ return new class extends Migration
         Schema::create('fixture_frozen_when', function (Blueprint $table) {
             $table->tenant();
             $table->text('note');
-            $table->text('status');
+            // Nullable, to show a null condition freezes the row (fail closed).
+            $table->text('status')->nullable();
             $table->freezeRows(changeable: ['status'], when: "old.status = 'published'");
         });
 

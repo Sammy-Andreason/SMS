@@ -13,6 +13,7 @@ use App\Platform\Identity\Models\User;
 use App\Platform\Money\Money;
 use App\Platform\Settings\Models\SchoolSetting;
 use App\Platform\Tenancy\Models\School;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Str;
 use Tests\Fixtures\Models\FixtureVoucher;
 use Tests\Support\ActsInSchool;
@@ -96,7 +97,17 @@ it('approval needs the permission', function (): void {
     ActsInSchool::asSupport($school);
     expect(refusalOf($voucher))->toBe(ApprovalRefused::PERMISSION);
 
-    // No access bound (a job, the console): refused, never assumed.
+    // A principal may decide it ...
+    $principal = approverWith($school, Role::Principal);
+    expect(refusalOf($voucher))->toBeNull();
+
+    // ... but not through an access resolved for somebody else than the signed-in user ...
+    Auth::guard('web')->setUser(User::factory()->create());
+    expect(refusalOf($voucher))->toBe(ApprovalRefused::PERMISSION);
+
+    // ... nor with no access bound (a job, the console): refused, never assumed.
+    Auth::guard('web')->setUser($principal);
+    expect(refusalOf($voucher))->toBeNull();
     app()->forgetInstance(AccessContext::class);
     expect(refusalOf($voucher))->toBe(ApprovalRefused::PERMISSION);
 });

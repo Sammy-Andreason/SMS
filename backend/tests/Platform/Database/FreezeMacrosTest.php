@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Platform\Database\SchemaInspector;
 use App\Platform\Tenancy\Models\School;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -108,4 +109,12 @@ it('a conditional freeze applies only to rows that meet it', function (): void {
     // Superseded no longer meets the condition, so the row is editable again: the Action owns the transitions.
     updateFixtureRow('fixture_frozen_when', $draft, ['note' => 'after']);
     expect(fixtureRowOf('fixture_frozen_when', $draft)['note'])->toBe('after');
+
+    // A condition that comes out null (no status) freezes the row: it fails closed.
+    $unknown = insertFixtureRow('fixture_frozen_when', ['note' => 'first', 'status' => null]);
+    expectViolation(fn () => updateFixtureRow('fixture_frozen_when', $unknown, ['note' => 'edited']), 'fixture_frozen_when_freeze');
+});
+
+it('builds approvable, insert-only and frozen tables that pass every schema convention', function (): void {
+    expect(SchemaInspector::violations(['fixture_vouchers', 'fixture_insert_only', 'fixture_frozen', 'fixture_frozen_when']))->toBe([]);
 });
