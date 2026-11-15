@@ -11,7 +11,8 @@ use App\Platform\Http\FieldError;
 /**
  * Brings an archived account back (O17); Auditable writes `ledger.account.restored`. Never under an archived group
  * (`account`, `ledger.account.parent_archived`): the group is restored first. A live account is left as it is. As
- * ArchiveAccount, it works on the account's row re-read and locked in its own transaction.
+ * ArchiveAccount, it works on the account's row re-read and locked in its own transaction, and holds its group's row
+ * FOR SHARE while it checks it, so the group's archive cannot cross it.
  */
 final readonly class RestoreAccount
 {
@@ -24,7 +25,10 @@ final readonly class RestoreAccount
                 return;
             }
 
-            if ($locked->parent()->whereNotNull('archived_at')->exists()) {
+            // The group held FOR SHARE: an ArchiveAccount of it (FOR UPDATE, then a look for live accounts) waits for
+            // this restore and then sees the account live, or this waits for it and sees the group archived.
+            $group = $locked->parent_id === null ? null : LedgerAccount::query()->sharedLock()->find($locked->parent_id);
+            if ($group?->archived_at !== null) {
                 throw new FieldError('account', 'ledger.account.parent_archived');
             }
 

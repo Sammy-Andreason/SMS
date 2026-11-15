@@ -22,6 +22,8 @@ use App\Modules\Ledger\Support\JournalAccountUsage;
 use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Money\Money;
 use App\Platform\Tenancy\MissingSchoolContext;
+use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Support\Facades\DB;
 use Tests\Support\LedgerChart;
 
 it('a mapped account cannot be archived', function (): void {
@@ -197,6 +199,29 @@ it('re-reads and locks the account before archiving or restoring it', function (
         expect($locks)->not->toBeEmpty();
         $locks = lockingSelects(fn () => app(RestoreAccount::class)->handle(LedgerChart::account('1400')));
         expect($locks)->not->toBeEmpty()->and(LedgerChart::account('1400')->archived_at)->toBeNull();
+    });
+});
+
+it('restores an account with its group held, so an archive of the group cannot cross it', function (): void {
+    [$a] = twoSchools();
+
+    inSchool($a, function (): void {
+        app(ApplyChartTemplate::class)->handle();
+        app(ArchiveAccount::class)->handle(LedgerChart::account('5310'));
+        $group = LedgerChart::account('5300');
+
+        // M9: the group is read FOR SHARE, so an ArchiveAccount of it (FOR UPDATE, then a look for live accounts)
+        // waits for the restore and then sees the account live, or the restore waits and sees the group archived.
+        $shared = [];
+        DB::listen(function (QueryExecuted $query) use (&$shared): void {
+            if (str_contains($query->sql, 'for share')) {
+                $shared[] = $query->bindings;
+            }
+        });
+        app(RestoreAccount::class)->handle(LedgerChart::account('5310'));
+
+        expect(array_filter($shared, fn (array $bindings): bool => in_array($group->id, $bindings, true)))->not->toBeEmpty()
+            ->and(LedgerChart::account('5310')->archived_at)->toBeNull();
     });
 });
 
