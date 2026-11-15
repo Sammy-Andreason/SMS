@@ -2,12 +2,14 @@
 
 declare(strict_types=1);
 
+use App\Platform\Database\BlueprintMacros;
 use App\Platform\Database\SchemaInspector;
 use App\Platform\Tenancy\Models\School;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Tests\Support\ActsInSchool;
+use Tests\Support\RaceConnection;
 
 /**
  * Inserts a row into $table in the current school and returns its id.
@@ -101,20 +103,89 @@ it('a conditional freeze applies only to rows that meet it', function (): void {
     updateFixtureRow('fixture_frozen_when', $draft, ['note' => 'second']);
     updateFixtureRow('fixture_frozen_when', $draft, ['note' => 'final', 'status' => 'published']);
 
-    // Once published, only the changeable status moves.
+    // Once published, nothing changes: not the note, and not the status either, since this freeze lists no exit.
     expectViolation(fn () => updateFixtureRow('fixture_frozen_when', $draft, ['note' => 'edited']), 'fixture_frozen_when_freeze');
-    updateFixtureRow('fixture_frozen_when', $draft, ['status' => 'superseded']);
-    expect(fixtureRowOf('fixture_frozen_when', $draft))->toMatchArray(['note' => 'final', 'status' => 'superseded']);
-
-    // Superseded no longer meets the condition, so the row is editable again: the Action owns the transitions.
-    updateFixtureRow('fixture_frozen_when', $draft, ['note' => 'after']);
-    expect(fixtureRowOf('fixture_frozen_when', $draft)['note'])->toBe('after');
+    expectViolation(fn () => updateFixtureRow('fixture_frozen_when', $draft, ['status' => 'draft']), 'fixture_frozen_when_freeze');
+    // Writing the same status again is no move.
+    updateFixtureRow('fixture_frozen_when', $draft, ['status' => 'published']);
+    expect(fixtureRowOf('fixture_frozen_when', $draft))->toMatchArray(['note' => 'final', 'status' => 'published']);
 
     // A condition that comes out null (no status) freezes the row: it fails closed.
     $unknown = insertFixtureRow('fixture_frozen_when', ['note' => 'first', 'status' => null]);
     expectViolation(fn () => updateFixtureRow('fixture_frozen_when', $unknown, ['note' => 'edited']), 'fixture_frozen_when_freeze');
 });
 
+it('lets a frozen row leave its frozen state only to a listed exit', function (): void {
+    $paid = insertFixtureRow('fixture_frozen_exit', ['note' => 'refund', 'status' => 'paid']);
+
+    // The two-statement attack: move the status out of the frozen state, then edit the row it no longer freezes.
+    expectViolation(fn () => updateFixtureRow('fixture_frozen_exit', $paid, ['status' => 'approved']), 'fixture_frozen_exit_freeze');
+    expectViolation(fn () => updateFixtureRow('fixture_frozen_exit', $paid, ['status' => 'approved', 'note' => 'edited']), 'fixture_frozen_exit_freeze');
+    expect(fixtureRowOf('fixture_frozen_exit', $paid))->toMatchArray(['note' => 'refund', 'status' => 'paid']);
+
+    // The listed exit is allowed, and only with the changeable columns: the note stays frozen on the way out.
+    expectViolation(fn () => updateFixtureRow('fixture_frozen_exit', $paid, ['status' => 'void', 'note' => 'edited']), 'fixture_frozen_exit_freeze');
+    updateFixtureRow('fixture_frozen_exit', $paid, ['status' => 'void']);
+    expect(fixtureRowOf('fixture_frozen_exit', $paid)['status'])->toBe('void');
+
+    // Before the freeze applies, the status moves freely.
+    $draft = insertFixtureRow('fixture_frozen_exit', ['note' => 'refund', 'status' => 'submitted']);
+    updateFixtureRow('fixture_frozen_exit', $draft, ['status' => 'approved', 'note' => 'checked']);
+    updateFixtureRow('fixture_frozen_exit', $draft, ['status' => 'paid']);
+    expectViolation(fn () => updateFixtureRow('fixture_frozen_exit', $draft, ['status' => 'approved']), 'fixture_frozen_exit_freeze');
+});
+
+it('checks the freeze after every other trigger, on the row as it will be written', function (): void {
+    // AFTER UPDATE, so no BEFORE trigger can change NEW once the freeze has looked at it.
+    expect(dbStrings("select tgname || ':' || (tgtype & 2 = 2)::text from pg_trigger where tgrelid = 'fixture_frozen'::regclass and not tgisinternal"))
+        ->toBe(['fixture_frozen_freeze:false']);
+});
+
+it('lets the owner purge an insert-only table only with the purge setting on', function (): void {
+    // sms_app may not, setting or not: it holds no grant.
+    expect(fn () => DB::transaction(function (): void {
+        DB::select('select set_config(?, ?, true)', [BlueprintMacros::PURGE_FACTS, 'on']);
+        DB::statement('delete from fixture_insert_only');
+    }))->toThrow(QueryException::class, 'permission denied');
+
+    // The owner, with the setting on, may delete and truncate; without it, the trigger refuses both.
+    $owner = DB::connection('pgsql_owner');
+    foreach (['delete from fixture_insert_only', 'truncate fixture_insert_only'] as $sql) {
+        $refused = null;
+        try {
+            $owner->transaction(fn () => $owner->statement($sql));
+        } catch (QueryException $e) {
+            $refused = $e;
+        }
+        expect($refused?->getMessage())->toContain('fixture_insert_only_insert_only: rows of fixture_insert_only never change');
+
+        $owner->beginTransaction();
+        try {
+            $owner->select('select set_config(?, ?, true)', [BlueprintMacros::PURGE_FACTS, 'on']);
+            $owner->statement($sql);
+            // The setting ends with the transaction (set_config local).
+            expect($owner->scalar('select coalesce(current_setting(?, true), \'\')', [BlueprintMacros::PURGE_FACTS]))->toBe('on');
+        } finally {
+            $owner->rollBack();
+        }
+        expect($owner->scalar('select coalesce(current_setting(?, true), \'\')', [BlueprintMacros::PURGE_FACTS]))->toBe('');
+    }
+});
+
+it('purges the committed facts of a school with ActsInSchool::purgeFacts', function (): void {
+    RaceConnection::open();
+    try {
+        $school = School::factory()->create();
+        inSchool($school, fn () => insertFixtureRow('fixture_insert_only', ['note' => 'committed']));
+    } finally {
+        RaceConnection::close(null, fn () => null);
+    }
+
+    ActsInSchool::purgeFacts($school, ['fixture_insert_only']);
+
+    expect(DB::connection('pgsql_owner')->table('schools')->where('id', $school->id)->exists())->toBeFalse();
+});
+
 it('builds approvable, insert-only and frozen tables that pass every schema convention', function (): void {
-    expect(SchemaInspector::violations(['fixture_vouchers', 'fixture_insert_only', 'fixture_frozen', 'fixture_frozen_when']))->toBe([]);
+    expect(SchemaInspector::violations(['fixture_vouchers', 'fixture_insert_only', 'fixture_frozen', 'fixture_frozen_when', 'fixture_frozen_exit']))->toBe([]);
 });

@@ -12,6 +12,7 @@ use App\Platform\Authorization\AccessContext;
 use App\Platform\Authorization\PermissionRegistry;
 use App\Platform\Authorization\Role;
 use App\Platform\Authorization\SchoolAccess;
+use App\Platform\Database\BlueprintMacros;
 use App\Platform\Identity\Identifier;
 use App\Platform\Identity\IdentityBinder;
 use App\Platform\Identity\Models\User;
@@ -100,6 +101,27 @@ final class ActsInSchool
             $connection = DB::connection('pgsql_owner');
             $connection->select("select set_config('app.school_id', ?, true)", [$school->id]);
             $connection->table('audit_events')->delete();
+        });
+    }
+
+    /**
+     * Removes rows a race test really committed to insert-only tables, then the school. The app role cannot, by
+     * design, and neither can the owner unless BlueprintMacros::PURGE_FACTS is on for its transaction (the
+     * insert-only trigger checks both). $tables are deleted in the order given: children first. The school's other
+     * rows (audit events included: purgeAudit) must be gone already.
+     *
+     * @param  list<string>  $tables
+     */
+    public static function purgeFacts(School $school, array $tables): void
+    {
+        $connection = DB::connection('pgsql_owner');
+        $connection->transaction(function () use ($connection, $school, $tables): void {
+            $connection->select('select set_config(?, ?, true)', [BlueprintMacros::PURGE_FACTS, 'on']);
+            $connection->select("select set_config('app.school_id', ?, true)", [$school->id]);
+            foreach ($tables as $table) {
+                $connection->table($table)->delete();
+            }
+            $connection->table('schools')->where('id', $school->id)->delete();
         });
     }
 

@@ -29,6 +29,19 @@ final class BlueprintMacros
      */
     public const string TENANT_PREDICATE = "school_id = (select nullif(current_setting('app.school_id', true), '')::uuid)";
 
+    /** The trigger (and function) of insertOnly() is {table}_insert_only. SchemaInspector looks for it by name. */
+    public const string INSERT_ONLY_SUFFIX = '_insert_only';
+
+    /** The trigger (and function) of freezeRows() is {table}_freeze. SchemaInspector looks for it by name. */
+    public const string FREEZE_SUFFIX = '_freeze';
+
+    /**
+     * The transaction-local setting that lets the table's owner delete or truncate an insert-only table: only tests
+     * use it, to clean up rows a race test committed (ActsInSchool::purgeFacts). The app role cannot use it, since
+     * it holds no DELETE grant there, and the trigger checks the session user is the owner.
+     */
+    public const string PURGE_FACTS = 'sms.purge_facts';
+
     public static function register(): void
     {
         self::registerGrammar();
@@ -50,6 +63,66 @@ final class BlueprintMacros
         }
 
         return $names === [] ? throw new InvalidArgumentException('At least one column is needed.') : $names;
+    }
+
+    /** $text as a quoted SQL string literal. Grammar::quoteString does not escape, so single quotes are doubled here. */
+    public static function sqlLiteral(string $text): string
+    {
+        return "'".str_replace("'", "''", $text)."'";
+    }
+
+    /**
+     * The statements of one of our triggers (public for the grammar macros, which run bound to the grammar): its
+     * plpgsql function {$name}() with $body (declarations, then begin ... end), and the trigger {$name} on the
+     * table, fired $timing ("before update") $level ("for each row"). The function is `create or replace`, because
+     * dropping the table (migrate:fresh) drops the trigger but not its function. $replace drops the trigger first,
+     * so the macro may be applied again.
+     *
+     * @return list<string>
+     */
+    public static function triggerFor(PostgresGrammar $grammar, Blueprint $blueprint, string $name, string $timing, string $level, string $body, bool $replace): array
+    {
+        $function = $grammar->wrap($name);
+        $table = $grammar->wrapTable($blueprint);
+
+        return [
+            "create or replace function {$function}() returns trigger language plpgsql as \$body\$
+                {$body}
+                \$body\$",
+            ...($replace ? ["drop trigger if exists {$function} on {$table}"] : []),
+            "create trigger {$function} {$timing} on {$table} {$level} execute function {$function}()",
+        ];
+    }
+
+    /** A plpgsql statement raising $message (which names the trigger first, so Violation finds it) with $code. */
+    public static function raiseFor(string $message, string $code): string
+    {
+        return "raise exception using errcode = '{$code}', message = ".self::sqlLiteral($message).';';
+    }
+
+    /**
+     * freezeRows()'s exits, checked: column => the values a frozen row may leave its frozen state to. Only a
+     * changeable column can move at all, and an exit means nothing without a condition.
+     *
+     * @param  list<string>  $changeable
+     * @return array<string, non-empty-list<string>>
+     */
+    public static function exits(mixed $exitTo, array $changeable, bool $conditional): array
+    {
+        $exits = [];
+
+        foreach (is_array($exitTo) ? $exitTo : [] as $column => $values) {
+            if (! is_string($column) || ! in_array($column, $changeable, true) || ! is_array($values) || $values === []) {
+                throw new InvalidArgumentException('An exit is a changeable column with the values it may move to.');
+            }
+            $exits[$column] = array_values(array_map(fn (mixed $value): string => is_string($value) ? $value : throw new InvalidArgumentException('Exit values must be strings.'), $values));
+        }
+
+        if ($exits !== [] && ! $conditional) {
+            throw new InvalidArgumentException('An exit needs a condition (when) to leave.');
+        }
+
+        return $exits;
     }
 
     private static function registerGrammar(): void
@@ -115,8 +188,7 @@ final class BlueprintMacros
             $name = $blueprint->getTable().'_'.$text('constraint');
             $columns = array_map(fn (mixed $column): string => is_string($column) ? $column : throw new InvalidArgumentException('Matching columns must be column names.'), (array) $command->get('columns'));
             $differs = implode(' or ', array_map(fn (string $column): string => "a.{$this->wrap($column)} is distinct from b.{$this->wrap($column)}", $columns));
-            // Grammar::quoteString does not escape, so double any single quote ourselves.
-            $message = str_replace("'", "''", "{$name}: the {$text('firstTable')} and the {$text('secondTable')} differ on ".implode(', ', $columns));
+            $message = BlueprintMacros::sqlLiteral("{$name}: the {$text('firstTable')} and the {$text('secondTable')} differ on ".implode(', ', $columns));
             $function = $this->wrap($name);
 
             return [
@@ -126,7 +198,7 @@ final class BlueprintMacros
                         select 1 from {$this->wrapTable($text('firstTable'))} a, {$this->wrapTable($text('secondTable'))} b
                         where a.id = new.{$this->wrap($text('first'))} and b.id = new.{$this->wrap($text('second'))} and ({$differs})
                     ) then
-                        raise exception using errcode = 'check_violation', message = '{$message}';
+                        raise exception using errcode = 'check_violation', message = {$message};
                     end if;
                     return new;
                 end
@@ -155,8 +227,7 @@ final class BlueprintMacros
             $columns = BlueprintMacros::columnNames($command->get('columns'));
             $differs = implode(' or ', array_map(fn (string $column): string => "a.{$this->wrap($column)} is distinct from b.{$this->wrap($column)}", $columns));
             $of = implode(', ', array_map(fn (string $column): string => $this->wrap($column), $columns));
-            // Grammar::quoteString does not escape, so double any single quote ourselves.
-            $message = str_replace("'", "''", "{$name}: the {$blueprint->getTable()} and the {$text('otherTable')} of its {$text('childTable')} differ on ".implode(', ', $columns));
+            $message = BlueprintMacros::sqlLiteral("{$name}: the {$blueprint->getTable()} and the {$text('otherTable')} of its {$text('childTable')} differ on ".implode(', ', $columns));
             $function = $this->wrap($name);
 
             return [
@@ -168,7 +239,7 @@ final class BlueprintMacros
                         join {$this->wrapTable($text('otherTable'))} b on b.id = c.{$this->wrap($text('otherColumn'))}
                         where a.id = new.id and ({$differs})
                     ) then
-                        raise exception using errcode = 'check_violation', message = '{$message}';
+                        raise exception using errcode = 'check_violation', message = {$message};
                     end if;
                     return null;
                 end
@@ -178,94 +249,101 @@ final class BlueprintMacros
         });
 
         // $columns of a row never change once it exists: a BEFORE UPDATE trigger named {table}_immutable refuses.
-        // The message names the columns, never a value.
+        // The message names the columns, never a value. Not replaceable: it has run in migrations as a plain
+        // `create trigger`, and applying it twice stays the mistake it was.
         PostgresGrammar::macro('compileImmutableColumns', function (Blueprint $blueprint, Fluent $command): array {
             /** @var PostgresGrammar $this */
             $name = $blueprint->getTable().'_immutable';
             $columns = BlueprintMacros::columnNames($command->get('columns'));
             $changed = implode(' or ', array_map(fn (string $column): string => "new.{$this->wrap($column)} is distinct from old.{$this->wrap($column)}", $columns));
-            $message = str_replace("'", "''", "{$name}: ".implode(', ', $columns).' cannot change');
-            $function = $this->wrap($name);
+            $raise = BlueprintMacros::raiseFor("{$name}: ".implode(', ', $columns).' cannot change', 'check_violation');
 
-            return [
-                "create or replace function {$function}() returns trigger language plpgsql as \$body\$
-                begin
+            return BlueprintMacros::triggerFor($this, $blueprint, $name, 'before update', 'for each row', "begin
                     if {$changed} then
-                        raise exception using errcode = 'check_violation', message = '{$message}';
+                        {$raise}
                     end if;
                     return new;
-                end
-                \$body\$",
-                "create trigger {$function} before update on {$this->wrapTable($blueprint)} for each row execute function {$function}()",
-            ];
+                end", replace: false);
         });
 
         // Insert-only (ARCHITECTURE 3.4, Fact): the app role loses UPDATE, DELETE and TRUNCATE, and a trigger named
-        // {table}_insert_only refuses any UPDATE or DELETE statement by any role, the owner included. It fires per
-        // statement, so it refuses even one that matches no row (an upsert's DO UPDATE fires it too: an insert-only
-        // table takes ON CONFLICT DO NOTHING only).
+        // {table}_insert_only refuses any UPDATE, DELETE or TRUNCATE statement by any role, the owner included. It
+        // fires per statement, so it refuses even one that matches no row (an upsert's DO UPDATE fires it too: an
+        // insert-only table takes ON CONFLICT DO NOTHING only). The one way through is the owner's purge
+        // (PURGE_FACTS): a DELETE or TRUNCATE by the table's owner (looked up, not named) with the setting on.
         PostgresGrammar::macro('compileInsertOnly', function (Blueprint $blueprint, Fluent $command): array {
             /** @var PostgresGrammar $this */
-            $name = $blueprint->getTable().'_insert_only';
-            $message = str_replace("'", "''", "{$name}: rows of {$blueprint->getTable()} never change");
-            $function = $this->wrap($name);
-            $table = $this->wrapTable($blueprint);
+            $name = $blueprint->getTable().BlueprintMacros::INSERT_ONLY_SUFFIX;
+            $raise = BlueprintMacros::raiseFor("{$name}: rows of {$blueprint->getTable()} never change", 'restrict_violation');
+            $purge = BlueprintMacros::sqlLiteral(BlueprintMacros::PURGE_FACTS);
 
             return [
-                "revoke update, delete, truncate on {$table} from ".SchemaInspector::APP_ROLE,
-                "create or replace function {$function}() returns trigger language plpgsql as \$body\$
-                begin
-                    raise exception using errcode = 'restrict_violation', message = '{$message}';
-                end
-                \$body\$",
-                "drop trigger if exists {$function} on {$table}",
-                "create trigger {$function} before update or delete on {$table} for each statement execute function {$function}()",
+                "revoke update, delete, truncate on {$this->wrapTable($blueprint)} from ".SchemaInspector::APP_ROLE,
+                ...BlueprintMacros::triggerFor($this, $blueprint, $name, 'before update or delete or truncate', 'for each statement', "begin
+                    if tg_op in ('DELETE', 'TRUNCATE') and current_setting({$purge}, true) = 'on'
+                        and session_user = (select pg_get_userbyid(c.relowner) from pg_class c where c.oid = tg_relid) then
+                        return null;
+                    end if;
+                    {$raise}
+                end", replace: true),
             ];
         });
 
-        // A voidable fact or a decided document (A4, plan N4): a BEFORE UPDATE trigger named {table}_freeze refuses a
-        // change to any column but $settableOnce, $changeable and updated_at, and a change of a settable-once column
-        // once it holds a value. The row is compared whole (jsonb), so a column added later is frozen too. With
-        // $when (SQL on OLD, written in the migration) only rows meeting it are frozen; a condition that is null (a null
-        // status) freezes the row, failing closed. DELETE and TRUNCATE are
-        // revoked from the app role. Re-applying replaces the trigger, so a later migration may change the lists.
+        // A voidable fact or a decided document (A4, plan N4): a trigger named {table}_freeze refuses a change to any
+        // column but $settableOnce, $changeable and updated_at, and a change of a settable-once column once it
+        // holds a value. The row is compared whole (jsonb), so a column added later is frozen too. It runs AFTER
+        // UPDATE, so it sees the row as written, after every BEFORE trigger.
+        //
+        // With $when (a condition on the row, written in the migration as `old.<column>`), only rows meeting it are
+        // frozen; a condition that is null freezes the row (fail closed). A frozen row also may not leave the frozen
+        // state (the new row failing $when) except to one of $exitTo (column => values, changeable columns only):
+        // without it a changeable status in $when could move out and free the row for a second update. A terminal
+        // state the row must stay frozen in (void) belongs in $when, not only in $exitTo.
+        //
+        // DELETE and TRUNCATE are revoked from the app role. Re-applying replaces the trigger, so a later migration
+        // may change the lists.
         PostgresGrammar::macro('compileFreezeRows', function (Blueprint $blueprint, Fluent $command): array {
             /** @var PostgresGrammar $this */
             $list = fn (string $key): array => (array) $command->get($key) === [] ? [] : BlueprintMacros::columnNames($command->get($key));
             $settableOnce = $list('settableOnce');
             $changeable = $list('changeable');
-            $name = $blueprint->getTable().'_freeze';
-            $function = $this->wrap($name);
-            $table = $this->wrapTable($blueprint);
-            $literal = fn (string $text): string => "'".str_replace("'", "''", $text)."'";
-            $allowed = 'array['.implode(', ', array_map($literal, array_values(array_unique([...$settableOnce, ...$changeable, 'updated_at'])))).']::text[]';
+            $when = $command->get('when');
+            $when = is_string($when) && $when !== '' ? $when : null;
+            $exits = BlueprintMacros::exits($command->get('exitTo'), $changeable, $when !== null);
+            $name = $blueprint->getTable().BlueprintMacros::FREEZE_SUFFIX;
+            $allowed = 'array['.implode(', ', array_map(BlueprintMacros::sqlLiteral(...), array_values(array_unique([...$settableOnce, ...$changeable, 'updated_at'])))).']::text[]';
             $setTwice = $settableOnce === [] ? 'false' : implode(' or ', array_map(
                 fn (string $column): string => "(old.{$this->wrap($column)} is not null and new.{$this->wrap($column)} is distinct from old.{$this->wrap($column)})",
                 $settableOnce,
             ));
-            $when = $command->get('when');
-            $when = is_string($when) && $when !== '' ? $when : 'true';
-            $frozen = str_replace("'", "''", "{$name}: a frozen row of {$blueprint->getTable()} cannot change");
-            $once = str_replace("'", "''", "{$name}: ".implode(', ', $settableOnce).' can be set once only');
+            $exit = $exits === [] ? 'false' : implode(' or ', array_map(
+                fn (string $column, array $values): string => "new.{$this->wrap($column)} in (".implode(', ', array_map(BlueprintMacros::sqlLiteral(...), $values)).')',
+                array_keys($exits),
+                $exits,
+            ));
+            $table = $blueprint->getTable();
+            // `use_column`: inside each subquery `old` names the row being tested (the old row, then the new one),
+            // so one condition written on old.<column> is evaluated on both.
+            $meets = fn (string $row): string => $when === null ? 'true' : "(select ({$when}) from (select ({$row}).*) as old) is not false";
 
             return [
-                "revoke delete, truncate on {$table} from ".SchemaInspector::APP_ROLE,
-                "create or replace function {$function}() returns trigger language plpgsql as \$body\$
+                "revoke delete, truncate on {$this->wrapTable($blueprint)} from ".SchemaInspector::APP_ROLE,
+                ...BlueprintMacros::triggerFor($this, $blueprint, $name, 'after update', 'for each row', "#variable_conflict use_column
                 begin
-                    if not ({$when}) then
-                        return new;
+                    if not ({$meets('old')}) then
+                        return null;
                     end if;
                     if (to_jsonb(new) - {$allowed}) is distinct from (to_jsonb(old) - {$allowed}) then
-                        raise exception using errcode = 'restrict_violation', message = '{$frozen}';
+                        ".BlueprintMacros::raiseFor("{$name}: a frozen row of {$table} cannot change", 'restrict_violation')."
                     end if;
                     if {$setTwice} then
-                        raise exception using errcode = 'restrict_violation', message = '{$once}';
+                        ".BlueprintMacros::raiseFor("{$name}: ".implode(', ', $settableOnce).' can be set once only', 'restrict_violation')."
                     end if;
-                    return new;
-                end
-                \$body\$",
-                "drop trigger if exists {$function} on {$table}",
-                "create trigger {$function} before update on {$table} for each row execute function {$function}()",
+                    if not ({$meets('new')}) and not ({$exit}) then
+                        ".BlueprintMacros::raiseFor("{$name}: a frozen row of {$table} may leave its frozen state only to a listed exit", 'restrict_violation').'
+                    end if;
+                    return null;
+                end', replace: true),
             ];
         });
 
@@ -285,8 +363,7 @@ final class BlueprintMacros
                 throw new InvalidArgumentException('An enum check needs a list of values.');
             }
 
-            // Grammar::quoteString does not escape, so double any single quote ourselves.
-            $literal = fn (string $text): string => "'".str_replace("'", "''", $text)."'";
+            $literal = BlueprintMacros::sqlLiteral(...);
             $list = implode(', ', array_map(
                 fn (mixed $value): string => $literal(is_string($value) ? $value : throw new InvalidArgumentException('Enum check values must be strings.')),
                 $values,
@@ -450,10 +527,11 @@ final class BlueprintMacros
         });
 
         // Freezes each row once written, but for $settableOnce (set once from null) and $changeable (moved by its
-        // Actions) columns and updated_at; only rows meeting $when (SQL on OLD) when it is given (compileFreezeRows).
-        Blueprint::macro('freezeRows', function (array $settableOnce = [], array $changeable = [], ?string $when = null): void {
+        // Actions) columns and updated_at; only rows meeting $when (SQL on old.<column>) when it is given, which may
+        // leave that state only to $exitTo (column => values) (compileFreezeRows).
+        Blueprint::macro('freezeRows', function (array $settableOnce = [], array $changeable = [], ?string $when = null, array $exitTo = []): void {
             /** @var Blueprint $this */
-            $this->addCommand('freezeRows', ['settableOnce' => $settableOnce, 'changeable' => $changeable, 'when' => $when]);
+            $this->addCommand('freezeRows', ['settableOnce' => $settableOnce, 'changeable' => $changeable, 'when' => $when, 'exitTo' => $exitTo]);
         });
 
         // A unique index over $columns that only covers rows matching $where (SQL written in the migration).

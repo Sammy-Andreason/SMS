@@ -742,6 +742,22 @@ it('bans float in the money namespaces', function (): void {
     ]))->toBe([]);
 });
 
+it('names the fact purge setting only in BlueprintMacros and the test support helpers', function (): void {
+    // Built here, so this file does not name it itself.
+    $setting = 'sms.'.'purge_facts';
+    $allowed = ['app/Platform/Database/BlueprintMacros.php'];
+
+    $naming = [];
+    foreach (SourceFile::in(['app', 'database', 'routes', 'config', 'bootstrap', 'bin', 'tests'], ['tests/Support']) as $file) {
+        if (! in_array($file->path, $allowed, true) && str_contains((string) file_get_contents(SourceFile::root().'/'.$file->path), $setting)) {
+            $naming[] = $file->path;
+        }
+    }
+
+    expect($naming)->toBe([]);
+    expect((string) file_get_contents(SourceFile::root().'/app/Platform/Database/BlueprintMacros.php'))->toContain($setting);
+});
+
 // --- Naming --------------------------------------------------------------------------------
 
 it('bans the word teacher in app/, routes/, lang/ and mobile/lib/', function (): void {

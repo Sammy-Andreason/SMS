@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 // Test-only tables for the approvals and the insert-only and freeze macros (fees plan A5):
@@ -11,7 +12,8 @@ use Illuminate\Support\Facades\Schema;
 //  - fixture_insert_only: insertOnly();
 //  - fixture_frozen: freezeRows() with settable-once void columns and a changeable status;
 //  - fixture_frozen_when: freezeRows() only once a row is published;
-//  - fixture_loose_facts: the canary, a Fact table with neither (the Fact tables guard rail must report it).
+//  - fixture_frozen_exit: freezeRows() once paid, whose status may leave only to void;
+//  - fixture_loose_facts and fixture_revoked_facts: canaries the Fact tables guard rail must report.
 return new class extends Migration
 {
     public function up(): void
@@ -48,15 +50,29 @@ return new class extends Migration
             $table->freezeRows(changeable: ['status'], when: "old.status = 'published'");
         });
 
+        Schema::create('fixture_frozen_exit', function (Blueprint $table) {
+            $table->tenant();
+            $table->text('note');
+            $table->text('status');
+            $table->freezeRows(changeable: ['status'], when: "old.status = 'paid'", exitTo: ['status' => ['void']]);
+        });
+
         Schema::create('fixture_loose_facts', function (Blueprint $table) {
             $table->tenant();
             $table->text('note');
         });
+
+        // The second canary: grants revoked by hand, as before insertOnly() existed, but no trigger.
+        Schema::create('fixture_revoked_facts', function (Blueprint $table) {
+            $table->tenant();
+            $table->text('note');
+        });
+        DB::statement('revoke update, delete, truncate on fixture_revoked_facts from sms_app');
     }
 
     public function down(): void
     {
-        foreach (['fixture_loose_facts', 'fixture_frozen_when', 'fixture_frozen', 'fixture_insert_only', 'fixture_vouchers'] as $table) {
+        foreach (['fixture_revoked_facts', 'fixture_loose_facts', 'fixture_frozen_exit', 'fixture_frozen_when', 'fixture_frozen', 'fixture_insert_only', 'fixture_vouchers'] as $table) {
             Schema::dropIfExists($table);
         }
     }

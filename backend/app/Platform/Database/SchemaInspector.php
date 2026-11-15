@@ -339,20 +339,31 @@ final class SchemaInspector
     }
 
     /**
-     * What lets the app role change rows of a Fact table (ARCHITECTURE 3.4): a DELETE or TRUNCATE grant, or an UPDATE
-     * grant with no enabled {table}_freeze trigger (freezeRows) behind it. Empty when the table is insert-only
-     * (insertOnly or revoked grants) or a voidable fact. The Fact tables guard rail runs it over every Fact model.
+     * Insert-only tables made before insertOnly() existed: their migrations revoke the grants by hand and have run.
+     * They have no {table}_insert_only trigger, so the table owner could still change them (the audit purge of race
+     * tests relies on that). Every new insert-only table uses the macro.
+     */
+    public const array LEGACY_INSERT_ONLY = ['audit_events', 'files'];
+
+    /**
+     * What lets rows of a Fact table change (ARCHITECTURE 3.4): a DELETE or TRUNCATE grant for the app role; an
+     * UPDATE grant with no enabled {table}_freeze trigger behind it (freezeRows); or, with no UPDATE grant, no
+     * enabled {table}_insert_only trigger (insertOnly), which refuses the owner too. Empty when the table is
+     * insert-only or a voidable fact. The Fact tables guard rail runs it over every Fact model.
      *
      * @return list<string>
      */
     public static function factTableProblems(string $table): array
     {
+        $insertOnly = $table.BlueprintMacros::INSERT_ONLY_SUFFIX;
+        $freeze = $table.BlueprintMacros::FREEZE_SUFFIX;
         $row = self::rows(
             "select has_table_privilege(?, c.oid, 'UPDATE') as may_update, has_table_privilege(?, c.oid, 'DELETE') as may_delete,
                 has_table_privilege(?, c.oid, 'TRUNCATE') as may_truncate,
-                exists (select 1 from pg_trigger t where t.tgrelid = c.oid and t.tgname = ? and t.tgenabled <> 'D') as frozen
+                exists (select 1 from pg_trigger t where t.tgrelid = c.oid and t.tgname = ? and t.tgenabled <> 'D') as frozen,
+                exists (select 1 from pg_trigger t where t.tgrelid = c.oid and t.tgname = ? and t.tgenabled <> 'D') as insert_only
              from pg_class c where c.oid = to_regclass(quote_ident(current_schema()) || '.' || quote_ident(?))",
-            [self::APP_ROLE, self::APP_ROLE, self::APP_ROLE, $table.'_freeze', $table],
+            [self::APP_ROLE, self::APP_ROLE, self::APP_ROLE, $freeze, $insertOnly, $table],
         )[0] ?? null;
 
         if ($row === null) {
@@ -366,7 +377,10 @@ final class SchemaInspector
             }
         }
         if ($row['may_update'] === true && $row['frozen'] !== true) {
-            $problems[] = self::APP_ROLE." may UPDATE and there is no enabled {$table}_freeze trigger";
+            $problems[] = self::APP_ROLE." may UPDATE and there is no enabled {$freeze} trigger";
+        }
+        if ($row['may_update'] !== true && $row['insert_only'] !== true && ! in_array($table, self::LEGACY_INSERT_ONLY, true)) {
+            $problems[] = "there is no enabled {$insertOnly} trigger";
         }
 
         return $problems;
