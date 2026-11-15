@@ -544,6 +544,37 @@ final class ArchitectureRules
         return $problems;
     }
 
+    /** Where money rules are written: any module's Posting or Calculation directory. */
+    public const string MONEY_RULE_PATHS = '#^app/Modules/[^/]+/(Posting|Calculation)/#';
+
+    /** The only numbers a money rule may write: nothing, one, and a hundred (a percentage). */
+    private const array ALLOWED_LITERALS = [0, 1, 100];
+
+    /**
+     * No numeric literal but 0, 1 and 100 in `*\Calculation` and `*\Posting` (plan Global Constraints, "defaults
+     * are data"): every D-number default (months, days, rates, places) reaches a rule as an input, from a setting, a
+     * template row or a seed, never as a number written into it.
+     *
+     * @param  list<SourceFile>  $files
+     * @return list<string>
+     */
+    public static function numericLiteralsInMoneyRules(array $files): array
+    {
+        $problems = [];
+
+        foreach ($files as $file) {
+            if (preg_match(self::MONEY_RULE_PATHS, $file->path) !== 1) {
+                continue;
+            }
+
+            foreach ($file->numericLiterals(self::ALLOWED_LITERALS) as $literal) {
+                $problems[] = "{$file->path}:{$literal['line']} has the numeric literal {$literal['value']}";
+            }
+        }
+
+        return $problems;
+    }
+
     /**
      * Outside Platform\Money, `->chhetrum` is read only to cast, query or store it, never as an operand of arithmetic
      * (Phase A review M8): sums, splits and rates go through Money, whose arithmetic detects overflow and rounds

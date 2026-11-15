@@ -363,6 +363,26 @@ final class SourceFile
     }
 
     /**
+     * Every numeric literal (an int in any base, with or without `_`, or a float) whose value is not in $allowed, with
+     * its line. A negative number is a unary minus on its literal, so `-1` is the literal 1.
+     *
+     * @param  list<int>  $allowed
+     * @return list<array{value: int|float, line: int}>
+     */
+    public function numericLiterals(array $allowed): array
+    {
+        $literals = [];
+
+        foreach ($this->find(Node::class) as $node) {
+            if (($node instanceof Node\Scalar\Int_ || $node instanceof Node\Scalar\Float_) && ! in_array($node->value, $allowed, true)) {
+                $literals[] = ['value' => $node->value, 'line' => $node->getStartLine()];
+            }
+        }
+
+        return $literals;
+    }
+
+    /**
      * The ways a float enters the code that the syntax tree shows: a `float` type (on a property, parameter or
      * return), a `(float)` cast, a float literal, `/` and `/=`, `**` and `**=` (a negative power is a float), the
      * functions and constants that give one, and any call through a variable function name (`$f = 'round'`).
