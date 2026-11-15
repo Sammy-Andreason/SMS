@@ -1,5 +1,5 @@
 {{--
-    Every PDF's frame (PdfRenderer): the school's logo and name, the title, the period, the time printed and who
+    Every PDF's frame (PdfRenderer): the school's logo and name, the title, the period (when it has one), the time printed and who
     printed it, at the top of the first page and in a footer on every page. A document view extends it and fills
     `content`. dompdf reads this CSS: keep to CSS 2.1, no flex or grid.
 --}}
@@ -28,7 +28,7 @@
 </head>
 <body>
     <div class="footer">
-        {{ $school }} &middot; {{ $title }} &middot; {{ $period }} &middot; {{ $printed }}
+        {{ $school }} &middot; {{ $title }} &middot; @if ($period !== null){{ $period }} &middot; @endif{{ $printed }}
     </div>
 
     <table class="masthead">
@@ -40,7 +40,7 @@
                 <div class="school">{{ $school }}</div>
                 <h1>{{ $title }}</h1>
                 <div class="meta">
-                    {{ __('reports.pdf.period', ['period' => $period]) }} &middot; {{ $printed }}
+                    @if ($period !== null){{ __('reports.pdf.period', ['period' => $period]) }} &middot; @endif{{ $printed }}
                 </div>
             </td>
         </tr>

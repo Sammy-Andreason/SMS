@@ -8,6 +8,7 @@ use App\Platform\Money\Money;
 use App\Platform\Reporting\Contracts\Report;
 use Closure;
 use Illuminate\Support\Facades\DB;
+use InvalidArgumentException;
 
 /**
  * A report as a file's bytes in a format: Excel through ExcelWriter, PDF through PdfRenderer's table view. Used
@@ -75,6 +76,12 @@ final readonly class ReportOutput
      */
     private function pdf(Report $report, array $params, ?string $printedBy): string
     {
+        // A report always says what it covers; only another document (a receipt) may have no period.
+        $period = $report->period($params);
+        if ($period === '') {
+            throw new InvalidArgumentException('A report needs its period.');
+        }
+
         $columns = $report->columns();
         // Per column: whether its first value that is not null is a number. The rows are read in the snapshot; the
         // PDF is drawn after it.
@@ -103,7 +110,7 @@ final readonly class ReportOutput
 
         return $this->pdf->render('reporting::pdf.table', [
             'title' => __($report->title()),
-            'period' => $report->period($params),
+            'period' => $period,
             'printedBy' => $printedBy,
             'landscape' => count($columns) > self::PORTRAIT_COLUMNS,
             'headers' => $headers,

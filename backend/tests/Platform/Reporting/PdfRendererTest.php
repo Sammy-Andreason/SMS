@@ -34,6 +34,18 @@ function pdfPages(string $bytes): array
     return array_values(array_map(fn ($page): string => $page->getText(), (new Parser)->parseContent($bytes)->getPages()));
 }
 
+/**
+ * The first page's size in whole points, [width, height].
+ *
+ * @return array{int, int}
+ */
+function pdfMediaBox(string $bytes): array
+{
+    preg_match('/\/MediaBox\s*\[\s*([\d.]+)\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)\s*\]/', $bytes, $box);
+
+    return [(int) round((float) ($box[3] ?? 0)), (int) round((float) ($box[4] ?? 0))];
+}
+
 it('renders a PDF with a repeated table header', function (): void {
     ActsInSchool::as(School::factory()->create());
     $report = app(ReportRegistry::class)->get(FixtureReport::KEY);
@@ -82,11 +94,49 @@ it('prints the school name, the period and who printed it', function (): void {
     expect($direct[0])->toContain('A title')->toContain('Term 1')->toContain('Dorji Wangdi')->toContain('Yangchen Lower Secondary School');
 });
 
-it('refuses a PDF without a title or a period', function (): void {
+it('refuses a PDF without a title, and a report without a period', function (): void {
     ActsInSchool::as(School::factory()->create());
 
-    expect(fn () => app(PdfRenderer::class)->render('reporting::pdf.table', ['title' => 'x', 'headers' => [], 'rows' => []]))
-        ->toThrow(InvalidArgumentException::class);
+    expect(fn () => app(PdfRenderer::class)->render('reporting::pdf.table', ['period' => 'Term 1', 'headers' => [], 'rows' => []]))
+        ->toThrow(InvalidArgumentException::class, 'A PDF needs its title.')
+        // A period, when given, is text.
+        ->and(fn () => app(PdfRenderer::class)->render('reporting::pdf.table', ['title' => 'x', 'period' => '', 'headers' => [], 'rows' => []]))
+        ->toThrow(InvalidArgumentException::class, 'A PDF\'s period, when given, is text.')
+        ->and(fn () => app(PdfRenderer::class)->render('reporting::pdf.table', ['title' => 'x', 'paper' => 'letter', 'headers' => [], 'rows' => []]))
+        ->toThrow(InvalidArgumentException::class, 'A PDF is printed on a4 or a5, not [letter].');
+
+    // A report always prints its period.
+    $report = new class extends FixtureReport
+    {
+        public function period(array $params): string
+        {
+            return '';
+        }
+    };
+    expect(fn () => app(ReportOutput::class)->bytes($report, [], ReportFormat::Pdf))->toThrow(InvalidArgumentException::class, 'A report needs its period.');
+});
+
+it('prints a document with no period on the paper it asks for, by the person it names', function (): void {
+    $school = ActsInSchool::as(School::factory()->create(['name' => 'Yangchen Lower Secondary School']));
+    // Someone is signed in (a request), yet the stored copy names the person given (the recorder), so a copy a
+    // retry job renders reads the same.
+    $user = ActsInSchool::userWithRole($school, Role::Accountant);
+    $user->forceFill(['display_name' => 'Karma Choden'])->save();
+    ActsInSchool::signedIn($school, $user);
+
+    $bytes = app(PdfRenderer::class)->render('reporting::pdf.table', [
+        'title' => 'Receipt', 'paper' => 'a5', 'printedBy' => 'Dorji Wangdi', 'headers' => [], 'rows' => [],
+    ]);
+    $document = (new Parser)->parseContent($bytes);
+    $text = $document->getPages()[0]->getText();
+
+    expect($text)->toContain('Receipt')->toContain('Dorji Wangdi');
+    expect($text)->not->toContain('Karma Choden');
+    expect($text)->not->toContain(__('reports.pdf.period', ['period' => '']));
+    // A5 portrait: 148 x 210 mm, in points.
+    expect(pdfMediaBox($bytes))->toBe([420, 595]);
+
+    expect(pdfMediaBox(app(PdfRenderer::class)->render('reporting::pdf.table', ['title' => 'Report', 'period' => 'Term 1', 'headers' => [], 'rows' => []])))->toBe([595, 842]);
 });
 
 it('embeds the school logo from the public directory and never fetches a remote one', function (): void {
