@@ -11,7 +11,8 @@ use InvalidArgumentException;
  *
  * `{000000}`, one run of zeros in braces, is the number padded to that width (a wider number is printed whole).
  * Any other `{NAME}` is replaced by $tokens['NAME'], such as the financial year's `FY`. A pattern with no zero run or
- * two, a token not given, or a number below 1 is a programming error: a receipt number is never printed half-made.
+ * two, a token not given, a brace left over, or a number below 1 is a programming error: a receipt number is never
+ * printed half-made.
  */
 final class NumberFormat
 {
@@ -22,18 +23,31 @@ final class NumberFormat
             throw new InvalidArgumentException("A document number starts at 1; [{$number}] was given.");
         }
 
-        if (preg_match_all('/\{0+\}/', $pattern) !== 1) {
-            throw new InvalidArgumentException("The number pattern [{$pattern}] needs exactly one zero run such as {000000}.");
-        }
-
-        return (string) preg_replace_callback('/\{([^{}]+)\}/', function (array $match) use ($pattern, $number, $tokens): string {
+        $zeroRuns = 0;
+        $formatted = preg_replace_callback('/\{([^{}]+)\}/', function (array $match) use ($pattern, $number, $tokens, &$zeroRuns): string {
             $name = $match[1];
 
             if (preg_match('/^0+$/', $name) === 1) {
+                $zeroRuns++;
+
                 return str_pad((string) $number, strlen($name), '0', STR_PAD_LEFT);
             }
 
             return $tokens[$name] ?? throw new InvalidArgumentException("The number pattern [{$pattern}] uses {{$name}}, which was not given.");
         }, $pattern);
+
+        if ($formatted === null) {
+            throw new InvalidArgumentException("The number pattern [{$pattern}] could not be read.");
+        }
+
+        if ($zeroRuns !== 1) {
+            throw new InvalidArgumentException("The number pattern [{$pattern}] needs exactly one zero run such as {000000}.");
+        }
+
+        if (strpbrk($formatted, '{}') !== false) {
+            throw new InvalidArgumentException("The number pattern [{$pattern}] has a brace that is not a token.");
+        }
+
+        return $formatted;
     }
 }

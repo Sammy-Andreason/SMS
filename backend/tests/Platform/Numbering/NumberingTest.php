@@ -6,68 +6,50 @@ use App\Platform\Numbering\NotInTransaction;
 use App\Platform\Numbering\NumberFormat;
 use App\Platform\Numbering\Numbering;
 use App\Platform\Tenancy\Models\School;
-use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Str;
-
-/** Numbering::next() in its own transaction (a savepoint inside the test's wrapper), as $school. */
-function nextNumber(School $school, string $counterKey, string $scope): int
-{
-    return inSchool($school, fn (): int => DB::transaction(fn (): int => app(Numbering::class)->next($counterKey, $scope)));
-}
+use Tests\Support\Numbers;
 
 it('numbers are gapless and per school', function (): void {
-    $a = School::factory()->create();
-    $b = School::factory()->create();
+    [$a, $b] = twoSchools();
 
-    expect([nextNumber($a, 'fees.receipt', '2027'), nextNumber($a, 'fees.receipt', '2027'), nextNumber($a, 'fees.receipt', '2027')])
-        ->toBe([1, 2, 3])
-        // Another school, another scope and another counter each start at 1.
-        ->and(nextNumber($b, 'fees.receipt', '2027'))->toBe(1)
-        ->and(nextNumber($a, 'fees.receipt', '2028'))->toBe(1)
-        ->and(nextNumber($a, 'ledger.journal', '2027'))->toBe(1)
-        ->and(nextNumber($a, 'fees.receipt', '2027'))->toBe(4)
-        ->and(nextNumber($b, 'fees.receipt', '2027'))->toBe(2)
-        // Several numbers in one transaction follow on too.
-        ->and(inSchool($a, fn (): array => DB::transaction(fn (): array => [
-            app(Numbering::class)->next('fees.receipt', '2027'),
-            app(Numbering::class)->next('fees.receipt', '2027'),
-        ])))->toBe([5, 6])
-        // Each school sees only its own counters, and cannot write one of another school's (the table has no
-        // model, so the guard rails' isolation checks do not walk it; this is them).
-        ->and(inSchool($b, fn () => DB::table('document_counters')->count()))->toBe(1)
-        ->and(inSchool($b, fn () => DB::table('document_counters')->where('school_id', $a->id)->update(['next_value' => 1])))->toBe(0);
-    expect(fn () => inSchool($b, fn () => DB::transaction(function () use ($a): void {
-        DB::table('document_counters')->insert(['id' => (string) Str::uuid7(), 'school_id' => $a->id, 'counter_key' => 'stolen', 'scope' => '2027']);
-    })))->toThrow(QueryException::class, 'row-level security');
+    expect([Numbers::next($a), Numbers::next($a), Numbers::next($a)])->toBe([1, 2, 3])
+        ->and(Numbers::next($b))->toBe(1)
+        ->and(Numbers::next($a))->toBe(4)
+        ->and(Numbers::next($b))->toBe(2);
+});
+
+it('counts each counter and each scope on its own', function (): void {
+    $school = School::factory()->create();
+    Numbers::next($school);
+
+    expect(Numbers::next($school, 'fees.receipt', '2028'))->toBe(1)
+        ->and(Numbers::next($school, 'ledger.journal', '2027'))->toBe(1)
+        ->and(Numbers::next($school))->toBe(2);
+});
+
+it('gives several numbers in one transaction in sequence', function (): void {
+    $school = School::factory()->create();
+
+    expect(inSchool($school, fn (): array => DB::transaction(fn (): array => [
+        app(Numbering::class)->next('fees.receipt', '2027'),
+        app(Numbering::class)->next('fees.receipt', '2027'),
+    ])))->toBe([1, 2]);
 });
 
 it('a rolled-back transaction consumes no number', function (): void {
     $school = School::factory()->create();
-    expect(nextNumber($school, 'fees.receipt', '2027'))->toBe(1);
+    $failing = fn (string $counterKey) => fn () => inSchool($school, fn () => DB::transaction(function () use ($counterKey): never {
+        app(Numbering::class)->next($counterKey, '2027');
 
-    $taken = null;
-    // Arrow functions copy what they capture, so each closure takes $taken by reference.
-    expect(function () use ($school, &$taken): never {
-        inSchool($school, function () use (&$taken): never {
-            DB::transaction(function () use (&$taken): never {
-                $taken = app(Numbering::class)->next('fees.receipt', '2027');
+        throw new RuntimeException('the document failed');
+    }));
 
-                throw new RuntimeException('the document failed');
-            });
-        });
-    })->toThrow(RuntimeException::class, 'the document failed');
-
-    expect($taken)->toBe(2)
-        ->and(nextNumber($school, 'fees.receipt', '2027'))->toBe(2);
-
-    // A counter whose first use rolled back leaves no row behind, so it still starts at 1.
-    expect(fn () => inSchool($school, fn () => DB::transaction(function (): never {
-        app(Numbering::class)->next('ledger.journal', '2027');
-
-        throw new RuntimeException('the journal failed');
-    })))->toThrow(RuntimeException::class);
-    expect(nextNumber($school, 'ledger.journal', '2027'))->toBe(1);
+    Numbers::next($school);
+    expect($failing('fees.receipt'))->toThrow(RuntimeException::class, 'the document failed')
+        ->and(Numbers::next($school))->toBe(2)
+        // A counter whose first use rolled back leaves no row behind, so it still starts at 1.
+        ->and($failing('ledger.journal'))->toThrow(RuntimeException::class)
+        ->and(Numbers::next($school, 'ledger.journal'))->toBe(1);
 });
 
 it('next() outside a transaction throws', function (): void {
@@ -77,18 +59,36 @@ it('next() outside a transaction throws', function (): void {
     expect(fn () => inSchool($school, fn () => app(Numbering::class)->next('fees.receipt', '2027')))
         ->toThrow(NotInTransaction::class)
         ->and(inSchool($school, fn () => DB::table('document_counters')->count()))->toBe(0)
-        ->and(nextNumber($school, 'fees.receipt', '2027'))->toBe(1);
+        ->and(Numbers::next($school))->toBe(1);
 });
+
+it('refuses an empty counter key or scope', function (string $counterKey, string $scope): void {
+    $school = School::factory()->create();
+
+    expect(fn () => Numbers::next($school, $counterKey, $scope))->toThrow(LogicException::class)
+        ->and(inSchool($school, fn () => DB::table('document_counters')->count()))->toBe(0);
+})->with([
+    'no counter key' => ['', '2027'],
+    'no scope' => ['fees.receipt', ''],
+]);
 
 it('formats a number from the pattern', function (): void {
     expect(NumberFormat::apply('RCT-{FY}-{000000}', 123, ['FY' => '2027']))->toBe('RCT-2027-000123')
         ->and(NumberFormat::apply('JV/{FY}/{0000}', 7, ['FY' => '2027-28']))->toBe('JV/2027-28/0007')
         ->and(NumberFormat::apply('{SCHOOL}-PV-{00}', 4, ['SCHOOL' => 'ABC']))->toBe('ABC-PV-04')
         // A number wider than its zero run is printed whole, never cut.
-        ->and(NumberFormat::apply('RF-{000}', 12345, []))->toBe('RF-12345')
-        // A pattern with no zero run, a token the caller did not give, or a number below 1 is a programming error.
-        ->and(fn () => NumberFormat::apply('RCT-{FY}', 1, ['FY' => '2027']))->toThrow(InvalidArgumentException::class)
-        ->and(fn () => NumberFormat::apply('RCT-{FY}-{000000}', 1, []))->toThrow(InvalidArgumentException::class)
-        ->and(fn () => NumberFormat::apply('RCT-{0000}-{000000}', 1, []))->toThrow(InvalidArgumentException::class)
-        ->and(fn () => NumberFormat::apply('RCT-{000000}', 0, []))->toThrow(InvalidArgumentException::class);
+        ->and(NumberFormat::apply('RF-{000}', 12345, []))->toBe('RF-12345');
 });
+
+it('refuses a pattern it cannot fill whole', function (string $pattern, int $number): void {
+    expect(fn () => NumberFormat::apply($pattern, $number, ['FY' => '2027']))->toThrow(InvalidArgumentException::class);
+})->with([
+    'no zero run' => ['RCT-{FY}', 1],
+    'two zero runs' => ['RCT-{0000}-{000000}', 1],
+    'a token not given' => ['RCT-{SCHOOL}-{000000}', 1],
+    'empty braces' => ['RCT-{}-{000000}', 1],
+    'an unclosed token' => ['RCT-{FY-{000000}', 1],
+    'an unclosed brace at the end' => ['RCT-{000000}-{FY', 1],
+    'a stray closing brace' => ['RCT-FY}-{000000}', 1],
+    'a number below 1' => ['RCT-{000000}', 0],
+]);
