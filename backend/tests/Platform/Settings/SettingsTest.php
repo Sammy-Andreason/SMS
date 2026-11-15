@@ -348,3 +348,8 @@ it('checks a default against its rules when the settings are first read, not whi
     // Every registered setting's default passes its own rules.
     expect(fn () => new SettingDefinitions(app(ModuleList::class)))->not->toThrow(InvalidSettingValue::class);
 });
+
+it('reads every setting definition while the app boots, so a bad default fails at boot', function (): void {
+    // AppServiceProvider::boot() resolves them once (the validator exists by then); the app under test booted so.
+    expect(app()->resolved(SettingDefinitions::class))->toBeTrue();
+});

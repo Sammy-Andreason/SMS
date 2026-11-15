@@ -84,6 +84,10 @@ class AppServiceProvider extends ServiceProvider
     {
         BlueprintMacros::register();
 
+        // Every setting's default against its rules, now the validator exists (a manifest is read in register(), before
+        // it): a bad default stops the app at boot, not at some request's first settings read.
+        $this->app->make(SettingDefinitions::class);
+
         // Livewire's preview of a chosen upload is the file as uploaded, EXIF and all: never cached (NoStoreFilePreview).
         if (! in_array(NoStoreFilePreview::class, FilePreviewController::$middleware, true)) {
             FilePreviewController::$middleware[] = NoStoreFilePreview::class;
