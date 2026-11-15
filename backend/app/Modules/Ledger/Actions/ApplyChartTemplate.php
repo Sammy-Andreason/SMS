@@ -23,7 +23,7 @@ use Illuminate\Database\UniqueConstraintViolationException;
  * or mapping already, from the template or by hand, is refused (`chart`, `ledger.chart.already_applied`). Two
  * applies at once meet at the unique (school_id, code) index, and the second is refused the same way.
  */
-final readonly class ApplyChartTemplate
+final class ApplyChartTemplate
 {
     public const string TEMPLATE = 'school_standard';
 
@@ -31,7 +31,10 @@ final readonly class ApplyChartTemplate
 
     private const string MAPPING_INDEX = 'ledger_account_mappings_school_id_mapping_key_unique';
 
-    public function __construct(private CurrentSchool $current, private AuditWriter $audit) {}
+    /** @var array{accounts: list<array{string, string, AccountType, string|null, bool, PartyKind|null, string|null, MoneyKind|null, CashFlowActivity|null}>, mappings: array<string, string>}|null the template, once read (fixed data) */
+    private static ?array $template = null;
+
+    public function __construct(private readonly CurrentSchool $current, private readonly AuditWriter $audit) {}
 
     public function handle(): void
     {
@@ -80,16 +83,19 @@ final readonly class ApplyChartTemplate
     }
 
     /**
-     * The template's rows, as its header documents them (Books setup shows them before they are applied).
+     * The template's rows, as its header documents them (Books setup shows them before they are applied), read once.
      *
      * @return array{accounts: list<array{string, string, AccountType, string|null, bool, PartyKind|null, string|null, MoneyKind|null, CashFlowActivity|null}>, mappings: array<string, string>}
      */
     public static function template(): array
     {
-        /** @var array{accounts: list<array{string, string, AccountType, string|null, bool, PartyKind|null, string|null, MoneyKind|null, CashFlowActivity|null}>, mappings: array<string, string>} $template fixed reference data of this module, in the shape its header documents */
-        $template = require __DIR__.'/../Templates/'.self::TEMPLATE.'.php';
+        if (self::$template === null) {
+            /** @var array{accounts: list<array{string, string, AccountType, string|null, bool, PartyKind|null, string|null, MoneyKind|null, CashFlowActivity|null}>, mappings: array<string, string>} $template fixed reference data of this module, in the shape its header documents */
+            $template = require __DIR__.'/../Templates/'.self::TEMPLATE.'.php';
+            self::$template = $template;
+        }
 
-        return $template;
+        return self::$template;
     }
 
     private static function alreadyApplied(): FieldError

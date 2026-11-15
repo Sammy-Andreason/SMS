@@ -173,14 +173,7 @@ final class Fixtures
      */
     public static function enableNeedsLedger(): void
     {
-        if (! app()->runningUnitTests()) {
-            throw new LogicException('Fixtures can only be enabled while running tests.');
-        }
-
-        putenv('FIXTURES=1');
-
-        $data = require SourceFile::root().'/tests/Fixtures/Modules/NeedsLedger/module.php';
-        self::bindManifests([ModuleManifest::fromArray(is_array($data) ? $data : [], SourceFile::root().'/tests/Fixtures/Modules/NeedsLedger')]);
+        self::enableFixtureModule('NeedsLedger');
     }
 
     /** The notice fixture module (NOTICES_MANIFEST) beside the real ones, for this test's application only. */
@@ -237,6 +230,20 @@ final class Fixtures
         }
 
         return $manifests;
+    }
+
+    /** Binds the fixture module in tests/Fixtures/Modules/$dir beside the real ones, for this test's application only. */
+    private static function enableFixtureModule(string $dir): void
+    {
+        if (! app()->runningUnitTests()) {
+            throw new LogicException('Fixtures can only be enabled while running tests.');
+        }
+
+        putenv('FIXTURES=1');
+
+        $path = SourceFile::root()."/tests/Fixtures/Modules/{$dir}";
+        $data = require $path.'/module.php';
+        self::bindManifests([ModuleManifest::fromArray(is_array($data) ? $data : [], $path)]);
     }
 
     public static function disable(): void
