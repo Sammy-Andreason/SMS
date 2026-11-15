@@ -10,8 +10,10 @@ use App\Platform\Tenancy\SchoolSwitchInTransaction;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Queue;
 use Tests\Fixtures\Jobs\RecordsSchoolJob;
+use Tests\Fixtures\Jobs\RefusesSchoolJob;
 use Tests\Support\Fixtures;
 
 beforeEach(function (): void {
@@ -81,4 +83,23 @@ it('refuses to run inside a transaction', function (): void {
     expect(fn () => DB::transaction(fn () => ForEachSchool::dispatch(RecordsSchoolJob::class)))
         ->toThrow(SchoolSwitchInTransaction::class);
     Queue::assertNothingPushed();
+});
+
+it('reports a school that fails and carries on with the rest', function (): void {
+    $created = School::factory()->count(3)->create()->sortBy('slug')->values()->all();
+    [$first, $failing, $last] = $created;
+    RefusesSchoolJob::$refuse = $failing->id;
+    Exceptions::fake();
+
+    try {
+        expect(ForEachSchool::dispatch(RefusesSchoolJob::class))->toBe(2);
+    } finally {
+        RefusesSchoolJob::$refuse = null;
+    }
+
+    $queued = Queue::pushed(RefusesSchoolJob::class)->map(fn (mixed $job): string => $job instanceof RefusesSchoolJob ? $job->schoolId : '')->all();
+    expect($queued)->toContain($first->id, $last->id)
+        ->and(in_array($failing->id, $queued, true))->toBeFalse()
+        ->and(app(CurrentSchool::class)->get())->toBeNull();
+    Exceptions::assertReported(fn (RuntimeException $e): bool => $e->getMessage() === 'Fixture job refused this school on purpose.');
 });

@@ -19,6 +19,7 @@ use LogicException;
 /**
  * The current school's SMS meter (sms_usage_monthly, by the school's local month) and its cap (D31, ruling R3).
  *
+ * Both the meter and the cap are in SMS segments, the unit a gateway bills (a long or non-Latin text is several).
  * What counts: every SMS segment the Notifier queued, sent or failed (a gateway may charge for a failed attempt);
  * never a skipped one, and never a login code (Identity sends those itself). record() and rebuild() share that rule,
  * so a rebuild equals the meter kept send by send. The cap is remembered per school for the request or job
@@ -50,7 +51,7 @@ final class SmsUsage implements RequestMemo
     /** The segments metered so far in the school's current month. */
     public function sentThisMonth(): int
     {
-        return $this->stored($this->monthOf(null))['count'];
+        return $this->read($this->clock->now())['count'] ?? 0;
     }
 
     /**
@@ -89,51 +90,77 @@ final class SmsUsage implements RequestMemo
     }
 
     /**
-     * Works the month out again from the deliveries, writes it, and returns it. The row is locked first, so a send
-     * that commits meanwhile is added after the rebuild, not lost.
+     * Works the month holding $at (any instant in the school's local month) out again from the deliveries and writes
+     * it. Returns what the meter held, read under the row's lock, beside what it holds now, so a send that commits
+     * meanwhile is neither lost (it waits for the lock, then adds to the rebuilt count) nor taken for drift. A month
+     * with no row and no deliveries is left without one.
      *
-     * @return array{count: int, cost: int}
+     * @return array{stored: array{count: int, cost: int}, rebuilt: array{count: int, cost: int}}
      */
-    public function rebuild(CarbonImmutable $month): array
+    public function rebuild(DateTimeInterface $at): array
     {
-        $month = $this->monthOf($month);
+        $month = $this->monthOf($at);
 
         return DB::transaction(function () use ($month): array {
-            $this->lockedRow($month);
-            $zone = $this->current->require()->timezone;
+            $stored = $this->read($month, lock: true);
+            $rebuilt = $this->fromDeliveries($month);
 
-            $row = DB::selectOne(
-                'select coalesce(sum(segments), 0) as count, coalesce(sum(cost_amount), 0) as cost
-                   from notification_deliveries
-                  where channel = ? and status <> ? and created_at >= ? and created_at < ?',
-                [
-                    Channel::Sms->value,
-                    DeliveryStatus::SkippedCap->value,
-                    $month->setTimezone('UTC'),
-                    $month->addMonth()->setTimezone('UTC'),
-                ],
-            );
-            $rebuilt = ['count' => self::int($row, 'count'), 'cost' => self::int($row, 'cost')];
+            if ($stored === null) {
+                if ($rebuilt === ['count' => 0, 'cost' => 0]) {
+                    return ['stored' => $rebuilt, 'rebuilt' => $rebuilt];
+                }
+
+                // A first send may be creating the row right now: create it (or wait for that one), lock it, count again.
+                $this->insertEmpty($month);
+                $stored = $this->read($month, lock: true) ?? ['count' => 0, 'cost' => 0];
+                $rebuilt = $this->fromDeliveries($month);
+            }
 
             DB::update(
                 'update sms_usage_monthly set count = ?, cost_amount = ?, updated_at = now() where month = ?',
                 [$rebuilt['count'], $rebuilt['cost'], $month->toDateString()],
             );
 
-            return $rebuilt;
+            return ['stored' => $stored, 'rebuilt' => $rebuilt];
         });
     }
 
     /**
-     * The month's stored count and cost, as the meter has them (zero for a month with no row).
+     * The meter's count and cost for the month holding $at (any instant in the school's local month), or null when
+     * the month has no row. $lock holds the row until the transaction ends.
      *
-     * @return array{count: int, cost: int}
+     * @return array{count: int, cost: int}|null
      */
-    public function stored(CarbonImmutable $month): array
+    public function read(DateTimeInterface $at, bool $lock = false): ?array
     {
-        $row = DB::selectOne('select count, cost_amount as cost from sms_usage_monthly where month = ?', [$this->monthOf($month)->toDateString()]);
+        $row = DB::selectOne(
+            'select count, cost_amount as cost from sms_usage_monthly where month = ?'.($lock ? ' for update' : ''),
+            [$this->monthOf($at)->toDateString()],
+        );
+
+        return $row === null ? null : ['count' => self::int($row, 'count'), 'cost' => self::int($row, 'cost')];
+    }
+
+    /** @return array{count: int, cost: int} what the month's deliveries add up to (record()'s rule) */
+    private function fromDeliveries(CarbonImmutable $month): array
+    {
+        $row = DB::selectOne(
+            'select coalesce(sum(segments), 0) as count, coalesce(sum(cost_amount), 0) as cost
+               from notification_deliveries
+              where channel = ? and status <> ? and created_at >= ? and created_at < ?',
+            [Channel::Sms->value, DeliveryStatus::SkippedCap->value, $month->setTimezone('UTC'), $month->addMonth()->setTimezone('UTC')],
+        );
 
         return ['count' => self::int($row, 'count'), 'cost' => self::int($row, 'cost')];
+    }
+
+    private function insertEmpty(CarbonImmutable $month): void
+    {
+        DB::statement(
+            'insert into sms_usage_monthly (id, school_id, month, count, cost_amount, created_at, updated_at)
+             values (?, ?, ?, 0, 0, now(), now()) on conflict (school_id, month) do nothing',
+            [(string) Str::uuid7(), $this->current->require()->id, $month->toDateString()],
+        );
     }
 
     /** Midnight on the first of the school's month holding $at (default now), in the school's time zone. */
@@ -150,14 +177,9 @@ final class SmsUsage implements RequestMemo
     /** @return array{count: int, cost: int} */
     private function lockedRow(CarbonImmutable $month): array
     {
-        DB::statement(
-            'insert into sms_usage_monthly (id, school_id, month, count, cost_amount, created_at, updated_at)
-             values (?, ?, ?, 0, 0, now(), now()) on conflict (school_id, month) do nothing',
-            [(string) Str::uuid7(), $this->current->require()->id, $month->toDateString()],
-        );
-        $row = DB::selectOne('select count, cost_amount as cost from sms_usage_monthly where month = ? for update', [$month->toDateString()]);
+        $this->insertEmpty($month);
 
-        return ['count' => self::int($row, 'count'), 'cost' => self::int($row, 'cost')];
+        return $this->read($month, lock: true) ?? ['count' => 0, 'cost' => 0];
     }
 
     private static function int(mixed $row, string $column): int

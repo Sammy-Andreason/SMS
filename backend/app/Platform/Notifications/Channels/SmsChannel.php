@@ -8,6 +8,7 @@ use App\Platform\Identity\Sms\SmsSender;
 use App\Platform\Money\Money;
 use App\Platform\Notifications\DeliveryStatus;
 use App\Platform\Notifications\Models\NotificationDelivery;
+use App\Platform\Notifications\SmsDeliveryFailed;
 use App\Platform\Tenancy\SchoolClock;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -64,11 +65,12 @@ final readonly class SmsChannel
     /**
      * Sends a queued delivery's text and records the outcome. The row stays locked while it sends, so a second
      * worker given the same delivery waits, then finds it no longer queued and sends nothing. A sender's error marks
-     * the delivery failed with the error's class (its message may hold the number or the text) and is reported.
+     * the delivery failed with the error's class; what is reported is SmsDeliveryFailed, which names only the
+     * delivery and that class, never the gateway's message or trace (they may hold the number or the text).
      */
     public function deliver(string $deliveryId, string $text): void
     {
-        $failure = DB::transaction(function () use ($deliveryId, $text): ?Throwable {
+        $failure = DB::transaction(function () use ($deliveryId, $text): ?SmsDeliveryFailed {
             $delivery = NotificationDelivery::query()->whereKey($deliveryId)->lockForUpdate()->first();
 
             if ($delivery === null || $delivery->status !== DeliveryStatus::Queued) {
@@ -82,7 +84,7 @@ final readonly class SmsChannel
                 $delivery->error = $e::class;
                 $delivery->save();
 
-                return $e;
+                return SmsDeliveryFailed::for($delivery->id, $e);
             }
 
             $delivery->status = DeliveryStatus::Sent;

@@ -108,6 +108,10 @@ final readonly class CreateSchool
         return $slug;
     }
 
+    /**
+     * A valid IANA zone only: the school's calendar (SchoolClock) and the owner panel's monthly SMS count
+     * (owner_usage_counts reads `now() at time zone schools.timezone`) both fail on anything else.
+     */
     private static function timezone(string $timezone): string
     {
         $timezone = trim($timezone);

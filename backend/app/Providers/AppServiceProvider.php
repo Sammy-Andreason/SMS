@@ -17,6 +17,7 @@ use App\Platform\Identity\Sms\LogSmsSender;
 use App\Platform\Identity\Sms\SmsSender;
 use App\Platform\Modules\ModuleList;
 use App\Platform\Modules\ModuleRegistry;
+use App\Platform\Notifications\Console\RebuildSmsUsageCommand;
 use App\Platform\Notifications\SmsUsage;
 use App\Platform\Owner\Http\EnsurePlatformOwner;
 use App\Platform\Settings\Http\RequireModule;
@@ -109,7 +110,7 @@ class AppServiceProvider extends ServiceProvider
         $this->bootStaffWeb();
 
         if ($this->app->runningInConsole()) {
-            $this->commands([MakePlatformOwner::class]);
+            $this->commands([MakePlatformOwner::class, RebuildSmsUsageCommand::class]);
 
             // `php artisan dev` (composer dev): the framework's worker serves `default` only, and login codes go
             // to `notifications`. Replace it with one that serves every queue.

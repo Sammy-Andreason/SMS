@@ -2,8 +2,7 @@
 
 use App\Modules\People\Console\ExpireStudentImportsCommand;
 use App\Platform\Identity\Jobs\PruneLoginCodes;
-use App\Platform\Notifications\Jobs\RebuildSmsUsageJob;
-use App\Platform\Tenancy\ForEachSchool;
+use App\Platform\Notifications\Console\RebuildSmsUsageCommand;
 use Illuminate\Support\Facades\Schedule;
 
 // The schedule. No entry does work inline: each is a job (PlatformJob or SchoolJob), a SchoolCommand that only
@@ -13,5 +12,5 @@ use Illuminate\Support\Facades\Schedule;
 Schedule::job(new PruneLoginCodes)->daily();
 // people:expire-imports: one ExpireStudentImports job per active school.
 Schedule::command(ExpireStudentImportsCommand::class, ['--all-schools'])->daily();
-// The SMS meter checked against the deliveries, every school, nightly.
-Schedule::call(fn (): int => ForEachSchool::dispatch(RebuildSmsUsageJob::class))->name('sms:rebuild-usage')->dailyAt('01:00');
+// sms:rebuild-usage: one RebuildSmsUsageJob per active school, checking the SMS meter against the deliveries.
+Schedule::command(RebuildSmsUsageCommand::class, ['--all-schools'])->dailyAt('01:00');

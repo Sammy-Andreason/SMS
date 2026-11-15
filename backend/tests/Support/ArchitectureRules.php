@@ -705,8 +705,9 @@ final class ArchitectureRules
     }
 
     /**
-     * The SmsSender (the gateway) is reached only by Platform\Notifications, which meters every school SMS, and
-     * Platform\Identity, which sends login codes, metered to the platform. AppServiceProvider binds the driver.
+     * The SMS gateway (anything in App\Platform\Identity\Sms: the SmsSender and its drivers) is reached only by
+     * Platform\Notifications, which meters every school SMS, and Platform\Identity, which sends login codes, metered
+     * to the platform. AppServiceProvider binds the driver.
      *
      * @param  list<SourceFile>  $files  every file under app/
      * @return list<string>
@@ -722,8 +723,8 @@ final class ArchitectureRules
             }
 
             foreach ($file->references() as $reference) {
-                if (self::last($reference['name']) === 'SmsSender') {
-                    $problems[] = "{$file->path}:{$reference['line']} uses SmsSender; send through the Notifier";
+                if (str_starts_with(ltrim($reference['name'], '\\'), 'App\\Platform\\Identity\\Sms\\')) {
+                    $problems[] = "{$file->path}:{$reference['line']} uses {$reference['name']}; send through the Notifier";
                 }
             }
         }

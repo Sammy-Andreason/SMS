@@ -14,6 +14,7 @@ use App\Platform\Tenancy\Models\School;
 use App\Platform\Tenancy\SchoolClock;
 use Illuminate\Console\Scheduling\Event;
 use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
@@ -77,34 +78,45 @@ it('rebuilt usage equals incremental', function (): void {
         $incremental = storedUsage($month->toDateString());
         expect($incremental)->toBe(['count' => 4, 'cost' => 120]);
 
-        expect(app(SmsUsage::class)->rebuild($month))->toBe($incremental)
+        // What it read under its lock, and what it wrote: the same, so the meter had not drifted.
+        expect(app(SmsUsage::class)->rebuild($month))->toBe(['stored' => $incremental, 'rebuilt' => $incremental])
             ->and(storedUsage($month->toDateString()))->toBe($incremental)
-            ->and(app(SmsUsage::class)->rebuild($month->subMonth()))->toBe(['count' => 3, 'cost' => 90]);
+            // Any instant in the month names it.
+            ->and(app(SmsUsage::class)->rebuild($month->addDays(20))['rebuilt'])->toBe($incremental)
+            // Last month had no row: it gets one, from its delivery.
+            ->and(app(SmsUsage::class)->rebuild($month->subMonth()))->toBe(['stored' => ['count' => 0, 'cost' => 0], 'rebuilt' => ['count' => 3, 'cost' => 90]])
+            ->and(storedUsage($month->subMonth()->toDateString()))->toBe(['count' => 3, 'cost' => 90]);
     });
 
-    inSchool($b, fn () => expect(app(SmsUsage::class)->rebuild(app(SchoolClock::class)->today()->startOfMonth()))->toBe(['count' => 1, 'cost' => 30]));
+    inSchool($b, fn () => expect(app(SmsUsage::class)->rebuild(app(SchoolClock::class)->today())['rebuilt'])->toBe(['count' => 1, 'cost' => 30]));
 });
 
-it('rebuilds a month that drifted and logs the difference', function (): void {
+it('rebuilds this month and last month when they drifted, and logs each difference', function (): void {
     [$a] = twoSchools();
     $a->forceFill(['sms_monthly_cap' => 100])->save();
     sendIn($a, 'One.');
     $log = Log::spy();
 
-    inSchool($a, function (): void {
-        $month = app(SchoolClock::class)->today()->startOfMonth()->toDateString();
+    inSchool($a, function () use ($a): void {
+        $month = app(SchoolClock::class)->today()->startOfMonth();
+        $last = $month->subMonth()->toDateString();
         DB::table('sms_usage_monthly')->update(['count' => 7]);
+        // Last month's row counts SMS no delivery shows (sent late on its last day, say, then drifted).
+        DB::table('sms_usage_monthly')->insert(['id' => (string) Str::uuid7(), 'school_id' => $a->id, 'month' => $last, 'count' => 9, 'cost_amount' => 0, 'created_at' => now(), 'updated_at' => now()]);
 
         (new RebuildSmsUsageJob)->handle(app(SmsUsage::class), app(SchoolClock::class));
 
-        expect(storedUsage($month))->toBe(['count' => 1, 'cost' => 30]);
+        expect(storedUsage($month->toDateString()))->toBe(['count' => 1, 'cost' => 30])
+            ->and(storedUsage($last))->toBe(['count' => 0, 'cost' => 0]);
     });
 
-    $log->shouldHaveReceived('warning')->once()->withArgs(fn (string $message, array $context): bool => str_contains($message, 'SMS usage')
+    $log->shouldHaveReceived('warning')->twice();
+    $log->shouldHaveReceived('warning')->withArgs(fn (string $message, array $context): bool => str_contains($message, 'SMS usage')
         && $context['stored'] === ['count' => 7, 'cost' => 30] && $context['rebuilt'] === ['count' => 1, 'cost' => 30]);
+    $log->shouldHaveReceived('warning')->withArgs(fn (string $message, array $context): bool => $context['stored'] === ['count' => 9, 'cost' => 0] && $context['rebuilt'] === ['count' => 0, 'cost' => 0]);
 });
 
-it('logs nothing when the month agrees', function (): void {
+it('logs nothing when the months agree, and leaves a last month with no SMS without a row', function (): void {
     [$a] = twoSchools();
     $a->forceFill(['sms_monthly_cap' => 100])->save();
     sendIn($a, 'One.');
@@ -113,17 +125,20 @@ it('logs nothing when the month agrees', function (): void {
     inSchool($a, fn () => (new RebuildSmsUsageJob)->handle(app(SmsUsage::class), app(SchoolClock::class)));
 
     $log->shouldNotHaveReceived('warning');
+    expect(inSchool($a, fn (): int => DB::table('sms_usage_monthly')->count()))->toBe(1);
 });
 
-it('schedules the rebuild nightly as a fan-out of one job per active school', function (): void {
+it('schedules the rebuild nightly as one job per active school', function (): void {
     [$a, $b] = twoSchools();
     $b->forceFill(['is_active' => false])->save();
     Queue::fake();
 
-    $event = collect(app(Schedule::class)->events())->first(fn (Event $event): bool => $event->description === 'sms:rebuild-usage');
+    $event = collect(app(Schedule::class)->events())->first(fn (Event $event): bool => str_contains((string) $event->command, 'sms:rebuild-usage'));
 
-    expect($event?->expression)->toBe('0 1 * * *');
-    $event?->run(app());
+    expect($event?->expression)->toBe('0 1 * * *')
+        ->and((string) $event?->command)->toContain('--all-schools');
+
+    Artisan::call('sms:rebuild-usage', ['--all-schools' => true]);
 
     $schools = Queue::pushed(RebuildSmsUsageJob::class)->map(fn (mixed $job): string => $job instanceof RebuildSmsUsageJob ? $job->schoolId : '')->all();
     expect($schools)->toContain($a->id)

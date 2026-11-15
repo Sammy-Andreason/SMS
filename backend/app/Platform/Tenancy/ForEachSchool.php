@@ -11,7 +11,8 @@ use App\Platform\Tenancy\Models\School;
 /**
  * The scheduled fan-out (fees design 9.1): one job per active school, in that school's context, optionally only where
  * a module is on. The active schools come from the global schools table; whether the module is on is asked inside
- * each school (CurrentSchool::run), between transactions, so no tenant table is read across schools (plan N6).
+ * each school (ActiveSchools, CurrentSchool::run), between transactions, so no tenant table is read across schools
+ * (plan N6). A school that fails is reported and skipped.
  */
 final class ForEachSchool
 {
@@ -22,21 +23,16 @@ final class ForEachSchool
      */
     public static function dispatch(string $job, ?string $moduleKey = null, array $arguments = []): int
     {
-        $current = app(CurrentSchool::class);
-        $current->assertCanSwitch('fan out to every school');
         $queued = 0;
 
-        foreach (School::query()->where('is_active', true)->orderBy('slug')->get() as $school) {
-            $queued += $current->run($school, function () use ($job, $moduleKey, $arguments): int {
-                if ($moduleKey !== null && ! app(SchoolModules::class)->isOn($moduleKey)) {
-                    return 0;
-                }
+        ActiveSchools::each(function (School $school) use ($job, $moduleKey, $arguments, &$queued): void {
+            if ($moduleKey !== null && ! app(SchoolModules::class)->isOn($moduleKey)) {
+                return;
+            }
 
-                $job::dispatch(...$arguments);
-
-                return 1;
-            });
-        }
+            $job::dispatch(...$arguments);
+            $queued++;
+        });
 
         return $queued;
     }

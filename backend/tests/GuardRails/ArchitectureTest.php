@@ -708,11 +708,13 @@ it('uses SmsSender only in Platform Notifications and Identity', function (): vo
     $problems = ArchitectureRules::smsSenderUse([
         SourceFile::snippet('app/Modules/People/A.php', 'namespace App\Modules\People; use App\Platform\Identity\Sms\SmsSender; class A { function f(SmsSender $s) {} }'),
         SourceFile::snippet('app/Platform/Settings/B.php', 'namespace App\Platform\Settings; class B { function f() { return app(\App\Platform\Identity\Sms\SmsSender::class); } }'),
+        // Any part of the gateway, not only the interface: a driver built directly skips the meter too.
+        SourceFile::snippet('app/Platform/Settings/C.php', 'namespace App\Platform\Settings; use App\Platform\Identity\Sms\LogSmsSender; class C { function f() { return new LogSmsSender; } }'),
         SourceFile::snippet('app/Platform/Notifications/Ok.php', 'namespace App\Platform\Notifications; use App\Platform\Identity\Sms\SmsSender; class Ok { function f(SmsSender $s) {} }'),
         SourceFile::snippet('app/Platform/Identity/Ok.php', 'namespace App\Platform\Identity; use App\Platform\Identity\Sms\SmsSender; class Ok { function f(SmsSender $s) {} }'),
     ]);
 
-    expect(implode("\n", $problems))->toContain('app/Modules/People/A.php:1 uses SmsSender', 'app/Platform/Settings/B.php:1 uses SmsSender')
+    expect(implode("\n", $problems))->toContain('app/Modules/People/A.php:1 uses App\Platform\Identity\Sms\SmsSender', 'app/Platform/Settings/B.php:1 uses App\Platform\Identity\Sms\SmsSender', 'app/Platform/Settings/C.php:1 uses App\Platform\Identity\Sms\LogSmsSender')
         ->and(implode("\n", $problems))->not->toContain('Ok.php');
 });
 

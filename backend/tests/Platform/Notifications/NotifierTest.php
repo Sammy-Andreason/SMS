@@ -19,8 +19,10 @@ use App\Platform\Notifications\SmsUsage;
 use App\Platform\Owner\OwnerUsage;
 use App\Platform\Tenancy\Models\School;
 use App\Platform\Tenancy\SchoolClock;
+use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Str;
 use Tests\Support\Fixtures;
 
@@ -119,7 +121,7 @@ it('a send at the cap is skipped', function (): void {
         throw new LogicException('The send past the cap was not refused.');
     })();
 
-    // The skipped delivery is on record (committed before the throw); nothing more was sent or counted.
+    // With no caller transaction around the send, the skipped delivery is kept; nothing more was sent or counted.
     $stored = inSchool($a, fn () => NotificationDelivery::query()->findOrFail($skipped->id));
     expect($stored->status)->toBe(DeliveryStatus::SkippedCap)
         ->and($stored->sent_at)->toBeNull()
@@ -275,4 +277,29 @@ it('records a failed send, still counted, and never sends a delivery twice', fun
     fakeSmsInstall();
     inSchool($a, fn () => (new SendSmsDelivery($delivery->id, 'Again.'))->handle(app(SmsChannel::class)));
     expect(fakeSms()->sent)->toBe([]);
+});
+
+it('reports a failed send by its class and delivery only, never the gateway\'s message', function (): void {
+    [$a] = twoSchools();
+    withCap($a, 100);
+    // A gateway whose error repeats the number and the text, as some do.
+    app()->instance(SmsSender::class, new class implements SmsSender
+    {
+        public function send(string $e164, string $message): void
+        {
+            throw new RuntimeException("Refused {$e164}: {$message}");
+        }
+    });
+    $logged = [];
+    Event::listen(MessageLogged::class, function (MessageLogged $event) use (&$logged): void {
+        $exception = $event->context['exception'] ?? null;
+        $logged[] = $event->message.' '.($exception instanceof Throwable ? (string) $exception : '');
+    });
+
+    $delivery = notify($a, 'Fees for Sonam are overdue.', to: guardianRecipient('+97517555666'));
+
+    expect($logged)->toHaveCount(1)
+        ->and($logged[0])->toContain($delivery->id)->toContain(RuntimeException::class)
+        ->and($logged[0])->not->toContain('17555666')
+        ->and($logged[0])->not->toContain('Sonam');
 });

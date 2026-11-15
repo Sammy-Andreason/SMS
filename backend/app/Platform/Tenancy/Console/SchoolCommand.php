@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Platform\Tenancy\Console;
 
+use App\Platform\Tenancy\ActiveSchools;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
 use Illuminate\Console\Command;
@@ -33,39 +34,30 @@ abstract class SchoolCommand extends Command
         }
 
         if ($all) {
-            $schools = School::query()->where('is_active', true)->orderBy('slug')->get();
-        } else {
-            $school = School::query()->where('slug', is_string($slug) ? $slug : '')->first();
+            $exit = self::SUCCESS;
+            ActiveSchools::each(
+                function (School $school) use (&$exit): void {
+                    $exit = max($exit, $this->handleForSchool($school));
+                },
+                function (School $school, Throwable $e) use (&$exit): void {
+                    $this->components->error(__('console.school_failed', ['slug' => $school->slug, 'message' => $e->getMessage()]));
+                    $exit = max($exit, self::FAILURE);
+                },
+            );
 
-            if ($school === null) {
-                $this->components->error(__('No school with the slug ":slug".', ['slug' => is_string($slug) ? $slug : '']));
-
-                return self::FAILURE;
-            }
-
-            $schools = collect([$school]);
+            return $exit;
         }
 
-        $exit = self::SUCCESS;
+        $school = School::query()->where('slug', is_string($slug) ? $slug : '')->first();
 
-        foreach ($schools as $school) {
-            try {
-                $result = $current->run($school, fn (School $s): int => $this->handleForSchool($s));
-            } catch (Throwable $e) {
-                if (! $all) {
-                    throw $e;
-                }
+        if ($school === null) {
+            $this->components->error(__('No school with the slug ":slug".', ['slug' => is_string($slug) ? $slug : '']));
 
-                // One school's failure must not stop a nightly run for every school after it.
-                report($e);
-                $this->components->error(__('console.school_failed', ['slug' => $school->slug, 'message' => $e->getMessage()]));
-                $result = self::FAILURE;
-            }
-
-            $exit = max($exit, $result);
+            return self::FAILURE;
         }
 
-        return $exit;
+        // A single school asked for: its exception is thrown as it is.
+        return $current->run($school, fn (School $s): int => $this->handleForSchool($s));
     }
 
     protected function configure(): void

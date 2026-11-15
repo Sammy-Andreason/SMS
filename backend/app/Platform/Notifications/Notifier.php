@@ -35,7 +35,8 @@ final readonly class Notifier
      * caller sends and counts nothing.
      *
      * Before an SMS the school's cap is checked (D31): a text that would pass it is not sent; its `skipped_cap`
-     * delivery is written and SmsCapReached thrown, so the caller can stop for the month.
+     * delivery is written and SmsCapReached thrown, so the caller can stop for the month. That delivery is kept only
+     * if the caller's transaction commits: catch SmsCapReached inside it (SmsCapReached).
      *
      * @param  array<string, mixed>  $meta  the caller's context for the message; not stored (the delivery keeps no
      *                                      text or content) and unused by the SMS channel
@@ -89,7 +90,8 @@ final readonly class Notifier
             return [$delivery, $capped];
         });
 
-        // After the transaction, so the skipped delivery stays on record.
+        // Thrown after the Notifier's own transaction (a savepoint, inside a caller's), so the skipped delivery is not
+        // rolled back with it. It is kept once the caller's transaction commits (SmsCapReached).
         if ($capped) {
             throw new SmsCapReached($delivery);
         }
