@@ -27,6 +27,9 @@ final readonly class SmsChannel
     /** The GSM extension table: each takes two places (an escape and the character). */
     private const string GSM_EXTENDED = "^{}\\[~]|€\f";
 
+    /** The error of a delivery whose job died without an outcome: whether the gateway sent it is not known. */
+    public const string LOST = 'unknown';
+
     public function __construct(private SmsSender $sender, private SchoolClock $clock) {}
 
     /** How many segments the text is sent in: 160 GSM places in one (153 each once split), else 70 characters (67). */
@@ -97,5 +100,19 @@ final readonly class SmsChannel
         if ($failure !== null) {
             report($failure);
         }
+    }
+
+    /** Marks a delivery that is still queued failed with error LOST (its job died); any other is left as it is. */
+    public function markLost(string $deliveryId): void
+    {
+        DB::transaction(function () use ($deliveryId): void {
+            $delivery = NotificationDelivery::query()->whereKey($deliveryId)->lockForUpdate()->first();
+
+            if ($delivery?->status === DeliveryStatus::Queued) {
+                $delivery->status = DeliveryStatus::Failed;
+                $delivery->error = self::LOST;
+                $delivery->save();
+            }
+        });
     }
 }

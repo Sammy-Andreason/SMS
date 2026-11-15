@@ -316,3 +316,22 @@ it('reports a failed send by its class and delivery only, never the gateway\'s m
         ->and($logged[0])->not->toContain('17555666')
         ->and($logged[0])->not->toContain('Sonam');
 });
+
+it('marks a delivery still queued failed (unknown) when its job dies, and leaves a finished one alone', function (): void {
+    [$a] = twoSchools();
+    [$queued, $sent, $queuedJob, $sentJob] = inSchool($a, function (): array {
+        $queued = NotificationDelivery::factory()->create(['status' => DeliveryStatus::Queued]);
+        $sent = NotificationDelivery::factory()->create(['status' => DeliveryStatus::Sent, 'sent_at' => now()]);
+
+        return [$queued, $sent, new SendSmsDelivery($queued->id, 'Fees are due.'), new SendSmsDelivery($sent->id, 'Fees are due.')];
+    });
+
+    // The worker calls failed() outside the job's middleware: no school is current.
+    $queuedJob->failed(new RuntimeException('Worker killed.'));
+    $sentJob->failed(null);
+
+    $stored = inSchool($a, fn () => NotificationDelivery::query()->findOrFail($queued->id));
+    expect($stored->status)->toBe(DeliveryStatus::Failed)
+        ->and($stored->error)->toBe('unknown')
+        ->and(inSchool($a, fn () => NotificationDelivery::query()->findOrFail($sent->id)->status))->toBe(DeliveryStatus::Sent);
+});
