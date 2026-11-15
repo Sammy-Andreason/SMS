@@ -10,6 +10,7 @@ use App\Platform\Money\Money;
 use App\Platform\Settings\Actions\SaveSetting;
 use App\Platform\Settings\InvalidSettingValue;
 use App\Platform\Settings\Models\SchoolSetting;
+use App\Platform\Settings\SettingDefinition;
 use App\Platform\Settings\Settings;
 use App\Platform\Settings\SettingType;
 use App\Platform\Settings\UnregisteredSetting;
@@ -150,6 +151,57 @@ it('reads a money setting as Money, stored as chhetrum', function (): void {
     saveSettingIn($a, 'annex.fee_cap', 1_400_050);
     expect(inSchool($a, fn () => app(Settings::class)->money('annex.fee_cap')))->toEqual(Money::chhetrum(1_400_050))
         ->and(inSchool($a, fn () => SchoolSetting::query()->where('key', 'annex.fee_cap')->value('value')))->toBe(1_400_050);
+});
+
+it('reads a nullable setting as null until it is saved, and again once it is cleared', function (): void {
+    Fixtures::enableSwitchableModules();
+    [$a] = twoSchools();
+    $read = fn (): array => inSchool($a, fn (): array => [
+        app(Settings::class)->dateOrNull('annex.starts_on')?->toDateString(),
+        app(Settings::class)->intOrNull('annex.seat_cap'),
+        app(Settings::class)->moneyOrNull('annex.top_up'),
+    ]);
+
+    expect($read())->toBe([null, null, null])
+        // The non-null readers never read a null: a missing limit is loud.
+        ->and(fn () => inSchool($a, fn () => app(Settings::class)->date('annex.starts_on')))->toThrow(LogicException::class)
+        ->and(fn () => inSchool($a, fn () => app(Settings::class)->int('annex.seat_cap')))->toThrow(LogicException::class)
+        ->and(fn () => inSchool($a, fn () => app(Settings::class)->money('annex.top_up')))->toThrow(LogicException::class);
+
+    saveSettingIn($a, 'annex.starts_on', '2027-01-01');
+    saveSettingIn($a, 'annex.seat_cap', 40);
+    saveSettingIn($a, 'annex.top_up', 50_000);
+    expect($read())->toEqual(['2027-01-01', 40, Money::ngultrum(500)])
+        ->and(inSchool($a, fn () => app(Settings::class)->date('annex.starts_on')->toDateString()))->toBe('2027-01-01');
+
+    // Cleared: stored as null, read as null (not as a value of the wrong type).
+    saveSettingIn($a, 'annex.starts_on', null);
+    app()->forgetScopedInstances();
+    expect(inSchool($a, fn () => app(Settings::class)->dateOrNull('annex.starts_on')))->toBeNull()
+        ->and(inSchool($a, fn () => app(Settings::class)->get('annex.starts_on')))->toBeNull()
+        ->and(inSchool($a, fn () => SchoolSetting::query()->where('key', 'annex.starts_on')->count()))->toBe(1);
+
+    // The OrNull readers read a set value of a setting that is not nullable as it is.
+    expect(inSchool($a, fn () => app(Settings::class)->moneyOrNull('annex.fee_cap')))->toEqual(Money::ngultrum(14_000));
+});
+
+it('refuses null for a setting that is not nullable: as a default and as a save', function (): void {
+    Fixtures::enableSwitchableModules();
+    [$a] = twoSchools();
+
+    foreach (['date' => null, 'int' => null, 'money' => null] as $type => $default) {
+        expect(fn () => SettingDefinition::fromArray('good.x', ['type' => $type, 'default' => $default]))->toThrow(InvalidSettingValue::class);
+    }
+    expect(fn () => SettingDefinition::fromArray('good.x', ['type' => 'date', 'default' => null, 'nullable' => 'yes']))
+        ->toThrow(InvalidSettingValue::class, 'nullable must be true or false')
+        ->and(SettingDefinition::fromArray('good.x', ['type' => 'date', 'default' => null, 'nullable' => true])->nullable)->toBeTrue()
+        ->and(SettingDefinition::fromArray('good.x', ['type' => 'date', 'default' => '2027-01-01'])->nullable)->toBeFalse();
+
+    expect(refusedWith(fn () => saveSettingIn($a, 'annex.fee_cap', null)))->toBe('annex.fee_cap|settings.invalid')
+        ->and(inSchool($a, fn () => SchoolSetting::query()->count()))->toBe(0);
+
+    // A nullable setting still refuses a value of the wrong type.
+    expect(refusedWith(fn () => saveSettingIn($a, 'annex.starts_on', '1 March')))->toBe('annex.starts_on|settings.invalid');
 });
 
 it('keeps one school\'s settings from another', function (): void {

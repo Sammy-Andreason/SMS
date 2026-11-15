@@ -26,6 +26,10 @@ return [
     'settings' => [
         'annex.ready' => ['type' => 'bool', 'default' => false],
         'annex.fee_cap' => ['type' => 'money', 'default' => 1_400_000],
+        // Not set until a school sets it (as the ledger's switch-over date until Books setup).
+        'annex.starts_on' => ['type' => 'date', 'default' => null, 'nullable' => true],
+        'annex.seat_cap' => ['type' => 'int', 'default' => null, 'nullable' => true],
+        'annex.top_up' => ['type' => 'money', 'default' => null, 'nullable' => true],
     ],
     'switch' => [
         'requires' => ['anchor'],

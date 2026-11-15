@@ -11,6 +11,10 @@ use Illuminate\Support\Facades\Validator;
  * One registered setting: its key, type, default, validation rules and the permission that may change it, from a
  * manifest's `settings` (fromArray) or PlatformSettings (make). The default is a plain value of the type, or a
  * ComputedDefault worked out from the school when read.
+ *
+ * A `nullable` setting may also be null, "not set yet" (the ledger's switch-over date until Books setup): its default
+ * may be null, a save may clear it, and Settings' `...OrNull` readers read it. Only a nullable setting accepts null,
+ * and the plain readers never return one, so a money limit is never silently absent.
  */
 final readonly class SettingDefinition
 {
@@ -24,14 +28,15 @@ final readonly class SettingDefinition
         private mixed $default,
         public array $rules,
         public ?string $permission,
+        public bool $nullable,
     ) {}
 
     /**
      * @param  list<string>  $rules
      */
-    public static function make(string $key, SettingType $type, mixed $default, array $rules = [], ?string $permission = null): self
+    public static function make(string $key, SettingType $type, mixed $default, array $rules = [], ?string $permission = null, bool $nullable = false): self
     {
-        $definition = new self($key, $type, $default, $rules, $permission);
+        $definition = new self($key, $type, $default, $rules, $permission, $nullable);
 
         if (! $default instanceof ComputedDefault && ! $definition->accepts($default)) {
             throw InvalidSettingValue::in($key, 'has a default that is not a valid '.$type->value);
@@ -41,7 +46,7 @@ final readonly class SettingDefinition
     }
 
     /**
-     * @param  array<array-key, mixed>  $data  a manifest entry: type, default, optional rules and permission
+     * @param  array<array-key, mixed>  $data  a manifest entry: type, default, optional rules, permission and nullable
      */
     public static function fromArray(string $key, array $data): self
     {
@@ -68,12 +73,21 @@ final readonly class SettingDefinition
             throw InvalidSettingValue::in($key, 'permission must be a permission key');
         }
 
-        return self::make($key, $type, $data['default'], $rules, $permission);
+        $nullable = $data['nullable'] ?? false;
+        if (! is_bool($nullable)) {
+            throw InvalidSettingValue::in($key, 'nullable must be true or false');
+        }
+
+        return self::make($key, $type, $data['default'], $rules, $permission, $nullable);
     }
 
-    /** Whether $value is of the type and passes the rules. */
+    /** Whether $value is of the type and passes the rules, or is null for a nullable setting (the rules are for values). */
     public function accepts(mixed $value): bool
     {
+        if ($value === null) {
+            return $this->nullable;
+        }
+
         return $this->type->accepts($value)
             && ($this->rules === [] || Validator::make(['value' => $value], ['value' => $this->rules])->passes());
     }

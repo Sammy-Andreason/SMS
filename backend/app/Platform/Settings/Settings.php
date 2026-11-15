@@ -29,7 +29,8 @@ final class Settings implements RequestMemo
 
     /**
      * The saved value, or the default while the key has no row. A saved value not of the setting's type throws: a
-     * money limit must never quietly fall back to its default. (Its rules are not re-run: they gate writes.)
+     * money limit must never quietly fall back to its default. (Its rules are not re-run: they gate writes.) Null
+     * only for a nullable setting not set yet, or cleared.
      */
     public function get(string $key): mixed
     {
@@ -38,9 +39,15 @@ final class Settings implements RequestMemo
 
     public function int(string $key): int
     {
+        return $this->intOrNull($key) ?? throw self::notSet($key);
+    }
+
+    /** A nullable int setting: null while it is not set. */
+    public function intOrNull(string $key): ?int
+    {
         $value = $this->read($key, SettingType::Int);
 
-        return is_int($value) ? $value : throw self::notType($key);
+        return $value === null || is_int($value) ? $value : throw self::notType($key);
     }
 
     public function bool(string $key): bool
@@ -59,17 +66,37 @@ final class Settings implements RequestMemo
 
     public function date(string $key): CarbonImmutable
     {
+        return $this->dateOrNull($key) ?? throw self::notSet($key);
+    }
+
+    /** A nullable date setting: null while it is not set. */
+    public function dateOrNull(string $key): ?CarbonImmutable
+    {
         $value = $this->read($key, SettingType::Date);
 
-        return is_string($value) ? CarbonImmutable::parse($value) : throw self::notType($key);
+        return match (true) {
+            $value === null => null,
+            is_string($value) => CarbonImmutable::parse($value),
+            default => throw self::notType($key),
+        };
     }
 
     /** Stored as chhetrum (an int), read as Money. */
     public function money(string $key): Money
     {
+        return $this->moneyOrNull($key) ?? throw self::notSet($key);
+    }
+
+    /** A nullable money setting: null while it is not set. */
+    public function moneyOrNull(string $key): ?Money
+    {
         $value = $this->read($key, SettingType::Money);
 
-        return is_int($value) ? Money::chhetrum($value) : throw self::notType($key);
+        return match (true) {
+            $value === null => null,
+            is_int($value) => Money::chhetrum($value),
+            default => throw self::notType($key),
+        };
     }
 
     /**
@@ -108,11 +135,21 @@ final class Settings implements RequestMemo
             return $definition->defaultFor($school);
         }
 
+        if ($values[$definition->key] === null && $definition->nullable) {
+            return null;
+        }
+
         if (! $definition->type->accepts($values[$definition->key])) {
             throw new LogicException("The setting [{$definition->key}] of school [{$school->id}] holds a value that is not a {$definition->type->value}.");
         }
 
         return $values[$definition->key];
+    }
+
+    /** A plain reader met a nullable setting that is not set: the caller wanted the ...OrNull reader. */
+    private static function notSet(string $key): LogicException
+    {
+        return new LogicException("The setting [{$key}] is not set; read it with its ...OrNull reader.");
     }
 
     /** The value passed valueOf()'s type check, so this cannot happen; PHP's types need the branch. */
