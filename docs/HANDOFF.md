@@ -94,6 +94,9 @@ The Task 14 carries were taken up in Task 14; anything deferred is in the ledger
   - `CID_HMAC_KEY` must be set in production (the app refuses to boot without it);
   - a deploy-time check that Postgres is 16 or newer (the kit's cursor guard uses `pg_input_is_valid`);
   - on any database seeded before Task 14.1, clean up students with more than one primary guardian before running `2026_11_21_000001_allow_one_primary_guardian_per_student` (its unique index fails on such rows; there is no data step; final-review-4 N6).
+  - two queue workers (fees plan Phase A review G17): the main one on the `database` connection (`--queue=notifications,default,imports`) and a second on the `reports` connection (`queue:work reports --queue=reports`), so a heavy export never waits behind the other queues; without the second, heavy runs sit `queued` with no message. `php artisan dev` (composer dev) already starts both;
+  - PHP extensions `ext-bcmath` (Money percentages: a missing one is a fatal on the first percentage), `ext-exif` (photo orientation), `ext-gd` (image re-encoding) and `ext-fileinfo` (upload type sniffing);
+  - `memory_limit` of at least 256M (the image pixel limit is worked out from it, and dompdf holds a whole document).
 
 ## 5. Still open
 
