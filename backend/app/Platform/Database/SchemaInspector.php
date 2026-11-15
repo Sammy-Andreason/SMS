@@ -401,6 +401,58 @@ final class SchemaInspector
     }
 
     /**
+     * The approvable tables (those with an enabled {table}_decided trigger, BlueprintMacros::approvable), by name.
+     * Every Fact table's money is fixed by its freeze (factTableProblems); an approvable document is Master, and
+     * what fixes its money once decided is the decision trigger, so approvableMoneyProblems() checks that.
+     *
+     * @return list<string>
+     */
+    public static function approvableTables(): array
+    {
+        $tables = [];
+        foreach (self::rows(
+            "select c.relname as name from pg_trigger t join pg_class c on c.oid = t.tgrelid join pg_namespace n on n.oid = c.relnamespace
+              where n.nspname = current_schema() and t.tgname = c.relname || ? and t.tgenabled <> 'D' order by c.relname",
+            [BlueprintMacros::DECIDED_SUFFIX],
+        ) as $row) {
+            $tables[] = self::text($row, 'name');
+        }
+
+        return $tables;
+    }
+
+    /**
+     * The money columns (`amount`, `*_amount`) of an approvable $table that its decision trigger does not freeze
+     * (not in its `decides` list): a decided amount that could still change after the principal approved it. Other
+     * Master and Config money (a price on a fee schedule, a limit setting) is the school's to edit and is not checked;
+     * money that moves is a Fact (factTableProblems) or an approvable document (this).
+     *
+     * @return list<string>
+     */
+    public static function approvableMoneyProblems(string $table): array
+    {
+        $decides = self::triggerLists($table, $table.BlueprintMacros::DECIDED_SUFFIX)['decides'] ?? null;
+        if ($decides === null) {
+            return ["{$table}_decided records no decides list"];
+        }
+
+        $problems = [];
+        foreach (self::rows(
+            "select a.attname as name from pg_attribute a
+              where a.attrelid = to_regclass(quote_ident(current_schema()) || '.' || quote_ident(?)) and a.attnum > 0 and not a.attisdropped
+              order by a.attnum",
+            [$table],
+        ) as $row) {
+            $column = self::text($row, 'name');
+            if (self::isMoneyColumn($column) && ! in_array($column, $decides, true)) {
+                $problems[] = "money column {$column} is not in {$table}_decided's decides list";
+            }
+        }
+
+        return $problems;
+    }
+
+    /**
      * The column lists one of our triggers on $table records in its comment (BlueprintMacros::listsComment):
      * approvable()'s `decides`, freezeRows()'s `changeable` and `settableOnce`. Null when $table has no enabled
      * trigger $trigger, or it records no lists (made before they were recorded).

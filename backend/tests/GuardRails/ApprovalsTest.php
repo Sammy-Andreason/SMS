@@ -72,6 +72,23 @@ function submittedBy(string $class, User $maker): Approvable
     return $document;
 }
 
+it('freezes the money of every approvable document once it is decided', function (): void {
+    $problems = [];
+    foreach (SchemaInspector::approvableTables() as $table) {
+        if (! str_starts_with($table, 'fixture_')) {
+            $problems[$table] = SchemaInspector::approvableMoneyProblems($table);
+        }
+    }
+    expect(array_filter($problems))->toBe([]);
+
+    // The canary: decided, yet its amount is not among the columns the decision covers. The fixtures that cover it pass.
+    expect(SchemaInspector::approvableTables())->toContain('fixture_vouchers', 'fixture_decided_refunds', 'fixture_loose_decisions')
+        ->and(SchemaInspector::approvableMoneyProblems('fixture_loose_decisions'))->toBe(["money column amount is not in fixture_loose_decisions_decided's decides list"])
+        ->and(SchemaInspector::approvableMoneyProblems('fixture_vouchers'))->toBe([])
+        ->and(SchemaInspector::approvableMoneyProblems('fixture_decided_refunds'))->toBe([])
+        ->and(SchemaInspector::approvableMoneyProblems('fixture_insert_only'))->toBe(['fixture_insert_only_decided records no decides list']);
+});
+
 it('discovers FixtureVoucher among the approvable models', function (): void {
     expect(approvableModels(ModelWalker::FIXTURES))->toBe([FixtureVoucher::class]);
     expect(approvableDataset())->toContain(FixtureVoucher::class);
