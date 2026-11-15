@@ -30,8 +30,10 @@ it('grants facilitator app.sections.view and denies people.staff.manage', functi
 });
 
 it('maps every role exactly as Stage 1 specifies', function (): void {
+    // The ledger's views go to the school admin and support too (D33); its work to the accountant, and its approvals
+    // and the powers that undo something to the principal.
     $admin = [
-        'people.enrolment.promote', 'people.staff.manage', 'people.staff.view', 'people.student.health.view',
+        'ledger.journal.view', 'ledger.report.view', 'people.enrolment.promote', 'people.staff.manage', 'people.staff.view', 'people.student.health.view',
         'people.student.import', 'people.student.manage', 'people.student.partnership.view', 'people.student.readmit', 'people.student.view', 'platform.files.download', 'platform.support.manage',
         'school.class.manage', 'school.section.edit_closed', 'school.structure.view', 'school.subject.manage',
         'school.year.manage', 'school.year.reopen', 'settings.modules.manage', 'settings.money.manage', 'settings.school.manage',
@@ -39,8 +41,8 @@ it('maps every role exactly as Stage 1 specifies', function (): void {
 
     expect(registry()->map())->toBe([
         'school_admin' => $admin,
-        'principal' => ['people.staff.view', 'people.student.health.view', 'people.student.partnership.view', 'people.student.view', 'platform.files.download', 'school.structure.view', 'settings.money.manage'],
-        'accountant' => ['platform.files.download', 'school.structure.view'],
+        'principal' => ['ledger.budget.approve', 'ledger.control.override', 'ledger.journal.view', 'ledger.period.reopen', 'ledger.report.view', 'people.staff.view', 'people.student.health.view', 'people.student.partnership.view', 'people.student.view', 'platform.files.download', 'school.structure.view', 'settings.money.manage'],
+        'accountant' => ['ledger.budget.manage', 'ledger.journal.post', 'ledger.journal.view', 'ledger.period.close', 'ledger.report.view', 'ledger.setup.manage', 'platform.files.download', 'school.structure.view'],
         'facilitator' => ['app.sections.view', 'people.student.view', 'platform.files.download', 'school.structure.view'],
         'librarian' => ['platform.files.download', 'school.structure.view'],
         'parent' => ['app.children.view'],
@@ -59,6 +61,8 @@ it('maps every role exactly as Stage 1 specifies', function (): void {
         'school.year.reopen', 'people.student.readmit', 'school.section.edit_closed', 'people.student.health.view',
         'people.student.partnership.view', 'app.children.view', 'app.sections.view', 'app.student.self',
         'settings.modules.manage', 'settings.money.manage', 'settings.school.manage', 'platform.files.download',
+        'ledger.setup.manage', 'ledger.journal.view', 'ledger.report.view', 'ledger.journal.post', 'ledger.control.override',
+        'ledger.period.close', 'ledger.period.reopen', 'ledger.budget.manage', 'ledger.budget.approve',
     ]);
 });
 

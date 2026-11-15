@@ -1,0 +1,48 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Ledger\Support;
+
+use App\Modules\Ledger\Contracts\AccountOption;
+use App\Modules\Ledger\Contracts\AccountType;
+use App\Modules\Ledger\Contracts\ChartAccounts;
+use App\Modules\Ledger\Models\AccountMapping;
+use App\Modules\Ledger\Models\LedgerAccount;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Str;
+
+/** ChartAccounts over the current school's ledger_accounts and ledger_account_mappings. */
+final readonly class LedgerChartAccounts implements ChartAccounts
+{
+    public function idForSystemKey(string $key): ?string
+    {
+        $id = LedgerAccount::query()->live()->where('system_key', $key)->value('id');
+
+        return is_string($id) ? $id : null;
+    }
+
+    public function idForMapping(string $key): ?string
+    {
+        $id = AccountMapping::query()
+            ->where('mapping_key', $key)
+            ->whereHas('account', fn (Builder $account) => $account->whereNull('archived_at'))
+            ->value('account_id');
+
+        return is_string($id) ? $id : null;
+    }
+
+    public function postable(AccountType $type): array
+    {
+        return array_values(LedgerAccount::query()->live()->where('is_postable', true)->where('type', $type)->orderBy('code')->get()
+            ->map(fn (LedgerAccount $account): AccountOption => new AccountOption($account->id, $account->code, $account->name))
+            ->all());
+    }
+
+    public function isPostable(string $accountId, ?AccountType $type = null): bool
+    {
+        return Str::isUuid($accountId) && LedgerAccount::query()->live()->whereKey($accountId)->where('is_postable', true)
+            ->when($type !== null, fn (Builder $query) => $query->where('type', $type))
+            ->exists();
+    }
+}
