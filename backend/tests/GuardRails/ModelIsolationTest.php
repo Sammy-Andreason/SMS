@@ -11,6 +11,7 @@ use App\Platform\Database\Classified;
 use App\Platform\Database\GlobalTables;
 use App\Platform\Database\SchemaInspector;
 use App\Platform\Identity\Models\SchoolLogin;
+use App\Platform\Tenancy\Models\School;
 use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\QueryException;
@@ -79,14 +80,7 @@ function eloquentHidesFromOtherSchool(string $class): bool
  */
 function rawSqlHidesFromOtherSchool(string $class): bool
 {
-    [$a, $b] = twoSchools();
-    $table = (new $class)->getTable();
-    ActsInSchool::as($a);
-    factoryOf($class)->create();
-    $seenByA = DB::table($table)->count();
-    ActsInSchool::as($b);
-
-    return $seenByA === 1 && DB::table($table)->count() === 0;
+    return tableHidesFromOtherSchool((new $class)->getTable(), fn () => factoryOf($class)->create());
 }
 
 /**
@@ -96,13 +90,42 @@ function rawSqlHidesFromOtherSchool(string $class): bool
  */
 function rejectsForeignSchoolInsert(string $class): bool
 {
+    return tableRejectsForeignSchoolInsert((new $class)->getTable(), function (School $b) use ($class): array {
+        $made = factoryOf($class)->make(['school_id' => $b->id]);
+
+        return $made instanceof Model ? $made->getAttributes() : [];
+    });
+}
+
+/**
+ * One row made in school A (by $createInA, run as A) is visible to A and invisible to B through raw SQL.
+ *
+ * @param  Closure(School): mixed  $createInA
+ */
+function tableHidesFromOtherSchool(string $table, Closure $createInA): bool
+{
     [$a, $b] = twoSchools();
     ActsInSchool::as($a);
-    $made = factoryOf($class)->make(['school_id' => $b->id]);
-    $row = [...($made instanceof Model ? $made->getAttributes() : []), 'id' => (string) Str::uuid7()];
+    $createInA($a);
+    $seenByA = DB::table($table)->count();
+    ActsInSchool::as($b);
+
+    return $seenByA === 1 && DB::table($table)->count() === 0;
+}
+
+/**
+ * As school A, a raw insert of $rowFor(B) (given a fresh id) is refused by row level security.
+ *
+ * @param  Closure(School): array<string, mixed>  $rowFor
+ */
+function tableRejectsForeignSchoolInsert(string $table, Closure $rowFor): bool
+{
+    [$a, $b] = twoSchools();
+    ActsInSchool::as($a);
+    $row = [...$rowFor($b), 'id' => (string) Str::uuid7()];
 
     try {
-        DB::transaction(fn () => DB::table((new $class)->getTable())->insert($row));
+        DB::transaction(fn () => DB::table($table)->insert($row));
     } catch (QueryException $e) {
         return str_contains($e->getMessage(), 'row-level security');
     }
@@ -111,12 +134,50 @@ function rejectsForeignSchoolInsert(string $class): bool
 }
 
 /**
- * Tenant tables that Platform writes with its own SQL and that have no model by design (the fees plan's notes), each
- * with the test that proves its isolation instead of the model-walking checks below.
+ * As school B, an update and a delete of every row match none of school A's (made by $createInA, run as A).
+ *
+ * @param  Closure(School): mixed  $createInA
  */
-const MODEL_LESS_TENANT_TABLES = [
-    'document_counters' => 'tests/Platform/Numbering/NumberingTest.php: numbers are gapless and per school',
-];
+function tableHidesFromOtherSchoolsWrites(string $table, Closure $createInA): bool
+{
+    [$a, $b] = twoSchools();
+    ActsInSchool::as($a);
+    $createInA($a);
+    ActsInSchool::as($b);
+    $updated = DB::table($table)->update(['updated_at' => now()]);
+    $deleted = DB::table($table)->delete();
+    ActsInSchool::as($a);
+
+    return $updated === 0 && $deleted === 0 && DB::table($table)->count() === 1;
+}
+
+/**
+ * The three raw-SQL isolation checks for a table with no model, by name: a row built by $rowFor is hidden from,
+ * not insertable by, and not updatable or deletable by another school.
+ *
+ * @param  Closure(School): array<string, mixed>  $rowFor
+ */
+function modelLessTableIsIsolated(string $table, Closure $rowFor): bool
+{
+    $insertIn = fn (School $school): bool => DB::table($table)->insert([...$rowFor($school), 'id' => (string) Str::uuid7()]);
+
+    return tableHidesFromOtherSchool($table, $insertIn)
+        && tableRejectsForeignSchoolInsert($table, $rowFor)
+        && tableHidesFromOtherSchoolsWrites($table, $insertIn);
+}
+
+/**
+ * Tenant tables that Platform writes with its own SQL and that have no model by design (the fees plan's notes). Each
+ * builds a valid row for a school, so the raw-SQL isolation checks run on it by table name (modelLessTableIsIsolated).
+ *
+ * @return array<string, Closure(School): array<string, mixed>>
+ */
+function modelLessTenantTables(): array
+{
+    return [
+        'document_counters' => fn (School $school): array => ['school_id' => $school->id, 'counter_key' => 'guard.rail', 'scope' => '2027'],
+    ];
+}
 
 /**
  * Tenant tables (not global, not fixtures, not model-less by design) that are not the table of exactly one of the
@@ -141,7 +202,7 @@ function tenantTablesWithoutOneModel(array $tables, array $models): array
 
         $found = $byTable[$table] ?? [];
 
-        if ($found === [] && array_key_exists($table, MODEL_LESS_TENANT_TABLES)) {
+        if ($found === [] && array_key_exists($table, modelLessTenantTables())) {
             continue;
         }
 
@@ -198,6 +259,21 @@ it('walks the tenant models that exist', function (): void {
 it('has exactly one walked tenant model for every tenant table', function (): void {
     // Without a model a tenant table gets the static schema checks but none of the isolation checks above.
     expect(tenantTablesWithoutOneModel(SchemaInspector::tableNames(), ModelWalker::tenantModels()))->toBe([]);
+});
+
+it('proves every model-less tenant table isolated by raw SQL', function (): void {
+    foreach (modelLessTenantTables() as $table => $rowFor) {
+        expect(SchemaInspector::tableNames())->toContain($table)
+            ->and(modelLessTableIsIsolated($table, $rowFor))->toBeTrue("model-less tenant table [{$table}] is not isolated");
+    }
+});
+
+it('fails the model-less checks for a table without row level security, and passes a good one', function (): void {
+    $row = fn (School $school): array => ['school_id' => $school->id];
+
+    expect(modelLessTableIsIsolated('fixture_bad_no_rls', $row))->toBeFalse()
+        ->and(tableHidesFromOtherSchoolsWrites('fixture_bad_no_rls', fn (School $a) => DB::table('fixture_bad_no_rls')->insert([...$row($a), 'id' => (string) Str::uuid7()])))->toBeFalse()
+        ->and(modelLessTableIsIsolated('fixture_parents', fn (School $school): array => ['school_id' => $school->id, 'name' => 'Model-less canary']))->toBeTrue();
 });
 
 it('catches a tenant table with no model, and one with two', function (): void {
