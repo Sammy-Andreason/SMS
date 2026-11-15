@@ -7,9 +7,9 @@ namespace App\Modules\Ledger\Actions;
 use App\Modules\Ledger\Contracts\AccountType;
 use App\Modules\Ledger\Contracts\MoneyKind;
 use App\Modules\Ledger\Models\LedgerAccount;
+use App\Modules\Ledger\Support\AccountName;
 use App\Platform\Database\Transactions;
 use App\Platform\Http\FieldError;
-use App\Platform\Http\FieldInput;
 use App\Platform\Tenancy\CurrentSchool;
 
 /**
@@ -29,7 +29,7 @@ final readonly class AddBankAccount
     public function handle(string $name): LedgerAccount
     {
         $this->current->require();
-        $name = self::name($name);
+        $name = AccountName::parse($name);
 
         return Transactions::run(function () use ($name): LedgerAccount {
             $group = LedgerAccount::query()->where('system_key', self::GROUP_KEY)->lockForUpdate()->first()
@@ -54,18 +54,11 @@ final readonly class AddBankAccount
         });
     }
 
-    /** An account's name as typed, trimmed; blank or too long is refused. */
-    public static function name(string $name): string
-    {
-        $required = new FieldError('name', 'ledger.account.name_required');
-
-        return FieldInput::text($name, $required) ?? throw $required;
-    }
-
     private static function nextFreeCode(): string
     {
-        $taken = LedgerAccount::query()->where('code', 'like', '11__')->get()->map(fn (LedgerAccount $account): string => $account->code)->all();
+        $taken = LedgerAccount::query()->where('code', 'like', '11__')->pluck('code')->all();
 
+        // The round tens first (1100, 1110 ... 1190), then the codes between them (1101 ... 1199).
         foreach ([...range(1100, 1190, 10), ...range(1101, 1199)] as $code) {
             if (! in_array((string) $code, $taken, true)) {
                 return (string) $code;

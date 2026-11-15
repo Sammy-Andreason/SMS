@@ -24,7 +24,7 @@ final readonly class RestoreAccount
                 return;
             }
 
-            if ($locked->parent_id !== null && LedgerAccount::query()->whereKey($locked->parent_id)->whereNotNull('archived_at')->exists()) {
+            if ($locked->parent()->whereNotNull('archived_at')->exists()) {
                 throw new FieldError('account', 'ledger.account.parent_archived');
             }
 

@@ -25,9 +25,10 @@ final readonly class LedgerChartAccounts implements ChartAccounts
     public function idForMapping(string $key): ?string
     {
         $id = AccountMapping::query()
-            ->where('mapping_key', $key)
-            ->whereHas('account', fn (Builder $account) => $account->whereNull('archived_at'))
-            ->value('account_id');
+            ->join('ledger_accounts', 'ledger_accounts.id', '=', 'ledger_account_mappings.account_id')
+            ->where('ledger_account_mappings.mapping_key', $key)
+            ->whereNull('ledger_accounts.archived_at')
+            ->value('ledger_account_mappings.account_id');
 
         return is_string($id) ? $id : null;
     }

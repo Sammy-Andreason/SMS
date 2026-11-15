@@ -17,12 +17,7 @@ use App\Modules\Ledger\Models\AccountMapping;
 use App\Modules\Ledger\Models\LedgerAccount;
 use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Tenancy\MissingSchoolContext;
-
-/** The current school's account with $code. */
-function account(string $code): LedgerAccount
-{
-    return LedgerAccount::query()->where('code', $code)->firstOrFail();
-}
+use Tests\Support\LedgerChart;
 
 it('a mapped account cannot be archived', function (): void {
     [$a] = twoSchools();
@@ -32,29 +27,29 @@ it('a mapped account cannot be archived', function (): void {
         $archive = app(ArchiveAccount::class);
 
         foreach (['1200', '2100', '3900', '5460', '4210'] as $code) {
-            expect(refusedWith(fn () => $archive->handle(account($code))))->toBe('account|ledger.account.in_use', $code)
-                ->and(account($code)->archived_at)->toBeNull();
+            expect(refusedWith(fn () => $archive->handle(LedgerChart::account($code))))->toBe('account|ledger.account.in_use', $code)
+                ->and(LedgerChart::account($code)->archived_at)->toBeNull();
         }
 
         // An account nothing uses is archived, audited as such, and restored.
-        $archive->handle(account('1300'));
-        expect(account('1300')->archived_at)->not->toBeNull()
-            ->and(AuditEvent::query()->where('subject_id', account('1300')->id)->pluck('action')->all())->toContain('ledger.account.archived');
+        $archive->handle(LedgerChart::account('1300'));
+        expect(LedgerChart::account('1300')->archived_at)->not->toBeNull()
+            ->and(AuditEvent::query()->where('subject_id', LedgerChart::account('1300')->id)->pluck('action')->all())->toContain('ledger.account.archived');
 
-        app(RestoreAccount::class)->handle(account('1300'));
-        expect(account('1300')->archived_at)->toBeNull()
-            ->and(AuditEvent::query()->where('subject_id', account('1300')->id)->pluck('action')->all())->toContain('ledger.account.restored');
+        app(RestoreAccount::class)->handle(LedgerChart::account('1300'));
+        expect(LedgerChart::account('1300')->archived_at)->toBeNull()
+            ->and(AuditEvent::query()->where('subject_id', LedgerChart::account('1300')->id)->pluck('action')->all())->toContain('ledger.account.restored');
 
         // A group with a live account under it stays; one whose accounts are all archived may go, and comes back
         // only before them (an account is never restored under an archived group).
-        expect(refusedWith(fn () => $archive->handle(account('5300'))))->toBe('account|ledger.account.has_children');
-        $archive->handle(account('5310'));
-        $archive->handle(account('5320'));
-        $archive->handle(account('5300'));
-        expect(refusedWith(fn () => app(RestoreAccount::class)->handle(account('5310'))))->toBe('account|ledger.account.parent_archived');
-        app(RestoreAccount::class)->handle(account('5300'));
-        app(RestoreAccount::class)->handle(account('5310'));
-        expect(account('5310')->archived_at)->toBeNull();
+        expect(refusedWith(fn () => $archive->handle(LedgerChart::account('5300'))))->toBe('account|ledger.account.has_children');
+        $archive->handle(LedgerChart::account('5310'));
+        $archive->handle(LedgerChart::account('5320'));
+        $archive->handle(LedgerChart::account('5300'));
+        expect(refusedWith(fn () => app(RestoreAccount::class)->handle(LedgerChart::account('5310'))))->toBe('account|ledger.account.parent_archived');
+        app(RestoreAccount::class)->handle(LedgerChart::account('5300'));
+        app(RestoreAccount::class)->handle(LedgerChart::account('5310'));
+        expect(LedgerChart::account('5310')->archived_at)->toBeNull();
     });
 });
 
@@ -63,7 +58,7 @@ it('an account a module reports as used cannot be archived', function (): void {
 
     inSchool($a, function (): void {
         app(ApplyChartTemplate::class)->handle();
-        $tuition = account('4010');
+        $tuition = LedgerChart::account('4010');
 
         // As a fee head will report its income account (Fees, C1).
         app()->instance('tests.ledger.usage', new class($tuition->id) implements AccountUsage
@@ -78,11 +73,11 @@ it('an account a module reports as used cannot be archived', function (): void {
         app()->tag(['tests.ledger.usage'], 'ledger.account_usage');
 
         expect(refusedWith(fn () => app(ArchiveAccount::class)->handle($tuition)))->toBe('account|ledger.account.in_use')
-            ->and(account('4010')->archived_at)->toBeNull();
+            ->and(LedgerChart::account('4010')->archived_at)->toBeNull();
 
         // A system-key account no module reports may be archived (a school with no hostel).
-        app(ArchiveAccount::class)->handle(account('4040'));
-        expect(account('4040')->archived_at)->not->toBeNull()
+        app(ArchiveAccount::class)->handle(LedgerChart::account('4040'));
+        expect(LedgerChart::account('4040')->archived_at)->not->toBeNull()
             ->and(app(ChartAccounts::class)->idForSystemKey('fees.income.hostel'))->toBeNull()
             ->and(app(ChartAccounts::class)->idForSystemKey('fees.income.tuition'))->toBe($tuition->id);
     });
@@ -124,7 +119,7 @@ it('adds a second bank account with the next free code', function (): void {
             ->and($second->money_kind)->toBe(MoneyKind::Bank)
             ->and($second->is_postable)->toBeTrue()
             ->and($second->is_control)->toBeFalse()
-            ->and($second->parent_id)->toBe(account('1000')->id)
+            ->and($second->parent_id)->toBe(LedgerChart::account('1000')->id)
             ->and($third->code)->toBe('1120')
             ->and(refusedWith(fn () => $add->handle('  ')))->toBe('name|ledger.account.name_required');
 
@@ -137,20 +132,20 @@ it('adds a second bank account with the next free code', function (): void {
         expect($add->handle('Ninth')->code)->toBe('1101');
 
         // The bank group is found by its system key, whatever its code; an archived group takes no new bank.
-        account('1000')->forceFill(['code' => '1001'])->save();
-        expect($add->handle('Renumbered')->parent_id)->toBe(account('1001')->id);
+        LedgerChart::account('1000')->forceFill(['code' => '1001'])->save();
+        expect($add->handle('Renumbered')->parent_id)->toBe(LedgerChart::account('1001')->id);
 
         // Books setup names the template's bank account; only a money account may be renamed this way.
-        $named = app(NameMoneyAccount::class)->handle(account('1100'), ' Bank of Bhutan current ');
+        $named = app(NameMoneyAccount::class)->handle(LedgerChart::account('1100'), ' Bank of Bhutan current ');
         expect($named->name)->toBe('Bank of Bhutan current')
-            ->and(account('1100')->name)->toBe('Bank of Bhutan current')
-            ->and(refusedWith(fn () => app(NameMoneyAccount::class)->handle(account('1200'), 'Debtors')))->toBe('account|ledger.account.not_money')
-            ->and(refusedWith(fn () => app(NameMoneyAccount::class)->handle(account('1010'), '')))->toBe('name|ledger.account.name_required');
+            ->and(LedgerChart::account('1100')->name)->toBe('Bank of Bhutan current')
+            ->and(refusedWith(fn () => app(NameMoneyAccount::class)->handle(LedgerChart::account('1200'), 'Debtors')))->toBe('account|ledger.account.not_money')
+            ->and(refusedWith(fn () => app(NameMoneyAccount::class)->handle(LedgerChart::account('1010'), '')))->toBe('name|ledger.account.name_required');
 
         // An archived money account is not renamed; an archived bank group takes no new bank account.
-        LedgerAccount::query()->where('parent_id', account('1001')->id)->get()->each(fn (LedgerAccount $money) => app(ArchiveAccount::class)->handle($money));
-        expect(refusedWith(fn () => app(NameMoneyAccount::class)->handle(account('1010'), 'Till')))->toBe('account|ledger.account.archived');
-        app(ArchiveAccount::class)->handle(account('1001'));
+        LedgerAccount::query()->where('parent_id', LedgerChart::account('1001')->id)->get()->each(fn (LedgerAccount $money) => app(ArchiveAccount::class)->handle($money));
+        expect(refusedWith(fn () => app(NameMoneyAccount::class)->handle(LedgerChart::account('1010'), 'Till')))->toBe('account|ledger.account.archived');
+        app(ArchiveAccount::class)->handle(LedgerChart::account('1001'));
         expect(refusedWith(fn () => $add->handle('Late')))->toBe('chart|ledger.account.bank_group_archived');
     });
 
@@ -165,16 +160,16 @@ it('re-reads and locks the account before archiving or restoring it', function (
         app(ApplyChartTemplate::class)->handle();
 
         // A copy loaded before its account was mapped is still refused: the checks run on the locked row.
-        $stale = account('1300');
+        $stale = LedgerChart::account('1300');
         AccountMapping::factory()->create(['mapping_key' => 'tests.advances', 'account_id' => $stale->id]);
         $locks = lockingSelects(fn () => expect(refusedWith(fn () => app(ArchiveAccount::class)->handle($stale)))->toBe('account|ledger.account.in_use'));
         expect($locks)->not->toBeEmpty()->and($locks[0])->toContain('"ledger_accounts"');
 
-        $archive = account('1400');
+        $archive = LedgerChart::account('1400');
         $locks = lockingSelects(fn () => app(ArchiveAccount::class)->handle($archive));
         expect($locks)->not->toBeEmpty();
-        $locks = lockingSelects(fn () => app(RestoreAccount::class)->handle(account('1400')));
-        expect($locks)->not->toBeEmpty()->and(account('1400')->archived_at)->toBeNull();
+        $locks = lockingSelects(fn () => app(RestoreAccount::class)->handle(LedgerChart::account('1400')));
+        expect($locks)->not->toBeEmpty()->and(LedgerChart::account('1400')->archived_at)->toBeNull();
     });
 });
 
@@ -187,19 +182,19 @@ it('answers which accounts are postable, for pickers and posting', function (): 
 
         $equity = $chart->postable(AccountType::Equity);
         expect(array_map(fn (AccountOption $option): string => $option->code.' '.$option->name, $equity))->toBe(["3000 Owner's capital", '3100 Accumulated surplus', '3900 Opening balance equity'])
-            ->and($equity[0]->id)->toBe(account('3000')->id)
-            ->and($chart->idForMapping('fees.receivable'))->toBe(account('1200')->id)
+            ->and($equity[0]->id)->toBe(LedgerChart::account('3000')->id)
+            ->and($chart->idForMapping('fees.receivable'))->toBe(LedgerChart::account('1200')->id)
             ->and($chart->idForMapping('payroll.net_pay_payable'))->toBeNull()
-            ->and($chart->idForSystemKey('fees.concessions'))->toBe(account('4100')->id)
-            ->and($chart->isPostable(account('1200')->id))->toBeTrue()
-            ->and($chart->isPostable(account('1200')->id, AccountType::Asset))->toBeTrue()
-            ->and($chart->isPostable(account('1200')->id, AccountType::Liability))->toBeFalse()
-            ->and($chart->isPostable(account('1000')->id))->toBeFalse()
-            ->and($chart->isPostable(account('2310')->id))->toBeFalse()
+            ->and($chart->idForSystemKey('fees.concessions'))->toBe(LedgerChart::account('4100')->id)
+            ->and($chart->isPostable(LedgerChart::account('1200')->id))->toBeTrue()
+            ->and($chart->isPostable(LedgerChart::account('1200')->id, AccountType::Asset))->toBeTrue()
+            ->and($chart->isPostable(LedgerChart::account('1200')->id, AccountType::Liability))->toBeFalse()
+            ->and($chart->isPostable(LedgerChart::account('1000')->id))->toBeFalse()
+            ->and($chart->isPostable(LedgerChart::account('2310')->id))->toBeFalse()
             ->and($chart->isPostable('not-a-uuid'))->toBeFalse();
 
-        app(ArchiveAccount::class)->handle(account('1300'));
-        expect($chart->isPostable(account('1300')->id))->toBeFalse()
+        app(ArchiveAccount::class)->handle(LedgerChart::account('1300'));
+        expect($chart->isPostable(LedgerChart::account('1300')->id))->toBeFalse()
             ->and(array_map(fn (AccountOption $option): string => $option->code, $chart->postable(AccountType::Asset)))->not->toContain('1300');
     });
 });
@@ -210,7 +205,7 @@ it('keeps one school\'s chart from another', function (): void {
     $receivableOfA = inSchool($a, function (): string {
         app(ApplyChartTemplate::class)->handle();
 
-        return account('1200')->id;
+        return LedgerChart::account('1200')->id;
     });
 
     inSchool($b, function () use ($receivableOfA): void {
@@ -223,8 +218,8 @@ it('keeps one school\'s chart from another', function (): void {
 
         // B's own chart is applied on its own, with the same codes, and answers with its own accounts.
         app(ApplyChartTemplate::class)->handle();
-        expect(account('1200')->id)->not->toBe($receivableOfA)
-            ->and($chart->idForMapping('fees.receivable'))->toBe(account('1200')->id)
+        expect(LedgerChart::account('1200')->id)->not->toBe($receivableOfA)
+            ->and($chart->idForMapping('fees.receivable'))->toBe(LedgerChart::account('1200')->id)
             ->and($chart->isPostable($receivableOfA))->toBeFalse()
             ->and(app(AddBankAccount::class)->handle('BoB current')->code)->toBe('1110');
     });

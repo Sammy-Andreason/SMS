@@ -40,7 +40,7 @@ final readonly class SettingDefinition
 
         // Only the type here: manifests are read while the providers register, before the validator exists, so the
         // default meets its rules in checkDefault() (SettingDefinitions, when the settings are first read).
-        if (! $default instanceof ComputedDefault && ! ($default === null ? $nullable : $type->accepts($default))) {
+        if (! $default instanceof ComputedDefault && ! $definition->acceptsType($default)) {
             throw InvalidSettingValue::in($key, 'has a default that is not a valid '.$type->value);
         }
 
@@ -94,12 +94,14 @@ final readonly class SettingDefinition
     /** Whether $value is of the type and passes the rules, or is null for a nullable setting (the rules are for values). */
     public function accepts(mixed $value): bool
     {
-        if ($value === null) {
-            return $this->nullable;
-        }
+        return $this->acceptsType($value)
+            && ($value === null || $this->rules === [] || Validator::make(['value' => $value], ['value' => $this->rules])->passes());
+    }
 
-        return $this->type->accepts($value)
-            && ($this->rules === [] || Validator::make(['value' => $value], ['value' => $this->rules])->passes());
+    /** Whether $value is of the type, or null for a nullable setting; the rules aside. */
+    private function acceptsType(mixed $value): bool
+    {
+        return $value === null ? $this->nullable : $this->type->accepts($value);
     }
 
     public function defaultFor(School $school): mixed

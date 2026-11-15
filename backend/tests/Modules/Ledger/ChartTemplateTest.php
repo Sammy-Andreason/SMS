@@ -8,11 +8,12 @@ use App\Modules\Ledger\Contracts\CashFlowActivity;
 use App\Modules\Ledger\Models\AccountMapping;
 use App\Modules\Ledger\Models\LedgerAccount;
 use App\Platform\Audit\Models\AuditEvent;
+use Tests\Support\LedgerChart;
 
 /**
  * The standard school chart of the design's §3.11, written out here by hand (not read from the template), so a row
  * dropped, renamed or retyped in the template fails: code => [name, type, parent code or null, postable]. (PHP keys
- * an array by the int of a numeric string, so the codes are int keys here and in chartByCode.)
+ * an array by the int of a numeric string, so the codes are int keys here and in LedgerChart::byCode().)
  *
  * @return array<int, array{0: string, 1: AccountType, 2: string|null, 3: bool}>
  */
@@ -92,13 +93,6 @@ function standardChart(): array
     ];
 }
 
-/** @return array<int, LedgerAccount> code => account, of the current school */
-function chartByCode(): array
-{
-    /** @var array<int, LedgerAccount> */
-    return LedgerAccount::query()->orderBy('code')->get()->keyBy('code')->all();
-}
-
 it('applies the template once', function (): void {
     [$a] = twoSchools();
 
@@ -121,7 +115,7 @@ it('copies every account, group and mapping of the standard chart', function ():
 
     inSchool($a, function (): void {
         app(ApplyChartTemplate::class)->handle();
-        $chart = chartByCode();
+        $chart = LedgerChart::byCode();
 
         $actual = [];
         foreach ($chart as $code => $account) {
@@ -153,7 +147,7 @@ it('marks money, control and party accounts as the template says', function (): 
 
     inSchool($a, function (): void {
         app(ApplyChartTemplate::class)->handle();
-        $chart = chartByCode();
+        $chart = LedgerChart::byCode();
 
         $money = array_filter(array_map(fn (LedgerAccount $account): ?string => $account->money_kind?->value, $chart));
         expect($money)->toBe(['1010' => 'cash', '1020' => 'petty_cash', '1100' => 'bank']);

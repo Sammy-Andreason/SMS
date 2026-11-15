@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Ledger\Actions;
 
 use App\Modules\Ledger\Models\LedgerAccount;
+use App\Modules\Ledger\Support\AccountName;
 use App\Platform\Http\FieldError;
 
 /**
@@ -24,7 +25,7 @@ final readonly class NameMoneyAccount
             throw new FieldError('account', 'ledger.account.archived');
         }
 
-        $account->name = AddBankAccount::name($name);
+        $account->name = AccountName::parse($name);
         $account->save();
 
         return $account;
