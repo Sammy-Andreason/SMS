@@ -24,9 +24,11 @@ use App\Platform\Ui\NavItem;
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Str;
 use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
 use Tests\Support\Fixtures;
+use Tests\Support\Postings;
 
 beforeEach(function (): void {
     Carbon::setTestNow('2026-11-15 10:00:00');
@@ -86,7 +88,8 @@ it('completes setup in three steps', function (): void {
         ->call('save');
     $screen->assertHasNoErrors();
 
-    // One year, July 2026 to June 2027, that holds the switch-over date; its twelve months.
+    // One year, July 2026 to June 2027, that holds the switch-over date; its twelve months. It ends more than sixty
+    // days after today, so no later year is made yet.
     $year = FiscalYear::query()->sole();
     expect([$year->name, $year->starts_on->toDateString(), $year->ends_on->toDateString()])->toBe(['2026-27', '2026-07-01', '2027-06-30'])
         ->and(FiscalPeriod::query()->count())->toBe(12)
@@ -213,6 +216,50 @@ it('refuses a switch-over date that is not the first of a month', function (): v
     expect(LedgerAccount::query()->count())->toBe(0);
 });
 
+it('setup with last year\'s switch-over date posts today', function (): void {
+    [$a] = twoSchools();
+    $accountant = ActsInSchool::userWithRole($a, Role::Accountant);
+
+    // Today is 15 November 2026; the year starts in March, and the books switch over on 1 January 2026, inside
+    // March 2025 to February 2026. Setup makes that year and every next one until one ends more than sixty days
+    // after today (design 9.1), so today has its open month at once, not after the nightly job.
+    completeBooks($a, $accountant, yearStartsOn: '2025-03-01', switchOver: '2026-01-01');
+
+    expect(FiscalYear::query()->orderBy('starts_on')->pluck('name')->all())->toBe(['2025-26', '2026-27'])
+        ->and(FiscalPeriod::query()->count())->toBe(24)
+        ->and(Postings::post(Postings::charge((string) Str::uuid7(), 100, '2026-11-15'))->journalNo)->toBe('JV-2026-27-000001');
+
+    // A year that ends within sixty days of today has the next one made too.
+    [$b] = twoSchools();
+    completeBooks($b, ActsInSchool::userWithRole($b, Role::Accountant));
+    expect(FiscalYear::query()->orderBy('starts_on')->pluck('name')->all())->toBe(['2026', '2027']);
+});
+
+it('refuses a switch-over date before last financial year, or more than twelve months ahead', function (): void {
+    [$a, $b] = twoSchools();
+    $accountant = ActsInSchool::userWithRole($a, Role::Accountant);
+
+    // Today is 15 November 2026 and the year starts in January: 1 January 2025 to 1 November 2027.
+    expect(refusedWith(fn () => completeBooks($a, $accountant, yearStartsOn: '2024-01-01', switchOver: '2024-12-01')))->toBe('switch_over_date|ledger.books.switch_over_out_of_range')
+        ->and(refusedWith(fn () => completeBooks($a, $accountant, yearStartsOn: '1990-01-01', switchOver: '1990-01-01')))->toBe('switch_over_date|ledger.books.switch_over_out_of_range')
+        ->and(refusedWith(fn () => completeBooks($a, $accountant, yearStartsOn: '2027-01-01', switchOver: '2027-12-01')))->toBe('switch_over_date|ledger.books.switch_over_out_of_range')
+        ->and(refusedWith(fn () => completeBooks($a, $accountant, yearStartsOn: '2090-01-01', switchOver: '2090-01-01')))->toBe('switch_over_date|ledger.books.switch_over_out_of_range')
+        ->and(FiscalYear::query()->count())->toBe(0);
+
+    // Both ends are in: the start of last year, and twelve months ahead.
+    completeBooks($a, $accountant, yearStartsOn: '2025-01-01', switchOver: '2025-01-01');
+    expect(FiscalYear::query()->orderBy('starts_on')->pluck('name')->all())->toBe(['2025', '2026', '2027']);
+    completeBooks($b, ActsInSchool::userWithRole($b, Role::Accountant), yearStartsOn: '2027-01-01', switchOver: '2027-11-01');
+    expect(FiscalYear::query()->pluck('name')->all())->toBe(['2027']);
+
+    // On the screen the first step refuses it under its field.
+    [$c] = twoSchools();
+    ActsInSchool::signedIn($c, ActsInSchool::userWithRole($c, Role::Accountant));
+    $screen = Livewire::test(BooksSetup::class)->set('switchOverDate', '2024-12-01')->call('next');
+    $screen->assertHasErrors('switchOverDate');
+    $screen->assertSet('step', 'year');
+});
+
 it('finishes setup but leaves the ledger off when the school admin switched it off meanwhile', function (): void {
     [$a] = twoSchools();
     $accountant = ActsInSchool::userWithRole($a, Role::Accountant);
@@ -242,7 +289,7 @@ it('shows the finished setup read-only and refuses a second run', function (): v
         ->assertHasErrors('formError');
 
     expect(refusedWith(fn () => completeBooks($a, $accountant, banks: ['Another bank'])))->toBe('form|ledger.books.already_set_up')
-        ->and(FiscalYear::query()->count())->toBe(1)
+        ->and(FiscalYear::query()->pluck('name')->all())->toBe(['2026', '2027'])
         ->and(LedgerAccount::query()->where('money_kind', MoneyKind::Bank)->count())->toBe(1);
 
     // Another run that got as far as the year first (or committed meanwhile) is refused the same way.

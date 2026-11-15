@@ -16,6 +16,7 @@ use App\Platform\Settings\Models\SchoolSetting;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Str;
 use Tests\Support\RaceConnection;
@@ -27,6 +28,15 @@ use Tests\Support\RaceHolder;
  * setup sees none of it, gets as far as its own insert, waits there for the other's commit, and is refused with
  * the same message as a second run: one set of books, never two.
  */
+
+beforeEach(function (): void {
+    // Setup bounds the switch-over date by today, and makes the years up to sixty days ahead of it.
+    Carbon::setTestNow('2026-11-15 10:00:00');
+});
+
+afterEach(function (): void {
+    Carbon::setTestNow();
+});
 
 /** Runs $race with this connection signed in as an accountant of a new committed school, and cleans up after. */
 function booksSetupRace(Closure $race): void

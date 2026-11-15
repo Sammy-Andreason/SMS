@@ -24,6 +24,9 @@ use Illuminate\Database\QueryException;
  */
 final readonly class CreateFiscalYear
 {
+    /** A school's latest year is followed by the next while it ends within this many days of today (design 9.1). */
+    public const int DAYS_AHEAD = 60;
+
     private const array RACE_CONSTRAINTS = ['fiscal_years_no_overlap', 'fiscal_years_school_id_name_unique'];
 
     public function __construct(private CurrentSchool $current) {}
@@ -56,6 +59,23 @@ final readonly class CreateFiscalYear
             });
         } catch (QueryException $e) {
             throw Violation::is($e, ...self::RACE_CONSTRAINTS) ? FiscalYearAlreadyMade::overlaps() : $e;
+        }
+    }
+
+    /**
+     * Makes each next year, a year at a time, while the latest ends within DAYS_AHEAD days of $today (the school's
+     * local day), so a posting dated today, or soon, never fails for want of a month. With no year yet it does
+     * nothing (Books setup makes the first). FiscalYearAlreadyMade when another run made one of them first: the
+     * nightly job ends quietly on it, Books setup refuses as already set up.
+     */
+    public function ensureAhead(CarbonImmutable $today): void
+    {
+        // Compared as dates: today is the school's local day, a year's end a plain date.
+        $horizon = $today->addDays(self::DAYS_AHEAD)->toDateString();
+        $latest = FiscalYear::query()->orderByDesc('ends_on')->first();
+
+        while ($latest !== null && $latest->ends_on->toDateString() <= $horizon) {
+            $latest = $this->handle($latest->ends_on->addDay());
         }
     }
 

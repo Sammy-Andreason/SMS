@@ -15,12 +15,14 @@ use App\Platform\Http\FieldError;
 use App\Platform\Settings\Actions\SaveSetting;
 use App\Platform\Settings\Actions\SwitchModule;
 use App\Platform\Tenancy\CurrentSchool;
+use App\Platform\Tenancy\SchoolClock;
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
 
 /**
  * Books setup (design 7.1, B6), as the accountant confirms it: in one transaction, the financial year that holds the
- * switch-over date (D35, CreateFiscalYear), the standard chart (ApplyChartTemplate), the bank accounts (the first
+ * switch-over date (D35, CreateFiscalYear) and each next one until one ends more than sixty days after today
+ * (CreateFiscalYear::ensureAhead, as the nightly job keeps it), so today has its month at once; the standard chart (ApplyChartTemplate), the bank accounts (the first
  * names the template's bank, NameMoneyAccount; each other one is added, AddBankAccount; D44), and last the
  * switch-over date (D46, `ledger.switch_over_date`), which is what makes setup complete (LedgerBooksSetup). Then,
  * after it commits, the ledger is switched on if it was never switched (SwitchModule::switchOnAtSetup, R2): one
@@ -28,7 +30,7 @@ use Illuminate\Auth\Access\AuthorizationException;
  *
  * Needs ledger.setup.manage. Refuses a second run (`form`, `ledger.books.already_set_up`), also when another run
  * commits first (they meet at the financial years' no-overlap constraint, or at the chart's unique code); a
- * switch-over date that is not a first of month; a year start that is not a first of month or a year that does
+ * switch-over date that is not a first of month, or is before last financial year or more than twelve months ahead; a year start that is not a first of month or a year that does
  * not hold the switch-over date; a blank or missing bank account name (`bank_accounts.<n>`); and more than
  * MAX_BANKS banks. There is no way to redo setup: years are never deleted (O12). Until the accountant confirms,
  * nothing is written, so the start month is freely changed until then.
@@ -49,6 +51,7 @@ final readonly class CompleteBooksSetup
         private AddBankAccount $addBank,
         private SaveSetting $saveSetting,
         private SwitchModule $switchModule,
+        private SchoolClock $clock,
     ) {}
 
     /**
@@ -63,14 +66,16 @@ final readonly class CompleteBooksSetup
             throw self::alreadySetUp();
         }
 
-        self::checkDates($yearStartsOn, $switchOverDate);
+        $today = $this->clock->today();
+        self::checkDates($yearStartsOn, $switchOverDate, $today);
         $names = self::bankNames($bankAccountNames);
 
-        Transactions::run(function () use ($yearStartsOn, $switchOverDate, $names): void {
+        Transactions::run(function () use ($yearStartsOn, $switchOverDate, $names, $today): void {
             // Another setup committed meanwhile: its year (the no-overlap constraint, or "not next") or its chart
             // (the unique code index) refuses this one, with the second run's message.
             try {
                 $this->createYear->handle($yearStartsOn);
+                $this->createYear->ensureAhead($today);
                 $this->applyChart->handle();
             } catch (FiscalYearAlreadyMade) {
                 throw self::alreadySetUp();
@@ -98,9 +103,11 @@ final readonly class CompleteBooksSetup
 
     /**
      * The dates' own rules, writing nothing (the setup screen's first step runs it): the switch-over date is a first
-     * of month (D46), and so is the year's start, and the year holds the switch-over date.
+     * of month (D46), no earlier than the start of the financial year before $today's and no later than twelve
+     * months after this month (`ledger.books.switch_over_out_of_range`), and the year's start is a first of month
+     * too and holds the switch-over date.
      */
-    public static function checkDates(CarbonImmutable $yearStartsOn, CarbonImmutable $switchOverDate): void
+    public static function checkDates(CarbonImmutable $yearStartsOn, CarbonImmutable $switchOverDate, CarbonImmutable $today): void
     {
         if ($switchOverDate->day !== 1) {
             throw new FieldError('switch_over_date', 'ledger.books.switch_over_not_first');
@@ -108,6 +115,12 @@ final readonly class CompleteBooksSetup
 
         $start = $yearStartsOn->startOfDay();
         $switchOver = $switchOverDate->startOfDay();
+        // Compared as dates: today is the school's local day, the switch-over date a plain one.
+        $earliest = self::yearContaining($start->month, $today)->subYear()->toDateString();
+        $latest = $today->startOfMonth()->addYear()->toDateString();
+        if ($switchOver->toDateString() < $earliest || $switchOver->toDateString() > $latest) {
+            throw new FieldError('switch_over_date', 'ledger.books.switch_over_out_of_range');
+        }
         if ($start->day !== 1 || $switchOver->lessThan($start) || $switchOver->greaterThanOrEqualTo($start->addYear())) {
             throw new FieldError('year_starts_on', 'ledger.books.year_must_hold_switch_over');
         }

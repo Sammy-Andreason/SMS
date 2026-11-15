@@ -68,7 +68,7 @@ class BooksSetup extends Component
     {
         $this->requirePermission(self::PERMISSION);
 
-        if ($this->step === 'year' && ! $this->attempt(fn () => CompleteBooksSetup::checkDates(...$this->dates()), fields: self::FIELDS)) {
+        if ($this->step === 'year' && ! $this->attempt(fn () => CompleteBooksSetup::checkDates(...[...$this->dates(), app(SchoolClock::class)->today()]), fields: self::FIELDS)) {
             return;
         }
 
