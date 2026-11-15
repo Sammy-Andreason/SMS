@@ -14,7 +14,7 @@ use RuntimeException;
  * Registered by the fixture `fixture` module (Fixtures::THINGS_MANIFEST); exporting it needs fixture.things.create,
  * which the principal does not hold. A negative count throws, as a report that fails would.
  */
-final class FixtureReport implements Report
+class FixtureReport implements Report
 {
     public const string KEY = 'fixture.things';
 

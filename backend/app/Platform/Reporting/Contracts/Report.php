@@ -9,7 +9,9 @@ use App\Platform\Ui\Table\Column;
 
 /**
  * A report a module offers for export (fees design 8.2): its columns and its rows for the given params, which the
- * screen chooses (a period, a class) and a queued run keeps in `report_runs.params`. A module lists its reports in
+ * screen chooses (a period, a class) and a queued run keeps in `report_runs.params`. Params are untrusted: they
+ * come from the client's screen state, so rows() and period() must validate them (a known id of this school, a
+ * date in range) and refuse anything else; ExportReport only checks they are a few short flat values. A module lists its reports in
  * its manifest (`reports`); ReportRegistry finds them by key. The same params always give the same rows, so a run
  * queued now and rendered later shows what the person asked for.
  *

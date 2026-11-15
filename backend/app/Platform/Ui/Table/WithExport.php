@@ -22,7 +22,8 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
  *
  * export('xlsx'|'pdf') needs the report's permission (403 otherwise). A small export is made in the request and
  * downloads at once. One the screen marks heavy (exportIsHeavy) becomes a queued run (report_runs): the button then
- * polls until the run's file is ready and offers a short-lived download link, or says it failed. Every export is
+ * polls until the run's file is ready and offers Download, or says it failed. downloadExport() mints a short-lived
+ * signed link when it is clicked and redirects to it, so a page left open never holds a stale one. Every export is
  * audited (ExportReport).
  */
 trait WithExport
@@ -75,11 +76,20 @@ trait WithExport
         }, app(ReportOutput::class)->filename($report, $chosen), ['Content-Type' => $chosen->mime()]);
     }
 
+    /** Redirects to a fresh signed link to the heavy run's file; 404 until it has one. */
+    public function downloadExport(): void
+    {
+        abort_unless($this->may($this->report()->permission()), 403);
+        $file = $this->exportRun()->file ?? abort(404);
+
+        $this->redirect(app(FileStore::class)->temporaryUrl($file));
+    }
+
     /**
      * What the Export button shows: nothing without the report's permission; else the formats, and the heavy run's
-     * state (pending, done with its download link, or failed).
+     * state (pending, done, or failed).
      *
-     * @return array{formats: array<string, string>, status: string|null, url: string|null}|null formats: value => label
+     * @return array{formats: array<string, string>, status: string|null}|null formats: value => label
      */
     protected function exportState(): ?array
     {
@@ -87,10 +97,7 @@ trait WithExport
             return null;
         }
 
-        $run = $this->exportRunId === null ? null : ReportRun::query()
-            ->whereKey($this->exportRunId)
-            ->where('requested_by_user_id', (string) Auth::id())
-            ->first();
+        $run = $this->exportRun();
 
         $formats = [];
         foreach (ReportFormat::cases() as $format) {
@@ -100,7 +107,15 @@ trait WithExport
         return [
             'formats' => $formats,
             'status' => $run?->status->value,
-            'url' => $run?->file === null ? null : app(FileStore::class)->temporaryUrl($run->file),
         ];
+    }
+
+    /** The heavy run this screen queued, if it is the signed-in user's. */
+    private function exportRun(): ?ReportRun
+    {
+        return $this->exportRunId === null ? null : ReportRun::query()
+            ->whereKey($this->exportRunId)
+            ->where('requested_by_user_id', (string) Auth::id())
+            ->first();
     }
 }

@@ -14,8 +14,8 @@
 
         @if (in_array($export['status'], ['queued', 'running'], true))
             <span class="ui-note m-0" wire:poll.2s role="status">{{ __('ui.export.preparing') }}</span>
-        @elseif ($export['status'] === 'done' && $export['url'] !== null)
-            <a href="{{ $export['url'] }}" class="ui-btn ui-btn-primary">{{ __('ui.export.download') }}</a>
+        @elseif ($export['status'] === 'done')
+            <button type="button" class="ui-btn ui-btn-primary" wire:click="downloadExport">{{ __('ui.export.download') }}</button>
         @elseif ($export['status'] === 'failed')
             <span class="ui-note ui-note-bad m-0" role="alert">{{ __('ui.export.failed') }}</span>
         @endif

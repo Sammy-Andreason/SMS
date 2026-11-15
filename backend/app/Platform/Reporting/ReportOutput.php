@@ -32,10 +32,15 @@ final readonly class ReportOutput
         };
     }
 
-    /** The name a person downloads it under: the title and the format's extension. */
+    /**
+     * The name a person downloads it under: the title, without path separators (made underscores), control or format
+     * characters, and the format's extension.
+     */
     public function filename(Report $report, ReportFormat $format): string
     {
-        return __($report->title()).'.'.$format->extension();
+        $title = trim((string) preg_replace('/[\p{Cc}\p{Cf}]/u', '', str_replace(['/', '\\'], '_', mb_scrub(__($report->title()), 'UTF-8'))));
+
+        return ($title === '' ? 'report' : $title).'.'.$format->extension();
     }
 
     /**
