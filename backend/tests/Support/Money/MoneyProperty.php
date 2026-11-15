@@ -62,7 +62,7 @@ final class MoneyProperty
 
     public ?Step $last = null;
 
-    /** @var array<string, int> the journals the documents should have, as "source id, event" => 1 (property 5) */
+    /** @var array<string, int> the journals the books should hold, as "source type, source id, event" => 1 (property 5) */
     public array $expectedJournals = [];
 
     public FixtureSubledger $subledger;
@@ -252,7 +252,7 @@ final class MoneyProperty
         }
 
         $this->documents[$document->id] = ['document' => $document, 'journal' => $journal, 'reversed' => false];
-        $this->expectedJournals["{$document->id} recorded"] = 1;
+        $this->expectedJournals[FixtureDocument::SOURCE_TYPE." {$document->id} recorded"] = 1;
         $this->subledger->owed[$document->studentId] += $document->owedChange();
     }
 
@@ -265,7 +265,7 @@ final class MoneyProperty
         }
 
         $this->documents[$documentId]['reversed'] = true;
-        $this->expectedJournals[$documentId.' '.ReverseFixtureDocument::EVENT] = 1;
+        $this->expectedJournals[FixtureDocument::SOURCE_TYPE." {$documentId} ".ReverseFixtureDocument::EVENT] = 1;
         $this->subledger->owed[$entry['document']->studentId] -= $entry['document']->owedChange();
     }
 

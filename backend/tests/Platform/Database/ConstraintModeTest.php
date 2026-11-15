@@ -10,6 +10,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Tests\Support\ActsInSchool;
+use Tests\Support\Money\ChecksBooksAfterEach;
 
 /*
  * The deferred checks run now (ARCHITECTURE 3.4; plan, M8 of the Phase B review): one constraint by its name, so a
@@ -21,6 +22,7 @@ use Tests\Support\ActsInSchool;
 /** A school set, so a row of the fixture table (a tenant table) can be written there. */
 function deferredChecksTable(): void
 {
+    ChecksBooksAfterEach::leaveUnchecked('rows the deferred checks refuse are left for a commit the test never reaches, on purpose');
     ActsInSchool::as(School::factory()->create());
 }
 

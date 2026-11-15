@@ -2,13 +2,18 @@
 
 declare(strict_types=1);
 
+use Tests\Support\Money\ChecksBooksAfterEach;
 use Tests\Support\Money\MoneyProperty;
+use Tests\Support\Money\Operation;
+use Tests\Support\Money\Operations;
 
 /*
  * The money property (design 10.2): random postings, reversals, closes, reopens and replays through the real
  * Actions keep the books right after every step. Fixed seeds here; `composer test:nightly` (NIGHTLY=1) runs random
  * ones, and a failure names its seed (MoneyProperty::run(<seed>, <steps>) repeats it exactly). A run that mostly
- * refuses proves little, so each must do at least half its steps, and at least one post, reverse and close.
+ * refuses proves little, so each must do at least half its steps; and across the fixed seeds every operation that
+ * drives an Action (Operations::all(), so one added later is held to it too) must be done at least once, not only
+ * picked: an operation that always refuses, or never finds anything to do, fails here.
  */
 
 /** @return array<string, array{int, int}> */
@@ -27,13 +32,40 @@ function moneySeeds(): array
     return ['seed 1' => [1, 80], 'seed 2027' => [2027, 80], 'seed 1415' => [1415, 80]];
 }
 
-it('property: random postings and reversals keep the books balanced', function (int $seed, int $steps): void {
+/**
+ * Runs $seed and checks the run's own floor: something taken, at least half of it done, every step done or refused.
+ *
+ * @return array<string, int> what was done, by operation
+ */
+function moneyRun(int $seed, int $steps): array
+{
     $summary = MoneyProperty::run($seed, $steps);
 
     expect($summary['taken'])->toBeGreaterThan(0, "seed {$seed}")
         ->and($summary['done'] * 2)->toBeGreaterThanOrEqual($summary['taken'], "seed {$seed}: fewer than half the steps were done")
         ->and($summary['done'] + $summary['refused'])->toBe($summary['taken']);
-    foreach (['post a charge', 'reverse a document', 'close a month'] as $operation) {
-        expect($summary['doneBy'][$operation] ?? 0)->toBeGreaterThan(0, "seed {$seed}: no {$operation} was done");
-    }
-})->with(moneySeeds());
+
+    return $summary['doneBy'];
+}
+
+if (getenv('NIGHTLY') === '1') {
+    it('property: random postings and reversals keep the books balanced', function (int $seed, int $steps): void {
+        moneyRun($seed, $steps);
+    })->with(moneySeeds());
+} else {
+    it('property: random postings and reversals keep the books balanced, and every operation is done', function (): void {
+        // Each run checks its own school after every step and at its end (LedgerChecker); the after-each check would
+        // read every run's school with the last run's fixture subledger.
+        ChecksBooksAfterEach::leaveUnchecked('each run checks its own books after every step and at its end');
+        $done = [];
+        foreach (moneySeeds() as [$seed, $steps]) {
+            foreach (moneyRun($seed, $steps) as $operation => $count) {
+                $done[$operation] = ($done[$operation] ?? 0) + $count;
+            }
+        }
+
+        foreach (array_filter(Operations::all(), fn (Operation $operation): bool => $operation->action !== null) as $operation) {
+            expect($done[$operation->name] ?? 0)->toBeGreaterThan(0, "no {$operation->name} was done across the fixed seeds");
+        }
+    });
+}

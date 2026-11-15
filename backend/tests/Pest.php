@@ -70,8 +70,9 @@ pest()->afterEach(function (): void {
     Fixtures::disable();
 })->in('GuardRails', 'Platform', 'Modules');
 
-// ledger:verify after every test in the money folders (design 10.2), in every school the test set, before the
-// wrapping transaction rolls back.
+// The deferred checks, then ledger:verify in every school the test set, after every test that reaches documents
+// (design 10.2), before the wrapping transaction rolls back: a posting test is checked wherever it is placed. Not the
+// guard rails, which make one factory row of every model (a journal with no lines), never a whole document.
 pest()->beforeEach(function (): void {
     ChecksBooksAfterEach::beforeTest();
 })->afterEach(function (): void {
@@ -79,7 +80,7 @@ pest()->beforeEach(function (): void {
     if ($test instanceof TestCase) {
         ChecksBooksAfterEach::afterTest($test);
     }
-})->in('Modules/Ledger', 'Modules/Fees');
+})->in('Modules', 'Platform', 'Feature');
 
 /** The `app.school_id` setting of the default database connection ('' when cleared or never set). */
 function dbSchoolSetting(): string

@@ -48,6 +48,35 @@ final class MutationScope
         ];
     }
 
+    /** The directories, under app/Modules/<Module>/, where money is worked out, posted or checked: always in scope. */
+    private const array MONEY_DIRECTORIES = ['Posting', 'Calculation', 'Verify'];
+
+    /**
+     * The namespaces of $directories (relative to backend/; by default every app/Modules/<Module>/Posting, Calculation
+     * and Verify there is) that are not in NAMESPACES, sorted.
+     *
+     * @param  list<string>|null  $directories
+     * @return list<string>
+     */
+    public static function missingMoneyDirectories(?array $directories = null): array
+    {
+        $directories ??= array_map(
+            fn (string $path): string => substr($path, strlen(self::root()) + 1),
+            glob(self::root().'/app/Modules/*/{'.implode(',', self::MONEY_DIRECTORIES).'}', GLOB_BRACE | GLOB_ONLYDIR) ?: [],
+        );
+
+        $missing = [];
+        foreach ($directories as $directory) {
+            $namespace = 'App\\'.str_replace('/', '\\', substr($directory, strlen('app/')));
+            if (! in_array($namespace, self::NAMESPACES, true)) {
+                $missing[] = $namespace;
+            }
+        }
+        sort($missing);
+
+        return $missing;
+    }
+
     /** The directory of a namespace under the `App\` PSR-4 root, relative to backend/, as `--path` takes it. */
     public static function path(string $namespace): string
     {
