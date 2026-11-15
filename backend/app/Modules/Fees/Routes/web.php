@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Fees\Livewire\ConcessionTypes;
 use App\Modules\Fees\Livewire\FeeHeads;
+use App\Modules\Fees\Livewire\Schedule;
 use App\Modules\Fees\Livewire\StartFees;
 use Illuminate\Support\Facades\Route;
 
@@ -21,4 +22,7 @@ Route::prefix('fees')->name('fees.')->middleware(['can:fees.setup.manage', 'modu
     Route::livewire('/concession-types', ConcessionTypes\Index::class)->name('concession-types');
     Route::livewire('/concession-types/create', ConcessionTypes\Form::class)->name('concession-types.create');
     Route::livewire('/concession-types/{type}/edit', ConcessionTypes\Form::class)->name('concession-types.edit');
+
+    // An academic year's fee schedule (?year=, ?version=): the draft to edit and publish, earlier versions read-only.
+    Route::livewire('/schedule', Schedule::class)->name('schedule');
 });

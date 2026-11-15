@@ -7,6 +7,9 @@ namespace App\Modules\Fees;
 use App\Modules\Fees\Ledger\FeesAccountUsage;
 use App\Modules\Fees\Models\FeeConcessionType;
 use App\Modules\Fees\Models\FeeHead;
+use App\Modules\Fees\Models\FeeScheduleLine;
+use App\Modules\Fees\Models\FeeSchedulePlanTerm;
+use App\Modules\Fees\Models\FeeScheduleVersion;
 use App\Modules\Ledger\Contracts\ChartAccounts;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\Facades\Blade;
@@ -33,6 +36,9 @@ class FeesServiceProvider extends ServiceProvider
         Relation::morphMap([
             'fees.head' => FeeHead::class,
             'fees.concession_type' => FeeConcessionType::class,
+            'fees.schedule' => FeeScheduleVersion::class,
+            'fees.schedule_line' => FeeScheduleLine::class,
+            'fees.schedule_plan_term' => FeeSchedulePlanTerm::class,
         ]);
     }
 }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Fees\Livewire\ConcessionTypes\Form as ConcessionTypeForm;
 use App\Modules\Fees\Livewire\FeeHeads\Form as FeeHeadForm;
+use App\Modules\Fees\Livewire\Schedule;
 use App\Modules\Fees\Livewire\StartFees;
 use App\Modules\Ledger\Livewire\BooksSetup;
 use App\Modules\People\Livewire\Staff\Form as StaffForm;
@@ -218,6 +219,7 @@ it('refuses mount and save on every form screen without its permission', functio
     expect($checked)->toBe([
         ConcessionTypeForm::class => 'fees.setup.manage',
         FeeHeadForm::class => 'fees.setup.manage',
+        Schedule::class => 'fees.setup.manage',
         StartFees::class => 'fees.setup.manage',
         BooksSetup::class => 'ledger.setup.manage',
         StaffForm::class => 'people.staff.manage',

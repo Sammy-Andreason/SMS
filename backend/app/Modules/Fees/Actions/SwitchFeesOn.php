@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace App\Modules\Fees\Actions;
 
+use App\Modules\Fees\Models\FeeScheduleVersion;
 use App\Modules\Fees\Support\FeesStartState;
 use App\Modules\Fees\Support\FeesTemplate;
 use App\Modules\Ledger\Contracts\BooksSetup;
 use App\Modules\Ledger\Contracts\ChartAccounts;
+use App\Modules\School\Models\AcademicYear;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Database\Transactions;
 use App\Platform\Http\FieldError;
@@ -24,6 +26,10 @@ use Illuminate\Auth\Access\AuthorizationException;
  * head through SaveFeeHead, so its accounts are checked and held as a screen's save would. Then, after it commits,
  * fees are switched on if they were never switched (SwitchModule::switchOnAtSetup, R2): fees already on need
  * nothing, and fees the school admin switched off stay off for them to switch back on.
+ *
+ * In the same transaction, the current academic year gets its first fee schedule draft from the template
+ * (StartScheduleDraft: tuition Nu. 14,000 a month for every class, D1), unless it has a schedule already. Nothing is
+ * charged until a version is published and a calendar made (R2).
  *
  * Run again, it is the day-one correction (ruling C1): the start month and the reminders choice are saved again,
  * nothing is seeded twice, until the first fee enrolment exists (`start_month`, `fees.start.frozen`).
@@ -49,6 +55,7 @@ final readonly class SwitchFeesOn
         private SaveConcessionType $saveType,
         private SaveSetting $saveSetting,
         private SwitchModule $switchModule,
+        private StartScheduleDraft $startDraft,
     ) {}
 
     public function handle(CarbonImmutable $startMonth, bool $remindOpeningArrears = false): void
@@ -74,6 +81,13 @@ final readonly class SwitchFeesOn
 
             if (! $this->start->isSeeded()) {
                 $this->seed();
+            }
+
+            // The current year's first schedule draft, with the template's prices (Nu. 14,000 a month, D1), unless
+            // the year has a schedule already. A school with no current year starts it from the schedule screen.
+            $year = AcademicYear::current();
+            if ($year !== null && ! FeeScheduleVersion::query()->where('academic_year_id', $year->id)->exists()) {
+                $this->startDraft->handle($year);
             }
         });
 
