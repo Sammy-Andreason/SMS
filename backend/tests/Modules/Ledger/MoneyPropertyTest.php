@@ -33,6 +33,18 @@ function moneySeeds(): array
 }
 
 /**
+ * Fails unless every operation of Operations::all() that drives an Action was done in $done.
+ *
+ * @param  array<string, int>  $done
+ */
+function expectEveryOperationDone(array $done, string $where): void
+{
+    foreach (array_filter(Operations::all(), fn (Operation $operation): bool => $operation->action !== null) as $operation) {
+        expect($done[$operation->name] ?? 0)->toBeGreaterThan(0, "no {$operation->name} was done {$where}");
+    }
+}
+
+/**
  * Runs $seed and checks the run's own floor: something taken, at least half of it done, every step done or refused.
  *
  * @return array<string, int> what was done, by operation
@@ -49,8 +61,9 @@ function moneyRun(int $seed, int $steps): array
 }
 
 if (getenv('NIGHTLY') === '1') {
+    // 300 steps a seed: each seed alone must do every operation.
     it('property: random postings and reversals keep the books balanced', function (int $seed, int $steps): void {
-        moneyRun($seed, $steps);
+        expectEveryOperationDone(moneyRun($seed, $steps), "with seed {$seed}");
     })->with(moneySeeds());
 } else {
     it('property: random postings and reversals keep the books balanced, and every operation is done', function (): void {
@@ -64,8 +77,6 @@ if (getenv('NIGHTLY') === '1') {
             }
         }
 
-        foreach (array_filter(Operations::all(), fn (Operation $operation): bool => $operation->action !== null) as $operation) {
-            expect($done[$operation->name] ?? 0)->toBeGreaterThan(0, "no {$operation->name} was done across the fixed seeds");
-        }
+        expectEveryOperationDone($done, 'across the fixed seeds');
     });
 }

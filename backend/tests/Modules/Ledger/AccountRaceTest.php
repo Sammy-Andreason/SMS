@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Ledger\Actions\ArchiveAccount;
 use App\Modules\Ledger\Actions\CreateFiscalYear;
+use App\Modules\Ledger\Actions\RestoreAccount;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\Models\Journal;
 use App\Modules\Ledger\Models\JournalLine;
@@ -146,6 +147,38 @@ it('makes a change of a posted account wait for a posting in progress, then refu
         expect($holder->output())->toBe('posting')
             ->and($waited)->toBeGreaterThan(0.5)
             ->and($debit->fresh()?->is_postable)->toBeTrue();
+    } finally {
+        $holder?->close();
+        purgeRacedBooks($school);
+    }
+});
+
+it('makes a restore wait for an archive of its group in progress, then refuses it', function (): void {
+    $school = null;
+    $holder = null;
+
+    try {
+        RaceConnection::open();
+        $school = School::factory()->create();
+        racedBooks($school);
+        $group = LedgerAccount::factory()->create(['is_postable' => false]);
+        $account = LedgerAccount::factory()->create(['parent_id' => $group->id, 'archived_at' => now()]);
+
+        // The other side archives the group (as ArchiveAccount does, having found no live account under it) and
+        // holds its transaction open; this side's restore reads the group FOR SHARE, waits, and sees it archived.
+        $holder = RaceHolder::start('ledger_group_archive_race_holder', <<<'PHP'
+            $pdo->prepare('update ledger_accounts set archived_at = now() where id = ?')->execute([$c['group']]);
+            echo 'archiving';
+            PHP, ['school' => $school->id, 'group' => $group->id]);
+
+        $started = microtime(true);
+        $refusal = refusedWith(fn () => app(RestoreAccount::class)->handle($account));
+        $waited = microtime(true) - $started;
+
+        expect($holder->output())->toBe('archiving')
+            ->and($refusal)->toBe('account|ledger.account.parent_archived')
+            ->and($waited)->toBeGreaterThan(0.5)
+            ->and($account->fresh()?->archived_at)->not->toBeNull();
     } finally {
         $holder?->close();
         purgeRacedBooks($school);
