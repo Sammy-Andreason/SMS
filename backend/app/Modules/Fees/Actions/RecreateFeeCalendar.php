@@ -21,7 +21,8 @@ use App\Platform\Tenancy\CurrentSchool;
  * `fees.calendar.last_issue_month` in the same transaction as CreateFeeCalendar saves it: how a calendar made before
  * D3 was settled, or with dates moved by hand, is put right. The rows are always the same ones, keyed by plan and
  * seq, so each is updated in place and nothing is deleted; Auditable writes each change as `fees.instalment.updated`
- * (a row already right writes nothing).
+ * (a row already right writes nothing). The setting is the school's, one value for every year, so saving it here
+ * changes no other year's rows.
  *
  * Refused when the year has no calendar yet (`form`, `fees.calendar.missing`: CreateFeeCalendar makes it) and once
  * any charge points at a row of the year (`form`, `fees.calendar.used`; CalendarUse, from C5b). The year's row and

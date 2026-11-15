@@ -210,7 +210,7 @@ class Calendar extends Component
         return $preview;
     }
 
-    /** Resets the screen to the year shown (the URL's, else current, else latest) and the stored choice. */
+    /** Resets the screen to the year shown (the URL's, else current, else latest) and the stored choice, if offered. */
     private function load(): void
     {
         $year = $this->yearModel();
@@ -218,8 +218,10 @@ class Calendar extends Component
         $this->editingId = null;
         $this->confirmingRecreate = false;
         $this->resetErrorBag();
-        $month = app(Settings::class)->intOrNull(DefaultCalendar::LAST_ISSUE_MONTH);
-        $this->lastIssueMonth = $month === null ? '' : (string) $month;
+        // The school's stored choice, when it is one this year offers; else each month in its own (the setting is
+        // the school's, and another year may end in another month).
+        $month = (string) app(Settings::class)->intOrNull(DefaultCalendar::LAST_ISSUE_MONTH);
+        $this->lastIssueMonth = $year !== null && $month !== '' && array_key_exists($month, self::choices($year)) ? $month : '';
     }
 
     private function yearModel(): ?AcademicYear

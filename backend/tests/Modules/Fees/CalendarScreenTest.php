@@ -9,6 +9,7 @@ use App\Modules\Fees\Models\FeePlanInstalment;
 use App\Modules\School\Models\AcademicYear;
 use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Authorization\Role;
+use App\Platform\Settings\Actions\SaveSetting;
 use App\Platform\Settings\Models\SchoolSetting;
 use App\Platform\Settings\Settings;
 use App\Platform\Tenancy\Models\School;
@@ -119,6 +120,16 @@ it('offers no choice for a year whose fee months all fall within it', function (
     // A month sent anyway is not the screen's to offer: refused, nothing written.
     $screen->set('lastIssueMonth', '10')->call('create')->assertHasErrors('lastIssueMonth');
     expect(FeePlanInstalment::query()->count())->toBe(0);
+});
+
+it('starts the choice at the school\'s stored month only when this year offers it', function (): void {
+    // The setting is the school's: 12 suits a year ending in December, not one ending in November.
+    FeeCalendars::year();
+    app(SaveSetting::class)->handle('fees.calendar.last_issue_month', 12);
+    Livewire::test(Calendar::class)->assertSet('lastIssueMonth', '12');
+
+    $other = AcademicYear::factory()->create(['name' => '2027', 'starts_on' => '2027-03-01', 'ends_on' => '2027-11-20']);
+    Livewire::withQueryParams(['year' => $other->id])->test(Calendar::class)->assertSet('year', $other->id)->assertSet('lastIssueMonth', '');
 });
 
 it('the calendar screen and each of its writes need fees.setup.manage', function (): void {
