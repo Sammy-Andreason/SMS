@@ -21,8 +21,9 @@ final readonly class AccountRef
         return new self($key, true);
     }
 
+    /** Lower-cased: PostgreSQL reads a uuid in any case, so every id the Poster compares is in one. */
     public static function id(string $accountId): self
     {
-        return new self($accountId, false);
+        return new self(strtolower($accountId), false);
     }
 }

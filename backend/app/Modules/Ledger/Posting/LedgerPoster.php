@@ -48,6 +48,9 @@ final readonly class LedgerPoster implements Poster
 
     private const string REVERSED_ONCE = 'journals_school_id_reverses_journal_id_unique';
 
+    /** The journal number a year uses once; a changed pattern can repeat an earlier one (`{0}2`, then `1{0}`). */
+    private const string NUMBER_ONCE = 'journals_school_id_fiscal_year_id_journal_no_unique';
+
     public function __construct(
         private ChartAccounts $chart,
         private Periods $periods,
@@ -84,6 +87,11 @@ final readonly class LedgerPoster implements Poster
             return $reversal->source_event === $sourceEvent ? self::ref($reversal) : throw new PostingRefused('ledger.already_reversed');
         }
 
+        $entryDate ??= $this->periods->isOpen($original->entry_date) ? $original->entry_date : $this->clock->today();
+        if ($entryDate->toDateString() < $original->entry_date->toDateString()) {
+            throw new PostingRefused('ledger.reversal.before_original', 'entry_date');
+        }
+
         $mirror = [];
         foreach ($original->lines as $line) {
             $isDebit = $line->debit_amount->isPositive();
@@ -97,13 +105,25 @@ final readonly class LedgerPoster implements Poster
         }
 
         return $this->write(new PostingRequest(
-            $entryDate ?? ($this->periods->isOpen($original->entry_date) ? $original->entry_date : $this->clock->today()),
+            $entryDate,
             __('ledger.reversal.description', ['journal' => $original->journal_no, 'reason' => $reason]),
             $original->source_type,
             $original->source_id,
             $sourceEvent,
             $mirror,
         ), JournalKind::Reversal, $original, 'Poster::reverse()');
+    }
+
+    public function posted(string $sourceType, string $sourceId, string $sourceEvent): ?JournalRef
+    {
+        $journal = self::journalFor($sourceType, $sourceId, $sourceEvent);
+
+        return $journal === null ? null : self::ref($journal);
+    }
+
+    private static function journalFor(string $sourceType, string $sourceId, string $sourceEvent): ?Journal
+    {
+        return Journal::query()->where('source_type', $sourceType)->where('source_id', $sourceId)->where('source_event', $sourceEvent)->first();
     }
 
     /** $caller names the public call, for the period lock. */
@@ -134,11 +154,7 @@ final readonly class LedgerPoster implements Poster
         $period = PeriodLock::open($request->entryDate, $caller);
 
         $hash = $request->payloadHash();
-        $posted = Journal::query()
-            ->where('source_type', $request->sourceType)
-            ->where('source_id', $request->sourceId)
-            ->where('source_event', $request->sourceEvent)
-            ->first();
+        $posted = self::journalFor($request->sourceType, $request->sourceId, $request->sourceEvent);
         if ($posted !== null) {
             return $posted->payload_hash === $hash ? self::ref($posted) : throw new PostingRefused('ledger.source_conflict');
         }
@@ -185,7 +201,9 @@ final readonly class LedgerPoster implements Poster
     /**
      * The journal row. A caller that lost a race for the same source key, or to reverse the same journal (its
      * look-first found nothing yet), waits on the unique index and then fails there: a field error to reload by,
-     * not a database error. The transaction is aborted by then; the caller's rolls back.
+     * not a database error. So does a journal number the school's pattern repeats in the year (the rollback hands
+     * the same number back, so every retry meets it until the pattern changes). The transaction is aborted by then;
+     * the caller's rolls back.
      *
      * @param  array<string, mixed>  $attributes
      */
@@ -194,7 +212,11 @@ final readonly class LedgerPoster implements Poster
         try {
             return Journal::query()->create($attributes);
         } catch (QueryException $e) {
-            throw Violation::is($e, self::SOURCE_KEY, self::REVERSED_ONCE) ? new PostingRefused('ledger.posted_meanwhile') : $e;
+            throw match (true) {
+                Violation::is($e, self::SOURCE_KEY, self::REVERSED_ONCE) => new PostingRefused('ledger.posted_meanwhile'),
+                Violation::is($e, self::NUMBER_ONCE) => new PostingRefused('ledger.journal_no_taken'),
+                default => $e,
+            };
         }
     }
 

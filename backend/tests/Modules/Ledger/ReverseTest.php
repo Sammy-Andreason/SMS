@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Contracts\PartyBalances;
 use App\Modules\Ledger\Contracts\PartyKind;
+use App\Modules\Ledger\Contracts\Poster;
 use App\Modules\Ledger\Contracts\PostingKind;
 use App\Modules\Ledger\Contracts\Side;
 use App\Modules\Ledger\JournalKind;
@@ -96,6 +97,36 @@ it('reverse dates into the open period when the original\'s is closed', function
         ->and(Postings::reverse($another, '2027-02-05')->entryDate->toDateString())->toBe('2027-02-05')
         // ...and refused on the date when it is not.
         ->and(refusedWith(fn () => Postings::reverse($third, '2027-01-31')))->toBe('entry_date|ledger.period_closed');
+});
+
+it('refuses a reversal dated before the journal it reverses', function (): void {
+    reverseBooks();
+    $original = Postings::post(Postings::charge((string) Str::uuid7(), 100, '2027-02-10'));
+
+    expect(refusedWith(fn () => Postings::reverse($original, '2027-02-09')))->toBe('entry_date|ledger.reversal.before_original')
+        ->and(Journal::query()->count())->toBe(1)
+        // Its own day is fine.
+        ->and(Postings::reverse($original, '2027-02-10')->entryDate->toDateString())->toBe('2027-02-10');
+});
+
+it('finds a journal posted earlier by its source key alone, and reverses it after its month is closed', function (): void {
+    reverseBooks();
+    $sourceId = (string) Str::uuid7();
+    $original = Postings::post(Postings::charge((string) Str::uuid7(), 100, '2027-01-20', $sourceId));
+    app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2027-01-01')->firstOrFail());
+    http()->travelTo('2027-03-10 12:00:00');
+
+    // A module keeps no journal id (its facts are insert-only, design 3.6): the source key is how it asks again.
+    $found = app(Poster::class)->posted('tests.source', $sourceId, 'recorded');
+    expect($found)->toEqual($original)
+        ->and(app(Poster::class)->posted('tests.source', $sourceId, 'voided'))->toBeNull()
+        ->and(app(Poster::class)->posted('tests.other', $sourceId, 'recorded'))->toBeNull()
+        ->and(app(Poster::class)->posted('tests.source', (string) Str::uuid7(), 'recorded'))->toBeNull()
+        // A replay of post() is refused once the month is closed; the reversal from the ref found goes to today.
+        ->and(Postings::reverse($found ?? throw new LogicException('not found'))->entryDate->toDateString())->toBe('2027-03-10');
+
+    // And the reversal is found by its own key.
+    expect(app(Poster::class)->posted('tests.source', $sourceId, 'voided')?->entryDate->toDateString())->toBe('2027-03-10');
 });
 
 it('reverses a journal once and refuses a second reversal', function (): void {

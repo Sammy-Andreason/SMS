@@ -340,6 +340,39 @@ it('numbers journals per financial year with the journal format', function (): v
     expect($numbers)->toBe(['JV-2027-000001', 'JV-2027-000002', 'JV-2028-000001', 'J/2027/0003']);
 });
 
+it('refuses a journal number the school\'s pattern repeats in the year, as a field error, every time', function (): void {
+    posterBooks();
+    $format = function (string $pattern): void {
+        (SchoolSetting::query()->where('key', 'ledger.journal.format')->first() ?? new SchoolSetting(['key' => 'ledger.journal.format']))->fill(['value' => $pattern])->save();
+    };
+
+    // 1 under `{0}2` and 2 under `1{0}` are both JV-2027-12.
+    $format('JV-{FY}-{0}2');
+    expect(Postings::post(Postings::charge((string) Str::uuid7(), 100))->journalNo)->toBe('JV-2027-12');
+    $format('JV-{FY}-1{0}');
+
+    // The rollback hands the same number back, so a retry meets the same number: a field error each time.
+    expect(refusedWith(fn () => Postings::post(Postings::charge((string) Str::uuid7(), 100))))->toBe('form|ledger.journal_no_taken')
+        ->and(refusedWith(fn () => Postings::post(Postings::charge((string) Str::uuid7(), 100))))->toBe('form|ledger.journal_no_taken')
+        ->and(journalNumbersTaken('2027'))->toBe(1);
+
+    // A pattern that numbers apart from the earlier one posts again.
+    $format('JV-{FY}-{000000}');
+    expect(Postings::post(Postings::charge((string) Str::uuid7(), 100))->journalNo)->toBe('JV-2027-000002');
+});
+
+it('reads an account id in any case as the same id, so the 3100 guard cannot be passed by its upper case', function (): void {
+    posterBooks();
+    $surplus = LedgerChart::account('3100')->id;
+
+    expect(AccountRef::id(strtoupper($surplus))->value)->toBe($surplus)
+        ->and(refusedWith(fn () => Postings::post(Postings::request([
+            Postings::line('3900', Side::Debit, 500),
+            new PostingLine(AccountRef::id(strtoupper($surplus)), Side::Credit, Money::chhetrum(500)),
+        ]))))->toBe('form|ledger.surplus_opening_only')
+        ->and(journalNumbersTaken('2027'))->toBe(0);
+});
+
 it('refuses a posting with a missing mapping', function (): void {
     posterBooks();
     $request = fn (string $key): PostingRequest => Postings::request([

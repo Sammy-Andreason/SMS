@@ -35,10 +35,18 @@ interface Poster
      * the school's today otherwise (design 3.14). Called again with the same $sourceEvent, it returns the reversal
      * already posted. A journal is reversed once (`ledger.already_reversed`), and a reversal is never reversed
      * (`ledger.reversal_not_reversible`): a correction is a new posting under a new source event (ARCHITECTURE 4.3).
-     * A blank $reason is refused (`reason`, `ledger.reversal.reason_required`). Unlike post(), the replay returns the
+     * A blank $reason is refused (`reason`, `ledger.reversal.reason_required`), and so is a date before the
+     * original's (`entry_date`, `ledger.reversal.before_original`). Unlike post(), the replay returns the
      * reversal whatever the month's state now; a race to reverse lost to another caller is `ledger.posted_meanwhile`.
      * A caller reversing several journals (a payment and its later advance journals, C9) reverses them in entry date
      * order, so it takes the journal counters of the years in one order.
      */
     public function reverse(JournalRef $journal, ?CarbonImmutable $entryDate, string $reason, string $sourceEvent): JournalRef;
+
+    /**
+     * The journal posted for the source key ($sourceType, $sourceId, $sourceEvent), or null when there is none: how a
+     * module finds the journal it reverses (a payment voided after its month closed, C9), since its own facts keep
+     * no journal id. A plain read, with no lock and no transaction needed; it refuses nothing.
+     */
+    public function posted(string $sourceType, string $sourceId, string $sourceEvent): ?JournalRef;
 }

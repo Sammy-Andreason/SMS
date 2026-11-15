@@ -25,6 +25,9 @@ final class Operations
     /** A posting dated in a closed month: a valid refusal of every posting operation. */
     public const string PERIOD_CLOSED = 'entry_date|ledger.period_closed';
 
+    /** A reversal dated before the journal it reverses: a valid refusal of the reverse operation. */
+    public const string BEFORE_ORIGINAL = 'entry_date|ledger.reversal.before_original';
+
     /** @return list<Operation> */
     public static function all(): array
     {
@@ -85,8 +88,9 @@ final class Operations
                 app(ReverseFixtureDocument::class)->handle($journal, $date, 'Entered twice');
                 $run->reversed($id);
             },
-            // Dated by the rule, it lands on today when the original's month is closed: today's may be too.
-            [self::PERIOD_CLOSED],
+            // Dated by the rule, it lands on today when the original's month is closed: today's may be too. A random
+            // date, or today, may fall before the original's date (the run dates postings up to late July).
+            [self::PERIOD_CLOSED, self::BEFORE_ORIGINAL],
             $date === null ? null : $run->monthOf($date),
         );
     }
