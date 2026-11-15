@@ -16,6 +16,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Support\Carbon;
 use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
+use Tests\Support\FeeDues;
 use Tests\Support\FeeEnrolments;
 
 beforeEach(function (): void {
@@ -88,4 +89,17 @@ it('shows a student with no fee enrolment yet as on the defaults, making none', 
     http()->actingAs($accountant, 'web')->get("/s/{$school->slug}/fees/students/{$enrolment->student_id}")->assertOk()
         ->assertSee(__('fees.student.not_set_up'));
     expect(inSchool($school, fn (): int => FeeEnrolment::query()->count()))->toBe(0);
+});
+
+it('lists the student\'s charges with what is still owed', function (): void {
+    ['section' => $section, 'school' => $school] = FeeDues::school();
+    $enrolment = FeeEnrolments::enrol($section);
+    FeeDues::generate($enrolment, '2026-03-01');
+    FeeDues::generate($enrolment, '2026-04-01');
+    $student = Student::query()->findOrFail($enrolment->student_id);
+
+    http()->get("/s/{$school->slug}/fees/students/{$student->id}")->assertOk()
+        ->assertSee(__('fees.student.charges'))
+        ->assertSeeInOrder(['Tuition, March 2026', '1 Mar 2026', '10 Mar 2026', 'Nu. 14,000.00', 'Tuition, April 2026', '1 Apr 2026', '10 Apr 2026'])
+        ->assertSee(__('fees.student.charges_total', ['total' => 'Nu. 28,000.00']));
 });

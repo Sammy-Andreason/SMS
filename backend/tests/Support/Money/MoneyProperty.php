@@ -4,15 +4,34 @@ declare(strict_types=1);
 
 namespace Tests\Support\Money;
 
+use App\Modules\Fees\Actions\CreateFeeCalendar;
+use App\Modules\Fees\Actions\PublishSchedule;
+use App\Modules\Fees\Actions\SwitchFeesOn;
+use App\Modules\Fees\Ledger\FeesSubledgerChecks;
+use App\Modules\Fees\Models\FeeCharge;
+use App\Modules\Fees\Models\FeeHead;
+use App\Modules\Fees\Models\FeeScheduleVersion;
+use App\Modules\Fees\Posting\ChargeIssued;
 use App\Modules\Ledger\Actions\ApplyChartTemplate;
 use App\Modules\Ledger\Actions\CreateFiscalYear;
+use App\Modules\Ledger\Contracts\BooksSetup;
 use App\Modules\Ledger\Contracts\JournalRef;
 use App\Modules\Ledger\Contracts\MoneyAccounts;
 use App\Modules\Ledger\Contracts\MoneyKind;
+use App\Modules\Ledger\Contracts\PartyBalances;
 use App\Modules\Ledger\Models\FiscalPeriod;
+use App\Modules\People\Actions\EnrolStudent;
+use App\Modules\People\Models\Enrolment;
+use App\Modules\People\Models\Student;
+use App\Modules\School\Models\AcademicYear;
+use App\Modules\School\Models\SchoolClass;
+use App\Modules\School\Models\Section;
 use App\Platform\Authorization\Role;
 use App\Platform\Http\FieldError;
 use App\Platform\Identity\Models\User;
+use App\Platform\Money\Money;
+use App\Platform\Settings\Actions\SwitchModule;
+use App\Platform\Settings\SchoolModules;
 use App\Platform\Tenancy\Models\School;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Carbon;
@@ -65,6 +84,18 @@ final class MoneyProperty
     /** @var array<string, int> the journals the books should hold, as "source type, source id, event" => 1 (property 5) */
     public array $expectedJournals = [];
 
+    /** @var array<string, int> what each fixture student owes by the fixture's documents alone, chhetrum */
+    public array $fixtureOwed = [];
+
+    /** @var list<Enrolment> the real school's enrolments, which the fee operations generate dues for */
+    public array $enrolments = [];
+
+    /** The day dues are next generated as of: it only moves forward, from the fees start month to today. */
+    public CarbonImmutable $duesDate;
+
+    /** @var array<string, true> the charges the run has seen made, by id */
+    public array $charges = [];
+
     public FixtureSubledger $subledger;
 
     private School $school;
@@ -81,9 +112,9 @@ final class MoneyProperty
     /**
      * Runs $steps random steps from $seed; throws an AssertionFailedError naming the seed on a broken invariant or an
      * unexpected refusal. Returns what the steps did: how many were taken (an operation with nothing to do takes
-     * none), done and refused, and how many of each operation were done.
+     * none), done and refused, how many of each operation were done, and how many charges dues generation made.
      *
-     * @return array{taken: int, done: int, refused: int, doneBy: array<string, int>}
+     * @return array{taken: int, done: int, refused: int, doneBy: array<string, int>, charges: int}
      */
     public static function run(int $seed, int $steps): array
     {
@@ -113,16 +144,58 @@ final class MoneyProperty
         foreach (range(1, 4) as $ignored) {
             $this->students[] = $student = (string) Str::uuid7();
             $this->subledger->owed[$student] = 0;
+            $this->fixtureOwed[$student] = 0;
         }
+
+        $this->setUpFees();
 
         // Mid-July in Thimphu: today is in the last month the operations use.
         Carbon::setTestNow(CarbonImmutable::parse('2027-07-15 09:00', 'Asia/Thimphu'));
     }
 
-    /** @return array{taken: int, done: int, refused: int, doneBy: array<string, int>} */
+    /**
+     * The real school's fee side (Phase B review I6): the 2027 year (February to mid-December) with class V and
+     * section V-A, three students enrolled from February, fees switched on from February 2027 with the template's
+     * heads, the year's default fee calendar and the first schedule published (tuition at Nu. 14,000 a month, the
+     * admission and development fees too), so the fee operations drive the real Actions. The fixture module's
+     * documents stay alongside (until C16), on four invented students: the run's subledger record holds both, and
+     * Fees' own check is given the books less the fixture's part (FixtureLessBalances), since it knows only charges.
+     */
+    private function setUpFees(): void
+    {
+        // The setup's own clock: the start page and the schedule are worked in February.
+        Carbon::setTestNow(CarbonImmutable::parse('2027-02-01 09:00', 'Asia/Thimphu'));
+        $this->signInAccountant();
+        $year = AcademicYear::factory()->current()->create(['name' => '2027', 'starts_on' => '2027-02-01', 'ends_on' => '2027-12-15']);
+        $section = Section::factory()->create(['academic_year_id' => $year->id, 'class_id' => SchoolClass::factory()->create(['name' => 'V', 'position' => 7])->id, 'name' => 'A']);
+        app(SwitchFeesOn::class)->handle(CarbonImmutable::parse('2027-02-01'));
+        app(SwitchModule::class)->switchOnAtSetup('ledger');
+        app(SwitchModule::class)->switchOnAtSetup('fees');
+        if (app(SchoolModules::class)->row('fees') === null) {
+            throw new LogicException('Fees did not switch on in the property school.');
+        }
+        app(CreateFeeCalendar::class)->handle($year, null);
+        $draft = FeeScheduleVersion::query()->where('academic_year_id', $year->id)->with(['lines', 'terms'])->sole();
+        $lines = array_map(fn (array $line): array => ['head_id' => $line['head_id'], 'class_id' => $line['class_id'], 'amount' => $line['amount']], $draft->priceLines());
+        foreach (['ADM' => 5_000, 'DEV' => 3_000] as $code => $ngultrum) {
+            $lines[] = ['head_id' => FeeHead::query()->where('code', $code)->sole()->id, 'class_id' => null, 'amount' => Money::ngultrum($ngultrum)];
+        }
+        app(PublishSchedule::class)->handle($draft, CarbonImmutable::parse('2027-02-01'), $lines, $draft->rates());
+
+        foreach (['Pema', 'Karma', 'Dawa'] as $first) {
+            $student = Student::factory()->create(['first_name' => $first, 'last_name' => 'Dorji']);
+            $this->enrolments[] = app(EnrolStudent::class)->handle($student, $section, CarbonImmutable::parse('2027-02-01'));
+            $this->subledger->owed[$student->id] = 0;
+        }
+        $this->duesDate = CarbonImmutable::parse('2027-02-01');
+
+        app()->instance(FeesSubledgerChecks::class, new FeesSubledgerChecks(new FixtureLessBalances(app(PartyBalances::class), $this), app(SchoolModules::class), app(BooksSetup::class)));
+    }
+
+    /** @return array{taken: int, done: int, refused: int, doneBy: array<string, int>, charges: int} */
     private function steps(int $steps): array
     {
-        $summary = ['taken' => 0, 'done' => 0, 'refused' => 0, 'doneBy' => []];
+        $summary = ['taken' => 0, 'done' => 0, 'refused' => 0, 'doneBy' => [], 'charges' => 0];
         $operations = Operations::all();
         $weights = array_sum(array_map(fn (Operation $operation): int => $operation->weight, $operations));
         $trail = [];
@@ -170,6 +243,8 @@ final class MoneyProperty
             throw new AssertionFailedError(implode("\n", ["The money property failed with seed {$this->seed} after the last step:", ...$problems, ...array_slice($trail, -self::TRAIL)]));
         }
 
+        $summary['charges'] = count($this->charges);
+
         return $summary;
     }
 
@@ -201,7 +276,7 @@ final class MoneyProperty
         ]));
     }
 
-    /** What the books hold: every journal and line, and every month's status and events. */
+    /** What the books hold: every journal and line, every month's status and events, and every charge. */
     public static function fingerprint(): string
     {
         return md5((string) json_encode([
@@ -210,6 +285,7 @@ final class MoneyProperty
             DB::select('select id, status from fiscal_periods order by id'),
             DB::select('select id from ledger_period_events order by id'),
             DB::select('select counter_key, scope, next_value from document_counters order by counter_key, scope'),
+            DB::select('select id from fee_charges order by id'),
         ]));
     }
 
@@ -254,6 +330,23 @@ final class MoneyProperty
         $this->documents[$document->id] = ['document' => $document, 'journal' => $journal, 'reversed' => false];
         $this->expectedJournals[FixtureDocument::SOURCE_TYPE." {$document->id} recorded"] = 1;
         $this->subledger->owed[$document->studentId] += $document->owedChange();
+        $this->fixtureOwed[$document->studentId] += $document->owedChange();
+    }
+
+    /**
+     * Records the charges dues generation made for $enrolment, as the books should hold them: each its P1 journal,
+     * and its amount owed by its student (again, when replayed: then nothing is new).
+     */
+    public function generated(Enrolment $enrolment): void
+    {
+        foreach (FeeCharge::query()->where('enrolment_id', $enrolment->id)->get() as $charge) {
+            if (isset($this->charges[$charge->id])) {
+                continue;
+            }
+            $this->charges[$charge->id] = true;
+            $this->expectedJournals[ChargeIssued::SOURCE_TYPE." {$charge->id} ".ChargeIssued::EVENT] = 1;
+            $this->subledger->owed[$charge->student_id] = ($this->subledger->owed[$charge->student_id] ?? 0) + $charge->amount->chhetrum;
+        }
     }
 
     /** Records a document voided (again, when replayed or already voided: then nothing changes). */
@@ -267,6 +360,7 @@ final class MoneyProperty
         $this->documents[$documentId]['reversed'] = true;
         $this->expectedJournals[FixtureDocument::SOURCE_TYPE." {$documentId} ".ReverseFixtureDocument::EVENT] = 1;
         $this->subledger->owed[$entry['document']->studentId] -= $entry['document']->owedChange();
+        $this->fixtureOwed[$entry['document']->studentId] -= $entry['document']->owedChange();
     }
 
     public function signInAccountant(): void

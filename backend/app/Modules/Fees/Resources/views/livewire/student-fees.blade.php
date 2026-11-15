@@ -1,7 +1,7 @@
 {{--
     One student's fees: per enrolment, newest year first, the billing period and what was agreed, the plan history
-    and the student's own heads (the defaults while no fee enrolment exists). Charges, payments and the balance
-    come with later tasks.
+    and the student's own heads (the defaults while no fee enrolment exists), and its charges with what is still owed.
+    Payments and the balance come with later tasks.
 --}}
 <div class="flex flex-col gap-5">
     <x-ui::page-header :eyebrow="__('fees.student.eyebrow')" :title="$name" :subtitle="__('people.students.admission_no_is', ['no' => $student->admission_no])">
@@ -61,7 +61,38 @@
                         </table>
                     </div>
                 @endif
-            @elseif ($enrolment['setUp'] === false)
+            @endif
+
+            @if ($enrolment['charges'] !== [])
+                <div class="overflow-x-auto">
+                    <table class="ui-table">
+                        <caption class="text-left text-[15px] font-semibold">{{ __('fees.student.charges') }}</caption>
+                        <thead>
+                            <tr>
+                                <th scope="col">{{ __('fees.student.charge') }}</th>
+                                <th scope="col">{{ __('fees.student.issued_on') }}</th>
+                                <th scope="col">{{ __('fees.student.due_on') }}</th>
+                                <th scope="col" class="text-right">{{ __('fees.student.amount') }}</th>
+                                <th scope="col" class="text-right">{{ __('fees.student.owed') }}</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach ($enrolment['charges'] as $charge)
+                                <tr>
+                                    <td>{{ $charge['description'] }}</td>
+                                    <td>{{ $charge['issued'] }}</td>
+                                    <td>{{ $charge['due'] }}</td>
+                                    <td class="text-right tabular-nums">{{ $charge['amount'] }}</td>
+                                    <td class="text-right tabular-nums">{{ $charge['owed'] }}</td>
+                                </tr>
+                            @endforeach
+                        </tbody>
+                    </table>
+                </div>
+                <p class="m-0 font-semibold">{{ __('fees.student.charges_total', ['total' => $enrolment['owed']]) }}</p>
+            @endif
+
+            @if ($enrolment['period'] === '' && $enrolment['setUp'] === false)
                 <p class="m-0 text-muted">{{ __('fees.calendar.missing') }}</p>
             @endif
         </section>

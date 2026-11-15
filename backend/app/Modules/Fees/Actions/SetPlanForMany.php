@@ -25,7 +25,9 @@ use Illuminate\Support\Str;
  * Refused, making and changing nothing: no enrolment chosen (`form`, `fees.setup.none_selected`); an id that is not
  * one of the school's enrolments (`form`, `fees.setup.not_found`); a month that is not a first of month
  * (`from_month`, `fees.enrolment.not_first_of_month`) or comes after one student's billing period (`from_month`,
- * `fees.setup.month_after_period_for`, naming the student). Needs fees.enrolment.manage.
+ * `fees.setup.month_after_period_for`, naming the student), or is already charged for one student (`from_month`,
+ * `fees.setup.month_charged_for`, naming them, D6). Needs fees.enrolment.manage. Once it commits, each enrolment's
+ * dues are generated (GenerateDues, after commit).
  */
 final readonly class SetPlanForMany
 {
@@ -61,9 +63,13 @@ final readonly class SetPlanForMany
                     SetFeePlan::applyLocked($locked, $plan, $fromMonth, $userId);
                 } catch (FieldError $e) {
                     $student = $enrolments->get($locked->enrolment_id)?->student;
-                    throw $e->messageKey === 'fees.enrolment.month_after_period' && $student !== null
-                        ? new FieldError('from_month', 'fees.setup.month_after_period_for', ['name' => $student->fullName()])
-                        : $e;
+                    $name = ['name' => $student?->fullName() ?? ''];
+                    throw match (true) {
+                        $student === null => $e,
+                        $e->messageKey === 'fees.enrolment.month_after_period' => new FieldError('from_month', 'fees.setup.month_after_period_for', $name),
+                        $e->messageKey === 'fees.enrolment.month_charged' => new FieldError('from_month', 'fees.setup.month_charged_for', $name),
+                        default => $e,
+                    };
                 }
             }
         });

@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace App\Modules\Fees\Actions;
 
 use App\Modules\Fees\Actions\Concerns\ChangesFeeEnrolment;
+use App\Modules\Fees\FeeBasis;
 use App\Modules\Fees\FeePlan;
 use App\Modules\Fees\FeesPermission;
+use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeeEnrolment;
 use App\Modules\Fees\Models\FeeEnrolmentPlan;
 use App\Modules\People\Models\Enrolment;
@@ -23,12 +25,12 @@ use Carbon\CarbonImmutable;
  * is taken as the first billed month (the plan from the student's start). The months already charged keep their
  * charges; generation (C5) charges the rest under the plan in force.
  *
- * Refused: a month that is not a first of month (`from_month`, `fees.enrolment.not_first_of_month`) or is after the
- * billing period (`from_month`, `fees.enrolment.month_after_period`). Needs fees.enrolment.manage. In one
- * transaction: the enrolment's fee enrolment, made with the defaults if it has none (EnsureFeeEnrolment), locked FOR
- * UPDATE, changed and confirmed (confirmed_by_user_id); a refusal makes nothing.
- *
- * C5b adds D6's refusal of a month already charged (`from_month`), once charges exist.
+ * Refused: a month that is not a first of month (`from_month`, `fees.enrolment.not_first_of_month`), is after the
+ * billing period (`from_month`, `fees.enrolment.month_after_period`), or is already charged for a plan head
+ * (`from_month`, `fees.enrolment.month_charged`, D6; the month as taken, from the first billed one). Needs
+ * fees.enrolment.manage. In one transaction: the enrolment's fee enrolment, made with the defaults if it has none
+ * (EnsureFeeEnrolment), locked FOR UPDATE, changed and confirmed (confirmed_by_user_id); a refusal makes nothing.
+ * Once it commits, the enrolment's dues are generated (GenerateDues, after commit).
  */
 final readonly class SetFeePlan
 {
@@ -57,6 +59,13 @@ final readonly class SetFeePlan
             throw new FieldError('from_month', 'fees.enrolment.month_after_period');
         }
         $month = max($fromMonth, $locked->billing_from)->toDateString();
+        // D6: a plan applies to months not yet charged. Read under the fee enrolment's lock, which every charge of
+        // the enrolment is made under.
+        $charged = FeeCharge::query()->where('enrolment_id', $locked->enrolment_id)->where('basis', FeeBasis::Plan)
+            ->where('covers_from', '<=', $month)->where('covers_to', '>=', $month)->exists();
+        if ($charged) {
+            throw new FieldError('from_month', 'fees.enrolment.month_charged');
+        }
 
         $row = FeeEnrolmentPlan::query()->where('fee_enrolment_id', $locked->id)->where('effective_from', $month)->first()
             ?? new FeeEnrolmentPlan(['fee_enrolment_id' => $locked->id, 'effective_from' => $month]);

@@ -15,8 +15,13 @@ interface Periods
     /** Whether $date lies in a month of the books that is open. */
     public function isOpen(CarbonImmutable $date): bool;
 
-    /** The first day of the earliest open month, or null when no month is open. */
-    public function earliestOpenDate(): ?CarbonImmutable;
+    /**
+     * The first day of the earliest open month, or null when no month is open. With $onOrAfter, the earliest open
+     * day on or after it (the first day of the first open month ending on or after it, or $onOrAfter itself when its
+     * own month is open): a module asks from the switch-over date, since the months before it may be open but take
+     * no posting (D19).
+     */
+    public function earliestOpenDate(?CarbonImmutable $onOrAfter = null): ?CarbonImmutable;
 
     /**
      * The name of the financial year $date lies in (`2027`, `2027-28`): the numbering scope of journals, receipts

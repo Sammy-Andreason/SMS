@@ -45,7 +45,8 @@ function expectEveryOperationDone(array $done, string $where): void
 }
 
 /**
- * Runs $seed and checks the run's own floor: something taken, at least half of it done, every step done or refused.
+ * Runs $seed and checks the run's own floor: something taken, at least half of it done, every step done or refused,
+ * and dues generation made charges (a run that only ever finds its months closed proves nothing of P1).
  *
  * @return array<string, int> what was done, by operation
  */
@@ -55,7 +56,8 @@ function moneyRun(int $seed, int $steps): array
 
     expect($summary['taken'])->toBeGreaterThan(0, "seed {$seed}")
         ->and($summary['done'] * 2)->toBeGreaterThanOrEqual($summary['taken'], "seed {$seed}: fewer than half the steps were done")
-        ->and($summary['done'] + $summary['refused'])->toBe($summary['taken']);
+        ->and($summary['done'] + $summary['refused'])->toBe($summary['taken'])
+        ->and($summary['charges'])->toBeGreaterThan(0, "seed {$seed}: dues generation made no charge");
 
     return $summary['doneBy'];
 }

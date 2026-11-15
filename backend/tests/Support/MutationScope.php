@@ -25,6 +25,7 @@ final class MutationScope
     public const array NAMESPACES = [
         'App\Platform\Money',
         'App\Modules\Fees\Calculation',
+        'App\Modules\Fees\Posting',
         'App\Modules\Ledger\Posting',
         'App\Modules\Ledger\Verify',
     ];

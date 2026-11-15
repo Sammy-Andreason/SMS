@@ -18,8 +18,11 @@ use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Tests\Support\ActsInSchool;
 use Tests\Support\FeeCalendars;
+use Tests\Support\FeeDues;
+use Tests\Support\FeeEnrolments;
 
 beforeEach(function (): void {
     Carbon::setTestNow('2026-11-15 10:00:00');
@@ -217,4 +220,35 @@ it('recreates an unused calendar from the template and the setting', function ()
         ->and(calendarRows($year, FeePlan::Monthly)[11][0])->toBe('2027-03-01')
         ->and(calendarRows($year, FeePlan::HalfYearly)[1][0])->toBe('2026-10-01')
         ->and(FeePlanInstalment::query()->count())->toBe(15);
+});
+
+it('a used instalment cannot be edited', function (): void {
+    ['year' => $year, 'section' => $section] = FeeDues::school();
+    FeeDues::generate(FeeEnrolments::enrol($section), '2026-03-01');
+    $march = FeeCalendars::instalmentOf($year, FeePlan::Monthly, 1);
+
+    // The Action refuses first, with its own message; the trigger is the backstop for any other writer.
+    expect(refusedWith(fn () => app(SaveInstalment::class)->handle($march, CarbonImmutable::parse('2026-03-02'), CarbonImmutable::parse('2026-03-12'))))->toBe('form|fees.calendar.row_used')
+        ->and(fn () => DB::transaction(fn () => $march->forceFill(['due_on' => '2026-03-20'])->save()))->toThrow(QueryException::class, 'fee_plan_instalments_used')
+        ->and(fn () => DB::transaction(fn () => $march->delete()))->toThrow(QueryException::class, 'fee_plan_instalments_used')
+        ->and(calendarRows($year, FeePlan::Monthly)[0])->toBe(['2026-03-01', '2026-03-31', '2026-03-01', '2026-03-10']);
+});
+
+it('an unused row of a used calendar can still be moved', function (): void {
+    ['year' => $year, 'section' => $section] = FeeDues::school();
+    FeeDues::generate(FeeEnrolments::enrol($section), '2026-03-01');
+
+    app(SaveInstalment::class)->handle(FeeCalendars::instalmentOf($year, FeePlan::Monthly, 2), CarbonImmutable::parse('2026-04-02'), CarbonImmutable::parse('2026-04-12'));
+
+    expect(calendarRows($year, FeePlan::Monthly)[1])->toBe(['2026-04-01', '2026-04-30', '2026-04-02', '2026-04-12']);
+});
+
+it('a used calendar cannot be recreated', function (): void {
+    ['year' => $year, 'section' => $section] = FeeDues::school();
+    FeeDues::generate(FeeEnrolments::enrol($section), '2026-03-01');
+    $before = calendarRows($year, FeePlan::Monthly);
+
+    expect(refusedWith(fn () => app(RecreateFeeCalendar::class)->handle($year, 12)))->toBe('form|fees.calendar.used')
+        ->and(calendarRows($year, FeePlan::Monthly))->toBe($before)
+        ->and(app(Settings::class)->intOrNull('fees.calendar.last_issue_month'))->toBeNull();
 });

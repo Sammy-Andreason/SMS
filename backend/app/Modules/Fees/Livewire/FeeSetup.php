@@ -6,6 +6,7 @@ namespace App\Modules\Fees\Livewire;
 
 use App\Modules\Fees\Actions\AssignFeeHead;
 use App\Modules\Fees\Actions\EndFeeHead;
+use App\Modules\Fees\Actions\GenerateDues;
 use App\Modules\Fees\Actions\SetBillingPeriod;
 use App\Modules\Fees\Actions\SetPlanForMany;
 use App\Modules\Fees\FeeAppliesTo;
@@ -26,6 +27,7 @@ use App\Modules\School\Models\AcademicYear;
 use App\Modules\School\Models\Section;
 use App\Platform\Http\FieldError;
 use App\Platform\Http\FieldInput;
+use App\Platform\Money\Money;
 use App\Platform\Settings\Settings;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
@@ -46,7 +48,9 @@ use Livewire\Component;
  * `/fees/setup?section=`: Fee setup by class (design 7.1). A section's students (Queries\FeeSetupRows) with their
  * plan, billing period, own heads and (C6) concessions, those still on the defaults marked and, with the filter,
  * shown alone. "Set plan for selected" puts the chosen students on a plan from a fee month (SetPlanForMany); a
- * student's row opens their billing period (SetBillingPeriod) and own heads (AssignFeeHead, EndFeeHead).
+ * student's row opens their billing period (SetBillingPeriod) and own heads (AssignFeeHead, EndFeeHead). "Generate
+ * now" generates the section's dues as of today (GenerateDues); each save above does that for its student after it
+ * commits.
  *
  * Showing the screen makes nothing: a student with no fee enrolment is shown on the defaults. The Actions take the
  * People enrolment and make its fee enrolment inside their own transaction, so a refused change makes none. Every
@@ -146,6 +150,44 @@ class FeeSetup extends Component
             $this->selected = [];
             $this->showSaved(__('fees.setup.plan_set'));
         }
+    }
+
+    /**
+     * "Generate now" (design 3.7: after a schedule is published): the section's dues, as of today, one student at a
+     * time (GenerateDues, a transaction each). One student refused (no open month for a charge's day, or no fee
+     * calendar) is counted and the rest still run; the screen says what was done.
+     */
+    public function generateNow(): void
+    {
+        $this->requirePermission(FeesPermission::ENROLMENT);
+        $section = $this->sectionModel();
+        if ($section === null) {
+            return;
+        }
+
+        $today = app(SchoolClock::class)->today();
+        $charges = 0;
+        $total = Money::zero();
+        $students = 0;
+        $notGenerated = 0;
+        foreach (FeeSetupRows::forSection($section) as $row) {
+            try {
+                $result = app(GenerateDues::class)->handle($row['enrolment'], $today);
+            } catch (FieldError) {
+                $notGenerated++;
+
+                continue;
+            }
+            $notGenerated += $result->noOpenMonth ? 1 : 0;
+            $charges += $result->charges;
+            $total = $total->plus($result->total);
+            $students += $result->charges > 0 ? 1 : 0;
+        }
+
+        $done = $charges === 0
+            ? (string) __('fees.setup.generated_nothing')
+            : trans_choice('fees.setup.generated', $charges, ['charges' => $charges, 'total' => $total->format(), 'students' => $students]);
+        $this->showSaved($notGenerated === 0 ? $done : $done.' '.trans_choice('fees.setup.generated_not_for', $notGenerated, ['count' => $notGenerated]));
     }
 
     /** Opens one student's billing period and heads. */

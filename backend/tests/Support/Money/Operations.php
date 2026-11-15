@@ -4,11 +4,14 @@ declare(strict_types=1);
 
 namespace Tests\Support\Money;
 
+use App\Modules\Fees\Actions\GenerateDues;
 use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Actions\ReopenPeriod;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\PeriodStatus;
 use App\Platform\Money\Money;
+use App\Platform\Tenancy\SchoolClock;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Str;
 use Tests\Fixtures\Modules\FixturePosting\Actions\PostFixtureDocument;
 use Tests\Fixtures\Modules\FixturePosting\Actions\ReverseFixtureDocument;
@@ -17,8 +20,8 @@ use Tests\Fixtures\Modules\FixturePosting\FixtureDocument;
 /**
  * The registry of the money property generator (design 10.2, ARCHITECTURE 1.5 step 6): every operation the harness
  * picks from. Every Action that calls the Poster adds its operation here in the task that adds the Action
- * (PosterOperationsTest). B5 has no money Action yet, so the fixture module's post and reverse stand in, with the
- * ledger's own close and reopen and "replay the previous operation".
+ * (PosterOperationsTest). The fixture module's post and reverse stay alongside the fee operations until C16, with
+ * the ledger's own close and reopen and "replay the previous operation". C5b adds dues generation on a moving date.
  */
 final class Operations
 {
@@ -35,6 +38,7 @@ final class Operations
             self::post('post a charge', payment: false, weight: 5),
             self::post('post a payment', payment: true, weight: 3),
             new Operation('reverse a document', ReverseFixtureDocument::class, 3, self::reverse(...)),
+            new Operation('generate dues', GenerateDues::class, 4, self::generate(...)),
             new Operation('close a month', ClosePeriod::class, 1, self::close(...)),
             new Operation('reopen a month', ReopenPeriod::class, 1, self::reopen(...)),
             new Operation('replay the previous operation', null, 2, fn (MoneyProperty $run): ?Step => $run->last === null ? null
@@ -93,6 +97,25 @@ final class Operations
             [self::PERIOD_CLOSED, self::BEFORE_ORIGINAL],
             $date === null ? null : $run->monthOf($date),
         );
+    }
+
+    /**
+     * Dues generated for one of the real school's enrolments, as of a moving date: the run's dues date steps on up to
+     * three weeks (never past today), so later instalments fall due as the run goes on; a replay generates again as
+     * of the same date. A charge's day in a closed month writes nothing (GenerateDues' "no open month", a result,
+     * not a refusal); every other outcome posts each new charge (P1).
+     */
+    private static function generate(MoneyProperty $run): Step
+    {
+        $today = CarbonImmutable::parse(app(SchoolClock::class)->today()->toDateString());
+        $run->duesDate = min($run->duesDate->addDays($run->rng->getInt(0, 21)), $today);
+        $enrolment = $run->pick($run->enrolments);
+        $asOf = $run->duesDate;
+
+        return new Step('generate dues', "generate dues for {$enrolment->student_id} as of {$asOf->toDateString()}", function () use ($run, $enrolment, $asOf): void {
+            app(GenerateDues::class)->handle($enrolment, $asOf);
+            $run->generated($enrolment);
+        }, [], null);
     }
 
     /** A month of the year's first seven closed, by the accountant. */

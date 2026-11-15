@@ -11,6 +11,7 @@ use App\Modules\Fees\Models\FeeHead;
 use App\Modules\Fees\Support\FeesStartState;
 use App\Modules\People\Actions\VoidEnrolment;
 use App\Modules\People\Models\Enrolment;
+use App\Modules\School\Models\AcademicYear;
 use App\Modules\School\Models\SchoolClass;
 use App\Platform\Authorization\Role;
 use App\Platform\Settings\Actions\SaveSetting;
@@ -20,6 +21,7 @@ use Livewire\Component;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
+use Tests\Support\FeeDues;
 use Tests\Support\FeeEnrolments;
 
 beforeEach(function (): void {
@@ -181,4 +183,28 @@ it('starts the bulk plan at the school\'s default plan', function (): void {
     app(SaveSetting::class)->handle('fees.default_plan', 'annual');
 
     Livewire::test(FeeSetup::class)->set('section', $section->id)->assertSet('plan', 'annual');
+});
+
+it('generates the section\'s dues now, and says what it did', function (): void {
+    ['school' => $school, 'section' => $section] = FeeDues::school();
+    $pema = FeeEnrolments::enrol($section, 'Pema');
+    FeeEnrolments::enrol($section, 'Karma');
+    // Of another section: not generated from this one.
+    $dawa = FeeEnrolments::enrol(sectionIn(AcademicYear::query()->sole(), SchoolClass::query()->where('name', 'V')->sole(), 'B'), 'Dawa');
+
+    // As of today, 15 November: March to November for each of the section's two students.
+    $screen = Livewire::test(FeeSetup::class)->set('section', $section->id)->call('generateNow');
+    $screen->assertHasNoErrors();
+    $screen->assertSee(trans_choice('fees.setup.generated', 18, ['charges' => 18, 'total' => 'Nu. 252,000.00', 'students' => 2]));
+
+    expect(FeeDues::rows($pema))->toHaveCount(9)
+        ->and(FeeDues::rows($dawa))->toBe([]);
+
+    // Again: nothing more.
+    Livewire::test(FeeSetup::class)->set('section', $section->id)->call('generateNow')
+        ->assertSee(__('fees.setup.generated_nothing'));
+
+    // Not for a principal (fees.enrolment.manage).
+    ActsInSchool::signedIn($school, ActsInSchool::userWithRole($school, Role::Principal));
+    Livewire::test(FeeSetup::class)->assertForbidden();
 });

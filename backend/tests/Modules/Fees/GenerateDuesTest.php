@@ -1,0 +1,216 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Fees\Actions\CreateFeeCalendar;
+use App\Modules\Fees\Actions\PublishSchedule;
+use App\Modules\Fees\Actions\StartScheduleDraft;
+use App\Modules\Fees\Ledger\FeesCloseChecks;
+use App\Modules\Fees\Ledger\FeesSubledgerChecks;
+use App\Modules\Fees\Models\FeeCharge;
+use App\Modules\Fees\Models\FeeEnrolment;
+use App\Modules\Fees\Posting\ChargeIssued;
+use App\Modules\Ledger\Actions\ClosePeriod;
+use App\Modules\Ledger\Contracts\Finding;
+use App\Modules\Ledger\Contracts\PartyBalances;
+use App\Modules\Ledger\Contracts\PartyKind;
+use App\Modules\Ledger\Contracts\Poster;
+use App\Modules\Ledger\Models\FiscalPeriod;
+use App\Modules\Ledger\Models\JournalLine;
+use App\Modules\People\Actions\EnrolStudent;
+use App\Modules\People\EnrolmentStatus;
+use App\Modules\People\Models\Enrolment;
+use App\Modules\School\Models\AcademicYear;
+use App\Modules\School\Models\SchoolClass;
+use Carbon\CarbonImmutable;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Str;
+use Tests\Support\ActsInSchool;
+use Tests\Support\FeeDues;
+use Tests\Support\FeeEnrolments;
+use Tests\Support\LedgerChart;
+use Tests\Support\Money\ChecksBooksAfterEach;
+use Tests\Support\Postings;
+
+beforeEach(function (): void {
+    Carbon::setTestNow('2026-11-15 10:00:00');
+});
+
+afterEach(function (): void {
+    Carbon::setTestNow();
+    ActsInSchool::none();
+});
+
+it('running twice adds nothing', function (): void {
+    ['section' => $section] = FeeDues::school();
+    $enrolment = FeeEnrolments::enrol($section);
+
+    $first = FeeDues::generate($enrolment, '2026-11-15');
+    $journals = JournalLine::query()->count();
+    $again = FeeDues::generate($enrolment, '2026-11-15');
+
+    // March to November, one monthly charge each; then nothing.
+    expect($first->charges)->toBe(9)
+        ->and($first->total->format())->toBe('Nu. 126,000.00')
+        ->and($again->charges)->toBe(0)
+        ->and(FeeCharge::query()->count())->toBe(9)
+        ->and(JournalLine::query()->count())->toBe($journals);
+});
+
+it('a completed enrolment is still charged its last fee months, so monthly totals 168,000', function (): void {
+    ['section' => $section] = FeeDues::school();
+    $enrolment = FeeEnrolments::enrol($section);
+    FeeDues::generate($enrolment, '2026-11-15');
+
+    // Promoted in December: the year's enrolment is completed, and January and February are still its fee months.
+    $enrolment->forceFill(['status' => EnrolmentStatus::Completed, 'left_on' => '2026-12-15'])->save();
+    FeeDues::generate($enrolment, '2027-02-15');
+
+    expect(FeeCharge::query()->where('enrolment_id', $enrolment->id)->count())->toBe(12)
+        ->and(FeeDues::total($enrolment)->format())->toBe('Nu. 168,000.00');
+});
+
+it('the charge posts receivable against the head\'s income', function (): void {
+    ['section' => $section] = FeeDues::school();
+    $enrolment = FeeEnrolments::enrol($section);
+
+    FeeDues::generate($enrolment, '2026-03-01');
+
+    $charge = FeeCharge::query()->sole();
+    $journal = app(Poster::class)->posted(ChargeIssued::SOURCE_TYPE, $charge->id, ChargeIssued::EVENT);
+    $lines = JournalLine::query()->where('journal_id', $journal?->id)->orderBy('line_no')->get();
+
+    expect(FeeDues::rows($enrolment))->toBe([['TUI', '2026-03-01..2026-03-31', 1, 'Nu. 14,000.00', '2026-03-01', '2026-03-10']])
+        ->and($charge->description)->toBe('Tuition, March 2026')
+        ->and($charge->unit_amount?->format())->toBe('Nu. 14,000.00')
+        ->and($journal?->entryDate->toDateString())->toBe('2026-03-01')
+        ->and($lines->map(fn (JournalLine $line): array => [$line->account_id, $line->debit_amount->chhetrum, $line->credit_amount->chhetrum, $line->party_id])->all())->toBe([
+            [LedgerChart::account('1200')->id, 1_400_000, 0, $enrolment->student_id],
+            [FeeDues::head('TUI')->income_account_id, 0, 1_400_000, null],
+        ])
+        ->and(app(PartyBalances::class)->balance('fees.receivable', PartyKind::Student, $enrolment->student_id)->format())->toBe('Nu. 14,000.00');
+});
+
+it('issues a late charge on today\'s date when its month is closed', function (): void {
+    ['section' => $section] = FeeDues::school();
+    $enrolment = FeeEnrolments::enrol($section);
+    app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2026-03-01')->sole());
+
+    // First run on 5 April: March's instalment was issued on 1 March, a closed month, so its charge is issued today
+    // and due ten days on; April's on its own day, due ten days from today too (it is made after its issue day).
+    // Made in the order of their days.
+    FeeDues::generate($enrolment, '2026-04-05');
+
+    expect(FeeDues::rows($enrolment))->toBe([
+        ['TUI', '2026-04-01..2026-04-30', 1, 'Nu. 14,000.00', '2026-04-01', '2026-04-15'],
+        ['TUI', '2026-03-01..2026-03-31', 1, 'Nu. 14,000.00', '2026-04-05', '2026-04-15'],
+    ]);
+});
+
+it('writes nothing when a charge\'s day is in a month closed after an open one', function (): void {
+    ['section' => $section] = FeeDues::school();
+    $enrolment = FeeEnrolments::enrol($section);
+    app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2026-04-01')->sole());
+
+    // March is open, April closed: April's charge would be issued on 1 April, which the books refuse (review M8).
+    $result = FeeDues::generate($enrolment, '2026-04-05');
+
+    expect($result->noOpenMonth)->toBeTrue()
+        ->and($result->charges)->toBe(0)
+        ->and(FeeCharge::query()->count())->toBe(0);
+});
+
+it('creates the fee enrolment the first time it meets an enrolment', function (): void {
+    ['section' => $section] = FeeDues::school();
+    $enrolment = FeeEnrolments::enrol($section);
+    expect(FeeEnrolment::query()->count())->toBe(0);
+
+    FeeDues::generate($enrolment, '2026-03-05');
+
+    $fe = FeeEnrolment::query()->sole();
+    expect($fe->enrolment_id)->toBe($enrolment->id)
+        ->and(FeeEnrolments::period($fe))->toBe(['2026-03-01', '2027-02-28', 'full_year'])
+        ->and(FeeCharge::query()->count())->toBe(1);
+});
+
+it('charges a void enrolment nothing', function (): void {
+    ['section' => $section] = FeeDues::school();
+    $enrolment = FeeEnrolments::enrol($section);
+    $enrolment->forceFill(['status' => EnrolmentStatus::Void])->save();
+
+    expect(FeeDues::generate($enrolment, '2026-11-15')->charges)->toBe(0)
+        ->and(FeeEnrolment::query()->count())->toBe(0);
+});
+
+it('issues no charge before the first month it covers (ruling C5a M2)', function (): void {
+    // Fees started in August; the annual plan's instalment is issued on 1 March, and March is still open.
+    ['section' => $section] = FeeDues::school(startMonth: '2026-08-01');
+    $enrolment = FeeEnrolments::enrol($section);
+    FeeEnrolments::ensure($enrolment);
+    FeeEnrolment::query()->sole()->plans()->sole()->forceFill(['plan' => 'annual'])->save();
+
+    FeeDues::generate($enrolment, '2026-08-05');
+
+    // August to February on 1 August, never on 1 March.
+    expect(FeeDues::rows($enrolment))->toBe([['TUI', '2026-08-01..2027-02-28', 7, 'Nu. 98,000.00', '2026-08-01', '2026-08-15']]);
+});
+
+it('charges the admission fee once per student, and the development fee once each year', function (): void {
+    ['section' => $section, 'year' => $year] = FeeDues::school(prices: ['ADM' => 5_000, 'DEV' => 3_000]);
+    $first = FeeEnrolments::enrol($section);
+    FeeDues::generate($first, '2026-03-05');
+
+    // The next year, with its calendar and prices (its first draft copies this year's); the student moves up.
+    $next = AcademicYear::factory()->create(['name' => '2027', 'starts_on' => '2027-03-01', 'ends_on' => '2027-12-15']);
+    app(CreateFeeCalendar::class)->handle($next, null);
+    $draft = app(StartScheduleDraft::class)->handle($next)->load(['lines', 'terms']);
+    $lines = array_map(fn (array $line): array => ['head_id' => $line['head_id'], 'class_id' => $line['class_id'], 'amount' => $line['amount']], $draft->priceLines());
+    app(PublishSchedule::class)->handle($draft, CarbonImmutable::parse('2027-03-01'), $lines, $draft->rates());
+    $first->forceFill(['status' => EnrolmentStatus::Completed, 'left_on' => '2026-12-15'])->save();
+    $second = app(EnrolStudent::class)->handle($first->student, sectionIn($next, SchoolClass::query()->where('name', 'V')->sole(), 'B'), CarbonImmutable::parse('2027-03-01'));
+
+    FeeDues::generate($second, '2027-03-05');
+
+    expect(array_column(FeeDues::rows($first), 0))->toBe(['TUI', 'ADM', 'DEV'])
+        ->and(array_column(FeeDues::rows($second), 0))->toBe(['TUI', 'DEV'])
+        ->and(Enrolment::query()->count())->toBe(2);
+});
+
+it('blocks closing a month while a charge of it is still to be generated', function (): void {
+    ['section' => $section] = FeeDues::school();
+    $enrolment = FeeEnrolments::enrol($section);
+    FeeEnrolments::enrol($section, 'Karma');
+    $check = fn (string $month) => app(FeesCloseChecks::class)->forMonth(CarbonImmutable::parse($month))[0];
+
+    // March: both students' tuition (one has no fee enrolment yet: the defaults count) is waiting.
+    expect([$check('2026-03-01')->passed, $check('2026-03-01')->blocks, $check('2026-03-01')->message])
+        ->toBe([false, true, trans_choice('fees.close.dues_waiting', 2, ['count' => 2])]);
+
+    FeeDues::generate($enrolment, '2026-03-31');
+    expect($check('2026-03-01')->message)->toBe(trans_choice('fees.close.dues_waiting', 1, ['count' => 1]));
+    FeeDues::generate(Enrolment::query()->where('id', '!=', $enrolment->id)->sole(), '2026-03-31');
+
+    // Generated: March passes. A month no instalment is issued in has nothing waiting either.
+    expect($check('2026-03-01')->passed)->toBeTrue()
+        ->and($check('2026-03-01')->message)->toBeNull()
+        ->and($check('2027-04-01')->passed)->toBeTrue();
+});
+
+it('ties Fees receivable per student to their outstanding charges, both ways', function (): void {
+    ChecksBooksAfterEach::leaveUnchecked('a receivable line with no charge behind it, on purpose');
+    ['section' => $section] = FeeDues::school();
+    $enrolment = FeeEnrolments::enrol($section);
+    FeeDues::generate($enrolment, '2026-03-01');
+    $check = fn (): array => array_map(fn (Finding $finding): string => $finding->message, app(FeesSubledgerChecks::class)->checks()[0]->run());
+    expect($check())->toBe([]);
+
+    // A receivable line for a student with no charge, and one more for a student who has charges: both found.
+    $stranger = (string) Str::uuid7();
+    Postings::post(Postings::charge($stranger, 100, '2026-03-15'));
+    Postings::post(Postings::charge($enrolment->student_id, 100, '2026-03-15'));
+
+    expect($check())->toEqualCanonicalizing([
+        __('fees.verify.receivable_differs', ['student' => $enrolment->student_id, 'outstanding' => 'Nu. 14,000.00', 'balance' => 'Nu. 14,001.00']),
+        __('fees.verify.receivable_differs', ['student' => $stranger, 'outstanding' => 'Nu. 0.00', 'balance' => 'Nu. 1.00']),
+    ]);
+});

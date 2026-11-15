@@ -1,0 +1,92 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Fees\Models;
+
+use App\Modules\Fees\ChargeSource;
+use App\Modules\Fees\Database\Factories\FeeChargeFactory;
+use App\Modules\Fees\FeeBasis;
+use App\Modules\People\Models\Enrolment;
+use App\Platform\Database\Classified;
+use App\Platform\Database\DataClass;
+use App\Platform\Money\Money;
+use App\Platform\Money\MoneyCast;
+use App\Platform\Tenancy\BelongsToSchool;
+use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Attributes\UseFactory;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+
+/**
+ * What a student is charged (design 3.6): one head, for one enrolment, from a source (ChargeSource), covering its
+ * months (both null for a charge with no months) and counting them (`months`: a plan charge's; null for a once
+ * charge, which is the head's whole price, D21), priced from a calendar row and a schedule line, with its unit and
+ * whole amounts and the days it is issued and due. Insert-only (a Fact): never changed or removed, so it is not
+ * Auditable; its journal (P1, `fees.charge`, its id, `issued`) is its record. What is still owed on it is computed
+ * (Queries\Outstanding), never stored. Written by GenerateDues (C5b).
+ *
+ * @property string $id
+ * @property string $school_id
+ * @property string $student_id
+ * @property string $enrolment_id
+ * @property string $fee_head_id
+ * @property ChargeSource $source
+ * @property FeeBasis $basis
+ * @property CarbonImmutable|null $covers_from a first of month
+ * @property CarbonImmutable|null $covers_to a last of month
+ * @property int|null $months
+ * @property string|null $fee_plan_instalment_id
+ * @property string|null $fee_schedule_line_id
+ * @property Money|null $unit_amount
+ * @property Money $amount
+ * @property CarbonImmutable $issued_on
+ * @property CarbonImmutable $due_on
+ * @property string $description
+ * @property string|null $origin_type
+ * @property string|null $origin_id
+ * @property-read FeeHead $head
+ * @property-read Enrolment $enrolment
+ */
+#[Fillable(['student_id', 'enrolment_id', 'fee_head_id', 'source', 'basis', 'covers_from', 'covers_to', 'months', 'fee_plan_instalment_id', 'fee_schedule_line_id', 'unit_amount', 'amount', 'issued_on', 'due_on', 'description', 'origin_type', 'origin_id'])]
+#[Classified(DataClass::Fact)]
+#[UseFactory(FeeChargeFactory::class)]
+class FeeCharge extends Model
+{
+    /** @use HasFactory<FeeChargeFactory> */
+    use BelongsToSchool, HasFactory;
+
+    protected $table = 'fee_charges';
+
+    /** @return BelongsTo<FeeHead, $this> */
+    public function head(): BelongsTo
+    {
+        return $this->belongsTo(FeeHead::class, 'fee_head_id');
+    }
+
+    /** @return BelongsTo<Enrolment, $this> */
+    public function enrolment(): BelongsTo
+    {
+        return $this->belongsTo(Enrolment::class);
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    protected function casts(): array
+    {
+        return [
+            'source' => ChargeSource::class,
+            'basis' => FeeBasis::class,
+            'covers_from' => 'immutable_date',
+            'covers_to' => 'immutable_date',
+            'months' => 'integer',
+            'unit_amount' => MoneyCast::class,
+            'amount' => MoneyCast::class,
+            'issued_on' => 'immutable_date',
+            'due_on' => 'immutable_date',
+        ];
+    }
+}

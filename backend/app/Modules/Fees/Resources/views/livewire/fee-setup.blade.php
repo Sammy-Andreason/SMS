@@ -37,7 +37,13 @@
         @endif
 
         <section class="ui-panel flex flex-col gap-3" aria-labelledby="fee-setup-students">
-            <h2 id="fee-setup-students" class="m-0 text-[18px]">{{ __('fees.setup.students', ['section' => $sectionModel->label()]) }}</h2>
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <h2 id="fee-setup-students" class="m-0 text-[18px]">{{ __('fees.setup.students', ['section' => $sectionModel->label()]) }}</h2>
+                @if ($hasCalendar && $rows !== [])
+                    <button type="button" class="ui-btn" wire:click="generateNow" wire:loading.attr="disabled" wire:target="generateNow"
+                        title="{{ __('fees.setup.generate_now_hint') }}">{{ __('fees.setup.generate_now') }}</button>
+                @endif
+            </div>
             @if ($rows === [])
                 <p class="m-0 text-muted">{{ __($defaultsOnly ? 'fees.setup.none_on_defaults' : 'fees.setup.no_students') }}</p>
             @else

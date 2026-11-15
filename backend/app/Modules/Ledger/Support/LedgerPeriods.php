@@ -17,9 +17,11 @@ final readonly class LedgerPeriods implements Periods
         return PeriodQueries::periodOn($date)?->status === PeriodStatus::Open;
     }
 
-    public function earliestOpenDate(): ?CarbonImmutable
+    public function earliestOpenDate(?CarbonImmutable $onOrAfter = null): ?CarbonImmutable
     {
-        return PeriodQueries::earliestOpen()?->starts_on;
+        $first = PeriodQueries::earliestOpen($onOrAfter)?->starts_on;
+
+        return $first === null || $onOrAfter === null ? $first : max($first, CarbonImmutable::parse($onOrAfter->toDateString()));
     }
 
     public function fiscalYearName(CarbonImmutable $date): string

@@ -190,7 +190,8 @@ final class BlueprintMacros
         });
 
         // One row's date range may not overlap another row's of the same school, or of the same school and $keys
-        // (needs the btree_gist extension). A null end is open-ended.
+        // (needs the btree_gist extension). A null end is open-ended. With $where (a condition on the row, written in
+        // the migration), only the rows meeting it are compared: a partial exclusion constraint.
         PostgresGrammar::macro('compileNoOverlappingDates', function (Blueprint $blueprint, Fluent $command): array {
             /** @var PostgresGrammar $this */
             $range = "daterange({$this->wrap($command->string('start')->toString())}, {$this->wrap($command->string('end')->toString())}, '[]')";
@@ -198,8 +199,10 @@ final class BlueprintMacros
             foreach ((array) $command->get('keys') as $key) {
                 $keys .= ', '.$this->wrap(is_string($key) ? $key : throw new InvalidArgumentException('Overlap keys must be column names.')).' with =';
             }
+            $where = $command->get('where');
+            $partial = is_string($where) ? " where ({$where})" : '';
 
-            return ["alter table {$this->wrapTable($blueprint)} add constraint {$this->wrap($blueprint->getTable().'_no_overlap')} exclude using gist (school_id with ={$keys}, {$range} with &&)"];
+            return ["alter table {$this->wrapTable($blueprint)} add constraint {$this->wrap($blueprint->getTable().'_no_overlap')} exclude using gist (school_id with ={$keys}, {$range} with &&){$partial}"];
         });
 
         // A row points at two parents that must agree on $columns (an enrolment placement's enrolment and section
@@ -593,10 +596,11 @@ final class BlueprintMacros
             $this->addCommand('dropCheckConstraint', ['constraint' => $name]);
         });
 
-        // Rows of one school (and of the same $keys, when given) may not have overlapping [start, end] dates.
-        Blueprint::macro('noOverlappingDates', function (string $start, string $end, array $keys = []): void {
+        // Rows of one school (and of the same $keys, when given; of those meeting $where, when given) may not have
+        // overlapping [start, end] dates.
+        Blueprint::macro('noOverlappingDates', function (string $start, string $end, array $keys = [], ?string $where = null): void {
             /** @var Blueprint $this */
-            $this->addCommand('noOverlappingDates', ['start' => $start, 'end' => $end, 'keys' => $keys]);
+            $this->addCommand('noOverlappingDates', ['start' => $start, 'end' => $end, 'keys' => $keys, 'where' => $where]);
         });
 
         // Each row's $first parent (in $firstTable) and $second parent (in $secondTable) must have equal $columns,

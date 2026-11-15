@@ -46,7 +46,8 @@ use Carbon\CarbonImmutable;
  *   3.7: those already at the school paid them in the old books). Priced, and for a selected head assigned, in that
  *   first billable month: a once head priced or assigned only later is not charged that year. A once charge has no
  *   months (ExpectedCharge says why) and covers the billable period.
- * - The dates: ChargeDates (D53).
+ * - The dates: ChargeDates (D53), then never before the first month the charge covers, and due no earlier than issued
+ *   (ruling C5a M2; charge()).
  *
  * $existing holds every charge of the enrolment and every admission charge of the student (ExistingCharge); any
  * charge of a once head, whatever its source, stands for it. $heads leaves out archived heads; ad hoc heads in it
@@ -237,9 +238,16 @@ final class ExpectedCharges
         return $charges;
     }
 
+    /**
+     * The charge, issued no earlier than the first day of the first month it covers (ruling C5a M2): so no fee
+     * income is dated before fees start or before the student's first month billed, and a month billed ahead (a
+     * January row issued in December, D3) is issued on its own first day. Due no earlier than it is issued.
+     */
     private static function charge(HeadFacts $head, MonthRange $covers, ?int $months, InstalmentFacts $instalment, PricedLine $price, Money $amount, ChargeDates $dates): ExpectedCharge
     {
-        return new ExpectedCharge($head->id, $head->basis, $covers->first, $covers->coversTo(), $months, $instalment->id, $price->lineId, $price->amount, $amount, $dates->issuedOn, $dates->dueOn);
+        $issuedOn = max($dates->issuedOn, $covers->first);
+
+        return new ExpectedCharge($head->id, $head->basis, $covers->first, $covers->coversTo(), $months, $instalment->id, $price->lineId, $price->amount, $amount, $issuedOn, max($dates->dueOn, $issuedOn));
     }
 
     /** Whether $month falls from $from to $to, both included; a null $to is open-ended. */

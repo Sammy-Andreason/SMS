@@ -27,6 +27,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
 use Tests\Support\ActsInSchool;
+use Tests\Support\FeeDues;
 use Tests\Support\FeeEnrolments;
 
 beforeEach(function (): void {
@@ -274,4 +275,24 @@ it('refuses a fee enrolment for a void enrolment', function (): void {
 
     expect(refusedWith(fn () => app(EnsureFeeEnrolment::class)->handle($enrolment)))->toBe('enrolment|fees.enrolment.void')
         ->and(FeeEnrolment::query()->count())->toBe(0);
+});
+
+it('refuses a plan change from a month already charged (D6), and charges the new plan after the save', function (): void {
+    ['section' => $section] = FeeDues::school();
+    $enrolment = FeeEnrolments::enrol($section);
+    Carbon::setTestNow('2026-03-02 10:00:00');
+    FeeDues::generate($enrolment, '2026-03-01');
+
+    // March is charged on the monthly plan: the plan can change from April, not from March, alone or in a batch.
+    expect(refusedWith(fn () => app(SetFeePlan::class)->handle($enrolment, FeePlan::HalfYearly, month('2026-03-01'))))->toBe('from_month|fees.enrolment.month_charged')
+        ->and(refusedWith(fn () => app(SetPlanForMany::class)->handle([$enrolment->id], FeePlan::HalfYearly, month('2026-03-01'))))->toBe('from_month|fees.setup.month_charged_for')
+        ->and(FeeEnrolments::plans(FeeEnrolment::query()->sole()))->toBe([['2026-03-01', 'monthly']]);
+
+    // From April: saved, then generated after the commit, as of today: the half-yearly instalment covering March to
+    // August charges April to August.
+    Carbon::setTestNow('2026-04-02 10:00:00');
+    app(SetFeePlan::class)->handle($enrolment, FeePlan::HalfYearly, month('2026-04-01'));
+
+    expect(FeeEnrolments::plans(FeeEnrolment::query()->sole()))->toBe([['2026-03-01', 'monthly'], ['2026-04-01', 'half_yearly']])
+        ->and(array_map(fn (array $row): array => [$row[1], $row[2]], FeeDues::rows($enrolment)))->toBe([['2026-03-01..2026-03-31', 1], ['2026-04-01..2026-08-31', 5]]);
 });
