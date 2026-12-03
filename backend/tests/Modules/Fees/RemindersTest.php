@@ -45,8 +45,10 @@ use App\Platform\Tenancy\Models\School;
 use App\Platform\Tenancy\SchoolClock;
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Queue\TimeoutExceededException;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Tests\Support\ActsInSchool;
 use Tests\Support\FeeCancellations;
 use Tests\Support\FeeConcessions;
@@ -561,4 +563,32 @@ it('audits a timed-out run with the counts it had reached (review M12)', functio
     expect($events)->toHaveCount(1)
         ->and($events[0]?->after)->toMatchArray(['as_of' => '2026-03-13', 'sent' => 12, 'error' => TimeoutExceededException::class])
         ->and(SendFeeRemindersJob::$progress)->toBeNull();
+});
+
+it('never has two guardians marked primary to pick between: the database keeps one per student (C13 review N3)', function (): void {
+    ['pema' => $pema] = rmSchool();
+    $mother = Guardian::factory()->create(['phone' => '+97517000008']);
+
+    // rmSchool's father is Pema's primary guardian; a second primary is refused, so the pick is never a toss-up.
+    expect(fn () => GuardianStudent::factory()->create(['guardian_id' => $mother->id, 'student_id' => $pema->student_id, 'role' => GuardianRole::Mother, 'is_primary' => true]))
+        ->toThrow(UniqueConstraintViolationException::class);
+    GuardianStudent::factory()->create(['guardian_id' => $mother->id, 'student_id' => $pema->student_id, 'role' => GuardianRole::Mother, 'is_primary' => false]);
+    expect(ReminderRecipient::forStudents([$pema->student_id])[$pema->student_id]->phone)->toBe('+97517000001');
+});
+
+it('reads who waits to be settled once per run, not once per student (C13 review N2)', function (): void {
+    ['section' => $section] = rmSchool();
+    foreach (['Karma', 'Dawa'] as $name) {
+        $enrolment = FeeEnrolments::enrol($section, $name);
+        FeeDues::generate($enrolment, '2026-03-01');
+        rmGuardian($enrolment, GuardianRole::Father, '+9751700000'.strlen($name));
+    }
+    $leaverReads = 0;
+    DB::listen(function ($query) use (&$leaverReads): void {
+        $leaverReads += str_contains($query->sql, "enrolments.left_on) + interval '1 month'") ? 1 : 0;
+    });
+
+    // Three students owed their first step on 13 March: three SMS, and the leavers read once.
+    expect(rmRun('2026-03-13')['sent'])->toBe(3)
+        ->and($leaverReads)->toBe(1);
 });

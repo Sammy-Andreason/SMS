@@ -25,6 +25,14 @@ interface Periods
     public function fiscalYearName(CarbonImmutable $date): string;
 
     /**
+     * The first and last day of the financial year named $name (`2027`, `2027-28`), or null when the books have none
+     * by that name (C14: the receipt register reads a year's receipts by their entry dates). A plain read.
+     *
+     * @return array{CarbonImmutable, CarbonImmutable}|null
+     */
+    public function fiscalYearRange(string $name): ?array;
+
+    /**
      * Holds the month of $date FOR SHARE until the transaction ends, so it cannot be closed under the caller, and
      * returns its financial year's name. An Action that numbers its own document calls this before it takes that
      * number, so the period is locked before any counter (design 5.5, steps 7 and 8); the Poster takes the same lock.

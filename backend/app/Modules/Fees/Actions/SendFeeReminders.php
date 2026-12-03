@@ -7,6 +7,7 @@ namespace App\Modules\Fees\Actions;
 use App\Modules\Fees\Calculation\ReminderSchedule;
 use App\Modules\Fees\Models\FeeReminder;
 use App\Modules\Fees\Queries\FeeEnrolmentLocks;
+use App\Modules\Fees\Queries\NeedsAttention;
 use App\Modules\Fees\Queries\ReminderClaims;
 use App\Modules\Fees\Queries\StudentsInArrears;
 use App\Modules\Fees\ReminderOutcome;
@@ -52,8 +53,6 @@ use Throwable;
  */
 final readonly class SendFeeReminders
 {
-    public const string AUDIT = 'fees.reminder.run';
-
     public function __construct(
         private Notifier $notifier,
         private ReminderSettings $reminders,
@@ -74,14 +73,17 @@ final readonly class SendFeeReminders
             return $counts;
         }
 
-        $arrears = StudentsInArrears::withReminders($today);
+        // Who waits to be settled, read once for the run (C13 review N2): each student's re-read under its claim uses
+        // it too (see remind()).
+        $waiting = NeedsAttention::awaitingSettlement();
+        $arrears = StudentsInArrears::withReminders($today, null, $waiting);
         $due = $this->due($today, $arrears);
         $counts['in_arrears'] = count($arrears);
         $counts['due'] = count($due);
 
         foreach ($due as $one) {
             try {
-                $outcome = $this->remind($one->studentId, $today);
+                $outcome = $this->remind($one->studentId, $today, $waiting);
             } catch (Throwable $e) {
                 report($e);
                 $outcome = ReminderOutcome::Failed;
@@ -97,7 +99,7 @@ final readonly class SendFeeReminders
             }
         }
 
-        $this->audit->record(self::AUDIT, after: $counts);
+        $this->audit->record(ReminderOutcome::RUN_AUDIT, after: $counts);
 
         return $counts;
     }
@@ -139,13 +141,21 @@ final readonly class SendFeeReminders
         return ReminderText::render($this->reminders->template(), $one->amount, $firstName, $one->since, $today, $this->settings->string(PlatformSettings::SHORT_NAME));
     }
 
-    /** One student's reminder in its own transaction: what it came to, or null when it was not owed after all. */
-    private function remind(string $studentId, CarbonImmutable $today): ?ReminderOutcome
+    /**
+     * One student's reminder in its own transaction: what it came to, or null when it was not owed after all. The
+     * arrears are read again under the claim (a payment, a request or another run since the list was read), but who
+     * waits to be settled is the run's $waiting (C13 review N2): it changes only when a student leaves or comes back,
+     * and the rule it serves (no reminder while a settlement is due to cancel part of the charges) is a courtesy the
+     * run's own reading of it keeps; the money owed is still read afresh.
+     *
+     * @param  list<string>  $waiting
+     */
+    private function remind(string $studentId, CarbonImmutable $today, array $waiting): ?ReminderOutcome
     {
-        return Transactions::run(function () use ($studentId, $today): ?ReminderOutcome {
+        return Transactions::run(function () use ($studentId, $today, $waiting): ?ReminderOutcome {
             ReminderClaims::claim($studentId, $today);
             // Read again under the claim: paid, a request made, or written by another run, since the list was read.
-            $one = $this->due($today, StudentsInArrears::withReminders($today, [$studentId]))[0] ?? null;
+            $one = $this->due($today, StudentsInArrears::withReminders($today, [$studentId], $waiting))[0] ?? null;
             if ($one === null) {
                 return null;
             }

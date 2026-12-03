@@ -64,4 +64,37 @@ final class NumberFormat
 
         return $formatted;
     }
+
+    /**
+     * A PostgreSQL regular expression that a number made by apply($pattern, n, $tokens) matches whole, its one group
+     * being n's digits (C14: the receipt register reads each number's place from its text). The tokens are given
+     * literally, so a number of another scope does not match; a number made in another pattern does not either.
+     *
+     * @param  array<string, string>  $tokens
+     */
+    public static function sequencePattern(string $pattern, array $tokens): string
+    {
+        $parts = preg_split('/(\{[^{}]+\})/', $pattern, -1, PREG_SPLIT_DELIM_CAPTURE | PREG_SPLIT_NO_EMPTY);
+        if ($parts === false) {
+            throw new InvalidArgumentException("The number pattern [{$pattern}] could not be read.");
+        }
+
+        $regex = '';
+        foreach ($parts as $part) {
+            $name = preg_match('/^\{([^{}]+)\}$/', $part, $match) === 1 ? $match[1] : null;
+            $regex .= match (true) {
+                $name === null => self::literal($part),
+                preg_match('/^0+$/', $name) === 1 => '([0-9]+)',
+                default => self::literal($tokens[$name] ?? throw new InvalidArgumentException("The number pattern [{$pattern}] uses {{$name}}, which was not given.")),
+            };
+        }
+
+        return '^'.$regex.'$';
+    }
+
+    /** $text with every character a PostgreSQL regular expression gives a meaning escaped. */
+    private static function literal(string $text): string
+    {
+        return (string) preg_replace_callback('/[\\\\.^$|?*+()\\[\\]{}\\-]/', fn (array $match): string => '\\'.$match[0], $text);
+    }
 }

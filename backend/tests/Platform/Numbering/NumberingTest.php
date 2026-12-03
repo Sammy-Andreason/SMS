@@ -103,6 +103,40 @@ it('formats a number from the pattern', function (): void {
         ->and(NumberFormat::apply('RF-{000}', 12345, []))->toBe('RF-12345');
 });
 
+it('reads a number\'s place back from its text, in PostgreSQL, for one scope (C14: the receipt register)', function (): void {
+    $read = fn (string $pattern, string $number, string $fy = '2027-28'): ?int => (fn (mixed $seq): ?int => is_int($seq) ? $seq : null)(
+        DB::scalar('select (substring(?::text from ?::text))::int', [$number, NumberFormat::sequencePattern($pattern, ['FY' => $fy])]));
+
+    expect(NumberFormat::sequencePattern('RCT-{FY}-{000000}', ['FY' => '2027-28']))->toBe('^RCT\\-2027\\-28\\-([0-9]+)$')
+        ->and($read('RCT-{FY}-{000000}', NumberFormat::apply('RCT-{FY}-{000000}', 123, ['FY' => '2027-28'])))->toBe(123)
+        // Every character a regex gives a meaning is taken literally, and the number may be wider than its run.
+        ->and($read('R.(x)+[{FY}]*?^$|\\{00}', 'R.(x)+[2027-28]*?^$|\\12345'))->toBe(12345)
+        ->and($read('R.{FY}/{00}', 'RX2027-28/01'))->toBeNull()
+        // Another scope's number, another pattern's, a part only: not this scope's.
+        ->and($read('RCT-{FY}-{000000}', 'RCT-2028-000001'))->toBeNull()
+        ->and($read('RCT-{FY}-{000000}', 'R/2027-28/0001'))->toBeNull()
+        ->and($read('RCT-{FY}-{000000}', 'XRCT-2027-28-000001'))->toBeNull()
+        ->and($read('RCT-{FY}-{000000}', 'RCT-2027-28-000001-2'))->toBeNull()
+        ->and(fn () => NumberFormat::sequencePattern('RCT-{SCHOOL}-{000000}', ['FY' => '2027']))->toThrow(InvalidArgumentException::class);
+});
+
+it('says how many numbers a counter issued in a scope, and its scopes', function (): void {
+    $school = School::factory()->create();
+    Numbers::next($school, 'fees.receipt', '2027');
+    Numbers::next($school, 'fees.receipt', '2027');
+    Numbers::next($school, 'fees.receipt', '2026');
+
+    inSchool($school, function (): void {
+        $numbering = app(Numbering::class);
+        expect($numbering->issued('fees.receipt', '2027'))->toBe(2)
+            ->and($numbering->issued('fees.receipt', '2026'))->toBe(1)
+            ->and($numbering->issued('fees.receipt', '2028'))->toBe(0)
+            ->and($numbering->issued('ledger.journal', '2027'))->toBe(0)
+            ->and($numbering->scopes('fees.receipt'))->toBe(['2026', '2027'])
+            ->and($numbering->scopes('ledger.journal'))->toBe([]);
+    });
+});
+
 it('refuses a pattern it cannot fill whole', function (string $pattern, int $number): void {
     expect(fn () => NumberFormat::apply($pattern, $number, ['FY' => '2027']))->toThrow(InvalidArgumentException::class);
 })->with([

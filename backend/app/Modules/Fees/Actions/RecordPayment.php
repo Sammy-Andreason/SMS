@@ -22,6 +22,7 @@ use App\Modules\Fees\Queries\DuplicateReference;
 use App\Modules\Fees\Queries\FeeEnrolmentLocks;
 use App\Modules\Fees\Queries\Outstanding;
 use App\Modules\Fees\Support\DepositAccounts;
+use App\Modules\Fees\Support\ReceiptNumbers;
 use App\Modules\Ledger\Contracts\BooksSetup;
 use App\Modules\Ledger\Contracts\Periods;
 use App\Modules\Ledger\Contracts\Poster;
@@ -65,12 +66,6 @@ use Illuminate\Database\QueryException;
 final readonly class RecordPayment
 {
     public const string AUDIT = 'fees.payment.recorded';
-
-    /** The receipts' counter (Numbering), per financial year. */
-    public const string RECEIPT_COUNTER = 'receipt';
-
-    /** The receipt number format setting (D28). */
-    public const string RECEIPT_FORMAT = 'fees.receipt.format';
 
     /** A bank date in a closed month, without "post on today's date instead" (D19). */
     public const string PERIOD_CLOSED = 'fees.payment.period_closed';
@@ -137,7 +132,7 @@ final readonly class RecordPayment
         }
 
         [$entryDate, $year] = $this->lockEntryMonth($payment);
-        $receiptNo = $this->numbering->formatted(self::RECEIPT_COUNTER, self::RECEIPT_FORMAT, $year)->number;
+        $receiptNo = $this->numbering->formatted(ReceiptNumbers::COUNTER, ReceiptNumbers::FORMAT, $year)->number;
 
         $record = new FeePayment([
             'receipt_no' => $receiptNo,

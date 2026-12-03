@@ -59,4 +59,26 @@ final readonly class Numbering
 
         return new DocumentNumber($sequence, NumberFormat::apply($this->settings->string($formatSettingKey), $sequence, ['FY' => $scope]));
     }
+
+    /**
+     * How many numbers $counterKey has handed out in $scope (a financial year): its last number, nothing when none.
+     * A plain read, no lock: what a register proves itself whole against (C14), since a number is never given twice
+     * and a rollback gives it back.
+     */
+    public function issued(string $counterKey, string $scope): int
+    {
+        $next = DB::table('document_counters')->where('counter_key', $counterKey)->where('scope', $scope)->value('next_value');
+
+        return is_int($next) ? $next - 1 : 0;
+    }
+
+    /**
+     * The scopes (financial years) $counterKey has handed out numbers in, in their order (a plain read).
+     *
+     * @return list<string>
+     */
+    public function scopes(string $counterKey): array
+    {
+        return array_values(array_filter(DB::table('document_counters')->where('counter_key', $counterKey)->orderBy('scope')->pluck('scope')->all(), is_string(...)));
+    }
 }

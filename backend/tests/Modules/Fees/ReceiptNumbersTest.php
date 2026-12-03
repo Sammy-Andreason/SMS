@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-use App\Modules\Fees\Actions\RecordPayment;
+use App\Modules\Fees\Support\ReceiptNumbers;
 use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Platform\Settings\Models\SchoolSetting;
@@ -38,7 +38,7 @@ it('receipt numbers are gapless per financial year', function (): void {
     $numbers[] = FeePayments::record([[$s, 1]], on: '2026-12-15', ref: 'MB-5')->receipt_no;
 
     // The school's own format (fees.receipt.format), from the next number on.
-    SchoolSetting::query()->create(['key' => RecordPayment::RECEIPT_FORMAT, 'value' => 'R/{FY}/{0000}']);
+    SchoolSetting::query()->create(['key' => ReceiptNumbers::FORMAT, 'value' => 'R/{FY}/{0000}']);
     $numbers[] = FeePayments::record([[$s, 1]], on: '2027-01-03', ref: 'MB-6')->receipt_no;
 
     expect($numbers)->toBe(['RCT-2026-000001', 'RCT-2026-000002', 'RCT-2027-000001', 'RCT-2026-000003', 'R/2027/0002']);

@@ -16,12 +16,10 @@ use App\Modules\Fees\Posting\RefundPaid;
 use App\Modules\Fees\RefundStatus;
 use App\Modules\Ledger\Contracts\PartyBalances;
 use App\Modules\Ledger\Contracts\PartyKind;
-use App\Modules\Ledger\Contracts\SourceJournals;
 use App\Modules\People\Models\Student;
 use App\Platform\Money\Money;
 use App\Platform\Tenancy\SchoolClock;
 use Carbon\CarbonImmutable;
-use Illuminate\Support\Facades\Log;
 
 /**
  * A student's fee statement (design 8.1; C12): every fee row of the student's, in the order of the days their journals
@@ -47,6 +45,9 @@ use Illuminate\Support\Facades\Log;
  */
 final class StudentStatement
 {
+    /** What is logged for a void the books give no reversal day for (review M10): it is dated the day voided. */
+    public const string NO_REVERSAL = 'The fee statement found no reversal journal for a void; it is dated the day voided, and the tie-out will differ.';
+
     public static function for(Student $student, ?CarbonImmutable $from, ?CarbonImmutable $to): Statement
     {
         $clock = app(SchoolClock::class);
@@ -74,25 +75,35 @@ final class StudentStatement
         }
 
         $lines = FeePaymentLine::query()->where('student_id', $student->id)->with('payment:id,receipt_no,entry_date,voided_at')->get(['id', 'fee_payment_id', 'amount']);
-        $voided = array_values($lines->filter(fn (FeePaymentLine $line): bool => $line->payment->voided_at !== null)->map(fn (FeePaymentLine $line): string => $line->fee_payment_id)->unique()->all());
-        $voidDays = $voided === [] ? [] : app(SourceJournals::class)->entryDates(PaymentRecorded::SOURCE_TYPE, $voided, 'voided');
+        $voided = [];
+        foreach ($lines as $line) {
+            if ($line->payment->voided_at !== null) {
+                $voided[$line->fee_payment_id] = $line->payment->voided_at;
+            }
+        }
+        $voidDays = ReversalDays::of(PaymentRecorded::SOURCE_TYPE, $voided, self::NO_REVERSAL);
         foreach ($lines as $line) {
             $payment = $line->payment;
             $entries[] = StatementEntry::credit($payment->entry_date, 'payment', (string) __('fees.statement.row.payment', ['receipt' => $payment->receipt_no]), $payment->receipt_no, $line->amount, $line->id);
             if ($payment->voided_at !== null) {
-                $entries[] = StatementEntry::debit($voidDays[$payment->id] ?? self::voidedOn(PaymentRecorded::SOURCE_TYPE, $payment->id, $payment->voided_at), 'payment_voided', (string) __('fees.statement.row.payment_voided', ['receipt' => $payment->receipt_no]), $payment->receipt_no, $line->amount, $line->id);
+                $entries[] = StatementEntry::debit($voidDays[$payment->id], 'payment_voided', (string) __('fees.statement.row.payment_voided', ['receipt' => $payment->receipt_no]), $payment->receipt_no, $line->amount, $line->id);
             }
         }
 
         $refunds = FeeRefund::query()->where('student_id', $student->id)->get(['id', 'amount', 'status', 'voucher_no', 'paid_on', 'submitted_at', 'voided_at']);
-        $voidedPaid = array_values(array_map(strval(...), $refunds->filter(fn (FeeRefund $refund): bool => $refund->status === RefundStatus::Void && $refund->paid_on !== null)->modelKeys()));
-        $refundVoidDays = $voidedPaid === [] ? [] : app(SourceJournals::class)->entryDates(RefundPaid::SOURCE_TYPE, $voidedPaid, 'voided');
+        $voidedPaid = [];
+        foreach ($refunds as $refund) {
+            if ($refund->status === RefundStatus::Void && $refund->paid_on !== null) {
+                $voidedPaid[$refund->id] = $refund->voided_at ?? $clock->now();
+            }
+        }
+        $refundVoidDays = ReversalDays::of(RefundPaid::SOURCE_TYPE, $voidedPaid, self::NO_REVERSAL);
         $held = Money::zero();
         foreach ($refunds as $refund) {
             if ($refund->paid_on !== null) {
                 $entries[] = StatementEntry::debit($refund->paid_on, 'refund_paid', (string) __('fees.statement.row.refund_paid', ['voucher' => (string) $refund->voucher_no]), $refund->voucher_no, $refund->amount, $refund->id);
                 if ($refund->status === RefundStatus::Void) {
-                    $entries[] = StatementEntry::credit($refundVoidDays[$refund->id] ?? self::voidedOn(RefundPaid::SOURCE_TYPE, $refund->id, $refund->voided_at ?? $clock->now()), 'refund_voided', (string) __('fees.statement.row.refund_voided', ['voucher' => (string) $refund->voucher_no]), $refund->voucher_no, $refund->amount, $refund->id);
+                    $entries[] = StatementEntry::credit($refundVoidDays[$refund->id], 'refund_voided', (string) __('fees.statement.row.refund_voided', ['voucher' => (string) $refund->voucher_no]), $refund->voucher_no, $refund->amount, $refund->id);
                 }
             } elseif (in_array($refund->status, [RefundStatus::Submitted, RefundStatus::Approved], true)) {
                 $day = $clock->local($refund->submitted_at ?? $clock->now());
@@ -128,13 +139,5 @@ final class StudentStatement
 
         return new Statement($student, $from, $to, $opening, $rows, $balance, $receivable, $advance, $ledger, $balance->minusAllowingNegative($ledger),
             $current ? $held : null, $current ? $advance->minusAllowingNegative($held) : null);
-    }
-
-    /** The day a void is dated when the books give no reversal day for it: the day voided, with a warning (review M10). */
-    private static function voidedOn(string $sourceType, string $id, CarbonImmutable $voidedAt): CarbonImmutable
-    {
-        Log::warning('The fee statement found no reversal journal for a void; it is dated the day voided, and the tie-out will differ.', ['source_type' => $sourceType, 'source_id' => $id]);
-
-        return app(SchoolClock::class)->local($voidedAt);
     }
 }

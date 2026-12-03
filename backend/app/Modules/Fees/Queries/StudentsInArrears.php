@@ -49,11 +49,14 @@ final class StudentsInArrears
      * on(), each with what its reminders so far say (the sender's and the preview's one read, review M7: the reminders
      * are read only for these students, by the unique index): the day of the last reminder that took a step for
      * this oldest due day, the day of the last SMS sent for any charge, and whether a reminder was written today.
+     * $waiting is who waits to be settled (NeedsAttention::awaitingSettlement()), when the caller read it already: a
+     * run reads it once and passes it to each student's re-read (C13 review N2); null reads it here.
      *
      * @param  list<string>|null  $studentIds
+     * @param  list<string>|null  $waiting
      * @return array<string, array{amount: Money, since: CarbonImmutable, lastTaken: CarbonImmutable|null, lastSent: CarbonImmutable|null, doneToday: bool}>
      */
-    public static function withReminders(CarbonImmutable $today, ?array $studentIds = null): array
+    public static function withReminders(CarbonImmutable $today, ?array $studentIds = null, ?array $waiting = null): array
     {
         $taking = array_map(fn (ReminderOutcome $outcome): string => $outcome->value, ReminderOutcome::taking());
         $marks = implode(', ', array_fill(0, count($taking), '?'));
@@ -66,7 +69,7 @@ final class StudentsInArrears
             ->selectRaw('exists (select 1 from fee_reminders r where r.student_id = a.student_id and r.reminder_date = ?) as done_today', [$day])
             ->orderBy('a.student_id')->get();
 
-        $waiting = $rows->isEmpty() ? [] : array_flip(NeedsAttention::awaitingSettlement($studentIds));
+        $waiting = $rows->isEmpty() ? [] : array_flip($waiting ?? NeedsAttention::awaitingSettlement($studentIds));
         $arrears = [];
         foreach ($rows as $row) {
             /** @var object{student_id: string, amount: int|string, since: string, last_taken: string|null, last_sent: string|null, done_today: bool} $row */

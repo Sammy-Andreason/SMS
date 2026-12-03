@@ -3,7 +3,15 @@
 declare(strict_types=1);
 
 use App\Modules\Fees\FeesServiceProvider;
+use App\Modules\Fees\Reports\CollectionsByPeriod;
+use App\Modules\Fees\Reports\ConcessionsRefundsWriteOffs;
+use App\Modules\Fees\Reports\DailyCollection;
+use App\Modules\Fees\Reports\Defaulters;
+use App\Modules\Fees\Reports\FeeIncomeTiedToLedger;
 use App\Modules\Fees\Reports\FeeStatusReport;
+use App\Modules\Fees\Reports\OutstandingByClass;
+use App\Modules\Fees\Reports\ReceiptRegister;
+use App\Modules\Fees\Reports\VoidedReceipts;
 use App\Modules\Fees\Support\AttentionHomeCard;
 use App\Modules\Fees\Support\FeesReady;
 use App\Modules\Fees\Support\ReminderSettings;
@@ -73,6 +81,8 @@ return [
         ['route' => 'fees.attention', 'labelKey' => 'fees.nav.attention', 'icon' => 'list', 'permission' => 'fees.charge.adjust', 'active' => ['fees.attention', 'fees.attention.*']],
         // Overdue SMS reminders: on or off, the days, the text, today's preview and the log (design 7.1, C13).
         ['route' => 'fees.reminders', 'labelKey' => 'fees.nav.reminders', 'icon' => 'list', 'permission' => 'fees.reminder.manage', 'active' => ['fees.reminders', 'fees.reminders.*']],
+        // The fee reports (design 7.3, 8.1; C14).
+        ['route' => 'fees.reports', 'labelKey' => 'fees.nav.reports', 'icon' => 'list', 'permission' => 'fees.report.view'],
         ['route' => 'fees.approvals', 'labelKey' => 'fees.nav.approvals', 'icon' => 'list', 'permission' => 'fees.concession.approve', 'active' => ['fees.approvals', 'fees.approvals.*']],
     ],
     // People's student page links the student's fees (plan note: People cannot import Fees).
@@ -123,8 +133,11 @@ return [
         'readiness' => FeesReady::class,
         'startRoute' => 'fees.start',
     ],
-    // Exportable reports (ReportRegistry): fee status (C12).
-    'reports' => [FeeStatusReport::class],
+    // Exportable reports (ReportRegistry): fee status (C12), and the fee reports of design 8.1 (C14, FeeReports::KEYS).
+    'reports' => [
+        FeeStatusReport::class, DailyCollection::class, CollectionsByPeriod::class, OutstandingByClass::class, Defaulters::class,
+        ConcessionsRefundsWriteOffs::class, VoidedReceipts::class, ReceiptRegister::class, FeeIncomeTiedToLedger::class,
+    ],
     // The accountant's home: the Needs attention counts (design 6.2, C12).
     'homeCards' => [AttentionHomeCard::class],
     'provider' => FeesServiceProvider::class,

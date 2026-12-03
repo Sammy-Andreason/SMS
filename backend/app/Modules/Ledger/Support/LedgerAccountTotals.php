@@ -1,0 +1,62 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Ledger\Support;
+
+use App\Modules\Ledger\Calculation\NormalSide;
+use App\Modules\Ledger\Contracts\AccountTotals;
+use App\Modules\Ledger\Contracts\AccountType;
+use App\Modules\Ledger\Models\LedgerAccount;
+use App\Modules\Ledger\Queries\BalanceQueries;
+use App\Platform\Money\Money;
+use Carbon\CarbonImmutable;
+use Illuminate\Support\Str;
+use LogicException;
+
+/**
+ * AccountTotals from journal_lines (C14). The account is read whether archived or not: an archived account keeps its
+ * lines. Row-level security keeps the read to the current school, so another school's account is not found.
+ */
+final readonly class LedgerAccountTotals implements AccountTotals
+{
+    public function net(string $accountId, CarbonImmutable $from, CarbonImmutable $to): Money
+    {
+        $totals = self::totals($accountId, $from, $to, null);
+
+        return $totals === null ? Money::zero() : NormalSide::net($totals['type'], $totals['debit'], $totals['credit']);
+    }
+
+    public function debits(string $accountId, CarbonImmutable $from, CarbonImmutable $to, ?array $sourceTypes = null): Money
+    {
+        return self::totals($accountId, $from, $to, $sourceTypes)['debit'] ?? Money::zero();
+    }
+
+    public function labels(array $accountIds): array
+    {
+        $labels = [];
+        foreach (LedgerAccount::query()->whereIn('id', array_values(array_filter($accountIds, Str::isUuid(...))))->orderBy('code')->get(['id', 'code', 'name']) as $account) {
+            $labels[$account->id] = $account->code.' '.$account->name;
+        }
+
+        return $labels;
+    }
+
+    /**
+     * The account's type and its lines' sums over the range (of $sourceTypes' journals only, when given); null for a
+     * text that is no uuid.
+     *
+     * @param  list<string>|null  $sourceTypes
+     * @return array{type: AccountType, debit: Money, credit: Money}|null
+     */
+    private static function totals(string $accountId, CarbonImmutable $from, CarbonImmutable $to, ?array $sourceTypes): ?array
+    {
+        if (! Str::isUuid($accountId)) {
+            return null;
+        }
+        $account = LedgerAccount::query()->find($accountId, ['id', 'type'])
+            ?? throw new LogicException("AccountTotals was asked for [{$accountId}], which is no account of the school.");
+
+        return ['type' => $account->type, ...BalanceQueries::accountTotals($accountId, $from, $to, $sourceTypes)];
+    }
+}

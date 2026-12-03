@@ -1050,3 +1050,42 @@ it('refuses a file whose class is not the one its path promises', function (): v
     expect(fn () => ClassFinder::classes(['tests/Fixtures/Misnamed' => 'Tests\\Fixtures\\Misnamed\\']))
         ->toThrow(LogicException::class, 'tests/Fixtures/Misnamed/Wrong.php declares [Tests\\Fixtures\\Misnamed\\Other]');
 });
+
+/**
+ * The module files under $directories (each `app/Modules/<Module>/<directory>`, at any depth) that name an Actions class
+ * of any module, by a `use` or a fully qualified name (C13 review N1, C14 review M9).
+ *
+ * @param  list<string>  $directories
+ * @param  array<string, string>  $extra  path => code, files the test adds (the canary)
+ * @return list<string>
+ */
+function readsReachingForActions(array $directories, array $extra = []): array
+{
+    $files = $extra;
+    foreach (glob(base_path('app/Modules/*'), GLOB_ONLYDIR) ?: [] as $module) {
+        foreach ($directories as $directory) {
+            if (! is_dir("{$module}/{$directory}")) {
+                continue;
+            }
+            foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator("{$module}/{$directory}", FilesystemIterator::SKIP_DOTS)) as $file) {
+                if ($file instanceof SplFileInfo && $file->getExtension() === 'php') {
+                    $files[substr($file->getPathname(), strlen(base_path()) + 1)] = (string) file_get_contents($file->getPathname());
+                }
+            }
+        }
+    }
+
+    return array_keys(array_filter($files, fn (string $code): bool => preg_match('/App\\\\Modules\\\\\w+\\\\Actions\\\\/', $code) === 1));
+}
+
+it('keeps a module\'s Queries and Reports from naming its Actions: a read never reaches for a writer (C13 review N1, C14 review M9)', function (): void {
+    expect(readsReachingForActions(['Queries', 'Reports']))->toBe([]);
+});
+
+it('catches an Action named in a nested Queries file, by import or by a fully qualified name (canary)', function (): void {
+    expect(readsReachingForActions([], [
+        'app/Modules/Fees/Queries/Schema/Imports.php' => "<?php\nuse App\\Modules\\Fees\\Actions\\SendFeeReminders;",
+        'app/Modules/Fees/Reports/Inline.php' => "<?php\n\$x = \\App\\Modules\\Fees\\Actions\\RecordPayment::RECEIPT_COUNTER;",
+        'app/Modules/Fees/Queries/Clean.php' => "<?php\nuse App\\Modules\\Fees\\Support\\ReceiptNumbers;",
+    ]))->toBe(['app/Modules/Fees/Queries/Schema/Imports.php', 'app/Modules/Fees/Reports/Inline.php']);
+});

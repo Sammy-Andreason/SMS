@@ -15,6 +15,7 @@ use App\Modules\Fees\Livewire\Payments;
 use App\Modules\Fees\Livewire\Refunds;
 use App\Modules\Fees\Livewire\Reminders;
 use App\Modules\Fees\Livewire\RemindersLog;
+use App\Modules\Fees\Livewire\Reports;
 use App\Modules\Fees\Livewire\Schedule;
 use App\Modules\Fees\Livewire\StartFees;
 use App\Modules\Fees\Livewire\StudentFees;
@@ -114,4 +115,10 @@ Route::prefix('fees')->name('fees.')->middleware(['can:fees.charge.adjust', 'mod
 Route::prefix('fees')->name('fees.')->middleware(['can:fees.reminder.manage', 'module:fees'])->group(function (): void {
     Route::livewire('/reminders', Reminders::class)->name('reminders');
     Route::livewire('/reminders/log', RemindersLog::class)->name('reminders.log');
+});
+
+// The fee reports (design 7.3, 8.1; C14): the list and each report (?report=) with Export. Read only; the accountant's,
+// the principal's, the school admin's and support's (fees.report.view), never a facilitator's (D33).
+Route::prefix('fees')->name('fees.')->middleware(['can:fees.report.view', 'module:fees'])->group(function (): void {
+    Route::livewire('/reports', Reports::class)->name('reports');
 });

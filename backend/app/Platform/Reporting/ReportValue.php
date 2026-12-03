@@ -6,9 +6,27 @@ namespace App\Platform\Reporting;
 
 use App\Platform\Money\Money;
 
-/** What both writers ask of a report cell: whether it is a number (Money or a count), written and aligned as one. */
+/**
+ * What the writers and a screen ask of a report cell: whether it is a number (Money or a count), written and aligned as
+ * one, and its text as a PDF or a screen prints it.
+ */
 final class ReportValue
 {
+    /**
+     * The cell as text: Money as `Nu. 14,000.00`, a bool as yes or no, nothing for null.
+     *
+     * @param  scalar|Money|null  $value
+     */
+    public static function text(mixed $value): string
+    {
+        return match (true) {
+            $value instanceof Money => $value->format(),
+            is_bool($value) => (string) __($value ? 'reports.yes' : 'reports.no'),
+            $value === null => '',
+            default => (string) $value,
+        };
+    }
+
     /**
      * @param  scalar|Money|null  $value
      *

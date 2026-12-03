@@ -19,6 +19,7 @@ use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\Models\FeePaymentLine;
 use App\Modules\Fees\PaymentMethod;
 use App\Modules\Fees\Queries\Outstanding;
+use App\Modules\Fees\Support\ReceiptNumbers;
 use App\Modules\People\Models\Enrolment;
 use App\Modules\People\Models\Student;
 use App\Platform\Authorization\Role;
@@ -118,7 +119,7 @@ it('two clerks, one wins', function (): void {
             // Only the winner's payment, and the loser left no journal and no receipt number.
             ->and(FeePayment::query()->pluck('id')->all())->toBe([$other['payment']])
             ->and(DB::table('journals')->count())->toBe(0)
-            ->and(DB::table('document_counters')->where('counter_key', RecordPayment::RECEIPT_COUNTER)->count())->toBe(0);
+            ->and(DB::table('document_counters')->where('counter_key', ReceiptNumbers::COUNTER)->count())->toBe(0);
     });
 });
 

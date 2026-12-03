@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Fees\Jobs;
 
 use App\Modules\Fees\Actions\SendFeeReminders;
+use App\Modules\Fees\ReminderOutcome;
 use App\Modules\Fees\Support\ReminderSettings;
 use App\Platform\Audit\AuditWriter;
 use App\Platform\Tenancy\CurrentSchool;
@@ -60,7 +61,7 @@ final class SendFeeRemindersJob extends SchoolJob
 
         return $settings->enabled()
             && $clock->local($clock->now())->hour >= $settings->sendHour()
-            && ! DailyRun::doneOn(SendFeeReminders::AUDIT, $clock->today());
+            && ! DailyRun::doneOn(ReminderOutcome::RUN_AUDIT, $clock->today());
     }
 
     public function handle(SendFeeReminders $reminders, SchoolClock $clock): void

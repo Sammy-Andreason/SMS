@@ -16,6 +16,13 @@ namespace App\Modules\Fees;
  */
 enum ReminderOutcome: string
 {
+    /**
+     * The audit event of a reminder run, with its counts (design 6.4: `fees.reminder.run`, one per run, not one per
+     * SMS): the day's "done" mark (SendFeeRemindersJob::isDue) and what the cap tab reads (NeedsAttention::capStopped).
+     * Beside the outcomes, so a query reads it without importing the Action (C13 review N1).
+     */
+    public const string RUN_AUDIT = 'fees.reminder.run';
+
     case Sent = 'sent';
     case SkippedCap = 'skipped_cap';
     case SkippedNoPhone = 'skipped_no_phone';

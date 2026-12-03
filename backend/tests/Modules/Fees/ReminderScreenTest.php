@@ -198,3 +198,19 @@ it('lists the runs the cap stopped in Needs attention, linked to the log', funct
         ->assertSeeHtml(route('fees.reminders.log', ['school' => $school]));
     http()->get(route('fees.attention.cap', ['school' => $school]))->assertOk();
 });
+
+it('refuses the cap tab of Needs attention to a facilitator and to support (C13 review M11)', function (): void {
+    ['school' => $school] = rsSchool();
+    $school->forceFill(['sms_monthly_cap' => 0])->save();
+    app()->forgetInstance(SmsUsage::class);
+    app(SendFeeReminders::class)->handle(app(SchoolClock::class)->today());
+
+    // The route holds fees.charge.adjust (and Livewire keeps it on every update): a facilitator and support are
+    // refused, the school admin too; the accountant opens it.
+    foreach ([Role::Facilitator, Role::Support, Role::SchoolAdmin] as $role) {
+        $role === Role::Support ? ActsInSchool::asSupport($school) : ActsInSchool::signedIn($school, FeeConcessions::userWith($school, $role));
+        http()->get(route('fees.attention.cap', ['school' => $school]))->assertForbidden();
+    }
+    ActsInSchool::signedIn($school, FeeConcessions::userWith($school, Role::Accountant));
+    http()->get(route('fees.attention.cap', ['school' => $school]))->assertOk()->assertSeeText('Pema Dorji');
+});

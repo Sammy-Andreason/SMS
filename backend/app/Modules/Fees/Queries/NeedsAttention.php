@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Modules\Fees\Queries;
 
-use App\Modules\Fees\Actions\SendFeeReminders;
 use App\Modules\Fees\AdjustmentKind;
 use App\Modules\Fees\AdjustmentRequestStatus;
 use App\Modules\Fees\Calculation\LeaverSettlement;
@@ -251,7 +250,7 @@ final class NeedsAttention
      */
     public static function capStopped(): Builder
     {
-        $last = AuditEvent::query()->where('action', SendFeeReminders::AUDIT)
+        $last = AuditEvent::query()->where('action', ReminderOutcome::RUN_AUDIT)
             ->where('after->as_of', '>=', app(SchoolClock::class)->today()->startOfMonth()->toDateString())
             ->orderByDesc('after->as_of')->orderByDesc('id')->first();
         $after = $last === null ? [] : ($last->after ?? []);

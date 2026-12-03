@@ -194,7 +194,10 @@ it('says whether a date is open and which is the earliest open date', function (
         ->and($periods->isOpen($date('2026-12-31')))->toBeFalse()
         ->and($periods->earliestOpenDate()?->toDateString())->toBe('2027-01-01')
         ->and($periods->fiscalYearName($date('2027-12-31')))->toBe('2027')
-        ->and(refusedWith(fn () => $periods->fiscalYearName($date('2028-01-01'))))->toBe('entry_date|ledger.period_closed');
+        ->and(refusedWith(fn () => $periods->fiscalYearName($date('2028-01-01'))))->toBe('entry_date|ledger.period_closed')
+        // A year's first and last day by its name (C14), none for a name the books do not have.
+        ->and(array_map(fn (CarbonImmutable $day): string => $day->toDateString(), $periods->fiscalYearRange('2027') ?? []))->toBe(['2027-01-01', '2027-12-31'])
+        ->and($periods->fiscalYearRange('2028'))->toBeNull();
 
     app(ClosePeriod::class)->handle($january);
     expect($periods->isOpen($date('2027-01-31')))->toBeFalse()

@@ -6,6 +6,7 @@ namespace App\Modules\Ledger;
 
 use App\Modules\Ledger\Console\ResetBooksSetupCommand;
 use App\Modules\Ledger\Console\VerifyLedger;
+use App\Modules\Ledger\Contracts\AccountTotals;
 use App\Modules\Ledger\Contracts\BooksSetup;
 use App\Modules\Ledger\Contracts\ChartAccounts;
 use App\Modules\Ledger\Contracts\MoneyAccounts;
@@ -19,6 +20,7 @@ use App\Modules\Ledger\Models\FiscalYear;
 use App\Modules\Ledger\Models\LedgerAccount;
 use App\Modules\Ledger\Posting\LedgerPoster;
 use App\Modules\Ledger\Support\JournalAccountUsage;
+use App\Modules\Ledger\Support\LedgerAccountTotals;
 use App\Modules\Ledger\Support\LedgerBooksSetup;
 use App\Modules\Ledger\Support\LedgerChartAccounts;
 use App\Modules\Ledger\Support\LedgerMoneyAccounts;
@@ -41,6 +43,8 @@ class LedgerServiceProvider extends ServiceProvider
         $this->app->bind(MoneyAccounts::class, LedgerMoneyAccounts::class);
         $this->app->bind(PartyBalances::class, LedgerPartyBalances::class);
         $this->app->bind(SourceJournals::class, LedgerSourceJournals::class);
+        // What one account moved over a range of days (C14: the fee reports' ties to the books).
+        $this->app->bind(AccountTotals::class, LedgerAccountTotals::class);
         // Whether Books setup is done; feature modules that need the ledger ask it in their readiness.
         $this->app->bind(BooksSetup::class, LedgerBooksSetup::class);
         // An account with posted lines is in use, as a fee head's account is (ArchiveAccount asks every tagged usage).

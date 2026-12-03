@@ -36,18 +36,21 @@ final readonly class ReportOutput
     {
         return match ($format) {
             // The workbook streams the rows as it writes them, so the snapshot spans the writing.
-            ReportFormat::Xlsx => self::inSnapshot(fn (): string => $this->excel->write($report, $params)),
+            ReportFormat::Xlsx => self::snapshot(fn (): string => $this->excel->write($report, $params)),
             ReportFormat::Pdf => $this->pdf($report, $params, $printedBy),
         };
     }
 
     /**
+     * $read in one REPEATABLE READ, READ ONLY snapshot (inside a caller's transaction, as that one reads): the export's,
+     * and a screen's that shows a report's rows, so its counts and its rows agree (C14 review M6).
+     *
      * @template TResult
      *
      * @param  Closure(): TResult  $read
      * @return TResult
      */
-    private static function inSnapshot(Closure $read): mixed
+    public static function snapshot(Closure $read): mixed
     {
         if (DB::transactionLevel() > 0) {
             return $read();
@@ -86,7 +89,7 @@ final readonly class ReportOutput
         // Per column: whether its first value that is not null is a number. The rows are read in the snapshot; the
         // PDF is drawn after it.
         $numeric = [];
-        $rows = self::inSnapshot(function () use ($report, $params, $columns, &$numeric): array {
+        $rows = self::snapshot(function () use ($report, $params, $columns, &$numeric): array {
             $rows = [];
             foreach ($report->rows($params) as $row) {
                 $cells = [];
@@ -95,7 +98,7 @@ final readonly class ReportOutput
                     if ($value !== null) {
                         $numeric[$i] ??= ReportValue::isNumber($value);
                     }
-                    $cells[] = [self::text($value), ReportValue::isNumber($value)];
+                    $cells[] = [ReportValue::text($value), ReportValue::isNumber($value)];
                 }
                 $rows[] = $cells;
             }
@@ -116,16 +119,5 @@ final readonly class ReportOutput
             'headers' => $headers,
             'rows' => $rows,
         ]);
-    }
-
-    /** @param  scalar|Money|null  $value */
-    private static function text(mixed $value): string
-    {
-        return match (true) {
-            $value instanceof Money => $value->format(),
-            is_bool($value) => __($value ? 'reports.yes' : 'reports.no'),
-            $value === null => '',
-            default => (string) $value,
-        };
     }
 }

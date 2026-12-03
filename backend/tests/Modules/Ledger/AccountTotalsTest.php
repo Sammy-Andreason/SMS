@@ -1,0 +1,111 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Ledger\Actions\ArchiveAccount;
+use App\Modules\Ledger\Contracts\AccountTotals;
+use App\Modules\Ledger\Contracts\Side;
+use App\Platform\Authorization\Role;
+use App\Platform\Tenancy\Models\School;
+use Carbon\CarbonImmutable;
+use Illuminate\Support\Str;
+use Tests\Support\ActsInSchool;
+use Tests\Support\LedgerChart;
+use Tests\Support\Postings;
+
+/*
+ * AccountTotals (C14): what an account moved over a range of days, from the posted lines: its net movement signed by
+ * its normal side (debit for an asset or an expense, credit for the rest) and its debits.
+ */
+
+function atDay(string $day): CarbonImmutable
+{
+    return CarbonImmutable::parse($day);
+}
+
+it('gives an account\'s net movement and debits for a range', function (): void {
+    $school = School::factory()->create();
+    ActsInSchool::signedIn($school, ActsInSchool::userWithRole($school, Role::Accountant));
+    booksOf($school);
+    $student = (string) Str::uuid7();
+
+    // 10 Jan: Nu. 14,000 tuition charged. 15 Jan: Nu. 10,000 received into the bank, Nu. 2,000 of salary paid from
+    // it. 31 Jan: Nu. 3,000 received. 1 Feb: Nu. 500 of salary paid. A reversal of the 15 Jan receipt on 20 Jan.
+    Postings::post(Postings::charge($student, 1_400_000, '2027-01-10'));
+    $receipt = Postings::post(Postings::request([
+        Postings::line('1100', Side::Debit, 1_000_000),
+        Postings::line('fees.receivable', Side::Credit, 1_000_000, $student),
+    ], '2027-01-15'));
+    Postings::post(Postings::request([Postings::line('5010', Side::Debit, 200_000), Postings::line('1100', Side::Credit, 200_000)], '2027-01-15'));
+    Postings::post(Postings::request([
+        Postings::line('1100', Side::Debit, 300_000),
+        Postings::line('fees.receivable', Side::Credit, 300_000, $student),
+    ], '2027-01-31'));
+    Postings::post(Postings::request([Postings::line('5010', Side::Debit, 50_000), Postings::line('1100', Side::Credit, 50_000)], '2027-02-01'));
+    Postings::reverse($receipt, '2027-01-20');
+
+    $totals = app(AccountTotals::class);
+    $bank = LedgerChart::account('1100')->id;
+    $january = [atDay('2027-01-01'), atDay('2027-01-31')];
+
+    // The bank (an asset): debits 10,000 + 3,000 in January, the reversal a credit; net 13,000 − 2,000 − 10,000.
+    expect($totals->debits($bank, ...$january)->format())->toBe('Nu. 13,000.00')
+        ->and($totals->net($bank, ...$january)->format())->toBe('Nu. 1,000.00')
+        // Both ends are in the range: the 15th alone, and the 31st alone.
+        ->and($totals->debits($bank, atDay('2027-01-15'), atDay('2027-01-15'))->format())->toBe('Nu. 10,000.00')
+        ->and($totals->net($bank, atDay('2027-01-31'), atDay('2027-01-31'))->format())->toBe('Nu. 3,000.00')
+        // February: only the salary paid from it, a credit: the net is negative, shown as it is.
+        ->and($totals->net($bank, atDay('2027-02-01'), atDay('2027-02-28'))->format())->toBe('-Nu. 500.00')
+        ->and($totals->debits($bank, atDay('2027-02-01'), atDay('2027-02-28'))->isZero())->toBeTrue();
+
+    // Tuition (income): credit-normal, so the charge is +14,000. Salaries (an expense): debit-normal, +2,000.
+    expect($totals->net(LedgerChart::account('4010')->id, ...$january)->format())->toBe('Nu. 14,000.00')
+        ->and($totals->debits(LedgerChart::account('4010')->id, ...$january)->isZero())->toBeTrue()
+        ->and($totals->net(LedgerChart::account('5010')->id, ...$january)->format())->toBe('Nu. 2,000.00')
+        ->and($totals->net(LedgerChart::account('5010')->id, atDay('2027-01-01'), atDay('2027-02-28'))->format())->toBe('Nu. 2,500.00')
+        // Fees received in advance (a liability) with no lines, and receivable (an asset) for the month.
+        ->and($totals->net(LedgerChart::account('2100')->id, ...$january)->isZero())->toBeTrue()
+        ->and($totals->net(LedgerChart::account('1200')->id, ...$january)->format())->toBe('Nu. 11,000.00')
+        // Before the books' lines and after them: nothing.
+        ->and($totals->net($bank, atDay('2026-12-01'), atDay('2026-12-31'))->isZero())->toBeTrue();
+});
+
+it('refuses an account that is not this school\'s, and gives nothing for no account id', function (): void {
+    $school = School::factory()->create();
+    ActsInSchool::signedIn($school, ActsInSchool::userWithRole($school, Role::Accountant));
+    booksOf($school);
+    $other = LedgerChart::account('1100')->id;
+    $totals = app(AccountTotals::class);
+
+    expect($totals->net('not-an-id', atDay('2027-01-01'), atDay('2027-01-31'))->isZero())->toBeTrue()
+        ->and($totals->debits('not-an-id', atDay('2027-01-01'), atDay('2027-01-31'))->isZero())->toBeTrue()
+        ->and(fn () => $totals->net((string) Str::uuid7(), atDay('2027-01-01'), atDay('2027-01-31')))->toThrow(LogicException::class);
+
+    $second = School::factory()->create();
+    ActsInSchool::signedIn($second, ActsInSchool::userWithRole($second, Role::Accountant));
+    booksOf($second);
+    expect(fn () => app(AccountTotals::class)->net($other, atDay('2027-01-01'), atDay('2027-01-31')))->toThrow(LogicException::class);
+});
+
+it('gives the debits of chosen source types only, and names any account, archived or not (C14 review I2, M7)', function (): void {
+    $school = School::factory()->create();
+    ActsInSchool::signedIn($school, ActsInSchool::userWithRole($school, Role::Accountant));
+    booksOf($school);
+    $student = (string) Str::uuid7();
+    Postings::post(Postings::request([Postings::line('1100', Side::Debit, 1_000_000), Postings::line('fees.receivable', Side::Credit, 1_000_000, $student)], '2027-01-15'));
+    $totals = app(AccountTotals::class);
+    $bank = LedgerChart::account('1100')->id;
+    $january = [atDay('2027-01-01'), atDay('2027-01-31')];
+
+    expect($totals->debits($bank, ...[...$january, ['tests.source']])->format())->toBe('Nu. 10,000.00')
+        ->and($totals->debits($bank, ...[...$january, ['fees.payment']])->isZero())->toBeTrue()
+        ->and($totals->debits($bank, ...[...$january, []])->isZero())->toBeTrue()
+        ->and($totals->debits('not-an-id', ...[...$january, ['tests.source']])->isZero())->toBeTrue();
+
+    app(ArchiveAccount::class)->handle(LedgerChart::account('1020'));
+    expect($totals->labels([$bank, LedgerChart::account('1020')->id, LedgerChart::account('5010')->id, 'not-an-id', (string) Str::uuid7()]))->toBe([
+        LedgerChart::account('1020')->id => '1020 '.LedgerChart::account('1020')->name,
+        $bank => '1100 '.LedgerChart::account('1100')->name,
+        LedgerChart::account('5010')->id => '5010 Salaries',
+    ]);
+});
