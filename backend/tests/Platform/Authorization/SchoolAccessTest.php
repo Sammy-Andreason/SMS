@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\People\Models\Guardian;
+use App\Modules\People\Models\GuardianStudent;
 use App\Modules\People\Models\Staff;
 use App\Modules\People\Models\StaffRole;
 use App\Modules\People\Models\Student;
@@ -15,6 +16,7 @@ use App\Platform\Identity\Models\User;
 use App\Platform\Tenancy\Models\School;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Tests\Support\ActsInSchool;
 
 function accessIn(School $school, User $user): AccessContext
@@ -57,7 +59,7 @@ it('gives staff roles in the bound school only', function (): void {
 it('derives parent from a guardian binding and student from a login-enabled student binding', function (): void {
     [$a] = twoSchools();
     [$guardian, $student, $disabled] = inSchool($a, fn (): array => [
-        Guardian::factory()->create(['phone' => '+97517100001']),
+        Guardian::factory()->withChild()->create(['phone' => '+97517100001']),
         Student::factory()->create(['phone' => '+97517100001', 'login_enabled' => true]),
         Student::factory()->create(['phone' => '+97517100001', 'login_enabled' => false]),
     ]);
@@ -73,6 +75,41 @@ it('derives parent from a guardian binding and student from a login-enabled stud
         ->and($access->can('app.student.self'))->toBeTrue()
         ->and($disabled->id)->not->toBe($access->studentId);
 });
+
+// Controller ruling for Task 22 (ARCHITECTURE 3.12): a guardian binding makes a parent only while the guardian has a
+// current link to a student of the school. The binding stays; the role comes and goes with the links, per request.
+it('gives no parent role to a guardian with no current link to a student', function (): void {
+    [$a] = twoSchools();
+    [$linked, $alone] = inSchool($a, fn (): array => [
+        Guardian::factory()->withChild()->create(['email' => 'linked@example.com']),
+        Guardian::factory()->create(['email' => 'alone@example.com']),
+    ]);
+
+    $parent = app(IdentityBinder::class)->onVerified(identifierOf('linked@example.com'));
+    $nobody = app(IdentityBinder::class)->onVerified(identifierOf('alone@example.com'));
+
+    $access = accessIn($a, $nobody);
+    expect(roleValues($access))->toBe([])
+        ->and($access->guardianIds)->toBe([])
+        ->and($access->can('app.children.view'))->toBeFalse()
+        ->and(inSchool($a, fn (): int => schoolLoginsCount($alone->id)))->toBe(1);
+
+    $linkedAccess = accessIn($a, $parent);
+    expect(roleValues($linkedAccess))->toBe(['parent'])->and($linkedAccess->guardianIds)->toBe([$linked->id]);
+
+    // An ended link does not count; a current one does, at once.
+    $link = inSchool($a, fn (): GuardianStudent => GuardianStudent::query()->where('guardian_id', $linked->id)->sole());
+    inSchool($a, fn (): bool => $link->forceFill(['ended_at' => now(), 'ended_by_user_id' => $parent->id, 'end_reason' => 'Moved'])->save());
+    expect(roleValues(accessIn($a, $parent)))->toBe([]);
+
+    inSchool($a, fn (): GuardianStudent => GuardianStudent::factory()->create(['guardian_id' => $alone->id]));
+    expect(roleValues(accessIn($a, $nobody)))->toBe(['parent']);
+});
+
+function schoolLoginsCount(string $guardianId): int
+{
+    return DB::table('school_logins')->where('guardian_id', $guardianId)->count();
+}
 
 it('gives no roles in a deactivated school', function (): void {
     [$a] = twoSchools();

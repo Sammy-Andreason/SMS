@@ -120,11 +120,13 @@ class Student extends Model
     }
 
     /**
+     * Current guardians only: an ended link (UnlinkGuardian) is history, read through GuardianStudent::ended().
+     *
      * @return BelongsToMany<Guardian, $this>
      */
     public function guardians(): BelongsToMany
     {
-        return $this->belongsToMany(Guardian::class, 'guardian_students')->withPivot('is_primary', 'role', 'relationship');
+        return $this->belongsToMany(Guardian::class, 'guardian_students')->withPivot('is_primary', 'role', 'relationship')->wherePivotNull('ended_at');
     }
 
     /**

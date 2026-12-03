@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Platform\Authorization;
 
+use App\Platform\Authorization\Contracts\ParentRoleSource;
 use App\Platform\Authorization\Contracts\StaffRoleSource;
 use App\Platform\Identity\IdentityBinder;
 use App\Platform\Identity\Models\User;
@@ -16,7 +17,9 @@ use LogicException;
 /**
  * Works out what a user is in a school, from the school's own data only: the user's live bindings
  * (IdentityBinder::liveBindings, read under RLS with no bypass) and the records they bind. A binding whose
- * record no longer carries the proved contact, or is no longer login-eligible, counts for nothing. A platform
+ * record no longer carries the proved contact, or is no longer login-eligible, counts for nothing. A guardian
+ * binding makes a parent only while the guardian has a current link to a student here (ParentRoleSource; a
+ * guardian with none is like a staff member with no roles: the binding stays and gives nothing). A platform
  * owner holds Support while the school has an active support grant, and nothing else, ever. Called
  * fresh on every request; nothing is cached.
  */
@@ -25,6 +28,7 @@ final readonly class SchoolAccess
     public function __construct(
         private CurrentSchool $current,
         private StaffRoleSource $staffRoles,
+        private ParentRoleSource $parents,
         private IdentityBinder $binder,
         private PermissionRegistry $permissions,
     ) {}
@@ -65,8 +69,10 @@ final readonly class SchoolAccess
                     }
                     break;
                 case SubjectKind::Guardian:
-                    $guardianIds[] = $subjectId;
-                    $roles[] = Role::Parent;
+                    if ($this->parents->isParent($subjectId)) {
+                        $guardianIds[] = $subjectId;
+                        $roles[] = Role::Parent;
+                    }
                     break;
                 case SubjectKind::Student:
                     $studentId ??= $subjectId;

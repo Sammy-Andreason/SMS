@@ -9,6 +9,7 @@ use App\Modules\People\Authorization\HealthAccess;
 use App\Modules\People\EnrolmentStatus;
 use App\Modules\People\Models\Enrolment;
 use App\Modules\People\Models\EnrolmentPlacement;
+use App\Modules\People\Models\GuardianStudent;
 use App\Modules\People\Models\Student;
 use App\Modules\People\Questionnaires\Definition;
 use App\Modules\People\Questionnaires\QuestionnaireView;
@@ -34,6 +35,9 @@ use Livewire\Component;
  * The header also links the pages other modules keep about the student (manifest `studentLinks`, Ui\StudentLinks:
  * Fees' student fees page), each for a module switched on here and a viewer who holds its permission; People names
  * no module.
+ *
+ * The Parents tab shows the current parents and, to those who may manage students, the past parents (links ended by
+ * UnlinkGuardian, Task 22): who, in which slot, the day each was removed (the school's date) and the reason.
  *
  * The Questionnaire tab (QuestionnaireParts) shows the parts the viewer may see. No answer is component state: each
  * render reads the partnership and profile answers it shows. The health part starts closed; openHealth() reads it
@@ -152,6 +156,27 @@ class Show extends Component
         return $rows;
     }
 
+    /**
+     * The student's ended guardian links, the latest first: name, slot, the school's day it ended, and why.
+     *
+     * @return list<array{name: string, slot: string, on: string, reason: string}>
+     */
+    private function pastParents(): array
+    {
+        $clock = app(SchoolClock::class);
+        $rows = [];
+        foreach (GuardianStudent::query()->ended()->with('guardian')->where('student_id', $this->recordId)->orderByDesc('ended_at')->orderByDesc('id')->get() as $link) {
+            $rows[] = [
+                'name' => $link->guardian->name ?? '',
+                'slot' => $link->role === null ? '' : $link->role->label(),
+                'on' => $link->ended_at === null ? '' : $clock->local($link->ended_at)->toDateString(),
+                'reason' => $link->end_reason ?? '',
+            ];
+        }
+
+        return $rows;
+    }
+
     private function record(): Student
     {
         return $this->loaded ??= Student::query()->whereKey($this->recordId)->firstOrFail();
@@ -180,6 +205,7 @@ class Show extends Component
             'tabs' => self::TABS,
             'summary' => [$tab => $this->summary($managers, only: $tab)[$tab] ?? []],
             'enrolments' => $enrolments === null ? [] : self::enrolmentRows($enrolments),
+            'pastParents' => $tab === 'parents' && $managers ? $this->pastParents() : [],
             'questionnaire' => $tab === 'questionnaire' ? $this->questionnaireTab() : null,
             'allergy' => $student->hasAllergyNote(),
             'editUrl' => $managers ? route('people.students.edit', ['school' => $school, 'student' => $student, 'tab' => $tab]) : null,

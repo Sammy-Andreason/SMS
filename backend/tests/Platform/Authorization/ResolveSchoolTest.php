@@ -52,7 +52,7 @@ function assertForbidden(TestResponse $response): void
 
 it('returns 403 school.forbidden for a school the user has no binding in', function (): void {
     [$a, $b] = twoSchools();
-    inSchool($a, fn () => Guardian::factory()->create(['email' => 'pema@example.com']));
+    inSchool($a, fn () => Guardian::factory()->withChild()->create(['email' => 'pema@example.com']));
     $token = apiSignIn('pema@example.com', (string) Str::uuid());
 
     probe($token, $a->id)->assertOk()->assertJsonPath('roles', ['parent']);
@@ -87,7 +87,7 @@ it('returns 403 with a still-valid token after the staff member is archived', fu
 
 it('returns 403 with a still-valid token after the school is deactivated', function (): void {
     [$a] = twoSchools();
-    inSchool($a, fn () => Guardian::factory()->create(['email' => 'pema@example.com']));
+    inSchool($a, fn () => Guardian::factory()->withChild()->create(['email' => 'pema@example.com']));
     $token = apiSignIn('pema@example.com', (string) Str::uuid());
     probe($token, $a->id)->assertOk();
 
@@ -113,7 +113,7 @@ function boundRecord(string $kind): array
         }
 
         return $kind === 'guardian'
-            ? Guardian::factory()->create(['email' => 'first@example.com'])
+            ? Guardian::factory()->withChild()->create(['email' => 'first@example.com'])
             : Student::factory()->create(['email' => 'first@example.com', 'login_enabled' => true]);
     });
     $token = apiSignIn('first@example.com', (string) Str::uuid());

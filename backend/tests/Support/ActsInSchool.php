@@ -149,7 +149,8 @@ final class ActsInSchool
                 $staff = Staff::factory()->create(['email' => $email]);
                 StaffRole::factory()->create(['staff_id' => $staff->id, 'role' => $role]);
             } elseif ($role === Role::Parent) {
-                Guardian::factory()->create(['email' => $email]);
+                // A guardian is a parent only with a child here (ParentRoleSource).
+                Guardian::factory()->withChild()->create(['email' => $email]);
             } elseif ($role === Role::Student) {
                 Student::factory()->create(['email' => $email, 'login_enabled' => true]);
             } else {

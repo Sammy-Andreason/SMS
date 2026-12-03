@@ -8,6 +8,7 @@ use App\Modules\People\Actions\EnrolStudent;
 use App\Modules\People\Actions\LinkGuardian;
 use App\Modules\People\Actions\SaveGuardian;
 use App\Modules\People\Actions\SaveQuestionnaire;
+use App\Modules\People\Actions\UnlinkGuardian;
 use App\Modules\People\Actions\VoidEnrolment;
 use App\Modules\People\Admission;
 use App\Modules\People\Authorization\HealthAccess;
@@ -1254,4 +1255,152 @@ it('keeps back only students who are still candidates after the map changes (fix
     $page->call('next')->assertSet('step', 4);
     $preview = $page->viewData('preview');
     expect(is_array($preview) ? $preview['kept'] : null)->toBe([]);
+});
+
+/**
+ * Task 22: in $school, signed in as a school admin, Pema and her brother Tashi share their father Karma (primary for
+ * both); Pema's mother is Dechen.
+ *
+ * @return array{pema: Student, tashi: Student, karma: Guardian, dechen: Guardian}
+ */
+function parentsTabSetup(School $school): array
+{
+    ActsInSchool::setupAdmin($school);
+    $pema = Student::factory()->create(['first_name' => 'Pema', 'last_name' => 'Dorji']);
+    $tashi = Student::factory()->create(['first_name' => 'Tashi', 'last_name' => 'Dorji']);
+    $karma = app(SaveGuardian::class)->handle(['name' => 'Karma', 'phone' => '17112233']);
+    $dechen = app(SaveGuardian::class)->handle(['name' => 'Dechen', 'phone' => '17445566']);
+    app(LinkGuardian::class)->handle($karma, $pema, true, GuardianRole::Father);
+    app(LinkGuardian::class)->handle($dechen, $pema, false, GuardianRole::Mother);
+    app(LinkGuardian::class)->handle($karma, $tashi, true, GuardianRole::Father);
+
+    return ['pema' => $pema, 'tashi' => $tashi, 'karma' => $karma, 'dechen' => $dechen];
+}
+
+it('removes a parent from the Parents tab with a reason, warning on the last and on the primary', function (): void {
+    [$a] = twoSchools();
+    ['pema' => $pema, 'tashi' => $tashi, 'karma' => $karma, 'dechen' => $dechen] = parentsTabSetup($a);
+
+    $form = Livewire::test(StudentEdit::class, ['student' => $pema])->set('tab', 'parents')
+        ->assertSee(__('people.students.remove_parent'));
+
+    // Karma: primary, and the father of Tashi too, who keeps him.
+    $form->call('askRemove', 'father')
+        ->assertSee(__('people.students.remove_confirm', ['name' => 'Karma', 'student' => 'Pema Dorji']))
+        ->assertSee(__('people.students.remove_others', ['names' => 'Tashi Dorji']))
+        ->assertSee(__('people.students.remove_primary'))
+        ->assertDontSee(__('people.students.remove_last'));
+    $form->set('reason', '  ')->call('removeParent');
+    expect(livewireErrors($form)->first('reason'))->toBe(__('people.guardian.end_reason_required'))
+        ->and(GuardianStudent::query()->current()->where('student_id', $pema->id)->count())->toBe(2);
+    $form->set('reason', 'Lives with his new family')->call('removeParent');
+    $form->assertHasNoErrors();
+    $form->assertSet('asking', '');
+    $form->assertSet('guardians.father.name', '');
+    $form->assertSet('guardians.mother.name', 'Dechen');
+    expect(session('status'))->toBe(__('people.students.removed', ['name' => 'Karma', 'student' => 'Pema Dorji']))
+        ->and($pema->guardians()->pluck('guardians.id')->all())->toBe([$dechen->id])
+        ->and($tashi->guardians()->pluck('guardians.id')->all())->toBe([$karma->id])
+        ->and(Guardian::query()->findOrFail($karma->id)->name)->toBe('Karma');
+
+    // Dechen: the last parent, with no other child here; no primary to warn about.
+    $form->call('askRemove', 'mother')
+        ->assertSee(__('people.students.remove_last'))
+        ->assertDontSee(__('people.students.remove_primary'))
+        ->assertDontSee(__('people.students.remove_others', ['names' => 'Tashi Dorji']));
+    $form->set('reason', 'Entered by mistake')->call('removeParent')->assertHasNoErrors();
+    expect($pema->guardians()->count())->toBe(0);
+
+    // A slot with no parent offers nothing to remove; a confirm sent without the dialog does nothing.
+    $form->call('askRemove', 'guardian')->assertSet('asking', '');
+    $form->call('removeParent')->assertHasNoErrors();
+
+    // A blanked slot is still refused, never taken as a removal.
+    $student = parentsTabSetup($a)['tashi'];
+    $blank = Livewire::test(StudentEdit::class, ['student' => $student])->set('tab', 'parents');
+    foreach (['name', 'phone'] as $field) {
+        $blank->set("guardians.father.{$field}", '');
+    }
+    $blank->call('save');
+    expect(livewireErrors($blank)->first('guardians.father.name'))->toBe(__('people.students.parent_cannot_remove'));
+});
+
+it('replaces a parent as a different person without changing the shared guardian', function (): void {
+    [$a] = twoSchools();
+    ['pema' => $pema, 'tashi' => $tashi, 'karma' => $karma] = parentsTabSetup($a);
+
+    // Typing a new person over the Father slot asks before anything is saved.
+    $form = Livewire::test(StudentEdit::class, ['student' => $pema])->set('tab', 'parents')
+        ->set('guardians.father.name', 'Sonam')->set('guardians.father.phone', '17998877')->call('save');
+    $form->assertSee(__('people.students.change_confirm', ['name' => 'Karma']))->assertSee(__('people.students.change_hint', ['name' => 'Karma']));
+    expect(session('status'))->toBeNull()
+        ->and(Guardian::query()->findOrFail($karma->id)->name)->toBe('Karma');
+
+    // A different person needs a reason.
+    $form->set('reason', '')->call('confirmDifferent');
+    expect(livewireErrors($form)->first('reason'))->toBe(__('people.guardian.end_reason_required'));
+    $form->set('reason', 'Karma is not the father')->call('confirmDifferent');
+    $form->assertHasNoErrors();
+    $form->assertSet('guardians.father.name', 'Sonam');
+    $form->assertSet('changeQuestion', null);
+
+    $sonam = Guardian::query()->where('name', 'Sonam')->sole();
+    $ended = GuardianStudent::query()->ended()->where('student_id', $pema->id)->sole();
+    expect(Guardian::query()->findOrFail($karma->id)->only(['name', 'phone']))->toBe(['name' => 'Karma', 'phone' => '+97517112233'])
+        ->and($ended->guardian_id)->toBe($karma->id)
+        ->and($ended->end_reason)->toBe('Karma is not the father')
+        ->and(GuardianStudent::query()->current()->where('student_id', $pema->id)->where('role', 'father')->sole()->guardian_id)->toBe($sonam->id)
+        ->and($tashi->guardians()->pluck('guardians.id')->all())->toBe([$karma->id]);
+
+    // The new person's contacts belong to a guardian the school has: the O8 question follows, and a no keeps
+    // everything as it was (the unlink and the link are one transaction).
+    app(SaveGuardian::class)->handle(['name' => 'Yangchen', 'phone' => '17334455']);
+    $form->set('guardians.father.name', 'Yangchen')->set('guardians.father.phone', '17334455')->call('save');
+    $form->set('reason', 'Wrong person again')->call('confirmDifferent');
+    $form->assertSee(__('people.students.reuse_confirm', ['name' => 'Yangchen']));
+    $form->call('cancelReuse');
+    expect(GuardianStudent::query()->current()->where('student_id', $pema->id)->where('role', 'father')->sole()->guardian_id)->toBe($sonam->id);
+});
+
+it('saves a correction to the same person on the shared guardian and says so', function (): void {
+    [$a] = twoSchools();
+    ['pema' => $pema, 'tashi' => $tashi, 'karma' => $karma] = parentsTabSetup($a);
+
+    $form = Livewire::test(StudentEdit::class, ['student' => $pema])->set('tab', 'parents')
+        ->set('guardians.father.name', 'Karma Tenzin')->set('guardians.father.phone', '17998877')->call('save')
+        ->assertSee(__('people.students.change_confirm', ['name' => 'Karma']));
+    $form->call('confirmCorrection');
+    $form->assertHasNoErrors();
+    $form->assertSet('changeQuestion', null);
+
+    expect(session('status'))->toBe(__('people.students.saved_correction', ['name' => 'Pema Dorji']))
+        ->and(Guardian::query()->findOrFail($karma->id)->only(['name', 'phone']))->toBe(['name' => 'Karma Tenzin', 'phone' => '+97517998877'])
+        ->and(GuardianStudent::query()->ended()->count())->toBe(0)
+        ->and($tashi->guardians()->sole()->name)->toBe('Karma Tenzin');
+
+    // A change to anything but the name and contacts is no question.
+    $form->set('guardians.father.occupation', 'Farmer')->call('save');
+    $form->assertHasNoErrors();
+    $form->assertSet('changeQuestion', null);
+    expect(Guardian::query()->findOrFail($karma->id)->occupation)->toBe('Farmer');
+});
+
+it('shows past parents with the day and the reason to those who may manage students only', function (): void {
+    [$a] = twoSchools();
+    ['pema' => $pema] = parentsTabSetup($a);
+    http()->travelTo(CarbonImmutable::parse('2026-11-20 09:00:00', 'Asia/Thimphu'));
+    $link = GuardianStudent::query()->current()->where('student_id', $pema->id)->where('role', 'father')->sole();
+    app(UnlinkGuardian::class)->handle($link, 'Lives with his new family');
+
+    Livewire::test(StudentShow::class, ['student' => $pema])->set('tab', 'parents')
+        ->assertSee(__('people.students.past_parents'))
+        ->assertSee('Karma')->assertSee('2026-11-20')->assertSee('Lives with his new family');
+
+    // Other tabs do not list them.
+    Livewire::test(StudentShow::class, ['student' => $pema])->set('tab', 'student')->assertDontSee(__('people.students.past_parents'));
+
+    // A facilitator reads the record, not the past parents.
+    ActsInSchool::signedIn($a, ActsInSchool::userWithRole($a, Role::Facilitator));
+    Livewire::test(StudentShow::class, ['student' => $pema])->set('tab', 'parents')
+        ->assertDontSee(__('people.students.past_parents'))->assertDontSee('Lives with his new family')->assertSee('Dechen');
 });

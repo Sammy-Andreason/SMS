@@ -47,6 +47,24 @@
         </x-ui::form>
     </div>
 
+    @if ($removal !== null)
+        <x-ui::confirm-dialog :message="__('people.students.remove_confirm', ['name' => $removal['name'], 'student' => $removal['student']])"
+            :warning="collect([
+                $removal['last'] ? __('people.students.remove_last') : null,
+                $removal['primary'] ? __('people.students.remove_primary') : null,
+                $removal['others'] !== '' ? __('people.students.remove_others', ['names' => $removal['others']]) : null,
+            ])->filter()->implode(' ') ?: null"
+            reason :max-reason="255" danger confirm="removeParent" cancel="stopAsking" :confirm-label="__('people.students.remove_parent')" />
+    @endif
+
+    @if ($changing !== null)
+        <x-ui::confirm-dialog :message="__('people.students.change_confirm', ['name' => $changing['name']])"
+            :warning="__('people.students.change_hint', ['name' => $changing['name']])"
+            reason :max-reason="255" danger confirm="confirmDifferent" cancel="cancelChange" :confirm-label="__('people.students.change_different')">
+            <button type="button" class="ui-btn ui-btn-primary self-start" wire:click="confirmCorrection">{{ __('people.students.change_correction') }}</button>
+        </x-ui::confirm-dialog>
+    @endif
+
     @if ($reuseQuestion !== null)
         <x-ui::confirm-dialog :message="__('people.students.reuse_confirm', ['name' => $reuseQuestion['name']])"
             :warning="__('people.students.reuse_hint', ['slot' => $slotLabels[$reuseQuestion['slot']] ?? ''])"

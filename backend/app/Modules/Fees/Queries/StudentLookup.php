@@ -36,7 +36,7 @@ final class StudentLookup
         $phone = Phone::normalize($term);
         $query = Student::query()->where(function (Builder $students) use ($term, $phone): void {
             if ($phone !== null) {
-                $students->orWhereIn('students.id', GuardianStudent::query()->select('student_id')
+                $students->orWhereIn('students.id', GuardianStudent::query()->current()->select('student_id')
                     ->whereIn('guardian_id', Guardian::query()->select('id')->where('phone', $phone)));
             }
             $students->orWhere(fn (Builder $found) => $found->matching($term));
@@ -47,16 +47,16 @@ final class StudentLookup
 
     /**
      * The students who share a guardian with $studentId (D17: one payment may be split across them), not them, in
-     * name order.
+     * name order. Current links only, as in find(): a parent taken off a student links nobody through them.
      *
      * @return list<Student>
      */
     public static function siblings(string $studentId): array
     {
-        $guardians = GuardianStudent::query()->select('guardian_id')->where('student_id', $studentId);
+        $guardians = GuardianStudent::query()->current()->select('guardian_id')->where('student_id', $studentId);
 
         return array_values(Student::query()->whereKeyNot($studentId)
-            ->whereIn('id', GuardianStudent::query()->select('student_id')->whereIn('guardian_id', $guardians))
+            ->whereIn('id', GuardianStudent::query()->current()->select('student_id')->whereIn('guardian_id', $guardians))
             ->orderBy('first_name')->orderBy('last_name')->orderBy('id')->get()->all());
     }
 }

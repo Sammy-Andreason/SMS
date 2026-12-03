@@ -10,16 +10,24 @@ use App\Platform\Audit\Auditable;
 use App\Platform\Database\Classified;
 use App\Platform\Database\DataClass;
 use App\Platform\Tenancy\BelongsToSchool;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Attributes\Scope;
 use Illuminate\Database\Eloquent\Attributes\UseFactory;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 /**
- * One guardian of one student (each pair once), in at most one of the student's three slots (Father, Mother,
- * Guardian; each slot once per student). Written by LinkGuardian (a model, so each link is audited), never
- * through the Guardian::students / Student::guardians relations, which are for reading.
+ * One guardian of one student, in at most one of the student's three slots (Father, Mother, Guardian). Written by
+ * LinkGuardian and ended by UnlinkGuardian (a model, so each change is audited), never through the
+ * Guardian::students / Student::guardians relations, which are for reading.
+ *
+ * An ended link (Task 22) stays as history: it keeps its row, with when it ended, who ended it and why, and never
+ * changes again. Only current links count: each pair once, each slot once and one primary per student, among the
+ * links that have not ended (the partial unique indexes). Every reader of links reads current() ones, unless it is
+ * showing history (ended()); the relations do the same.
  *
  * @property string $id
  * @property string $school_id
@@ -28,6 +36,9 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property bool $is_primary
  * @property GuardianRole|null $role the slot on the student's form; null for links made before slots existed
  * @property string|null $relationship how the person in the Guardian slot is related to the student
+ * @property CarbonImmutable|null $ended_at when the link was ended (UnlinkGuardian); null while it is current
+ * @property string|null $ended_by_user_id who ended it
+ * @property string|null $end_reason why
  */
 #[Fillable(['guardian_id', 'student_id', 'is_primary', 'role', 'relationship'])]
 #[Classified(DataClass::Master)]
@@ -56,10 +67,32 @@ class GuardianStudent extends Model
     }
 
     /**
+     * The links that have not ended: what every reader shows, unless it is showing history.
+     *
+     * @param  Builder<self>  $query
+     */
+    #[Scope]
+    protected function current(Builder $query): void
+    {
+        $query->whereNull('ended_at');
+    }
+
+    /**
+     * The ended links: history (a student's past parents).
+     *
+     * @param  Builder<self>  $query
+     */
+    #[Scope]
+    protected function ended(Builder $query): void
+    {
+        $query->whereNotNull('ended_at');
+    }
+
+    /**
      * @return array<string, string>
      */
     protected function casts(): array
     {
-        return ['is_primary' => 'boolean', 'role' => GuardianRole::class];
+        return ['is_primary' => 'boolean', 'role' => GuardianRole::class, 'ended_at' => 'immutable_datetime'];
     }
 }

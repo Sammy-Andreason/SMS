@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\People\Actions;
 
+use App\Modules\People\GuardianChangeToConfirm;
 use App\Modules\People\GuardianReuse;
 use App\Modules\People\GuardianReuseToConfirm;
 use App\Modules\People\GuardianRole;
@@ -11,6 +12,7 @@ use App\Modules\People\Models\Guardian;
 use App\Modules\People\Models\GuardianStudent;
 use App\Modules\People\Models\Student;
 use App\Modules\People\NestedFieldError;
+use App\Modules\People\SlotChange;
 use App\Platform\Database\Transactions;
 use App\Platform\Http\FieldError;
 use App\Platform\Identity\Identifier;
@@ -21,7 +23,16 @@ use App\Platform\Tenancy\CurrentSchool;
  * Saves a student's guardians by slot, Father, Mother and Guardian (owner decision O22), in one transaction: for
  * each slot given, the guardian already in that slot is updated (SaveGuardian), or else one is created or reused
  * (SaveGuardian matches this school's guardians by phone, email or CID) and linked into the slot (LinkGuardian).
- * A slot not given is left as it is: there is no unlinking here.
+ * Only current links fill a slot (a link ended by UnlinkGuardian left it free). A slot not given is left as it is,
+ * unless $whole says the slots given are the student's whole set: then a filled slot left out is refused on its
+ * name (people.students.parent_cannot_remove); a parent is taken off with UnlinkGuardian, never by a blank slot.
+ *
+ * Task 22: a filled slot whose name, phone or email is given changed is never quietly turned into another person.
+ * $changes (slot => SlotChange, about the link in the slot) says what the change is: a correction, saved on the
+ * guardian as before (whom siblings share), or a replacement: the link in the slot is ended with the reason
+ * (UnlinkGuardian) and the slot is then filled as an empty one is, by a new guardian or a confirmed reuse (O8), all in
+ * this one transaction. With no answer, or one about a link no longer in the slot, the save is refused with
+ * GuardianChangeToConfirm and nothing is kept.
  *
  * One person is in one slot: contacts or a CID matching the guardian of another of the student's slots (stored,
  * or saved earlier in this call) are refused on that field (people.guardian.same_as_other_slot).
@@ -33,6 +44,9 @@ use App\Platform\Tenancy\CurrentSchool;
  *
  * Each slot's fields are SaveGuardian's, plus relationship (LinkGuardian's; the Guardian slot's). Refusals are
  * NestedFieldErrors on `guardians.{slot}.{field}`.
+ *
+ * The student's row is locked first (Student::lockForRelatedWrite), before the slots are read, so what is in them
+ * cannot change under this save (an unlink or a link of the same student waits).
  */
 final readonly class SaveStudentGuardians
 {
@@ -40,14 +54,16 @@ final readonly class SaveStudentGuardians
         private CurrentSchool $current,
         private SaveGuardian $saveGuardian,
         private LinkGuardian $linkGuardian,
+        private UnlinkGuardian $unlinkGuardian,
     ) {}
 
     /**
      * @param  array<array-key, mixed>  $slots  slot (a GuardianRole value) => that guardian's fields
      * @param  array<array-key, mixed>  $confirmed  slot => the id of the school's guardian the user agreed to link
+     * @param  array<string, SlotChange>  $changes  slot => what a change to its name or contacts is
      * @return array<string, Guardian> slot => the guardian now in it
      */
-    public function handle(Student $student, array $slots, ?string $primary = null, array $confirmed = [], GuardianReuse $reuse = GuardianReuse::Ask): array
+    public function handle(Student $student, array $slots, ?string $primary = null, array $confirmed = [], GuardianReuse $reuse = GuardianReuse::Ask, array $changes = [], bool $whole = false): array
     {
         $this->current->require();
 
@@ -66,20 +82,48 @@ final readonly class SaveStudentGuardians
             throw new FieldError('guardians', 'people.guardian.slot_invalid');
         }
 
-        return Transactions::run(function () use ($student, $parsed, $primary, $confirmed, $reuse): array {
-            // Who is in each slot, as stored (one read); then who holds each, as saved by this call.
-            $inSlots = GuardianStudent::query()->where('student_id', $student->id)->whereNotNull('role')->with('guardian')->get()
-                ->keyBy('role')->map(fn (GuardianStudent $link): ?Guardian => $link->guardian);
-            $holders = [];
-            foreach ($inSlots as $slot => $guardian) {
-                if ($guardian !== null) {
-                    $holders[(string) $slot] = $guardian->id;
+        return Transactions::run(function () use ($student, $parsed, $primary, $confirmed, $reuse, $changes, $whole): array {
+            Student::lockForRelatedWrite($student->id);
+
+            // Who is in each slot, as stored (one read, under the lock); then who holds each, as saved by this call.
+            $links = [];
+            foreach (GuardianStudent::query()->current()->where('student_id', $student->id)->whereNotNull('role')->with('guardian')->get() as $link) {
+                if ($link->role !== null && $link->guardian !== null) {
+                    $links[$link->role->value] = $link;
                 }
             }
 
+            $given = [];
+            foreach ($parsed as [$role]) {
+                $given[$role->value] = true;
+            }
+            $blanked = $whole ? array_key_first(array_diff_key($links, $given)) : null;
+            if ($blanked !== null) {
+                throw new FieldError('guardians.'.$blanked.'.name', 'people.students.parent_cannot_remove');
+            }
+
+            // A filled slot typed over: a correction, or another person replacing the one in it (ended first).
+            foreach ($parsed as [$role, $fields]) {
+                $link = $links[$role->value] ?? null;
+                if ($link === null || $link->guardian === null || ! self::changesPerson($fields, $link->guardian)) {
+                    continue;
+                }
+
+                $change = $changes[$role->value] ?? null;
+                if ($change === null || $change->linkId !== $link->id) {
+                    throw GuardianChangeToConfirm::of($role, $link, $link->guardian);
+                }
+
+                if ($change->replaces()) {
+                    NestedFieldError::within('guardians.'.$role->value, fn (): GuardianStudent => $this->unlinkGuardian->handle($link, (string) $change->reason));
+                    unset($links[$role->value]);
+                }
+            }
+
+            $holders = array_map(fn (GuardianStudent $link): string => $link->guardian_id, $links);
             $saved = [];
             foreach ($parsed as [$role, $fields]) {
-                $saved[$role->value] = $this->saveSlot($student, $role, $fields, $inSlots->get($role->value), $primary, $reuse === GuardianReuse::Accept ? true : ($confirmed[$role->value] ?? null), $holders);
+                $saved[$role->value] = $this->saveSlot($student, $role, $fields, ($links[$role->value] ?? null)?->guardian, $primary, $reuse === GuardianReuse::Accept ? true : ($confirmed[$role->value] ?? null), $holders);
                 $holders[$role->value] = $saved[$role->value]->id;
             }
 
@@ -128,6 +172,27 @@ final readonly class SaveStudentGuardians
 
             return $guardian;
         });
+    }
+
+    /**
+     * Whether $fields give $guardian another name, phone or email: a blank or unreadable contact is no change here
+     * (SaveGuardian refuses the unreadable one on its field).
+     *
+     * @param  array<array-key, mixed>  $fields
+     */
+    private static function changesPerson(array $fields, Guardian $guardian): bool
+    {
+        $name = $fields['name'] ?? null;
+        if (is_string($name) && trim($name) !== '' && trim($name) !== $guardian->name) {
+            return true;
+        }
+
+        $phone = $fields['phone'] ?? null;
+        $phone = is_string($phone) ? Phone::normalize($phone) : null;
+        $email = $fields['email'] ?? null;
+        $email = is_string($email) && trim($email) !== '' ? Identifier::normalizeEmail($email) : null;
+
+        return ($phone !== null && $phone !== $guardian->phone) || ($email !== null && $email !== $guardian->email);
     }
 
     /**

@@ -122,7 +122,7 @@ trait StudentRecordFields
         }
     }
 
-    /** The guardian slots and the primary one as stored (fillRecord()'s second part). */
+    /** The guardian slots and the primary one as stored, current links only (fillRecord()'s second part). */
     protected function fillGuardians(Student $student, bool $identityNumbers = true): void
     {
         foreach (GuardianRole::cases() as $role) {
@@ -132,7 +132,7 @@ trait StudentRecordFields
         }
         $this->primaryGuardian = '';
 
-        foreach (GuardianStudent::query()->where('student_id', $student->id)->whereNotNull('role')->with('guardian')->get() as $link) {
+        foreach (GuardianStudent::query()->current()->where('student_id', $student->id)->whereNotNull('role')->with('guardian')->get() as $link) {
             $slot = $link->role?->value;
 
             if ($slot === null) {

@@ -16,7 +16,8 @@ use App\Modules\People\Models\GuardianStudent;
  * the family did not nominate. The phone goes to the Notifier only (SendFeeReminders builds the Recipient), never to
  * a log.
  *
- * The links are read in id order, so every pick is stable (C13 review N3); two guardians marked primary cannot both
+ * Only current links count (People, Task 22): a parent taken off the student is never reminded about them. The links
+ * are read in id order, so every pick is stable (C13 review N3); two guardians marked primary cannot both
  * be: People keeps one primary per student (`guardian_students_school_id_student_id_primary_unique`, pinned).
  */
 final class ReminderRecipient
@@ -29,7 +30,7 @@ final class ReminderRecipient
      */
     public static function forStudents(array $studentIds): array
     {
-        $links = GuardianStudent::query()->whereIn('student_id', $studentIds)->with('guardian')->orderBy('id')->get()->groupBy('student_id');
+        $links = GuardianStudent::query()->current()->whereIn('student_id', $studentIds)->with('guardian')->orderBy('id')->get()->groupBy('student_id');
 
         $chosen = [];
         foreach ($links as $studentId => $theirs) {

@@ -8,15 +8,21 @@ use App\Modules\People\Actions\SaveEmergencyContacts;
 use App\Modules\People\Actions\SaveQuestionnaire;
 use App\Modules\People\Actions\SaveStudent;
 use App\Modules\People\Actions\SaveStudentGuardians;
+use App\Modules\People\Actions\UnlinkGuardian;
 use App\Modules\People\Authorization\HealthAccess;
+use App\Modules\People\GuardianChangeToConfirm;
+use App\Modules\People\GuardianRole;
 use App\Modules\People\Models\GuardianStudent;
 use App\Modules\People\Models\Student;
 use App\Modules\People\NestedFieldError;
 use App\Modules\People\Questionnaires\Definition;
 use App\Modules\People\Questionnaires\QuestionnaireView;
 use App\Modules\People\Questionnaires\Sensitivity;
+use App\Modules\People\SlotChange;
 use App\Platform\Http\FieldError;
+use App\Platform\Http\FieldInput;
 use App\Platform\Tenancy\CurrentSchool;
+use App\Platform\Ui\Forms\AsksToConfirm;
 use App\Platform\Ui\Forms\RequiresPermission;
 use Illuminate\Contracts\View\View;
 use Livewire\Attributes\Layout;
@@ -35,11 +41,18 @@ use Livewire\Component;
  * while the part is open and dropped on close, on leaving the tab and by the questionnaire's save. The state goes to
  * the browser with the page, and only an editor who may see the student's health ever holds it (StudentForm has
  * the rest).
+ *
+ * Parents (Task 22): each filled slot has "Remove from this student" (UnlinkGuardian, behind a confirm with a
+ * reason, which warns when the parent is the primary or the last one and says which other children keep them). A
+ * blanked slot is refused, never taken as a removal. Typing another name, phone or email over a filled slot asks
+ * whether it is a correction to the same person (saved on the guardian their other children share) or a different
+ * person (the one in the slot removed with a reason and the new one linked, in one transaction): the answers are
+ * $slotChanges, kept until the tab saves.
  */
 #[Layout('ui::layouts.school')]
 class Edit extends Component
 {
-    use RequiresPermission, StudentForm;
+    use AsksToConfirm, RequiresPermission, StudentForm;
 
     #[Locked]
     public string $recordId = '';
@@ -51,6 +64,14 @@ class Edit extends Component
     /** Whether the questionnaire's stored answers are in the state yet (read when its tab is first opened). */
     #[Locked]
     public bool $questionnaireLoaded = false;
+
+    /** @var array{slot: string, linkId: string, name: string}|null the open question about a filled slot typed over */
+    #[Locked]
+    public ?array $changeQuestion = null;
+
+    /** @var array<string, array{linkId: string, reason: string|null}> slot => the answer given (reason: a different person) */
+    #[Locked]
+    public array $slotChanges = [];
 
     /** This request's student row (not state: private). */
     private ?Student $loaded = null;
@@ -88,6 +109,85 @@ class Edit extends Component
         $this->confirmedGuardians[$this->reuseQuestion['slot']] = $this->reuseQuestion['guardianId'];
         $this->reuseQuestion = null;
         $this->saveTab();
+    }
+
+    /** Opens the confirm to take the parent in $slot off this student; nothing when the slot holds nobody. */
+    public function askRemove(string $slot): void
+    {
+        $this->requirePermission('people.student.manage');
+
+        $link = $this->linkIn($slot);
+        if ($link !== null) {
+            $this->ask('remove', $link->id);
+        }
+    }
+
+    /** The confirm's yes: the parent is taken off this student, with the reason typed (UnlinkGuardian). */
+    public function removeParent(): void
+    {
+        $this->requirePermission('people.student.manage');
+
+        $id = $this->asked('remove');
+        if ($id === null || $id === '') {
+            return;
+        }
+
+        $link = GuardianStudent::query()->with('guardian')->where('student_id', $this->recordId)->whereKey($id)->first();
+        $removed = $this->handleFieldErrors(fn (): GuardianStudent => $link === null ? throw new FieldError('link', 'people.guardian.link_not_found') : app(UnlinkGuardian::class)->handle($link, $this->reason));
+
+        if ($removed === null) {
+            if ($this->refusedField !== 'reason') {
+                $this->closeKeepingErrors();
+            }
+
+            return;
+        }
+
+        $this->stopAsking();
+        $this->fillGuardians($this->record());
+        $this->showSaved(__('people.students.removed', ['name' => $link?->guardian->name ?? '', 'student' => $this->record()->fullName()]));
+    }
+
+    /** The answer to the open question about a slot typed over: the same person, corrected; then saves the tab again. */
+    public function confirmCorrection(): void
+    {
+        $this->requirePermission('people.student.manage');
+
+        if ($this->changeQuestion === null) {
+            return;
+        }
+
+        $this->slotChanges[$this->changeQuestion['slot']] = ['linkId' => $this->changeQuestion['linkId'], 'reason' => null];
+        $this->changeQuestion = null;
+        $this->saveTab();
+    }
+
+    /** The other answer: a different person, who replaces the one in the slot (removed with the reason typed). */
+    public function confirmDifferent(): void
+    {
+        $this->requirePermission('people.student.manage');
+
+        if ($this->changeQuestion === null) {
+            return;
+        }
+
+        $reason = $this->handleFieldErrors(fn (): string => FieldInput::requiredText($this->reason, new FieldError('reason', 'people.guardian.end_reason_required')));
+        if ($reason === null) {
+            return;
+        }
+
+        $this->slotChanges[$this->changeQuestion['slot']] = ['linkId' => $this->changeQuestion['linkId'], 'reason' => $reason];
+        $this->changeQuestion = null;
+        $this->reason = '';
+        $this->saveTab();
+    }
+
+    /** Closes the question about a slot typed over; nothing is saved. */
+    public function cancelChange(): void
+    {
+        $this->changeQuestion = null;
+        $this->reason = '';
+        $this->resetErrorBag();
     }
 
     /** Opens the health part, reading it through HealthAccess (refused unless it may be seen; audited). */
@@ -134,6 +234,9 @@ class Edit extends Component
             'questionnaireParts' => $current === 'questionnaire'
                 ? QuestionnaireView::view($this->answerParts(), $this->questionnaire, $this->healthState(), $this->health, editable: true)
                 : [],
+            'removable' => $current === 'parents' ? $this->filledSlots() : [],
+            'removal' => $this->removal(),
+            'changing' => $this->changeQuestion,
         ]);
     }
 
@@ -181,7 +284,7 @@ class Edit extends Component
         $student = $this->record();
         $tab = $this->currentSection();
 
-        $changed = $this->attempt(function () use ($student, $tab): bool {
+        $changed = $this->attempt(function () use ($student, $tab): bool|string|null {
             if ($tab === 'questionnaire') {
                 $changed = $this->saveQuestionnaire($student);
                 $this->closeHealth();
@@ -190,8 +293,18 @@ class Edit extends Component
             }
 
             if ($tab === 'parents') {
-                $this->saveParents($student);
+                try {
+                    $this->saveParents($student);
+                } catch (GuardianChangeToConfirm $e) {
+                    $this->changeQuestion = ['slot' => $e->role->value, 'linkId' => $e->linkId, 'name' => $e->guardianName];
+                    $this->reason = '';
+
+                    return null;
+                }
                 $this->fillGuardians($student);
+                $corrected = array_filter($this->slotChanges, fn (array $change): bool => $change['reason'] === null) !== [];
+
+                return $corrected ? 'corrected' : true;
             } elseif ($tab === 'emergency') {
                 app(SaveEmergencyContacts::class)->handle($student, $this->contactRows());
                 $this->fillContacts($student);
@@ -205,27 +318,80 @@ class Edit extends Component
 
         if ($changed !== null) {
             $this->confirmedGuardians = [];
-            $this->showSaved($changed ? __('people.students.saved', ['name' => $this->record()->fullName()]) : __('people.students.questionnaire_unchanged'));
+            $this->slotChanges = [];
+            $this->showSaved(match ($changed) {
+                'corrected' => __('people.students.saved_correction', ['name' => $this->record()->fullName()]),
+                false => __('people.students.questionnaire_unchanged'),
+                default => __('people.students.saved', ['name' => $this->record()->fullName()]),
+            });
         }
     }
 
     /**
-     * The parents tab. There is no unlinking yet: a stored parent's slot left blank is refused on that slot, rather
-     * than skipped and reported saved.
+     * The parents tab, in SaveStudentGuardians' one transaction: the slots typed are the whole set (a stored parent's
+     * slot left blank is refused on that slot, read under the student's lock), with the answers about slots typed
+     * over ($slotChanges).
      */
     private function saveParents(Student $student): void
     {
         $slots = $this->guardianSlots();
+        $changes = [];
+        foreach ($this->slotChanges as $slot => $change) {
+            $changes[$slot] = $change['reason'] === null ? SlotChange::correction($change['linkId']) : SlotChange::replacement($change['linkId'], $change['reason']);
+        }
 
-        foreach (GuardianStudent::query()->where('student_id', $student->id)->whereNotNull('role')->get(['role']) as $link) {
-            $slot = $link->role?->value;
+        app(SaveStudentGuardians::class)->handle($student, $slots, $this->primarySlot($slots), $this->confirmedGuardians, changes: $changes, whole: true);
+    }
 
-            if ($slot !== null && ! isset($slots[$slot])) {
-                throw new FieldError('guardians.'.$slot.'.name', 'people.students.parent_cannot_remove');
+    /** The current link in $slot of this student, with its guardian; null for an empty or unknown slot. */
+    private function linkIn(string $slot): ?GuardianStudent
+    {
+        $role = GuardianRole::tryFrom($slot);
+
+        return $role === null ? null : GuardianStudent::query()->current()->with('guardian')->where('student_id', $this->recordId)->where('role', $role)->first();
+    }
+
+    /**
+     * The slots that hold a parent now (each offers Remove).
+     *
+     * @return list<string>
+     */
+    private function filledSlots(): array
+    {
+        $slots = [];
+        foreach (GuardianStudent::query()->current()->where('student_id', $this->recordId)->whereNotNull('role')->get(['role']) as $link) {
+            if ($link->role !== null) {
+                $slots[] = $link->role->value;
             }
         }
 
-        app(SaveStudentGuardians::class)->handle($student, $slots, $this->primarySlot($slots), $this->confirmedGuardians);
+        return $slots;
+    }
+
+    /**
+     * What the open removal confirm says: who, and whether they are the primary or the last parent, and the other
+     * children of the school who keep them.
+     *
+     * @return array{name: string, student: string, others: string, primary: bool, last: bool}|null
+     */
+    private function removal(): ?array
+    {
+        $id = $this->asked('remove');
+        $link = $id === null || $id === '' ? null : GuardianStudent::query()->current()->with('guardian')->where('student_id', $this->recordId)->whereKey($id)->first();
+        if ($link === null || $link->guardian === null) {
+            return null;
+        }
+
+        $others = $link->guardian->students()->whereKeyNot($this->recordId)->orderBy('first_name')->orderBy('last_name')->get()
+            ->map(fn (Student $child): string => $child->fullName())->implode(', ');
+
+        return [
+            'name' => $link->guardian->name,
+            'student' => $this->record()->fullName(),
+            'others' => $others,
+            'primary' => $link->is_primary,
+            'last' => ! GuardianStudent::query()->current()->where('student_id', $this->recordId)->whereKeyNot($link->id)->exists(),
+        ];
     }
 
     /**

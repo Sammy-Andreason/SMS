@@ -54,6 +54,27 @@
             </section>
         @endif
 
+        @if ($pastParents !== [])
+            <section class="order-last border-t border-line pt-4">
+                <h3 class="mt-0 mb-2 text-[15px]">{{ __('people.students.past_parents') }}</h3>
+                <div class="ui-table-wrap">
+                    <table class="ui-table">
+                        <thead><tr>
+                            <th scope="col">{{ __('people.students.past_parent') }}</th>
+                            <th scope="col">{{ __('people.students.past_parent_slot') }}</th>
+                            <th scope="col">{{ __('people.students.past_parent_removed_on') }}</th>
+                            <th scope="col">{{ __('people.students.past_parent_reason') }}</th>
+                        </tr></thead>
+                        <tbody>
+                            @foreach ($pastParents as $row)
+                                <tr><td>{{ $row['name'] }}</td><td>{{ $row['slot'] }}</td><td>{{ $row['on'] }}</td><td>{{ $row['reason'] }}</td></tr>
+                            @endforeach
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+        @endif
+
         @if ($questionnaire !== null)
             <div class="grid gap-3">
                 @include('people::livewire.student-record.questionnaire', ['parts' => $questionnaire['parts'], 'details' => $questionnaire['details'], 'editable' => false, 'closable' => true])

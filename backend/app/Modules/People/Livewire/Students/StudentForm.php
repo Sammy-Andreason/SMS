@@ -204,6 +204,10 @@ trait StudentForm
             'questionnaireParts' => [],
             'detailFields' => $current === 'questionnaire' ? QuestionnaireView::detailsView($this->questionnaireDetails, editable: true) : [],
             'backUrl' => $backUrl,
+            // The edit form's parents: the slots offering Remove, the removal confirm and the typed-over question.
+            'removable' => [],
+            'removal' => null,
+            'changing' => null,
             ...$data,
         ])->title($title);
     }

@@ -17,7 +17,9 @@ use Illuminate\Support\Facades\DB;
 
 /**
  * Makes $guardian a guardian of $student in the current school; linking the same pair again changes nothing but
- * what is given. Both must be of this school (the composite foreign keys refuse otherwise).
+ * what is given. Both must be of this school (the composite foreign keys refuse otherwise). Only current links count
+ * (Task 22): a pair whose link was ended (UnlinkGuardian) gets a new link, and the ended one stays as history; a
+ * slot or a primary place an ended link held is free.
  *
  *  - $isPrimary: left as it is when null (false on a new link). A student has at most one primary guardian: making
  *    this one primary makes the student's previous primary guardian not primary, in the same transaction;
@@ -26,6 +28,9 @@ use Illuminate\Support\Facades\DB;
  *    as it is when null;
  *  - $relationship: how the person is related to the student (the Guardian slot's "relationship to student"),
  *    trimmed, at most 255 characters. Left as it is when null; blank clears it.
+ *
+ * The student's row is locked first (Student::lockForRelatedWrite), whatever is given: two links, or a link and an
+ * unlink, on one student take turns, so a slot or primary place is never read as taken by a link ending meanwhile.
  */
 final readonly class LinkGuardian
 {
@@ -60,10 +65,11 @@ final readonly class LinkGuardian
     private function link(Guardian $guardian, Student $student, ?bool $isPrimary, ?GuardianRole $role, ?array $relationship): GuardianStudent
     {
         return DB::transaction(function () use ($guardian, $student, $isPrimary, $role, $relationship): GuardianStudent {
-            $link = GuardianStudent::query()->firstOrNew(['guardian_id' => $guardian->id, 'student_id' => $student->id]);
+            Student::lockForRelatedWrite($student->id);
+            $link = GuardianStudent::query()->current()->firstOrNew(['guardian_id' => $guardian->id, 'student_id' => $student->id]);
 
             if ($role !== null) {
-                $taken = GuardianStudent::query()
+                $taken = GuardianStudent::query()->current()
                     ->where('student_id', $student->id)
                     ->where('role', $role)
                     ->where('guardian_id', '!=', $guardian->id)
@@ -83,9 +89,7 @@ final readonly class LinkGuardian
             if ($isPrimary === true) {
                 // One primary guardian per student (the index is the backstop): two links made primary at once take
                 // turns on the student's row, and the one before is no longer primary (audited).
-                Student::lockForRelatedWrite($student->id);
-
-                foreach (GuardianStudent::query()->where('student_id', $student->id)->where('is_primary', true)->where('guardian_id', '!=', $guardian->id)->get() as $before) {
+                foreach (GuardianStudent::query()->current()->where('student_id', $student->id)->where('is_primary', true)->where('guardian_id', '!=', $guardian->id)->get() as $before) {
                     $before->fill(['is_primary' => false])->save();
                 }
             }

@@ -3,7 +3,13 @@
     <p class="ui-note m-0 md:col-span-2">{{ __('people.students.parents_shared_hint') }}</p>
 @endif
 @foreach ($slotLabels as $slotKey => $slotLabel)
-    <h3 class="m-0 mt-2 border-t border-line pt-3 text-[15px] md:col-span-2">{{ $slotLabel }}</h3>
+    <div class="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3 md:col-span-2">
+        <h3 class="m-0 text-[15px]">{{ $slotLabel }}</h3>
+        @if (in_array($slotKey, $removable, true))
+            {{-- Task 22: a parent is taken off with a reason, never by blanking the slot. --}}
+            <button type="button" class="ui-btn" wire:click="askRemove('{{ $slotKey }}')">{{ __('people.students.remove_parent') }}</button>
+        @endif
+    </div>
     <x-ui::field.text name="guardians.{{ $slotKey }}.name" :label="__('people.students.guardian.name')" />
     <x-ui::field.text name="guardians.{{ $slotKey }}.cid" :label="__('people.students.guardian.cid')" />
     <x-ui::field.text name="guardians.{{ $slotKey }}.occupation" :label="__('people.students.guardian.occupation')" />
