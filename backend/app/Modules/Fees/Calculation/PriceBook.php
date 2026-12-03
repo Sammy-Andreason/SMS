@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Fees\Calculation;
 
 use App\Modules\Fees\FeePlan;
+use App\Modules\Fees\Support\DiscountRate;
 use Carbon\CarbonImmutable;
 
 /**
@@ -33,10 +34,14 @@ final readonly class PriceBook
         return $this->inForce($month)?->line($headId, $classId);
     }
 
-    /** The plan's discount rate in $month ('0' when no version is in force). */
+    /**
+     * The plan's discount rate in $month (none when no version is in force), as numeric(9,6) gives it back
+     * (DiscountRate::normalise): a fallback '0' and a stored '0.000000' are one rate wherever they are compared
+     * (InstalmentAmount::alike splits runs by it; phase C re-review R2, made at the source).
+     */
     public function discountRate(FeePlan $plan, CarbonImmutable $month): string
     {
-        return $this->inForce($month)?->rate($plan) ?? '0';
+        return DiscountRate::normalise($this->inForce($month)?->rate($plan) ?? '0');
     }
 
     private function inForce(CarbonImmutable $month): ?PriceVersion

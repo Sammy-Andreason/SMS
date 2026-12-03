@@ -1,0 +1,282 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Fees\AdjustmentKind;
+use App\Modules\Fees\Ledger\FeesSubledgerChecks;
+use App\Modules\Fees\Models\FeeAllocation;
+use App\Modules\Fees\Models\FeeCharge;
+use App\Modules\Fees\Models\FeeChargeAdjustment;
+use App\Modules\Fees\Models\FeeConcession;
+use App\Modules\Fees\Models\FeeEnrolmentPlan;
+use App\Modules\Fees\Models\FeePayment;
+use App\Modules\Fees\PaymentMethod;
+use App\Modules\Fees\Posting\ChargeIssued;
+use App\Modules\Fees\Posting\PaymentRecorded;
+use App\Modules\Fees\Queries\Outstanding;
+use App\Modules\Fees\RefundStatus;
+use App\Modules\Ledger\Contracts\PartyBalances;
+use App\Modules\Ledger\Contracts\PartyKind;
+use App\Modules\Ledger\Contracts\SubledgerCheck;
+use App\Modules\People\EnrolmentStatus;
+use App\Modules\People\Models\Enrolment;
+use App\Modules\People\Models\Guardian;
+use App\Modules\People\Models\Staff;
+use App\Modules\People\Models\StaffRole;
+use App\Modules\People\Models\Student;
+use App\Modules\School\AcademicYearStatus;
+use App\Modules\School\Models\AcademicYear;
+use App\Modules\School\Models\SchoolClass;
+use App\Modules\School\Models\Section;
+use App\Platform\Audit\Models\AuditEvent;
+use App\Platform\Authorization\AccessContext;
+use App\Platform\Authorization\Role;
+use App\Platform\Database\DefinerFunctions;
+use App\Platform\Database\SchemaInspector;
+use App\Platform\Identity\Identifier;
+use App\Platform\Identity\IdentityBinder;
+use App\Platform\Identity\Models\User;
+use App\Platform\Identity\Models\UserIdentifier;
+use App\Platform\Money\Money;
+use App\Platform\Settings\SchoolModules;
+use App\Platform\Tenancy\Models\School;
+use Database\Seeders\DemoSeeder;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Queue;
+use Tests\Support\ActsInSchool;
+use Tests\Support\ModelWalker;
+
+/*
+ * The two-school demo seed (Task 21): two usable schools written through the Actions, the pilot's money side tied
+ * to its books, and the isolation guard rails holding on what it wrote.
+ */
+
+beforeEach(function (): void {
+    Carbon::setTestNow('2026-11-18 10:00:00');
+});
+
+afterEach(function (): void {
+    Carbon::setTestNow();
+    ActsInSchool::none();
+});
+
+/**
+ * Runs the seeder as `php artisan db:seed --class=DemoSeeder` does; returns the two schools.
+ *
+ * @return array{School, School}
+ */
+function demoSeed(): array
+{
+    expect(Artisan::call('db:seed', ['--class' => DemoSeeder::class]))->toBe(0);
+
+    return [School::query()->where('slug', DemoSeeder::PILOT)->sole(), School::query()->where('slug', DemoSeeder::SECOND)->sole()];
+}
+
+/**
+ * @param  array<string, Money>  $money
+ * @return array<string, string>
+ */
+function demoFormatted(array $money): array
+{
+    return array_map(fn (Money $amount): string => $amount->format(), $money);
+}
+
+/**
+ * In the current school (the pilot): receivable and advance per student in the books equal what Fees says, and
+ * both of Fees' subledger checks find nothing.
+ */
+function demoTies(): void
+{
+    $books = fn (string $key): array => demoFormatted(app(PartyBalances::class)->balances($key, PartyKind::Student));
+    $receivable = $books(ChargeIssued::RECEIVABLE);
+    $advance = $books(PaymentRecorded::ADVANCE);
+    $outstanding = demoFormatted(Outstanding::perStudent());
+    $held = demoFormatted(Outstanding::advancePerStudent(RefundStatus::booked()));
+    ksort($receivable);
+    ksort($advance);
+    ksort($outstanding);
+    ksort($held);
+
+    expect($receivable)->not->toBe([])->toBe($outstanding)
+        ->and($advance)->toBe($held)
+        ->and(array_map(fn (SubledgerCheck $check): array => $check->run(), app(FeesSubledgerChecks::class)->checks()))->toBe([[], []]);
+}
+
+/** How many staff of the current school hold $role. */
+function demoStaffWith(Role $role): int
+{
+    return StaffRole::query()->where('role', $role)->count();
+}
+
+it('seeds two usable schools', function (): void {
+    [$pilot, $second] = demoSeed();
+
+    // The seeder signs everyone out again: nobody is left signed in, and no school access is left bound.
+    expect(Auth::guard('web')->user())->toBeNull()
+        ->and(app()->bound(AccessContext::class))->toBeFalse();
+
+    expect([$pilot->name, $second->name])->toBe(['Demo Pilot School', 'Second Demo School'])
+        ->and(User::query()->where('is_platform_owner', true)->whereIn('id', UserIdentifier::query()->where('value', DemoSeeder::OWNER_EMAIL)->select('user_id'))->exists())->toBeTrue();
+
+    foreach ([$pilot, $second] as $school) {
+        inSchool($school, function () use ($school, $pilot): void {
+            $year = AcademicYear::query()->where('status', AcademicYearStatus::Current)->sole();
+            $sections = Section::query()->where('academic_year_id', $year->id)->get();
+            // Siblings: guardians linked to two children.
+            $siblingGuardians = Guardian::query()->withCount('students')->get()->filter(fn (Guardian $guardian): bool => $guardian->students_count === 2)->count();
+            $facilitatorIds = Staff::query()->whereIn('id', StaffRole::query()->where('role', Role::Facilitator)->select('staff_id'))->pluck('id')->all();
+
+            expect(SchoolClass::query()->orderBy('position')->pluck('name')->all())->toBe(DemoSeeder::CLASSES)
+                ->and($sections->pluck('name')->unique()->all())->toBe(['A'])
+                ->and($sections)->toHaveCount(9)
+                // Each section's class facilitator is one of the three facilitators, and each facilitates some.
+                ->and($sections->pluck('class_facilitator_staff_id')->unique()->sort()->values()->all())->toEqualCanonicalizing($facilitatorIds)
+                ->and(demoStaffWith(Role::SchoolAdmin))->toBe(1)
+                ->and(demoStaffWith(Role::Facilitator))->toBe(3)
+                ->and(Student::query()->count())->toBe(20)
+                ->and(Enrolment::query()->where('academic_year_id', $year->id)->where('status', EnrolmentStatus::Active)->count())->toBe(20)
+                ->and(Guardian::query()->count())->toBe(18)
+                ->and($siblingGuardians)->toBe(2)
+                ->and(Student::query()->whereDoesntHave('guardians')->count())->toBe(0)
+                // The guardian in both schools: one record here, on one child.
+                ->and(Guardian::query()->where('phone', DemoSeeder::SHARED_PHONE)->withCount('students')->sole()->students_count)->toBe(1)
+                ->and(Student::query()->where('login_enabled', true)->count())->toBe($school->is($pilot) ? 1 : 0)
+                ->and(demoStaffWith(Role::Accountant))->toBe($school->is($pilot) ? 1 : 0)
+                ->and(app(SchoolModules::class)->isOn('fees'))->toBe($school->is($pilot));
+        });
+    }
+
+    // One login, two schools: the shared guardian's phone finds a guardian in each (Task 17 shows them in the app).
+    $guardianUser = app(IdentityBinder::class)->onVerified(Identifier::parse(DemoSeeder::SHARED_PHONE) ?? throw new LogicException('phone'));
+    // The seed's People rows are written by each school's admin: every audit row names who acted.
+    foreach ([$pilot, $second] as $school) {
+        expect(inSchool($school, fn (): int => AuditEvent::query()->whereNull('actor_user_id')->count()))->toBe(0, $school->slug);
+    }
+    foreach ([$pilot, $second] as $school) {
+        expect(inSchool($school, fn (): int => DB::table('school_logins')->where('user_id', $guardianUser->id)->where('subject_kind', 'guardian')->count()))->toBe(1, $school->slug);
+    }
+
+    // Seeded once: a second run finds the schools and adds nothing.
+    $counts = [School::query()->count(), User::query()->count()];
+    demoSeed();
+    expect([School::query()->count(), User::query()->count()])->toBe($counts);
+});
+
+it('sets up and ties the pilot\'s money side through the Actions, sends nothing, and leaves the second school without fees', function (): void {
+    Queue::fake();
+    [$pilot, $second] = demoSeed();
+
+    // Carry 3: nothing queued, so no text and no email leaves the seed.
+    Queue::assertNothingPushed();
+    expect(Artisan::call('ledger:verify', ['--school' => DemoSeeder::PILOT]))->toBe(0, Artisan::output());
+
+    inSchool($pilot, function (): void {
+        $plans = FeeEnrolmentPlan::query()->get()->countBy(fn (FeeEnrolmentPlan $row): string => $row->plan->value)->all();
+        $payments = FeePayment::query()->whereNot('method', PaymentMethod::Opening)->with('lines')->get();
+        // The owner's defaults, binding (carry 1): Nu. 14,000 a month, 84,000 a half-year, 168,000 a year, no plan discount.
+        $prices = FeeCharge::query()->where('source', 'schedule')->get()
+            ->map(fn (FeeCharge $charge): array => [$charge->months, $charge->amount->format()])->unique()->sortBy(0)->values()->all();
+
+        expect($prices)->toBe([[1, 'Nu. 14,000.00'], [6, 'Nu. 84,000.00'], [12, 'Nu. 168,000.00']])
+            ->and($plans['half_yearly'] ?? 0)->toBe(3)
+            ->and($plans['annual'] ?? 0)->toBe(2)
+            ->and(FeeConcession::query()->whereNotNull('decided_at')->count())->toBe(1)
+            ->and(FeeChargeAdjustment::query()->where('kind', AdjustmentKind::Concession)->count())->toBeGreaterThan(0)
+            ->and(FeeCharge::query()->where('source', 'opening')->count())->toBe(1)
+            ->and(FeePayment::query()->where('method', PaymentMethod::Opening)->count())->toBe(1)
+            ->and($payments->map(fn (FeePayment $payment): string => $payment->method->value)->unique()->sort()->values()->all())->toBe(['cash', 'mbob', 'mpay'])
+            // One payment shared by a sibling pair; the dues for months to date charged.
+            ->and($payments->filter(fn (FeePayment $payment): bool => $payment->lines->count() === 2)->count())->toBe(1)
+            ->and(FeeCharge::query()->where('source', 'schedule')->count())->toBeGreaterThan(20)
+            // The overpaid payment's Nu. 4,000 is held in advance; the opening credit was applied to dues as they were made.
+            ->and(array_values(demoFormatted(Outstanding::advancePerStudent())))->toBe(['Nu. 4,000.00'])
+            ->and(FeeAllocation::query()->where('at_receipt', false)->count())->toBeGreaterThan(0);
+        demoTies();
+    });
+    // The second school has no books: nothing of Fees there to tie.
+    expect(inSchool($second, fn (): int => FeeCharge::query()->count()))->toBe(0);
+});
+
+it('seeds a tied pilot on another day of the year: in January, and on the first day of the year (review M4)', function (string $today): void {
+    Carbon::setTestNow($today);
+    [$pilot] = demoSeed();
+
+    expect(Artisan::call('ledger:verify', ['--school' => DemoSeeder::PILOT]))->toBe(0, Artisan::output());
+    inSchool($pilot, function (): void {
+        expect(FeeCharge::query()->where('source', 'schedule')->count())->toBeGreaterThan(0);
+        demoTies();
+    });
+})->with(['January' => '2027-01-15 10:00:00', 'the first of March' => '2027-03-01 10:00:00']);
+
+it('refuses a seed that stopped midway, and writes nothing more (review M4)', function (): void {
+    // As if a run stopped after CreateSchool: one demo school and no payment.
+    School::factory()->create(['slug' => DemoSeeder::SECOND]);
+    $schools = School::query()->count();
+
+    expect(fn () => app(DemoSeeder::class)->run())->toThrow(LogicException::class, 'A demo school exists but its seed did not finish.')
+        ->and(School::query()->count())->toBe($schools);
+});
+
+it('passes the schema, model-isolation and route-isolation suites on the seeded data', function (): void {
+    [$pilot, $second] = demoSeed();
+
+    expect(SchemaInspector::violations())->toBe([]);
+
+    // Every tenant model's table, read raw: in each school, only that school's rows; the other school's are never seen.
+    $seenInPilot = 0;
+    foreach (ModelWalker::tenantModels() as $class) {
+        /** @var Model $model */
+        $model = new $class;
+        $table = $model->getTable();
+        foreach ([[$pilot, $second], [$second, $pilot]] as [$here, $there]) {
+            // One read per school and table: all it sees, its own, and the other school's.
+            ['all_rows' => $all, 'own' => $own, 'other' => $other] = inSchool($here, fn (): array => dbRow(
+                "select count(*) as all_rows, count(*) filter (where school_id = ?) as own, count(*) filter (where school_id = ?) as other from \"{$table}\"", [$here->id, $there->id]));
+            expect([$all, $other])->toBe([$own, 0], "{$table} in {$here->slug}");
+            $seenInPilot += $here->is($pilot) && is_int($own) ? $own : 0;
+        }
+    }
+    expect($seenInPilot)->toBeGreaterThan(100);
+
+    // The pilot's admin, signed in, is refused the second school's screens (403) and reaches their own.
+    $admin = DemoSeeder::userFor('admin@demo-pilot-school.example');
+    http()->actingAs($admin)->get('/s/'.DemoSeeder::PILOT)->assertOk();
+    http()->actingAs($admin)->get('/s/'.DemoSeeder::SECOND)->assertForbidden();
+});
+
+it('has exactly the five definer functions and sms_app cannot bypass RLS', function (): void {
+    demoSeed();
+
+    $names = dbStrings("select proname::text from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and prosecdef and proname not like 'fixture\\_%'");
+    $allowed = DefinerFunctions::ALLOWED;
+    sort($names);
+    sort($allowed);
+    $role = DB::table('pg_roles')->where('rolname', 'sms_app');
+
+    expect($names)->toBe($allowed)->toHaveCount(5)
+        ->and($role->value('rolbypassrls'))->toBeFalse()
+        ->and($role->value('rolsuper'))->toBeFalse()
+        ->and(DB::connection()->getConfig('username'))->toBe('sms_app')
+        // Forced RLS on every tenant table the seed wrote, and none owned by sms_app.
+        ->and(DB::scalar("select count(*) from pg_tables where schemaname = 'public' and tableowner = 'sms_app'"))->toBe(0)
+        ->and(DB::scalar("select count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and c.relkind = 'r' and c.relrowsecurity and not c.relforcerowsecurity"))->toBe(0);
+    // With no school set, sms_app sees no tenant row at all.
+    expect(DB::table('students')->count())->toBe(0);
+});
+
+it('refuses to run outside the local and testing environments, and writes nothing', function (): void {
+    $schools = School::query()->count();
+    app()->instance('env', 'production');
+    try {
+        expect(fn () => app(DemoSeeder::class)->run())->toThrow(LogicException::class, 'DemoSeeder runs only in the local and testing environments.');
+    } finally {
+        app()->instance('env', 'testing');
+    }
+
+    expect(School::query()->count())->toBe($schools)
+        ->and(app()->environment())->toBe('testing');
+});

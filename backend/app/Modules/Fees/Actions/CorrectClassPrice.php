@@ -8,6 +8,7 @@ use App\Modules\Fees\AdjustmentKind;
 use App\Modules\Fees\AdjustmentRequestStatus;
 use App\Modules\Fees\Calculation\CalendarDay;
 use App\Modules\Fees\Calculation\CancellationPlan;
+use App\Modules\Fees\Calculation\ExpectedCharge;
 use App\Modules\Fees\Calculation\MonthRange;
 use App\Modules\Fees\ConcessionMethod;
 use App\Modules\Fees\FeesPermission;
@@ -91,7 +92,8 @@ final readonly class CorrectClassPrice
                 return $dealt;
             }
 
-            $now = self::priceNow($charge, $enrolment) ?? throw new FieldError('charge', 'fees.class_price.plan_changed');
+            $parts = self::priceNow($charge, $enrolment) ?? throw new FieldError('charge', 'fees.class_price.plan_changed');
+            $now = Money::sum(array_map(fn (ExpectedCharge $part): Money => $part->amount, $parts));
             $today = CalendarDay::of($this->clock->today())->startOfMonth();
             // The months not yet past (a once charge is charged in full and has none: the whole of it, D21, N2).
             $months = $charge->basis->isOnce() ? [] : MonthRange::monthsBetween(CalendarDay::of($charge->covers_from ?? $today), CalendarDay::of($charge->covers_to ?? $today));
@@ -103,7 +105,7 @@ final readonly class CorrectClassPrice
             // A cancellation of the charge that is not a correction's (by hand, by month or amount, a leaver's
             // settlement) takes its months out of both sides (C11 re-review Q1): each month not yet past is priced
             // afresh only on what of it is still charged.
-            [$priced, $cancelledAhead] = self::keptAhead($charge, $now, $months, count($ahead), $today);
+            [$priced, $cancelledAhead] = self::keptAhead($charge, $parts, $months, count($ahead), $today);
             $delta = $priced->minusAllowingNegative(self::chargedFor($charge, $months, count($ahead), $today)->minusAllowingNegative($cancelledAhead));
             if ($delta->isZero()) {
                 throw new FieldError('charge', 'fees.class_price.no_difference');
@@ -128,6 +130,22 @@ final readonly class CorrectClassPrice
 
             return $corrected;
         });
+    }
+
+    /**
+     * Each month's price now, in order, of a charge priced now in parts: each part's amount spread over its own months.
+     *
+     * @param  list<ExpectedCharge>  $parts
+     * @return list<Money>
+     */
+    private static function perMonth(array $parts): array
+    {
+        $months = [];
+        foreach ($parts as $part) {
+            array_push($months, ...$part->amount->allocate(array_fill(0, $part->months ?? 0, 1)));
+        }
+
+        return $months;
     }
 
     /** $amount's share for $ahead of its $count months (a once charge, no months: the whole). */
@@ -171,22 +189,24 @@ final readonly class CorrectClassPrice
      * placed in its months where they are known (from its first month, a cancellation by month's or a leaver's
      * settlement's, to `leaving_to` or the charge's last month) and spread over all the charge's months where they
      * are not (by amount, by hand); each month's price now is then taken in the share of it still charged. With none,
-     * the share of $now for those months as before (forMonths). A once charge is one unit, ahead.
+     * the share of the price now for those months as before (forMonths). A once charge is one unit, ahead. The price
+     * now of a charge priced now in parts (re-review R1) is each part's for its own months, never spread over all.
      *
+     * @param  non-empty-list<ExpectedCharge>  $parts  the price now, by part
      * @param  list<CarbonImmutable>  $months  the charge's months (none for a once charge)
      * @return array{Money, Money}
      */
-    private static function keptAhead(FeeCharge $charge, Money $now, array $months, int $ahead, CarbonImmutable $today): array
+    private static function keptAhead(FeeCharge $charge, array $parts, array $months, int $ahead, CarbonImmutable $today): array
     {
         $cancellations = self::ownCancellations($charge);
-        if ($cancellations === []) {
-            return [self::forMonths($now, count($months), $ahead), Money::zero()];
-        }
         $units = $months === [] ? [$today] : $months;
         $count = count($units);
+        $new = count($parts) === 1 ? $parts[0]->amount->allocate(array_fill(0, $count, 1)) : self::perMonth($parts);
+        if ($cancellations === []) {
+            return [count($parts) === 1 ? self::forMonths($parts[0]->amount, count($months), $ahead) : Money::sum(array_slice($new, $count - $ahead)), Money::zero()];
+        }
         $first = $count - ($months === [] ? 1 : $ahead);
         $old = $charge->amount->allocate(array_fill(0, $count, 1));
-        $new = $now->allocate(array_fill(0, $count, 1));
         $taken = array_fill(0, $count, Money::zero());
         foreach ($cancellations as $cancellation) {
             $from = $cancellation->months_from ?? $cancellation->leaving_from;
@@ -273,19 +293,39 @@ final readonly class CorrectClassPrice
         return array_filter(array_map(fn (Money $inForce): Money => $difference->allocate([$inForce->chhetrum, $charge->amount->minus($inForce)->chhetrum])[0], $conceded), fn (Money $share): bool => $share->isPositive());
     }
 
-    /** The charge's amount as dues generation would price it for the enrolment's class now (null: it would not). */
-    private static function priceNow(FeeCharge $charge, Enrolment $enrolment): ?Money
+    /**
+     * The charge's amount as dues generation would price it for the enrolment's class now (null: it would not). A plan
+     * charge is priced for its own months under its own instalment (re-review R1): an instalment split by a price
+     * change (I2) may be one charge and two parts now, or two charges and one run now, so the parts that tile the
+     * charge's cover are its price now, each part for its own months. A month with no price now, or a plan changed
+     * since (another instalment), is null. A once charge is the one expected charge with its cover, one part.
+     *
+     * @return non-empty-list<ExpectedCharge>|null the parts, in month order
+     */
+    private static function priceNow(FeeCharge $charge, Enrolment $enrolment): ?array
     {
+        if ($charge->covers_from === null || $charge->covers_to === null) {
+            return null;
+        }
         $fe = FeeEnrolment::query()->where('enrolment_id', $enrolment->id)->firstOrFail();
         $enrolment->loadMissing('academicYear');
-        $asOf = CalendarDay::of($charge->covers_to ?? $charge->issued_on);
-        foreach (DuesInputs::read($enrolment, $fe, new DuesContext)->pricedAfresh($asOf) as $expected) {
-            if ($expected->headId === $charge->fee_head_id && $charge->covers_from !== null && $expected->coversFrom->toDateString() === $charge->covers_from->toDateString()
-                && $charge->covers_to !== null && $expected->coversTo->toDateString() === $charge->covers_to->toDateString()) {
-                return $expected->amount;
+        $from = CalendarDay::of($charge->covers_from);
+        $to = CalendarDay::of($charge->covers_to);
+        $inputs = DuesInputs::read($enrolment, $fe, new DuesContext);
+        if ($charge->basis->isOnce()) {
+            foreach ($inputs->pricedAfresh($to) as $expected) {
+                if ($expected->headId === $charge->fee_head_id && $expected->coversFrom->toDateString() === $from->toDateString() && $expected->coversTo->toDateString() === $to->toDateString()) {
+                    return [$expected];
+                }
             }
+
+            return null;
         }
 
-        return null;
+        $parts = array_values(array_filter($inputs->pricedAfreshWithin($to, $charge->fee_head_id, $from, $to),
+            fn (ExpectedCharge $expected): bool => $expected->instalmentId === $charge->fee_plan_instalment_id));
+        $months = array_sum(array_map(fn (ExpectedCharge $expected): int => $expected->months ?? 0, $parts));
+
+        return $parts === [] || $months !== count(MonthRange::monthsBetween($from, $to)) ? null : $parts;
     }
 }

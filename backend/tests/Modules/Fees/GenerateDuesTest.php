@@ -5,11 +5,15 @@ declare(strict_types=1);
 use App\Modules\Fees\Actions\CreateFeeCalendar;
 use App\Modules\Fees\Actions\PublishSchedule;
 use App\Modules\Fees\Actions\SaveInstalment;
+use App\Modules\Fees\Actions\SetFeePlan;
+use App\Modules\Fees\Actions\SettleLeaver;
 use App\Modules\Fees\Actions\StartScheduleDraft;
+use App\Modules\Fees\AdjustmentKind;
 use App\Modules\Fees\FeePlan;
 use App\Modules\Fees\Ledger\FeesCloseChecks;
 use App\Modules\Fees\Ledger\FeesSubledgerChecks;
 use App\Modules\Fees\Models\FeeCharge;
+use App\Modules\Fees\Models\FeeChargeAdjustment;
 use App\Modules\Fees\Models\FeeEnrolment;
 use App\Modules\Fees\Posting\ChargeIssued;
 use App\Modules\Ledger\Actions\ClosePeriod;
@@ -20,10 +24,13 @@ use App\Modules\Ledger\Contracts\Poster;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\Models\JournalLine;
 use App\Modules\People\Actions\EnrolStudent;
+use App\Modules\People\Actions\SaveStudent;
 use App\Modules\People\EnrolmentStatus;
 use App\Modules\People\Models\Enrolment;
+use App\Modules\People\Models\Student;
 use App\Modules\School\Models\AcademicYear;
 use App\Modules\School\Models\SchoolClass;
+use App\Platform\Money\Money;
 use App\Platform\Settings\Settings;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\QueryException;
@@ -287,4 +294,34 @@ it('the close check asked before the month ends says what cannot be generated ye
     $check = app(FeesCloseChecks::class)->forMonth(CarbonImmutable::parse('2026-03-01'))[0];
     expect($check->passed)->toBeFalse()
         ->and($check->message)->toBe(trans_choice('fees.close.dues_waiting_later', 1, ['count' => 1, 'later' => 1]));
+});
+
+it('issues an instalment a price change falls inside as two charges, each posted, charged once and cancelled by month (re-review R3)', function (): void {
+    ['section' => $section, 'year' => $year] = FeeDues::school();
+    // Tuition Nu. 15,000 from October: the September to February half-year is September at 14,000 and October to
+    // February at 15,000 (ruling I2, the go-live list's worked example: Nu. 89,000 as two charges).
+    FeeDues::republish($year, '2026-10-01', 'TUI', Money::ngultrum(15_000));
+    $pema = FeeEnrolments::enrol($section);
+    app(SetFeePlan::class)->handle($pema, FeePlan::HalfYearly, CarbonImmutable::parse('2026-03-01'));
+
+    expect(FeeDues::rows($pema))->toBe([
+        ['TUI', '2026-03-01..2026-08-31', 6, 'Nu. 84,000.00', '2026-11-15', '2026-11-25'],
+        ['TUI', '2026-09-01..2026-09-30', 1, 'Nu. 14,000.00', '2026-11-15', '2026-11-25'],
+        ['TUI', '2026-10-01..2027-02-28', 5, 'Nu. 75,000.00', '2026-11-15', '2026-11-25'],
+    ]);
+    [, $september, $later] = FeeCharge::query()->where('enrolment_id', $pema->id)->orderBy('covers_from')->get()->all();
+    // One instalment: the same row of the calendar, each part its own P1 journal.
+    expect($september->fee_plan_instalment_id)->toBe($later->fee_plan_instalment_id)
+        ->and(app(Poster::class)->posted(ChargeIssued::SOURCE_TYPE, $september->id, ChargeIssued::EVENT))->not->toBeNull()
+        ->and(app(Poster::class)->posted(ChargeIssued::SOURCE_TYPE, $later->id, ChargeIssued::EVENT))->not->toBeNull();
+
+    // A month charged is never charged again: a second run adds nothing.
+    expect(FeeDues::generate($pema, '2026-11-15')->charges)->toBe(0)
+        ->and(FeeCharge::query()->where('enrolment_id', $pema->id)->count())->toBe(3);
+
+    // Leaving on 10 November keeps November: December to February go from the second part, by month.
+    app(SaveStudent::class)->handle(['status' => 'left', 'left_on' => '2026-11-10'], Student::query()->findOrFail($pema->student_id));
+    expect(app(SettleLeaver::class)->handle(FeeEnrolment::query()->where('enrolment_id', $pema->id)->sole(), 'Left on 10 November'))->toBe(1);
+    expect(FeeChargeAdjustment::query()->where('kind', AdjustmentKind::Cancellation)->get()->map(fn (FeeChargeAdjustment $a): array => [$a->fee_charge_id, $a->amount->format(), $a->months_from?->toDateString()])->all())
+        ->toBe([[$later->id, 'Nu. 45,000.00', '2026-12-01']]);
 });

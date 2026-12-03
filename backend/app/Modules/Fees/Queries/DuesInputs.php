@@ -125,6 +125,33 @@ final readonly class DuesInputs
     }
 
     /**
+     * pricedAfresh() for $headId's months from $from to $to only (a plan head's charge's cover; re-review R1): the
+     * head's charges that would be made in that cover, in month order, in its own runs, split where the price or the
+     * rate changes inside it, whatever the class's prices do outside it. Every other month of the head is taken as
+     * charged already (outside()), which is how generation leaves a month out.
+     *
+     * @return list<ExpectedCharge>
+     */
+    public function pricedAfreshWithin(CarbonImmutable $asOf, string $headId, CarbonImmutable $from, CarbonImmutable $to): array
+    {
+        $parts = array_values(array_filter($this->expected($asOf, self::outside($headId, $from, $to)), fn (ExpectedCharge $expected): bool => $expected->headId === $headId));
+        usort($parts, fn (ExpectedCharge $a, ExpectedCharge $b): int => $a->coversFrom <=> $b->coversFrom);
+
+        return $parts;
+    }
+
+    /**
+     * Two stand-in charges of $headId covering every month before $from (from the first day of year 1) and every
+     * month after $to (open-ended), so generation charges the head in $from to $to only.
+     *
+     * @return list<ExistingCharge>
+     */
+    private static function outside(string $headId, CarbonImmutable $from, CarbonImmutable $to): array
+    {
+        return [new ExistingCharge($headId, CarbonImmutable::create(1, 1, 1), $from->subDay()), new ExistingCharge($headId, $to->addDay(), null)];
+    }
+
+    /**
      * @param  list<ExistingCharge>  $existing
      * @return list<ExpectedCharge>
      */

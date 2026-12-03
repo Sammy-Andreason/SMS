@@ -977,3 +977,40 @@ it('settles the months away of a half-year with a concession and money paid, and
         ->and(Outstanding::ofCharge($first)->format())->toBe('Nu. 0.00')
         ->and(Worklist::away())->toBe([]);
 });
+
+it('corrects a charge whose instalment the two classes split in different months, both ways round (re-review R1)', function (): void {
+    // VI's tuition is Nu. 17,000 from December; V's stays Nu. 14,000. Published before the plans are set, so each
+    // half-year in VI is split at December (ruling I2) and each in V is one charge.
+    $dearerSix = function (): void {
+        if (FeeScheduleVersion::query()->count() > 1) {
+            return;
+        }
+        FeeDues::republish(AcademicYear::query()->sole(), '2026-12-01', 'TUI', Money::ngultrum(17_000), SchoolClass::query()->where('name', 'VI')->sole()->id);
+    };
+    ['enrolments' => ['Pema' => $pema, 'Karma' => $karma, 'Dawa' => $dawa]] = naClassMoved(['Pema' => 'V', 'Karma' => 'VI', 'Dawa' => 'V'], $dearerSix);
+
+    // Pema was charged in V as one charge (Nu. 84,000), and is in VI now, priced in two parts: September to November
+    // Nu. 48,000 and December to February Nu. 51,000. November to February are not yet past, each at its own part's
+    // price: November Nu. 16,000 and December to February Nu. 51,000, less 4 x 14,000 charged.
+    $pemaSecond = naTuition($pema, '2026-09-01');
+    expect($pemaSecond->amount->format())->toBe('Nu. 84,000.00');
+    app(CorrectClassPrice::class)->handle($pemaSecond, 'Was in VI all along');
+    expect(FeeCharge::query()->where('enrolment_id', $pema->id)->where('source', 'ad_hoc')->sole()->amount->format())->toBe('Nu. 11,000.00')
+        ->and(AuditEvent::query()->where('action', CorrectClassPrice::AUDIT)->sole()->after)->toMatchArray(['priced_now' => 9_900_000, 'difference' => 1_100_000]);
+
+    // Karma was charged in VI in two parts (Nu. 48,000 and Nu. 51,000), and is in V now: each part priced for its
+    // own months at V's price. November of the first: 14,000 less 16,000; December to February: 42,000 less 51,000.
+    $karmaFirst = naTuition($karma, '2026-09-01');
+    $karmaLater = naTuition($karma, '2026-12-01');
+    expect([$karmaFirst->amount->format(), $karmaLater->amount->format()])->toBe(['Nu. 48,000.00', 'Nu. 51,000.00']);
+    app(CorrectClassPrice::class)->handle($karmaFirst, 'Was in V all along');
+    app(CorrectClassPrice::class)->handle($karmaLater, 'Was in V all along');
+    expect([Outstanding::ofCharge($karmaFirst)->format(), Outstanding::ofCharge($karmaLater)->format()])->toBe(['Nu. 46,000.00', 'Nu. 42,000.00']);
+
+    // Dawa, as Pema, with February cancelled by hand first: November Nu. 16,000, December and January Nu. 17,000 each,
+    // less the Nu. 42,000 still charged for those three months.
+    $dawaSecond = naTuition($dawa, '2026-09-01');
+    app(CancelCharge::class)->handle($dawaSecond, null, CarbonImmutable::parse('2027-02-01'), 'Leaves before February');
+    app(CorrectClassPrice::class)->handle($dawaSecond, 'Was in VI all along');
+    expect(FeeCharge::query()->where('enrolment_id', $dawa->id)->where('source', 'ad_hoc')->sole()->amount->format())->toBe('Nu. 8,000.00');
+});

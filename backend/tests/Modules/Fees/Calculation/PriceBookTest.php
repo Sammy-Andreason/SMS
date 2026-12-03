@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Fees\Calculation\InstalmentAmount;
 use App\Modules\Fees\Calculation\PriceBook;
 use App\Modules\Fees\Calculation\PricedLine;
 use App\Modules\Fees\Calculation\PriceVersion;
@@ -73,12 +74,29 @@ it('the price for a month comes from the latest version on or before it', functi
         ->and(priced($book->unitPrice('tuition', 'class-i', feeMonth('2026-12-01'))))->toBe(['sep', 'Nu. 15,000.00'])
         ->and(priced($book->unitPrice('tuition', 'class-i', feeMonth('2027-02-01'))))->toBe(['jan', 'Nu. 16,000.00'])
         // The plan discounts follow the same version; a plan with no term, or a month with no version, has none.
-        ->and($book->discountRate(FeePlan::HalfYearly, feeMonth('2026-08-01')))->toBe('0.02')
-        ->and($book->discountRate(FeePlan::Annual, feeMonth('2026-08-01')))->toBe('0.1')
-        ->and($book->discountRate(FeePlan::HalfYearly, feeMonth('2026-09-01')))->toBe('0.05')
-        ->and($book->discountRate(FeePlan::Annual, feeMonth('2026-09-01')))->toBe('0')
-        ->and($book->discountRate(FeePlan::Monthly, feeMonth('2027-01-01')))->toBe('0')
-        ->and($book->discountRate(FeePlan::HalfYearly, feeMonth('2026-02-01')))->toBe('0');
+        // Each written as numeric(9,6) gives it back (re-review R2).
+        ->and($book->discountRate(FeePlan::HalfYearly, feeMonth('2026-08-01')))->toBe('0.020000')
+        ->and($book->discountRate(FeePlan::Annual, feeMonth('2026-08-01')))->toBe('0.100000')
+        ->and($book->discountRate(FeePlan::HalfYearly, feeMonth('2026-09-01')))->toBe('0.050000')
+        ->and($book->discountRate(FeePlan::Annual, feeMonth('2026-09-01')))->toBe('0.000000')
+        ->and($book->discountRate(FeePlan::Monthly, feeMonth('2027-01-01')))->toBe('0.000000')
+        ->and($book->discountRate(FeePlan::HalfYearly, feeMonth('2026-02-01')))->toBe('0.000000');
+});
+
+it('gives one rate one way, whichever version it comes from, so a run never splits on how a rate is written (phase C re-review R2)', function (): void {
+    // A version with no annual term (the fallback '0') beside one that stores it ('0.000000'), and one rate typed two ways.
+    $book = new PriceBook([
+        priceVersion('2026-03-01', [['mar', 'tuition', null, 14_000]], ['half_yearly' => '0.1']),
+        priceVersion('2026-09-01', [['sep', 'tuition', null, 14_000]], ['half_yearly' => '0.100000', 'annual' => '0.000000']),
+        priceVersion('2026-12-01', [['dec', 'tuition', null, 14_000]], ['half_yearly' => '0.1000004']),
+    ]);
+    $alike = fn (FeePlan $plan, string $month): string => InstalmentAmount::alike(Money::ngultrum(14_000), $book->discountRate($plan, feeMonth($month)));
+
+    expect($alike(FeePlan::Annual, '2026-03-01'))->toBe($alike(FeePlan::Annual, '2026-09-01'))
+        ->and($alike(FeePlan::HalfYearly, '2026-03-01'))->toBe($alike(FeePlan::HalfYearly, '2026-09-01'))
+        // To numeric(9,6)'s six places, no more.
+        ->and($alike(FeePlan::HalfYearly, '2026-12-01'))->toBe($alike(FeePlan::HalfYearly, '2026-09-01'))
+        ->and($book->discountRate(FeePlan::HalfYearly, feeMonth('2026-12-01')))->toBe('0.100000');
 });
 
 it('gives no price for a head with no line, so it is not charged', function (): void {

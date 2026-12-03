@@ -119,7 +119,39 @@ final class MoneyProperty
      *
      * @var array<string, int>
      */
-    public array $counts = ['concession adjustments' => 0, 'sibling payments' => 0, 'payments with advance' => 0, 'advance applied' => 0, 'advance applied alone' => 0, 'payments posted on today' => 0, 'payments voided' => 0, 'voids reversing a P8' => 0, 'voids reversing a P9' => 0, 'cancellations' => 0, 'cancellations releasing' => 0, 'concessions reversed' => 0, 'concessions written again' => 0, 'cancellations by month' => 0, 'released money put back' => 0, 'write-offs' => 0, 'refunds paid' => 0, 'paid refunds voided' => 0, 'opening arrears' => 0, 'opening credits' => 0, 'opening charges cancelled' => 0, 'returns in the month left' => 0, 'returns the month after' => 0, 'returns later' => 0, 'schedules published' => 0, 'plans set' => 0, 'plans set for two' => 0];
+    public array $counts = [
+        'concession adjustments' => 0,
+        'sibling payments' => 0,
+        'payments with advance' => 0,
+        'advance applied' => 0,
+        'advance applied alone' => 0,
+        'payments posted on today' => 0,
+        'payments voided' => 0,
+        'voids reversing a P8' => 0,
+        'voids reversing a P9' => 0,
+        'cancellations' => 0,
+        'cancellations releasing' => 0,
+        'concessions reversed' => 0,
+        'concessions written again' => 0,
+        'cancellations by month' => 0,
+        'released money put back' => 0,
+        'write-offs' => 0,
+        'refunds paid' => 0,
+        'paid refunds voided' => 0,
+        'opening arrears' => 0,
+        'opening credits' => 0,
+        'opening charges cancelled' => 0,
+        'returns in the month left' => 0,
+        'returns the month after' => 0,
+        'returns later' => 0,
+        'schedules published' => 0,
+        'plans set' => 0,
+        'plans set for two' => 0,
+        'split instalments issued' => 0,
+    ];
+
+    /** @var array<string, array<string, true>> schedule lines seen per enrolment, instalment and head (the split count) */
+    private array $instalmentLines = [];
 
     public RunSubledger $subledger;
 
@@ -372,6 +404,14 @@ final class MoneyProperty
             $this->charges[$charge->id] = true;
             $this->expectedJournals[ChargeIssued::SOURCE_TYPE." {$charge->id} ".ChargeIssued::EVENT] = 1;
             $this->subledger->owed[$charge->student_id] = ($this->subledger->owed[$charge->student_id] ?? 0) + $charge->amount->chhetrum;
+            // A split instalment (re-review R3): an instalment and head of the enrolment charged from a second schedule
+            // line (a price or plan rate that changed inside the instalment), counted once, when the second line is seen.
+            if ($charge->fee_plan_instalment_id !== null && $charge->fee_schedule_line_id !== null) {
+                $pair = "{$charge->enrolment_id}|{$charge->fee_plan_instalment_id}|{$charge->fee_head_id}";
+                $lines = $this->instalmentLines[$pair] ?? [];
+                $this->counts['split instalments issued'] += count($lines) === 1 && ! isset($lines[$charge->fee_schedule_line_id]) ? 1 : 0;
+                $this->instalmentLines[$pair][$charge->fee_schedule_line_id] = true;
+            }
             // The concessions written with it (C6), each its P3 journal, off what the student owes.
             foreach (FeeChargeAdjustment::query()->where('fee_charge_id', $charge->id)->get() as $adjustment) {
                 $this->adjustments[$adjustment->id] = true;

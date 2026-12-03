@@ -25,7 +25,8 @@ final class InstalmentAmount
 
     /**
      * What makes two months priced alike, as MonthRange::runs() compares them: the same price and the same plan rate
-     * (phase C review I2). ExpectedCharges and over() split by it.
+     * (phase C review I2). ExpectedCharges and over() split by it. The rate comes from PriceBook::discountRate(), which
+     * gives every rate as numeric(9,6) does, so one rate is always written one way (re-review R2).
      */
     public static function alike(Money $monthly, string $rate): string
     {

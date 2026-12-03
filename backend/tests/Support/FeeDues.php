@@ -7,6 +7,7 @@ namespace Tests\Support;
 use App\Modules\Fees\Actions\CreateFeeCalendar;
 use App\Modules\Fees\Actions\GenerateDues;
 use App\Modules\Fees\Actions\PublishSchedule;
+use App\Modules\Fees\Actions\StartScheduleDraft;
 use App\Modules\Fees\Actions\SwitchFeesOn;
 use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeeHead;
@@ -61,6 +62,19 @@ final class FeeDues
         $section = sectionIn($year, SchoolClass::query()->where('name', 'V')->sole(), 'A');
 
         return ['school' => $school, 'year' => $year, 'accountant' => $accountant, 'section' => $section];
+    }
+
+    /**
+     * A new version of $year's schedule published from $from (StartScheduleDraft copies the prices in force), with
+     * $headCode's line repriced at $amount: its every-class line, or its line for $classId.
+     */
+    public static function republish(AcademicYear $year, string $from, string $headCode, Money $amount, ?string $classId = null): void
+    {
+        $draft = app(StartScheduleDraft::class)->handle($year)->load(['lines', 'terms']);
+        $head = self::head($headCode)->id;
+        $lines = array_map(fn (array $line): array => ['head_id' => $line['head_id'], 'class_id' => $line['class_id'],
+            'amount' => $line['head_id'] === $head && $line['class_id'] === $classId ? $amount : $line['amount']], $draft->priceLines());
+        app(PublishSchedule::class)->handle($draft, CarbonImmutable::parse($from), $lines, $draft->rates());
     }
 
     public static function head(string $code): FeeHead
