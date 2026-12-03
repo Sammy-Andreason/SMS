@@ -1490,7 +1490,7 @@ it('gives an existing student enrolled from the screen a fee enrolment and dues'
 - [x] **Step 2: Run** `composer test -- tests/Modules/People tests/Modules/Fees`. Expected: the new tests FAIL.
 - [x] **Step 3: Implement.**
 - [x] **Step 4: Run** `composer test`, `composer test -- --parallel`, `composer analyse`, `vendor/bin/pint --test` and `npm run build`. Expected: all PASS.
-- [x] **Step 5: Browser check** on Demo Pilot School: mark a student as left and settle them in Fees; re-admit them; enrol a not-enrolled student; walk a promotion with one student held back and enrol that student from the link.
+- [x] **Step 5: Browser check** on Demo Pilot School: mark a student as left and settle them in Fees; re-admit them; enrol a not-enrolled student; walk a promotion with one student held back and enrol that student from the link. (As done: the promotion walk ran on Browser Check School, because a promotion cannot be undone and the demo school has no 2027 year.)
 - [x] **Step 6: Commit** `feat(people): mark as left, enrol an existing student and re-admit from the student record`.
 
 **As built (2026-12-04):**
