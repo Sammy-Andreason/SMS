@@ -4,7 +4,12 @@ declare(strict_types=1);
 
 namespace Tests\Support\Money;
 
+use App\Modules\Fees\Actions\ApproveConcession;
 use App\Modules\Fees\Actions\GenerateDues;
+use App\Modules\Fees\Actions\ProposeConcession;
+use App\Modules\Fees\ConcessionMethod;
+use App\Modules\Fees\Models\FeeConcessionType;
+use App\Modules\Fees\Models\FeeHead;
 use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Actions\ReopenPeriod;
 use App\Modules\Ledger\Models\FiscalPeriod;
@@ -21,7 +26,8 @@ use Tests\Fixtures\Modules\FixturePosting\FixtureDocument;
  * The registry of the money property generator (design 10.2, ARCHITECTURE 1.5 step 6): every operation the harness
  * picks from. Every Action that calls the Poster adds its operation here in the task that adds the Action
  * (PosterOperationsTest). The fixture module's post and reverse stay alongside the fee operations until C16, with
- * the ledger's own close and reopen and "replay the previous operation". C5b adds dues generation on a moving date.
+ * the ledger's own close and reopen and "replay the previous operation". C5b adds dues generation on a moving date,
+ * C6 a concession proposed and approved.
  */
 final class Operations
 {
@@ -39,6 +45,7 @@ final class Operations
             self::post('post a payment', payment: true, weight: 3),
             new Operation('reverse a document', ReverseFixtureDocument::class, 3, self::reverse(...)),
             new Operation('generate dues', GenerateDues::class, 4, self::generate(...)),
+            new Operation('propose and approve a concession', ApproveConcession::class, 2, self::concession(...)),
             new Operation('close a month', ClosePeriod::class, 1, self::close(...)),
             new Operation('reopen a month', ReopenPeriod::class, 1, self::reopen(...)),
             new Operation('replay the previous operation', null, 2, fn (MoneyProperty $run): ?Step => $run->last === null ? null
@@ -116,6 +123,42 @@ final class Operations
             app(GenerateDues::class)->handle($enrolment->id, $asOf);
             $run->generated($enrolment);
         }, [], null);
+    }
+
+    /**
+     * A concession for one of the real school's enrolments, proposed by the accountant and approved by the principal:
+     * of a random type, on tuition, a percent or an amount a month, from a random fee month, open or for a few months.
+     * It posts nothing itself; the charges made after it carry it (P3, recorded by generated()). The same type over
+     * months it already has, or a start outside the billing period, is a valid refusal.
+     */
+    private static function concession(MoneyProperty $run): Step
+    {
+        $enrolment = $run->pick($run->enrolments);
+        $type = $run->pick(['Scholarship', 'Staff child', 'Sibling', 'Hardship']);
+        $fixed = $run->rng->getInt(0, 2) === 0;
+        $rate = $run->pick(['0.1', '0.25', '0.5', '1']);
+        $amount = Money::ngultrum($run->rng->getInt(1, 16) * 1_000);
+        $from = CarbonImmutable::parse('2027-02-01')->addMonths($run->rng->getInt(0, 11));
+        $to = $run->rng->getInt(0, 1) === 0 ? null : $from->addMonths($run->rng->getInt(0, 3));
+        $terms = $fixed ? "{$amount->format()} a month" : "{$rate}";
+
+        return new Step('propose and approve a concession', "{$type} of {$terms} for {$enrolment->student_id} from {$from->toDateString()}".($to === null ? '' : " to {$to->toDateString()}"),
+            function () use ($run, $enrolment, $type, $fixed, $rate, $amount, $from, $to): void {
+                $run->signInAccountant();
+                $concession = app(ProposeConcession::class)->handle(
+                    $enrolment,
+                    FeeConcessionType::query()->where('name', $type)->sole(),
+                    FeeHead::query()->where('code', 'TUI')->sole(),
+                    $fixed ? ConcessionMethod::FixedPerMonth : ConcessionMethod::Percent,
+                    $fixed ? null : $rate,
+                    $fixed ? $amount : null,
+                    $from,
+                    $to,
+                    'A scholarship',
+                );
+                $run->signInPrincipal();
+                app(ApproveConcession::class)->handle($concession);
+            }, ['from_month|fees.concession.overlaps', 'from_month|fees.enrolment.month_not_billed'], null);
     }
 
     /** A month of the year's first seven closed, by the accountant. */

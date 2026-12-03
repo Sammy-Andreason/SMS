@@ -9,9 +9,11 @@ use App\Modules\Fees\Actions\PublishSchedule;
 use App\Modules\Fees\Actions\SwitchFeesOn;
 use App\Modules\Fees\Ledger\FeesSubledgerChecks;
 use App\Modules\Fees\Models\FeeCharge;
+use App\Modules\Fees\Models\FeeChargeAdjustment;
 use App\Modules\Fees\Models\FeeHead;
 use App\Modules\Fees\Models\FeeScheduleVersion;
 use App\Modules\Fees\Posting\ChargeIssued;
+use App\Modules\Fees\Posting\ConcessionApplied;
 use App\Modules\Ledger\Actions\ApplyChartTemplate;
 use App\Modules\Ledger\Actions\CreateFiscalYear;
 use App\Modules\Ledger\Contracts\BooksSetup;
@@ -96,6 +98,9 @@ final class MoneyProperty
     /** @var array<string, true> the charges the run has seen made, by id */
     public array $charges = [];
 
+    /** How many concession adjustments the charges the run has seen were made with. */
+    public int $concessions = 0;
+
     public FixtureSubledger $subledger;
 
     private School $school;
@@ -112,9 +117,10 @@ final class MoneyProperty
     /**
      * Runs $steps random steps from $seed; throws an AssertionFailedError naming the seed on a broken invariant or an
      * unexpected refusal. Returns what the steps did: how many were taken (an operation with nothing to do takes
-     * none), done and refused, how many of each operation were done, and how many charges dues generation made.
+     * none), done and refused, how many of each operation were done, and how many charges dues generation made and
+     * how many concession adjustments came with them.
      *
-     * @return array{taken: int, done: int, refused: int, doneBy: array<string, int>, charges: int}
+     * @return array{taken: int, done: int, refused: int, doneBy: array<string, int>, charges: int, concessions: int}
      */
     public static function run(int $seed, int $steps): array
     {
@@ -192,10 +198,10 @@ final class MoneyProperty
         app()->instance(FeesSubledgerChecks::class, new FeesSubledgerChecks(new FixtureLessBalances(app(PartyBalances::class), $this), app(SchoolModules::class), app(BooksSetup::class)));
     }
 
-    /** @return array{taken: int, done: int, refused: int, doneBy: array<string, int>, charges: int} */
+    /** @return array{taken: int, done: int, refused: int, doneBy: array<string, int>, charges: int, concessions: int} */
     private function steps(int $steps): array
     {
-        $summary = ['taken' => 0, 'done' => 0, 'refused' => 0, 'doneBy' => [], 'charges' => 0];
+        $summary = ['taken' => 0, 'done' => 0, 'refused' => 0, 'doneBy' => [], 'charges' => 0, 'concessions' => 0];
         $operations = Operations::all();
         $weights = array_sum(array_map(fn (Operation $operation): int => $operation->weight, $operations));
         $trail = [];
@@ -244,6 +250,7 @@ final class MoneyProperty
         }
 
         $summary['charges'] = count($this->charges);
+        $summary['concessions'] = $this->concessions;
 
         return $summary;
     }
@@ -276,7 +283,7 @@ final class MoneyProperty
         ]));
     }
 
-    /** What the books hold: every journal and line, every month's status and events, and every charge. */
+    /** What the books hold: every journal and line, every month's status and events, every charge and adjustment. */
     public static function fingerprint(): string
     {
         return md5((string) json_encode([
@@ -286,6 +293,7 @@ final class MoneyProperty
             DB::select('select id from ledger_period_events order by id'),
             DB::select('select counter_key, scope, next_value from document_counters order by counter_key, scope'),
             DB::select('select id from fee_charges order by id'),
+            DB::select('select id from fee_charge_adjustments order by id'),
         ]));
     }
 
@@ -346,6 +354,12 @@ final class MoneyProperty
             $this->charges[$charge->id] = true;
             $this->expectedJournals[ChargeIssued::SOURCE_TYPE." {$charge->id} ".ChargeIssued::EVENT] = 1;
             $this->subledger->owed[$charge->student_id] = ($this->subledger->owed[$charge->student_id] ?? 0) + $charge->amount->chhetrum;
+            // The concessions written with it (C6), each its P3 journal, off what the student owes.
+            foreach (FeeChargeAdjustment::query()->where('fee_charge_id', $charge->id)->get() as $adjustment) {
+                $this->expectedJournals[ConcessionApplied::SOURCE_TYPE." {$adjustment->id} ".ConcessionApplied::EVENT] = 1;
+                $this->subledger->owed[$charge->student_id] -= $adjustment->amount->chhetrum;
+                $this->concessions++;
+            }
         }
     }
 

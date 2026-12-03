@@ -20,11 +20,12 @@ use ReflectionMethod;
 final class ScreenPermissions
 {
     /**
-     * The setup permissions whose screens, lists included, open to their holders only (Fees setup, design 7.1): a
+     * The setup permissions whose screens, lists included, open to their holders only (Fees setup, design 7.1; the
+     * Fees approvals screen, plan N5, whose decisions are its route's permission): a
      * row action there may need the route's own permission (ScreenPermissionsTest). Pinned: a permission joins this
      * list only for a screen no viewer should open.
      */
-    public const array SETUP_SCREEN_PERMISSIONS = ['fees.setup.manage'];
+    public const array SETUP_SCREEN_PERMISSIONS = ['fees.setup.manage', 'fees.concession.approve'];
 
     /**
      * The probeable web school routes that render $component.

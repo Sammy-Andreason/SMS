@@ -89,7 +89,7 @@
                                         @endif
                                     </td>
                                     <td>{{ $row['heads'] === [] ? '—' : implode(', ', $row['heads']) }}</td>
-                                    <td>—</td>
+                                    <td>{{ $row['concessions'] === [] ? '—' : implode('; ', $row['concessions']) }}</td>
                                     <td class="text-right">
                                         @if ($hasCalendar)
                                             <button type="button" class="ui-btn" wire:click="edit('{{ $row['enrolmentId'] }}')"

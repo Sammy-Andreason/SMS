@@ -7,6 +7,7 @@ namespace App\Modules\Fees;
 use App\Modules\Fees\Ledger\FeesAccountUsage;
 use App\Modules\Fees\Ledger\FeesCloseChecks;
 use App\Modules\Fees\Ledger\FeesSubledgerChecks;
+use App\Modules\Fees\Models\FeeConcession;
 use App\Modules\Fees\Models\FeeConcessionType;
 use App\Modules\Fees\Models\FeeEnrolment;
 use App\Modules\Fees\Models\FeeEnrolmentHead;
@@ -55,6 +56,7 @@ class FeesServiceProvider extends ServiceProvider
             'fees.enrolment' => FeeEnrolment::class,
             'fees.enrolment_plan' => FeeEnrolmentPlan::class,
             'fees.enrolment_head' => FeeEnrolmentHead::class,
+            'fees.concession' => FeeConcession::class,
         ]);
     }
 }

@@ -32,7 +32,8 @@ final class MutationScope
 
     /**
      * What bin/mutate.php gives Pest: mutate the covered lines of the scope's directories, in parallel, and fail
-     * below a score of 100 (one surviving mutant); and write the first run's coverage as Clover to $clover too.
+     * below a score of 100 (one surviving mutant); and write the first run's coverage as Clover to $clover too. The
+     * parallel workers get 1 GB of memory.
      * Asking for a coverage report stops the plugin adding its own, so its PHP report is named here as well.
      *
      * @return list<string>
@@ -47,6 +48,9 @@ final class MutationScope
             '--path='.implode(',', array_map(self::path(...), self::NAMESPACES)),
             '--coverage-php='.Coverage::getPath(),
             '--coverage-clover='.$clover,
+            // Each worker runs the whole suite under coverage; the architecture tests' parse of every file outgrew
+            // the CLI's 512 MB there at C6 (the plain runs stay well inside it), so the workers get what `analyse` has.
+            "--passthru-php='-d' 'memory_limit=1G'",
         ];
     }
 

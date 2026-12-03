@@ -7,6 +7,7 @@ namespace App\Modules\Fees\Calculation;
 use App\Modules\Fees\Calculation\Input\AssignedHead;
 use App\Modules\Fees\Calculation\Input\EnrolmentFacts;
 use App\Modules\Fees\Calculation\Input\ExistingCharge;
+use App\Modules\Fees\Calculation\Input\FeeConcessionFacts;
 use App\Modules\Fees\Calculation\Input\FeeEnrolmentFacts;
 use App\Modules\Fees\Calculation\Input\FeesStart;
 use App\Modules\Fees\Calculation\Input\HeadFacts;
@@ -50,6 +51,11 @@ use Carbon\CarbonImmutable;
  * - The dates: ChargeDates (D53, ruling C5b R-c): issued on $asOf, the day it is made; due on the row's due day, or
  *   ten days (the setting) from $asOf when made after the row's issue day.
  *
+ * - Concessions (C6, D11, D13): each new charge carries the adjustments of the approved concessions in force for its
+ *   first month (ConcessionAmount), in the order given, together never more than the charge. A charge already issued
+ *   is never in the result, so a concession never changes one (D13); none is applied unless given (D12: no sibling
+ *   discount by itself).
+ *
  * $existing holds every charge of the enrolment and every admission charge of the student (ExistingCharge); any
  * charge of a once head, whatever its source, stands for it. $heads leaves out archived heads; ad hoc heads in it
  * are never generated. The result follows the calendar's order, and the heads' within an instalment.
@@ -62,6 +68,7 @@ final class ExpectedCharges
      * @param  list<HeadFacts>  $heads
      * @param  list<InstalmentFacts>  $calendar
      * @param  list<ExistingCharge>  $existing
+     * @param  list<FeeConcessionFacts>  $concessions  the approved ones, in the order they are applied
      * @return list<ExpectedCharge>
      */
     public static function for(
@@ -76,6 +83,7 @@ final class ExpectedCharges
         FeesStart $start,
         CarbonImmutable $asOf,
         RoundingMode $rounding,
+        array $concessions = [],
     ): array {
         $billable = self::billableMonths($enrolment, $fees, $start);
         if ($billable === []) {
@@ -109,7 +117,7 @@ final class ExpectedCharges
             }
         }
 
-        return $charges;
+        return array_map(fn (ExpectedCharge $charge): ExpectedCharge => $charge->withConcessions($concessions, $rounding), $charges);
     }
 
     /** @return list<CarbonImmutable> */

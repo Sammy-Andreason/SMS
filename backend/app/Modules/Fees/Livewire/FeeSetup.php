@@ -9,15 +9,18 @@ use App\Modules\Fees\Actions\EndFeeHead;
 use App\Modules\Fees\Actions\GenerateDues;
 use App\Modules\Fees\Actions\SetBillingPeriod;
 use App\Modules\Fees\Actions\SetPlanForMany;
+use App\Modules\Fees\ConcessionStatus;
 use App\Modules\Fees\FeeAppliesTo;
 use App\Modules\Fees\FeePlan;
 use App\Modules\Fees\FeesPermission;
+use App\Modules\Fees\Models\FeeConcession;
 use App\Modules\Fees\Models\FeeEnrolmentHead;
 use App\Modules\Fees\Models\FeeHead;
 use App\Modules\Fees\PeriodKind;
 use App\Modules\Fees\Queries\DuesContext;
 use App\Modules\Fees\Queries\FeeMonths;
 use App\Modules\Fees\Queries\FeeSetupRows;
+use App\Modules\Fees\Support\ConcessionLabel;
 use App\Modules\Fees\Support\FeeEnrolmentMonths;
 use App\Modules\Fees\Support\FeeEnrolmentView;
 use App\Modules\Fees\Support\FeesStartState;
@@ -263,10 +266,11 @@ class FeeSetup extends Component
         $month = app(SchoolClock::class)->today()->startOfMonth();
         $school = app(CurrentSchool::class)->require();
 
+        $concessions = self::concessions($rows, $month);
         $shown = [];
         foreach ($rows as $row) {
             if (! $this->defaultsOnly || $row['fees']->onDefaults) {
-                $shown[] = self::rowView($row['enrolment'], $row['fees'], $month, $school);
+                $shown[] = [...self::rowView($row['enrolment'], $row['fees'], $month, $school), 'concessions' => $concessions[$row['fees']->feeEnrolmentId ?? ''] ?? []];
             }
         }
         $editing = $this->editingId === null || ! isset($rows[$this->editingId]) ? null : [
@@ -315,6 +319,28 @@ class FeeSetup extends Component
             'heads' => array_column($fees->headLabels($fees->headsFrom($month)), 'label'),
             'feesUrl' => route('fees.students.show', ['school' => $school, 'student' => $enrolment->student_id]),
         ];
+    }
+
+    /**
+     * The concessions of the rows' fee enrolments approved or waiting and not over before $month, as labels by fee
+     * enrolment id ("Scholarship, 25% of Tuition", a waiting one marked so): one read.
+     *
+     * @param  array<string, array{enrolment: Enrolment, fees: FeeEnrolmentView}>  $rows
+     * @return array<string, list<string>>
+     */
+    private static function concessions(array $rows, CarbonImmutable $month): array
+    {
+        $ids = array_values(array_filter(array_map(fn (array $row): ?string => $row['fees']->feeEnrolmentId, $rows)));
+        $labels = [];
+        $found = FeeConcession::query()->whereIn('fee_enrolment_id', $ids)->whereIn('status', [ConcessionStatus::Submitted, ConcessionStatus::Approved])
+            ->where(fn ($query) => $query->whereNull('to_month')->orWhere('to_month', '>=', $month->toDateString()))
+            ->with(['type', 'head'])->orderBy('from_month')->orderBy('id')->get();
+        foreach ($found as $concession) {
+            $label = ConcessionLabel::of($concession);
+            $labels[$concession->fee_enrolment_id][] = $concession->status === ConcessionStatus::Submitted ? (string) __('fees.concessions.waiting_label', ['concession' => $label]) : $label;
+        }
+
+        return $labels;
     }
 
     /** Resets the screen to the year and section shown (the URL's, else the first). */

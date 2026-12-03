@@ -2,7 +2,9 @@
 
 declare(strict_types=1);
 
+use App\Modules\Fees\Livewire\Approvals;
 use App\Modules\Fees\Livewire\Calendar;
+use App\Modules\Fees\Livewire\Concessions;
 use App\Modules\Fees\Livewire\ConcessionTypes;
 use App\Modules\Fees\Livewire\FeeHeads;
 use App\Modules\Fees\Livewire\FeeSetup;
@@ -42,4 +44,17 @@ Route::prefix('fees')->name('fees.')->middleware(['can:fees.enrolment.manage', '
 // One student's fees (People's student page links it, manifest studentLinks).
 Route::prefix('fees')->name('fees.')->middleware(['can:fees.status.view', 'module:fees'])->group(function (): void {
     Route::livewire('/students/{student}', StudentFees::class)->name('students.show');
+});
+
+// Concessions (design 7.1, D11): the list with status, and the propose form (fees.concession.manage).
+Route::prefix('fees')->name('fees.')->middleware(['can:fees.concession.manage', 'module:fees'])->group(function (): void {
+    Route::livewire('/concessions', Concessions\Index::class)->name('concessions');
+    Route::livewire('/concessions/create', Concessions\Form::class)->name('concessions.create');
+});
+
+// The Fees approvals screen (plan N5): what waits for this user's decision. Every fee approve permission is the
+// principal's (D33), so the route names the concessions' one; the screen lists each type by its own permission
+// (Queries\FeeApprovals), and C10a and C10b add theirs.
+Route::prefix('fees')->name('fees.')->middleware(['can:fees.concession.approve', 'module:fees'])->group(function (): void {
+    Route::livewire('/approvals', Approvals\Index::class)->name('approvals');
 });

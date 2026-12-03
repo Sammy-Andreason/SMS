@@ -9,6 +9,7 @@ use App\Modules\Fees\Calculation\ExpectedCharges;
 use App\Modules\Fees\Calculation\Input\AssignedHead;
 use App\Modules\Fees\Calculation\Input\EnrolmentFacts;
 use App\Modules\Fees\Calculation\Input\ExistingCharge;
+use App\Modules\Fees\Calculation\Input\FeeConcessionFacts;
 use App\Modules\Fees\Calculation\Input\FeeEnrolmentFacts;
 use App\Modules\Fees\Calculation\Input\FeesStart;
 use App\Modules\Fees\Calculation\Input\HeadFacts;
@@ -17,6 +18,7 @@ use App\Modules\Fees\Calculation\Input\PlanFrom;
 use App\Modules\Fees\Calculation\PriceBook;
 use App\Modules\Fees\FeeBasis;
 use App\Modules\Fees\Models\FeeCharge;
+use App\Modules\Fees\Models\FeeConcession;
 use App\Modules\Fees\Models\FeeEnrolment;
 use App\Modules\Fees\Models\FeeEnrolmentHead;
 use App\Modules\Fees\Models\FeeEnrolmentPlan;
@@ -25,6 +27,7 @@ use App\Modules\Fees\Support\FeeEnrolmentMonths;
 use App\Modules\Fees\Support\FeesStartState;
 use App\Modules\People\EnrolmentStatus;
 use App\Modules\People\Models\Enrolment;
+use App\Platform\Approvals\ApprovalDecision;
 use App\Platform\Money\RoundingMode;
 use App\Platform\Settings\Settings;
 use Carbon\CarbonImmutable;
@@ -34,7 +37,7 @@ use LogicException;
 
 /**
  * What dues generation reads for an enrolment (design 3.7, step 3), as ExpectedCharges takes it: the enrolment's
- * facts, its fee side, plan history and own heads, the school's live heads, the year's published prices and fee
+ * facts, its fee side, plan history, own heads and approved concessions (C6), the school's live heads, the year's published prices and fee
  * calendar, the charges that already exist, and the school's fee settings. The year and school parts come from the
  * run's DuesContext; the per-enrolment parts are read for many enrolments at once (forMany: the nightly job's
  * shortcut and the close check, a plain read; an enrolment with no fee enrolment yet on the defaults
@@ -53,6 +56,7 @@ final readonly class DuesInputs
      * @param  array<string, FeeHead>  $heads  the live heads, by id, in the school's order
      * @param  list<InstalmentFacts>  $calendar
      * @param  list<ExistingCharge>  $existing
+     * @param  array<string, FeeConcession>  $concessions  the approved ones (ended ones too), by id, in the order applied
      */
     private function __construct(
         public EnrolmentFacts $enrolment,
@@ -65,6 +69,7 @@ final readonly class DuesInputs
         public array $existing,
         public FeesStart $start,
         public RoundingMode $rounding,
+        public array $concessions,
     ) {}
 
     /**
@@ -107,7 +112,11 @@ final readonly class DuesInputs
     {
         $heads = array_values(array_map(fn (FeeHead $head): HeadFacts => new HeadFacts($head->id, $head->basis, $head->applies_to), $this->heads));
 
-        return ExpectedCharges::for($this->enrolment, $this->fees, $this->plans, $this->assigned, $heads, $this->prices, $this->calendar, $this->existing, $this->start, $asOf, $this->rounding);
+        $concessions = array_values(array_map(fn (FeeConcession $row): FeeConcessionFacts => new FeeConcessionFacts(
+            $row->id, $row->fee_head_id, $row->method, $row->rate, $row->amount, $row->from_month, $row->to_month,
+        ), $this->concessions));
+
+        return ExpectedCharges::for($this->enrolment, $this->fees, $this->plans, $this->assigned, $heads, $this->prices, $this->calendar, $this->existing, $this->start, $asOf, $this->rounding, $concessions);
     }
 
     /**
@@ -129,6 +138,9 @@ final readonly class DuesInputs
         $feeIds = array_map(fn (FeeEnrolment $fe): string => $fe->id, array_values($fees));
         $plans = FeeEnrolmentPlan::query()->whereIn('fee_enrolment_id', $feeIds)->orderBy('effective_from')->get()->groupBy('fee_enrolment_id');
         $assigned = FeeEnrolmentHead::query()->whereIn('fee_enrolment_id', $feeIds)->get()->groupBy('fee_enrolment_id');
+        // Approved, and so ended ones too, for the months they were in force (D13), oldest start first.
+        $concessions = FeeConcession::query()->whereIn('fee_enrolment_id', $feeIds)->where('decision', ApprovalDecision::Approved)
+            ->with('type:id,name')->orderBy('from_month')->orderBy('id')->get()->groupBy('fee_enrolment_id');
         $existing = self::existing($enrolments);
         $first = self::firstEnrolments($enrolments, $context);
         $feesStart = new FeesStart($start, $context->lateIssueDueDays());
@@ -140,6 +152,10 @@ final readonly class DuesInputs
                 $facts = new FeeEnrolmentFacts($fe->billing_from, $fe->billing_to, $fe->period_kind);
                 $planRows = array_values(($plans[$fe->id] ?? new Collection)->map(fn (FeeEnrolmentPlan $row): PlanFrom => new PlanFrom($row->plan, $row->effective_from))->all());
                 $heads = array_values(($assigned[$fe->id] ?? new Collection)->map(fn (FeeEnrolmentHead $row): AssignedHead => new AssignedHead($row->fee_head_id, $row->from_month, $row->to_month))->all());
+                $approved = [];
+                foreach ($concessions[$fe->id] ?? [] as $concession) {
+                    $approved[$concession->id] = $concession;
+                }
             } else {
                 $feeMonths = $context->feeMonths($enrolment->academicYear);
                 if ($feeMonths === []) {
@@ -151,6 +167,7 @@ final readonly class DuesInputs
                 $facts = new FeeEnrolmentFacts($period['from'], $period['to'], $period['kind']);
                 $planRows = [new PlanFrom($context->defaultPlan(), $period['from'])];
                 $heads = [];
+                $approved = [];
             }
 
             $inputs[$enrolment->id] = new self(
@@ -164,6 +181,7 @@ final readonly class DuesInputs
                 $existing[$enrolment->id] ?? [],
                 $feesStart,
                 $context->rounding(),
+                $approved,
             );
         }
 

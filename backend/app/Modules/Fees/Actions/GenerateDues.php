@@ -4,14 +4,18 @@ declare(strict_types=1);
 
 namespace App\Modules\Fees\Actions;
 
+use App\Modules\Fees\AdjustmentKind;
 use App\Modules\Fees\Calculation\CalendarDay;
 use App\Modules\Fees\Calculation\ExpectedCharge;
 use App\Modules\Fees\ChargeSource;
 use App\Modules\Fees\FeeBasis;
 use App\Modules\Fees\Models\FeeCharge;
+use App\Modules\Fees\Models\FeeChargeAdjustment;
+use App\Modules\Fees\Models\FeeConcession;
 use App\Modules\Fees\Models\FeeEnrolment;
 use App\Modules\Fees\Models\FeeHead;
 use App\Modules\Fees\Posting\ChargeIssued;
+use App\Modules\Fees\Posting\ConcessionApplied;
 use App\Modules\Fees\Queries\DuesContext;
 use App\Modules\Fees\Queries\DuesInputs;
 use App\Modules\Fees\Support\GenerateResult;
@@ -49,14 +53,16 @@ use Throwable;
  *    ExpectedCharges says is missing.
  * 4. $asOf's month locked open (Periods::lockOpen, step 7) before the first insert: a day in no open month writes
  *    nothing and says so (GenerateResult::noOpenMonth). All or nothing per run: every charge has the one day.
- * 5. Each charge inserted (source schedule) and posted (P1, `fees.charge`, its id, `issued`).
+ * 5. Each charge inserted (source schedule) and posted (P1, `fees.charge`, its id, `issued`), then the concession
+ *    adjustments of the approved concessions in force for its first month (C6, D13), each posted (P3,
+ *    `fees.adjustment`, its id, `applied`) on the charge's day.
  *
  * Idempotent: run again it finds nothing to add. The exclusion constraint and the partial unique indexes on
  * fee_charges are the backstop, and the journal's source key a second one. It checks no permission (a job runs it);
  * the screens that run it check their own. Refused (from EnsureFeeEnrolment) before the year has a fee calendar
  * (`calendar`, `fees.calendar.missing`), and by the books (a PostingRefused); attempt() returns those as results.
  * Never run inside Transactions::flat under a caller that catches and carries on: the rollback of a refusal is the
- * caller's there. C6 adds concession adjustments, C7b advance applied.
+ * caller's there. C7b adds advance applied.
  */
 final readonly class GenerateDues
 {
@@ -98,7 +104,7 @@ final readonly class GenerateDues
             }
 
             foreach ($charges as $expected) {
-                $this->issue($enrolment, $inputs->heads[$expected->headId], $expected);
+                $this->issue($enrolment, $inputs->heads[$expected->headId], $expected, $inputs);
             }
 
             return GenerateResult::issued(count($charges), Money::sum(array_map(fn (ExpectedCharge $charge): Money => $charge->amount, $charges)));
@@ -170,7 +176,7 @@ final readonly class GenerateDues
         return self::pendingAmong(new Collection([$enrolment]), $asOf, $context)['pending'] !== [];
     }
 
-    private function issue(Enrolment $enrolment, FeeHead $head, ExpectedCharge $expected): void
+    private function issue(Enrolment $enrolment, FeeHead $head, ExpectedCharge $expected, DuesInputs $inputs): void
     {
         $charge = FeeCharge::query()->create([
             'student_id' => $enrolment->student_id,
@@ -191,6 +197,31 @@ final readonly class GenerateDues
         ]);
 
         $this->poster->post(ChargeIssued::request($charge->id, $enrolment->student_id, $head->income_account_id, $expected->amount, $expected->issuedOn, $charge->description));
+
+        foreach ($expected->concessions as $written) {
+            $this->concede($charge, $head, $inputs->concessions[$written->concessionId], $written->amount, $expected->issuedOn);
+        }
+    }
+
+    /**
+     * A concession written with the charge it reduces (design 3.6, 3.7 step 4): the adjustment, effective the day the
+     * charge is issued, with the concession's reason and made by the principal who approved it (a job has nobody
+     * signed in), then P3 (`fees.adjustment`, its id, `applied`).
+     */
+    private function concede(FeeCharge $charge, FeeHead $head, FeeConcession $concession, Money $amount, CarbonImmutable $issuedOn): void
+    {
+        $adjustment = FeeChargeAdjustment::query()->create([
+            'fee_charge_id' => $charge->id,
+            'kind' => AdjustmentKind::Concession,
+            'amount' => $amount,
+            'effective_on' => $issuedOn->toDateString(),
+            'reason' => $concession->reason,
+            'fee_concession_id' => $concession->id,
+            'by_user_id' => $concession->decided_by_user_id ?? throw new LogicException('An approved concession has its approver.'),
+        ]);
+
+        $description = (string) __('fees.concession.journal', ['type' => $concession->type->name, 'charge' => $charge->description]);
+        $this->poster->post(ConcessionApplied::request($adjustment->id, $charge->student_id, $head->concession_account_id, $amount, $issuedOn, $description));
     }
 
     /** "Tuition, March 2026", "Development, 2026", "Admission". */

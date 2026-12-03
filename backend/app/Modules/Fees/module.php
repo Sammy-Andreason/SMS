@@ -54,6 +54,9 @@ return [
         ['route' => 'fees.start', 'labelKey' => 'fees.nav.fees', 'icon' => 'fees', 'permission' => 'fees.setup.manage', 'active' => ['fees.start', 'fees.heads', 'fees.heads.*', 'fees.concession-types', 'fees.concession-types.*', 'fees.schedule', 'fees.calendar']],
         // Each student's plan, billing period and own heads, a section at a time (design 7.1).
         ['route' => 'fees.setup', 'labelKey' => 'fees.nav.setup', 'icon' => 'list', 'permission' => 'fees.enrolment.manage'],
+        // Concessions proposed (the accountant's), and what waits for the principal's decision (plan N5).
+        ['route' => 'fees.concessions', 'labelKey' => 'fees.nav.concessions', 'icon' => 'list', 'permission' => 'fees.concession.manage', 'active' => ['fees.concessions', 'fees.concessions.*']],
+        ['route' => 'fees.approvals', 'labelKey' => 'fees.nav.approvals', 'icon' => 'list', 'permission' => 'fees.concession.approve'],
     ],
     // People's student page links the student's fees (plan note: People cannot import Fees).
     'studentLinks' => [

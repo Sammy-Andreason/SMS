@@ -8,9 +8,11 @@ use App\Platform\Authorization\Role;
 use App\Platform\Modules\ModuleList;
 use App\Platform\Modules\ModuleManifest;
 use App\Platform\Modules\ModuleRegistry;
+use App\Platform\Tenancy\Models\School;
 use App\Platform\Ui\Navigation;
 use App\Platform\Ui\NavItem;
 use Illuminate\Support\Str;
+use Tests\Support\ActsInSchool;
 use Tests\Support\Fixtures;
 
 /** The fixture manifest with nav entries, one per fixture permission. */
@@ -35,6 +37,8 @@ function navRoutes(array $roles): array
 }
 
 it('builds navigation only from items the user may see', function (): void {
+    // In a school with no module switched on: a switchable module's entries (the principal's Fee approvals) ask it.
+    ActsInSchool::as(School::factory()->create());
     // Home, then each module's entries in module order (People's students, staff and promotion, School's setup), then
     // the fixture's, then the Platform's settings and support access (the school admin's alone: support may not grant
     // itself).
@@ -68,6 +72,7 @@ it('refuses a nav entry without a permission or a route', function (array $entry
 ]);
 
 it('shows Settings to whoever may open any settings page, linking to the first they may', function (): void {
+    ActsInSchool::as(School::factory()->create());
     /** @param  list<string>  $librarianGets  platform permissions a fixture manifest grants the librarian */
     $settings = function (Role $role, array $librarianGets = []): ?NavItem {
         $grants = ModuleManifest::fromArray([...Fixtures::THINGS_MANIFEST, 'roleGrants' => ['librarian' => $librarianGets]]);

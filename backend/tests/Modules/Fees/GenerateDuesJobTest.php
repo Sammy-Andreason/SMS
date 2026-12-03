@@ -21,6 +21,7 @@ use App\Platform\Audit\AuditVia;
 use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Settings\Models\SchoolModule;
+use App\Platform\Settings\Models\SchoolSetting;
 use App\Platform\Settings\Settings;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Jobs\Queues;
@@ -160,6 +161,34 @@ it('reports and counts an enrolment an unexpected error stops, and charges the o
         ->and(duesEvents(GenerateDuesJob::FAILED))->toBe([])
         ->and(GenerateDuesJob::isDue())->toBeFalse();
     Exceptions::assertReported(QueryException::class);
+});
+
+it('audits an error outside the per-enrolment loop, throws it, and runs again the same day', function (): void {
+    ['section' => $section] = FeeDues::school();
+    $pema = FeeEnrolments::enrol($section, 'Pema');
+    // A rounding no code knows breaks the run's shared reads (DuesContext), before any enrolment is run.
+    SchoolSetting::query()->updateOrCreate(['key' => 'fees.rounding'], ['value' => 'bogus']);
+    app(Settings::class)->forget();
+
+    Carbon::setTestNow('2026-03-04 20:00:00');
+    expect(fn () => GenerateDuesJob::dispatchSync())->toThrow(ValueError::class);
+    expect(FeeDues::rows($pema))->toBe([])
+        ->and(duesEvents(GenerateDuesJob::FAILED))->toEqual([[
+            'enrolments' => 1, 'run' => 0, 'charges' => 0, 'total' => 0, 'students' => 0, 'no_open_month' => 0, 'refused' => [], 'failed' => 0, 'as_of' => '2026-03-05', 'error' => ValueError::class,
+        ]])
+        ->and(duesEvents())->toBe([])
+        ->and(GenerateDuesJob::$progress)->toBeNull()
+        // Not done for the day: the next hour's run is due, and once the setting is put right it charges.
+        ->and(GenerateDuesJob::isDue())->toBeTrue();
+
+    SchoolSetting::query()->where('key', 'fees.rounding')->delete();
+    app(Settings::class)->forget();
+    Carbon::setTestNow('2026-03-04 21:00:00');
+    GenerateDuesJob::dispatchSync();
+
+    expect(FeeDues::rows($pema))->toHaveCount(1)
+        ->and(duesEvents()[0] ?? [])->toMatchArray(['charges' => 1, 'failed' => 0])
+        ->and(GenerateDuesJob::isDue())->toBeFalse();
 });
 
 it('counts an enrolment whose year has a schedule but no fee calendar yet (N4)', function (): void {

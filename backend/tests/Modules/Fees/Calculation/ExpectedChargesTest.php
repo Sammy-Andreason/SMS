@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 use App\Modules\Fees\Calculation\ExpectedCharge;
 use App\Modules\Fees\Calculation\ExpectedCharges;
+use App\Modules\Fees\Calculation\ExpectedConcession;
 use App\Modules\Fees\Calculation\Input\AssignedHead;
 use App\Modules\Fees\Calculation\Input\EnrolmentFacts;
 use App\Modules\Fees\Calculation\Input\ExistingCharge;
+use App\Modules\Fees\Calculation\Input\FeeConcessionFacts;
 use App\Modules\Fees\Calculation\Input\FeeEnrolmentFacts;
 use App\Modules\Fees\Calculation\Input\FeesStart;
 use App\Modules\Fees\Calculation\Input\HeadFacts;
@@ -14,6 +16,7 @@ use App\Modules\Fees\Calculation\Input\InstalmentFacts;
 use App\Modules\Fees\Calculation\Input\PlanFrom;
 use App\Modules\Fees\Calculation\PriceBook;
 use App\Modules\Fees\Calculation\PriceVersion;
+use App\Modules\Fees\ConcessionMethod;
 use App\Modules\Fees\FeeAppliesTo;
 use App\Modules\Fees\FeeBasis;
 use App\Modules\Fees\FeePlan;
@@ -89,6 +92,7 @@ function ecHeads(): array
  * @param  list<ExistingCharge>  $existing
  * @param  list<HeadFacts>|null  $heads
  * @param  list<InstalmentFacts>|null  $calendar
+ * @param  list<FeeConcessionFacts>  $concessions
  * @return list<ExpectedCharge>
  */
 function ecCharges(
@@ -110,6 +114,7 @@ function ecCharges(
     string $classId = 'class-v',
     RoundingMode $rounding = RoundingMode::HalfUpNgultrum,
     ?array $calendar = null,
+    array $concessions = [],
 ): array {
     return ExpectedCharges::for(
         new EnrolmentFacts($status, $joinedOn instanceof CarbonImmutable ? $joinedOn : ecDate($joinedOn), $leftOn === null ? null : ecDate($leftOn), $classId, $firstEnrolment),
@@ -123,6 +128,7 @@ function ecCharges(
         new FeesStart(ecDate($startMonth), $lateDays),
         $asOf instanceof CarbonImmutable ? $asOf : ecDate($asOf),
         $rounding,
+        $concessions,
     );
 }
 
@@ -573,4 +579,62 @@ it('compares calendar days, whatever the zone or time of the dates it is given',
     $joinedOn = CarbonImmutable::parse('2026-09-01 00:00', 'Asia/Thimphu');
     expect(array_column(ecRows(ecCharges('2026-09-01', joinedOn: $joinedOn, billingFrom: '2026-09-01', prices: $prices, startMonth: '2026-09-01')), 0))
         ->toBe(['tuition', 'development']);
+});
+
+/**
+ * Each charge's concessions as [head, covers, [concession => amount, ...]].
+ *
+ * @param  list<ExpectedCharge>  $charges
+ * @return list<array{string, string, array<string, string>}>
+ */
+function ecConcessions(array $charges): array
+{
+    return array_map(fn (ExpectedCharge $c): array => [
+        $c->headId, $c->coversFrom->toDateString().'..'.$c->coversTo->toDateString(),
+        array_merge(...array_map(fn (ExpectedConcession $a): array => [$a->concessionId => $a->amount->format()], $c->concessions)),
+    ], $charges);
+}
+
+function ecConcession(string $id, string $rate, string $from = '2026-03-01', ?string $to = null, string $head = 'tuition'): FeeConcessionFacts
+{
+    return new FeeConcessionFacts($id, $head, ConcessionMethod::Percent, $rate, null, ecDate($from), $to === null ? null : ecDate($to));
+}
+
+it('writes the concessions in force for each new charge\'s first month with it', function (): void {
+    // 25% from April, ended with June: April to June's tuition, not March's or July's.
+    $charges = ecCharges('2026-07-01', concessions: [ecConcession('scholarship', '0.25', '2026-04-01', '2026-06-01')]);
+
+    expect(ecConcessions($charges))->toBe([
+        ['tuition', '2026-03-01..2026-03-31', []],
+        ['tuition', '2026-04-01..2026-04-30', ['scholarship' => 'Nu. 3,500.00']],
+        ['tuition', '2026-05-01..2026-05-31', ['scholarship' => 'Nu. 3,500.00']],
+        ['tuition', '2026-06-01..2026-06-30', ['scholarship' => 'Nu. 3,500.00']],
+        ['tuition', '2026-07-01..2026-07-31', []],
+    ])
+        // The charges keep their gross amounts.
+        ->and(array_column(ecRows($charges), 4))->toBe(array_fill(0, 5, 'Nu. 14,000.00'));
+});
+
+it('caps the concessions on one charge at the charge, in the order given', function (): void {
+    // 60% then 50% of Nu. 14,000: Nu. 8,400, then what is left, Nu. 5,600; a third has nothing left to take.
+    $charges = ecCharges('2026-03-01', concessions: [
+        ecConcession('staff', '0.6'), ecConcession('hardship', '0.5'), ecConcession('sibling', '0.1'),
+    ]);
+
+    expect(ecConcessions($charges))->toBe([['tuition', '2026-03-01..2026-03-31', ['staff' => 'Nu. 8,400.00', 'hardship' => 'Nu. 5,600.00']]]);
+});
+
+it('gives a concession only to its head, the once charges too', function (): void {
+    $prices = new PriceBook([ecVersion(lines: [['dev-line', 'development', null, 3_000]])]);
+    $charges = ecCharges('2026-03-01', prices: $prices, concessions: [ecConcession('dev', '0.5', head: 'development')]);
+
+    expect(ecConcessions($charges))->toBe([
+        ['tuition', '2026-03-01..2026-03-31', []],
+        ['development', '2026-03-01..2027-02-28', ['dev' => 'Nu. 1,500.00']],
+    ]);
+});
+
+it('applies no concession by itself: none given, none written', function (): void {
+    // D12: no sibling discount is applied automatically.
+    expect(array_merge(...array_map(fn (ExpectedCharge $c): array => $c->concessions, ecCharges('2027-02-01'))))->toBe([]);
 });
