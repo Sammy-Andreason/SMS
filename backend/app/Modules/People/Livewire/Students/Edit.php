@@ -45,7 +45,7 @@ use Livewire\Component;
  * Parents (Task 22): each filled slot, and each parent linked before the slots existed (listed apart), has
  * "Remove from this student" (UnlinkGuardian, behind a confirm with a
  * reason, which warns when the parent is the primary or the last one and says which other children keep them). A
- * blanked slot is refused, never taken as a removal. Typing another name, phone or email over a filled slot asks
+ * blanked slot is refused, never taken as a removal. Typing another name, phone, email or CID over a filled slot asks
  * whether it is a correction to the same person (saved on the guardian their other children share) or a different
  * person (the one in the slot removed with a reason and the new one linked, in one transaction): the answers are
  * $slotChanges, kept until the tab saves.

@@ -2081,7 +2081,7 @@
     "people.students.remove_last": "This is the student's last parent. The student will have no parent on record until one is added.",
     "people.students.remove_primary": "This is the primary parent. Choose another primary parent afterwards.",
     "people.students.removed": ":name was removed from :student.",
-    "people.students.change_confirm": "You changed the name or contact of :name. Is this still the same person?",
+    "people.students.change_confirm": "You changed the name, contact or CID number of :name. Is this still the same person?",
     "people.students.change_hint": "A correction updates the record of :name, which their other children at the school share. A different person takes :name off this student, with the reason below, and adds the new parent.",
     "people.students.change_correction": "Same person, correct the record",
     "people.students.change_different": "A different person",

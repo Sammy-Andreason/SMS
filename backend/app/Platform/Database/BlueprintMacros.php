@@ -295,21 +295,23 @@ final class BlueprintMacros
                 end", replace: false);
         });
 
-        // A row never changes once $column is set (an ended link, say): a BEFORE UPDATE trigger named
-        // {table}_frozen_once_{column} refuses any update of such a row that changes anything, for any role, the
-        // column itself included, so it can never be cleared again. Rows with $column null change freely. The grants
-        // are left as they are (unlike freezeRows, nothing is revoked). The message names no value.
+        // A row never changes once $column is set (an ended link, say): a trigger named {table}_frozen_once_{column}
+        // refuses any update of such a row that changes anything, for any role, the column itself included, so it can
+        // never be cleared again. Rows with $column null change freely. The grants are left as they are (unlike
+        // freezeRows, nothing is revoked). The message names no value. It runs AFTER UPDATE, as freezeRows does, so
+        // it sees the row as written, after every BEFORE trigger (one named after it could otherwise change NEW past
+        // a BEFORE check).
         PostgresGrammar::macro('compileFreezeOnceSet', function (Blueprint $blueprint, Fluent $command): array {
             /** @var PostgresGrammar $this */
-            $column = $command->string('column')->toString();
+            $column = BlueprintMacros::columnNames([$command->get('column')])[0];
             $name = $blueprint->getTable().'_frozen_once_'.$column;
             $raise = BlueprintMacros::raiseFor("{$name}: a row of {$blueprint->getTable()} with {$column} set cannot change", 'check_violation');
 
-            return BlueprintMacros::triggerFor($this, $blueprint, $name, 'before update', 'for each row', "begin
+            return BlueprintMacros::triggerFor($this, $blueprint, $name, 'after update', 'for each row', "begin
                     if old.{$this->wrap($column)} is not null and to_jsonb(new) is distinct from to_jsonb(old) then
                         {$raise}
                     end if;
-                    return new;
+                    return null;
                 end", replace: false);
         });
 

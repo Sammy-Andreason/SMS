@@ -28,6 +28,7 @@ it('refuses a column that is not a name in every macro that takes columns', func
     'immutableColumns' => [fn (Blueprint $table) => $table->immutableColumns(['school_id', 7])],
     'immutableColumns, none' => [fn (Blueprint $table) => $table->immutableColumns([])],
     'matchingChildren' => [fn (Blueprint $table) => $table->matchingChildren('matching_kids', 'kids', 'thing_id', 'other_id', 'others', [7])],
+    'freezeOnceSet' => [fn (Blueprint $table) => $table->freezeOnceSet('')],
 ]);
 
 it('names an immutable-columns trigger after its table and never interpolates a value', function (): void {
@@ -38,6 +39,16 @@ it('names an immutable-columns trigger after its table and never interpolates a 
     expect($sql)->toContain('before update on "things"')
         ->and($sql)->toContain("'things_immutable: year_id, class_id cannot change'")
         ->and($sql)->toContain('new."year_id" is distinct from old."year_id"');
+});
+
+it('names a freeze-once-set trigger after its table and column, runs it after every BEFORE trigger, and never interpolates a value', function (): void {
+    $blueprint = blueprintFor('things');
+    $blueprint->freezeOnceSet('ended_at');
+    $sql = sqlOf($blueprint);
+
+    expect($sql)->toContain('create trigger "things_frozen_once_ended_at" after update on "things" for each row')
+        ->and($sql)->toContain("'things_frozen_once_ended_at: a row of things with ended_at set cannot change'")
+        ->and($sql)->toContain('old."ended_at" is not null and to_jsonb(new) is distinct from to_jsonb(old)');
 });
 
 it('defers a matching-children trigger to the end of the transaction', function (): void {
