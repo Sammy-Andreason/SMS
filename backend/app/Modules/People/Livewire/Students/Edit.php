@@ -42,7 +42,8 @@ use Livewire\Component;
  * the browser with the page, and only an editor who may see the student's health ever holds it (StudentForm has
  * the rest).
  *
- * Parents (Task 22): each filled slot has "Remove from this student" (UnlinkGuardian, behind a confirm with a
+ * Parents (Task 22): each filled slot, and each parent linked before the slots existed (listed apart), has
+ * "Remove from this student" (UnlinkGuardian, behind a confirm with a
  * reason, which warns when the parent is the primary or the last one and says which other children keep them). A
  * blanked slot is refused, never taken as a removal. Typing another name, phone or email over a filled slot asks
  * whether it is a correction to the same person (saved on the guardian their other children share) or a different
@@ -116,9 +117,21 @@ class Edit extends Component
     {
         $this->requirePermission('people.student.manage');
 
-        $link = $this->linkIn($slot);
-        if ($link !== null) {
-            $this->ask('remove', $link->id);
+        $role = GuardianRole::tryFrom($slot);
+        $id = $role === null ? null : GuardianStudent::query()->current()->where('student_id', $this->recordId)->where('role', $role)->value('id');
+        if (is_string($id)) {
+            $this->ask('remove', $id);
+        }
+    }
+
+    /** The same for a parent linked before the slots existed (no slot), named by the link; nothing for any other link. */
+    public function askRemoveUnslotted(string $linkId): void
+    {
+        $this->requirePermission('people.student.manage');
+
+        $id = GuardianStudent::query()->current()->where('student_id', $this->recordId)->whereNull('role')->whereKey($linkId)->value('id');
+        if (is_string($id)) {
+            $this->ask('remove', $id);
         }
     }
 
@@ -143,8 +156,14 @@ class Edit extends Component
             return;
         }
 
+        // Only the removed slot is cleared: what is typed in the others stays, as a tab switch keeps it.
         $this->stopAsking();
-        $this->fillGuardians($this->record());
+        $slot = $link?->role?->value;
+        if ($slot !== null) {
+            $this->guardians[$slot] = array_map(fn (): string => '', $this->guardians[$slot]);
+            $this->primaryGuardian = $this->primaryGuardian === $slot ? '' : $this->primaryGuardian;
+            unset($this->slotChanges[$slot]);
+        }
         $this->showSaved(__('people.students.removed', ['name' => $link?->guardian->name ?? '', 'student' => $this->record()->fullName()]));
     }
 
@@ -244,6 +263,7 @@ class Edit extends Component
                 ? QuestionnaireView::view($this->answerParts(), $this->questionnaire, $this->healthState(), $this->health, editable: true)
                 : [],
             'removable' => $current === 'parents' ? $this->filledSlots() : [],
+            'unslotted' => $current === 'parents' ? $this->unslottedParents() : [],
             'removal' => $this->removal(),
             'changing' => $this->changeQuestion,
         ]);
@@ -352,14 +372,6 @@ class Edit extends Component
         app(SaveStudentGuardians::class)->handle($student, $slots, $this->primarySlot($slots), $this->confirmedGuardians, changes: $changes, whole: true);
     }
 
-    /** The current link in $slot of this student, with its guardian; null for an empty or unknown slot. */
-    private function linkIn(string $slot): ?GuardianStudent
-    {
-        $role = GuardianRole::tryFrom($slot);
-
-        return $role === null ? null : GuardianStudent::query()->current()->with('guardian')->where('student_id', $this->recordId)->where('role', $role)->first();
-    }
-
     /**
      * The slots that hold a parent now (each offers Remove).
      *
@@ -375,6 +387,22 @@ class Edit extends Component
         }
 
         return $slots;
+    }
+
+    /**
+     * The parents linked before the slots existed (no slot): not in the slots, but parents all the same, so listed
+     * to be removed.
+     *
+     * @return list<array{id: string, name: string}>
+     */
+    private function unslottedParents(): array
+    {
+        $rows = [];
+        foreach (GuardianStudent::query()->current()->with('guardian')->where('student_id', $this->recordId)->whereNull('role')->orderBy('id')->get() as $link) {
+            $rows[] = ['id' => $link->id, 'name' => $link->guardian->name ?? ''];
+        }
+
+        return $rows;
     }
 
     /**

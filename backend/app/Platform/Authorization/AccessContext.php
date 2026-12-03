@@ -16,7 +16,8 @@ final readonly class AccessContext
     /**
      * @param  string  $userId  the user this was resolved for; the permission gates answer for nobody else
      * @param  list<Role>  $roles  in Role case order, no duplicates
-     * @param  list<string>  $guardianIds  the guardian records the user is bound to
+     * @param  list<string>  $guardianIds  the guardian records the user is bound to that are a parent here: with a current
+     *                                     (not ended) link to a student of the school (ParentRoleSource)
      */
     public function __construct(
         public string $userId,

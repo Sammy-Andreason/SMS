@@ -295,6 +295,24 @@ final class BlueprintMacros
                 end", replace: false);
         });
 
+        // A row never changes once $column is set (an ended link, say): a BEFORE UPDATE trigger named
+        // {table}_frozen_once_{column} refuses any update of such a row that changes anything, for any role, the
+        // column itself included, so it can never be cleared again. Rows with $column null change freely. The grants
+        // are left as they are (unlike freezeRows, nothing is revoked). The message names no value.
+        PostgresGrammar::macro('compileFreezeOnceSet', function (Blueprint $blueprint, Fluent $command): array {
+            /** @var PostgresGrammar $this */
+            $column = $command->string('column')->toString();
+            $name = $blueprint->getTable().'_frozen_once_'.$column;
+            $raise = BlueprintMacros::raiseFor("{$name}: a row of {$blueprint->getTable()} with {$column} set cannot change", 'check_violation');
+
+            return BlueprintMacros::triggerFor($this, $blueprint, $name, 'before update', 'for each row', "begin
+                    if old.{$this->wrap($column)} is not null and to_jsonb(new) is distinct from to_jsonb(old) then
+                        {$raise}
+                    end if;
+                    return new;
+                end", replace: false);
+        });
+
         // Insert-only (ARCHITECTURE 3.4, Fact): the app role loses UPDATE, DELETE and TRUNCATE, and a trigger named
         // {table}_insert_only refuses any UPDATE, DELETE or TRUNCATE statement by any role, the owner included. It
         // fires per statement, so it refuses even one that matches no row (an upsert's DO UPDATE fires it too: an
@@ -647,6 +665,18 @@ final class BlueprintMacros
         Blueprint::macro('immutableColumns', function (array $columns): void {
             /** @var Blueprint $this */
             $this->addCommand('immutableColumns', ['columns' => $columns]);
+        });
+
+        // Freezes each row once $column is set (compileFreezeOnceSet); DELETE stays as granted.
+        Blueprint::macro('freezeOnceSet', function (string $column): void {
+            /** @var Blueprint $this */
+            $this->addCommand('freezeOnceSet', ['column' => $column]);
+        });
+
+        // Removes what freezeOnceSet created.
+        Blueprint::macro('dropFreezeOnceSet', function (string $column): void {
+            /** @var Blueprint $this */
+            $this->addCommand('dropMatchingParents', ['constraint' => 'frozen_once_'.$column]);
         });
 
         // Removes what immutableColumns created.

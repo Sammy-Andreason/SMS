@@ -28,7 +28,8 @@ use App\Platform\Tenancy\CurrentSchool;
  * unless $whole says the slots given are the student's whole set: then a filled slot left out is refused on its
  * name (people.students.parent_cannot_remove); a parent is taken off with UnlinkGuardian, never by a blank slot.
  *
- * Task 22: a filled slot whose name, phone or email is given changed is never quietly turned into another person.
+ * Task 22: a filled slot whose name, phone, email or CID is given changed is never quietly turned into another person
+ * (a contact or CID filled in where there was none is a correction).
  * $changes (slot => SlotChange, about the link in the slot) says what the change is: a correction, saved on the
  * guardian as before (whom siblings share), or a replacement: the link in the slot is ended with the reason
  * (UnlinkGuardian) and the slot is then filled as an empty one is, by a new guardian or a confirmed reuse (O8), all in
@@ -95,13 +96,15 @@ final readonly class SaveStudentGuardians
                 }
             }
 
-            $given = [];
-            foreach ($parsed as [$role]) {
-                $given[$role->value] = true;
-            }
-            $blanked = $whole ? array_key_first(array_diff_key($links, $given)) : null;
-            if ($blanked !== null) {
-                throw new FieldError('guardians.'.$blanked.'.name', 'people.students.parent_cannot_remove');
+            if ($whole) {
+                $given = [];
+                foreach ($parsed as [$role]) {
+                    $given[$role->value] = true;
+                }
+                $blanked = array_key_first(array_diff_key($links, $given));
+                if ($blanked !== null) {
+                    throw new FieldError('guardians.'.$blanked.'.name', 'people.students.parent_cannot_remove');
+                }
             }
 
             // A filled slot typed over: a correction, or another person replacing the one in it (ended first).
@@ -184,8 +187,9 @@ final readonly class SaveStudentGuardians
     }
 
     /**
-     * Whether $fields give $guardian another name, phone or email: a blank or unreadable contact is no change here
-     * (SaveGuardian refuses the unreadable one on its field).
+     * Whether $fields give $guardian another name, or another phone, email or CID than the one stored. Filling in a
+     * contact or CID the guardian has none of is a correction, not another person; a blank or unreadable one is no
+     * change here (SaveGuardian refuses the unreadable one on its field).
      *
      * @param  array<array-key, mixed>  $fields
      */
@@ -200,8 +204,12 @@ final readonly class SaveStudentGuardians
         $phone = is_string($phone) ? Phone::normalize($phone) : null;
         $email = $fields['email'] ?? null;
         $email = is_string($email) && trim($email) !== '' ? Identifier::normalizeEmail($email) : null;
+        $cid = $fields['cid'] ?? null;
+        $cid = is_string($cid) && trim($cid) !== '' ? CidHasher::hash($cid) : null;
 
-        return ($phone !== null && $phone !== $guardian->phone) || ($email !== null && $email !== $guardian->email);
+        return ($phone !== null && $guardian->phone !== null && $phone !== $guardian->phone)
+            || ($email !== null && $guardian->email !== null && $email !== $guardian->email)
+            || ($cid !== null && $guardian->cid_hash !== null && $cid !== $guardian->cid_hash);
     }
 
     /**

@@ -2091,5 +2091,6 @@
     "people.students.past_parent_slot": "As",
     "people.students.past_parent_removed_on": "Removed on",
     "people.students.past_parent_reason": "Reason",
-    "people.guardian.slot_kept_old_contact": "This still belongs to :name, who is being removed. Clear it, or enter the new parent's own."
+    "people.guardian.slot_kept_old_contact": "This still belongs to :name, who is being removed. Clear it, or enter the new parent's own.",
+    "people.students.unslotted_parents": "Other parents (added before Father, Mother and Guardian)"
 }

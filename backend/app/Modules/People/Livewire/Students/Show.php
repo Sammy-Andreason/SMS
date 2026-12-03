@@ -168,7 +168,7 @@ class Show extends Component
         foreach (GuardianStudent::query()->ended()->with('guardian')->where('student_id', $this->recordId)->orderByDesc('ended_at')->orderByDesc('id')->get() as $link) {
             $rows[] = [
                 'name' => $link->guardian->name ?? '',
-                'slot' => $link->role === null ? '' : $link->role->label(),
+                'slot' => $link->role?->label() ?? '',
                 'on' => $link->ended_at === null ? '' : $clock->local($link->ended_at)->toDateString(),
                 'reason' => $link->end_reason ?? '',
             ];

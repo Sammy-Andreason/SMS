@@ -206,6 +206,7 @@ trait StudentForm
             'backUrl' => $backUrl,
             // The edit form's parents: the slots offering Remove, the removal confirm and the typed-over question.
             'removable' => [],
+            'unslotted' => [],
             'removal' => null,
             'changing' => null,
             ...$data,

@@ -1432,3 +1432,53 @@ it('asks again about a slot typed over after its answer, and refuses a new perso
     $form->assertHasNoErrors();
     expect(GuardianStudent::query()->current()->where('student_id', $pema->id)->where('role', 'father')->sole()->guardian?->name)->toBe('Sonam');
 });
+
+// Review M1, M2: filling in a contact the parent had none of is a correction; another CID is asked about.
+it('asks about another CID on a filled slot, but not about a first phone or email', function (): void {
+    [$a] = twoSchools();
+    ['pema' => $pema, 'dechen' => $dechen] = parentsTabSetup($a);
+    app(SaveGuardian::class)->handle(['name' => 'Dechen', 'cid' => '11111111111'], $dechen);
+
+    $form = Livewire::test(StudentEdit::class, ['student' => $pema])->set('tab', 'parents')
+        ->set('guardians.mother.email', 'dechen@example.com')->call('save');
+    $form->assertHasNoErrors();
+    $form->assertSet('changeQuestion', null);
+    expect(Guardian::query()->findOrFail($dechen->id)->email)->toBe('dechen@example.com');
+
+    $form->set('guardians.mother.cid', '22222222222')->call('save');
+    $form->assertSet('changeQuestion.name', 'Dechen');
+    expect(Guardian::query()->findOrFail($dechen->id)->cid)->toBe('11111111111');
+});
+
+// Review M3: a removal keeps what is typed in the other slots; only the removed slot is cleared.
+it('keeps unsaved typing on the Parents tab when a parent is removed', function (): void {
+    [$a] = twoSchools();
+    ['pema' => $pema] = parentsTabSetup($a);
+
+    $form = Livewire::test(StudentEdit::class, ['student' => $pema])->set('tab', 'parents')
+        ->set('guardians.mother.occupation', 'Nurse')
+        ->call('askRemove', 'father')->set('reason', 'Moved')->call('removeParent');
+    $form->assertHasNoErrors();
+    $form->assertSet('guardians.mother.occupation', 'Nurse');
+    $form->assertSet('guardians.father.name', '');
+    $form->assertSet('primaryGuardian', '');
+});
+
+// Review M6: a link made before the slots existed is listed on the Parents tab and can be removed too.
+it('removes a parent linked before the slots existed', function (): void {
+    [$a] = twoSchools();
+    ['pema' => $pema] = parentsTabSetup($a);
+    $old = GuardianStudent::factory()->create(['student_id' => $pema->id, 'guardian_id' => Guardian::factory()->create(['name' => 'Ap Old'])->id]);
+
+    $form = Livewire::test(StudentEdit::class, ['student' => $pema])->set('tab', 'parents')
+        ->assertSee(__('people.students.unslotted_parents'))->assertSee('Ap Old');
+    $form->call('askRemoveUnslotted', $old->id)->assertSee(__('people.students.remove_confirm', ['name' => 'Ap Old', 'student' => 'Pema Dorji']));
+    $form->set('reason', 'Not a parent')->call('removeParent');
+    $form->assertHasNoErrors();
+    // The list is gone with its only parent (the flash still names him).
+    $form->assertDontSee(__('people.students.unslotted_parents'));
+    expect(GuardianStudent::query()->findOrFail($old->id)->end_reason)->toBe('Not a parent');
+
+    // A slotted link or another student's link is not offered this way.
+    $form->call('askRemoveUnslotted', GuardianStudent::query()->current()->where('student_id', $pema->id)->where('role', 'father')->sole()->id)->assertSet('asking', '');
+});

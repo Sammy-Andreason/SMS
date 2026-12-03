@@ -19,6 +19,7 @@ use App\Modules\People\Models\GuardianStudent;
 use App\Modules\People\Models\Student;
 use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Authorization\AccessContext;
+use App\Platform\Authorization\PermissionRegistry;
 use App\Platform\Authorization\Role;
 use App\Platform\Identity\LoginCodeService;
 use App\Platform\Identity\Models\User;
@@ -369,4 +370,81 @@ it('refuses the unlink from a facilitator, and from another school', function ()
 
     expect(GuardianStudent::query()->findOrFail($links[0]->id)->ended_at)->toBeNull()
         ->and(inSchool($b, fn () => GuardianStudent::query()->findOrFail($links[1]->id)->ended_at))->toBeNull();
+});
+
+/**
+ * Writes $values on the link straight to the table, as the app role: 'changed', or 'refused' by the ended-link freeze.
+ *
+ * @param  array<string, mixed>  $values
+ */
+function linkUpdate(string $id, array $values): string
+{
+    try {
+        DB::transaction(fn () => DB::table('guardian_students')->where('id', $id)->update($values));
+    } catch (QueryException $e) {
+        return str_contains($e->getMessage(), 'guardian_students_frozen_once_ended_at') ? 'refused' : $e->getMessage();
+    }
+
+    return 'changed';
+}
+
+// Review M0: ended_at decides the parent role, so the database keeps an ended link as it is, whoever writes it.
+it('never changes an ended link at the database, for the app role', function (): void {
+    ['pema' => $pema, 'link' => $link] = unlinkSetup();
+    app(UnlinkGuardian::class)->handle($link, 'Moved');
+
+    expect(linkUpdate($link->id, ['ended_at' => null, 'ended_by_user_id' => null, 'end_reason' => null]))->toBe('refused')
+        ->and(linkUpdate($link->id, ['end_reason' => 'Another reason']))->toBe('refused')
+        ->and(linkUpdate($link->id, ['is_primary' => false]))->toBe('refused')
+        ->and(linkUpdate($link->id, ['relationship' => 'Uncle']))->toBe('refused')
+        ->and(GuardianStudent::query()->findOrFail($link->id)->end_reason)->toBe('Moved');
+
+    // A current link changes as before, and is ended once.
+    $current = GuardianStudent::query()->current()->where('student_id', $pema->id)->sole();
+    expect(linkUpdate($link->id, ['relationship' => 'Aunt']))->toBe('refused')
+        ->and(DB::transaction(fn (): int => DB::table('guardian_students')->where('id', $current->id)->update(['relationship' => 'Aunt'])))->toBe(1);
+});
+
+/*
+ * Review M4: the other side of the turn-taking. This connection's unlink, its transaction still open, holds Pema's
+ * row: another request locking that row the way LinkGuardian does waits for it, and goes on once it commits.
+ */
+it('holds the student row from an unlink until it commits', function (): void {
+    $school = null;
+    $holder = null;
+    $user = null;
+
+    try {
+        RaceConnection::open();
+        $school = School::factory()->create();
+        $user = User::factory()->create();
+        app(CurrentSchool::class)->set($school);
+        Auth::guard('web')->setUser($user);
+        app()->instance(AccessContext::class, new AccessContext($user->id, [Role::SchoolAdmin], null, [], null, app(PermissionRegistry::class)));
+        $pema = Student::factory()->create(['first_name' => 'Pema']);
+        $link = app(LinkGuardian::class)->handle(Guardian::factory()->create(['name' => 'Karma']), $pema, false, GuardianRole::Father);
+
+        DB::beginTransaction();
+        app(UnlinkGuardian::class)->handle($link, 'Moved');
+        $holder = RaceHolder::startBlocked('unlink_guardian_lock_holder', <<<'PHP'
+            $pdo->prepare('select id from students where id = ? for no key update')->execute([$c['student']]);
+            echo 'locked';
+            PHP, ['school' => $school->id, 'student' => $pema->id]);
+        DB::commit();
+
+        expect($holder->output())->toBe('locked')
+            ->and(GuardianStudent::query()->findOrFail($link->id)->end_reason)->toBe('Moved');
+    } finally {
+        app()->forgetInstance(AccessContext::class);
+        while (DB::transactionLevel() > 0) {
+            DB::rollBack();
+        }
+        $holder?->close();
+        RaceConnection::close($school, function (): void {
+            GuardianStudent::query()->get()->each(fn (GuardianStudent $row) => $row->delete());
+            Guardian::query()->get()->each(fn (Guardian $row) => $row->delete());
+            Student::query()->get()->each(fn (Student $row) => $row->delete());
+        });
+        $user?->delete();
+    }
 });
