@@ -55,18 +55,23 @@ final readonly class MonthRange
     }
 
     /**
-     * $months (firsts of month, in order; the keys do not matter) as the runs of consecutive months they make.
+     * $months (firsts of month, in order; the keys do not matter) as the runs of consecutive months they make. With
+     * $alike (each month's value, keyed by its Y-m-d), a run also ends where a month's value differs from the month
+     * before's (phase C review I2: where the price or the plan's rate in force changes).
      *
      * @param  array<int, CarbonImmutable>  $months
+     * @param  array<string, string>  $alike
      * @return list<self>
      */
-    public static function runs(array $months): array
+    public static function runs(array $months, array $alike = []): array
     {
         $runs = [];
         $open = null;
+        $openKey = null;
 
         foreach ($months as $month) {
-            if ($open !== null && $open->last->addMonth()->equalTo($month)) {
+            $key = $alike[$month->toDateString()] ?? '';
+            if ($open !== null && $open->last->addMonth()->equalTo($month) && $key === $openKey) {
                 $open = new self($open->first, $month, $open->months + 1);
 
                 continue;
@@ -75,6 +80,7 @@ final readonly class MonthRange
                 $runs[] = $open;
             }
             $open = new self($month, $month, 1);
+            $openKey = $key;
         }
 
         if ($open !== null) {

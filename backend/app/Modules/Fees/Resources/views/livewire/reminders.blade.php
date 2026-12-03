@@ -1,6 +1,7 @@
 {{--
-    Overdue SMS reminders (Livewire\Reminders): this month's SMS against the cap ($sent, $cap), the settings form, and
-    today's preview ($rows, a page of $total, $more not shown), each with the text it would send and its segments.
+    Overdue SMS reminders (Livewire\Reminders): a warning while no SMS gateway is set up ($noGateway), this month's
+    SMS against the cap ($sent, $cap), the settings form, and today's preview ($rows, a page of $total, $more not
+    shown), each with the text it would send and its segments.
     The log is its own page ($logUrl). No phone is shown.
 --}}
 <div class="flex flex-col gap-5">
@@ -11,6 +12,10 @@
     </x-ui::page-header>
 
     <x-ui::flash />
+
+    @if ($noGateway)
+        <p class="ui-note ui-note-warn m-0" role="status">{{ __('fees.reminders.no_gateway') }}</p>
+    @endif
 
     <section class="ui-panel flex flex-col gap-2" aria-labelledby="reminders-usage">
         <h2 id="reminders-usage" class="m-0 text-[18px]">{{ __('fees.reminders.usage_title') }}</h2>

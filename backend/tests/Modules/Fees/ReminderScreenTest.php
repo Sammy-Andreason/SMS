@@ -214,3 +214,21 @@ it('refuses the cap tab of Needs attention to a facilitator and to support (C13 
     ActsInSchool::signedIn($school, FeeConcessions::userWith($school, Role::Accountant));
     http()->get(route('fees.attention.cap', ['school' => $school]))->assertOk()->assertSeeText('Pema Dorji');
 });
+
+it('says no SMS gateway is set up instead of failing, under the production binding (phase C review I5)', function (): void {
+    rsSchool();
+    app()->forgetInstance(SmsSender::class);
+    config(['sms.driver' => 'log']);
+    app()->detectEnvironment(fn (): string => 'production');
+
+    Livewire::test(Reminders::class)->assertOk()
+        ->assertSeeText(__('fees.reminders.no_gateway'))
+        // Who would be reminded once one is: still previewed.
+        ->assertSeeText('Pema Dorji');
+});
+
+it('says nothing of a gateway when one is set up', function (): void {
+    rsSchool();
+
+    Livewire::test(Reminders::class)->assertOk()->assertDontSeeText(__('fees.reminders.no_gateway'));
+});

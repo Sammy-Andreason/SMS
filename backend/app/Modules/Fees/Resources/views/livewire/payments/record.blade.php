@@ -66,6 +66,9 @@
                         <h2 class="m-0 text-[18px]">{{ $row['name'] }}</h2>
                         <span class="ui-pill ui-pill-mute">{{ $row['admissionNo'] }}</span>
                         <span class="text-muted">{{ __('fees.payments.record.owed_total', ['total' => $row['owed']]) }}</span>
+                        @if ($row['held'] !== null)
+                            <span class="text-muted">{{ __('fees.payments.record.held', ['amount' => $row['held']]) }}</span>
+                        @endif
                     </div>
                     @if ($row['charges'] === [])
                         <p class="m-0 text-muted">{{ __('fees.payments.record.no_charges') }}</p>

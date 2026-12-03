@@ -1,7 +1,8 @@
 {{--
     The fee schedule of one academic year. The year picker and the year's versions; then the version shown: a draft
     as a form (a section per head with a money field for every class and each class, the plan discounts, the plan
-    totals as calculated, Save draft, and Publish with its month and a confirm), a published one read-only.
+    totals as calculated (each instalment a new month falls inside as it is charged, split at $effectiveLabel), Save
+    draft, and Publish with its month and a confirm), a published one read-only.
 --}}
 <div class="flex flex-col gap-5">
     <x-ui::page-header :eyebrow="__('fees.setup.eyebrow')" :title="__('fees.schedule.title')" :subtitle="__('fees.schedule.subtitle')" />
@@ -118,6 +119,9 @@
                                             @isset($row['plans'][$plan])
                                                 {{ __('fees.schedule.instalments', ['count' => $row['plans'][$plan]['count'], 'amount' => $row['plans'][$plan]['each']]) }}
                                                 <span class="block text-muted">{{ __('fees.schedule.year_total', ['amount' => $row['plans'][$plan]['year']]) }}</span>
+                                                @foreach ($row['plans'][$plan]['split'] as $part)
+                                                    <span class="block text-muted">{{ __('fees.schedule.split_instalment', ['effective' => $effectiveLabel, 'month' => $part['month'], 'amount' => $part['amount']]) }}</span>
+                                                @endforeach
                                             @else
                                                 —
                                             @endisset

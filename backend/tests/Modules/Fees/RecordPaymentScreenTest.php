@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Fees\Actions\ReleaseAllocation;
 use App\Modules\Fees\Livewire\Payments\Record;
 use App\Modules\Fees\Models\FeeAllocation;
 use App\Modules\Fees\Models\FeeCharge;
@@ -398,4 +399,18 @@ it('refuses the screen without fees.payment.record', function (): void {
 
     ActsInSchool::signedIn($school, $users[0]);
     Livewire::test(Record::class)->assertForbidden();
+});
+
+it('says what the student already holds in advance beside what is owed (review I1)', function (): void {
+    ['pema' => $pema] = FeePayments::school();
+    $screen = Livewire::test(Record::class)->call('choose', $pema->student_id);
+    $screen->assertDontSee('in advance already');
+
+    // March paid, then its allocation released: Nu. 14,000 owed, and Nu. 14,000 held the clerk can apply instead.
+    FeePayments::record([[$pema->student_id, 14_000]]);
+    app(ReleaseAllocation::class)->handle(FeeAllocation::query()->sole(), 'Paid for the wrong month');
+
+    Livewire::test(Record::class)->call('choose', $pema->student_id)
+        ->assertSee('Owed: Nu. 14,000.00')
+        ->assertSee('Holds Nu. 14,000.00 in advance already');
 });

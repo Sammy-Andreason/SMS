@@ -26,6 +26,7 @@ use App\Modules\Ledger\Contracts\Poster;
 use App\Modules\Ledger\Contracts\PostingRefused;
 use App\Modules\People\EnrolmentStatus;
 use App\Modules\People\Models\Enrolment;
+use App\Platform\Database\ScrubbedFailure;
 use App\Platform\Database\Transactions;
 use App\Platform\Http\FieldError;
 use App\Platform\Money\Money;
@@ -169,7 +170,7 @@ final readonly class GenerateDues
             try {
                 app(self::class)->handle($enrolmentId, $asOf);
             } catch (Throwable $e) {
-                report($e);
+                report(ScrubbedFailure::of("Dues for enrolment [{$enrolmentId}]", $e));
             }
         });
     }

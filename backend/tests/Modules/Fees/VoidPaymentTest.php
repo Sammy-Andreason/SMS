@@ -196,7 +196,8 @@ it('a void needs a reason', function (): void {
     ['pema' => $pema] = FeePayments::school();
     $payment = FeePayments::record([[$pema->student_id, 14_000]]);
 
-    foreach (['', "  \n "] as $blank) {
+    // Blank, or longer than any other reason may be (phase C review M15: it prints on the VOID receipt).
+    foreach (['', "  \n ", str_repeat('x', 256)] as $blank) {
         expect(refusedWith(fn () => app(VoidPayment::class)->handle($payment, $blank)))->toBe('reason|fees.payment.void.reason_required');
     }
     expect($payment->refresh()->voided_at)->toBeNull()

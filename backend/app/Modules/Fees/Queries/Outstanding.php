@@ -184,6 +184,18 @@ final class Outstanding
     }
 
     /**
+     * What each of $studentIds may still use of their advance (RefundStatus::holding(): money asked back is not
+     * counted), those holding nothing left out: advancePerStudent() for a few students (review I1, the payment form).
+     *
+     * @param  list<string>  $studentIds
+     * @return array<string, Money>
+     */
+    public static function usableAdvance(array $studentIds): array
+    {
+        return self::nonZero(self::advanceByStudent(RefundStatus::holding())->whereIn('fee_payment_lines.student_id', $studentIds)->toBase()->get());
+    }
+
+    /**
      * advancePerStudent()'s statement, for a caller to join (`student_id`, `amount`; C12's fee status): what each
      * student's lines of payments that stand hold, less their refunds of $refunds.
      *

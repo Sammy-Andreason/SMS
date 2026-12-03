@@ -8,19 +8,22 @@ use DateTimeImmutable;
 use DateTimeInterface;
 use DateTimeZone;
 use OpenSpout\Common\Entity\Cell;
+use OpenSpout\Common\Entity\Cell\FormulaCell;
 
 /**
  * How an uploaded sheet's cells are read as text, for every import (the student import, Task 16; the opening balances
  * import, C15; simplify C15 #1): trimmed text, a whole number without ".0", another number as PHP writes it, a
  * boolean as TRUE or FALSE, a date as Y-m-d; a date column's number cell as an Excel date serial; and a column's
- * letter, by which a header problem names a cell without quoting it.
+ * letter, by which a header problem names a cell without quoting it. A formula cell is read as the result the
+ * spreadsheet saved with it (phase C review I4: an amount typed as `=B2*3`); one saved with no result (or an error)
+ * is read as its formula text, so the row is refused rather than read as blank.
  */
 final class XlsxCells
 {
     /** A cell as an import reads it. */
     public static function text(Cell $cell): string
     {
-        $value = $cell->getValue();
+        $value = self::value($cell);
 
         return match (true) {
             is_string($value) => trim($value),
@@ -39,13 +42,19 @@ final class XlsxCells
      */
     public static function date(Cell $cell): string
     {
-        $value = $cell->getValue();
+        $value = self::value($cell);
 
         if ((is_int($value) || is_float($value)) && $value >= 1 && $value < 2958466 && floor((float) $value) === (float) $value) {
             return (new DateTimeImmutable('1899-12-30', new DateTimeZone('UTC')))->modify('+'.(int) $value.' days')->format('Y-m-d');
         }
 
         return self::text($cell);
+    }
+
+    /** The cell's value; a formula cell's saved result, or its formula when it has none. */
+    private static function value(Cell $cell): mixed
+    {
+        return $cell instanceof FormulaCell ? ($cell->getComputedValue() ?? $cell->getValue()) : $cell->getValue();
     }
 
     /** The spreadsheet's letter for a 0-based column index: 0 is A, 26 is AA. */

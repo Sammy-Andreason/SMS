@@ -17,6 +17,7 @@ use App\Modules\Fees\Support\ReminderSettings;
 use App\Modules\Fees\Support\ReminderText;
 use App\Modules\People\Models\Student;
 use App\Platform\Audit\AuditWriter;
+use App\Platform\Database\ScrubbedFailure;
 use App\Platform\Database\Transactions;
 use App\Platform\Money\Money;
 use App\Platform\Notifications\Notifier;
@@ -48,7 +49,9 @@ use Throwable;
  * school's reminders.
  *
  * Writes one `fees.reminder.run` audit event with the counts (design 6.4: counts, not one per SMS), which is also the
- * day's "done" mark (SendFeeRemindersJob::isDue). Switched off (`fees.reminders.enabled`), it does nothing. A job's
+ * day's "done" mark (SendFeeRemindersJob::isDue). Switched off (`fees.reminders.enabled`), it does nothing. With no
+ * SMS gateway set up (Notifier::smsReady(), phase C review I5) it reminds nobody, writes no reminder, and its audit
+ * says `no_gateway`; the Reminders screen says so too. A job's
  * Action: there is no person to check a permission of (the settings are SaveReminderSettings').
  */
 final readonly class SendFeeReminders
@@ -64,12 +67,20 @@ final readonly class SendFeeReminders
      * $progress, when given, is told the counts after each student (the job keeps them for a timeout's audit).
      *
      * @param  (Closure(array<string, mixed>): void)|null  $progress
-     * @return array{enabled: bool, as_of: string, in_arrears: int, due: int, sent: int, skipped_no_phone: int, skipped_cap: int, failed: int, already: int, stopped_at_cap: bool}
+     * @return array{enabled: bool, as_of: string, no_gateway: bool, in_arrears: int, due: int, sent: int, skipped_no_phone: int, skipped_cap: int, failed: int, already: int, stopped_at_cap: bool}
      */
     public function handle(CarbonImmutable $today, ?Closure $progress = null): array
     {
-        $counts = ['enabled' => $this->reminders->enabled(), 'as_of' => $today->toDateString(), 'in_arrears' => 0, 'due' => 0, 'sent' => 0, 'skipped_no_phone' => 0, 'skipped_cap' => 0, 'failed' => 0, 'already' => 0, 'stopped_at_cap' => false];
+        $counts = ['enabled' => $this->reminders->enabled(), 'as_of' => $today->toDateString(), 'no_gateway' => false, 'in_arrears' => 0, 'due' => 0, 'sent' => 0, 'skipped_no_phone' => 0, 'skipped_cap' => 0, 'failed' => 0, 'already' => 0, 'stopped_at_cap' => false];
         if (! $counts['enabled']) {
+            return $counts;
+        }
+        // No SMS gateway set up (phase C review I5): nobody is reminded and no step is used up; the run's audit says
+        // so, and the steps are owed the first run after a gateway is set up.
+        if (! $this->notifier->smsReady()) {
+            $counts['no_gateway'] = true;
+            $this->audit->record(ReminderOutcome::RUN_AUDIT, after: $counts);
+
             return $counts;
         }
 
@@ -85,7 +96,8 @@ final readonly class SendFeeReminders
             try {
                 $outcome = $this->remind($one->studentId, $today, $waiting);
             } catch (Throwable $e) {
-                report($e);
+                // Never the error itself: a query's bindings may hold the guardian's phone (review M10).
+                report(ScrubbedFailure::of("Fee reminder for student [{$one->studentId}]", $e));
                 $outcome = ReminderOutcome::Failed;
             }
             $counts[$outcome === null ? 'already' : $outcome->value]++;
@@ -178,7 +190,7 @@ final readonly class SendFeeReminders
                     $outcome = ReminderOutcome::SkippedCap;
                 } catch (Throwable $e) {
                     // The Notifier's own transaction (a savepoint) rolled back: nothing was queued or metered.
-                    report($e);
+                    report(ScrubbedFailure::of("Fee reminder SMS for student [{$studentId}]", $e));
                     $outcome = ReminderOutcome::Failed;
                 }
             }

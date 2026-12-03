@@ -19,6 +19,7 @@ use App\Platform\Audit\AuditWriter;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Database\Transactions;
 use App\Platform\Http\FieldError;
+use App\Platform\Http\FieldInput;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
 use Carbon\CarbonImmutable;
@@ -51,10 +52,8 @@ final readonly class ReleaseAllocation
         $this->current->require();
         // Its own check too (defence in depth): its caller checks its own (C10a: fees.cancellation.approve).
         $userId = AccessContext::requireAny(FeesPermission::CHARGE_ADJUST, FeesPermission::CANCELLATION_APPROVE)->userId;
-        $reason = trim($reason);
-        if ($reason === '') {
-            throw new FieldError('reason', 'fees.allocation.release.reason_required');
-        }
+        // At most 255 characters, as every other reason (phase C review M15).
+        $reason = FieldInput::requiredText($reason, new FieldError('reason', 'fees.allocation.release.reason_required'));
 
         Transactions::run(function () use ($allocation, $reason, $userId): void {
             $line = $allocation->line()->firstOrFail();

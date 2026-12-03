@@ -75,7 +75,9 @@ it('refuses what is not in force, a voided payment\'s, and a blank reason', func
 
     $refusal = fn (FeeAllocation $allocation, string $reason = 'Cancelled'): ?string => refusedWith(fn () => app(ReleaseAllocation::class)->handle($allocation, $reason));
 
-    expect($refusal($allocation, '  '))->toBe('reason|fees.allocation.release.reason_required');
+    expect($refusal($allocation, '  '))->toBe('reason|fees.allocation.release.reason_required')
+        // As long as any other reason may be, and no longer (phase C review M15).
+        ->and($refusal($allocation, str_repeat('x', 256)))->toBe('reason|fees.allocation.release.reason_required');
     app(ReleaseAllocation::class)->handle($allocation, 'Cancelled');
     $release = FeeAllocation::query()->whereNotNull('releases_allocation_id')->sole();
     expect($refusal($allocation))->toBe('allocation|fees.allocation.release.not_in_force')

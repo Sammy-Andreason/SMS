@@ -8,6 +8,8 @@ use App\Modules\Fees\Actions\PublishSchedule;
 use App\Modules\Fees\Actions\SaveScheduleDraft;
 use App\Modules\Fees\Actions\StartScheduleDraft;
 use App\Modules\Fees\Calculation\InstalmentAmount;
+use App\Modules\Fees\Calculation\PriceBook;
+use App\Modules\Fees\Calculation\PriceVersion;
 use App\Modules\Fees\FeeBasis;
 use App\Modules\Fees\FeePlan;
 use App\Modules\Fees\FeesPermission;
@@ -16,6 +18,7 @@ use App\Modules\Fees\Models\FeeScheduleVersion;
 use App\Modules\Fees\Support\DiscountRate;
 use App\Modules\Fees\Support\FeesTemplate;
 use App\Modules\Fees\Support\FeeYear;
+use App\Modules\Fees\Support\SchedulePrices;
 use App\Modules\School\Models\AcademicYear;
 use App\Modules\School\Models\SchoolClass;
 use App\Platform\Http\FieldError;
@@ -172,7 +175,10 @@ class Schedule extends Component
             'publishedLines' => $shown !== null && ! $shown->isDraft() ? self::linesOf($shown, $heads, $classes) : [],
             'publishedRates' => $shown !== null && ! $shown->isDraft() ? self::ratesOf($shown) : [],
             'planLabels' => Options::fromEnum(FeePlan::class, 'fees.plan.'),
-            'totals' => $shown === null ? [] : $this->totals($shown, $heads, $classes),
+            'totals' => $shown === null ? [] : $this->totals($shown, $versions, $year, $heads, $classes),
+            'effectiveLabel' => $shown === null ? '' : ($shown->isDraft()
+                ? (FieldInput::isDate($this->effectiveFrom) ? CarbonImmutable::parse($this->effectiveFrom)->translatedFormat('F Y') : '')
+                : $shown->effective_from->translatedFormat('F Y')),
             'months' => $months,
         ])->title(__('fees.schedule.title'));
     }
@@ -385,9 +391,13 @@ class Schedule extends Component
      *
      * @param  list<FeeHead>  $heads
      * @param  array<string, string>  $classes
-     * @return list<array{label: string, plans: array<string, array{count: int, each: string, year: string}>}>
+     *                                          With a version before the one shown (its month: the draft's chosen one), each instalment that month falls inside
+     *                                          is shown as it is charged (phase C review I2, ruled: split): its months before the month at the earlier
+     *                                          version's price and rate, the rest at the shown one's (InstalmentAmount::over, as ExpectedCharges splits it).
+     * @param  list<FeeScheduleVersion>  $versions  the year's
+     * @return list<array{label: string, plans: array<string, array{count: int, each: string, year: string, split: list<array{month: string, amount: string}>}>}>
      */
-    private function totals(FeeScheduleVersion $shown, array $heads, array $classes): array
+    private function totals(FeeScheduleVersion $shown, array $versions, ?AcademicYear $year, array $heads, array $classes): array
     {
         $amounts = $this->amounts;
         $planRates = $this->planRates;
@@ -406,6 +416,13 @@ class Schedule extends Component
             $rates[$plan->value] = DiscountRate::fromPercent($planRates[$plan->value] ?? '');
         }
 
+        $effective = $shown->isDraft()
+            ? (FieldInput::isDate($this->effectiveFrom) ? CarbonImmutable::parse($this->effectiveFrom)->startOfMonth() : null)
+            : CarbonImmutable::parse($shown->effective_from->toDateString());
+        // [the prices from the month, the month, the year's fee months], when a version comes before it.
+        $book = $effective === null || $year === null ? null : self::bookUpTo($effective, $shown, $versions, $amounts, $rates);
+        $splitting = $book === null ? null : [$book, $effective, FeeYear::months($year)];
+
         $totals = [];
         foreach ($heads as $head) {
             if ($head->basis !== FeeBasis::Plan) {
@@ -422,7 +439,8 @@ class Schedule extends Component
                     $rate = $rates[$plan->value];
                     if ($rate !== null) {
                         $each = InstalmentAmount::of($monthly, $months, $rate, $rounding);
-                        $row['plans'][$plan->value] = ['count' => $count, 'each' => $each->format(), 'year' => $each->times($count)->format()];
+                        $split = $splitting === null ? [] : self::split(...$splitting, months: $months, headId: $head->id, classKey: $classKey, plan: $plan, rounding: $rounding);
+                        $row['plans'][$plan->value] = ['count' => $count, 'each' => $each->format(), 'year' => $each->times($count)->format(), 'split' => $split];
                     }
                 }
                 $totals[] = $row;
@@ -430,6 +448,73 @@ class Schedule extends Component
         }
 
         return $totals;
+    }
+
+    /**
+     * The prices as they stand from $effective: the year's published versions before it (not the one shown), then the
+     * one shown, as typed for a draft ($amounts, $rates), from $effective. Null when none comes before it (nothing to
+     * split from).
+     *
+     * @param  list<FeeScheduleVersion>  $versions
+     * @param  array<string, array<string, string>>  $amounts
+     * @param  array<string, string|null>  $rates
+     */
+    private static function bookUpTo(CarbonImmutable $effective, FeeScheduleVersion $shown, array $versions, array $amounts, array $rates): ?PriceBook
+    {
+        $earlier = [];
+        foreach ($versions as $version) {
+            if ($version->id !== $shown->id && ! $version->isDraft() && $version->effective_from->toDateString() < $effective->toDateString()) {
+                $earlier[] = SchedulePrices::version($version);
+            }
+        }
+        if ($earlier === []) {
+            return null;
+        }
+
+        $lines = [];
+        foreach ($amounts as $headId => $byClass) {
+            foreach ($byClass as $classKey => $typed) {
+                $amount = self::readAmount($typed);
+                if ($amount !== null) {
+                    $lines[] = ['id' => "{$headId}:{$classKey}", 'head_id' => (string) $headId, 'class_id' => $classKey === self::EVERY_CLASS ? null : (string) $classKey, 'amount' => $amount];
+                }
+            }
+        }
+
+        return new PriceBook([...$earlier, new PriceVersion($effective, $lines, array_map(fn (?string $rate): string => $rate ?? '0', $rates))]);
+    }
+
+    /**
+     * Each instalment of $plan ($months long, over the year's fee months) that $effective falls inside, after its first
+     * month: the month it starts and what it is charged, split at $effective.
+     *
+     * @param  list<CarbonImmutable>  $yearMonths
+     * @return list<array{month: string, amount: string}>
+     */
+    private static function split(PriceBook $book, CarbonImmutable $effective, array $yearMonths, int $months, string $headId, string $classKey, FeePlan $plan, RoundingMode $rounding): array
+    {
+        // The every-class row is priced by the every-class line: no class has the empty id.
+        $classId = $classKey === self::EVERY_CLASS ? '' : $classKey;
+
+        if ($months < 1) {
+            return [];
+        }
+        $split = [];
+        foreach (array_chunk($yearMonths, $months) as $instalment) {
+            $last = $instalment[count($instalment) - 1];
+            if ($instalment[0]->lessThan($effective) && ! $last->lessThan($effective)) {
+                $priced = [];
+                foreach ($instalment as $month) {
+                    $line = $book->unitPrice($headId, $classId, $month);
+                    if ($line !== null) {
+                        $priced[] = [$month, $line->amount, $book->discountRate($plan, $month)];
+                    }
+                }
+                $split[] = ['month' => $instalment[0]->translatedFormat('F Y'), 'amount' => InstalmentAmount::over($priced, $rounding)->format()];
+            }
+        }
+
+        return $split;
     }
 
     /** A typed amount above zero, or null when blank or not yet an amount. */

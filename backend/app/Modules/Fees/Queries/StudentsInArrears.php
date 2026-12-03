@@ -6,6 +6,7 @@ namespace App\Modules\Fees\Queries;
 
 use App\Modules\Fees\AdjustmentRequestStatus;
 use App\Modules\Fees\ChargeSource;
+use App\Modules\Fees\RefundStatus;
 use App\Modules\Fees\ReminderOutcome;
 use App\Modules\Fees\Support\ReminderSettings;
 use App\Platform\Money\Money;
@@ -29,6 +30,8 @@ use Illuminate\Support\Facades\DB;
  * - a student waiting to be settled (NeedsAttention::awaitingSettlement(): a leaver to settle, or months away to
  *   settle; review I2, ruled on the owner's behalf), whose charges the settlement will cancel in part. Once settled,
  *   what is still owed for the months attended is reminded.
+ *
+ * What is left is net of the advance the student may still use (review I1): a student it covers is not in arrears.
  *
  * RemindersTest pins the rule against ChargeStatus.
  */
@@ -90,7 +93,10 @@ final class StudentsInArrears
 
     /**
      * What each student owes overdue, and since when (`student_id`, `amount`, `since`), the exclusions applied but
-     * those waiting to be settled.
+     * those waiting to be settled: less the advance the student may still use (Outstanding::advanceByStudent() with
+     * RefundStatus::holding(), so money asked back is not counted), a student it covers left out (phase C review I1:
+     * a family is never texted for money the school holds; the advance itself is applied only by a clerk or the next
+     * dues run). Since is the oldest overdue charge's due day all the same.
      *
      * @param  list<string>|null  $studentIds
      */
@@ -107,8 +113,14 @@ final class StudentsInArrears
                 ->where('fee_adjustment_requests.status', AdjustmentRequestStatus::Submitted->value))
             ->when(! $opening, fn ($rows) => $rows->where('fee_charges.source', '!=', ChargeSource::Opening->value));
 
-        return DB::query()->fromSub($charges, 'o')->where('owed', '>', 0)
+        $overdueOf = DB::query()->fromSub($charges, 'o')->where('owed', '>', 0)
             ->selectRaw('student_id, sum(owed)::bigint as amount, min(due_on)::text as since')
             ->groupBy('student_id');
+        $usable = Outstanding::advanceByStudent(RefundStatus::holding())
+            ->when($studentIds !== null, fn ($lines) => $lines->whereIn('fee_payment_lines.student_id', $studentIds ?? []));
+
+        return DB::query()->fromSub($overdueOf, 'g')->leftJoinSub($usable, 'v', 'v.student_id', '=', 'g.student_id')
+            ->selectRaw('g.student_id, (g.amount - coalesce(v.amount, 0))::bigint as amount, g.since')
+            ->whereRaw('g.amount - coalesce(v.amount, 0) > 0');
     }
 }

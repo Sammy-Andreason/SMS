@@ -10,6 +10,7 @@ use App\Modules\Fees\Queries\DuesScope;
 use App\Modules\Fees\Support\GenerateResult;
 use App\Modules\Fees\Support\GenerateTally;
 use App\Platform\Audit\AuditWriter;
+use App\Platform\Database\ScrubbedFailure;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Jobs\DailyRun;
 use App\Platform\Tenancy\Jobs\SchoolJob;
@@ -110,7 +111,7 @@ final class GenerateDuesJob extends SchoolJob
                         try {
                             $tally->add($generate->attempt($enrolmentId, $today, $context, pending: true));
                         } catch (Throwable $e) {
-                            report($e);
+                            report(ScrubbedFailure::of("Dues for enrolment [{$enrolmentId}]", $e));
                             $tally->failed();
                         }
                         self::$progress = $counts();

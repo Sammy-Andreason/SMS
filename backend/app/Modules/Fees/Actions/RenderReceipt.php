@@ -7,6 +7,7 @@ namespace App\Modules\Fees\Actions;
 use App\Modules\Fees\Documents\ReceiptPdf;
 use App\Modules\Fees\Jobs\RenderDocumentJob;
 use App\Modules\Fees\Models\FeePayment;
+use App\Platform\Database\ScrubbedFailure;
 use App\Platform\Database\Transactions;
 use App\Platform\Files\FileStore;
 use App\Platform\Files\Models\StoredFile;
@@ -34,7 +35,7 @@ final readonly class RenderReceipt
         try {
             $this->store($payment);
         } catch (Throwable $e) {
-            report($e);
+            report(ScrubbedFailure::of("Receipt of payment [{$payment->id}]", $e));
             RenderDocumentJob::dispatch($payment->id);
         }
     }

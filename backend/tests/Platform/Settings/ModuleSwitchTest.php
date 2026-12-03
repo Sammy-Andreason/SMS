@@ -6,6 +6,8 @@ use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Authorization\Role;
 use App\Platform\Authorization\SchoolAccess;
 use App\Platform\Identity\Models\User;
+use App\Platform\Modules\ModuleList;
+use App\Platform\Modules\ModuleRegistry;
 use App\Platform\Settings\Actions\SaveSetting;
 use App\Platform\Settings\Actions\SwitchModule;
 use App\Platform\Settings\Models\SchoolModule;
@@ -14,6 +16,7 @@ use App\Platform\Tenancy\Models\School;
 use App\Platform\Ui\Navigation;
 use App\Platform\Ui\NavItem;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Support\Facades\Lang;
 use Tests\Support\ActsInSchool;
 use Tests\Support\Fixtures;
 use Tests\Support\LivewireHttp;
@@ -268,4 +271,13 @@ it('forgets a module\'s switch at a reset of its setup, so its setup switches it
     // None to forget: nothing happens; an unknown module is refused as with handle().
     inSchool($a, fn () => app(SwitchModule::class)->forgetAtReset('annex'));
     expect(refusedWith(fn () => inSchool($a, fn () => app(SwitchModule::class)->forgetAtReset('nothing'))))->toBe('module|settings.module.not_switchable');
+});
+
+it('names every switchable module of the app on the school admin\'s switch (phase C review M14)', function (): void {
+    $switchable = (new ModuleList(ModuleRegistry::all()))->switchable();
+    expect($switchable)->not->toBe([]);
+
+    foreach ($switchable as $manifest) {
+        expect(Lang::has("modules.{$manifest->key}.name"))->toBeTrue("modules.{$manifest->key}.name is not in lang/en.json");
+    }
 });

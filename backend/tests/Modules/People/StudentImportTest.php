@@ -56,6 +56,7 @@ use OpenSpout\Common\Entity\Style\Style;
 use OpenSpout\Reader\XLSX\Reader;
 use OpenSpout\Writer\XLSX\Writer;
 use Tests\Support\ActsInSchool;
+use Tests\Support\XlsxFormulas;
 
 // The school's today is held at 14 November 2026 (noon in Thimphu), inside the current 2026 year. Uploads are kept
 // on a fake of the private disk (one per parallel process), not in storage/app/private.
@@ -422,6 +423,23 @@ it('normalizes mixed phone formats and numeric cells', function (): void {
         expect($guardian->phone)->toBe('+97517123456')
             ->and(GuardianStudent::query()->where('guardian_id', $guardian->id)->count())->toBe(5)
             ->and(Student::query()->orderBy('admission_no')->pluck('admission_no')->all())->toBe(['1001', '1002', '1003', '1004', '1005']);
+    });
+});
+
+it('reads a formula cell as the result Excel saved, not its formula (phase C review I4)', function (): void {
+    [$a] = twoSchools();
+    importSetup($a);
+    $path = xlsxFile([importRow(['admission_no' => '=1000+1', 'father_phone' => '="17"&"123456"'])]);
+    XlsxFormulas::cacheResults($path, [1001, '17123456']);
+
+    $user = User::factory()->create();
+    $import = inSchool($a, fn (): StudentImport => app(StartStudentImport::class)->handle(new UploadedFile($path, 'students.xlsx', null, null, true), $user->id)->refresh());
+    expect(importErrors($import))->toBe([]);
+    commitImport($a, $import);
+
+    inSchool($a, function (): void {
+        expect(Student::query()->sole()->admission_no)->toBe('1001')
+            ->and(Guardian::query()->sole()->phone)->toBe('+97517123456');
     });
 });
 

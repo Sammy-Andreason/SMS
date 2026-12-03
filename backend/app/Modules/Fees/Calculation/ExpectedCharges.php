@@ -39,9 +39,11 @@ use Carbon\CarbonImmutable;
  *   each plan head that applies in the month (every enrolment, or assigned for that month, D9), is priced in it
  *   (D8: a month with no price is not charged, so a price published mid-year charges the months from its start,
  *   on any plan) and is not already charged for it (D23: whatever the year, a month charged is never charged
- *   again). A part month is a full month (D21). Each run of consecutive months is one charge, priced at its first
- *   month's price × months × (1 − the plan's rate), rounded once (InstalmentAmount, ruling M2); nothing after
- *   rounding, no charge.
+ *   again). A part month is a full month (D21). Each run of consecutive months priced alike (the same price and the
+ *   same plan rate in force: a run is split where either changes, phase C review I2, ruled on the owner's behalf)
+ *   is one charge, priced at its price × months × (1 − the plan's rate), rounded once (InstalmentAmount, ruling M2);
+ *   nothing after rounding, no charge. So an instalment a price change falls inside is two charges of it, and a
+ *   half-yearly or annual payer pays what a monthly payer pays for the same months.
  * - Once heads, with the first instalment: the instalment, of the plan in force in the first billable month, that
  *   covers it, once it is due to be charged. `once_per_year` once per enrolment, `once_on_admission` once per student and on
  *   the first enrolment only (D10); both only for a student who joined on or after the fees start month (design
@@ -204,16 +206,20 @@ final class ExpectedCharges
     {
         $chargeable = [];
         $priced = [];
+        // A run ends where the price or the plan's rate in force changes (phase C review I2, ruled: split), so each
+        // charge is priced alike in all its months, as a monthly payer pays them.
+        $alike = [];
         foreach ($months as $month) {
             $price = $prices->unitPrice($head->id, $classId, $month);
             if ($price !== null && self::applies($head, $month, $assigned) && ! self::charged($month, $existing)) {
                 $chargeable[] = $month;
                 $priced[$month->toDateString()] = $price;
+                $alike[$month->toDateString()] = InstalmentAmount::alike($price->amount, $prices->discountRate($instalment->plan, $month));
             }
         }
 
         $charges = [];
-        foreach (MonthRange::runs($chargeable) as $run) {
+        foreach (MonthRange::runs($chargeable, $alike) as $run) {
             $price = $priced[$run->first->toDateString()];
             $amount = InstalmentAmount::of($price->amount, $run->months, $prices->discountRate($instalment->plan, $run->first), $rounding);
             if ($amount->isPositive()) {

@@ -21,7 +21,7 @@ use App\Platform\Tenancy\CurrentSchool;
  * of one month, half-yearly two of six, annual one of twelve, each issued on the 1st of its first month and due on
  * the 10th. With $lastIssueMonth (a calendar month), the instalments whose first month comes after that month
  * are issued and due in it instead (DefaultCalendar); it is saved as `fees.calendar.last_issue_month` in the same
- * transaction (refused outside 1 to 12 as `fees.calendar.last_issue_month` / `settings.invalid`). The setting is
+ * transaction, first, so the settings lock comes before the year's row (review M1; refused outside 1 to 12 as `fees.calendar.last_issue_month` / `settings.invalid`). The setting is
  * the school's, one value for every year: it says how the calendar made last was made, and a year made earlier keeps
  * its rows as they were written.
  *
@@ -42,6 +42,7 @@ final readonly class CreateFeeCalendar
         AccessContext::require(FeesPermission::SETUP);
 
         Transactions::run(function () use ($year, $lastIssueMonth): void {
+            $this->saveLastIssueMonth($lastIssueMonth);
             $locked = AcademicYear::query()->whereKey($year->id)->lockForUpdate()->firstOrFail();
 
             if (FeePlanInstalment::query()->where('academic_year_id', $locked->id)->exists()) {

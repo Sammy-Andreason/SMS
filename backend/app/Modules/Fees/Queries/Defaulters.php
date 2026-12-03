@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Fees\Queries;
 
 use App\Modules\Fees\AdjustmentRequestStatus;
+use App\Modules\People\EnrolmentStatus;
 use App\Platform\Settings\Settings;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Query\Builder as QueryBuilder;
@@ -15,7 +16,8 @@ use Illuminate\Support\LazyCollection;
  * The defaulters (design 8.1, C14): every student with something overdue now, by fee status's rule (owed above
  * nothing on a charge whose due day plus the grace days is before today: Outstanding::overdue(), `fees.grace_days`;
  * carry 4), most overdue first, each with what is overdue, since when (the oldest overdue due day), all they owe, the
- * class of their latest enrolment, and their last reminder (`fee_reminders`, latest by day: its day and outcome).
+ * class of their latest enrolment that is not void (phase C review M5), and their last reminder (`fee_reminders`,
+ * latest by day: its day and outcome).
  *
  * Ruling (carry 5): a charge with a cancellation or write-off request waiting is shown, as fee status shows it (the
  * request is not decided, and the books still hold the charge), with `request_waiting` set, unlike the reminders,
@@ -43,7 +45,8 @@ final class Defaulters
             ->havingRaw('bool_or(o.overdue_now)');
 
         $class = DB::table('enrolments as e')->join('classes as k', 'k.id', '=', 'e.class_id')->join('academic_years as y', 'y.id', '=', 'e.academic_year_id')
-            ->whereColumn('e.student_id', 'd.student_id')->orderByDesc('y.starts_on')->orderByDesc('e.id')->limit(1);
+            ->whereColumn('e.student_id', 'd.student_id')->where('e.status', '<>', EnrolmentStatus::Void->value)
+            ->orderByDesc('y.starts_on')->orderByDesc('e.id')->limit(1);
 
         /** @var LazyCollection<int, object{student_id: string, name: string, admission_no: string, class: string|null, overdue: int, since: string, days: int, outstanding: int, request_waiting: bool, last_reminder: string|null, reminder_outcome: string|null}> */
         return DB::query()->fromSub($students, 'd')->join('students as s', 's.id', '=', 'd.student_id')

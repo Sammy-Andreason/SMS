@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\Modules\Fees\Actions;
 
+use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Models\FeeConcessionType;
+use App\Platform\Authorization\AccessContext;
 use App\Platform\Database\Transactions;
 use App\Platform\Http\FieldError;
 use App\Platform\Http\FieldInput;
@@ -15,7 +17,8 @@ use Illuminate\Database\UniqueConstraintViolationException;
  * Creates, renames, archives or restores a concession type of the current school (design 3.2, D11). Keys of $data:
  * `name`, required on create and unique within the school (`fees.concession_type.name_taken`); `archived`
  * (optional), true archives (keeping the first date, no longer offered for new concessions), false restores; a system
- * type is never archived (`type`, `fees.concession_type.system`). Audited by Auditable.
+ * type is never archived (`type`, `fees.concession_type.system`). Audited by Auditable. Needs fees.setup.manage
+ * (ArchiveConcessionType and RestoreConcessionType too, through it).
  */
 final readonly class SaveConcessionType
 {
@@ -27,6 +30,8 @@ final readonly class SaveConcessionType
     public function handle(array $data, ?FeeConcessionType $type = null, ?string $reason = null): FeeConcessionType
     {
         $this->current->require();
+        // Its own check (phase C review M9): every caller checks too.
+        AccessContext::require(FeesPermission::SETUP);
 
         $type ??= new FeeConcessionType;
         $attributes = [];

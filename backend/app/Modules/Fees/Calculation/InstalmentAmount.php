@@ -6,6 +6,7 @@ namespace App\Modules\Fees\Calculation;
 
 use App\Platform\Money\Money;
 use App\Platform\Money\RoundingMode;
+use Carbon\CarbonImmutable;
 
 /**
  * The amount of one instalment of a plan head (design 3.3, D2; ruling M2): the monthly price × the months it covers ×
@@ -20,5 +21,42 @@ final class InstalmentAmount
     public static function of(Money $monthly, int $months, string $discountRate, RoundingMode $mode): Money
     {
         return $monthly->times($months)->percentageOff($discountRate, $mode);
+    }
+
+    /**
+     * What makes two months priced alike, as MonthRange::runs() compares them: the same price and the same plan rate
+     * (phase C review I2). ExpectedCharges and over() split by it.
+     */
+    public static function alike(Money $monthly, string $rate): string
+    {
+        return $monthly->chhetrum.'|'.$rate;
+    }
+
+    /**
+     * What one instalment is charged when the price or the rate may change inside it (phase C review I2, ruled:
+     * split): $priced, its months that have a price (in order, each with its price and the plan's rate in force),
+     * in runs priced alike, as ExpectedCharges splits them, each run priced by of(), the runs summed. The schedule
+     * screen's figure for an instalment a new version's month falls inside.
+     *
+     * @param  list<array{CarbonImmutable, Money, string}>  $priced  [first of month, price, rate]
+     */
+    public static function over(array $priced, RoundingMode $mode): Money
+    {
+        $months = [];
+        $alike = [];
+        $price = [];
+        foreach ($priced as [$month, $monthly, $rate]) {
+            $months[] = $month;
+            $alike[$month->toDateString()] = self::alike($monthly, $rate);
+            $price[$month->toDateString()] = [$monthly, $rate];
+        }
+
+        $total = Money::zero();
+        foreach (MonthRange::runs($months, $alike) as $run) {
+            [$monthly, $rate] = $price[$run->first->toDateString()];
+            $total = $total->plus(self::of($monthly, $run->months, $rate, $mode));
+        }
+
+        return $total;
     }
 }

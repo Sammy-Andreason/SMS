@@ -3,6 +3,8 @@
 declare(strict_types=1);
 
 use App\Modules\Fees\Actions\CancelCharge;
+use App\Modules\Fees\Actions\RejectRefund;
+use App\Modules\Fees\Actions\ReleaseAllocation;
 use App\Modules\Fees\Actions\RequestWriteOff;
 use App\Modules\Fees\Actions\SaveReminderSettings;
 use App\Modules\Fees\Actions\SendFeeReminders;
@@ -13,6 +15,7 @@ use App\Modules\Fees\ChargeSource;
 use App\Modules\Fees\ChargeState;
 use App\Modules\Fees\Jobs\SendFeeRemindersJob;
 use App\Modules\Fees\Models\FeeAdjustmentRequest;
+use App\Modules\Fees\Models\FeeAllocation;
 use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeeEnrolment;
 use App\Modules\Fees\Models\FeeReminder;
@@ -32,7 +35,9 @@ use App\Modules\People\Models\Student;
 use App\Modules\School\Models\Section;
 use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Authorization\Role;
+use App\Platform\Database\ScrubbedFailure;
 use App\Platform\Http\FieldError;
+use App\Platform\Identity\Sms\SmsSender;
 use App\Platform\Money\Money;
 use App\Platform\Notifications\Channels\SmsChannel;
 use App\Platform\Notifications\DeliveryStatus;
@@ -49,12 +54,14 @@ use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Queue\TimeoutExceededException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Exceptions;
 use Tests\Support\ActsInSchool;
 use Tests\Support\FeeCancellations;
 use Tests\Support\FeeConcessions;
 use Tests\Support\FeeDues;
 use Tests\Support\FeeEnrolments;
 use Tests\Support\FeePayments;
+use Tests\Support\FeeRefunds;
 use Tests\Support\Money\ChecksBooksAfterEach;
 
 beforeEach(function (): void {
@@ -591,4 +598,81 @@ it('reads who waits to be settled once per run, not once per student (C13 review
     // Three students owed their first step on 13 March: three SMS, and the leavers read once.
     expect(rmRun('2026-03-13')['sent'])->toBe(3)
         ->and($leaverReads)->toBe(1);
+});
+
+it('asks only for what the advance the family may use leaves overdue (review I1)', function (): void {
+    ['school' => $school, 'pema' => $pema] = rmSchool();
+    $accountant = auth()->user() ?? throw new LogicException('FeePayments::school() signs the accountant in.');
+    $principal = FeeConcessions::userWith($school, Role::Principal);
+    ActsInSchool::signedIn($school, $accountant);
+    // March tuition paid on 12 March, then the allocation released: Nu. 14,000 held in advance, March owed again.
+    rmAt('2026-03-12');
+    FeePayments::record([[$pema->student_id, 14_000]]);
+    app(ReleaseAllocation::class)->handle(FeeAllocation::query()->sole(), 'Paid for the wrong month');
+    $line = FeeAllocation::query()->whereNull('releases_allocation_id')->sole()->line;
+    $arrears = fn (): array => array_map(fn (array $row): string => $row['amount']->format(), StudentsInArrears::on(CarbonImmutable::parse('2026-03-13')));
+
+    // All of it asked back: the money waits for the refund, so March is overdue in full.
+    $refund = FeeRefunds::request($line, 14_000);
+    expect($arrears())->toBe([$pema->student_id => 'Nu. 14,000.00']);
+
+    // The refund rejected: the advance covers March, and nobody is texted for money the school holds.
+    FeeConcessions::decideAs($school, $principal, $accountant, fn () => app(RejectRefund::class)->handle($refund, 'Not paid twice'));
+    expect($arrears())->toBe([])
+        ->and(rmRun('2026-03-13'))->toMatchArray(['in_arrears' => 0, 'sent' => 0])
+        ->and(fakeSms()->sent)->toBe([]);
+
+    // Part of it asked back again: what the rest leaves is what the SMS asks for.
+    rmAt('2026-03-13', '09:00');
+    FeeRefunds::request($line, 8_000);
+    expect($arrears())->toBe([$pema->student_id => 'Nu. 8,000.00'])
+        ->and(rmRun('2026-03-13')['sent'])->toBe(1)
+        ->and(rmSent()[0])->toContain('Nu. 8,000')
+        ->and(FeeReminder::query()->sole()->overdue_amount->format())->toBe('Nu. 8,000.00');
+});
+
+it('records nothing as sent and says so while no SMS gateway is set up (phase C review I5)', function (): void {
+    rmSchool();
+    // The production binding: the log driver is the only one there is, and production refuses it.
+    app()->forgetInstance(SmsSender::class);
+    config(['sms.driver' => 'log']);
+    app()->detectEnvironment(fn (): string => 'production');
+    rmAt('2026-03-13');
+
+    $counts = rmRun('2026-03-13');
+
+    expect($counts)->toMatchArray(['enabled' => true, 'no_gateway' => true, 'in_arrears' => 0, 'due' => 0, 'sent' => 0, 'failed' => 0])
+        ->and(FeeReminder::query()->count())->toBe(0)
+        ->and(NotificationDelivery::query()->count())->toBe(0)
+        ->and(fakeSms()->sent)->toBe([])
+        ->and(AuditEvent::query()->where('action', ReminderOutcome::RUN_AUDIT)->sole()->after)->toMatchArray(['no_gateway' => true, 'sent' => 0])
+        // The job runs it without failing.
+        ->and(fn () => SendFeeRemindersJob::dispatchSync())->not->toThrow(Throwable::class);
+});
+
+it('reports a failure by its class and the student only, never a phone a query carried (phase C review M10)', function (): void {
+    ['pema' => $pema, 'section' => $section] = rmSchool();
+    $karma = FeeEnrolments::enrol($section, 'Karma');
+    FeeDues::generate($karma, '2026-03-01');
+    rmGuardian($karma, GuardianRole::Mother, '+97517000002', primary: true);
+    Exceptions::fake();
+    // Pema's delivery insert fails, and Karma's reminder row: each error's message holds the guardian's phone, as a
+    // QueryException's bindings would.
+    NotificationDelivery::creating(function (NotificationDelivery $row): void {
+        if ($row->to_value === '+97517000001') {
+            throw new RuntimeException('insert into notification_deliveries values (+97517000001)');
+        }
+    });
+    FeeReminder::creating(function (FeeReminder $row) use ($karma): void {
+        if ($row->student_id === $karma->student_id) {
+            throw new RuntimeException('insert into fee_reminders values (+97517000002)');
+        }
+    });
+
+    expect(rmRun('2026-03-13'))->toMatchArray(['due' => 2, 'failed' => 2]);
+
+    Exceptions::assertReportedCount(2);
+    Exceptions::assertNotReported(fn (Throwable $e): bool => str_contains($e->getMessage(), '+975') || $e->getPrevious() !== null || ! $e instanceof ScrubbedFailure);
+    Exceptions::assertReported(fn (ScrubbedFailure $e): bool => str_contains($e->getMessage(), $pema->student_id) && str_contains($e->getMessage(), RuntimeException::class));
+    Exceptions::assertReported(fn (ScrubbedFailure $e): bool => str_contains($e->getMessage(), $karma->student_id));
 });

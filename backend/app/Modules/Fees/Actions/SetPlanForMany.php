@@ -18,9 +18,10 @@ use Illuminate\Support\Str;
 
 /**
  * The fee setup screen's "set plan for selected" (design 7.1): SetFeePlan for each of the enrolments, all of them or
- * none, in one transaction. Each enrolment's fee enrolment is made first where it has none (EnsureFeeEnrolment), then
- * every one is locked FOR UPDATE, in id order (design 5.5), so two batches that share students never deadlock. A
- * student whose billing starts after $fromMonth gets the plan from their first billed month.
+ * none, in one transaction. Each enrolment's fee enrolment is made first where it has none (EnsureFeeEnrolment, in
+ * student id order, then enrolment id: review I3), then every one is locked FOR UPDATE, in id order (design 5.5),
+ * so two batches that share students never deadlock. A student whose billing starts after $fromMonth gets the plan
+ * from their first billed month.
  *
  * Refused, making and changing nothing: no enrolment chosen (`form`, `fees.setup.none_selected`); an id that is not
  * one of the school's enrolments (`form`, `fees.setup.not_found`); a month that is not a first of month
@@ -52,7 +53,9 @@ final readonly class SetPlanForMany
         $fromMonth = self::firstOfMonth($fromMonth, 'from_month');
 
         Transactions::run(function () use ($ids, $plan, $fromMonth, $userId): void {
-            $enrolments = Enrolment::query()->whereIn('id', $ids)->with('student')->orderBy('id')->get()->keyBy('id');
+            // In student id order, as RecordPayment and the opening import make theirs (phase C review I3): their
+            // creation locks are taken in one order, so a batch and a siblings' payment never deadlock.
+            $enrolments = Enrolment::query()->whereIn('id', $ids)->with('student')->orderBy('student_id')->orderBy('id')->get()->keyBy('id');
             if ($enrolments->count() !== count($ids)) {
                 throw new FieldError('form', 'fees.setup.not_found');
             }

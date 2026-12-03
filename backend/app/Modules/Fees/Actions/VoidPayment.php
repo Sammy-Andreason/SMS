@@ -22,6 +22,7 @@ use App\Platform\Audit\AuditWriter;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Database\Transactions;
 use App\Platform\Http\FieldError;
+use App\Platform\Http\FieldInput;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
 use Carbon\CarbonImmutable;
@@ -70,10 +71,8 @@ final readonly class VoidPayment
     {
         $this->current->require();
         $userId = AccessContext::require($this->permissionFor($payment))->userId;
-        $reason = trim($reason);
-        if ($reason === '') {
-            throw new FieldError('reason', 'fees.payment.void.reason_required');
-        }
+        // At most 255 characters, as every other reason (phase C review M15).
+        $reason = FieldInput::requiredText($reason, new FieldError('reason', 'fees.payment.void.reason_required'));
 
         Transactions::run(function () use ($payment, $reason, $userId): void {
             // A payment's lines never change (insert-only), so its students are read before the locks.

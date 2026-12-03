@@ -428,12 +428,18 @@ it('counts plans and assigned heads only within the billing period', function ()
         ->and(ecCharges('2026-07-01', plans: []))->toBe([]);
 });
 
-it('charges at the price of the first month charged, and nothing without a price', function (): void {
-    // A rise to Nu. 15,000 from September: the annual instalment is priced at March's Nu. 14,000 for all twelve
-    // months; September's monthly instalment at Nu. 15,000.
+it('charges each month at the price in force for it, and nothing without a price', function (): void {
+    // A rise to Nu. 15,000 from September (phase C review I2, ruled: split): the annual instalment is two charges,
+    // March to August at Nu. 14,000 and September to February at Nu. 15,000, as a monthly payer pays them;
+    // September's monthly instalment at Nu. 15,000.
     $prices = new PriceBook([ecVersion(), ecVersion('2026-09-01', [['tui-sep', 'tuition', null, 15_000]], tuition: false)]);
-    expect(ecRows(ecCharges('2026-03-01', plans: [['annual', '2026-03-01']], prices: $prices)))
-        ->toBe([['tuition', '2026-03-01..2027-02-28', 12, 'annual-1', 'Nu. 168,000.00']]);
+    $annual = ecCharges('2026-03-01', plans: [['annual', '2026-03-01']], prices: $prices);
+    expect(ecRows($annual))->toBe([
+        ['tuition', '2026-03-01..2026-08-31', 6, 'annual-1', 'Nu. 84,000.00'],
+        ['tuition', '2026-09-01..2027-02-28', 6, 'annual-1', 'Nu. 90,000.00'],
+    ])
+        ->and(array_map(fn (ExpectedCharge $c): array => [$c->scheduleLineId, $c->unitAmount->format()], $annual))
+        ->toBe([['tui-line', 'Nu. 14,000.00'], ['tui-sep', 'Nu. 15,000.00']]);
     $september = ecCharges('2026-09-01', prices: $prices, existing: ecExisting(ecCharges('2026-08-01', prices: $prices)));
     expect(ecRows($september))->toBe([['tuition', '2026-09-01..2026-09-30', 1, 'monthly-7', 'Nu. 15,000.00']])
         ->and($september[0]->scheduleLineId)->toBe('tui-sep');
@@ -455,6 +461,47 @@ it('charges at the price of the first month charged, and nothing without a price
         ->and(ecCharges('2026-03-01', prices: new PriceBook([new PriceVersion(ecDate('2026-03-01'), [
             ['id' => 'tiny', 'head_id' => 'tuition', 'class_id' => null, 'amount' => Money::chhetrum(40)],
         ], [])])))->toBe([]);
+});
+
+it('prices an instalment as a monthly payer pays its months when the price changes inside it (phase C review I2)', function (): void {
+    // The worked example: tuition Nu. 14,000, a version published in August makes it Nu. 15,000 from October. For
+    // September to February a monthly payer is charged 14,000 + 5 × 15,000 = Nu. 89,000; a half-yearly payer the same,
+    // as two charges of the second instalment, each priced, discounted and rounded on its own.
+    $prices = new PriceBook([ecVersion(), ecVersion('2026-10-01', [['tui-oct', 'tuition', null, 15_000]], tuition: false)]);
+    $half = ecOnly('tuition', ecCharges('2026-09-01', plans: [['half_yearly', '2026-03-01']], prices: $prices));
+    $second = array_values(array_filter($half, fn (ExpectedCharge $c): bool => $c->instalmentId === 'half_yearly-2'));
+    expect(ecRows($second))->toBe([
+        ['tuition', '2026-09-01..2026-09-30', 1, 'half_yearly-2', 'Nu. 14,000.00'],
+        ['tuition', '2026-10-01..2027-02-28', 5, 'half_yearly-2', 'Nu. 75,000.00'],
+    ])
+        ->and(Money::sum(array_map(fn (ExpectedCharge $c): Money => $c->amount, $second))->format())->toBe('Nu. 89,000.00')
+        // Both charges are the instalment's: issued and due together.
+        ->and(array_unique(array_map(fn (ExpectedCharge $c): string => $c->dueOn->toDateString(), $second)))->toBe(['2026-09-10']);
+    $monthly = ecOnly('tuition', ecCharges('2027-02-01', prices: $prices));
+    expect(Money::sum(array_map(fn (ExpectedCharge $c): Money => $c->amount, array_slice($monthly, 6)))->format())->toBe('Nu. 89,000.00');
+
+    // The plan's rate changing alone splits too: 10% off half-yearly from October.
+    $rate = new PriceBook([ecVersion(), ecVersion('2026-10-01', rates: ['half_yearly' => '0.1'])]);
+    expect(array_slice(ecRows(ecCharges('2026-09-01', plans: [['half_yearly', '2026-03-01']], prices: $rate)), -2))->toBe([
+        ['tuition', '2026-09-01..2026-09-30', 1, 'half_yearly-2', 'Nu. 14,000.00'],
+        ['tuition', '2026-10-01..2027-02-28', 5, 'half_yearly-2', 'Nu. 63,000.00'],
+    ]);
+
+    // A new version that leaves the price and the rate as they were splits nothing: one charge, from its first
+    // month's line.
+    $same = new PriceBook([ecVersion(), ecVersion('2026-10-01', [['tui-same', 'tuition', null, 14_000]], tuition: false)]);
+    $whole = array_slice(ecCharges('2026-09-01', plans: [['half_yearly', '2026-03-01']], prices: $same), -1);
+    expect(ecRows($whole))->toBe([['tuition', '2026-09-01..2027-02-28', 6, 'half_yearly-2', 'Nu. 84,000.00']])
+        ->and($whole[0]->scheduleLineId)->toBe('tui-line');
+
+    // A change at the last month, and a gap (a month already charged) beside a change: each run is split where it
+    // changes, and a gap still ends a run.
+    $last = new PriceBook([ecVersion(), ecVersion('2027-02-01', [['tui-feb', 'tuition', null, 15_000]], tuition: false)]);
+    expect(ecRows(ecCharges('2026-03-01', plans: [['annual', '2026-03-01']], prices: $last, existing: [ecCovering('tuition', '2026-06-01', '2026-06-30')])))->toBe([
+        ['tuition', '2026-03-01..2026-05-31', 3, 'annual-1', 'Nu. 42,000.00'],
+        ['tuition', '2026-07-01..2027-01-31', 7, 'annual-1', 'Nu. 98,000.00'],
+        ['tuition', '2027-02-01..2027-02-28', 1, 'annual-1', 'Nu. 15,000.00'],
+    ]);
 });
 
 it('charges the admission fee once, on the first enrolment only', function (): void {

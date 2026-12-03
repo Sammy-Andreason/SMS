@@ -577,9 +577,10 @@ class Record extends Component
     }
 
     /**
-     * The students on the form with their open charges, each with what it owes and its allocation field.
+     * The students on the form with their open charges, each with what it owes and its allocation field, and what the
+     * student already holds in advance and may use (null: nothing; review I1, so the clerk sees it before taking more).
      *
-     * @return list<array{id: string, name: string, admissionNo: string, owed: string, charges: list<array{id: string, description: string, due: string, owed: string}>, advance: string|null}>
+     * @return list<array{id: string, name: string, admissionNo: string, owed: string, held: string|null, charges: list<array{id: string, description: string, due: string, owed: string}>, advance: string|null}>
      */
     private function studentRows(): array
     {
@@ -589,6 +590,7 @@ class Record extends Component
         }
         $open = Outstanding::openCharges($ids);
         $totals = Outstanding::totals($open);
+        $held = Outstanding::usableAdvance($ids);
         $students = [];
         foreach ([Student::query()->find($this->studentId), ...$this->siblings()] as $student) {
             if ($student !== null) {
@@ -609,6 +611,7 @@ class Record extends Component
                 'name' => $student->fullName(),
                 'admissionNo' => $student->admission_no,
                 'owed' => ($totals[$id] ?? Money::zero())->format(),
+                'held' => isset($held[$id]) ? $held[$id]->format() : null,
                 'charges' => array_map(fn (OpenCharge $charge): array => [
                     'id' => $charge->chargeId,
                     'description' => $charge->description,

@@ -16,6 +16,7 @@ use App\Platform\Settings\Settings;
 use App\Platform\Tenancy\CurrentSchool;
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -251,4 +252,24 @@ it('a used calendar cannot be recreated', function (): void {
     expect(refusedWith(fn () => app(RecreateFeeCalendar::class)->handle($year, 12)))->toBe('form|fees.calendar.used')
         ->and(calendarRows($year, FeePlan::Monthly))->toBe($before)
         ->and(app(Settings::class)->intOrNull('fees.calendar.last_issue_month'))->toBeNull();
+});
+
+it('takes the settings lock before the year\'s row, as switching fees on does (phase C review M1)', function (): void {
+    $year = FeeCalendars::year()['year'];
+    $locks = function (Closure $work): array {
+        $seen = [];
+        DB::listen(function (QueryExecuted $query) use (&$seen): void {
+            if (str_contains($query->sql, 'pg_advisory_xact_lock') && is_string($query->bindings[0] ?? null) && str_starts_with($query->bindings[0], 'school_settings:')) {
+                $seen[] = 'settings';
+            } elseif (preg_match('/from "academic_years".*for update\s*$/s', $query->sql) === 1) {
+                $seen[] = 'year';
+            }
+        });
+        $work();
+
+        return array_values(array_unique($seen));
+    };
+
+    expect($locks(fn () => app(CreateFeeCalendar::class)->handle($year, 11)))->toBe(['settings', 'year']);
+    expect($locks(fn () => app(RecreateFeeCalendar::class)->handle($year, 12)))->toBe(['settings', 'year']);
 });

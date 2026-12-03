@@ -15,6 +15,7 @@ use App\Platform\Notifications\Models\NotificationDelivery;
 use App\Platform\Notifications\Notifier;
 use App\Platform\Notifications\Recipient;
 use App\Platform\Notifications\SmsCapReached;
+use App\Platform\Notifications\SmsGatewayMissing;
 use App\Platform\Notifications\SmsUsage;
 use App\Platform\Owner\OwnerUsage;
 use App\Platform\Tenancy\Models\School;
@@ -334,4 +335,22 @@ it('marks a delivery still queued failed (unknown) when its job dies, and leaves
     expect($stored->status)->toBe(DeliveryStatus::Failed)
         ->and($stored->error)->toBe('unknown')
         ->and(inSchool($a, fn () => NotificationDelivery::query()->findOrFail($sent->id)->status))->toBe(DeliveryStatus::Sent);
+});
+
+it('builds without a gateway, and refuses an SMS before writing or metering anything (phase C review I5)', function (): void {
+    [$a] = twoSchools();
+    withCap($a, 100);
+    // The production binding with no gateway driver: the log driver is refused there.
+    app()->forgetInstance(SmsSender::class);
+    config(['sms.driver' => 'log']);
+    app()->detectEnvironment(fn (): string => 'production');
+
+    expect(app(Notifier::class)->smsReady())->toBeFalse()
+        ->and(app(SmsChannel::class)->segments('Fees are due.'))->toBe(1)
+        ->and(fn () => notify($a))->toThrow(SmsGatewayMissing::class)
+        ->and(inSchool($a, fn (): int => NotificationDelivery::query()->count()))->toBe(0)
+        ->and(usageRows($a))->toBe([]);
+
+    app()->detectEnvironment(fn (): string => 'testing');
+    expect(app(Notifier::class)->smsReady())->toBeTrue();
 });

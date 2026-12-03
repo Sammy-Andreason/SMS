@@ -16,9 +16,16 @@ use App\Modules\Fees\Models\FeeHead;
 use App\Modules\Ledger\Actions\ArchiveAccount;
 use App\Modules\Ledger\Contracts\AccountType;
 use App\Modules\Ledger\Models\LedgerAccount;
+use App\Platform\Authorization\AccessContext;
+use App\Platform\Authorization\PermissionRegistry;
+use App\Platform\Authorization\Role;
+use App\Platform\Identity\Models\User;
 use App\Platform\Tenancy\Models\School;
 use Carbon\CarbonImmutable;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Tests\Support\ActsInSchool;
 use Tests\Support\LedgerChart;
@@ -186,17 +193,27 @@ it('keeps concession types unique by name, archives and restores them', function
 function racedHeadAccounts(School $school): array
 {
     ActsInSchool::as($school);
+    // An accountant signed in, as FeeRace's (SaveFeeHead checks fees.setup.manage itself, phase C review M9);
+    // purgeRacedHeads() deletes the user again.
+    $user = User::factory()->create();
+    Auth::guard('web')->setUser($user);
+    app()->instance(AccessContext::class, new AccessContext($user->id, [Role::Accountant], null, [], null, app(PermissionRegistry::class)));
 
     return [LedgerAccount::factory()->create(['type' => AccountType::Income]), LedgerAccount::factory()->create(['type' => AccountType::Income])];
 }
 
 function purgeRacedHeads(?School $school): void
 {
+    $userId = Auth::id();
+    app()->forgetInstance(AccessContext::class);
     RaceConnection::close(null, fn () => null);
 
     if ($school instanceof School) {
         ActsInSchool::purgeAudit($school);
         ActsInSchool::purgeFacts($school, ['fee_heads', 'ledger_accounts']);
+    }
+    if (is_string($userId)) {
+        DB::connection('pgsql_owner')->table('users')->where('id', $userId)->delete();
     }
 }
 
@@ -296,4 +313,25 @@ it('two fee heads added at once never share a position: the second waits for the
         $holder?->close();
         purgeRacedHeads($school);
     }
+});
+
+it('checks fees.setup.manage itself to save, archive or restore a head or a concession type (phase C review M9)', function (): void {
+    [$a] = twoSchools();
+    feesStartedIn($a);
+    $head = app(SaveFeeHead::class)->handle(headData());
+    $type = app(SaveConcessionType::class)->handle(['name' => 'Merit']);
+    $principal = ActsInSchool::userWithRole($a, Role::Principal);
+    $facilitator = ActsInSchool::userWithRole($a, Role::Facilitator);
+
+    foreach ([$principal, $facilitator] as $user) {
+        ActsInSchool::signedIn($a, $user);
+        expect(fn () => app(SaveFeeHead::class)->handle(headData(['code' => 'BUS', 'name' => 'Bus'])))->toThrow(AuthorizationException::class)
+            ->and(fn () => app(SaveFeeHead::class)->handle(['name' => 'Renamed'], $head))->toThrow(AuthorizationException::class)
+            ->and(fn () => app(ArchiveFeeHead::class)->handle($head))->toThrow(AuthorizationException::class)
+            ->and(fn () => app(RestoreFeeHead::class)->handle($head))->toThrow(AuthorizationException::class)
+            ->and(fn () => app(SaveConcessionType::class)->handle(['name' => 'Sibling two']))->toThrow(AuthorizationException::class)
+            ->and(fn () => app(ArchiveConcessionType::class)->handle($type))->toThrow(AuthorizationException::class)
+            ->and(fn () => app(RestoreConcessionType::class)->handle($type))->toThrow(AuthorizationException::class);
+    }
+    expect([$head->refresh()->name, $head->archived_at, $type->refresh()->archived_at, FeeHead::query()->where('code', 'BUS')->exists()])->toBe(['Trip', null, null, false]);
 });

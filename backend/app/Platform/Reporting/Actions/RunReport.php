@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Platform\Reporting\Actions;
 
 use App\Platform\Authorization\SchoolAccess;
+use App\Platform\Database\ScrubbedFailure;
 use App\Platform\Files\FileStore;
 use App\Platform\Identity\Models\User;
 use App\Platform\Reporting\Models\ReportRun;
@@ -73,7 +74,7 @@ final readonly class RunReport
                 $locked->forceFill(['file_id' => $file->id, 'status' => ReportStatus::Done, 'finished_at' => $this->clock->now()])->save();
             });
         } catch (Throwable $e) {
-            report($e);
+            report(ScrubbedFailure::of("Report run [{$runId}]", $e));
             $this->abandon($runId, $e);
         }
     }

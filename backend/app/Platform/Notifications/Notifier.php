@@ -30,6 +30,15 @@ final readonly class Notifier
     ) {}
 
     /**
+     * Whether an SMS can be sent: a gateway is set up (SmsChannel::gatewayReady()). Without one, send() refuses an SMS
+     * with SmsGatewayMissing, writing nothing; a caller asks this first (the reminder run, its screen).
+     */
+    public function smsReady(): bool
+    {
+        return $this->sms->gatewayReady();
+    }
+
+    /**
      * Sends $text to $to as the registered $type, in the current school. Within the caller's transaction, if any: the
      * delivery is written and the school metered in it, and the SMS is queued only once it commits, so a rolled-back
      * caller sends and counts nothing.
@@ -38,7 +47,10 @@ final readonly class Notifier
      * delivery is written and SmsCapReached thrown, so the caller can stop for the month. That delivery is kept only
      * if the caller's transaction commits: catch SmsCapReached inside it (SmsCapReached).
      *
+     * With no SMS gateway set up, SmsGatewayMissing is thrown before anything is written (smsReady()).
+     *
      * @throws SmsCapReached
+     * @throws SmsGatewayMissing
      */
     public function send(string $type, Recipient $to, string $text): NotificationDelivery
     {
@@ -55,6 +67,10 @@ final readonly class Notifier
 
         if (trim($text) === '') {
             throw new LogicException('A notification needs a text.');
+        }
+
+        if (! $this->sms->gatewayReady()) {
+            throw new SmsGatewayMissing;
         }
 
         $segments = $this->sms->segments($text);

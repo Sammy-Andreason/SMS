@@ -10,6 +10,7 @@ use App\Platform\Notifications\DeliveryStatus;
 use App\Platform\Notifications\Models\NotificationDelivery;
 use App\Platform\Notifications\SmsDeliveryFailed;
 use App\Platform\Tenancy\SchoolClock;
+use Illuminate\Contracts\Container\Container;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use LogicException;
@@ -18,6 +19,10 @@ use Throwable;
 /**
  * The SMS channel: what a text costs in segments and money, and its delivery through the SmsSender. Only the
  * Notifier's job sends; nothing else in a school reaches the SmsSender (architecture test).
+ *
+ * The SmsSender is resolved when a text is sent, not when the channel is built (phase C review I5): in production
+ * with no gateway driver the binding refuses, and a caller that only counts segments, or asks gatewayReady() first,
+ * still works.
  */
 final readonly class SmsChannel
 {
@@ -30,7 +35,19 @@ final readonly class SmsChannel
     /** The error of a delivery whose job died without an outcome: whether the gateway sent it is not known. */
     public const string LOST = 'unknown';
 
-    public function __construct(private SmsSender $sender, private SchoolClock $clock) {}
+    public function __construct(private Container $container, private SchoolClock $clock) {}
+
+    /** Whether an SMS gateway is set up: the SmsSender binding gives a sender (production refuses the log driver). */
+    public function gatewayReady(): bool
+    {
+        try {
+            $this->container->make(SmsSender::class);
+        } catch (Throwable) {
+            return false;
+        }
+
+        return true;
+    }
 
     /** How many segments the text is sent in: 160 GSM places in one (153 each once split), else 70 characters (67). */
     public function segments(string $text): int
@@ -67,9 +84,10 @@ final readonly class SmsChannel
 
     /**
      * Sends a queued delivery's text and records the outcome. The row stays locked while it sends, so a second
-     * worker given the same delivery waits, then finds it no longer queued and sends nothing. A sender's error marks
-     * the delivery failed with the error's class; what is reported is SmsDeliveryFailed, which names only the
-     * delivery and that class, never the gateway's message or trace (they may hold the number or the text).
+     * worker given the same delivery waits, then finds it no longer queued and sends nothing. A sender's error (or no
+     * gateway to send through) marks the delivery failed with the error's class; what is reported is SmsDeliveryFailed,
+     * which names only the delivery and that class, never the gateway's message or trace (they may hold the number
+     * or the text).
      */
     public function deliver(string $deliveryId, string $text): void
     {
@@ -81,7 +99,7 @@ final readonly class SmsChannel
             }
 
             try {
-                $this->sender->send($delivery->to_value, $text);
+                $this->container->make(SmsSender::class)->send($delivery->to_value, $text);
             } catch (Throwable $e) {
                 $delivery->status = DeliveryStatus::Failed;
                 $delivery->error = $e::class;

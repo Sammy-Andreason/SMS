@@ -141,6 +141,30 @@ it('offers the first fee month no published version has', function (): void {
     Livewire::test(Schedule::class)->call('startDraft')->assertSet('effectiveFrom', '2026-04-01');
 });
 
+it('shows what an instalment the new price falls inside is charged, split at the month (phase C review I2)', function (): void {
+    $draft = scheduleScreenSchool();
+    $tuition = FeeHead::query()->where('code', 'TUI')->sole();
+    app(PublishSchedule::class)->handle($draft, CarbonImmutable::parse('2026-03-01'), [['head_id' => $tuition->id, 'class_id' => null, 'amount' => Money::ngultrum(14_000)]], []);
+    $split = fn (string $month, string $amount): string => __('fees.schedule.split_instalment', ['effective' => 'October 2026', 'month' => $month, 'amount' => $amount]);
+
+    // Nu. 15,000 from October: the half-yearly instalment from September is 14,000 + 5 x 15,000, the annual one
+    // 7 x 14,000 + 5 x 15,000, as a monthly payer pays the same months; a whole instalment is at the new price.
+    $screen = Livewire::test(Schedule::class)->call('startDraft')
+        ->set("amounts.{$tuition->id}.all", '15,000')
+        ->set('effectiveFrom', '2026-10-01')
+        ->assertSee(__('fees.schedule.instalments', ['count' => 2, 'amount' => 'Nu. 90,000.00']))
+        ->assertSee($split('September 2026', 'Nu. 89,000.00'))
+        ->assertSee($split('March 2026', 'Nu. 173,000.00'))
+        ->assertDontSee($split('October 2026', 'Nu. 15,000.00'));
+
+    // Published, it reads the same; the first version, which nothing came before, splits nothing.
+    $screen->call('askPublish')->call('publish')->assertHasNoErrors();
+    $october = FeeScheduleVersion::query()->where('effective_from', '2026-10-01')->sole();
+    Livewire::test(Schedule::class, ['version' => $october->id])->assertSee($split('September 2026', 'Nu. 89,000.00'));
+    Livewire::test(Schedule::class, ['version' => $draft->id])->assertDontSee(__('fees.schedule.split_instalment', ['effective' => 'March 2026', 'month' => 'March 2026', 'amount' => 'Nu. 168,000.00']))
+        ->assertDontSee('Nu. 89,000.00');
+});
+
 it('the schedule screen needs fees.setup.manage and fees on', function (): void {
     [$school] = twoSchools();
     $accountant = feesBooksOf($school);

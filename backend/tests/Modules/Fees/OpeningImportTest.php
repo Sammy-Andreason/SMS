@@ -51,6 +51,7 @@ use Tests\Support\ActsInSchool;
 use Tests\Support\FeeEnrolments;
 use Tests\Support\FeePayments;
 use Tests\Support\LockOrder;
+use Tests\Support\XlsxFormulas;
 
 /*
  * The opening balances import (C15; Task 16's validate-then-commit): an .xlsx of admission_no, owed_amount,
@@ -94,8 +95,9 @@ function oiTempFiles(bool $make = false): string
  *
  * @param  list<array<string, string|int|float|null>>  $rows
  * @param  list<string>|null  $header
+ * @param  list<int|float|string>  $formulaResults  what Excel saved as each formula cell's result (XlsxFormulas)
  */
-function oiUpload(array $rows, ?array $header = null): UploadedFile
+function oiUpload(array $rows, ?array $header = null, array $formulaResults = []): UploadedFile
 {
     $header ??= OpeningSheetReader::COLUMNS;
     $path = oiTempFiles(true);
@@ -106,6 +108,9 @@ function oiUpload(array $rows, ?array $header = null): UploadedFile
         $writer->addRow(Row::fromValues(array_map(fn (string $column): string|int|float|null => $row[$column] ?? null, $header)));
     }
     $writer->close();
+    if ($formulaResults !== []) {
+        XlsxFormulas::cacheResults($path, $formulaResults);
+    }
 
     return UploadedFile::fake()->createWithContent('opening.xlsx', (string) file_get_contents($path));
 }
@@ -225,6 +230,19 @@ it('reads 0 in the amount column not used as blank, of either kind (C16 review M
 
     expect($import->status)->toBe(OpeningImportStatus::Validated)
         ->and($import->summary)->toEqual(['students' => 2, 'arrears' => 1, 'owed' => 1_400_000, 'credits' => 1, 'credit' => 250_000]);
+});
+
+it('reads a formula cell as the result Excel saved, not its formula (phase C review I4)', function (): void {
+    ['karma' => $karma] = oiSchool();
+
+    // The accountant's arrears built by formula: two months of tuition, due on a DATE() of 10 January 2026.
+    $upload = oiUpload([['admission_no' => oiNo($karma), 'owed_amount' => '=14000*2', 'original_due_on' => '=DATE(2026,1,10)']], formulaResults: [28000, 46032]);
+    $import = app(StartOpeningImport::class)->handle($upload)->refresh();
+
+    expect($import->errors)->toBe([])
+        ->and($import->summary)->toEqual(['students' => 1, 'arrears' => 1, 'owed' => 2_800_000, 'credits' => 0, 'credit' => 0]);
+    oiCommit($import);
+    expect(FeeCharge::query()->where('source', ChargeSource::Opening)->sole()->due_on->toDateString())->toBe('2026-01-10');
 });
 
 it('reports an unknown admission number as a row error and commits nothing', function (): void {

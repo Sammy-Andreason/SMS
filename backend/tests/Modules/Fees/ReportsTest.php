@@ -18,6 +18,7 @@ use App\Modules\Fees\Models\FeeRefund;
 use App\Modules\Fees\Models\FeeReminder;
 use App\Modules\Fees\PaymentMethod;
 use App\Modules\Fees\Posting\ChargeIssued;
+use App\Modules\Fees\Queries\Defaulters;
 use App\Modules\Fees\RefundStatus;
 use App\Modules\Fees\ReminderOutcome;
 use App\Modules\Fees\Reports\FeeReports;
@@ -29,6 +30,7 @@ use App\Modules\Ledger\Contracts\PostingKind;
 use App\Modules\Ledger\Contracts\PostingRequest;
 use App\Modules\Ledger\Contracts\Side;
 use App\Modules\Ledger\Models\FiscalPeriod;
+use App\Modules\People\EnrolmentStatus;
 use App\Modules\People\GuardianRole;
 use App\Modules\People\Models\Enrolment;
 use App\Modules\People\Models\Guardian;
@@ -702,4 +704,16 @@ it('places a void where the books place it: a payment of a closed month is voide
         ->and(rpCell(rpRow($byMonth, 'November 2026')['net']))->toBe('-Nu. 14,000.00');
     // March alone, as the books saw it then: the receipt and no void.
     expect(rpCell(rpRow(rpRows(FeeReports::COLLECTIONS, ['from' => '2026-03-01', 'to' => '2026-03-31', 'by' => 'method']), __('fees.reports.total'))['net']))->toBe('Nu. 14,000.00');
+});
+
+it('never names a defaulter\'s class from a void enrolment (phase C review M5)', function (): void {
+    ['pema' => $pema] = FeePayments::school();
+    // Next year's enrolment in VI, made by mistake and voided: it counts for nothing (O12), so Pema is still in V.
+    $next = AcademicYear::factory()->create(['name' => '2027', 'starts_on' => '2027-03-01', 'ends_on' => '2027-12-15']);
+    $six = SchoolClass::factory()->create(['name' => 'VI', 'position' => 8]);
+    Enrolment::factory()->create(['student_id' => $pema->student_id, 'academic_year_id' => $next->id, 'class_id' => $six->id, 'joined_on' => '2027-03-01', 'status' => EnrolmentStatus::Void]);
+
+    $row = Defaulters::on(CarbonImmutable::parse('2026-11-15'))->sole();
+
+    expect([$row->student_id, $row->class])->toBe([$pema->student_id, 'V']);
 });

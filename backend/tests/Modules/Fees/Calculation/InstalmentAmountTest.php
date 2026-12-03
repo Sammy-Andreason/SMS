@@ -7,6 +7,7 @@ use App\Modules\Fees\FeePlan;
 use App\Modules\Fees\Support\FeesTemplate;
 use App\Platform\Money\Money;
 use App\Platform\Money\RoundingMode;
+use Carbon\CarbonImmutable;
 
 it('the default schedule gives 14,000, 84,000 and 168,000', function (): void {
     // From the template, not from literals here: tuition's one line (every class) and each plan's instalments and
@@ -53,4 +54,37 @@ it('applies a plan discount and rounds half-up to the ngultrum', function (): vo
     foreach (['', 'five', '1.5', '-0.1', '1.0000001', '0.1234567', '2'] as $rate) {
         expect(fn () => InstalmentAmount::of(Money::ngultrum(100), 1, $rate, RoundingMode::HalfUpNgultrum))->toThrow(InvalidArgumentException::class);
     }
+});
+
+it('prices an instalment a price or rate change falls inside as its parts, each rounded, summed (phase C review I2)', function (): void {
+    $month = fn (string $day): CarbonImmutable => CarbonImmutable::parse($day);
+    $mode = RoundingMode::HalfUpNgultrum;
+
+    // September at Nu. 14,000, October to February at Nu. 15,000: Nu. 89,000, as a monthly payer pays.
+    $priced = [[$month('2026-09-01'), Money::ngultrum(14_000), '0']];
+    foreach (['2026-10-01', '2026-11-01', '2026-12-01', '2027-01-01', '2027-02-01'] as $day) {
+        $priced[] = [$month($day), Money::ngultrum(15_000), '0'];
+    }
+    expect(InstalmentAmount::over($priced, $mode)->format())->toBe('Nu. 89,000.00');
+
+    // The rate alone changing splits too, and each part is priced and rounded once (ruling M2): Nu. 101 a month, a
+    // third off from the second month, so 101 + round(202 x 0.666667) = 101 + 135 = Nu. 236.
+    expect(InstalmentAmount::over([
+        [$month('2026-03-01'), Money::ngultrum(101), '0'],
+        [$month('2026-04-01'), Money::ngultrum(101), '0.333333'],
+        [$month('2026-05-01'), Money::ngultrum(101), '0.333333'],
+    ], $mode)->format())->toBe('Nu. 236.00')
+        // Nothing priced is nothing.
+        ->and(InstalmentAmount::over([], $mode)->format())->toBe('Nu. 0.00');
+});
+
+it('tells months priced alike by both the price and the rate, never one run into the other', function (): void {
+    $key = fn (int $chhetrum, string $rate): string => InstalmentAmount::alike(Money::chhetrum($chhetrum), $rate);
+
+    expect($key(1_400_000, '0'))->toBe($key(1_400_000, '0'))
+        ->and($key(1_400_000, '0'))->not->toBe($key(1_500_000, '0'))
+        ->and($key(1_400_000, '0'))->not->toBe($key(1_400_000, '0.1'))
+        // Price and rate are kept apart: 1 at 0.5 is not 10 at .5, nor 51 at 0.
+        ->and($key(1, '0.5'))->not->toBe($key(10, '.5'))
+        ->and($key(1, '0.5'))->not->toBe($key(51, '0.'));
 });

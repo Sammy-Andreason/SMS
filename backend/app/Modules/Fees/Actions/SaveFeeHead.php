@@ -6,10 +6,12 @@ namespace App\Modules\Fees\Actions;
 
 use App\Modules\Fees\FeeAppliesTo;
 use App\Modules\Fees\FeeBasis;
+use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Models\FeeHead;
 use App\Modules\Fees\Queries\FeeHeadQueries;
 use App\Modules\Ledger\Contracts\AccountType;
 use App\Modules\Ledger\Contracts\ChartAccounts;
+use App\Platform\Authorization\AccessContext;
 use App\Platform\Database\Transactions;
 use App\Platform\Http\FieldError;
 use App\Platform\Http\FieldInput;
@@ -35,7 +37,8 @@ use LogicException;
  * Both accounts are re-checked in this transaction through ChartAccounts::lockPostable, which holds each row FOR
  * SHARE (in id order) until the head commits: ArchiveAccount locks the row FOR UPDATE before it asks
  * FeesAccountUsage, so it waits for this save and then sees the account in use, or this waits for the archive and
- * then refuses the account. Auditable writes `fees.head.created`, `.updated`, `.archived` and `.restored`.
+ * then refuses the account. Auditable writes `fees.head.created`, `.updated`, `.archived` and `.restored`. Needs
+ * fees.setup.manage (ArchiveFeeHead and RestoreFeeHead too, through it).
  */
 final readonly class SaveFeeHead
 {
@@ -51,6 +54,8 @@ final readonly class SaveFeeHead
     public function handle(array $data, ?FeeHead $head = null, ?string $systemKey = null, ?string $reason = null): FeeHead
     {
         $school = $this->current->require();
+        // Its own check (phase C review M9): every caller checks too (the screen, SwitchFeesOn's seed).
+        AccessContext::require(FeesPermission::SETUP);
 
         $head ??= new FeeHead;
         if ($systemKey !== null && $head->exists) {

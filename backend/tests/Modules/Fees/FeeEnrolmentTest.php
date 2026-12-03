@@ -20,14 +20,19 @@ use App\Modules\Fees\Support\FeeEnrolmentView;
 use App\Modules\Fees\Support\FeesStartState;
 use App\Modules\Ledger\Contracts\PostingRefused;
 use App\Modules\Ledger\Models\AccountMapping;
+use App\Modules\People\Actions\EnrolStudent;
 use App\Modules\People\Actions\VoidEnrolment;
+use App\Modules\People\Models\Student;
 use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Authorization\Role;
+use App\Platform\Database\ScrubbedFailure;
 use App\Platform\Http\FieldError;
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Str;
 use Tests\Support\ActsInSchool;
@@ -313,7 +318,8 @@ it('reports, and never throws, what the after-commit generation throws: the save
 
     expect(FeeEnrolments::plans(FeeEnrolment::query()->sole()))->toBe([['2026-03-01', 'annual']])
         ->and(FeeCharge::query()->count())->toBe(0);
-    Exceptions::assertReported(fn (PostingRefused $e): bool => $e->messageKey === 'ledger.mapping_missing');
+    // Reported scrubbed (phase C review M10): the refusal's class and key, never its message's data.
+    Exceptions::assertReported(fn (ScrubbedFailure $e): bool => str_contains($e->getMessage(), PostingRefused::class.' [ledger.mapping_missing]'));
 });
 
 it('a refused batch generates nothing after it: its after-commit runs go with its rollback', function (): void {
@@ -327,4 +333,26 @@ it('a refused batch generates nothing after it: its after-commit runs go with it
     expect(refusedWith(fn () => app(SetPlanForMany::class)->handle([$first->id, $second->id], FeePlan::Annual, month('2026-07-01'))))->toBe('from_month|fees.setup.month_after_period_for')
         ->and(FeeCharge::query()->count())->toBe($charges)
         ->and(FeeCharge::query()->where('enrolment_id', $first->id)->count())->toBe(0);
+});
+
+it('makes a batch\'s fee enrolments in student order, as a payment and the opening import do (phase C review I3)', function (): void {
+    ['section' => $section] = FeeEnrolments::school();
+    // Student A comes before B, but B is enrolled first: B's enrolment id comes before A's.
+    $a = Student::factory()->create(['first_name' => 'Ama', 'last_name' => 'Dorji']);
+    $b = Student::factory()->create(['first_name' => 'Bumpa', 'last_name' => 'Dorji']);
+    $enrolmentB = app(EnrolStudent::class)->handle($b, $section, month('2026-03-01'));
+    $enrolmentA = app(EnrolStudent::class)->handle($a, $section, month('2026-03-01'));
+    expect([$a->id < $b->id, $enrolmentB->id < $enrolmentA->id])->toBe([true, true]);
+    $made = [];
+    DB::listen(function (QueryExecuted $query) use (&$made): void {
+        $key = $query->bindings[0] ?? null;
+        if (str_contains($query->sql, 'pg_advisory_xact_lock') && is_string($key) && str_starts_with($key, 'fee_enrolment:')) {
+            $made[] = substr($key, strlen('fee_enrolment:'));
+        }
+    });
+
+    app(SetPlanForMany::class)->handle([$enrolmentB->id, $enrolmentA->id], FeePlan::HalfYearly, month('2026-11-01'));
+
+    // The creation locks in student id order (A, then B), so a payment for both waits rather than deadlocks.
+    expect($made)->toBe([$enrolmentA->id, $enrolmentB->id]);
 });

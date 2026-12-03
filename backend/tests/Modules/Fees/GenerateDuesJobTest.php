@@ -20,6 +20,7 @@ use App\Modules\School\Models\SchoolClass;
 use App\Platform\Audit\AuditVia;
 use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Authorization\AccessContext;
+use App\Platform\Database\ScrubbedFailure;
 use App\Platform\Settings\Models\SchoolModule;
 use App\Platform\Settings\Models\SchoolSetting;
 use App\Platform\Settings\Settings;
@@ -160,7 +161,9 @@ it('reports and counts an enrolment an unexpected error stops, and charges the o
         ->and(duesEvents()[0] ?? [])->toMatchArray(['run' => 2, 'charges' => 1, 'failed' => 1])
         ->and(duesEvents(GenerateDuesJob::FAILED))->toBe([])
         ->and(GenerateDuesJob::isDue())->toBeFalse();
-    Exceptions::assertReported(QueryException::class);
+    // Reported scrubbed (phase C review M10): the class, SQLSTATE and the enrolment, never the query's bindings.
+    Exceptions::assertReported(fn (ScrubbedFailure $e): bool => str_contains($e->getMessage(), "Dues for enrolment [{$pema->id}] failed: ".QueryException::class.' (SQLSTATE '));
+    Exceptions::assertNotReported(QueryException::class);
 });
 
 it('audits an error outside the per-enrolment loop, throws it, and runs again the same day', function (): void {

@@ -26,7 +26,8 @@ use App\Platform\Tenancy\CurrentSchool;
  *
  * Refused when the year has no calendar yet (`form`, `fees.calendar.missing`: CreateFeeCalendar makes it) and once
  * any charge points at a row of the year (`form`, `fees.calendar.used`; CalendarUse, from C5b). The year's row and
- * its calendar rows are held FOR UPDATE. Needs fees.setup.manage.
+ * its calendar rows are held FOR UPDATE, after the setting is saved (the settings lock first, review M1). Needs
+ * fees.setup.manage.
  */
 final readonly class RecreateFeeCalendar
 {
@@ -41,6 +42,7 @@ final readonly class RecreateFeeCalendar
         AccessContext::require(FeesPermission::SETUP);
 
         Transactions::run(function () use ($year, $lastIssueMonth): void {
+            $this->saveLastIssueMonth($lastIssueMonth);
             $locked = AcademicYear::query()->whereKey($year->id)->lockForUpdate()->firstOrFail();
 
             $existing = [];

@@ -12,6 +12,7 @@ use App\Modules\Fees\Support\ReminderSettings;
 use App\Modules\Fees\Support\ReminderText;
 use App\Modules\People\Models\Student;
 use App\Platform\Notifications\Channels\SmsChannel;
+use App\Platform\Notifications\Notifier;
 use App\Platform\Notifications\SmsUsage;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
@@ -26,8 +27,10 @@ use Livewire\Component;
  * repeat after the last, the time of day, and the text with its placeholders (SaveReminderSettings); a preview of who
  * would get one today, read as the run reads it (SendFeeReminders::due(): the same arrears, steps and recipients),
  * a page of it (PREVIEW) with how many in all (the arrears and their reminders read in one statement, the
- * reminders only those of the students in arrears, by the unique index: review M7; nothing at all while off, M8), each with the text they would get and its SMS segments (G16); and
- * this month's SMS count against the school's cap. The log is its own page (RemindersLog). Never a guardian's phone.
+ * reminders only those of the students in arrears, by the unique index: review M7; nothing at all while off, M8),
+ * each with the text they would get and its SMS segments (G16); this month's SMS count against the school's cap;
+ * and a warning while no SMS gateway is set up (phase C review I5). The log is its own page (RemindersLog). Never a
+ * guardian's phone.
  * fees.reminder.manage, checked on mount and on save (the Action accepts settings.money.manage too).
  */
 #[Layout('ui::layouts.school')]
@@ -115,6 +118,8 @@ class Reminders extends Component
 
         return view('fees::livewire.reminders', [
             'on' => $on,
+            // No SMS gateway set up (phase C review I5): the run reminds nobody, and the screen says why.
+            'noGateway' => ! app(Notifier::class)->smsReady(),
             'rows' => $rows,
             'total' => count($due),
             'more' => count($due) - count($rows),
