@@ -15,7 +15,9 @@ use App\Platform\Money\MoneyCast;
 use App\Platform\Tenancy\BelongsToSchool;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Attributes\Scope;
 use Illuminate\Database\Eloquent\Attributes\UseFactory;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -59,6 +61,18 @@ class FeeCharge extends Model
     use BelongsToSchool, HasFactory;
 
     protected $table = 'fee_charges';
+
+    /**
+     * The charge another module raised for its origin (ChargeCreator): `source = module` and the origin, the key of
+     * the partial unique index `fee_charges_module_origin_once`.
+     *
+     * @param  Builder<self>  $query
+     */
+    #[Scope]
+    protected function ofOrigin(Builder $query, string $type, string $id): void
+    {
+        $query->where('source', ChargeSource::Module)->where('origin_type', $type)->where('origin_id', $id);
+    }
 
     /** @return BelongsTo<FeeHead, $this> */
     public function head(): BelongsTo

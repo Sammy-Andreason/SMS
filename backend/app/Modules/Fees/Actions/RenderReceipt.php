@@ -41,20 +41,28 @@ final readonly class RenderReceipt
 
     /**
      * The payment's stored receipt, rendered and stored now when it has none. $payment is told its file, so a second
-     * call on the same model renders nothing.
+     * call on the same model renders nothing. A voided payment with none stays without one (null): an unmarked
+     * receipt rendered after its void would be no original (N4); its copy is the VOID one, on demand.
      */
-    public function store(FeePayment $payment): StoredFile
+    public function store(FeePayment $payment): ?StoredFile
     {
         if ($payment->receipt_file_id !== null) {
             return StoredFile::query()->findOrFail($payment->receipt_file_id);
         }
+        if ($payment->voided_at !== null) {
+            return null;
+        }
 
         $bytes = $this->pdf->render($payment);
-        $file = Transactions::run(function () use ($payment, $bytes): StoredFile {
+        $file = Transactions::run(function () use ($payment, $bytes): ?StoredFile {
             $row = FeePayment::query()->whereKey($payment->id)->lockForUpdate()->firstOrFail();
             if ($row->receipt_file_id !== null) {
                 // Another render stored it first: that file is the receipt.
                 return StoredFile::query()->findOrFail($row->receipt_file_id);
+            }
+            if ($row->voided_at !== null) {
+                // Voided while this rendered: nothing is stored.
+                return null;
             }
             $stored = $this->files->putGenerated($bytes, self::MODULE, 'application/pdf', ReceiptPdf::fileName($row));
             $row->receipt_file_id = $stored->id;
@@ -62,6 +70,9 @@ final readonly class RenderReceipt
 
             return $stored;
         });
+        if ($file === null) {
+            return null;
+        }
         $payment->receipt_file_id = $file->id;
         $payment->syncOriginalAttribute('receipt_file_id');
 

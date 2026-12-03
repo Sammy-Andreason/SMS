@@ -46,6 +46,23 @@ class FeeAllocation extends Model
 
     protected $table = 'fee_allocations';
 
+    /**
+     * The row that releases $allocation (design 3.6), inserted: the same line, charge and amount, released whole and
+     * once (the unique index), on $on, by $userId; never at receipt. VoidPayment and ReleaseAllocation write it.
+     */
+    public static function releasing(self $allocation, CarbonImmutable $on, string $userId): self
+    {
+        return self::query()->create([
+            'fee_payment_line_id' => $allocation->fee_payment_line_id,
+            'fee_charge_id' => $allocation->fee_charge_id,
+            'amount' => $allocation->amount,
+            'allocated_on' => $on->toDateString(),
+            'at_receipt' => false,
+            'releases_allocation_id' => $allocation->id,
+            'by_user_id' => $userId,
+        ]);
+    }
+
     /** @return BelongsTo<FeePaymentLine, $this> */
     public function line(): BelongsTo
     {

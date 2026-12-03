@@ -61,6 +61,24 @@ class FeeHead extends Model
         $query->whereNull('archived_at');
     }
 
+    /** Whether a charge may be added under it by hand or by another module (chargeable(), for one loaded head). */
+    public function isChargeable(): bool
+    {
+        return $this->archived_at === null && $this->system_key !== self::OPENING_BALANCE;
+    }
+
+    /**
+     * Heads a charge may be added under by hand or by another module: the live ones but the opening balance's (C15's
+     * own).
+     *
+     * @param  Builder<self>  $query
+     */
+    #[Scope]
+    protected function chargeable(Builder $query): void
+    {
+        $query->whereNull('archived_at')->where(fn (Builder $heads) => $heads->whereNull('system_key')->orWhere('system_key', '<>', self::OPENING_BALANCE));
+    }
+
     /**
      * @return array<string, string>
      */

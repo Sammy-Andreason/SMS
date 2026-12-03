@@ -24,6 +24,13 @@ use Illuminate\Support\Facades\DB;
  */
 final class Outstanding
 {
+    /**
+     * A payment that stands, as SQL over `fee_payments`: not voided (C9). The one statement of it for every reader of
+     * what a payment holds (advance here, the student page's "held in advance"): a voided payment's money is not the
+     * student's, and the books have reversed it.
+     */
+    public const string STANDING = 'fee_payments.voided_at is null';
+
     /** What a payment line still holds, over advanceLines(): its amount less its allocations in force. */
     private const string HELD = 'fee_payment_lines.amount - coalesce(p.allocated, 0)';
 
@@ -105,15 +112,15 @@ final class Outstanding
     }
 
     /**
-     * What each student holds in advance (D16): their payment lines less those lines' allocations in force, by
-     * student id; those holding nothing left out. It still counts a voided payment's lines, as the ledger does until
-     * C9 reverses a voided payment's journal (advanceLines(withVoided: true)); C9 and C10b change advanceLines().
+     * What each student holds in advance (D16): the lines of payments that stand less those lines' allocations in
+     * force, by student id; those holding nothing left out. A voided payment's lines hold nothing: its journals are
+     * reversed (VoidPayment).
      *
      * @return array<string, Money>
      */
     public static function advancePerStudent(): array
     {
-        $rows = self::advanceLines(null, withVoided: true)
+        $rows = self::advanceLines(null)
             ->selectRaw('fee_payment_lines.student_id, sum('.self::HELD.')::bigint as amount')
             ->groupBy('fee_payment_lines.student_id')->toBase()->get();
 
@@ -130,7 +137,7 @@ final class Outstanding
      */
     public static function heldAdvance(string $studentId, CarbonImmutable $on): array
     {
-        $rows = self::advanceLines($studentId, withVoided: false)->where('fee_payments.entry_date', '<=', $on->toDateString())
+        $rows = self::advanceLines($studentId)->where('fee_payments.entry_date', '<=', $on->toDateString())
             ->whereRaw(self::HELD.' > 0')
             ->selectRaw('fee_payment_lines.id, fee_payments.id as payment_id, fee_payments.received_on, ('.self::HELD.')::bigint as held')
             ->orderBy('fee_payment_lines.id')->toBase()->get();
@@ -147,17 +154,17 @@ final class Outstanding
     /**
      * The one statement of advance (D16, design 3.6): each payment line, its payment joined, with what of it is on
      * charges summed (`p.allocated`), so HELD is what it still holds. For one student ($studentId), only that
-     * student's allocations are summed. A voided payment's lines are left out unless $withVoided. C9's voids and
-     * C10b's refunds change this one place.
+     * student's allocations are summed. Only the lines of payments that stand (STANDING). C10b's refunds change
+     * this one place.
      *
      * @return Builder<FeePaymentLine>
      */
-    private static function advanceLines(?string $studentId, bool $withVoided): Builder
+    private static function advanceLines(?string $studentId): Builder
     {
         return FeePaymentLine::query()->join('fee_payments', 'fee_payments.id', '=', 'fee_payment_lines.fee_payment_id')
             ->leftJoinSub(self::allocatedPerLine($studentId), 'p', 'p.fee_payment_line_id', '=', 'fee_payment_lines.id')
             ->when($studentId, fn (Builder $lines, string $id) => $lines->where('fee_payment_lines.student_id', $id))
-            ->when(! $withVoided, fn (Builder $lines) => $lines->whereNull('fee_payments.voided_at'));
+            ->whereRaw(self::STANDING);
     }
 
     /**

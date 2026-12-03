@@ -620,7 +620,7 @@ One journal per document event. Party is given where the account is a control ac
 | P6 | `fees.payment`, `recorded` | Deposit account (bank or cash), the whole amount | Fees receivable (student), per line, for what is allocated at receipt; Fees received in advance (student) for the rest |
 | P7 | `fees.payment`, `recorded`, opening credit | Opening balance equity | Fees received in advance (student) |
 | P8 | `fees.allocation`, `applied` (advance used later) | Fees received in advance (student) | Fees receivable (student) |
-| P9 | `fees.allocation`, `released` | Fees receivable (student) | Fees received in advance (student) |
+| P9 | `fees.allocation`, `released` (keyed by the releasing row's id) | Fees receivable (student) | Fees received in advance (student) |
 | P10 | `fees.refund`, `paid` | Fees received in advance (student) | Bank or cash |
 | P11 | `payables.bill`, `approved` | Expense account of each line | Accounts payable (supplier) |
 | P12 | `payables.bill`, `approved`, opening | Opening balance equity | Accounts payable (supplier) |

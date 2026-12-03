@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Fees\Actions\ApplyAdvance;
 use App\Modules\Fees\Actions\Input\PaymentLineInput;
+use App\Modules\Fees\Actions\VoidPayment;
 use App\Modules\Fees\Models\FeeAllocation;
 use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeePayment;
@@ -157,8 +158,8 @@ it('applies only money in the books by the day, to charges issued by then, and n
         // Again as of 1 April: nothing more is in the books by then.
         ->and($apply('2026-04-01'))->toBe(0);
 
-    // A voided payment's money is not advance to use (C9 voids; here the three void columns are set as it will).
-    FeePayment::query()->where('received_on', '2026-04-02')->update(['voided_at' => now(), 'voided_by_user_id' => auth()->id(), 'void_reason' => 'Entered twice']);
+    // A voided payment's money is not advance to use.
+    app(VoidPayment::class)->handle(FeePayment::query()->where('received_on', '2026-04-02')->sole(), 'Entered twice');
     expect($apply('2026-04-02'))->toBe(0)
         ->and(Outstanding::of([$april])[$april->id]->format())->toBe('Nu. 8,000.00');
 });

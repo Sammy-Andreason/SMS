@@ -1,16 +1,48 @@
 {{--
     One student's fees: per enrolment, newest year first, the billing period and what was agreed, the plan history
     and the student's own heads (the defaults while no fee enrolment exists), and its charges with what is still owed;
-    then the student's payments, with what went to charges and what is held in advance. The balance comes with C12.
+    then the student's payments, with what went to charges and what is held in advance (a voided one struck through,
+    holding nothing). With fees.charge.adjust, Add charge opens the ad hoc charge form, which says so when the head
+    chosen is charged once. The balance comes with C12.
 --}}
 <div class="flex flex-col gap-5">
     <x-ui::page-header :eyebrow="__('fees.student.eyebrow')" :title="$name" :subtitle="__('people.students.admission_no_is', ['no' => $student->admission_no])">
-        @if ($studentUrl !== null)
+        @if ($studentUrl !== null || $canAddCharge)
             <x-slot:actions>
-                <a href="{{ $studentUrl }}" class="ui-btn">{{ __('fees.student.back') }}</a>
+                @if ($studentUrl !== null)
+                    <a href="{{ $studentUrl }}" class="ui-btn">{{ __('fees.student.back') }}</a>
+                @endif
+                @if ($canAddCharge && ! $adding && $enrolments !== [])
+                    <button type="button" class="ui-btn ui-btn-primary" wire:click="addCharge">{{ __('fees.adhoc.add') }}</button>
+                @endif
             </x-slot:actions>
         @endif
     </x-ui::page-header>
+
+    @if (session('status'))
+        <p class="ui-note ui-note-good m-0" role="status">{{ session('status') }}</p>
+    @endif
+
+    @if ($adding)
+        <section class="ui-panel flex flex-col gap-3" aria-labelledby="student-fees-add-charge">
+            <h2 id="student-fees-add-charge" class="m-0 text-[18px]">{{ __('fees.adhoc.title') }}</h2>
+            <x-ui::form submit="saveCharge" :submit-label="__('fees.adhoc.save')">
+                <x-ui::field.select name="chargeEnrolment" :label="__('fees.adhoc.enrolment')" :options="$enrolmentOptions" :placeholder="false" required />
+                <x-ui::field.select name="chargeHead" :label="__('fees.adhoc.head')" :options="$headOptions" live required />
+                @if ($onceHead)
+                    <p class="ui-note ui-note-warn m-0 md:col-span-2" role="status">{{ __('fees.adhoc.once_head_note') }}</p>
+                @endif
+                <x-ui::field.money name="chargeAmount" :label="__('fees.adhoc.amount')" required />
+                <x-ui::field.date name="chargeDueOn" :label="__('fees.adhoc.due_on')" required />
+                <x-ui::field.input name="chargeDescription" :label="__('fees.adhoc.description')" :hint="__('fees.adhoc.description_hint')" :full="true" required />
+                <x-ui::field.input type="month" name="chargeFrom" :label="__('fees.adhoc.covers_from')" :hint="__('fees.adhoc.covers_hint')" />
+                <x-ui::field.input type="month" name="chargeTo" :label="__('fees.adhoc.covers_to')" />
+            </x-ui::form>
+            <div class="flex justify-end">
+                <button type="button" class="ui-btn" wire:click="cancelCharge">{{ __('fees.adhoc.cancel') }}</button>
+            </div>
+        </section>
+    @endif
 
     @if ($enrolments === [])
         <x-ui::empty-state :title="__('fees.student.no_enrolments')" />

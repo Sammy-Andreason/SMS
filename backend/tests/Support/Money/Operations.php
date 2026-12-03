@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Support\Money;
 
+use App\Modules\Fees\Actions\AddAdHocCharge;
 use App\Modules\Fees\Actions\ApplyAdvance;
 use App\Modules\Fees\Actions\ApproveConcession;
 use App\Modules\Fees\Actions\GenerateDues;
@@ -11,10 +12,14 @@ use App\Modules\Fees\Actions\Input\PaymentLineInput;
 use App\Modules\Fees\Actions\Input\RecordPaymentInput;
 use App\Modules\Fees\Actions\ProposeConcession;
 use App\Modules\Fees\Actions\RecordPayment;
+use App\Modules\Fees\Actions\ReleaseAllocation;
+use App\Modules\Fees\Actions\VoidPayment;
 use App\Modules\Fees\Calculation\CalendarDay;
 use App\Modules\Fees\ConcessionMethod;
+use App\Modules\Fees\Models\FeeAllocation;
 use App\Modules\Fees\Models\FeeConcessionType;
 use App\Modules\Fees\Models\FeeHead;
+use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\PaymentMethod;
 use App\Modules\Fees\Queries\Outstanding;
 use App\Modules\Ledger\Actions\ClosePeriod;
@@ -35,7 +40,8 @@ use Tests\Fixtures\Modules\FixturePosting\FixtureDocument;
  * (PosterOperationsTest). The fixture module's post and reverse stay alongside the fee operations until C16, with
  * the ledger's own close and reopen and "replay the previous operation". C5b adds dues generation on a moving date,
  * C6 a concession proposed and approved, C7a a payment recorded (one student, siblings, overpaid), C7b a payment for a
- * closed month posted on today's date and advance applied (dues generation applies it too).
+ * closed month posted on today's date and advance applied (dues generation applies it too), C9 a payment voided, an
+ * allocation released and an ad hoc charge added.
  */
 final class Operations
 {
@@ -59,7 +65,10 @@ final class Operations
             new Operation('propose and approve a concession', ApproveConcession::class, 2, self::concession(...)),
             new Operation('record a payment', RecordPayment::class, 3, self::payment(...)),
             new Operation('record a payment for a closed month on today\'s date', RecordPayment::class, 2, self::paymentOnToday(...)),
-            new Operation('apply advance', ApplyAdvance::class, 1, self::applyAdvance(...)),
+            new Operation('apply advance', ApplyAdvance::class, 2, self::applyAdvance(...)),
+            new Operation('void a payment', VoidPayment::class, 2, self::voidPayment(...)),
+            new Operation('release an allocation', ReleaseAllocation::class, 1, self::release(...)),
+            new Operation('add an ad hoc charge', AddAdHocCharge::class, 2, self::adHoc(...)),
             new Operation('close a month', ClosePeriod::class, 1, self::close(...)),
             new Operation('reopen a month', ReopenPeriod::class, 1, self::reopen(...)),
             new Operation('replay the previous operation', null, 2, fn (MoneyProperty $run): ?Step => $run->last === null ? null
@@ -250,6 +259,73 @@ final class Operations
         return new Step('apply advance', "apply advance for {$enrolment->student_id} as of {$today->toDateString()}", function () use ($run, $enrolment, $today): void {
             $run->counts['advance applied alone'] += app(ApplyAdvance::class)->handle($enrolment->student_id, $today);
             $run->recordApplied();
+        }, [self::PERIOD_CLOSED], $run->monthOf($today));
+    }
+
+    /**
+     * One of the payments the run has recorded voided by the principal (any day), as of today: each allocation still in
+     * force released (owed again), and every journal of the payment reversed (P6, each P8 of its lines, each P9 of a
+     * release made while it stood: recorded by voided()). Voided already (a replay, or picked again) is a valid
+     * refusal; so is today's month closed when a journal's own month is closed too.
+     */
+    private static function voidPayment(MoneyProperty $run): ?Step
+    {
+        if ($run->payments === []) {
+            return null;
+        }
+        $paymentId = $run->pick(array_keys($run->payments));
+
+        return new Step('void a payment', "void payment {$paymentId}", function () use ($run, $paymentId): void {
+            $run->signInPrincipal();
+            $payment = FeePayment::query()->findOrFail($paymentId);
+            $before = $run->beforeVoid($payment);
+            app(VoidPayment::class)->handle($payment, 'The transfer was reversed');
+            $run->voided($before);
+        }, [self::PERIOD_CLOSED, 'payment|fees.payment.void.already_voided'], null);
+    }
+
+    /**
+     * One allocation in force of a standing payment released to advance by the accountant, today (P9, recorded by
+     * released()). None while there is none. Released already (a replay) is a valid refusal; so is today's month
+     * closed.
+     */
+    private static function release(MoneyProperty $run): ?Step
+    {
+        $inForce = Outstanding::allocationsInForce()->join('fee_payment_lines', 'fee_payment_lines.id', '=', 'fee_allocations.fee_payment_line_id')
+            ->join('fee_payments', 'fee_payments.id', '=', 'fee_payment_lines.fee_payment_id')->whereRaw(Outstanding::STANDING)
+            ->orderBy('fee_allocations.id')->get(['fee_allocations.id'])->map(fn (FeeAllocation $allocation): string => $allocation->id)->all();
+        if ($inForce === []) {
+            return null;
+        }
+        $allocationId = $run->pick(array_values($inForce));
+        $today = CalendarDay::of(app(SchoolClock::class)->today());
+
+        return new Step('release an allocation', "release allocation {$allocationId}", function () use ($run, $allocationId): void {
+            $run->signInAccountant();
+            app(ReleaseAllocation::class)->handle(FeeAllocation::query()->findOrFail($allocationId), 'The charge was cancelled');
+            $run->released($allocationId);
+        }, [self::PERIOD_CLOSED, 'allocation|fees.allocation.release.not_in_force', 'allocation|fees.allocation.release.payment_voided'], $run->monthOf($today));
+    }
+
+    /**
+     * A charge added by hand by the accountant for one of the real school's enrolments, today: Miscellaneous or
+     * Enrichment, up to Nu. 5,000, due within a month, under the form's id (P1, and the student's advance applied to
+     * it: recorded by addedCharge()); a replay sends the same form again and must change nothing. Today's month
+     * closed is a valid refusal.
+     */
+    private static function adHoc(MoneyProperty $run): Step
+    {
+        $enrolment = $run->pick($run->enrolments);
+        $code = $run->pick(['MIS', 'ENR']);
+        $amount = Money::ngultrum($run->rng->getInt(1, 5_000));
+        $today = CalendarDay::of(app(SchoolClock::class)->today());
+        $due = $today->addDays($run->rng->getInt(0, 30));
+        $id = (string) Str::uuid7();
+
+        return new Step('add an ad hoc charge', "{$code} of {$amount->format()} for {$enrolment->student_id}, due {$due->toDateString()}", function () use ($run, $enrolment, $code, $amount, $due, $id): void {
+            $run->signInAccountant();
+            $charge = app(AddAdHocCharge::class)->handle($enrolment->student_id, $enrolment->id, FeeHead::query()->where('code', $code)->sole()->id, $amount, $due, 'A charge by hand', id: $id);
+            $run->addedCharge($charge);
         }, [self::PERIOD_CLOSED], $run->monthOf($today));
     }
 

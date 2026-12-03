@@ -147,6 +147,9 @@
                         </div>
                     @endforeach
                 </fieldset>
+                @if ($checkAmounts)
+                    <p class="ui-note ui-note-warn m-0 md:col-span-2" role="status">{{ __('fees.payments.record.check_amounts') }}</p>
+                @endif
             </x-ui::form>
         </div>
     @endif

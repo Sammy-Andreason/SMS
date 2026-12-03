@@ -19,6 +19,15 @@ final class FeesPermission
     /** Recording a payment (design 6.1, D33): the accountant's; never support's or a facilitator's (Review Focus 9). */
     public const string PAYMENT_RECORD = 'fees.payment.record';
 
+    /** Voiding a payment after the school day it was recorded (D20): the principal's. On that day fees.payment.record does. */
+    public const string PAYMENT_VOID = 'fees.payment.void';
+
+    /** Adding a charge by hand (design 6.1, D24): the accountant's. */
+    public const string CHARGE_ADJUST = 'fees.charge.adjust';
+
+    /** Approving a charge's cancellation (design 6.3): the principal's. ReleaseAllocation also allows it (C10a). */
+    public const string CANCELLATION_APPROVE = 'fees.cancellation.approve';
+
     /** Proposing a concession (design 6.1): the accountant's. */
     public const string CONCESSION_MANAGE = 'fees.concession.manage';
 

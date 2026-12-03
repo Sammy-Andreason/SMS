@@ -120,6 +120,15 @@ class Record extends Component
     #[Locked]
     public ?string $savedPaymentId = null;
 
+    /**
+     * The figures a save was held back for (`fees.payments.record.check_amounts`, warn style), as figures(): set by a
+     * save that came with a change to the amount or a part. The note shows while the figures are still those, so any
+     * change to them (the amount, a part, the allocation, the students ticked) takes it away, and the next save or a
+     * fresh form clears it.
+     */
+    #[Locked]
+    public ?string $checkedFor = null;
+
     /** This request changed the amount or a part where that changes what a save records (not kept between requests). */
     private bool $figuresChanged = false;
 
@@ -279,10 +288,11 @@ class Record extends Component
         if ($this->figuresChanged) {
             // Enter pressed inside the amount or a part: the figures just changed, so they are shown first.
             $this->resetErrorBag();
-            $this->addError('formError', __('fees.payments.record.check_amounts'));
+            $this->checkedFor = $this->figures();
 
             return;
         }
+        $this->checkedFor = null;
 
         $payment = $this->handleFieldErrors(function (): FeePayment {
             if ($this->studentId === null) {
@@ -333,6 +343,7 @@ class Record extends Component
         $saved = $this->savedPaymentId === null ? null : FeePayment::query()->find($this->savedPaymentId);
 
         return view('fees::livewire.payments.record', [
+            'checkAmounts' => $this->checkedFor !== null && $this->checkedFor === $this->figures(),
             'found' => $this->studentId === null ? $this->found() : [],
             'students' => $this->studentRows(),
             'siblings' => $this->studentId === null ? [] : $this->siblings(),
@@ -346,10 +357,16 @@ class Record extends Component
         ])->title(__('fees.payments.record.title'));
     }
 
+    /** The figures a save records, as one string: the amount, each part, the allocation and the students ticked. */
+    private function figures(): string
+    {
+        return md5((string) json_encode([$this->amount, $this->shares, $this->split, $this->ticked]));
+    }
+
     /** A clean form: a new id, nobody chosen, today's date, the clerk's last method and its account. */
     private function fresh(): void
     {
-        $this->reset('search', 'highlight', 'studentId', 'ticked', 'bankRef', 'warnings');
+        $this->reset('search', 'highlight', 'studentId', 'ticked', 'bankRef', 'warnings', 'checkedFor');
         $this->clearAllocation();
         $this->clearPostOnToday();
         $this->formId = (string) Str::uuid7();

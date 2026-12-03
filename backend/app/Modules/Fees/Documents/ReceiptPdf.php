@@ -39,13 +39,13 @@ final readonly class ReceiptPdf
 
     public function render(FeePayment $payment): string
     {
-        return $this->renderer->render(self::VIEW, $this->data($payment));
+        return $this->renderer->render(self::VIEW, $this->contents($payment));
     }
 
     /** The receipt as a web page, as the PDF shows it. */
     public function printHtml(FeePayment $payment): string
     {
-        return $this->renderer->html(self::VIEW, $this->data($payment));
+        return $this->renderer->html(self::VIEW, $this->contents($payment));
     }
 
     /** The file name the receipt is stored and downloaded under. */
@@ -55,9 +55,11 @@ final readonly class ReceiptPdf
     }
 
     /**
+     * The view's data, from the payment's rows (VoidReceiptPdf adds its VOID marks to the same).
+     *
      * @return array<string, mixed>
      */
-    private function data(FeePayment $payment): array
+    public function contents(FeePayment $payment): array
     {
         $payment->loadMissing(['lines.student', 'lines.allocations.charge', 'recordedBy']);
         $lines = $payment->lines->sortBy(fn (FeePaymentLine $line): string => $line->student->fullName().' '.$line->id);

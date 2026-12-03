@@ -7,6 +7,7 @@ namespace Tests\Support\Money;
 use App\Modules\Fees\Actions\CreateFeeCalendar;
 use App\Modules\Fees\Actions\PublishSchedule;
 use App\Modules\Fees\Actions\SwitchFeesOn;
+use App\Modules\Fees\Actions\VoidPayment;
 use App\Modules\Fees\Ledger\FeesSubledgerChecks;
 use App\Modules\Fees\Models\FeeAllocation;
 use App\Modules\Fees\Models\FeeCharge;
@@ -15,9 +16,11 @@ use App\Modules\Fees\Models\FeeHead;
 use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\Models\FeeScheduleVersion;
 use App\Modules\Fees\Posting\AdvanceApplied;
+use App\Modules\Fees\Posting\AllocationReleased;
 use App\Modules\Fees\Posting\ChargeIssued;
 use App\Modules\Fees\Posting\ConcessionApplied;
 use App\Modules\Fees\Posting\PaymentRecorded;
+use App\Modules\Fees\Queries\Outstanding;
 use App\Modules\Ledger\Actions\ApplyChartTemplate;
 use App\Modules\Ledger\Actions\CreateFiscalYear;
 use App\Modules\Ledger\Contracts\BooksSetup;
@@ -118,7 +121,7 @@ final class MoneyProperty
      *
      * @var array<string, int>
      */
-    public array $counts = ['concession adjustments' => 0, 'sibling payments' => 0, 'payments with advance' => 0, 'advance applied' => 0, 'advance applied alone' => 0, 'payments posted on today' => 0];
+    public array $counts = ['concession adjustments' => 0, 'sibling payments' => 0, 'payments with advance' => 0, 'advance applied' => 0, 'advance applied alone' => 0, 'payments posted on today' => 0, 'payments voided' => 0, 'voids reversing a P8' => 0, 'voids reversing a P9' => 0];
 
     public FixtureSubledger $subledger;
 
@@ -314,7 +317,7 @@ final class MoneyProperty
             DB::select('select counter_key, scope, next_value from document_counters order by counter_key, scope'),
             DB::select('select id from fee_charges order by id'),
             DB::select('select id from fee_charge_adjustments order by id'),
-            DB::select('select id, receipt_no from fee_payments order by id'),
+            DB::select('select id, receipt_no, voided_at from fee_payments order by id'),
             DB::select('select id from fee_payment_lines order by id'),
             DB::select('select id from fee_allocations order by id'),
         ]));
@@ -393,7 +396,8 @@ final class MoneyProperty
      */
     public function recordApplied(): void
     {
-        foreach (FeeAllocation::query()->where('at_receipt', false)->whereNotIn('id', array_keys($this->applied))->with('line:id,student_id')->get() as $allocation) {
+        // Releasing rows (a void's, ReleaseAllocation's) are not advance applied.
+        foreach (FeeAllocation::query()->where('at_receipt', false)->whereNull('releases_allocation_id')->whereNotIn('id', array_keys($this->applied))->with('line:id,student_id')->get() as $allocation) {
             $this->applied[$allocation->id] = true;
             $this->counts['advance applied']++;
             $this->expectedJournals[AdvanceApplied::SOURCE_TYPE." {$allocation->id} ".AdvanceApplied::EVENT] = 1;
@@ -420,6 +424,76 @@ final class MoneyProperty
         $this->counts['sibling payments'] += $payment->lines()->count() > 1 ? 1 : 0;
         $this->counts['payments with advance'] += $allocated < $payment->amount->chhetrum ? 1 : 0;
         $this->counts['payments posted on today'] += $payment->entry_date->equalTo($payment->received_on) ? 0 : 1;
+    }
+
+    /**
+     * What a void of $payment will do, read before it: the journals it reverses (P6, each P8 of its lines, each P9 of
+     * a release made while it stood) as expected-journal keys, and the allocations still in force it releases, as
+     * [student id, chhetrum].
+     *
+     * @return array{journals: list<string>, released: list<array{string, int}>, p8: int, p9: int}
+     */
+    public function beforeVoid(FeePayment $payment): array
+    {
+        $journals = [PaymentRecorded::SOURCE_TYPE." {$payment->id} "];
+        $p8 = 0;
+        $p9 = 0;
+        $lines = $payment->lines()->pluck('id')->all();
+        foreach (FeeAllocation::query()->whereIn('fee_payment_line_id', $lines)->get() as $allocation) {
+            if ($allocation->releases_allocation_id !== null) {
+                $journals[] = AllocationReleased::SOURCE_TYPE." {$allocation->id} ";
+                $p9++;
+            } elseif (! $allocation->at_receipt) {
+                $journals[] = AdvanceApplied::SOURCE_TYPE." {$allocation->id} ";
+                $p8++;
+            }
+        }
+        $released = [];
+        foreach (Outstanding::allocationsInForce()->whereIn('fee_allocations.fee_payment_line_id', $lines)->with('line:id,student_id')->get() as $allocation) {
+            $released[] = [$allocation->line->student_id, $allocation->amount->chhetrum];
+        }
+
+        return ['journals' => $journals, 'released' => $released, 'p8' => $p8, 'p9' => $p9];
+    }
+
+    /**
+     * Records a payment voided (beforeVoid() read what it would do): each journal's reversal (`voided`), and each
+     * allocation it released owed again.
+     *
+     * @param  array{journals: list<string>, released: list<array{string, int}>, p8: int, p9: int}  $before
+     */
+    public function voided(array $before): void
+    {
+        foreach ($before['journals'] as $source) {
+            $this->expectedJournals[$source.VoidPayment::EVENT] = 1;
+        }
+        foreach ($before['released'] as [$studentId, $chhetrum]) {
+            $this->subledger->owed[$studentId] += $chhetrum;
+        }
+        $this->counts['payments voided']++;
+        $this->counts['voids reversing a P8'] += $before['p8'] > 0 ? 1 : 0;
+        $this->counts['voids reversing a P9'] += $before['p9'] > 0 ? 1 : 0;
+    }
+
+    /** Records an allocation released while its payment stood: the releasing row's P9, and the amount owed again. */
+    public function released(string $allocationId): void
+    {
+        $release = FeeAllocation::query()->where('releases_allocation_id', $allocationId)->with('line:id,student_id')->sole();
+        $this->expectedJournals[AllocationReleased::SOURCE_TYPE." {$release->id} ".AllocationReleased::EVENT] = 1;
+        $this->subledger->owed[$release->line->student_id] += $release->amount->chhetrum;
+    }
+
+    /** Records a charge added by hand: its P1, what its student owes, and the advance applied to it. */
+    public function addedCharge(FeeCharge $charge): void
+    {
+        if (isset($this->charges[$charge->id])) {
+            // A replay of the same form: the same charge, nothing new.
+            return;
+        }
+        $this->charges[$charge->id] = true;
+        $this->expectedJournals[ChargeIssued::SOURCE_TYPE." {$charge->id} ".ChargeIssued::EVENT] = 1;
+        $this->subledger->owed[$charge->student_id] = ($this->subledger->owed[$charge->student_id] ?? 0) + $charge->amount->chhetrum;
+        $this->recordApplied();
     }
 
     /** Records a document voided (again, when replayed or already voided: then nothing changes). */

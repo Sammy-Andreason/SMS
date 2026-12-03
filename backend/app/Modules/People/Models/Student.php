@@ -141,7 +141,6 @@ class Student extends Model
         return $this->has_allergy_note;
     }
 
-    /** "First Last", as the screens name the student. */
     /**
      * The students a search finds (the fees screens' student search and payments search): by admission number, from
      * its start, or by each word of it in the first or last name. Typed text is taken literally (Platform Like).
@@ -163,6 +162,7 @@ class Student extends Model
         });
     }
 
+    /** "First Last", as the screens name the student. */
     public function fullName(): string
     {
         return $this->first_name.' '.$this->last_name;

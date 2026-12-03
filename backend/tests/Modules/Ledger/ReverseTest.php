@@ -129,6 +129,23 @@ it('finds a journal posted earlier by its source key alone, and reverses it afte
     expect(app(Poster::class)->posted('tests.source', $sourceId, 'voided')?->entryDate->toDateString())->toBe('2027-03-10');
 });
 
+it('finds the journals of many sources of one type and event in one read', function (): void {
+    reverseBooks();
+    [$a, $b, $c] = [(string) Str::uuid7(), (string) Str::uuid7(), (string) Str::uuid7()];
+    $first = Postings::post(Postings::charge((string) Str::uuid7(), 100, '2027-01-20', $a));
+    Postings::post(Postings::charge((string) Str::uuid7(), 200, '2027-01-21', $b));
+    $third = Postings::post(Postings::charge((string) Str::uuid7(), 300, '2027-01-22', $c));
+
+    $found = app(Poster::class)->postedMany('tests.source', [$a, $c, (string) Str::uuid7()], 'recorded');
+    ksort($found);
+    $expected = [$a => $first, $c => $third];
+    ksort($expected);
+    expect($found)->toEqual($expected)
+        ->and(app(Poster::class)->postedMany('tests.source', [$a], 'voided'))->toBe([])
+        ->and(app(Poster::class)->postedMany('tests.other', [$a], 'recorded'))->toBe([])
+        ->and(app(Poster::class)->postedMany('tests.source', [], 'recorded'))->toBe([]);
+});
+
 it('reverses a journal once and refuses a second reversal', function (): void {
     reverseBooks();
     $original = Postings::post(Postings::charge((string) Str::uuid7(), 1_400_000));

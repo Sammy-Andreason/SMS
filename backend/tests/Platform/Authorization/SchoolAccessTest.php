@@ -14,6 +14,7 @@ use App\Platform\Identity\IdentityBinder;
 use App\Platform\Identity\Models\User;
 use App\Platform\Tenancy\Models\School;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Support\Facades\Auth;
 use Tests\Support\ActsInSchool;
 
 function accessIn(School $school, User $user): AccessContext
@@ -132,6 +133,26 @@ it('require hands back the request\'s own access when it grants the permission, 
     $access = ActsInSchool::signedIn($school, $accountant);
     expect(AccessContext::require('ledger.period.close'))->toBe($access)
         ->and(fn () => AccessContext::require('ledger.period.reopen'))->toThrow(AuthorizationException::class);
+
+    ActsInSchool::none();
+});
+
+it('requireUser and requireAny hand back the signed-in user\'s own access, and refuse anyone else', function (): void {
+    $school = School::factory()->create();
+    $accountant = ActsInSchool::userWithRole($school, Role::Accountant);
+
+    expect(fn () => AccessContext::requireUser())->toThrow(AuthorizationException::class)
+        ->and(fn () => AccessContext::requireAny('ledger.period.close'))->toThrow(AuthorizationException::class);
+
+    $access = ActsInSchool::signedIn($school, $accountant);
+    expect(AccessContext::requireUser())->toBe($access)
+        ->and(AccessContext::requireAny('ledger.period.reopen', 'ledger.period.close'))->toBe($access)
+        ->and(fn () => AccessContext::requireAny('ledger.period.reopen'))->toThrow(AuthorizationException::class)
+        ->and(fn () => AccessContext::requireAny())->toThrow(AuthorizationException::class);
+
+    // An access bound for someone no longer signed in (a job after a request) is not theirs.
+    Auth::guard('web')->forgetUser();
+    expect(fn () => AccessContext::requireUser())->toThrow(AuthorizationException::class);
 
     ActsInSchool::none();
 });

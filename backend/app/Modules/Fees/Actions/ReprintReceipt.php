@@ -14,7 +14,8 @@ use App\Platform\Tenancy\CurrentSchool;
 /**
  * A reprint of a payment's receipt (D29, design 7.1): the stored PDF itself, byte for byte (rendered and stored first
  * when its in-request render failed and no retry has stored it yet), with `fees.receipt.reprinted` in the audit log.
- * For whoever may see fee status (fees.status.view).
+ * A voided payment's reprint is its VOID copy (null: nothing stored is handed back), audited with `void`. For whoever
+ * may see fee status (fees.status.view).
  */
 final readonly class ReprintReceipt
 {
@@ -22,13 +23,14 @@ final readonly class ReprintReceipt
 
     public function __construct(private CurrentSchool $current, private RenderReceipt $render, private AuditWriter $audit) {}
 
-    public function handle(FeePayment $payment): StoredFile
+    public function handle(FeePayment $payment): ?StoredFile
     {
         $this->current->require();
         AccessContext::require(FeesPermission::STATUS_VIEW);
-
-        $file = $this->render->store($payment);
-        $this->audit->record(self::AUDIT, $payment, after: ['receipt_no' => $payment->receipt_no, 'file_id' => $file->id]);
+        // A voided payment's copy is the VOID one, rendered from the rows and never stored (VoidReceiptPdf): audited as
+        // such, with no file. store() keeps one voided meanwhile without a file too.
+        $file = $payment->voided_at === null ? $this->render->store($payment) : null;
+        $this->audit->record(self::AUDIT, $payment, after: $file === null ? ['receipt_no' => $payment->receipt_no, 'void' => true] : ['receipt_no' => $payment->receipt_no, 'file_id' => $file->id]);
 
         return $file;
     }

@@ -12,6 +12,8 @@ use App\Platform\Identity\Models\User;
 use App\Platform\Money\Money;
 use App\Platform\Money\MoneyCast;
 use App\Platform\Tenancy\BelongsToSchool;
+use App\Platform\Tenancy\SchoolClock;
+use App\Platform\Ui\Table\Column;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\UseFactory;
@@ -49,6 +51,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property string|null $void_reason
  * @property-read Collection<int, FeePaymentLine> $lines
  * @property-read User $recordedBy
+ * @property-read User|null $voidedBy
  */
 #[Fillable(['receipt_no', 'received_on', 'entry_date', 'method', 'deposit_account_id', 'bank_ref', 'bank_ref_key', 'amount', 'payer_name', 'note', 'recorded_by_user_id', 'recorded_at', 'payload_hash'])]
 #[Classified(DataClass::Fact)]
@@ -70,6 +73,31 @@ class FeePayment extends Model
     public function recordedBy(): BelongsTo
     {
         return $this->belongsTo(User::class, 'recorded_by_user_id');
+    }
+
+    /**
+     * "Voided on 16 Nov 2026 by Karma Choden: The cheque bounced", in the school's time zone; null while it stands.
+     * The receipt page and the VOID copy say it so.
+     */
+    public function voidedNote(SchoolClock $clock): ?string
+    {
+        $voidedAt = $this->voided_at;
+        if ($voidedAt === null) {
+            return null;
+        }
+        $this->loadMissing('voidedBy');
+
+        return (string) __('fees.payment.voided_note', [
+            'date' => $clock->local($voidedAt)->translatedFormat(Column::DATE_FORMAT),
+            'name' => $this->voidedBy->display_name ?? '',
+            'reason' => (string) $this->void_reason,
+        ]);
+    }
+
+    /** @return BelongsTo<User, $this> */
+    public function voidedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'voided_by_user_id');
     }
 
     /**

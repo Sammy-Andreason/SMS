@@ -223,9 +223,22 @@ it('does not save figures changed in the same request as the save, and then save
     // Cash-like keyboard path: the amount and Karma's part typed, then Enter, all in one request.
     $screen->update(calls: [['method' => 'save', 'params' => [], 'path' => '']], updates: ['amount' => '15000', "shares.{$karma->student_id}" => '1000']);
     expect(FeePayment::query()->count())->toBe(0);
-    $screen->assertHasErrors('formError');
+    // A note in the warn style, not an error (C8 re-review N3).
+    $screen->assertHasNoErrors();
+    $screen->assertSeeHtml('<p class="ui-note ui-note-warn m-0 md:col-span-2" role="status">'.e(__('fees.payments.record.check_amounts')).'</p>');
     $shown = $screen->get('amount');
     expect(is_string($shown))->toBeTrue();
+    $shown = is_string($shown) ? $shown : '';
+
+    // Changed again without a save, the figures are what the screen shows: the note goes.
+    $screen->set("shares.{$karma->student_id}", '2000')->assertDontSee(__('fees.payments.record.check_amounts'));
+    $screen->update(calls: [['method' => 'save', 'params' => [], 'path' => '']], updates: ['amount' => $shown]);
+    $screen->assertSee(__('fees.payments.record.check_amounts'));
+    // Ticking a student off changes the figures too (simplify #10): the note goes.
+    $screen->set('ticked', [])->assertDontSee(__('fees.payments.record.check_amounts'));
+    $screen->set('ticked', [$karma->student_id]);
+    $shown = $screen->get('amount');
+    $shown = is_string($shown) ? $shown : '';
 
     // Enter again: the figures now on the screen are the ones saved.
     $screen->call('save');

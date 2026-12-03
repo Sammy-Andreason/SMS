@@ -29,7 +29,8 @@ final class RenderDocumentJob extends SchoolJob
     public function handle(RenderReceipt $render): void
     {
         $payment = FeePayment::query()->find($this->paymentId);
-        if ($payment !== null && $payment->receipt_file_id === null) {
+        // A voided payment gets no stored original after its void (RenderReceipt::store says the same).
+        if ($payment !== null && $payment->receipt_file_id === null && $payment->voided_at === null) {
             $render->store($payment);
         }
     }

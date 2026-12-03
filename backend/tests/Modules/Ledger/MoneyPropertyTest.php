@@ -92,6 +92,9 @@ if (getenv('NIGHTLY') === '1') {
             // Advance used later (P8), and a payment for a closed month entered on today's date (D19).
             ->and($done['advance applied'] ?? 0)->toBeGreaterThan(0, 'no advance was applied across the fixed seeds')
             ->and($done['advance applied alone'] ?? 0)->toBeGreaterThan(0, 'the apply advance operation never applied any across the fixed seeds')
-            ->and($done['payments posted on today'] ?? 0)->toBeGreaterThan(0, 'no payment was posted on today\'s date across the fixed seeds');
+            ->and($done['payments posted on today'] ?? 0)->toBeGreaterThan(0, 'no payment was posted on today\'s date across the fixed seeds')
+            // A void that reversed a later P8, and one that reversed a P9 of a release made while it stood (C9).
+            ->and($done['voids reversing a P8'] ?? 0)->toBeGreaterThan(0, 'no void reversed an advance applied across the fixed seeds')
+            ->and($done['voids reversing a P9'] ?? 0)->toBeGreaterThan(0, 'no void reversed a release across the fixed seeds');
     });
 }

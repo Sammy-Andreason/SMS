@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-use App\Modules\Fees\Models\FeePayment;
+use App\Modules\Fees\Actions\VoidPayment;
 use App\Modules\Fees\PaymentMethod;
 use App\Modules\Fees\Queries\DuplicateFinding;
 use App\Modules\Fees\Queries\DuplicateReference;
@@ -67,8 +67,8 @@ it('warns, without refusing, when the number is on another account or a voided p
     $other = app(AddBankAccount::class)->handle('Bhutan National Bank');
     $elsewhere = FeePayments::record([[$karma->student_id, 2_000]], account: $other->id, ref: 'MB-2002');
     $voided = FeePayments::record([[$pema->student_id, 3_000]], ref: 'MB-3003');
-    // Voided as C9 will (the three void columns at once): the number is free on that account again.
-    FeePayment::query()->whereKey($voided->id)->update(['voided_at' => now(), 'voided_by_user_id' => auth()->id(), 'void_reason' => 'Entered twice']);
+    // Voided: the number is free on that account again.
+    app(VoidPayment::class)->handle($voided, 'Entered twice');
 
     $onOther = DuplicateReference::lookup($bank, PaymentMethod::Mbob, 'MB-2002');
     $onVoided = DuplicateReference::lookup($bank, PaymentMethod::Mbob, 'MB-3003');

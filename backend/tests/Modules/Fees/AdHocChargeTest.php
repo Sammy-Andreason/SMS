@@ -1,0 +1,184 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Fees\Actions\AddAdHocCharge;
+use App\Modules\Fees\ChargeSource;
+use App\Modules\Fees\FeeBasis;
+use App\Modules\Fees\Models\FeeAllocation;
+use App\Modules\Fees\Models\FeeCharge;
+use App\Modules\Fees\Models\FeeHead;
+use App\Modules\Fees\Queries\Outstanding;
+use App\Modules\Ledger\Actions\ClosePeriod;
+use App\Modules\Ledger\Contracts\PartyBalances;
+use App\Modules\Ledger\Contracts\PartyKind;
+use App\Modules\Ledger\Contracts\Poster;
+use App\Modules\Ledger\Models\FiscalPeriod;
+use App\Modules\Ledger\Models\Journal;
+use App\Modules\Ledger\Models\JournalLine;
+use App\Modules\People\Models\Enrolment;
+use App\Platform\Audit\Models\AuditEvent;
+use App\Platform\Authorization\Role;
+use App\Platform\Money\Money;
+use Carbon\CarbonImmutable;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Str;
+use Tests\Support\ActsInSchool;
+use Tests\Support\FeeDues;
+use Tests\Support\FeeEnrolments;
+use Tests\Support\FeePayments;
+use Tests\Support\LedgerChart;
+use Tests\Support\LockOrder;
+
+/*
+ * A charge added by hand (design 3.6, `source = ad_hoc`; D24: a late fee is added this way): any live head but the
+ * opening balance's, an amount, a due day, a description; issued today and posted like any other (P1), and the
+ * student's advance applied to it (D16). It covers no months unless it is given both ends. fees.charge.adjust.
+ */
+
+beforeEach(function (): void {
+    Carbon::setTestNow('2026-11-15 10:00:00');
+});
+
+afterEach(function (): void {
+    Carbon::setTestNow();
+    ActsInSchool::none();
+});
+
+/** Adds Nu. $ngultrum of $code for $enrolment, due $due. */
+function ahAdd(Enrolment $enrolment, string $code = 'MIS', int $ngultrum = 500, string $due = '2026-11-30', string $description = 'Late fee, October', ?string $from = null, ?string $to = null, ?string $id = null): FeeCharge
+{
+    return app(AddAdHocCharge::class)->handle($enrolment->student_id, $enrolment->id, FeeDues::head($code)->id, Money::ngultrum($ngultrum), CarbonImmutable::parse($due), $description,
+        $from === null ? null : CarbonImmutable::parse($from), $to === null ? null : CarbonImmutable::parse($to), $id);
+}
+
+it('adds a one-off charge that posts like any other', function (): void {
+    ['pema' => $pema] = FeePayments::school();
+
+    $charge = ahAdd($pema, description: '  Late fee, October ');
+
+    $head = FeeDues::head('MIS');
+    expect([$charge->source, $charge->basis, $charge->fee_head_id, $charge->amount->format(), $charge->issued_on->toDateString(), $charge->due_on->toDateString(), $charge->description])
+        ->toBe([ChargeSource::AdHoc, FeeBasis::AdHoc, $head->id, 'Nu. 500.00', '2026-11-15', '2026-11-30', 'Late fee, October'])
+        ->and([$charge->covers_from, $charge->covers_to, $charge->months, $charge->fee_plan_instalment_id, $charge->origin_type])->toBe([null, null, null, null, null])
+        ->and(Outstanding::of([$charge])[$charge->id]->format())->toBe('Nu. 500.00');
+
+    // P1: receivable debited for Pema, the head's income account credited, on the day it is added.
+    $journal = app(Poster::class)->posted('fees.charge', $charge->id, 'issued');
+    $lines = JournalLine::query()->where('journal_id', $journal?->id)->orderBy('line_no')->get()
+        ->map(fn (JournalLine $line): array => [$line->account_id, $line->debit_amount->format(), $line->credit_amount->format(), $line->party_id])->all();
+    expect($journal?->entryDate->toDateString())->toBe('2026-11-15')
+        ->and($lines)->toBe([
+            [LedgerChart::account('1200')->id, 'Nu. 500.00', 'Nu. 0.00', $pema->student_id],
+            [$head->income_account_id, 'Nu. 0.00', 'Nu. 500.00', null],
+        ])
+        ->and(app(PartyBalances::class)->balance('fees.receivable', PartyKind::Student, $pema->student_id)->format())->toBe('Nu. 14,500.00');
+
+    $event = AuditEvent::query()->where('action', AddAdHocCharge::AUDIT)->sole();
+    expect($event->subject_id)->toBe($charge->id)
+        ->and($event->after)->toMatchArray(['amount' => 50_000, 'head' => 'MIS', 'due_on' => '2026-11-30']);
+});
+
+it('applies the student\'s advance to it', function (): void {
+    ['pema' => $pema] = FeePayments::school();
+    FeePayments::record([[$pema->student_id, 20_000]]);
+
+    $charge = ahAdd($pema);
+
+    expect(FeeAllocation::query()->where('at_receipt', false)->sole()->amount->format())->toBe('Nu. 500.00')
+        ->and(Outstanding::of([$charge])[$charge->id]->format())->toBe('Nu. 0.00')
+        ->and(Outstanding::advancePerStudent()[$pema->student_id]->format())->toBe('Nu. 5,500.00');
+});
+
+it('covers months only when given both, from the first of the first to the last of the last', function (): void {
+    ['pema' => $pema] = FeePayments::school();
+
+    $covered = ahAdd($pema, 'TUI', 14_000, description: 'Tuition, December 2026 (by hand)', from: '2026-12-10', to: '2026-12-20');
+    expect([$covered->covers_from?->toDateString(), $covered->covers_to?->toDateString(), $covered->months])->toBe(['2026-12-01', '2026-12-31', null])
+        ->and(refusedWith(fn () => ahAdd($pema, from: '2026-12-01')))->toBe('covers_to|fees.adhoc.covers_both')
+        ->and(refusedWith(fn () => ahAdd($pema, to: '2026-12-01')))->toBe('covers_from|fees.adhoc.covers_both')
+        ->and(refusedWith(fn () => ahAdd($pema, from: '2026-12-01', to: '2026-11-01')))->toBe('covers_to|fees.adhoc.covers_order');
+});
+
+it('any charge of a once head stands for it, one added by hand too', function (): void {
+    ['section' => $section] = FeeDues::school(prices: ['DEV' => 3_000]);
+    $pema = FeeEnrolments::enrol($section, 'Pema');
+
+    ahAdd($pema, 'DEV', 3_000, description: 'Development, 2026');
+    FeeDues::generate($pema, '2026-03-01');
+
+    // Generation made March's tuition and no Development of its own (ruling C5a M3).
+    expect(FeeCharge::query()->where('enrolment_id', $pema->id)->with('head')->orderBy('id')->get()->map(fn (FeeCharge $c): array => [$c->head->code, $c->source])->all())
+        ->toBe([['DEV', ChargeSource::AdHoc], ['TUI', ChargeSource::Schedule]]);
+});
+
+it('refuses what it cannot charge', function (): void {
+    ['pema' => $pema, 'section' => $section] = FeePayments::school();
+    $karma = FeeEnrolments::enrol($section, 'Karma');
+    $mis = FeeDues::head('MIS')->id;
+    $add = fn (string $student, string $enrolment, string $head, int $chhetrum = 50_000, string $due = '2026-11-30', string $description = 'Late fee') => fn () => app(AddAdHocCharge::class)
+        ->handle($student, $enrolment, $head, Money::chhetrum($chhetrum), CarbonImmutable::parse($due), $description);
+
+    $archived = FeeHead::factory()->create(['code' => 'OLD', 'archived_at' => now()]);
+    expect(refusedWith($add($pema->student_id, $pema->id, $mis, description: '   ')))->toBe('description|fees.adhoc.description_required')
+        ->and(refusedWith($add($pema->student_id, $pema->id, $mis, 0)))->toBe('amount|fees.adhoc.amount_positive')
+        ->and(refusedWith($add($pema->student_id, $pema->id, $mis, due: '2026-11-14')))->toBe('due_on|fees.adhoc.due_before_today')
+        ->and(refusedWith($add($pema->student_id, $pema->id, $archived->id)))->toBe('fee_head_id|fees.adhoc.head_unknown')
+        ->and(refusedWith($add($pema->student_id, $pema->id, FeeHead::query()->where('system_key', FeeHead::OPENING_BALANCE)->sole()->id)))->toBe('fee_head_id|fees.adhoc.head_unknown')
+        ->and(refusedWith($add($pema->student_id, $pema->id, 'not-a-uuid')))->toBe('fee_head_id|fees.adhoc.head_unknown')
+        // Another student's enrolment, and an unknown student.
+        ->and(refusedWith($add($pema->student_id, $karma->id, $mis)))->toBe('enrolment_id|fees.adhoc.enrolment_unknown')
+        ->and(refusedWith($add((string) Str::uuid7(), $pema->id, $mis)))->toBe('student_id|fees.adhoc.student_unknown')
+        ->and(FeeCharge::query()->where('source', ChargeSource::AdHoc)->count())->toBe(0);
+
+    // Today's month closed: the books refuse it, and nothing is written.
+    app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole());
+    expect(refusedWith($add($pema->student_id, $pema->id, $mis)))->toBe('entry_date|ledger.period_closed')
+        ->and(FeeCharge::query()->where('source', ChargeSource::AdHoc)->count())->toBe(0);
+});
+
+it('needs fees.charge.adjust', function (): void {
+    ['school' => $school, 'pema' => $pema] = FeePayments::school();
+
+    foreach ([Role::Principal, Role::SchoolAdmin, Role::Facilitator] as $role) {
+        ActsInSchool::none();
+        ActsInSchool::signedIn($school, ActsInSchool::userWithRole($school, $role));
+        expect(fn () => ahAdd($pema))->toThrow(AuthorizationException::class);
+    }
+    ActsInSchool::none();
+    ActsInSchool::asSupport($school);
+    expect(fn () => ahAdd($pema))->toThrow(AuthorizationException::class)
+        ->and(FeeCharge::query()->where('source', ChargeSource::AdHoc)->count())->toBe(0);
+});
+
+it('takes a charge writer\'s locks in the plan\'s order', function (): void {
+    ['pema' => $pema] = FeePayments::school();
+    FeePayments::record([[$pema->student_id, 20_000]]);
+
+    $locks = LockOrder::record(fn () => ahAdd($pema));
+
+    // Design 5.5: the student, the enrolment and the head (read FOR SHARE before a fee enrolment is made), the fee
+    // enrolments, the payments holding advance (step 6), the month.
+    expect(array_slice($locks, 0, 6))->toBe(['students key share', 'enrolments share', 'fee_heads share', 'fee_enrolments update', 'fee_payments update', 'fiscal_periods share']);
+});
+
+it('a resent save returns the same charge, and another payload under its id is refused', function (): void {
+    ['pema' => $pema] = FeePayments::school();
+    $id = (string) Str::uuid7();
+
+    $first = ahAdd($pema, id: $id);
+    // The same form submitted again (a lost response, a double click), the next day too: the same charge, no second P1.
+    Carbon::setTestNow('2026-11-16 10:00:00');
+    $again = ahAdd($pema, id: $id);
+    expect($again->id)->toBe($id)->and($first->id)->toBe($id)
+        ->and(FeeCharge::query()->where('source', ChargeSource::AdHoc)->count())->toBe(1)
+        ->and(Journal::query()->where('source_type', 'fees.charge')->where('source_id', $id)->count())->toBe(1)
+        ->and(AuditEvent::query()->where('action', AddAdHocCharge::AUDIT)->count())->toBe(1);
+
+    // Another payload under the same id is refused as changed; an id that is no UUID as invalid.
+    expect(refusedWith(fn () => ahAdd($pema, ngultrum: 600, id: $id)))->toBe('form|fees.adhoc.changed')
+        ->and(refusedWith(fn () => ahAdd($pema, description: 'Late fee, November', id: $id)))->toBe('form|fees.adhoc.changed')
+        ->and(refusedWith(fn () => ahAdd($pema, id: 'not-a-uuid')))->toBe('form|fees.adhoc.id_invalid')
+        ->and(FeeCharge::query()->where('source', ChargeSource::AdHoc)->count())->toBe(1);
+});

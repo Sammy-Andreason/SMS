@@ -4,9 +4,12 @@ declare(strict_types=1);
 
 namespace App\Modules\Fees;
 
+use App\Modules\Fees\Contracts\ChargeCreator;
 use App\Modules\Fees\Ledger\FeesAccountUsage;
 use App\Modules\Fees\Ledger\FeesCloseChecks;
 use App\Modules\Fees\Ledger\FeesSubledgerChecks;
+use App\Modules\Fees\Models\FeeAllocation;
+use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeeConcession;
 use App\Modules\Fees\Models\FeeConcessionType;
 use App\Modules\Fees\Models\FeeEnrolment;
@@ -18,6 +21,7 @@ use App\Modules\Fees\Models\FeePlanInstalment;
 use App\Modules\Fees\Models\FeeScheduleLine;
 use App\Modules\Fees\Models\FeeSchedulePlanTerm;
 use App\Modules\Fees\Models\FeeScheduleVersion;
+use App\Modules\Fees\Support\FeesChargeCreator;
 use App\Modules\Ledger\Contracts\ChartAccounts;
 use App\Modules\Ledger\Contracts\CloseChecks;
 use App\Modules\Ledger\Contracts\SubledgerChecks;
@@ -36,6 +40,8 @@ class FeesServiceProvider extends ServiceProvider
         // (ledger:verify), and a month with charges still to generate is not closed.
         $this->app->tag([FeesSubledgerChecks::class], SubledgerChecks::TAG);
         $this->app->tag([FeesCloseChecks::class], CloseChecks::TAG);
+        // Another module's charges (design 4.2; Stage 5 calls it).
+        $this->app->bind(ChargeCreator::class, FeesChargeCreator::class);
     }
 
     public function boot(): void
@@ -59,6 +65,8 @@ class FeesServiceProvider extends ServiceProvider
             'fees.enrolment_head' => FeeEnrolmentHead::class,
             'fees.concession' => FeeConcession::class,
             'fees.payment' => FeePayment::class,
+            'fees.charge' => FeeCharge::class,
+            'fees.allocation' => FeeAllocation::class,
         ]);
     }
 }

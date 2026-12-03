@@ -63,9 +63,30 @@ final readonly class AccessContext
      */
     public static function require(string $permission): self
     {
-        $access = self::current();
+        return self::requireAny($permission);
+    }
 
-        if ($access === null || ! self::currentCan($permission)) {
+    /** require() for an Action that more than one permission allows: the request's own access when it grants any. */
+    public static function requireAny(string ...$permissions): self
+    {
+        $access = self::requireUser();
+        foreach ($permissions as $permission) {
+            if ($access->can($permission)) {
+                return $access;
+            }
+        }
+
+        throw new AuthorizationException;
+    }
+
+    /**
+     * The request's own access, the signed-in user's (currentCan's rule, with no permission asked): for an Action
+     * that needs who acts; AuthorizationException for a job, the console, or an access bound for someone else.
+     */
+    public static function requireUser(): self
+    {
+        $access = self::current();
+        if ($access === null || $access->userId !== Auth::id()) {
             throw new AuthorizationException;
         }
 

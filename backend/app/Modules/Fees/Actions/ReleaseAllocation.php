@@ -1,0 +1,77 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Fees\Actions;
+
+use App\Modules\Fees\Calculation\CalendarDay;
+use App\Modules\Fees\FeesPermission;
+use App\Modules\Fees\Models\FeeAllocation;
+use App\Modules\Fees\Models\FeePayment;
+use App\Modules\Fees\Posting\AllocationReleased;
+use App\Modules\Fees\Queries\FeeEnrolmentLocks;
+use App\Modules\Fees\Queries\Outstanding;
+use App\Modules\Ledger\Contracts\Periods;
+use App\Modules\Ledger\Contracts\Poster;
+use App\Platform\Audit\AuditWriter;
+use App\Platform\Authorization\AccessContext;
+use App\Platform\Database\Transactions;
+use App\Platform\Http\FieldError;
+use App\Platform\Tenancy\CurrentSchool;
+use App\Platform\Tenancy\SchoolClock;
+
+/**
+ * Releases one allocation of a standing payment back to the student's advance (design 3.6, 4.4 P9): C10a's cancel of
+ * a paid charge calls it, inside its own transaction or alone. A releasing row (insert-only: the same line, charge and
+ * amount, `releases_allocation_id` the allocation; released at most once, whole, by the unique index) takes the
+ * allocation out of force, dated today, by the signed-in user; P9 (`fees.allocation`, the releasing row's id,
+ * `released`) moves the money from receivable to advance on that day; `fees.allocation.released` keeps the reason.
+ * A voided payment's allocations are its void's (`fees.allocation.release.payment_voided`); one not in force, or a
+ * releasing row itself, is refused (`fees.allocation.release.not_in_force`); the reason is required.
+ *
+ * It needs the signed-in user's fees.charge.adjust (the accountant's cancel that needs no approval) or
+ * fees.cancellation.approve (the principal's approval, C10a), whose caller checks its own as well: so it is safe to
+ * call on its own, and a support session, which holds neither, never moves a paid charge back to owed.
+ *
+ * Lock order (design 5.5): the student FOR KEY SHARE, every fee enrolment of the student FOR UPDATE (step 4), the
+ * payment FOR UPDATE (step 6: the line-usage trigger locks it at the insert), then today's month (step 7) before the
+ * journal number.
+ */
+final readonly class ReleaseAllocation
+{
+    public const string AUDIT = 'fees.allocation.released';
+
+    public function __construct(private CurrentSchool $current, private SchoolClock $clock, private Periods $periods, private Poster $poster, private AuditWriter $audit) {}
+
+    public function handle(FeeAllocation $allocation, string $reason): void
+    {
+        $this->current->require();
+        // Its own check too (defence in depth): its caller checks its own (C10a: fees.cancellation.approve).
+        $userId = AccessContext::requireAny(FeesPermission::CHARGE_ADJUST, FeesPermission::CANCELLATION_APPROVE)->userId;
+        $reason = trim($reason);
+        if ($reason === '') {
+            throw new FieldError('reason', 'fees.allocation.release.reason_required');
+        }
+
+        Transactions::run(function () use ($allocation, $reason, $userId): void {
+            $line = $allocation->line()->firstOrFail();
+            FeeEnrolmentLocks::students([$line->student_id]);
+            FeeEnrolmentLocks::feeEnrolmentsOf([$line->student_id]);
+            FeeEnrolmentLocks::payments([$line->fee_payment_id]);
+            if (FeePayment::query()->whereKey($line->fee_payment_id)->whereNotNull('voided_at')->exists()) {
+                throw new FieldError('allocation', 'fees.allocation.release.payment_voided');
+            }
+            if (! Outstanding::allocationsInForce()->whereKey($allocation->id)->exists()) {
+                throw new FieldError('allocation', 'fees.allocation.release.not_in_force');
+            }
+
+            $today = CalendarDay::of($this->clock->today());
+            $this->periods->lockOpen($today);
+            $release = FeeAllocation::releasing($allocation, $today, $userId);
+
+            $description = (string) __('fees.allocation.release.journal', ['charge' => $allocation->charge->description]);
+            $this->poster->post(AllocationReleased::request($release->id, $line->student_id, $allocation->amount, $today, $description));
+            $this->audit->record(self::AUDIT, $allocation, after: ['release_id' => $release->id, 'amount' => $allocation->amount->chhetrum], reason: $reason);
+        });
+    }
+}

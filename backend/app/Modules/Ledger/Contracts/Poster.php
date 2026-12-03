@@ -49,4 +49,13 @@ interface Poster
      * no journal id. A plain read, with no lock and no transaction needed; it refuses nothing.
      */
     public function posted(string $sourceType, string $sourceId, string $sourceEvent): ?JournalRef;
+
+    /**
+     * posted() for many sources of one type and event at once (a payment's later journals, C9): the journal of each
+     * of $sourceIds that has one, by source id; those with none are left out. One plain read.
+     *
+     * @param  list<string>  $sourceIds
+     * @return array<string, JournalRef>
+     */
+    public function postedMany(string $sourceType, array $sourceIds, string $sourceEvent): array;
 }

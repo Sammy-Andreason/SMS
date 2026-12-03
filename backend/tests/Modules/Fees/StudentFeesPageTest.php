@@ -4,7 +4,11 @@ declare(strict_types=1);
 
 use App\Modules\Fees\Actions\AssignFeeHead;
 use App\Modules\Fees\Actions\SetFeePlan;
+use App\Modules\Fees\Actions\VoidPayment;
+use App\Modules\Fees\ChargeSource;
 use App\Modules\Fees\FeePlan;
+use App\Modules\Fees\Livewire\StudentFees;
+use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeeEnrolment;
 use App\Modules\Fees\Models\FeeHead;
 use App\Modules\People\Livewire\Students\Show as StudentShow;
@@ -117,4 +121,52 @@ it('lists the student\'s payments with what went to charges and what is held in 
         ->assertDontSee('Nu. 23,000.00')
         ->assertSee(__('fees.student.advance_total', ['total' => 'Nu. 6,000.00']))
         ->assertSee(__('fees.student.charges_total', ['total' => 'Nu. 0.00']));
+});
+
+it('a voided payment is struck through and holds nothing in advance', function (): void {
+    ['school' => $school, 'pema' => $pema] = FeePayments::school();
+    $standing = FeePayments::record([[$pema->student_id, 20_000]]);
+    $voided = FeePayments::record([[$pema->student_id, 5_000]], ref: 'MB-2');
+    app(VoidPayment::class)->handle($voided, 'Entered twice');
+
+    http()->get("/s/{$school->slug}/fees/students/{$pema->student_id}")->assertOk()
+        ->assertSeeHtmlInOrder(['line-through', $voided->receipt_no, __('fees.student.voided')])
+        ->assertSee(__('fees.student.advance_total', ['total' => 'Nu. 6,000.00']))
+        ->assertDontSee(__('fees.student.advance_total', ['total' => 'Nu. 11,000.00']));
+    expect($standing->voided_at)->toBeNull();
+});
+
+it('adds a charge by hand, saying so when the head is charged once', function (): void {
+    ['school' => $school, 'pema' => $pema] = FeePayments::school();
+
+    $screen = Livewire::test(StudentFees::class, ['student' => Student::query()->findOrFail($pema->student_id)]);
+    $screen->assertSee(__('fees.adhoc.add'))->call('addCharge')->assertSet('adding', true)->assertSet('chargeEnrolment', $pema->id)->assertSet('chargeDueOn', '2026-11-15');
+    $screen->set('chargeHead', FeeDues::head('DEV')->id)->assertSee(__('fees.adhoc.once_head_note'));
+    $screen->set('chargeHead', FeeDues::head('MIS')->id)->assertDontSee(__('fees.adhoc.once_head_note'))
+        // The opening balance's head is C15's own: not offered.
+        ->assertDontSeeHtml('value="'.FeeHead::query()->where('system_key', FeeHead::OPENING_BALANCE)->sole()->id.'"');
+
+    // Refusals show under their fields.
+    $screen->set('chargeAmount', 'abc')->call('saveCharge')->assertHasErrors(['chargeAmount']);
+    $screen->set('chargeAmount', '500')->set('chargeDescription', ' ')->call('saveCharge')->assertHasErrors(['chargeDescription']);
+    $screen->set('chargeDescription', 'Late fee, October')->set('chargeFrom', '2026-12')->call('saveCharge')->assertHasErrors(['chargeTo']);
+    $screen->assertSee(__('fees.adhoc.covers_both'));
+    $screen->set('chargeFrom', '')->call('saveCharge')->assertHasNoErrors();
+    $screen->assertSet('adding', false)->assertSee(__('fees.adhoc.added', ['description' => 'Late fee, October', 'amount' => 'Nu. 500.00']))
+        ->assertSee('Late fee, October');
+    expect(FeeCharge::query()->where('source', ChargeSource::AdHoc)->sole()->amount->format())->toBe('Nu. 500.00');
+
+    // The form made the charge's id: the same save sent again (a lost response) is that charge, not a second one.
+    $formId = $screen->get('chargeFormId');
+    expect(FeeCharge::query()->where('source', ChargeSource::AdHoc)->sole()->id)->toBe($formId);
+    $screen->call('saveCharge')->assertHasNoErrors();
+    expect(FeeCharge::query()->where('source', ChargeSource::AdHoc)->count())->toBe(1);
+    // A new form, a new id.
+    $screen->call('addCharge')->assertNotSet('chargeFormId', $formId);
+
+    // Without fees.charge.adjust, no Add charge.
+    ActsInSchool::signedIn($school, ActsInSchool::userWithRole($school, Role::Principal));
+    Livewire::test(StudentFees::class, ['student' => Student::query()->findOrFail($pema->student_id)])
+        ->assertDontSee(__('fees.adhoc.add'))
+        ->call('addCharge')->assertForbidden();
 });

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Fees\Actions\RenderReceipt;
 use App\Modules\Fees\Actions\ReprintReceipt;
+use App\Modules\Fees\Actions\VoidPayment;
 use App\Modules\Fees\Livewire\Payments\Index;
 use App\Modules\Fees\Livewire\Payments\Receipt;
 use App\Modules\Fees\Models\FeePayment;
@@ -36,10 +37,10 @@ afterEach(function (): void {
     ActsInSchool::none();
 });
 
-/** Voids $payment as C9 will: its three void columns in one update (the freeze trigger lets them be set once). */
+/** Voids $payment (VoidPayment), as the clerk who recorded it, the same day. */
 function plVoid(FeePayment $payment): void
 {
-    $payment->forceFill(['voided_at' => now(), 'voided_by_user_id' => $payment->recorded_by_user_id, 'void_reason' => 'Bounced cheque'])->save();
+    app(VoidPayment::class)->handle($payment, 'Bounced cheque');
 }
 
 it('searches by receipt number and journal number and strikes through voided ones', function (): void {
@@ -149,4 +150,39 @@ it('refuses a facilitator the receipt, its print route and a reprint', function 
     ActsInSchool::signedIn($school, $facilitator);
     expect(fn () => app(ReprintReceipt::class)->handle($payment))->toThrow(AuthorizationException::class);
     expect(AuditEvent::query()->where('action', ReprintReceipt::AUDIT)->count())->toBe(0);
+});
+
+it('voids a payment from its receipt page, with a reason, for whoever may', function (): void {
+    ['school' => $school, 'pema' => $pema, 'accountant' => $accountant] = FeePayments::school();
+    $payment = FeePayments::record([[$pema->student_id, 14_000]]);
+
+    // The accountant on the day it was recorded: Void asks for a reason first.
+    $screen = Livewire::test(Receipt::class, ['payment' => $payment]);
+    $screen->assertSee(__('fees.payments.receipt.void'))->call('askVoid')->assertSet('confirmingVoid', true)
+        ->assertSee(__('fees.payments.receipt.void_confirm', ['receipt' => 'RCT-2026-000001', 'amount' => 'Nu. 14,000.00']));
+    $screen->set('reason', '   ')->call('void')->assertHasErrors(['reason']);
+    $screen->assertSet('confirmingVoid', true);
+    expect($payment->refresh()->voided_at)->toBeNull();
+    $screen->set('reason', 'Entered against the wrong student')->call('void')
+        ->assertSet('confirmingVoid', false)
+        ->assertDispatched('receipt-voided', url: route('fees.payments.print', ['school' => $school, 'payment' => $payment]));
+    expect($payment->refresh()->void_reason)->toBe('Entered against the wrong student');
+
+    // Voided: the page says when, by whom and why, and offers no second void.
+    Livewire::test(Receipt::class, ['payment' => $payment])
+        ->assertSee(__('fees.payment.voided_note', ['date' => '15 Nov 2026', 'name' => $accountant->display_name, 'reason' => 'Entered against the wrong student']))
+        ->assertDontSee(__('fees.payments.receipt.void_confirm_label'))
+        // No stored PDF, but the frame shows the VOID copy, not the print view.
+        ->assertDontSee(__('fees.receipt.print_view'))
+        ->assertDontSeeHtml('wire:click="askVoid"');
+
+    // The next day only the principal is offered Void; a second void from a stale page is shown over the form.
+    $other = FeePayments::record([[$pema->student_id, 100]], ref: 'MB-2');
+    Carbon::setTestNow('2026-11-16 10:00:00');
+    Livewire::test(Receipt::class, ['payment' => $other])->assertDontSeeHtml('wire:click="askVoid"');
+    ActsInSchool::signedIn($school, ActsInSchool::userWithRole($school, Role::Principal));
+    $stale = Livewire::test(Receipt::class, ['payment' => $other])->assertSeeHtml('wire:click="askVoid"')->call('askVoid')->set('reason', 'Bounced');
+    app(VoidPayment::class)->handle($other, 'Bounced');
+    $stale->call('void')->assertHasErrors(['formError']);
+    $stale->assertSet('confirmingVoid', false);
 });

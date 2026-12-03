@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Support\Money;
 
+use App\Modules\Fees\ChargeSource;
 use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\Verify\LedgerVerifier;
@@ -56,7 +57,8 @@ final class LedgerChecker
 
     /**
      * The fee charges, checked on their own (not from the journals): no month of an enrolment and head charged twice
-     * by a plan charge, at most one once charge per enrolment and head, and no enrolment's tuition above the year's
+     * by a charge that covers months (of any source), at most one generated once charge per enrolment and head (a
+     * charge added by hand is the office's own and may repeat a head), and no enrolment's tuition above the year's
      * twelve months at the template's price.
      *
      * @return list<string>
@@ -69,8 +71,8 @@ final class LedgerChecker
         $tuition = [];
         foreach (FeeCharge::query()->with('head:id,code')->get() as $charge) {
             $key = "{$charge->enrolment_id} {$charge->head->code}";
-            if ($charge->months === null || $charge->covers_from === null || $charge->covers_to === null) {
-                $once[$key] = ($once[$key] ?? 0) + 1;
+            if ($charge->covers_from === null || $charge->covers_to === null || ($charge->months === null && $charge->source === ChargeSource::Schedule)) {
+                $once[$key] = ($once[$key] ?? 0) + ($charge->source === ChargeSource::Schedule ? 1 : 0);
             } else {
                 for ($month = $charge->covers_from; $month->lte($charge->covers_to); $month = $month->addMonth()) {
                     $months[$key][$month->format('Y-m')] = ($months[$key][$month->format('Y-m')] ?? 0) + 1;

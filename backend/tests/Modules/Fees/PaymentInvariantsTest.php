@@ -48,6 +48,8 @@ it('a recorded payment changes only its void columns and receipt file, once', fu
     // The void columns are set together, once; then they never change.
     expectViolation(fn () => $row()->update(['voided_at' => now()]), 'fee_payments_void_complete');
     $row()->update(['voided_at' => now(), 'voided_by_user_id' => $accountant->id, 'void_reason' => 'Entered twice']);
+    // Set by hand to test the trigger, with no journal reversed (VoidPayment does both): the books are left unchecked.
+    ChecksBooksAfterEach::leaveUnchecked('the void columns set by hand, with no reversal, to test the freeze trigger');
     expectViolation(fn () => $row()->update(['void_reason' => 'Another reason']), 'fee_payments_freeze');
 
     // The stored receipt, once (C8 sets it after the commit).

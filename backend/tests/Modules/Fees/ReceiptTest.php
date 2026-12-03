@@ -61,7 +61,7 @@ it('a reprint is the stored file', function (): void {
     app(RenderReceipt::class)->handle($payment);
     expect($payment->refresh()->receipt_file_id)->toBe($stored->id);
 
-    $reprint = app(ReprintReceipt::class)->handle($payment);
+    $reprint = app(ReprintReceipt::class)->handle($payment) ?? throw new LogicException('A standing payment\'s reprint is its stored file.');
     expect($reprint->id)->toBe($stored->id)
         ->and(app(FileStore::class)->contents($reprint))->toBe($bytes);
     $event = AuditEvent::query()->where('action', ReprintReceipt::AUDIT)->sole();
@@ -71,8 +71,8 @@ it('a reprint is the stored file', function (): void {
     // A payment whose render failed is rendered by its first reprint, then reprinted from the store.
     $second = FeePayments::record([[$pema->student_id, 100]], ref: 'MB-2');
     $first = app(ReprintReceipt::class)->handle($second);
-    expect($second->refresh()->receipt_file_id)->toBe($first->id)
-        ->and(app(ReprintReceipt::class)->handle($second)->id)->toBe($first->id)
+    expect($second->refresh()->receipt_file_id)->toBe($first?->id)
+        ->and(app(ReprintReceipt::class)->handle($second)?->id)->toBe($first?->id)
         ->and(AuditEvent::query()->where('action', ReprintReceipt::AUDIT)->count())->toBe(3);
     expect($school->id)->toBe($stored->school_id);
 });

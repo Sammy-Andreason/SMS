@@ -31,6 +31,7 @@ use App\Modules\People\Models\Enrolment;
 use App\Platform\Audit\AuditWriter;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Database\ConstraintMode;
+use App\Platform\Database\FormId;
 use App\Platform\Database\Transactions;
 use App\Platform\Database\Violation;
 use App\Platform\Http\FieldError;
@@ -39,6 +40,7 @@ use App\Platform\Numbering\Numbering;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
 use Carbon\CarbonImmutable;
+use Closure;
 use Illuminate\Database\QueryException;
 
 /**
@@ -57,7 +59,7 @@ use Illuminate\Database\QueryException;
  *
  * The duplicate index is the real check of a reference: one saved at the same moment by another clerk makes the
  * insert fail, answered after the rollback as DuplicateBankReference with that receipt. That answer needs the
- * savepoint, so this is never run under Transactions::flat. The entry date is the bank's date, or today's for a
+ * savepoint, so this is never run under Transactions::flat. The form id's idempotency is Platform\Database\FormId. The entry date is the bank's date, or today's for a
  * closed month when the clerk asks (lockEntryMonth(), D19).
  */
 final readonly class RecordPayment
@@ -106,14 +108,9 @@ final readonly class RecordPayment
                 // Voided meanwhile: the number is free again, so the clerk saves once more.
                 throw $first === null ? new FieldError('bank_ref', 'fees.payment.reference_freed') : DuplicateBankReference::of($first);
             }
-            // The id is unique twice over: the key, and the tenant's (school_id, id) that tenantForeign() points at.
-            // Within one school either may be the one the insert meets first.
-            if (Violation::is($e, 'fee_payments_pkey', 'fee_payments_school_id_id_unique')) {
-                // Another payload under this id (the same one is found under the locks), or another school's id.
-                return self::same($payment) ?? throw new FieldError('form', 'fees.payment.id_invalid');
-            }
 
-            throw $e;
+            // The id taken meanwhile: the same payload is that payment; another, or another school's id, is refused.
+            return FormId::answer($e, FeePayment::query(), $payment->id, self::sameAs($payment), new FieldError('form', 'fees.payment.changed'), new FieldError('form', 'fees.payment.id_invalid')) ?? throw $e;
         }
     }
 
@@ -291,12 +288,16 @@ final readonly class RecordPayment
 
     /**
      * The payment already recorded under the id when its payload hash matches (a double submit); one under the id
-     * with another payload is refused (`form`, `fees.payment.changed`); null when there is none.
+     * with another payload is refused (`form`, `fees.payment.changed`); null when there is none (FormId).
      */
     private static function same(CheckedPayment $payment): ?FeePayment
     {
-        $existing = FeePayment::query()->find($payment->id);
+        return FormId::find(FeePayment::query(), $payment->id, self::sameAs($payment), new FieldError('form', 'fees.payment.changed'));
+    }
 
-        return $existing === null || $existing->payload_hash === $payment->hash() ? $existing : throw new FieldError('form', 'fees.payment.changed');
+    /** @return Closure(FeePayment): bool whether a payment saved under the id is $payment's submission */
+    private static function sameAs(CheckedPayment $payment): Closure
+    {
+        return fn (FeePayment $existing): bool => $existing->payload_hash === $payment->hash();
     }
 }
