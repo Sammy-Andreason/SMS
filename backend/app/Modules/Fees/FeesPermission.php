@@ -49,6 +49,9 @@ final class FeesPermission
     /** Deciding a concession (design 6.3, D11): the principal's, never the maker's. */
     public const string CONCESSION_APPROVE = 'fees.concession.approve';
 
+    /** Overdue SMS reminders (design 6.1, D30; C13): the Reminders screen and its settings. The accountant's. */
+    public const string REMINDER_MANAGE = 'fees.reminder.manage';
+
     /**
      * Every Fees approve permission (design 6.3). The Fees approvals screens are routed under the concessions' one:
      * a guard rail (ScreenPermissionsTest) holds that every role granted one of them is granted them all, so a grants

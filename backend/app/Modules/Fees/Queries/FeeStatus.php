@@ -33,7 +33,7 @@ use Illuminate\Support\Facades\DB;
  * the whole school with no status or plan filter, a reconciliation under the total gives other years' outstanding and
  * the advance of students not enrolled that year beside the books' totals, so the year and the rest are the books.
  * Overdue is ChargeStatus's rule in SQL: owed above nothing on a charge whose due day plus the grace days
- * (`fees.grace_days`, D4) is before today.
+ * (`fees.grace_days`, D4) is before today (Outstanding::overdue(), shared with the reminders).
  */
 final class FeeStatus
 {
@@ -149,10 +149,11 @@ final class FeeStatus
     private static function perEnrolment(string $yearId, CarbonImmutable $today, int $grace): QueryBuilder
     {
         $charges = FeeCharge::query()->select('fee_charges.id')->whereIn('fee_charges.enrolment_id', Enrolment::query()->select('id')->where('academic_year_id', $yearId));
+        $overdue = Outstanding::overdue('f', $grace, $today);
 
         return DB::query()->fromSub(Outstanding::chargeFigures($charges)->addSelect('fee_charges.enrolment_id', 'fee_charges.amount', 'fee_charges.due_on'), 'f')
             ->selectRaw('f.enrolment_id, sum(f.amount - f.cancelled) as charged, sum(f.conceded) as concessions, sum(f.written_off) as written_off, sum(f.allocated) as paid, sum(f.owed) as outstanding')
-            ->selectRaw('sum(case when f.owed > 0 and f.due_on + ?::int < ?::date then f.owed else 0 end) as overdue', [$grace, $today->toDateString()])
+            ->selectRaw('sum(case when f.owed > 0 and '.$overdue[0].' then f.owed else 0 end) as overdue', $overdue[1])
             ->groupBy('f.enrolment_id');
     }
 

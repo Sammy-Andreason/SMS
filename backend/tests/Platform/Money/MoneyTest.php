@@ -127,7 +127,14 @@ it('formats and parses ngultrum', function (): void {
         ->and(Money::ngultrum(14_000)->formatPlain())->toBe('14000.00')
         ->and(Money::chhetrum(-5)->formatPlain())->toBe('-0.05')
         ->and(Money::chhetrum(-1)->format())->toBe('-Nu. 0.01')
-        ->and(Money::chhetrum(PHP_INT_MIN)->formatPlain())->toBe('-92233720368547758.08');
+        ->and(Money::chhetrum(PHP_INT_MIN)->formatPlain())->toBe('-92233720368547758.08')
+        // Short, for an SMS (C13 simplify #11): grouped, no symbol, the chhetrum only when there are some.
+        ->and(Money::ngultrum(14_000)->formatShort())->toBe('14,000')
+        ->and(Money::chhetrum(1_400_050)->formatShort())->toBe('14,000.50')
+        ->and(Money::chhetrum(1_234_567_805)->formatShort())->toBe('12,345,678.05')
+        ->and(Money::chhetrum(5)->formatShort())->toBe('0.05')
+        ->and(Money::zero()->formatShort())->toBe('0')
+        ->and(Money::chhetrum(-1_400_000)->formatShort())->toBe('-14,000');
 
     expect(Money::parse('14000')->chhetrum)->toBe(1_400_000)
         ->and(Money::parse('14,000')->chhetrum)->toBe(1_400_000)

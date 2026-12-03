@@ -133,8 +133,10 @@ final readonly class ModuleManifest
                 throw new InvalidArgumentException("Module [{$key}] settings must be keyed \"{$key}.<name>\" with a definition each.");
             }
             $definition = SettingDefinition::fromArray($name, $data);
-            if ($definition->permission !== null && ! isset($permissions[$definition->permission]) && ! isset(PermissionRegistry::PLATFORM_PERMISSIONS[$definition->permission])) {
-                throw new InvalidArgumentException("Module [{$key}] setting [{$name}] names [{$definition->permission}], neither its own permission nor a Platform one.");
+            foreach ($definition->permissions as $permission) {
+                if (! isset($permissions[$permission]) && ! isset(PermissionRegistry::PLATFORM_PERMISSIONS[$permission])) {
+                    throw new InvalidArgumentException("Module [{$key}] setting [{$name}] names [{$permission}], neither its own permission nor a Platform one.");
+                }
             }
             $settings[$name] = $definition;
         }

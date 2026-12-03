@@ -80,7 +80,7 @@ final class StudentStatement
             $payment = $line->payment;
             $entries[] = StatementEntry::credit($payment->entry_date, 'payment', (string) __('fees.statement.row.payment', ['receipt' => $payment->receipt_no]), $payment->receipt_no, $line->amount, $line->id);
             if ($payment->voided_at !== null) {
-                $entries[] = StatementEntry::debit($voidDays[$payment->id] ?? self::voidedOn('fees.payment', $payment->id, $payment->voided_at), 'payment_voided', (string) __('fees.statement.row.payment_voided', ['receipt' => $payment->receipt_no]), $payment->receipt_no, $line->amount, $line->id);
+                $entries[] = StatementEntry::debit($voidDays[$payment->id] ?? self::voidedOn(PaymentRecorded::SOURCE_TYPE, $payment->id, $payment->voided_at), 'payment_voided', (string) __('fees.statement.row.payment_voided', ['receipt' => $payment->receipt_no]), $payment->receipt_no, $line->amount, $line->id);
             }
         }
 
@@ -92,7 +92,7 @@ final class StudentStatement
             if ($refund->paid_on !== null) {
                 $entries[] = StatementEntry::debit($refund->paid_on, 'refund_paid', (string) __('fees.statement.row.refund_paid', ['voucher' => (string) $refund->voucher_no]), $refund->voucher_no, $refund->amount, $refund->id);
                 if ($refund->status === RefundStatus::Void) {
-                    $entries[] = StatementEntry::credit($refundVoidDays[$refund->id] ?? self::voidedOn('fees.refund', $refund->id, $refund->voided_at ?? $clock->now()), 'refund_voided', (string) __('fees.statement.row.refund_voided', ['voucher' => (string) $refund->voucher_no]), $refund->voucher_no, $refund->amount, $refund->id);
+                    $entries[] = StatementEntry::credit($refundVoidDays[$refund->id] ?? self::voidedOn(RefundPaid::SOURCE_TYPE, $refund->id, $refund->voided_at ?? $clock->now()), 'refund_voided', (string) __('fees.statement.row.refund_voided', ['voucher' => (string) $refund->voucher_no]), $refund->voucher_no, $refund->amount, $refund->id);
                 }
             } elseif (in_array($refund->status, [RefundStatus::Submitted, RefundStatus::Approved], true)) {
                 $day = $clock->local($refund->submitted_at ?? $clock->now());

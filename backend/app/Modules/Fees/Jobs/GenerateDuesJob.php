@@ -10,8 +10,8 @@ use App\Modules\Fees\Queries\DuesScope;
 use App\Modules\Fees\Support\GenerateResult;
 use App\Modules\Fees\Support\GenerateTally;
 use App\Platform\Audit\AuditWriter;
-use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Tenancy\CurrentSchool;
+use App\Platform\Tenancy\Jobs\DailyRun;
 use App\Platform\Tenancy\Jobs\SchoolJob;
 use App\Platform\Tenancy\Models\School;
 use App\Platform\Tenancy\SchoolClock;
@@ -77,7 +77,7 @@ final class GenerateDuesJob extends SchoolJob
         $clock = app(SchoolClock::class);
 
         return $clock->local($clock->now())->hour >= self::HOUR
-            && ! AuditEvent::query()->where('action', self::AUDIT)->where('after->as_of', $clock->today()->toDateString())->exists();
+            && ! DailyRun::doneOn(self::AUDIT, $clock->today());
     }
 
     public function handle(GenerateDues $generate, SchoolClock $clock, AuditWriter $audit): void

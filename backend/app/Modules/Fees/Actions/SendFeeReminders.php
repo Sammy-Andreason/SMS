@@ -1,0 +1,190 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Fees\Actions;
+
+use App\Modules\Fees\Calculation\ReminderSchedule;
+use App\Modules\Fees\Models\FeeReminder;
+use App\Modules\Fees\Queries\FeeEnrolmentLocks;
+use App\Modules\Fees\Queries\ReminderClaims;
+use App\Modules\Fees\Queries\StudentsInArrears;
+use App\Modules\Fees\ReminderOutcome;
+use App\Modules\Fees\Support\ReminderDue;
+use App\Modules\Fees\Support\ReminderRecipient;
+use App\Modules\Fees\Support\ReminderSettings;
+use App\Modules\Fees\Support\ReminderText;
+use App\Modules\People\Models\Student;
+use App\Platform\Audit\AuditWriter;
+use App\Platform\Database\Transactions;
+use App\Platform\Money\Money;
+use App\Platform\Notifications\Notifier;
+use App\Platform\Notifications\Recipient;
+use App\Platform\Notifications\SmsCapReached;
+use App\Platform\Settings\PlatformSettings;
+use App\Platform\Settings\Settings;
+use Carbon\CarbonImmutable;
+use Closure;
+use Throwable;
+
+/**
+ * The day's overdue reminders (design 9.2, D30, D31; C13), run by SendFeeRemindersJob. Every student in arrears
+ * (StudentsInArrears, read now: those waiting to be settled left out) owed a step today (ReminderSchedule: the last
+ * step reached, not taken since its day for the same oldest due day, and not within ReminderSettings::MIN_GAP_DAYS of
+ * the last SMS sent) is sent one SMS, through the Notifier, to the guardian ReminderRecipient names, with the
+ * school's text (ReminderText: the first name and the amount, nothing more). One student at a time, in student id
+ * order, each in its own transaction: the student's claim (ReminderClaims) first, then the student's arrears and
+ * reminders read again (paid meanwhile, or written by another run: nothing), the student FOR KEY SHARE (the row's
+ * foreign key), the send and the `fee_reminders` row. So two runs at once, or a second the same day, send nothing
+ * twice.
+ *
+ * At the school's SMS cap (D31) the Notifier writes a `skipped_cap` delivery and throws SmsCapReached: it is caught
+ * inside the student's transaction, the `skipped_cap` reminder written there naming that delivery, and the
+ * transaction commits, so neither is lost (SmsCapReached; carry 7); then the run stops for the day, and Needs
+ * attention lists it (NeedsAttention::capStopped()). A send that fails with any other error is recorded `failed` (no
+ * delivery), and its step is owed again the next run. Any other error with one student (review M2) rolls that
+ * student's transaction back, is reported and counted `failed`, and the run goes on: one bad row never stops the
+ * school's reminders.
+ *
+ * Writes one `fees.reminder.run` audit event with the counts (design 6.4: counts, not one per SMS), which is also the
+ * day's "done" mark (SendFeeRemindersJob::isDue). Switched off (`fees.reminders.enabled`), it does nothing. A job's
+ * Action: there is no person to check a permission of (the settings are SaveReminderSettings').
+ */
+final readonly class SendFeeReminders
+{
+    public const string AUDIT = 'fees.reminder.run';
+
+    public function __construct(
+        private Notifier $notifier,
+        private ReminderSettings $reminders,
+        private Settings $settings,
+        private AuditWriter $audit,
+    ) {}
+
+    /**
+     * $progress, when given, is told the counts after each student (the job keeps them for a timeout's audit).
+     *
+     * @param  (Closure(array<string, mixed>): void)|null  $progress
+     * @return array{enabled: bool, as_of: string, in_arrears: int, due: int, sent: int, skipped_no_phone: int, skipped_cap: int, failed: int, already: int, stopped_at_cap: bool}
+     */
+    public function handle(CarbonImmutable $today, ?Closure $progress = null): array
+    {
+        $counts = ['enabled' => $this->reminders->enabled(), 'as_of' => $today->toDateString(), 'in_arrears' => 0, 'due' => 0, 'sent' => 0, 'skipped_no_phone' => 0, 'skipped_cap' => 0, 'failed' => 0, 'already' => 0, 'stopped_at_cap' => false];
+        if (! $counts['enabled']) {
+            return $counts;
+        }
+
+        $arrears = StudentsInArrears::withReminders($today);
+        $due = $this->due($today, $arrears);
+        $counts['in_arrears'] = count($arrears);
+        $counts['due'] = count($due);
+
+        foreach ($due as $one) {
+            try {
+                $outcome = $this->remind($one->studentId, $today);
+            } catch (Throwable $e) {
+                report($e);
+                $outcome = ReminderOutcome::Failed;
+            }
+            $counts[$outcome === null ? 'already' : $outcome->value]++;
+            if ($progress !== null) {
+                $progress($counts);
+            }
+            if ($outcome === ReminderOutcome::SkippedCap) {
+                $counts['stopped_at_cap'] = true;
+
+                break;
+            }
+        }
+
+        $this->audit->record(self::AUDIT, after: $counts);
+
+        return $counts;
+    }
+
+    /**
+     * Who is owed a reminder on $today, and which step: the preview's list and the run's (the Reminders screen shows
+     * it). Those with a reminder written today already are not.
+     *
+     * @param  array<string, array{amount: Money, since: CarbonImmutable, lastTaken: CarbonImmutable|null, lastSent: CarbonImmutable|null, doneToday: bool}>|null  $arrears  StudentsInArrears::withReminders($today), when read already
+     * @return list<ReminderDue>
+     */
+    public function due(CarbonImmutable $today, ?array $arrears = null): array
+    {
+        $today = CarbonImmutable::parse($today->toDateString());
+        $arrears ??= StudentsInArrears::withReminders($today);
+        if ($arrears === []) {
+            return [];
+        }
+
+        $days = $this->reminders->days();
+        $repeat = $this->reminders->repeatDays();
+        $due = [];
+        foreach ($arrears as $studentId => $owed) {
+            if ($owed['doneToday']) {
+                continue;
+            }
+            $step = ReminderSchedule::stepDue($owed['since'], $today, $days, $repeat, $owed['lastTaken'], $owed['lastSent'], ReminderSettings::MIN_GAP_DAYS);
+            if ($step !== null) {
+                $due[] = new ReminderDue((string) $studentId, $step, $owed['amount'], $owed['since']);
+            }
+        }
+
+        return $due;
+    }
+
+    /** The text $one's reminder is sent with today. */
+    public function text(ReminderDue $one, string $firstName, CarbonImmutable $today): string
+    {
+        return ReminderText::render($this->reminders->template(), $one->amount, $firstName, $one->since, $today, $this->settings->string(PlatformSettings::SHORT_NAME));
+    }
+
+    /** One student's reminder in its own transaction: what it came to, or null when it was not owed after all. */
+    private function remind(string $studentId, CarbonImmutable $today): ?ReminderOutcome
+    {
+        return Transactions::run(function () use ($studentId, $today): ?ReminderOutcome {
+            ReminderClaims::claim($studentId, $today);
+            // Read again under the claim: paid, a request made, or written by another run, since the list was read.
+            $one = $this->due($today, StudentsInArrears::withReminders($today, [$studentId]))[0] ?? null;
+            if ($one === null) {
+                return null;
+            }
+            FeeEnrolmentLocks::students([$studentId]);
+            $student = Student::query()->findOrFail($studentId);
+            $guardian = ReminderRecipient::forStudents([$studentId])[$studentId] ?? null;
+
+            $delivery = null;
+            $guardianId = null;
+            if ($guardian === null || $guardian->phone === null) {
+                $outcome = ReminderOutcome::SkippedNoPhone;
+            } else {
+                $guardianId = $guardian->id;
+                try {
+                    $delivery = $this->notifier->send('fees.overdue_reminder', new Recipient('guardian', $guardian->id, $guardian->phone), $this->text($one, $student->first_name, $today))->id;
+                    $outcome = ReminderOutcome::Sent;
+                } catch (SmsCapReached $e) {
+                    // Inside the transaction, which then commits: the skipped delivery is kept, named by its reminder.
+                    $delivery = $e->delivery->id;
+                    $outcome = ReminderOutcome::SkippedCap;
+                } catch (Throwable $e) {
+                    // The Notifier's own transaction (a savepoint) rolled back: nothing was queued or metered.
+                    report($e);
+                    $outcome = ReminderOutcome::Failed;
+                }
+            }
+
+            FeeReminder::query()->create([
+                'student_id' => $studentId,
+                'guardian_id' => $guardianId,
+                'reminder_date' => $today->toDateString(),
+                'step' => $one->step,
+                'overdue_amount' => $one->amount,
+                'oldest_due_on' => $one->since->toDateString(),
+                'outcome' => $outcome,
+                'delivery_id' => $delivery,
+            ]);
+
+            return $outcome;
+        });
+    }
+}

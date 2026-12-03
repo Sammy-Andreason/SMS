@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Fees\Queries;
 
+use App\Modules\Fees\Actions\SendFeeReminders;
 use App\Modules\Fees\AdjustmentKind;
 use App\Modules\Fees\AdjustmentRequestStatus;
 use App\Modules\Fees\Calculation\LeaverSettlement;
@@ -11,9 +12,12 @@ use App\Modules\Fees\ChargeSource;
 use App\Modules\Fees\FeeBasis;
 use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeeEnrolment;
+use App\Modules\Fees\Models\FeeReminder;
+use App\Modules\Fees\ReminderOutcome;
 use App\Modules\People\EnrolmentStatus;
 use App\Modules\People\Models\Enrolment;
 use App\Modules\School\AcademicYearStatus;
+use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Money\Money;
 use App\Platform\Tenancy\SchoolClock;
 use Carbon\CarbonImmutable;
@@ -42,8 +46,11 @@ use Illuminate\Database\Query\Builder as QueryBuilder;
  *   owed, with what they hold: ApplyAdvance would use it.
  *
  * The leaver kinds never read a once charge (per year, on admission: D21). A class correction lists any charge from
- * the schedule, a once charge priced by class included: its price is the class's too (ruling C11-R3). C13 adds
- * "reminders stopped by the SMS cap".
+ * the schedule, a once charge priced by class included: its price is the class's too (ruling C11-R3).
+ *
+ * - capStopped() (C13): the students the latest reminder run of the month was stopped at by the school's SMS cap
+ *   (D31: the `skipped_cap` reminder it wrote where it stopped), until a later run is not stopped (the owner raised
+ *   the cap) or the month turns; its one action is the reminders log.
  */
 final class NeedsAttention
 {
@@ -58,16 +65,19 @@ final class NeedsAttention
         'class' => ['route' => 'fees.attention.class', 'tab' => 'fees.attention.tabs.class', 'about' => 'fees.attention.about.class', 'home' => 'fees.attention.home.class'],
         'plan' => ['route' => 'fees.attention.plan', 'tab' => 'fees.attention.tabs.plan', 'about' => 'fees.attention.about.plan', 'home' => 'fees.attention.home.plan'],
         'advance' => ['route' => 'fees.attention.advance', 'tab' => 'fees.attention.tabs.advance', 'about' => 'fees.attention.about.advance', 'home' => 'fees.attention.home.advance'],
+        'cap' => ['route' => 'fees.attention.cap', 'tab' => 'fees.attention.tabs.cap', 'about' => 'fees.attention.about.cap', 'home' => 'fees.attention.home.cap'],
     ];
 
     /**
-     * The fee enrolments of leavers with something to settle.
+     * The fee enrolments of leavers with something to settle; with $studentIds, only theirs.
      *
+     * @param  list<string>|null  $studentIds
      * @return list<string>
      */
-    public static function leavers(): array
+    public static function leavers(?array $studentIds = null): array
     {
         $candidates = FeeEnrolment::query()->whereHas('enrolment', fn (Builder $enrolment) => $enrolment->where('status', EnrolmentStatus::Left)
+            ->when($studentIds !== null, fn (Builder $theirs) => $theirs->whereIn('student_id', $studentIds ?? []))
             ->whereExists(fn (QueryBuilder $later) => $later->selectRaw('1')->from('fee_charges')
                 ->whereColumn('fee_charges.enrolment_id', 'enrolments.id')
                 ->whereIn('fee_charges.basis', [FeeBasis::Plan->value, FeeBasis::AdHoc->value])
@@ -124,13 +134,16 @@ final class NeedsAttention
     }
 
     /**
-     * The fee enrolments of students re-admitted before being settled with months away to cancel.
+     * The fee enrolments of students re-admitted before being settled with months away to cancel; with $studentIds,
+     * only theirs.
      *
+     * @param  list<string>|null  $studentIds
      * @return array<string, list<array{left: CarbonImmutable, from: CarbonImmutable, back: CarbonImmutable}>> fee enrolment id => each gap with months to settle
      */
-    public static function away(): array
+    public static function away(?array $studentIds = null): array
     {
         $candidates = FeeEnrolment::query()->whereHas('enrolment', fn (Builder $enrolment) => $enrolment->whereIn('status', [EnrolmentStatus::Active, EnrolmentStatus::Left])
+            ->when($studentIds !== null, fn (Builder $theirs) => $theirs->whereIn('student_id', $studentIds ?? []))
             ->whereExists(fn (QueryBuilder $gap) => $gap->selectRaw('1')->from('enrolment_placements as p1')->join('enrolment_placements as p2', 'p2.enrolment_id', '=', 'p1.enrolment_id')
                 ->whereColumn('p1.enrolment_id', 'enrolments.id')->whereRaw("p2.starts_on >= date_trunc('month', p1.ends_on) + interval '2 months'")))
             ->with('enrolment.placements')->orderBy('id')->get();
@@ -154,6 +167,25 @@ final class NeedsAttention
         }
 
         return $away;
+    }
+
+    /**
+     * The students waiting to be settled (C13 review I2, ruled on the owner's behalf): those leavers() or away()
+     * lists, whose charges a settlement is about to cancel in part, so they are sent no overdue reminder until it is
+     * done. With $studentIds, only among those.
+     *
+     * @param  list<string>|null  $studentIds
+     * @return list<string> student ids
+     */
+    public static function awaitingSettlement(?array $studentIds = null): array
+    {
+        $feeEnrolments = [...self::leavers($studentIds), ...array_map(strval(...), array_keys(self::away($studentIds)))];
+        if ($feeEnrolments === []) {
+            return [];
+        }
+
+        return array_values(array_unique(Enrolment::query()->whereIn('id', FeeEnrolment::query()->whereIn('id', $feeEnrolments)->select('enrolment_id'))
+            ->get(['student_id'])->map(fn (Enrolment $enrolment): string => $enrolment->student_id)->all()));
     }
 
     /**
@@ -211,6 +243,26 @@ final class NeedsAttention
     }
 
     /**
+     * The students the school's SMS cap stopped the latest reminder run at (review M5): the `skipped_cap` reminders of
+     * that run's day, while the latest run of the school's month stopped at the cap; nothing once a later run did not
+     * (the cap raised, or nobody owed a step), or before this month's first run.
+     *
+     * @return Builder<FeeReminder>
+     */
+    public static function capStopped(): Builder
+    {
+        $last = AuditEvent::query()->where('action', SendFeeReminders::AUDIT)
+            ->where('after->as_of', '>=', app(SchoolClock::class)->today()->startOfMonth()->toDateString())
+            ->orderByDesc('after->as_of')->orderByDesc('id')->first();
+        $after = $last === null ? [] : ($last->after ?? []);
+        $stopped = ($after['stopped_at_cap'] ?? false) === true && is_string($after['as_of'] ?? null);
+
+        $skipped = FeeReminder::query()->where('fee_reminders.outcome', ReminderOutcome::SkippedCap);
+
+        return $stopped ? $skipped->where('fee_reminders.reminder_date', $after['as_of']) : $skipped->whereRaw('false');
+    }
+
+    /**
      * How many rows each kind lists now (the accountant's home, C11 carry, C12): the lists as their tabs read them.
      * leavers() walks only the leavers with a charge past their leaving month (C11 simplify #1); index or narrow it if
      * a school's past leavers grow many.
@@ -221,7 +273,7 @@ final class NeedsAttention
      * @param  array<string, mixed>|null  $away
      * @param  array<string, mixed>|null  $readmitted
      * @param  array<string, Money>|null  $advance
-     * @return array{leavers: int, away: int, readmitted: int, class: int, plan: int, advance: int}
+     * @return array{leavers: int, away: int, readmitted: int, class: int, plan: int, advance: int, cap: int}
      */
     public static function counts(?array $leavers = null, ?array $away = null, ?array $readmitted = null, ?array $advance = null): array
     {
@@ -232,6 +284,7 @@ final class NeedsAttention
             'class' => self::classCorrections()->count(),
             'plan' => self::defaultPlans()->count(),
             'advance' => count($advance ?? self::advance()),
+            'cap' => self::capStopped()->count(),
         ];
     }
 }

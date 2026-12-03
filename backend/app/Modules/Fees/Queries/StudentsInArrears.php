@@ -1,0 +1,111 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Fees\Queries;
+
+use App\Modules\Fees\AdjustmentRequestStatus;
+use App\Modules\Fees\ChargeSource;
+use App\Modules\Fees\ReminderOutcome;
+use App\Modules\Fees\Support\ReminderSettings;
+use App\Platform\Money\Money;
+use App\Platform\Settings\Settings;
+use Carbon\CarbonImmutable;
+use Illuminate\Database\Query\Builder as QueryBuilder;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * The students in arrears for the overdue reminders (design 9.2, D30; C13), read when asked, so a payment recorded
+ * that morning is seen: each with what is overdue and the oldest overdue charge's due day, which the steps count
+ * from.
+ *
+ * Overdue is fee status's rule (C12 carry; ChargeStatus, and Outstanding::overdue(), the one SQL of it, with the same
+ * grace days): owed above nothing on a charge whose due day plus the grace days is before today, owed being
+ * Outstanding::owed()'s one statement. Unlike fee status, three things are left out:
+ *
+ * - a charge with a cancellation or write-off request waiting for the principal (design 9.2, plan N3: it may not be
+ *   owed at all);
+ * - unless the school asked for them (`fees.opening_arrears_reminders`, D53), an opening balance's charge (C15);
+ * - a student waiting to be settled (NeedsAttention::awaitingSettlement(): a leaver to settle, or months away to
+ *   settle; review I2, ruled on the owner's behalf), whose charges the settlement will cancel in part. Once settled,
+ *   what is still owed for the months attended is reminded.
+ *
+ * RemindersTest pins the rule against ChargeStatus.
+ */
+final class StudentsInArrears
+{
+    /**
+     * In student id order; with $studentIds, only theirs.
+     *
+     * @param  list<string>|null  $studentIds
+     * @return array<string, array{amount: Money, since: CarbonImmutable}> student id => what is overdue, and since when
+     */
+    public static function on(CarbonImmutable $today, ?array $studentIds = null): array
+    {
+        return array_map(fn (array $row): array => ['amount' => $row['amount'], 'since' => $row['since']], self::withReminders($today, $studentIds));
+    }
+
+    /**
+     * on(), each with what its reminders so far say (the sender's and the preview's one read, review M7: the reminders
+     * are read only for these students, by the unique index): the day of the last reminder that took a step for
+     * this oldest due day, the day of the last SMS sent for any charge, and whether a reminder was written today.
+     *
+     * @param  list<string>|null  $studentIds
+     * @return array<string, array{amount: Money, since: CarbonImmutable, lastTaken: CarbonImmutable|null, lastSent: CarbonImmutable|null, doneToday: bool}>
+     */
+    public static function withReminders(CarbonImmutable $today, ?array $studentIds = null): array
+    {
+        $taking = array_map(fn (ReminderOutcome $outcome): string => $outcome->value, ReminderOutcome::taking());
+        $marks = implode(', ', array_fill(0, count($taking), '?'));
+        $day = $today->toDateString();
+
+        $rows = DB::query()->fromSub(self::arrears($today, $studentIds), 'a')
+            ->selectRaw('a.student_id, a.amount, a.since')
+            ->selectRaw("(select max(r.reminder_date)::text from fee_reminders r where r.student_id = a.student_id and r.oldest_due_on = a.since::date and r.outcome in ({$marks})) as last_taken", $taking)
+            ->selectRaw('(select max(r.reminder_date)::text from fee_reminders r where r.student_id = a.student_id and r.outcome = ?) as last_sent', [ReminderOutcome::Sent->value])
+            ->selectRaw('exists (select 1 from fee_reminders r where r.student_id = a.student_id and r.reminder_date = ?) as done_today', [$day])
+            ->orderBy('a.student_id')->get();
+
+        $waiting = $rows->isEmpty() ? [] : array_flip(NeedsAttention::awaitingSettlement($studentIds));
+        $arrears = [];
+        foreach ($rows as $row) {
+            /** @var object{student_id: string, amount: int|string, since: string, last_taken: string|null, last_sent: string|null, done_today: bool} $row */
+            if (isset($waiting[$row->student_id])) {
+                continue;
+            }
+            $arrears[$row->student_id] = [
+                'amount' => Money::chhetrum((int) $row->amount),
+                'since' => CarbonImmutable::parse($row->since),
+                'lastTaken' => $row->last_taken === null ? null : CarbonImmutable::parse($row->last_taken),
+                'lastSent' => $row->last_sent === null ? null : CarbonImmutable::parse($row->last_sent),
+                'doneToday' => $row->done_today,
+            ];
+        }
+
+        return $arrears;
+    }
+
+    /**
+     * What each student owes overdue, and since when (`student_id`, `amount`, `since`), the exclusions applied but
+     * those waiting to be settled.
+     *
+     * @param  list<string>|null  $studentIds
+     */
+    private static function arrears(CarbonImmutable $today, ?array $studentIds): QueryBuilder
+    {
+        $opening = app(ReminderSettings::class)->openingArrears();
+        [$overdue, $bindings] = Outstanding::overdue('fee_charges', app(Settings::class)->int('fees.grace_days'), $today);
+
+        $charges = Outstanding::owed($studentIds)->addSelect('fee_charges.student_id', 'fee_charges.due_on')
+            ->when($studentIds !== null, fn ($rows) => $rows->whereIn('fee_charges.student_id', $studentIds ?? []))
+            ->whereRaw($overdue, $bindings)
+            ->whereNotExists(fn (QueryBuilder $request) => $request->selectRaw('1')->from('fee_adjustment_requests')
+                ->whereColumn('fee_adjustment_requests.fee_charge_id', 'fee_charges.id')
+                ->where('fee_adjustment_requests.status', AdjustmentRequestStatus::Submitted->value))
+            ->when(! $opening, fn ($rows) => $rows->where('fee_charges.source', '!=', ChargeSource::Opening->value));
+
+        return DB::query()->fromSub($charges, 'o')->where('owed', '>', 0)
+            ->selectRaw('student_id, sum(owed)::bigint as amount, min(due_on)::text as since')
+            ->groupBy('student_id');
+    }
+}

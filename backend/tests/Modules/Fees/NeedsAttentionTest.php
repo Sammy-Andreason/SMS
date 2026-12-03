@@ -755,7 +755,7 @@ it('the accountant\'s home shows how many rows each Needs attention tab lists (C
     FeeDues::generate($pema, '2026-03-01');
     FeePayments::record([[$pema->student_id, 28_000]]);
     // Pema is still on the default plan; nothing else is listed.
-    expect(Worklist::counts())->toBe(['leavers' => 0, 'away' => 0, 'readmitted' => 0, 'class' => 0, 'plan' => 1, 'advance' => 0]);
+    expect(Worklist::counts())->toBe(['leavers' => 0, 'away' => 0, 'readmitted' => 0, 'class' => 0, 'plan' => 1, 'advance' => 0, 'cap' => 0]);
     ActsInSchool::none();
 
     http()->actingAs($accountant, 'web')->get("/s/{$school->slug}")->assertOk()

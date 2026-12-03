@@ -13,6 +13,8 @@ use App\Modules\Fees\Livewire\FeeStatus;
 use App\Modules\Fees\Livewire\NeedsAttention;
 use App\Modules\Fees\Livewire\Payments;
 use App\Modules\Fees\Livewire\Refunds;
+use App\Modules\Fees\Livewire\Reminders;
+use App\Modules\Fees\Livewire\RemindersLog;
 use App\Modules\Fees\Livewire\Schedule;
 use App\Modules\Fees\Livewire\StartFees;
 use App\Modules\Fees\Livewire\StudentFees;
@@ -94,7 +96,8 @@ Route::prefix('fees')->name('fees.')->middleware(['can:fees.refund.request', 'mo
 });
 
 // The Needs attention worklist (design 7.1, 4.3; C11): leavers to settle, re-admitted students' months to re-issue,
-// class corrections, enrolments on the default plan and advance to apply, each with its action (fees.charge.adjust).
+// class corrections, enrolments on the default plan, advance to apply and reminders the SMS cap stopped (C13), each
+// with its action (fees.charge.adjust).
 Route::prefix('fees')->name('fees.')->middleware(['can:fees.charge.adjust', 'module:fees'])->group(function (): void {
     Route::livewire('/attention', NeedsAttention\Leavers::class)->name('attention');
     Route::livewire('/attention/away', NeedsAttention\Away::class)->name('attention.away');
@@ -102,4 +105,13 @@ Route::prefix('fees')->name('fees.')->middleware(['can:fees.charge.adjust', 'mod
     Route::livewire('/attention/class', NeedsAttention\ClassCorrections::class)->name('attention.class');
     Route::livewire('/attention/plan', NeedsAttention\DefaultPlans::class)->name('attention.plan');
     Route::livewire('/attention/advance', NeedsAttention\Advance::class)->name('attention.advance');
+    Route::livewire('/attention/cap', NeedsAttention\CapStopped::class)->name('attention.cap');
+});
+
+// Overdue SMS reminders (design 7.1, 9.2; C13): the settings with today's preview and this month's SMS against the
+// cap, and the log. The accountant's (fees.reminder.manage); the settings also take settings.money.manage, whose
+// holders have no screen for them yet (SaveReminderSettings).
+Route::prefix('fees')->name('fees.')->middleware(['can:fees.reminder.manage', 'module:fees'])->group(function (): void {
+    Route::livewire('/reminders', Reminders::class)->name('reminders');
+    Route::livewire('/reminders/log', RemindersLog::class)->name('reminders.log');
 });

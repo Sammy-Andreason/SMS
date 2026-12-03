@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Fees\Jobs\GenerateDuesJob;
+use App\Modules\Fees\Jobs\SendFeeRemindersJob;
 use App\Modules\Ledger\Jobs\EnsureNextFiscalYear;
 use App\Modules\Ledger\Jobs\VerifyLedgerJob;
 use App\Modules\People\Console\ExpireStudentImportsCommand;
@@ -27,3 +28,6 @@ Schedule::call(fn (): int => ForEachSchool::dispatch(VerifyLedgerJob::class, 'le
 // zone, until a run has succeeded for its today (fees design 9.1), so a school in any zone is generated in its own
 // night, and a run an error ended is run again the next hour.
 Schedule::call(fn (): int => ForEachSchool::dispatch(GenerateDuesJob::class, 'fees', when: GenerateDuesJob::isDue(...)))->hourly()->name(GenerateDuesJob::SCHEDULE);
+// Every hour, one SendFeeRemindersJob per active school with fees on where it is due: reminders on, from the school's
+// own `fees.reminders.send_at` (10:00 by default) in its time zone, until the day's run is done (fees design 9.2).
+Schedule::call(fn (): int => ForEachSchool::dispatch(SendFeeRemindersJob::class, 'fees', when: SendFeeRemindersJob::isDue(...)))->hourly()->name(SendFeeRemindersJob::SCHEDULE);

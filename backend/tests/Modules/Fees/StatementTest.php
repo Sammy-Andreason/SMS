@@ -15,6 +15,7 @@ use App\Modules\Fees\Queries\StudentStatement;
 use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Contracts\PartyBalances;
 use App\Modules\Ledger\Contracts\PartyKind;
+use App\Modules\Ledger\Contracts\SourceJournals;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\People\Models\Student;
 use App\Platform\Authorization\Role;
@@ -22,6 +23,7 @@ use App\Platform\Money\Money;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Tests\Support\ActsInSchool;
 use Tests\Support\FeeCancellations;
 use Tests\Support\FeeDues;
@@ -217,4 +219,43 @@ it('stops at today with no last day, and to a past day shows the books\' advance
         ->and($past->usableAdvance)->toBeNull()
         ->and(app(StatementPdf::class)->contents($past)['usable'])->toBeNull()
         ->and($past->difference->isZero())->toBeTrue();
+});
+
+it('dates a void the day voided, and warns, when the books give no reversal day for it (C12 review N2)', function (): void {
+    ['school' => $school, 'pema' => $pema, 'accountant' => $accountant] = FeePayments::school();
+    $student = Student::query()->findOrFail($pema->student_id);
+    $payment = FeePayments::record([[$pema->student_id, 14_000]]);
+    ActsInSchool::signedIn($school, ActsInSchool::userWithRole($school, Role::Principal));
+    app(VoidPayment::class)->handle($payment, 'The transfer was for another school');
+    ActsInSchool::signedIn($school, $accountant);
+
+    // The books as if the void's reversal journal were missing: no entry day for it (built directly; no Action can).
+    $books = app(SourceJournals::class);
+    app()->instance(SourceJournals::class, new class($books) implements SourceJournals
+    {
+        public function __construct(private SourceJournals $books) {}
+
+        public function counts(string $sourceType): array
+        {
+            return $this->books->counts($sourceType);
+        }
+
+        public function entryDates(string $sourceType, array $sourceIds, string $sourceEvent): array
+        {
+            return [];
+        }
+    });
+    $log = Log::spy();
+
+    $statement = StudentStatement::for($student, null, null);
+
+    expect(stRows($statement))->toBe([
+        ['2026-03-01', 'charge', 'Nu. 14,000.00', 'Nu. 0.00', 'Nu. 14,000.00'],
+        ['2026-03-12', 'payment', 'Nu. 0.00', 'Nu. 14,000.00', 'Nu. 0.00'],
+        ['2026-11-15', 'payment_voided', 'Nu. 14,000.00', 'Nu. 0.00', 'Nu. 14,000.00'],
+    ]);
+    $log->shouldHaveReceived('warning')->once()->with(
+        'The fee statement found no reversal journal for a void; it is dated the day voided, and the tie-out will differ.',
+        ['source_type' => 'fees.payment', 'source_id' => $payment->id],
+    );
 });

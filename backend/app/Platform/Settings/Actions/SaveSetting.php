@@ -13,7 +13,7 @@ use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Saves registered settings for the current school. A setting that declares a `permission` needs it on the
+ * Saves registered settings for the current school. A setting that declares a `permission` (or a list: any one) needs it on the
  * request's own access (AccessContext::currentCan, so a job or the console is refused), or AuthorizationException.
  * Each value must be of its setting's type exactly and pass its rules, or it is refused as
  * FieldError($key, 'settings.invalid'), and nothing is saved; an unregistered key throws UnregisteredSetting.
@@ -43,12 +43,10 @@ final readonly class SaveSetting
     {
         $school = $this->current->require();
 
+        $this->authorize(array_keys($values));
+
         foreach ($values as $key => $value) {
             $definition = $this->settings->definition($key);
-
-            if ($definition->permission !== null && ! AccessContext::currentCan($definition->permission)) {
-                throw new AuthorizationException;
-            }
 
             if (! $definition->accepts($value)) {
                 throw new FieldError($key, 'settings.invalid');
@@ -74,6 +72,22 @@ final readonly class SaveSetting
                 $setting->withAuditReason($reason)->save();
             }
         });
+    }
+
+    /**
+     * Throws AuthorizationException unless the request's own access may save every one of $keys (each setting's
+     * permission, or any one of its list). many() asks it first; an Action that checks its input before saving asks it
+     * before that, so a refused caller learns nothing of the input (C13 simplify #4).
+     *
+     * @param  list<string>  $keys
+     */
+    public function authorize(array $keys): void
+    {
+        foreach ($keys as $key) {
+            if (! $this->settings->definition($key)->permits(AccessContext::currentCan(...))) {
+                throw new AuthorizationException;
+            }
+        }
     }
 
     /**

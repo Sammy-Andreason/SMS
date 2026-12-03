@@ -260,9 +260,25 @@ final readonly class Money
     public function format(): string
     {
         [$sign, $whole, $fraction] = $this->parts();
-        $grouped = strrev(implode(',', str_split(strrev($whole), 3)));
 
-        return $sign.self::SYMBOL." {$grouped}.{$fraction}";
+        return $sign.self::SYMBOL.' '.self::grouped($whole).".{$fraction}";
+    }
+
+    /**
+     * `14,000`, or `14,000.50` with chhetrum: grouped, no symbol, and the chhetrum only when there are some; for a
+     * short text such as an SMS (C13). `-14,000` below zero.
+     */
+    public function formatShort(): string
+    {
+        [$sign, $whole, $fraction] = $this->parts();
+
+        return $sign.self::grouped($whole).($fraction === '00' ? '' : ".{$fraction}");
+    }
+
+    /** `14000` as `14,000`: the whole ngultrum in threes. */
+    private static function grouped(string $whole): string
+    {
+        return strrev(implode(',', str_split(strrev($whole), 3)));
     }
 
     /**

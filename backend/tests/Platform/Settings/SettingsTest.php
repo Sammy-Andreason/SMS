@@ -311,12 +311,19 @@ it('enforces a setting\'s own permission on save', function (): void {
     expect(inSchool($a, fn () => app(Settings::class)->string('school.short_name')))->toBe('Allowed');
 
     // A module's setting may name one of the module's own permissions or a Platform one, and nothing else.
-    $manifest = fn (string $permission): ModuleManifest => ModuleManifest::fromArray([
+    $manifest = fn (string|array $permission): ModuleManifest => ModuleManifest::fromArray([
         'key' => 'good', 'tier' => 'feature', 'provider' => GoodServiceProvider::class,
+        'permissions' => ['good.manage' => 'permission.good.manage'],
         'settings' => ['good.limit' => ['type' => 'int', 'default' => 10, 'permission' => $permission]],
     ]);
-    expect($manifest('settings.money.manage')->settings['good.limit']->permission)->toBe('settings.money.manage')
-        ->and(fn () => $manifest('good.nope'))->toThrow(InvalidArgumentException::class);
+    expect($manifest('settings.money.manage')->settings['good.limit']->permissions)->toBe(['settings.money.manage'])
+        ->and(fn () => $manifest('good.nope'))->toThrow(InvalidArgumentException::class)
+        // Or any of a list (C13 carry 5: the reminder schedule is the accountant's and the money settings'), each
+        // one the module's own or a Platform one.
+        ->and($manifest(['good.manage', 'settings.money.manage'])->settings['good.limit']->permissions)->toBe(['good.manage', 'settings.money.manage'])
+        ->and(fn () => $manifest(['good.manage', 'good.nope']))->toThrow(InvalidArgumentException::class)
+        ->and(fn () => $manifest([]))->toThrow(InvalidSettingValue::class)
+        ->and(fn () => $manifest(['good.manage', 7]))->toThrow(InvalidSettingValue::class);
 });
 
 /*

@@ -19,29 +19,35 @@ use Illuminate\Support\Facades\Validator;
  * A `writeOnce` setting, once it holds a value, keeps it: SaveSetting refuses any other value, null included (the
  * switch-over date, which the books are dated from). Only SaveSetting::clearForReset(), a platform owner's reset, takes it
  * back to its default.
+ *
+ * A setting's permission may be a list: holding any one of them saves it (permits()).
  */
 final readonly class SettingDefinition
 {
     /**
      * @param  list<string>  $rules  Laravel validation rules a saved value must also pass
-     * @param  string|null  $permission  the permission SaveSetting requires of the request's access, if any
+     * @param  list<string>  $permissions  the permissions SaveSetting requires one of on the request's access; none: no check
      */
     private function __construct(
         public string $key,
         public SettingType $type,
         private mixed $default,
         public array $rules,
-        public ?string $permission,
+        public array $permissions,
         public bool $nullable,
         public bool $writeOnce,
     ) {}
 
     /**
+     * $permission is one permission, or a list of which any one will do (C13 carry 5: the reminder schedule is
+     * fees.reminder.manage's and settings.money.manage's, design 6.1); null or an empty list for none.
+     *
      * @param  list<string>  $rules
+     * @param  string|list<string>|null  $permission
      */
-    public static function make(string $key, SettingType $type, mixed $default, array $rules = [], ?string $permission = null, bool $nullable = false, bool $writeOnce = false): self
+    public static function make(string $key, SettingType $type, mixed $default, array $rules = [], string|array|null $permission = null, bool $nullable = false, bool $writeOnce = false): self
     {
-        $definition = new self($key, $type, $default, $rules, $permission, $nullable, $writeOnce);
+        $definition = new self($key, $type, $default, $rules, $permission === null ? [] : (array) $permission, $nullable, $writeOnce);
 
         // Only the type here: manifests are read while the providers register, before the validator exists, so the
         // default meets its rules in checkDefault() (SettingDefinitions, when the settings are first read).
@@ -84,10 +90,11 @@ final readonly class SettingDefinition
         }
 
         $permission = $data['permission'] ?? null;
-        if ($permission !== null && (! is_string($permission) || $permission === '')) {
-            throw InvalidSettingValue::in($key, 'permission must be a permission key');
+        $permissions = is_array($permission) && array_is_list($permission) ? $permission : [$permission];
+        if ($permission !== null && ($permissions === [] || ! array_all($permissions, fn (mixed $one): bool => is_string($one) && $one !== ''))) {
+            throw InvalidSettingValue::in($key, 'permission must be a permission key, or a list of them');
         }
-
+        /** @var list<string> $permissions */
         $nullable = $data['nullable'] ?? false;
         if (! is_bool($nullable)) {
             throw InvalidSettingValue::in($key, 'nullable must be true or false');
@@ -98,7 +105,13 @@ final readonly class SettingDefinition
             throw InvalidSettingValue::in($key, 'writeOnce must be true or false');
         }
 
-        return self::make($key, $type, $data['default'], $rules, $permission, $nullable, $writeOnce);
+        return self::make($key, $type, $data['default'], $rules, $permission === null ? null : $permissions, $nullable, $writeOnce);
+    }
+
+    /** Whether whoever $holds says holds a permission may save this: one of its permissions, or none is asked. */
+    public function permits(callable $holds): bool
+    {
+        return $this->permissions === [] || array_any($this->permissions, fn (string $permission): bool => $holds($permission) === true);
     }
 
     /** Whether $value is of the type and passes the rules, or is null for a nullable setting (the rules are for values). */

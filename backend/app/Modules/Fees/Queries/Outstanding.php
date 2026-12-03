@@ -46,6 +46,19 @@ final class Outstanding
     private const string OWED = '(fee_charges.amount - coalesce(a.conceded, 0) - coalesce(a.cancelled, 0) - coalesce(a.written_off, 0) - coalesce(p.allocated, 0))';
 
     /**
+     * ChargeStatus's overdue rule as SQL (C12, C13 review M13: the one statement of it for fee status and the
+     * reminders' arrears): the due day of the charge row $alias plus $grace days (`fees.grace_days`, D4) is before
+     * $today. The caller adds "owed above nothing". FeeStatusTest and RemindersTest pin it against ChargeStatus.
+     *
+     * @param  literal-string  $alias
+     * @return array{literal-string, list<int|string>} the condition and its bindings
+     */
+    public static function overdue(string $alias, int $grace, CarbonImmutable $today): array
+    {
+        return ["{$alias}.due_on + ?::int < ?::date", [$grace, $today->toDateString()]];
+    }
+
+    /**
      * What is owed on each of $charges (already loaded), by charge id, in one read.
      *
      * @param  iterable<FeeCharge>  $charges

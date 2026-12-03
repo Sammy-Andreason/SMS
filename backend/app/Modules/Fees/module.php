@@ -6,6 +6,8 @@ use App\Modules\Fees\FeesServiceProvider;
 use App\Modules\Fees\Reports\FeeStatusReport;
 use App\Modules\Fees\Support\AttentionHomeCard;
 use App\Modules\Fees\Support\FeesReady;
+use App\Modules\Fees\Support\ReminderSettings;
+use App\Modules\Fees\Support\ReminderText;
 use App\Platform\Authorization\PermissionRegistry;
 use App\Platform\Money\RoundingMode;
 use App\Platform\Numbering\NumberFormat;
@@ -15,6 +17,8 @@ use App\Platform\Numbering\NumberFormat;
 // complete; nothing is charged until a schedule is published and a calendar made (R2).
 $view = ['fees.status.view', 'fees.report.view'];
 $numbered = ['required', NumberFormat::rule('FY')];
+// The reminder schedule (D30): the accountant's, and the money settings' (design 6.1; C13 carry 5, any one of them).
+$reminders = ['fees.reminder.manage', PermissionRegistry::SETTINGS_MONEY];
 
 return [
     'key' => 'fees',
@@ -67,6 +71,8 @@ return [
         ['route' => 'fees.refunds', 'labelKey' => 'fees.nav.refunds', 'icon' => 'list', 'permission' => 'fees.refund.request', 'active' => ['fees.refunds', 'fees.refunds.*']],
         // The Needs attention worklist (design 7.1, C11).
         ['route' => 'fees.attention', 'labelKey' => 'fees.nav.attention', 'icon' => 'list', 'permission' => 'fees.charge.adjust', 'active' => ['fees.attention', 'fees.attention.*']],
+        // Overdue SMS reminders: on or off, the days, the text, today's preview and the log (design 7.1, C13).
+        ['route' => 'fees.reminders', 'labelKey' => 'fees.nav.reminders', 'icon' => 'list', 'permission' => 'fees.reminder.manage', 'active' => ['fees.reminders', 'fees.reminders.*']],
         ['route' => 'fees.approvals', 'labelKey' => 'fees.nav.approvals', 'icon' => 'list', 'permission' => 'fees.concession.approve', 'active' => ['fees.approvals', 'fees.approvals.*']],
     ],
     // People's student page links the student's fees (plan note: People cannot import Fees).
@@ -95,6 +101,20 @@ return [
         'fees.opening.format' => ['type' => 'string', 'default' => 'OPN-{FY}-{000000}', 'rules' => $numbered, 'permission' => 'fees.setup.manage'],
         // D53: opening arrears get no SMS reminder unless the school asks (set on the start page).
         'fees.opening_arrears_reminders' => ['type' => 'bool', 'default' => false, 'permission' => 'fees.setup.manage'],
+        // D30: overdue reminders by SMS, on; at 3, 10 and 20 days after the oldest overdue due day (a list setting
+        // holds strings: Support\ReminderSettings reads them as days, SaveReminderSettings checks them), then every
+        // 30 days; sent from 10:00 the school's time, with this text (design 9.2). Saved together by
+        // SaveReminderSettings.
+        'fees.reminders.enabled' => ['type' => 'bool', 'default' => true, 'permission' => $reminders],
+        'fees.reminders.days' => ['type' => 'list', 'default' => ['3', '10', '20'], 'rules' => ['array', 'min:1', 'max:'.ReminderSettings::MAX_DAYS], 'permission' => $reminders],
+        'fees.reminders.repeat_days' => ['type' => 'int', 'default' => 30, 'rules' => ['integer', 'between:1,'.ReminderSettings::MAX_REPEAT], 'permission' => $reminders],
+        // A whole hour (review I1): the run is queued hourly.
+        'fees.reminders.send_at' => ['type' => 'string', 'default' => '10:00', 'rules' => ['regex:'.ReminderSettings::SEND_AT_PATTERN], 'permission' => $reminders],
+        'fees.reminders.template' => ['type' => 'string', 'default' => ReminderText::DEFAULT, 'rules' => ['required', 'max:'.ReminderSettings::MAX_TEMPLATE], 'permission' => $reminders],
+    ],
+    // The overdue reminder (design 9.2): by SMS for now; push joins in Stage 2 as another channel.
+    'notifications' => [
+        'fees.overdue_reminder' => ['channels' => ['sms']],
     ],
     'switch' => [
         'requires' => ['ledger'],
