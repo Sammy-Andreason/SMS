@@ -15,6 +15,7 @@ use App\Modules\People\Questionnaires\Definition;
 use App\Modules\People\Questionnaires\QuestionnaireView;
 use App\Modules\People\StudentStatus;
 use App\Modules\People\Support\ChangeableEnrolment;
+use App\Modules\People\Support\YearsToEnrol;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
@@ -35,6 +36,11 @@ use Livewire\Component;
  * The header also links the pages other modules keep about the student (manifest `studentLinks`, Ui\StudentLinks:
  * Fees' student fees page), each for a module switched on here and a viewer who holds its permission; People names
  * no module.
+ *
+ * The year-end screens (Task 23) are offered where their Action would not refuse on the student's status: Mark as
+ * left and Enrol in a year to a manager for an active student (Enrol only while a current or upcoming year has no
+ * enrolment of theirs that is not void, YearsToEnrol), Re-admit to one who may re-admit (the school admin, O14) for a
+ * student who has left. A student who has left shows the day they left (leavingDay()).
  *
  * The Parents tab shows the current parents and, to those who may manage students, the past parents (links ended by
  * UnlinkGuardian, Task 22): who, in which slot, the day each was removed (the school's date) and the reason.
@@ -177,6 +183,20 @@ class Show extends Component
         return $rows;
     }
 
+    /**
+     * The day a student who has left left: the latest leaving day among their enrolments closed by a leaving. An
+     * enrolment closed before its year started (O13's close, left on or before the year's first day: ReadmitStudent's
+     * test) is not a day they left, so it does not count. Null when no enrolment was closed (a leaver never enrolled).
+     */
+    private static function leavingDay(string $studentId): ?string
+    {
+        $days = Enrolment::query()->with('academicYear')->where('student_id', $studentId)->where('status', EnrolmentStatus::Left)->get()
+            ->filter(fn (Enrolment $enrolment): bool => $enrolment->left_on !== null && $enrolment->left_on->greaterThan($enrolment->academicYear->starts_on))
+            ->map(fn (Enrolment $enrolment): string => $enrolment->left_on?->toDateString() ?? '');
+
+        return $days->isEmpty() ? null : $days->max();
+    }
+
     private function record(): Student
     {
         return $this->loaded ??= Student::query()->whereKey($this->recordId)->firstOrFail();
@@ -193,6 +213,7 @@ class Show extends Component
         $tab = in_array($this->tab, self::TABS, true) ? $this->tab : 'student';
         $enrolments = $tab === 'office' ? $this->enrolments() : null;
         $managers = $this->may('people.student.manage');
+        $active = $student->status === StudentStatus::Active;
         $name = $student->fullName();
         $school = app(CurrentSchool::class)->require();
 
@@ -201,7 +222,7 @@ class Show extends Component
             'student' => $student,
             'current' => $tab,
             'sectionLabels' => self::sectionLabels(),
-            'statusLabel' => (string) __($student->status === StudentStatus::Active ? 'people.students.status.active' : 'people.students.status.left'),
+            'statusLabel' => (string) __($active ? 'people.students.status.active' : 'people.students.status.left'),
             'tabs' => self::TABS,
             'summary' => [$tab => $this->summary($managers, only: $tab)[$tab] ?? []],
             'enrolments' => $enrolments === null ? [] : self::enrolmentRows($enrolments),
@@ -209,6 +230,11 @@ class Show extends Component
             'questionnaire' => $tab === 'questionnaire' ? $this->questionnaireTab() : null,
             'allergy' => $student->hasAllergyNote(),
             'editUrl' => $managers ? route('people.students.edit', ['school' => $school, 'student' => $student, 'tab' => $tab]) : null,
+            // The year-end screens, each only where its Action would not refuse on the student's status (Task 23).
+            'leaveUrl' => $managers && $active ? route('people.students.leave', ['school' => $school, 'student' => $student]) : null,
+            'enrolUrl' => $managers && $active && YearsToEnrol::free($student->id)->isNotEmpty() ? route('people.students.enrol', ['school' => $school, 'student' => $student]) : null,
+            'readmitUrl' => ! $active && $this->may('people.student.readmit') ? route('people.students.readmit', ['school' => $school, 'student' => $student]) : null,
+            'leftOn' => $active ? null : self::leavingDay($student->id),
             // A section change for a manager, when the student is in a section they may change (a closed year's: O18).
             'changeSectionUrl' => $managers && $enrolments !== null && ($changeable = ChangeableEnrolment::among($enrolments)) !== null && app(ChangeSection::class)->mayChangeIn($changeable)
                 ? route('people.students.change-section', ['school' => $school, 'student' => $student]) : null,

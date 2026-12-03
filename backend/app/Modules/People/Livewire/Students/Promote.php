@@ -8,6 +8,7 @@ use App\Modules\People\Actions\CopySectionsForPromotion;
 use App\Modules\People\Actions\PromoteYear;
 use App\Modules\People\Models\Student;
 use App\Modules\People\PromotionResult;
+use App\Modules\People\PromotionSkip;
 use App\Modules\School\Models\AcademicYear;
 use App\Modules\School\Models\SchoolClass;
 use App\Modules\School\Models\Section;
@@ -82,7 +83,7 @@ class Promote extends Component
     #[Locked]
     public ?int $copied = null;
 
-    /** @var array{count: int, skipped: list<array{name: string, reason: string}>, kept: list<string>}|null the run's outcome (summarise()) */
+    /** @var array{count: int, skipped: list<array{name: string, reason: string, enrolUrl: string|null}>, kept: list<array{name: string, enrolUrl: string|null}>}|null the run's outcome (summarise()) */
     #[Locked]
     public ?array $outcome = null;
 
@@ -193,7 +194,7 @@ class Promote extends Component
             return;
         }
 
-        $this->outcome = $this->summarise($result);
+        $this->outcome = $this->summarise($result, enrolLinks: true);
         $this->step = self::stepOf('done');
     }
 
@@ -363,26 +364,35 @@ class Promote extends Component
     }
 
     /**
-     * A promotion (or its preview) to show: how many, who is skipped and why, and who is kept back (by name).
+     * A promotion (or its preview) to show: how many, who is skipped and why, and who is kept back (by name). With
+     * $enrolLinks (the run's outcome, for a viewer who may manage students), each student left without a place in
+     * the next year (kept back, or not promoted for want of a section: not one who has left, nor one enrolled there
+     * already) links to their record's "Enrol in a year" for that year, so the year end is finished from the screens.
      *
-     * @return array{count: int, skipped: list<array{name: string, reason: string}>, kept: list<string>}
+     * @return array{count: int, skipped: list<array{name: string, reason: string, enrolUrl: string|null}>, kept: list<array{name: string, enrolUrl: string|null}>}
      */
-    private function summarise(PromotionResult $result): array
+    private function summarise(PromotionResult $result, bool $enrolLinks = false): array
     {
         $names = $this->namesOf([...array_keys($result->skipped), ...$this->except]);
+        $enrolUrl = fn (string $studentId): ?string => $enrolLinks
+            ? $this->addUrlFor('people.student.manage', 'people.students.enrol', ['student' => $studentId, 'year' => $this->toYear])
+            : null;
 
         $skipped = [];
         foreach ($result->skipped as $studentId => $reason) {
-            $skipped[] = ['name' => $names[$studentId] ?? '', 'reason' => $reason->label()];
+            $unplaced = in_array($reason, [PromotionSkip::Unmapped, PromotionSkip::NotPlaced], true);
+            $skipped[] = ['name' => $names[$studentId] ?? '', 'reason' => $reason->label(), 'enrolUrl' => $unplaced ? $enrolUrl($studentId) : null];
         }
 
         $except = array_flip(array_filter($this->except, is_string(...)));
+        $kept = [];
+        foreach ($names as $studentId => $name) {
+            if (isset($except[$studentId])) {
+                $kept[] = ['name' => $name, 'enrolUrl' => $enrolUrl($studentId)];
+            }
+        }
 
-        return [
-            'count' => $result->count(),
-            'skipped' => $skipped,
-            'kept' => array_values(array_filter($names, fn (string $id): bool => isset($except[$id]), ARRAY_FILTER_USE_KEY)),
-        ];
+        return ['count' => $result->count(), 'skipped' => $skipped, 'kept' => $kept];
     }
 
     /**

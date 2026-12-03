@@ -1,4 +1,4 @@
-{{-- A student's record to read: header (admission no, allergy badge, O25; other modules' pages about the student), the sections as tabs. --}}
+{{-- A student's record to read: header (admission no, allergy badge, O25; other modules' pages about the student; the year-end screens), the sections as tabs. --}}
 <div class="flex flex-col gap-5">
     <x-ui::page-header :eyebrow="__('people.students.title')" :title="$name" :subtitle="__('people.students.admission_no_is', ['no' => $student->admission_no])">
         <x-slot:actions>
@@ -6,6 +6,15 @@
             @foreach ($moduleLinks as $link)
                 <a href="{{ $link['url'] }}" class="ui-btn">{{ $link['label'] }}</a>
             @endforeach
+            @if ($leaveUrl !== null)
+                <a href="{{ $leaveUrl }}" class="ui-btn">{{ __('people.students.leave_button') }}</a>
+            @endif
+            @if ($enrolUrl !== null)
+                <a href="{{ $enrolUrl }}" class="ui-btn">{{ __('people.students.enrol_button') }}</a>
+            @endif
+            @if ($readmitUrl !== null)
+                <a href="{{ $readmitUrl }}" class="ui-btn">{{ __('people.students.readmit_button') }}</a>
+            @endif
             @if ($editUrl !== null)
                 <a href="{{ $editUrl }}" class="ui-btn ui-btn-primary">{{ __('people.students.edit_button') }}</a>
             @endif
@@ -16,6 +25,9 @@
 
     <div class="flex flex-wrap gap-2">
         <span @class(['ui-pill', 'ui-pill-good' => $student->status->value === 'active', 'ui-pill-mute' => $student->status->value !== 'active'])>{{ $statusLabel }}</span>
+        @if ($leftOn !== null)
+            <span class="ui-pill ui-pill-mute">{{ __('people.students.left_on', ['day' => $leftOn]) }}</span>
+        @endif
         @if ($allergy)
             <span class="ui-pill ui-pill-warn">{{ __('people.students.allergy') }}</span>
         @endif

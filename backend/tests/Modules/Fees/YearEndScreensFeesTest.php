@@ -1,0 +1,138 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Fees\Actions\SettleAwayMonths;
+use App\Modules\Fees\Actions\SettleLeaver;
+use App\Modules\Fees\Jobs\GenerateDuesJob;
+use App\Modules\Fees\Livewire\NeedsAttention;
+use App\Modules\Fees\Models\FeeCharge;
+use App\Modules\Fees\Models\FeeEnrolment;
+use App\Modules\Fees\Queries\NeedsAttention as Worklist;
+use App\Modules\Fees\Queries\Outstanding;
+use App\Modules\People\Livewire\Students\Enrol;
+use App\Modules\People\Livewire\Students\MarkLeft;
+use App\Modules\People\Livewire\Students\Readmit;
+use App\Modules\People\Models\Enrolment;
+use App\Modules\People\Models\Student;
+use App\Platform\Audit\Models\AuditEvent;
+use App\Platform\Authorization\Role;
+use App\Platform\Identity\Models\User;
+use App\Platform\Tenancy\Models\School;
+use Illuminate\Support\Carbon;
+use Livewire\Livewire;
+use Tests\Support\ActsInSchool;
+use Tests\Support\FeeCancellations;
+use Tests\Support\FeeDues;
+
+/*
+ * The year-end screens (Task 23) reach the fees leaver features end to end (C11, C12): a student marked as left on
+ * the People screen is settled from Fees' Needs attention, a student re-admitted on it has their months away settled
+ * and is billed again, and an existing student enrolled on it is billed by the next dues run. No Fees code is called
+ * for the People side: only the screens.
+ */
+
+beforeEach(function (): void {
+    Carbon::setTestNow('2026-11-15 10:00:00');
+});
+
+afterEach(function (): void {
+    Carbon::setTestNow();
+    ActsInSchool::none();
+});
+
+/** Runs $screen as the school admin (the People screens are theirs), then signs $back in again. */
+function yeAsAdmin(School $school, User $back, Closure $screen): void
+{
+    ActsInSchool::signedIn($school, ActsInSchool::userWithRole($school, Role::SchoolAdmin));
+    try {
+        $screen();
+    } finally {
+        ActsInSchool::signedIn($school, $back);
+    }
+}
+
+/** The one tuition charge of $enrolment covering $month. */
+function yeTuition(Enrolment $enrolment, string $month): FeeCharge
+{
+    return FeeCharge::query()->where('enrolment_id', $enrolment->id)->whereDate('covers_from', '<=', $month)->whereDate('covers_to', '>=', $month)->sole();
+}
+
+it('puts a leaver marked from the screen on the fees leavers list and settles them', function (): void {
+    ['school' => $school, 'accountant' => $accountant, 'pema' => $pema] = FeeCancellations::school();
+    // March to November charged in November, unpaid.
+    FeeDues::generate($pema, '2026-11-01');
+    $fe = FeeEnrolment::query()->sole();
+    $student = Student::query()->findOrFail($pema->student_id);
+    expect(Worklist::leavers())->toBe([]);
+
+    // Marked as left on 30 April, on the People screen.
+    yeAsAdmin($school, $accountant, fn () => Livewire::test(MarkLeft::class, ['student' => $student])
+        ->set('leftOn', '2026-04-30')->call('askLeave')->call('save')->assertHasNoErrors());
+
+    // On the accountant's leavers list, and settled from it: May to November cancelled, March and April still owed.
+    expect(Worklist::leavers())->toBe([$fe->id]);
+    $page = Livewire::test(NeedsAttention\Leavers::class)->assertSee('Pema');
+    $page->call('runRowAction', 'settle', $fe->id, 'Left at the end of April')
+        ->assertSee(__('fees.attention.settled', ['count' => 7]))->assertHasNoErrors();
+
+    expect(Worklist::leavers())->toBe([])
+        ->and(Outstanding::ofCharge(yeTuition($pema, '2026-04-01'))->format())->toBe('Nu. 14,000.00')
+        ->and(Outstanding::ofCharge(yeTuition($pema, '2026-05-01'))->format())->toBe('Nu. 0.00')
+        ->and(AuditEvent::query()->where('action', SettleLeaver::AUDIT)->count())->toBe(1);
+});
+
+it('puts a re-admitted student up for away months and bills them again', function (): void {
+    ['school' => $school, 'accountant' => $accountant, 'pema' => $pema] = FeeCancellations::school();
+    // March and April charged; she leaves at the end of April, and nothing more is charged while she is away.
+    FeeDues::generate($pema, '2026-04-01');
+    $student = Student::query()->findOrFail($pema->student_id);
+    $section = Enrolment::query()->with('placements')->findOrFail($pema->id)->placements->sole()->section_id;
+    yeAsAdmin($school, $accountant, fn () => Livewire::test(MarkLeft::class, ['student' => $student])
+        ->set('leftOn', '2026-04-30')->call('askLeave')->call('save')->assertHasNoErrors());
+    FeeDues::generate($pema, '2026-11-01');
+    expect(FeeCharge::query()->where('enrolment_id', $pema->id)->count())->toBe(2);
+
+    // Re-admitted on 3 August from the People screen, never settled.
+    yeAsAdmin($school, $accountant, fn () => Livewire::test(Readmit::class, ['student' => $student])
+        ->set('section', $section)->set('returnOn', '2026-08-03')->call('save')->assertHasNoErrors());
+
+    // Billed again: the next run charges May to November.
+    FeeDues::generate($pema, '2026-11-01');
+    expect(FeeCharge::query()->where('enrolment_id', $pema->id)->count())->toBe(9);
+
+    // May to July are the months away: listed, and settled from the Away tab.
+    $fe = FeeEnrolment::query()->where('enrolment_id', $pema->id)->sole();
+    expect(array_keys(Worklist::away()))->toBe([$fe->id]);
+    Livewire::test(NeedsAttention\Away::class)->assertSee('Pema Dorji')
+        ->call('runRowAction', 'settle_away', $fe->id, 'Away from May to July')
+        ->assertSee(__('fees.attention.away_settled', ['count' => 3]))->assertHasNoErrors();
+
+    foreach (['2026-05-01', '2026-06-01', '2026-07-01'] as $month) {
+        expect(Outstanding::ofCharge(yeTuition($pema, $month))->format())->toBe('Nu. 0.00');
+    }
+    foreach (['2026-08-01', '2026-11-01'] as $month) {
+        expect(Outstanding::ofCharge(yeTuition($pema, $month))->format())->toBe('Nu. 14,000.00');
+    }
+    expect(Worklist::away())->toBe([])
+        ->and(AuditEvent::query()->where('action', SettleAwayMonths::AUDIT)->count())->toBe(1);
+});
+
+it('gives an existing student enrolled from the screen a fee enrolment and dues', function (): void {
+    ['school' => $school, 'accountant' => $accountant, 'pema' => $pema] = FeeCancellations::school();
+    $section = Enrolment::query()->with('placements')->findOrFail($pema->id)->placements->sole()->section_id;
+    // Admitted on 15 November with an enrolment (as the add form does), and an existing student with none.
+    $dawa = Student::factory()->create(['first_name' => 'Dawa', 'last_name' => 'Lhamo']);
+    yeAsAdmin($school, $accountant, fn () => Livewire::test(Enrol::class, ['student' => $dawa])
+        ->assertSet('joinedOn', '2026-11-15')->set('section', $section)->call('save')->assertHasNoErrors());
+    $enrolment = Enrolment::query()->where('student_id', $dawa->id)->sole();
+    expect(FeeEnrolment::query()->where('enrolment_id', $enrolment->id)->exists())->toBeFalse();
+
+    // The next night's run, at 02:00 in Thimphu: a fee enrolment and November's dues, as for Pema, admitted before.
+    Carbon::setTestNow('2026-11-15 20:00:00');
+    GenerateDuesJob::dispatchSync();
+
+    expect(FeeEnrolment::query()->where('enrolment_id', $enrolment->id)->exists())->toBeTrue()
+        ->and(FeeDues::rows($enrolment))->toBe([['TUI', '2026-11-01..2026-11-30', 1, 'Nu. 14,000.00', '2026-11-16', '2026-11-26']])
+        ->and(FeeEnrolment::query()->where('enrolment_id', $pema->id)->exists())->toBeTrue();
+});

@@ -20,5 +20,9 @@ Route::livewire('/students/import', ImportStudents::class)->middleware('can:peop
 Route::livewire('/students/{student}', Students\Show::class)->middleware('can:people.student.view')->name('people.students.show');
 Route::livewire('/students/{student}/edit', Students\Edit::class)->middleware('can:people.student.manage')->name('people.students.edit');
 Route::livewire('/students/{student}/change-section', Students\ChangeSection::class)->middleware('can:people.student.manage')->name('people.students.change-section');
+Route::livewire('/students/{student}/leave', Students\MarkLeft::class)->middleware('can:people.student.manage')->name('people.students.leave');
+Route::livewire('/students/{student}/enrol', Students\Enrol::class)->middleware('can:people.student.manage')->name('people.students.enrol');
+// Re-admission is the school admin's alone (O14).
+Route::livewire('/students/{student}/readmit', Students\Readmit::class)->middleware('can:people.student.readmit')->name('people.students.readmit');
 
 Route::livewire('/promotion', Students\Promote::class)->middleware('can:people.enrolment.promote')->name('people.promotion');
