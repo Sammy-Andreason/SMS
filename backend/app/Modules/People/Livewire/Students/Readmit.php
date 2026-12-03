@@ -60,12 +60,34 @@ class Readmit extends Component
                 ?? throw new FieldError('section_id', 'people.readmit.section_required');
             $on = FieldInput::requiredDate($this->returnOn, new FieldError('on', 'people.readmit.date_invalid'));
 
-            return app(ReadmitStudent::class)->handle($student, $section, CarbonImmutable::parse($on));
+            try {
+                return app(ReadmitStudent::class)->handle($student, $section, CarbonImmutable::parse($on));
+            } catch (FieldError $e) {
+                throw $this->aboutComingYear($e);
+            }
         }, fields: self::FIELDS);
 
         if ($enrolment !== null) {
             $this->finishOnStudent(__('people.readmit.saved', ['name' => $student->fullName()]));
         }
+    }
+
+    /**
+     * A refusal to void a coming-year enrolment (the gate's, on `enrolment`; VoidEnrolment's own, on `enrolment_id`)
+     * is about an enrolment this form does not show: it is said again naming that year and what to do, with the
+     * refusal's own words, above the form. Any other refusal is returned as it is.
+     */
+    private function aboutComingYear(FieldError $refusal): FieldError
+    {
+        $year = AcademicYear::current();
+        if (! in_array($refusal->field, ['enrolment', 'enrolment_id'], true) || $year === null) {
+            return $refusal;
+        }
+
+        $years = ReadmitStudent::closedAheadOf($this->recordId, $year)->with('academicYear')->get()
+            ->map(fn (Enrolment $enrolment): string => $enrolment->academicYear->name)->unique()->sort()->implode(', ');
+
+        return new FieldError('coming_year', 'people.readmit.coming_year_kept', ['years' => $years, 'reason' => $refusal->message()]);
     }
 
     public function render(): View

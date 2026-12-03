@@ -12,11 +12,13 @@ use App\Modules\People\Models\GuardianStudent;
  * Whom a student's overdue reminder goes to (design 9.2, D30, as the brief has it; review M1, ruled on the owner's
  * behalf): the guardian marked primary; only when none is marked, the first with a phone of the Father, Mother and
  * Guardian slots in that order, then any link made before the slots existed. A marked primary guardian with no phone
- * gets nothing and nobody else does (the reminder is recorded `skipped_no_phone`): a fee SMS never goes to a guardian
- * the family did not nominate. The phone goes to the Notifier only (SendFeeReminders builds the Recipient), never to
- * a log.
+ * gets nothing and nobody else does (the reminder is recorded `skipped_no_phone`): while a primary is marked, a fee
+ * SMS never goes to another guardian. The phone goes to the Notifier only (SendFeeReminders builds the Recipient),
+ * never to a log.
  *
- * Only current links count (People, Task 22): a parent taken off the student is never reminded about them. The links
+ * Only current links count (People, Task 22): a parent taken off the student is never reminded about them. When the
+ * primary parent is taken off and none is marked again, the student has no primary, so the fallback above applies:
+ * the reminder goes to the first other parent with a phone by slot, whom the family did not nominate. The links
  * are read in id order, so every pick is stable (C13 review N3); two guardians marked primary cannot both
  * be: People keeps one primary per student (`guardian_students_school_id_student_id_primary_unique`, pinned).
  */

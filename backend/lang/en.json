@@ -653,6 +653,7 @@
     "people.readmit.not_left": "This student has not left the school, so there is nothing to re-admit.",
     "people.readmit.section_required": "Choose a section.",
     "people.readmit.date_invalid": "Enter the return day as a valid date.",
+    "people.readmit.coming_year_kept": "The student was already enrolled for :years when they left. That enrolment must be cancelled before they can come back, and it could not be: :reason Ask the accountant to deal with that year's charges in Fees, then re-admit the student.",
     "people.promotion.enrol_link": "Enrol in a year",
     "people.students.change_section": "Change section",
     "people.promotion.title": "Promote to the next year",

@@ -71,6 +71,21 @@ final readonly class ReadmitStudent
         return $enrolment?->status === EnrolmentStatus::Left ? $enrolment->class_id : null;
     }
 
+    /**
+     * The coming-year enrolments a return into $year voids, as handle() reads them: those of later years the leaving
+     * closed before they started (Enrolment::closedAhead()). The re-admit screen names their years when a void is
+     * refused (a module's gate, Fees' while money hangs on one).
+     *
+     * @return Builder<Enrolment>
+     */
+    public static function closedAheadOf(string $studentId, AcademicYear $year): Builder
+    {
+        return Enrolment::query()
+            ->where('student_id', $studentId)
+            ->closedAhead()
+            ->whereHas('academicYear', fn (Builder $next) => $next->where('starts_on', '>', $year->ends_on->toDateString()));
+    }
+
     public function handle(Student $student, Section $to, ?CarbonImmutable $on = null): Enrolment
     {
         $this->current->require();
@@ -116,12 +131,7 @@ final readonly class ReadmitStudent
                 throw new FieldError('section_id', 'people.readmission.other_class');
             }
 
-            $closedAhead = Enrolment::query()
-                ->where('student_id', $fresh->id)
-                ->closedAhead()
-                ->whereHas('academicYear', fn (Builder $next) => $next->where('starts_on', '>', $year->ends_on->toDateString()))
-                ->orderBy('id')
-                ->get();
+            $closedAhead = self::closedAheadOf($fresh->id, $year)->orderBy('id')->get();
 
             foreach ($closedAhead as $ahead) {
                 $this->voidEnrolment->handle($ahead, $on);

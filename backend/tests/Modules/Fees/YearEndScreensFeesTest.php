@@ -15,6 +15,9 @@ use App\Modules\People\Livewire\Students\MarkLeft;
 use App\Modules\People\Livewire\Students\Readmit;
 use App\Modules\People\Models\Enrolment;
 use App\Modules\People\Models\Student;
+use App\Modules\People\StudentStatus;
+use App\Modules\School\AcademicYearStatus;
+use App\Modules\School\Models\AcademicYear;
 use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Authorization\Role;
 use App\Platform\Identity\Models\User;
@@ -24,6 +27,7 @@ use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
 use Tests\Support\FeeCancellations;
 use Tests\Support\FeeDues;
+use Tests\Support\Money\ChecksBooksAfterEach;
 
 /*
  * The year-end screens (Task 23) reach the fees leaver features end to end (C11, C12): a student marked as left on
@@ -135,4 +139,33 @@ it('gives an existing student enrolled from the screen a fee enrolment and dues'
     expect(FeeEnrolment::query()->where('enrolment_id', $enrolment->id)->exists())->toBeTrue()
         ->and(FeeDues::rows($enrolment))->toBe([['TUI', '2026-11-01..2026-11-30', 1, 'Nu. 14,000.00', '2026-11-16', '2026-11-26']])
         ->and(FeeEnrolment::query()->where('enrolment_id', $pema->id)->exists())->toBeTrue();
+});
+
+it('names the coming year and what to do when Fees keeps a closed coming-year enrolment from a re-admission (F5-M1)', function (): void {
+    ['school' => $school, 'accountant' => $accountant, 'pema' => $pema] = FeeCancellations::school();
+    // Enrolled for 2027 already, with a charge on it (as EnrolmentGateTest builds one).
+    $next = AcademicYear::factory()->create(['name' => '2027', 'starts_on' => '2027-03-01', 'ends_on' => '2027-12-15', 'status' => AcademicYearStatus::Upcoming]);
+    $upcoming = Enrolment::factory()->create(['student_id' => $pema->student_id, 'academic_year_id' => $next->id, 'class_id' => $pema->class_id, 'joined_on' => '2027-03-01']);
+    FeeEnrolment::factory()->create(['enrolment_id' => $upcoming->id, 'billing_from' => '2027-03-01', 'billing_to' => '2028-02-29']);
+    FeeCharge::factory()->create(['enrolment_id' => $upcoming->id, 'student_id' => $pema->student_id]);
+    ChecksBooksAfterEach::leaveUnchecked('the coming-year charge is a factory row with no journal: only the refusal is under test');
+    $student = Student::query()->findOrFail($pema->student_id);
+    $section = Enrolment::query()->with('placements')->findOrFail($pema->id)->placements->sole()->section_id;
+
+    yeAsAdmin($school, $accountant, function () use ($student, $section): void {
+        // Fees refuses the void, so the leave closes the 2027 enrolment instead (O13).
+        $leave = Livewire::test(MarkLeft::class, ['student' => $student])->set('leftOn', '2026-10-31');
+        $leave->set('upcomingEnrolment', 'void')->call('askLeave')->call('save')->assertSee(__('fees.enrolment.has_money'))->assertHasErrors(['upcomingEnrolment']);
+        $leave->set('upcomingEnrolment', 'close')->call('askLeave')->call('save')->assertHasNoErrors();
+
+        // Re-admitting voids that enrolment, which Fees refuses: the page says which year, why, and what to do,
+        // above the form (the form is about this year's section), not as a bare line about "this enrolment".
+        $readmit = Livewire::test(Readmit::class, ['student' => $student])->set('section', $section)->set('returnOn', '2026-11-10')->call('save');
+        $readmit->assertSee(__('people.readmit.coming_year_kept', ['years' => '2027', 'reason' => __('fees.enrolment.has_money')]))
+            ->assertHasErrors(['formError']);
+        $readmit->assertHasNoErrors(['section', 'returnOn']);
+    });
+
+    expect(Student::query()->findOrFail($student->id)->status)->toBe(StudentStatus::Left)
+        ->and(Enrolment::query()->findOrFail($upcoming->id)->left_on?->toDateString())->toBe('2027-03-01');
 });

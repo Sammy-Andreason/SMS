@@ -25,6 +25,7 @@ use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Ui\Forms\AsksToConfirm;
 use App\Platform\Ui\Forms\RequiresPermission;
 use Illuminate\Contracts\View\View;
+use Illuminate\Support\Str;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
 use Livewire\Attributes\Url;
@@ -128,6 +129,10 @@ class Edit extends Component
     public function askRemoveUnslotted(string $linkId): void
     {
         $this->requirePermission('people.student.manage');
+
+        if (! Str::isUuid($linkId)) {
+            return;
+        }
 
         $id = GuardianStudent::query()->current()->where('student_id', $this->recordId)->whereNull('role')->whereKey($linkId)->value('id');
         if (is_string($id)) {

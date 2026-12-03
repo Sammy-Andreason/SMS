@@ -300,7 +300,8 @@ final class BlueprintMacros
         // never be cleared again. Rows with $column null change freely. The grants are left as they are (unlike
         // freezeRows, nothing is revoked). The message names no value. It runs AFTER UPDATE, as freezeRows does, so
         // it sees the row as written, after every BEFORE trigger (one named after it could otherwise change NEW past
-        // a BEFORE check).
+        // a BEFORE check). Every column is frozen, so a later migration that fills a new column of such rows with an
+        // UPDATE is refused on them (add the column with a default instead), and nothing can repoint their user ids.
         PostgresGrammar::macro('compileFreezeOnceSet', function (Blueprint $blueprint, Fluent $command): array {
             /** @var PostgresGrammar $this */
             $column = BlueprintMacros::columnNames([$command->get('column')])[0];

@@ -1481,4 +1481,6 @@ it('removes a parent linked before the slots existed', function (): void {
 
     // A slotted link or another student's link is not offered this way.
     $form->call('askRemoveUnslotted', GuardianStudent::query()->current()->where('student_id', $pema->id)->where('role', 'father')->sole()->id)->assertSet('asking', '');
+    // Text that is not an id does nothing (it never reaches the uuid column).
+    $form->call('askRemoveUnslotted', 'not an id')->assertOk()->assertSet('asking', '');
 });
