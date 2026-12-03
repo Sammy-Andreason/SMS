@@ -40,6 +40,7 @@ Order (O26, then the owner's 2026-11-15 goal): finish the foundation plan's Task
   - modules may read core-module models directly (§1.2; the guard rail now matches it);
   - owner decision O26 of 2026-11-15: this stage order.
 - **In progress: Task 15** (the owner area and support access). **Next:** Task 16 (Excel import), then the fees and accounting design and the fees build; Task 21 (the two-school demo seed) after them.
+- **2026-12-03:** the fees build (Phases A to C), Task 16 (Excel import) and Task 21 (the two-school demo seed) are done and committed. The year-end screens (Tasks 22 and 23: remove or replace a parent; mark a student as left, enrol an existing student in a year, re-admit) are done too, reviewed and committed on `main` (2026-12-04). 2079 tests pass, serial and parallel; PHPStan max level clean; nothing pushed yet.
 
 **Delivers — Foundation**
 - Multi-school platform with strict isolation between schools.
@@ -131,6 +132,7 @@ The pain the product was started for. Attendance needs the app, so the app arriv
 - Flutter app: skeleton, sign-in, school switcher, simple parent, facilitator and student home screens.
 - Android build distributed to the pilot (Play Store internal testing or direct APK); iOS via TestFlight if pilot parents use iPhones. A one-page guide for parents to sign in.
 - The foundation plan's checks that need the mobile API (the shared guardian sees one child in each school through `/me` and `/children`) run here, with Task 17.
+- Carried from Task 22: the children list reads only parent links that are not ended. A guardian with no linked child at a school must not be offered that school in the switcher, nor counted as an active user there.
 
 **Delivers — Parent payment proof and push (PRD §7.2, §6.3)**
 - Parent payment proof in the app: child, amount, mBoB/MPay journal number, screenshot.

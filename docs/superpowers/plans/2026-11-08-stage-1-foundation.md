@@ -1409,7 +1409,7 @@ A guardian record is shared by siblings (O8), so taking a parent off one student
   - **Replace** is remove, then fill the freed slot as the add form does (a new guardian, or a confirmed reuse, O8). The tab must never again turn one person into another by typing over a slot: when the name or a contact of a filled slot is changed to match nobody stored, the tab asks whether this is a correction to the same person (saved on the shared guardian, and the tab says it changes the siblings' record too) or a different person (unlink with a reason, then link the new one, in one transaction).
   - **`/students/{student}`** shows current parents, and below them "Past parents" with the day each was removed and the reason, for those who may manage students.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```php
 it('ends a guardian link with a reason and keeps the guardian and the link row');
@@ -1429,11 +1429,17 @@ it('shows past parents with the day and the reason to those who may manage stude
 it('refuses the unlink from a facilitator, and from another school');
 ```
 
-- [ ] **Step 2: Run** `composer test -- tests/Modules/People`. Expected: the new tests FAIL.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run** `composer test`, `composer test -- --parallel`, `composer analyse`, `vendor/bin/pint --test` and `npm run build`. Expected: all PASS, PHPStan at max with no baseline. Run the migration on the dev database as the owner role.
-- [ ] **Step 5: Browser check** on the demo school: remove a parent who has a sibling there, replace one, and open the record's past parents.
-- [ ] **Step 6: Commit** `feat(people): a parent can be removed from a student or replaced, keeping the history`.
+- [x] **Step 2: Run** `composer test -- tests/Modules/People`. Expected: the new tests FAIL.
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run** `composer test`, `composer test -- --parallel`, `composer analyse`, `vendor/bin/pint --test` and `npm run build`. Expected: all PASS, PHPStan at max with no baseline. Run the migration on the dev database as the owner role.
+- [x] **Step 5: Browser check** on the demo school: remove a parent who has a sibling there, replace one, and open the record's past parents.
+- [x] **Step 6: Commit** `feat(people): a parent can be removed from a student or replaced, keeping the history`.
+
+**As built (2026-12-03):**
+- A parent is removed from one student by ending the link (`UnlinkGuardian`), with a reason. The guardian record is never changed or deleted, so siblings keep the parent. Replacing a parent ends the old link and makes a new one in one save; a change to the same person is saved on the shared guardian.
+- The parent role ruling: a login has the parent role at a school only while the guardian has at least one current link to a student there (`ParentRoleSource`, bound by People). Removing a parent from their last child takes the school away at once; linking them again gives it back. `docs/ARCHITECTURE.md` §3.12 says this, pending the owner's confirmation.
+- An ended link never changes again, for any role: the Platform macro `freezeOnceSet` adds a trigger that runs after every update and refuses any change to a row whose `ended_at` is set. Delete stays granted, as ruled.
+- Every reader of `guardian_students` reads current links only, except the record's past parents and the fees reminders log, which show history on purpose.
 
 ---
 
@@ -1460,7 +1466,7 @@ Three screens over Actions that exist: `SaveStudent` (status `left`, `left_on`, 
   No Fees code should need to change. If it does, stop and report why before changing it.
 - Parked items in this area to fix here: `ReadmitStudent` changes the caller's model before its transaction commits (Task OD minor; copy after the transaction).
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```php
 it('marks a student as left from the record, closing the enrolment and placement on the day');
@@ -1481,8 +1487,15 @@ it('puts a re-admitted student up for away months and bills them again');
 it('gives an existing student enrolled from the screen a fee enrolment and dues');
 ```
 
-- [ ] **Step 2: Run** `composer test -- tests/Modules/People tests/Modules/Fees`. Expected: the new tests FAIL.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run** `composer test`, `composer test -- --parallel`, `composer analyse`, `vendor/bin/pint --test` and `npm run build`. Expected: all PASS.
-- [ ] **Step 5: Browser check** on Demo Pilot School: mark a student as left and settle them in Fees; re-admit them; enrol a not-enrolled student; walk a promotion with one student held back and enrol that student from the link.
-- [ ] **Step 6: Commit** `feat(people): mark as left, enrol an existing student and re-admit from the student record`.
+- [x] **Step 2: Run** `composer test -- tests/Modules/People tests/Modules/Fees`. Expected: the new tests FAIL.
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run** `composer test`, `composer test -- --parallel`, `composer analyse`, `vendor/bin/pint --test` and `npm run build`. Expected: all PASS.
+- [x] **Step 5: Browser check** on Demo Pilot School: mark a student as left and settle them in Fees; re-admit them; enrol a not-enrolled student; walk a promotion with one student held back and enrol that student from the link.
+- [x] **Step 6: Commit** `feat(people): mark as left, enrol an existing student and re-admit from the student record`.
+
+**As built (2026-12-04):**
+- Mark as left, Enrol in a year and Re-admit are pages, not dialogs on the record: each has its own route and permission (`people.student.manage`, and `people.student.readmit` for the school admin alone), and the promotion screen links to Enrol in a year with the next year chosen. The record shows each button only where its Action would not refuse on the student's status, and shows the day a student left.
+- The screens add no rules. Where a screen shows a choice that depends on an Action's rule (the coming-year question, the class a re-admission reopens in), it reads it from the same place the Action does (`Enrolment` scopes, `ReadmitStudent::reopenedClass`).
+- `SaveStudent` now changes the caller's copy of the student only after its transaction has committed, as `ReadmitStudent` does, so a refused save leaves the caller's model as it was.
+- Section lists on Enrol in a year and Re-admit are flat "class · section" labels in the classes' order. Grouping them under class headings is parked until the kit select has option groups.
+- The fees leaver features are reached from these screens and proven end to end (`tests/Modules/Fees/YearEndScreensFeesTest.php`) with no Fees code changed.

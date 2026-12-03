@@ -1,11 +1,8 @@
 # Handoff: finish Stage 1's foundation plan, then fees and accounting
 
 **Written:** 2026-11-13 (evening). **Updated:** 2026-11-15 for owner decision O26 (the stages change; see `docs/ROADMAP.md`).
-**Where things stand:** Tasks 1–14 (with 14a) are done (2026-11-14). **Task 15 (owner area and support access) is in progress.**
-**Next, in this order (O26):**
-1. Finish Task 15, then Task 16 (Excel import), then the fees and accounting design and the fees build. Task 21 (the two-school demo seed, without its `/me` and `/children` checks) moves after them (owner, 2026-11-15).
-2. Draft the fees and accounting design (fees, the ledger core and full accounting, PRD §7.2 and §7.10). Use sensible defaults, and mark each open rule from PRD §8a and §8b for the owner to confirm. No code before the owner confirms.
-3. Write that design's own Stage 1 plan, then build it.
+**Where things stand (2026-12-04):** foundation Tasks 1 to 16, 21, 22 and 23 are done, and Fees Phases A to C are done. Everything is committed on `main`; nothing is pushed.
+**Next:** the accounting plan (design Phases L, E, F and G), then go-live. Open owner items: the amended ARCHITECTURE §3.12 (a parent has the role only while linked to a child), and the decisions report at `.superpowers/sdd/2026-11-15-fees/owner-decisions-draft.md`.
 
 The mobile app (the plan's Tasks 17–20) is Stage 2 now, with attendance and staff leave. Ask the owner how far to go before starting.
 

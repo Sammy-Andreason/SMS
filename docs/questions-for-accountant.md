@@ -18,6 +18,7 @@ Please answer what you can. Short answers, photos of registers or sample files a
    - How do you handle partial payments, students who join or leave mid-year, unpaid fees carried into the next year, and refunds?
    - For enrichment programs charged monthly: if a student joins or leaves mid-month, do they pay the full month, part of it, or nothing?
    - Do receipts need a particular numbering or format?
+   - A student is enrolled for next year early, a fee is charged for next year, and then the student leaves. If they come back later, next year's enrolment has to be cancelled first, which means cancelling that fee. If the fee was written off, it cannot be cancelled, and today the student cannot be re-admitted from the screen at all. What should happen in that case? (For example: allow the write-off to stay and keep next year's enrolment, or reverse the write-off first.)
 
 **Needed next (for expenses, bank and reports)**
 
