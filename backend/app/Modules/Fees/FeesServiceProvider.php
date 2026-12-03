@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Fees;
 
+use App\Modules\Fees\Console\PostingExamples;
 use App\Modules\Fees\Contracts\ChargeCreator;
 use App\Modules\Fees\Ledger\FeesAccountUsage;
 use App\Modules\Fees\Ledger\FeesCloseChecks;
@@ -58,6 +59,8 @@ class FeesServiceProvider extends ServiceProvider
         $this->loadViewsFrom(__DIR__.'/Resources/views', 'fees');
         Livewire::addNamespace('fees', classNamespace: 'App\\Modules\\Fees\\Livewire');
         Blade::anonymousComponentPath(__DIR__.'/Resources/views/components', 'fees');
+        // The accountant's sign-off copy of the posting recipes' worked examples (design 10.5).
+        $this->commands([PostingExamples::class]);
 
         // Stable audit subject names (merged into the map; never class names).
         Relation::morphMap([

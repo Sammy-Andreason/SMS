@@ -1,0 +1,206 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Support\Money;
+
+use App\Modules\Fees\Actions\MarkRefundPaid;
+use App\Modules\Fees\Actions\RecordOpeningCredit;
+use App\Modules\Fees\Actions\ReverseAdjustment;
+use App\Modules\Fees\Actions\VoidPayment;
+use App\Modules\Fees\Actions\VoidRefund;
+use App\Modules\Fees\Models\FeeAllocation;
+use App\Modules\Fees\Models\FeeCharge;
+use App\Modules\Fees\Models\FeeChargeAdjustment;
+use App\Modules\Fees\Models\FeePayment;
+use App\Modules\Fees\Models\FeeRefund;
+use App\Modules\Fees\PaymentMethod;
+use App\Modules\Fees\Posting\AdjustmentJournal;
+use App\Modules\Fees\Posting\AdvanceApplied;
+use App\Modules\Fees\Posting\AllocationReleased;
+use App\Modules\Fees\Posting\ChargeIssued;
+use App\Modules\Fees\Posting\PaymentRecorded;
+use App\Modules\Fees\Posting\RefundPaid;
+use App\Modules\Fees\Queries\ReceiptRegister;
+use App\Modules\Fees\RefundStatus;
+use App\Modules\Ledger\Contracts\SourceJournals;
+use App\Platform\Numbering\NumberFormat;
+use App\Platform\Numbering\Numbering;
+use App\Platform\Settings\Settings;
+
+/**
+ * Two properties of design 10.2 the money harness checks from the fee rows themselves, not from its own record of
+ * what it did: 5, every fee document has exactly one journal per event and every journal of a Fees source type its
+ * document (read through the Ledger's SourceJournals::counts(), per source type); and 6, the receipt numbers have no
+ * gaps (the receipt register's counts: nothing missing, duplicated or unread, in every year), nor the opening credits'
+ * and the refund vouchers' (each year's numbers 1 to what its counter handed out, each once). The current school's.
+ */
+final class FeeDocumentChecks
+{
+    /** @return list<string> */
+    public static function problems(): array
+    {
+        return [...self::journalProblems(), ...self::numberProblems()];
+    }
+
+    /**
+     * Each Fees source type's journals against the journals its documents should have: a document with a journal
+     * missing, one too many or of an event it has no reason for, and a journal with no document, are each a finding.
+     *
+     * @return list<string>
+     */
+    public static function journalProblems(): array
+    {
+        $problems = [];
+        foreach (self::expected() as $sourceType => $documents) {
+            $posted = app(SourceJournals::class)->counts($sourceType);
+            foreach ($posted as $id => $events) {
+                if (! array_key_exists($id, $documents)) {
+                    $problems[] = "A journal of {$sourceType} {$id} has no document.";
+                }
+            }
+            foreach ($documents as $id => $shapes) {
+                $events = $posted[$id] ?? [];
+                ksort($events);
+                if (! in_array($events, $shapes, true)) {
+                    $problems[] = "{$sourceType} {$id} has the journals ".json_encode($events).', not '.implode(' or ', array_map(json_encode(...), $shapes)).'.';
+                }
+            }
+        }
+
+        return $problems;
+    }
+
+    /**
+     * The journals each fee document may have, by source type and id: a list of the event counts it may show (each
+     * sorted by event), one shape but for a releasing row of a voided payment's line (made by the void, posting
+     * nothing; or made while the payment stood, P9 and its reversal: the rows do not tell the two apart).
+     *
+     * @return array<string, array<string, list<array<string, int>>>>
+     */
+    private static function expected(): array
+    {
+        // An event and, when $reversed, its reversal: the events sorted, as counts() is compared.
+        $events = function (string $event, ?string $reversal = null): array {
+            $events = $reversal === null ? [$event => 1] : [$event => 1, $reversal => 1];
+            ksort($events);
+
+            return $events;
+        };
+
+        $charges = [];
+        foreach (FeeCharge::query()->get(['id']) as $charge) {
+            $charges[$charge->id] = [$events(ChargeIssued::EVENT)];
+        }
+
+        $adjustments = [];
+        $rows = FeeChargeAdjustment::query()->get(['id', 'reverses_adjustment_id']);
+        $reversed = [];
+        foreach ($rows as $row) {
+            if ($row->reverses_adjustment_id !== null) {
+                $reversed[$row->reverses_adjustment_id] = true;
+            }
+        }
+        foreach ($rows->whereNull('reverses_adjustment_id') as $adjustment) {
+            // A reversing row posts nothing of its own: the reversal of its original's journal is keyed by the original.
+            $adjustments[$adjustment->id] = [$events(AdjustmentJournal::EVENT, isset($reversed[$adjustment->id]) ? ReverseAdjustment::EVENT : null)];
+        }
+
+        $payments = [];
+        $voidedPayments = [];
+        foreach (FeePayment::query()->get(['id', 'voided_at']) as $payment) {
+            $voidedPayments[$payment->id] = $payment->voided_at !== null;
+            $payments[$payment->id] = [$events(PaymentRecorded::EVENT, $voidedPayments[$payment->id] ? VoidPayment::EVENT : null)];
+        }
+
+        $allocations = [];
+        foreach (FeeAllocation::query()->where('at_receipt', false)->with('line:id,fee_payment_id')->get(['id', 'fee_payment_line_id', 'releases_allocation_id']) as $allocation) {
+            $paymentVoided = $voidedPayments[$allocation->line->fee_payment_id] ?? false;
+            $allocations[$allocation->id] = match (true) {
+                $allocation->releases_allocation_id === null => [$events(AdvanceApplied::EVENT, $paymentVoided ? VoidPayment::EVENT : null)],
+                $paymentVoided => [[], $events(AllocationReleased::EVENT, VoidPayment::EVENT)],
+                default => [$events(AllocationReleased::EVENT)],
+            };
+        }
+
+        $refunds = [];
+        foreach (FeeRefund::query()->get(['id', 'status', 'paid_on']) as $refund) {
+            $refunds[$refund->id] = match (true) {
+                $refund->status === RefundStatus::Paid => [$events(RefundPaid::EVENT)],
+                $refund->status === RefundStatus::Void && $refund->paid_on !== null => [$events(RefundPaid::EVENT, VoidRefund::EVENT)],
+                default => [[]],
+            };
+        }
+
+        return [
+            ChargeIssued::SOURCE_TYPE => $charges,
+            AdjustmentJournal::SOURCE_TYPE => $adjustments,
+            PaymentRecorded::SOURCE_TYPE => $payments,
+            AdvanceApplied::SOURCE_TYPE => $allocations,
+            RefundPaid::SOURCE_TYPE => $refunds,
+        ];
+    }
+
+    /**
+     * The receipt register of every year proves whole (nothing missing, duplicated or unread); the opening credits
+     * and the refund vouchers have as many numbers as their counters handed out, none twice.
+     *
+     * @return list<string>
+     */
+    public static function numberProblems(): array
+    {
+        $problems = [];
+        foreach (ReceiptRegister::years() as $name) {
+            $year = ReceiptRegister::year($name);
+            if ($year === null) {
+                continue;
+            }
+            $counts = ReceiptRegister::counts($year);
+            if ($counts['missing'] !== 0 || $counts['duplicated'] !== 0 || $counts['unread'] !== 0) {
+                $problems[] = "The receipts of {$name} are not whole: ".json_encode($counts).'.';
+            }
+        }
+
+        $opening = FeePayment::query()->where('method', PaymentMethod::Opening)->pluck('receipt_no')->all();
+        $problems = [...$problems, ...self::counted('opening credit', RecordOpeningCredit::COUNTER, RecordOpeningCredit::FORMAT, $opening)];
+        $vouchers = FeeRefund::query()->whereNotNull('voucher_no')->pluck('voucher_no')->all();
+
+        return [...$problems, ...self::counted('refund voucher', MarkRefundPaid::COUNTER, MarkRefundPaid::FORMAT, $vouchers)];
+    }
+
+    /**
+     * Each year's $numbers, read by the school's pattern ($formatKey) with that year filled in, must be 1 to what
+     * $counter handed out in it, each once (review N4: a count summed across the years would let a number of the
+     * wrong year through); a number no year's pattern reads is a finding too.
+     *
+     * @param  array<array-key, mixed>  $numbers
+     * @return list<string>
+     */
+    private static function counted(string $what, string $counter, string $formatKey, array $numbers): array
+    {
+        $numbering = app(Numbering::class);
+        $format = app(Settings::class)->string($formatKey);
+        $unread = array_values(array_map(strval(...), array_filter($numbers, is_string(...))));
+        $problems = [];
+        foreach ($numbering->scopes($counter) as $scope) {
+            $pattern = "\x01".NumberFormat::sequencePattern($format, ['FY' => $scope])."\x01";
+            $read = [];
+            foreach ($unread as $index => $number) {
+                if (preg_match($pattern, $number, $match) === 1) {
+                    $read[] = (int) $match[1];
+                    unset($unread[$index]);
+                }
+            }
+            sort($read);
+            $issued = $numbering->issued($counter, $scope);
+            if ($read !== ($issued === 0 ? [] : range(1, $issued))) {
+                $problems[] = "The {$what} numbers of {$scope} read ".json_encode($read).", not 1 to {$issued}.";
+            }
+        }
+        foreach ($unread as $number) {
+            $problems[] = "The {$what} number {$number} is in no year its counter numbered.";
+        }
+
+        return $problems;
+    }
+}

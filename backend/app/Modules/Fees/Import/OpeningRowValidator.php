@@ -18,7 +18,8 @@ use Carbon\CarbonImmutable;
  * Checks the rows of an opening balances import (C15) before anything is saved, every row at once, and reads them
  * into OpeningRows. Each row names a student of the school by admission number, once in the file; it has either an
  * owed amount (with its original due date, `Y-m-d`, from 2000 to the switch-over date: review M8) or a credit amount,
- * not both and not neither, each an amount in ngultrum above nothing (at most two decimals); `not_billed` is blank,
+ * not both and not neither (0 reads as blank: C16 review M10), each an amount in ngultrum above nothing (at most two
+ * decimals); `not_billed` is blank,
  * yes or no. Then, as the Actions would refuse it: a student with no enrolment (enrol them in People first), with
  * their opening balance already entered, or marked not billed while still active (read for every row in a few
  * statements: simplify #16). Messages name the column, never quote a cell.
@@ -118,8 +119,9 @@ final class OpeningRowValidator
             $messages[] = self::invalid('admission_no', (string) __('fees.opening.import.error.unknown_student'));
         }
 
-        $owedText = $fields['owed_amount'] ?? '';
-        $creditText = $fields['credit_amount'] ?? '';
+        // An amount of nothing is a column not used (C16 review M10): an accountant's sheet holds zeros there.
+        $owedText = self::blankIfNothing($fields['owed_amount'] ?? '');
+        $creditText = self::blankIfNothing($fields['credit_amount'] ?? '');
         if ($owedText !== '' && $creditText !== '') {
             $messages[] = (string) __('fees.opening.import.error.both');
         } elseif ($owedText === '' && $creditText === '') {
@@ -174,6 +176,12 @@ final class OpeningRowValidator
             $row->notBilled && $enrolment->status === EnrolmentStatus::Active => [self::invalid('not_billed', (string) __('fees.opening.not_billed_active'))],
             default => [],
         };
+    }
+
+    /** $text, or blank when it is an amount of nothing (0, 0.00, 0,000.00). */
+    private static function blankIfNothing(string $text): string
+    {
+        return preg_match('/^0[0,]*(\.0*)?$/', trim($text)) === 1 ? '' : $text;
     }
 
     /**

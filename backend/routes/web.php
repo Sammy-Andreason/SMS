@@ -1,5 +1,6 @@
 <?php
 
+use App\Platform\Http\DryRunCheck;
 use App\Platform\Identity\Http\WebLogoutController;
 use App\Platform\Identity\Livewire\NotLinked;
 use App\Platform\Identity\Livewire\OtpLogin;
@@ -11,6 +12,11 @@ use Illuminate\Support\Facades\Route;
 // The staff web (ARCHITECTURE 1.6). Loaded under the `web` middleware group.
 
 Route::redirect('/', '/schools');
+
+// The pilot dry run's check (C16): which database the served app is on, in that environment only.
+if (app()->environment(DryRunCheck::ENVIRONMENT)) {
+    Route::get('/dryrun', DryRunCheck::class)->name('dryrun.check');
+}
 
 Route::middleware('guest')->group(function (): void {
     Route::livewire('/login', OtpLogin::class)->name('login');

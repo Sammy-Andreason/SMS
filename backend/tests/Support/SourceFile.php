@@ -59,7 +59,8 @@ final class SourceFile
     }
 
     /**
-     * Every `.php` file under the given backend-relative directories (missing ones are skipped).
+     * Every `.php` file under the given backend-relative directories (missing ones are skipped), each the run's one
+     * instance for its path (a file read once, parsed once).
      *
      * @param  list<string>  $directories
      * @param  list<string>  $excludePaths  backend-relative paths (files or directory prefixes) to leave out
@@ -90,8 +91,13 @@ final class SourceFile
                     }
                 }
 
-                $code = file_get_contents($file->getPathname());
-                $files[$relative] = new self($relative, $code === false ? '' : $code);
+                // One file, with its parsed tree, per path for the whole run (simplify C16 #16): a second tree of a file
+                // another rule parsed is what outgrew 512 MB at C6 and C15.
+                if (! isset(self::$byPath[$relative])) {
+                    $code = file_get_contents($file->getPathname());
+                    self::$byPath[$relative] = new self($relative, $code === false ? '' : $code);
+                }
+                $files[$relative] = self::$byPath[$relative];
             }
         }
 
@@ -110,10 +116,7 @@ final class SourceFile
      */
     public static function cached(array $directories): array
     {
-        return self::$cache[implode('|', $directories)] ??= array_map(
-            fn (self $file): self => self::$byPath[$file->path] ??= $file,
-            self::in($directories),
-        );
+        return self::$cache[implode('|', $directories)] ??= self::in($directories);
     }
 
     public static function root(): string
@@ -590,6 +593,39 @@ final class SourceFile
         }
 
         return false;
+    }
+
+    /**
+     * The public static methods of the file's classes, each with the static calls in its body as "Class::method"
+     * (`self::` and `static::` read as the class itself): a posting recipe and the recipes it builds on.
+     *
+     * @return array<string, list<string>> "Class::method" => the static calls it makes
+     */
+    public function publicStaticMethods(): array
+    {
+        $methods = [];
+        foreach ($this->find(Class_::class) as $class) {
+            if (! $class instanceof Class_ || $class->namespacedName === null) {
+                continue;
+            }
+            $name = $class->namespacedName->toString();
+            foreach ($class->getMethods() as $method) {
+                if (! $method->isPublic() || ! $method->isStatic()) {
+                    continue;
+                }
+                $calls = [];
+                foreach ((new NodeFinder)->findInstanceOf($method->stmts ?? [], StaticCall::class) as $call) {
+                    if ($call->class instanceof Name && $call->name instanceof Identifier) {
+                        $resolved = $call->class->getAttribute('resolvedName');
+                        $target = in_array($call->class->toLowerString(), ['self', 'static'], true) ? $name : ltrim($resolved instanceof Name ? $resolved->toString() : $call->class->toString(), '\\');
+                        $calls[] = "{$target}::{$call->name->toString()}";
+                    }
+                }
+                $methods["{$name}::{$method->name->toString()}"] = array_values(array_unique($calls));
+            }
+        }
+
+        return $methods;
     }
 
     /**

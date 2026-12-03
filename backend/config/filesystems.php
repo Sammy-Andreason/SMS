@@ -30,9 +30,10 @@ return [
 
     'disks' => [
 
+        // PRIVATE_FILES_ROOT moves this disk and `files` elsewhere: the pilot dry run's own folder (.env.dryrun.example).
         'local' => [
             'driver' => 'local',
-            'root' => storage_path('app/private'),
+            'root' => env('PRIVATE_FILES_ROOT', storage_path('app/private')),
             'serve' => true,
             'throw' => false,
             'report' => false,
@@ -42,7 +43,7 @@ return [
         // a file is downloaded only through the signed platform.files.download route.
         'files' => [
             'driver' => 'local',
-            'root' => storage_path('app/private'),
+            'root' => env('PRIVATE_FILES_ROOT', storage_path('app/private')),
             'throw' => true,
             'report' => false,
         ],

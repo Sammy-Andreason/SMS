@@ -13,7 +13,6 @@ use App\Modules\Fees\Actions\VoidPayment;
 use App\Modules\Fees\Actions\VoidRefund;
 use App\Modules\Fees\AdjustmentKind;
 use App\Modules\Fees\FeePlan;
-use App\Modules\Fees\Ledger\FeesSubledgerChecks;
 use App\Modules\Fees\Models\FeeAllocation;
 use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeeChargeAdjustment;
@@ -29,11 +28,8 @@ use App\Modules\Fees\Posting\RefundPaid;
 use App\Modules\Fees\Queries\Outstanding;
 use App\Modules\Ledger\Actions\ApplyChartTemplate;
 use App\Modules\Ledger\Actions\CreateFiscalYear;
-use App\Modules\Ledger\Contracts\BooksSetup;
-use App\Modules\Ledger\Contracts\JournalRef;
 use App\Modules\Ledger\Contracts\MoneyAccounts;
 use App\Modules\Ledger\Contracts\MoneyKind;
-use App\Modules\Ledger\Contracts\PartyBalances;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\People\Actions\EnrolStudent;
 use App\Modules\People\Models\Enrolment;
@@ -51,14 +47,10 @@ use App\Platform\Tenancy\Models\School;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Str;
 use LogicException;
 use PHPUnit\Framework\AssertionFailedError;
 use Random\Engine\Mt19937;
 use Random\Randomizer;
-use Tests\Fixtures\Modules\FixturePosting\Actions\ReverseFixtureDocument;
-use Tests\Fixtures\Modules\FixturePosting\FixtureDocument;
-use Tests\Fixtures\Modules\FixturePosting\FixtureSubledger;
 use Tests\Support\ActsInSchool;
 use Tests\Support\LedgerChart;
 use Throwable;
@@ -83,9 +75,6 @@ final class MoneyProperty
 
     public readonly Randomizer $rng;
 
-    /** @var list<string> */
-    public array $students = [];
-
     public string $cashAccountId = '';
 
     public string $bankAccountId = '';
@@ -93,19 +82,16 @@ final class MoneyProperty
     /** @var list<FiscalPeriod> January to July 2027, the months the operations post into, close and reopen */
     public array $months = [];
 
-    /** @var array<string, array{document: FixtureDocument, journal: JournalRef, reversed: bool}> by document id */
-    public array $documents = [];
-
     public ?Step $last = null;
 
     /** @var array<string, int> the journals the books should hold, as "source type, source id, event" => 1 (property 5) */
     public array $expectedJournals = [];
 
-    /** @var array<string, int> what each fixture student owes by the fixture's documents alone, chhetrum */
-    public array $fixtureOwed = [];
-
     /** @var list<Enrolment> the real school's enrolments, which the fee operations generate dues for */
     public array $enrolments = [];
+
+    /** The enrolment settle() never settles, so that, back, it has months away to settle (Operations::settleAway()). */
+    public Enrolment $awayStudent;
 
     /** The day dues are next generated as of: it only moves forward, from the fees start month to today. */
     public CarbonImmutable $duesDate;
@@ -133,9 +119,9 @@ final class MoneyProperty
      *
      * @var array<string, int>
      */
-    public array $counts = ['concession adjustments' => 0, 'sibling payments' => 0, 'payments with advance' => 0, 'advance applied' => 0, 'advance applied alone' => 0, 'payments posted on today' => 0, 'payments voided' => 0, 'voids reversing a P8' => 0, 'voids reversing a P9' => 0, 'cancellations' => 0, 'cancellations releasing' => 0, 'concessions reversed' => 0, 'concessions written again' => 0, 'cancellations by month' => 0, 'released money put back' => 0, 'write-offs' => 0, 'refunds paid' => 0, 'paid refunds voided' => 0, 'opening arrears' => 0, 'opening credits' => 0];
+    public array $counts = ['concession adjustments' => 0, 'sibling payments' => 0, 'payments with advance' => 0, 'advance applied' => 0, 'advance applied alone' => 0, 'payments posted on today' => 0, 'payments voided' => 0, 'voids reversing a P8' => 0, 'voids reversing a P9' => 0, 'cancellations' => 0, 'cancellations releasing' => 0, 'concessions reversed' => 0, 'concessions written again' => 0, 'cancellations by month' => 0, 'released money put back' => 0, 'write-offs' => 0, 'refunds paid' => 0, 'paid refunds voided' => 0, 'opening arrears' => 0, 'opening credits' => 0, 'opening charges cancelled' => 0, 'returns in the month left' => 0, 'returns the month after' => 0, 'returns later' => 0, 'schedules published' => 0, 'plans set' => 0, 'plans set for two' => 0];
 
-    public FixtureSubledger $subledger;
+    public RunSubledger $subledger;
 
     private School $school;
 
@@ -181,12 +167,7 @@ final class MoneyProperty
         $this->months = array_values(FiscalPeriod::query()->where('starts_on', '<=', '2027-07-01')->orderBy('starts_on')->get()->all());
         $this->cashAccountId = app(MoneyAccounts::class)->list(MoneyKind::Cash)[0]->id ?? throw new LogicException('The chart has no cash account.');
         $this->bankAccountId = app(MoneyAccounts::class)->list(MoneyKind::Bank)[0]->id ?? throw new LogicException('The chart has no bank account.');
-        $this->subledger = FixtureSubledger::install();
-        foreach (range(1, 4) as $ignored) {
-            $this->students[] = $student = (string) Str::uuid7();
-            $this->subledger->owed[$student] = 0;
-            $this->fixtureOwed[$student] = 0;
-        }
+        $this->subledger = RunSubledger::install();
 
         $this->setUpFees();
 
@@ -198,9 +179,7 @@ final class MoneyProperty
      * The real school's fee side (Phase B review I6): the 2027 year (February to mid-December) with class V and
      * section V-A, three students enrolled from February, fees switched on from February 2027 with the template's
      * heads, the year's default fee calendar and the first schedule published (tuition at Nu. 14,000 a month, the
-     * admission and development fees too), so the fee operations drive the real Actions. The fixture module's
-     * documents stay alongside (until C16), on four invented students: the run's subledger record holds both, and
-     * Fees' own check is given the books less the fixture's part (FixtureLessBalances), since it knows only charges.
+     * admission and development fees too), so the fee operations drive the real Actions.
      */
     private function setUpFees(): void
     {
@@ -230,12 +209,11 @@ final class MoneyProperty
         }
         // Dawa pays half-yearly (C10a fix round 1, review M3): charges of several months, which may be cancelled by
         // month. Setting the plan charges the first half-year at once (SetFeePlan's own run), recorded here.
+        $this->awayStudent = $this->enrolments[1] ?? throw new LogicException('No second enrolment.');
         $dawa = $this->enrolments[2] ?? throw new LogicException('No third enrolment.');
         app(SetFeePlan::class)->handle($dawa, FeePlan::HalfYearly, CarbonImmutable::parse('2027-02-01'));
         $this->generated($dawa);
         $this->duesDate = CarbonImmutable::parse('2027-02-01');
-
-        app()->instance(FeesSubledgerChecks::class, new FeesSubledgerChecks(new FixtureLessBalances(app(PartyBalances::class), $this), app(SchoolModules::class), app(BooksSetup::class)));
     }
 
     /** @return array{taken: int, done: int, refused: int, doneBy: array<string, int>, charges: int, counts: array<string, int>} */
@@ -323,7 +301,10 @@ final class MoneyProperty
         ]));
     }
 
-    /** What the books hold: every journal and line, every month's status and events, every charge and adjustment. */
+    /**
+     * What the books hold: every journal and line, every month's status and events, every charge and adjustment, every
+     * payment, allocation and refund, and the schedule's versions, lines and terms and the plan rows.
+     */
     public static function fingerprint(): string
     {
         return md5((string) json_encode([
@@ -339,6 +320,11 @@ final class MoneyProperty
             DB::select('select id from fee_payment_lines order by id'),
             DB::select('select id from fee_allocations order by id'),
             DB::select('select id, status, voucher_no from fee_refunds order by id'),
+            // The schedule and the plans (C16 review I2): publishing and setting a plan post nothing of their own.
+            DB::select('select id, status, effective_from from fee_schedule_versions order by id'),
+            DB::select('select id, fee_head_id, class_id, amount from fee_schedule_lines order by id'),
+            DB::select('select id, plan, discount_rate from fee_schedule_plan_terms order by id'),
+            DB::select('select id, plan, effective_from from fee_enrolment_plans order by id'),
         ]));
     }
 
@@ -371,19 +357,6 @@ final class MoneyProperty
     public function date(): CarbonImmutable
     {
         return $this->pick($this->months)->starts_on->addDays($this->rng->getInt(0, 27));
-    }
-
-    /** Records a document posted (again, when replayed: then nothing changes). */
-    public function posted(FixtureDocument $document, JournalRef $journal): void
-    {
-        if (isset($this->documents[$document->id])) {
-            return;
-        }
-
-        $this->documents[$document->id] = ['document' => $document, 'journal' => $journal, 'reversed' => false];
-        $this->expectedJournals[FixtureDocument::SOURCE_TYPE." {$document->id} recorded"] = 1;
-        $this->subledger->owed[$document->studentId] += $document->owedChange();
-        $this->fixtureOwed[$document->studentId] += $document->owedChange();
     }
 
     /**
@@ -570,20 +543,6 @@ final class MoneyProperty
         $this->expectedJournals[ChargeIssued::SOURCE_TYPE." {$charge->id} ".ChargeIssued::EVENT] = 1;
         $this->subledger->owed[$charge->student_id] = ($this->subledger->owed[$charge->student_id] ?? 0) + $charge->amount->chhetrum;
         $this->recordApplied();
-    }
-
-    /** Records a document voided (again, when replayed or already voided: then nothing changes). */
-    public function reversed(string $documentId): void
-    {
-        $entry = $this->documents[$documentId];
-        if ($entry['reversed']) {
-            return;
-        }
-
-        $this->documents[$documentId]['reversed'] = true;
-        $this->expectedJournals[FixtureDocument::SOURCE_TYPE." {$documentId} ".ReverseFixtureDocument::EVENT] = 1;
-        $this->subledger->owed[$entry['document']->studentId] -= $entry['document']->owedChange();
-        $this->fixtureOwed[$entry['document']->studentId] -= $entry['document']->owedChange();
     }
 
     public function signInAccountant(): void

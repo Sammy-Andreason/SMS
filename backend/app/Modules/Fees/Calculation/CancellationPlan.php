@@ -60,7 +60,8 @@ final class CancellationPlan
             throw new InvalidArgumentException('A cancellation takes more than nothing and no more than is not already cancelled or written off.');
         }
 
-        $concessions = array_values(array_filter($charge->adjustments, fn (InForceAdjustment $adjustment): bool => $adjustment->kind === AdjustmentKind::Concession));
+        // A list for its type only: concessions() walks it with foreach, so its keys are never read (C16 fix round 1).
+        $concessions = array_values(array_filter($charge->adjustments, fn (InForceAdjustment $adjustment): bool => $adjustment->kind === AdjustmentKind::Concession)); // @pest-mutate-ignore: UnwrapArrayValues
         $left = $open->minus($cancel);
         $kept = self::uncancelled($charge)->minus($cancel);
         $concede = self::concessions($charge, $concessions, $kept, $cancel, $fromMonth, $left, $byShare);
@@ -176,8 +177,10 @@ final class CancellationPlan
         $paid = Money::sum(array_map(fn (InForceAllocation $allocation): Money => $allocation->amount, $charge->allocations));
         $released = [];
         foreach ($charge->allocations as $allocation) {
+            // Once within the room it stays so (nothing more is released), so going on would release nothing more
+            // either (C16 fix round 1): break only stops early.
             if ($paid->compare($room) <= 0) {
-                break;
+                break; // @pest-mutate-ignore: BreakToContinue
             }
             $released[] = new CancellationStep(CancellationStepKind::Release, $allocation->id, $allocation->amount);
             $paid = $paid->minus($allocation->amount);
@@ -213,7 +216,8 @@ final class CancellationPlan
 
         $was = [];
         foreach ($concessions as $adjustment) {
-            $id = (string) $adjustment->concessionId;
+            // As a key, null and '' are one, and a numeric id is a number either way (C16 fix round 1: equivalent).
+            $id = (string) $adjustment->concessionId; // @pest-mutate-ignore: RemoveStringCast
             $was[$id] = ($was[$id] ?? Money::zero())->plus($adjustment->amount);
         }
 

@@ -15,6 +15,7 @@ use App\Modules\Fees\Actions\Input\PaymentLineInput;
 use App\Modules\Fees\Actions\Input\RecordPaymentInput;
 use App\Modules\Fees\Actions\MarkRefundPaid;
 use App\Modules\Fees\Actions\ProposeConcession;
+use App\Modules\Fees\Actions\PublishSchedule;
 use App\Modules\Fees\Actions\RecordOpeningArrears;
 use App\Modules\Fees\Actions\RecordOpeningCredit;
 use App\Modules\Fees\Actions\RecordPayment;
@@ -23,8 +24,11 @@ use App\Modules\Fees\Actions\ReleaseAllocation;
 use App\Modules\Fees\Actions\RequestRefund;
 use App\Modules\Fees\Actions\RequestWriteOff;
 use App\Modules\Fees\Actions\ReverseAdjustment;
+use App\Modules\Fees\Actions\SetFeePlan;
+use App\Modules\Fees\Actions\SetPlanForMany;
 use App\Modules\Fees\Actions\SettleAwayMonths;
 use App\Modules\Fees\Actions\SettleLeaver;
+use App\Modules\Fees\Actions\StartScheduleDraft;
 use App\Modules\Fees\Actions\VoidPayment;
 use App\Modules\Fees\Actions\VoidRefund;
 use App\Modules\Fees\Actions\WriteOffCharge;
@@ -33,8 +37,10 @@ use App\Modules\Fees\AdjustmentRequestStatus;
 use App\Modules\Fees\Calculation\CalendarDay;
 use App\Modules\Fees\Calculation\CancellationPlan;
 use App\Modules\Fees\Calculation\MonthRange;
+use App\Modules\Fees\ChargeSource;
 use App\Modules\Fees\ConcessionMethod;
 use App\Modules\Fees\ConcessionStatus;
+use App\Modules\Fees\FeePlan;
 use App\Modules\Fees\Models\FeeAdjustmentRequest;
 use App\Modules\Fees\Models\FeeAllocation;
 use App\Modules\Fees\Models\FeeCharge;
@@ -46,6 +52,7 @@ use App\Modules\Fees\Models\FeeHead;
 use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\Models\FeePaymentLine;
 use App\Modules\Fees\Models\FeeRefund;
+use App\Modules\Fees\Models\FeeScheduleVersion;
 use App\Modules\Fees\PaymentMethod;
 use App\Modules\Fees\Queries\ChargeFactsReader;
 use App\Modules\Fees\Queries\NeedsAttention;
@@ -64,27 +71,28 @@ use App\Modules\People\Models\Enrolment;
 use App\Modules\People\Models\EnrolmentPlacement;
 use App\Modules\People\Models\Student;
 use App\Modules\People\StudentStatus;
+use App\Modules\School\Models\AcademicYear;
 use App\Modules\School\Models\Section;
 use App\Platform\Database\Transactions;
 use App\Platform\Money\Money;
 use App\Platform\Tenancy\SchoolClock;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Str;
-use Tests\Fixtures\Modules\FixturePosting\Actions\PostFixtureDocument;
-use Tests\Fixtures\Modules\FixturePosting\Actions\ReverseFixtureDocument;
-use Tests\Fixtures\Modules\FixturePosting\FixtureDocument;
 
 /**
  * The registry of the money property generator (design 10.2, ARCHITECTURE 1.5 step 6): every operation the harness
  * picks from. Every Action that calls the Poster adds its operation here in the task that adds the Action
- * (PosterOperationsTest). The fixture module's post and reverse stay alongside the fee operations until C16, with
- * the ledger's own close and reopen and "replay the previous operation". C5b adds dues generation on a moving date,
+ * (PosterOperationsTest), and every posting recipe is reached from one of them (PostingCoverageTest). Besides the fee
+ * operations: the ledger's own close and reopen and "replay the previous operation" (the fixture module's post and
+ * reverse ran alongside until C16, which dropped them). C5b adds dues generation on a moving date,
  * C6 a concession proposed and approved, C7a a payment recorded (one student, siblings, overpaid), C7b a payment for a
  * closed month posted on today's date and advance applied (dues generation applies it too), C9 a payment voided, an
  * allocation released and an ad hoc charge added, C10a a charge cancelled (one with a concession too) and written
  * off, each approved by the principal where it needs to be, C10b a refund of advance asked (and approved, or left
  * waiting), paid, and voided; C11 an ad hoc charge written with a concession (fix round 3), a student leaving, settled (each request approved), coming back and re-issued;
- * C15 a student's opening arrears and opening credit, valid only while the switch-over month (January 2027) is open.
+ * C15 a student's opening arrears and opening credit, valid only while the switch-over month (January 2027) is open;
+ * C16 a schedule published from a later fee month, a plan set (for one student or two), an opening charge cancelled,
+ * and returns in the month left, the month after or later.
  */
 final class Operations
 {
@@ -94,20 +102,19 @@ final class Operations
     /** A posting dated in a closed month: a valid refusal of every posting operation. */
     public const string PERIOD_CLOSED = 'entry_date|ledger.period_closed';
 
+    /** The tuition prices a schedule published later may set: cheaper or dearer than the template's (review M8). */
+    private const array TUITION = [12_000, 14_000, 16_000];
+
     /** A payment's bank date in a closed month, without "post on today's date instead" (D19). */
     public const string PAYMENT_PERIOD_CLOSED = 'received_on|'.RecordPayment::PERIOD_CLOSED;
-
-    /** A reversal dated before the journal it reverses: a valid refusal of the reverse operation. */
-    public const string BEFORE_ORIGINAL = 'entry_date|ledger.reversal.before_original';
 
     /** @return list<Operation> */
     public static function all(): array
     {
         return [
-            self::post('post a charge', payment: false, weight: 5),
-            self::post('post a payment', payment: true, weight: 3),
-            new Operation('reverse a document', ReverseFixtureDocument::class, 3, self::reverse(...)),
-            new Operation('generate dues', GenerateDues::class, 4, self::generate(...)),
+            new Operation('publish a schedule', PublishSchedule::class, 1, self::publish(...)),
+            new Operation('set a plan', SetFeePlan::class, 1, self::setPlan(...)),
+            new Operation('generate dues', GenerateDues::class, 5, self::generate(...)),
             new Operation('propose and approve a concession', ApproveConcession::class, 2, self::concession(...)),
             new Operation('record a payment', RecordPayment::class, 3, self::payment(...)),
             new Operation('record a payment for a closed month on today\'s date', RecordPayment::class, 2, self::paymentOnToday(...)),
@@ -118,12 +125,13 @@ final class Operations
             new Operation('add an ad hoc charge with a concession', AddAdHocCharge::class, 1, self::adHocConceded(...)),
             new Operation('cancel a charge', CancelCharge::class, 2, self::cancel(...)),
             new Operation('cancel a charge with a concession', ReverseAdjustment::class, 1, self::cancelConceded(...)),
+            new Operation('cancel an opening charge', CancelCharge::class, 1, self::cancelOpening(...)),
             new Operation('write off a charge', WriteOffCharge::class, 1, self::writeOff(...)),
             new Operation('ask for a refund', RequestRefund::class, 2, self::askRefund(...)),
             new Operation('pay a refund', MarkRefundPaid::class, 2, self::payRefund(...)),
             new Operation('void a refund', VoidRefund::class, 1, self::voidRefund(...)),
-            new Operation('a student leaves', SaveStudent::class, 1, self::leave(...)),
-            new Operation('settle a leaver', SettleLeaver::class, 2, self::settle(...)),
+            new Operation('a student leaves', SaveStudent::class, 2, self::leave(...)),
+            new Operation('settle a leaver', SettleLeaver::class, 3, self::settle(...)),
             new Operation('a student comes back', ReadmitStudent::class, 2, self::readmit(...)),
             new Operation('re-issue a returned student\'s months', ReissueCancelledMonths::class, 3, self::reissue(...)),
             new Operation('settle a returned student\'s months away', SettleAwayMonths::class, 3, self::settleAway(...)),
@@ -202,47 +210,63 @@ final class Operations
         return $free === [] ? null : $run->pick($free);
     }
 
-    /** A charge to a student, or a payment from one, on a random date of the year's first seven months. */
-    private static function post(string $name, bool $payment, int $weight): Operation
+    /**
+     * A new version of the year's schedule published by the accountant from a later fee month (March 2027 to January
+     * 2028; ruling M3: a published month's prices are never replaced): the draft started from the latest published
+     * version, tuition set to one of TUITION for every class, the plans' rates kept. It posts nothing; the charges made
+     * from that month on are priced by it (a plan charge made before at the old price is the class price worklist's,
+     * C12). A month another version has is a valid refusal; so is publishing the same draft again (a replay).
+     */
+    private static function publish(MoneyProperty $run): Step
     {
-        return new Operation($name, PostFixtureDocument::class, $weight, function (MoneyProperty $run) use ($name, $payment): Step {
-            $document = new FixtureDocument((string) Str::uuid7(), $payment, $run->pick($run->students), Money::chhetrum($run->rng->getInt(1, 2_000_000)), $run->date(), $run->cashAccountId);
+        $from = CarbonImmutable::parse('2027-03-01')->addMonths($run->rng->getInt(0, 10));
+        $tuition = Money::ngultrum($run->pick(self::TUITION));
+        // The draft is started on the first apply and kept: a replay publishes the same draft again, the screen's
+        // double submit (review I2), refused as published already.
+        $draftId = null;
 
-            return new Step(
-                $name,
-                "{$name} of {$document->amount->chhetrum} for {$document->studentId} on {$document->date->toDateString()}",
-                function () use ($run, $document): void {
-                    $run->posted($document, app(PostFixtureDocument::class)->handle($document));
-                },
-                [self::PERIOD_CLOSED],
-                $run->monthOf($document->date),
-            );
-        });
+        return new Step('publish a schedule', "publish tuition at {$tuition->format()} from {$from->format('M Y')}", function () use ($run, $from, $tuition, &$draftId): void {
+            $run->signInAccountant();
+            $draft = $draftId === null
+                ? app(StartScheduleDraft::class)->handle(AcademicYear::query()->where('name', '2027')->sole())
+                : FeeScheduleVersion::query()->findOrFail($draftId);
+            $draftId = $draft->id;
+            $draft->load(['lines', 'terms']);
+            $tui = FeeHead::query()->where('code', 'TUI')->sole()->id;
+            $lines = array_map(fn (array $line): array => ['head_id' => $line['head_id'], 'class_id' => $line['class_id'], 'amount' => $line['head_id'] === $tui ? $tuition : $line['amount']], $draft->priceLines());
+            app(PublishSchedule::class)->handle($draft, $from, $lines, $draft->rates());
+            $run->counts['schedules published']++;
+        }, ['effective_from|fees.schedule.month_taken', 'form|fees.schedule.not_draft'], null);
     }
 
-    /** A posted document voided: its journal reversed, dated by the rule or on a random date. */
-    private static function reverse(MoneyProperty $run): ?Step
+    /**
+     * One of the real school's students put on a plan by the accountant (SetFeePlan), or two at once (SetPlanForMany),
+     * from a fee month of the year: the months not charged yet are charged under it, at once for the months due by
+     * today (GenerateDues after commit, P1, recorded by generated()). A month charged already for a plan head, or after
+     * the billing period, is a valid refusal (D6); a replay sets the same plan again, and generates nothing new.
+     */
+    private static function setPlan(MoneyProperty $run): Step
     {
-        if ($run->documents === []) {
-            return null;
-        }
+        $plan = $run->pick(FeePlan::cases());
+        $from = CarbonImmutable::parse('2027-02-01')->addMonths($run->rng->getInt(0, 11));
+        $first = $run->pick($run->enrolments);
+        $second = $run->pick($run->enrolments);
+        $enrolments = $run->rng->getInt(0, 2) === 0 && $second->id !== $first->id ? [$first, $second] : [$first];
+        $who = implode(' and ', array_map(fn (Enrolment $enrolment): string => $enrolment->student_id, $enrolments));
 
-        $id = $run->pick(array_keys($run->documents));
-        $journal = $run->documents[$id]['journal'];
-        $date = $run->rng->getInt(0, 1) === 0 ? null : $run->date();
-
-        return new Step(
-            'reverse a document',
-            "reverse {$journal->journalNo} on ".($date?->toDateString() ?? 'the default date'),
-            function () use ($run, $id, $journal, $date): void {
-                app(ReverseFixtureDocument::class)->handle($journal, $date, 'Entered twice');
-                $run->reversed($id);
-            },
-            // Dated by the rule, it lands on today when the original's month is closed: today's may be too. A random
-            // date, or today, may fall before the original's date (the run dates postings up to late July).
-            [self::PERIOD_CLOSED, self::BEFORE_ORIGINAL],
-            $date === null ? null : $run->monthOf($date),
-        );
+        return new Step('set a plan', "put {$who} on {$plan->value} from {$from->format('M Y')}", function () use ($run, $plan, $from, $enrolments): void {
+            $run->signInAccountant();
+            if (count($enrolments) === 1) {
+                app(SetFeePlan::class)->handle($enrolments[0], $plan, $from);
+            } else {
+                app(SetPlanForMany::class)->handle(array_map(fn (Enrolment $enrolment): string => $enrolment->id, $enrolments), $plan, $from);
+            }
+            foreach ($enrolments as $enrolment) {
+                $run->generated($enrolment);
+            }
+            $run->counts['plans set']++;
+            $run->counts['plans set for two'] += count($enrolments) > 1 ? 1 : 0;
+        }, ['from_month|fees.enrolment.month_charged', 'from_month|fees.enrolment.month_after_period', 'from_month|fees.setup.month_charged_for', 'from_month|fees.setup.month_after_period_for'], null);
     }
 
     /**
@@ -514,6 +538,22 @@ final class Operations
         return array_slice(MonthRange::monthsBetween($charge->covers_from, $charge->covers_to), 1);
     }
 
+    /**
+     * One of the opening charges (C15's opening arrears) with something left to cancel, cancelled as cancel() does, all
+     * of it or a part: P4 of an opening charge takes Opening balance equity back, never income (ruling C14 M2).
+     */
+    private static function cancelOpening(MoneyProperty $run): ?Step
+    {
+        $open = self::chargesWith($run, 'open', ChargeSource::Opening);
+        if ($open === []) {
+            return null;
+        }
+        $chargeId = $run->pick(array_keys($open));
+        $part = $run->rng->getInt(0, 1) === 0 ? null : Money::chhetrum($run->rng->getInt(1, $open[$chargeId]->chhetrum));
+
+        return self::cancelStep($run, 'cancel an opening charge', $chargeId, $part);
+    }
+
     /** One of the charges carrying a concession in force, cancelled whole as cancel() does: the concession is reversed first (design 4.4). */
     private static function cancelConceded(MoneyProperty $run): ?Step
     {
@@ -542,6 +582,7 @@ final class Operations
                 app(ApproveAdjustmentRequest::class)->handle($done);
             }
             $run->counts['cancellations by month'] += $fromMonth !== null ? 1 : 0;
+            $run->counts['opening charges cancelled'] += $charge->source === ChargeSource::Opening ? 1 : 0;
             $run->adjusted($chargeId, $before);
         }, [self::PERIOD_CLOSED, 'charge|fees.cancel.nothing_open', 'amount|fees.cancel.more_than_open', 'from_month|fees.cancel.already_part_cancelled', 'charge|fees.adjustment.open_request', 'decision|fees.adjustment.stale'], $run->monthOf($today));
     }
@@ -701,10 +742,13 @@ final class Operations
     /**
      * One of the run's leavers settled by the accountant (SettleLeaver), each request it writes approved by the principal
      * (stale when paid since: a valid refusal), every adjustment recorded (adjusted()). Settling again does nothing.
+     * Never the run's away student (MoneyProperty::$awayStudent, C16): a leaver this step settles comes back to months
+     * to re-issue, and one it never settles comes back to months away to settle (settleAway()), so a run can do both.
      */
     private static function settle(MoneyProperty $run): ?Step
     {
-        $left = array_values(array_filter(array_map(fn (Enrolment $e): Enrolment => Enrolment::query()->findOrFail($e->id), $run->enrolments), fn (Enrolment $e): bool => $e->status === EnrolmentStatus::Left
+        $settled = array_values(array_filter($run->enrolments, fn (Enrolment $e): bool => $e->id !== $run->awayStudent->id));
+        $left = array_values(array_filter(array_map(fn (Enrolment $e): Enrolment => Enrolment::query()->findOrFail($e->id), $settled), fn (Enrolment $e): bool => $e->status === EnrolmentStatus::Left
             && FeeEnrolment::query()->where('enrolment_id', $e->id)->exists()));
         if ($left === []) {
             return null;
@@ -718,7 +762,8 @@ final class Operations
                 $run->signInAccountant();
                 app(SettleLeaver::class)->handle(FeeEnrolment::query()->where('enrolment_id', $enrolment->id)->sole(), 'Left the school');
                 $run->signInPrincipal();
-                foreach (FeeAdjustmentRequest::query()->whereNotNull('leaving_from')->where('status', AdjustmentRequestStatus::Submitted)->orderBy('id')->get() as $request) {
+                // This student's requests only: another's left waiting (stale when it was asked) is not this step's to approve.
+                foreach (FeeAdjustmentRequest::query()->whereNotNull('leaving_from')->whereIn('fee_charge_id', array_keys($before))->where('status', AdjustmentRequestStatus::Submitted)->orderBy('id')->get() as $request) {
                     app(ApproveAdjustmentRequest::class)->handle($request);
                 }
             } finally {
@@ -731,7 +776,9 @@ final class Operations
 
     /**
      * One of the run's students who left comes back (ReadmitStudent) into the section they were last in, on a day after
-     * their last placement ended, to today (on or after the first of the month two months on, when it has come: months away). Nothing posts; the months cancelled are re-issued by reissue().
+     * their last placement ended, to today: in the month left, the month after or later (the away student, never
+     * settled, later three times in four). Nothing posts; the months cancelled are re-issued by reissue(), the months away
+     * of a student not settled first are settled by settleAway().
      */
     private static function readmit(MoneyProperty $run): ?Step
     {
@@ -749,20 +796,37 @@ final class Operations
         if ($from->greaterThan($today)) {
             return null;
         }
-        $on = $from->addDays($run->rng->getInt(0, (int) $from->diffInDays($today)));
-        // Back after a whole month away at least, when the calendar allows it, so a student re-admitted before being
-        // settled has months away to settle (C12 review I2); a return within weeks otherwise.
-        $later = $from->startOfMonth()->addMonths(2);
-        if (! $later->greaterThan($today)) {
-            $on = $later->addDays($run->rng->getInt(0, (int) $later->diffInDays($today)));
+        // In the month they left, the month after, or after a whole month away at least (so a student re-admitted
+        // before being settled has months away to settle, C12 review I2), each as the calendar allows (C16 carry 4,
+        // C12 N1: a return always late left the re-issue of a month just cancelled untried); any day to today when the
+        // one drawn is not possible yet or any more, counted by the month it lands in.
+        $leftIn = $from->subDay()->startOfMonth();
+        // The away student, whom settle() never settles, comes back later three times in four (ruling C16 M7): months
+        // away to settle; the fourth time as any other.
+        $late = $enrolment->id === $run->awayStudent->id && $run->rng->getInt(1, 4) <= 3;
+        [$earliest, $latest] = match ($late ? 2 : $run->rng->getInt(0, 2)) {
+            0 => [$from, $leftIn->endOfMonth()->startOfDay()],
+            1 => [max($from, $leftIn->addMonth()), $leftIn->addMonth()->endOfMonth()->startOfDay()],
+            default => [max($from, $leftIn->addMonths(2)), $today],
+        };
+        $latest = min($latest, $today);
+        if ($earliest->greaterThan($latest)) {
+            [$earliest, $latest] = [$from, $today];
         }
+        $on = $earliest->addDays($run->rng->getInt(0, (int) $earliest->diffInDays($latest)));
+        $when = match (true) {
+            $on->lessThan($leftIn->addMonth()) => 'returns in the month left',
+            $on->lessThan($leftIn->addMonths(2)) => 'returns the month after',
+            default => 'returns later',
+        };
 
-        return new Step('a student comes back', "student {$enrolment->student_id} comes back on {$on->toDateString()}", function () use ($run, $enrolment, $last, $on): void {
+        return new Step('a student comes back', "student {$enrolment->student_id} comes back on {$on->toDateString()} ({$when})", function () use ($run, $enrolment, $last, $on, $when): void {
             $student = Student::query()->findOrFail($enrolment->student_id);
             // Back already (a replay): nothing to do.
             if ($student->status === StudentStatus::Left) {
                 $run->signInAccountant();
                 app(ReadmitStudent::class)->handle($student, Section::query()->findOrFail($last->section_id), $on);
+                $run->counts[$when]++;
             }
         }, [], null);
     }
@@ -817,7 +881,8 @@ final class Operations
                 $run->signInAccountant();
                 app(SettleAwayMonths::class)->handle($fe, 'Away and back');
                 $run->signInPrincipal();
-                foreach (FeeAdjustmentRequest::query()->whereNotNull('leaving_to')->where('status', AdjustmentRequestStatus::Submitted)->orderBy('id')->get() as $request) {
+                // This student's requests only: another's left waiting (stale when it was asked) is not this step's to approve.
+                foreach (FeeAdjustmentRequest::query()->whereNotNull('leaving_to')->whereIn('fee_charge_id', array_keys($before))->where('status', AdjustmentRequestStatus::Submitted)->orderBy('id')->get() as $request) {
                     app(ApproveAdjustmentRequest::class)->handle($request);
                 }
             } finally {
@@ -844,14 +909,14 @@ final class Operations
     }
 
     /**
-     * The run's charges with something left, by id: `open` (not cancelled or written off: CancellationPlan::open) or
-     * `owed` (Queries\Outstanding); those at nothing left out.
+     * The run's charges (of $source only, when given) with something left, by id: `open` (not cancelled or written off:
+     * CancellationPlan::open) or `owed` (Queries\Outstanding); those at nothing left out.
      *
      * @return array<string, Money>
      */
-    private static function chargesWith(MoneyProperty $run, string $what): array
+    private static function chargesWith(MoneyProperty $run, string $what, ?ChargeSource $source = null): array
     {
-        $charges = FeeCharge::query()->whereIn('id', array_keys($run->charges))->orderBy('id')->get();
+        $charges = FeeCharge::query()->whereIn('id', array_keys($run->charges))->when($source !== null, fn ($query) => $query->where('source', $source))->orderBy('id')->get();
         $left = [];
         if ($what === 'owed') {
             $left = Outstanding::of($charges);

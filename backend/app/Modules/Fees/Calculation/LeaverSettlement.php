@@ -173,8 +173,10 @@ final class LeaverSettlement
         $months = MonthRange::monthsBetween($charge->coversFrom, $charge->coversTo);
         $isAway = fn (CarbonImmutable $month): bool => ! $month->lessThan($awayFrom) && $month->lessThan($back);
         $away = array_values(array_filter($months, $isAway));
+        // Equivalent without it (C16 fix round 1): no month away is a share of nothing, which fitting() refuses, and
+        // no cancellation then takes any of them; the return only saves the work.
         if ($away === []) {
-            return null;
+            return null; // @pest-mutate-ignore: RemoveEarlyReturn
         }
         $before = count(array_filter($months, fn (CarbonImmutable $month): bool => $month->lessThan($awayFrom)));
         $share = $charge->amount->allocate([$before, count($away), count($months) - $before - count($away)])[1];
@@ -197,8 +199,10 @@ final class LeaverSettlement
     /**
      * Of $cancel (gross, by amount), what fits within what is owed (C12 review I1, as forCharge() through roomFrom()):
      * what is left once it is cancelled and the concessions are written again by share on the part kept still covers
-     * what is paid. When the whole does not fit, the share of it whose net is what is owed now (one Money::allocate,
-     * as the month paid in part of review I5); null when that does not fit either (rounding), or nothing is owed.
+     * what is paid; so the whole, even when nothing is owed (a full scholarship's months away: they are cancelled, and
+     * the concession with them, C16 fix round 2). When the whole does not fit, the share of it whose net is what is owed
+     * now (one Money::allocate, as the month paid in part of review I5); null when nothing is owed then, or that does not
+     * fit either (rounding).
      */
     private static function fitting(ChargeFacts $charge, Money $cancel): ?Money
     {

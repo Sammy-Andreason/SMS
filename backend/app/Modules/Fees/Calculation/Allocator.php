@@ -95,7 +95,8 @@ final class Allocator
             if (isset($seen[$split['chargeId']])) {
                 throw new FieldError($field, 'fees.payment.split_twice');
             }
-            $seen[$split['chargeId']] = true;
+            // isset() reads a key set to any value but null (C16 fix round 1: true or false, the same).
+            $seen[$split['chargeId']] = true; // @pest-mutate-ignore: TrueToFalse
             if (! $split['amount']->isPositive()) {
                 throw new FieldError($field, 'fees.payment.split_nothing');
             }

@@ -8,122 +8,144 @@ use Tests\Support\Money\Operation;
 use Tests\Support\Money\Operations;
 
 /*
- * The money property (design 10.2): random postings, reversals, closes, reopens and replays through the real
- * Actions keep the books right after every step. Fixed seeds here; `composer test:nightly` (NIGHTLY=1) runs random
- * ones, and a failure names its seed (MoneyProperty::run(<seed>, <steps>) repeats it exactly). A run that mostly
- * refuses proves little, so each must do at least half its steps; and across the fixed seeds every operation that
- * drives an Action (Operations::all(), so one added later is held to it too) must be done at least once, not only
- * picked: an operation that always refuses, or never finds anything to do, fails here.
+ * The money property (design 10.2): random fee operations, closes, reopens and replays through the real Actions keep
+ * the books right after every step (LedgerChecker: every property of 10.2 that applies). Fixed seeds here;
+ * `composer test:nightly` (NIGHTLY=1, the CI `nightly` job) runs random ones. A failure names its seed and the whole
+ * batch: NIGHTLY_SEED_LIST=<the batch, in order> reruns it exactly, and MoneyProperty::run(<seed>, <steps>) repeats
+ * one seed. Every operation that drives an Action (Operations::all(), so one added later is held to it too) must be
+ * done at least once, not only picked: across the fixed seeds, and across a nightly batch (ruling C16: each random
+ * seed is checked after every step, but "every operation done" is the batch's, and the run prints per seed the
+ * operations it missed). An operation that always refuses, or never finds anything to do, fails here. The fixed seeds
+ * must also each do at least half their steps and make twelve charges (a run that mostly refuses proves little); a
+ * nightly seed is held to the invariants only (review N7).
  */
 
-/** At least this many charges a run, so the fee operations are more than a token. */
+/** At least this many charges a fixed-seed run, so the fee operations are more than a token. */
 const MONEY_CHARGES_FLOOR = 12;
 
-/** @return array<string, array{int, int}> */
+/**
+ * What the fixed seeds must have done between them, besides every operation: count => what it is.
+ *
+ * @var array<string, string>
+ */
+const MONEY_REQUIRED_COUNTS = [
+    // The concessions approved are written with later charges, and posted (P3).
+    'concession adjustments' => 'concession written with a charge',
+    // A payment for siblings, and one that left money in advance (so the advance tie-out has something to tie).
+    'sibling payments' => 'payment for siblings',
+    'payments with advance' => 'payment that left money in advance',
+    // Advance used later (P8), by the apply advance operation too, and a payment for a closed month entered on today's
+    // date (D19).
+    'advance applied' => 'advance applied',
+    'advance applied alone' => 'advance applied by the apply advance operation',
+    'payments posted on today' => 'payment posted on today\'s date',
+    // A void that reversed a later P8, and one that reversed a P9 of a release made while it stood (C9).
+    'voids reversing a P8' => 'void reversing an advance applied',
+    'voids reversing a P9' => 'void reversing a release',
+    // A cancellation that released money paid, one that reversed a concession first, and a write-off (C10a).
+    'cancellations releasing' => 'cancellation releasing a payment',
+    'concessions reversed' => 'concession reversed by a cancellation',
+    'write-offs' => 'write-off approved',
+    // A cancellation by month, a concession written again on a part kept, and released money put back (C10a fix 1).
+    'cancellations by month' => 'cancellation by month',
+    'concessions written again' => 'concession written again',
+    'released money put back' => 'released money put back',
+    // A refund paid (P10), and a paid one voided, its journal reversed (C10b).
+    'refunds paid' => 'refund paid',
+    'paid refunds voided' => 'paid refund voided',
+    // A student back in the month they left, the month after, and later (C16 carry 4); a plan set for two (N7).
+    'returns in the month left' => 'return in the month left',
+    'returns the month after' => 'return the month after leaving',
+    'returns later' => 'return after a month away',
+    'plans set for two' => 'plan set for two students at once',
+];
+
+/**
+ * The fixed seeds: a pair that together does every operation and count, in this order. When the generator changes,
+ * find another over a time-capped run of candidate seeds (the plan's as-built blocks say which were checked).
+ *
+ * @return array<string, array{int, int}>
+ */
 function moneySeeds(): array
 {
-    if (getenv('NIGHTLY') === '1') {
-        $seeds = [];
-        foreach (range(1, 10) as $ignored) {
-            $seed = random_int(1, PHP_INT_MAX);
-            $seeds["random seed {$seed}"] = [$seed, 300];
-        }
-
-        return $seeds;
-    }
-
-    // The seeds changed at C10a fix round 1 (one student pays half-yearly, the cancellations draw by month) and again
-    // at C10b (the refund operations: 42 then made too few charges, and no earlier pair paid and voided a refund
-    // together with the rest); 15, 16 and 13 do every operation and count together (checked over 30 candidates, run
-    // in this order: a seed's run is not quite the same after another in the same process), and seed 1 stays for
-    // its own sequence.
-    // At C11 fix round 1 the leaver operations joined (leave, settle, come back, re-issue), and at fix round 3 an ad hoc
-    // charge written with a concession: every seed's sequence changed. 2, 14, 17 and 1 do every operation and count
-    // together (checked over seeds 1 to 17, in time-capped runs; 14 is the one that re-issues).
-    // At C12 fix round 1 (review I2) "settle a returned student's months away" joined, and a student comes back after a
-    // month away at least when the calendar allows: at 80 steps no seed of 1 to 14 settled months away (a return that
-    // late, before the leaver is settled or paid up, is rare), so two longer runs: 15 and 16 at 160 steps do every
-    // operation and count together, in this order (checked over seeds 15 to 21 in a time-capped run; 16 does both the
-    // re-issue and the months away).
-    // At C15 the opening operations joined (opening arrears and an opening credit, valid only while January 2027 is
-    // open): 15 and 16 no longer settled a leaver. 3 and 6 at 160 steps do every operation and count together, in this
-    // order (checked over seeds 1 to 8 in a time-capped run). At C15 fix round 1 (review M9) the opening operations
-    // pick a student with no opening entry and alternate: 3 and 7 at 160 steps (checked over seeds 1 to 7).
-    return ['seed 3' => [3, 160], 'seed 7' => [7, 160]];
+    return ['seed 2' => [2, 160], 'seed 9' => [9, 160]];
 }
 
 /**
- * Fails unless every operation of Operations::all() that drives an Action was done in $done.
+ * The operations of Operations::all() that drive an Action and were not done in $done.
  *
  * @param  array<string, int>  $done
+ * @return list<string>
  */
-function expectEveryOperationDone(array $done, string $where): void
+function operationsMissed(array $done): array
 {
-    foreach (array_filter(Operations::all(), fn (Operation $operation): bool => $operation->action !== null) as $operation) {
-        expect($done[$operation->name] ?? 0)->toBeGreaterThan(0, "no {$operation->name} was done {$where}");
-    }
+    $driving = array_map(fn (Operation $operation): string => $operation->name, array_filter(Operations::all(), fn (Operation $operation): bool => $operation->action !== null));
+
+    return array_values(array_diff($driving, array_keys(array_filter($done))));
 }
 
 /**
- * Runs $seed and checks the run's own floor: something taken, at least half of it done, every step done or refused,
- * and dues generation made charges (a run that only ever finds its months closed proves nothing of P1).
+ * Runs each of $seeds in order, each checked after every step (MoneyProperty fails it on a broken invariant), with
+ * $each given the seed and what it did; returns what they did between them, by operation and count.
  *
- * @return array<string, int> what was done, by operation, the concession adjustments the charges came with, and the
- *                            payments for siblings and those that left money in advance
+ * @param  iterable<array{int, int}>  $seeds
+ * @param  Closure(int, array{taken: int, done: int, refused: int, charges: int}, array<string, int>): void  $each
+ * @return array<string, int>
  */
-function moneyRun(int $seed, int $steps): array
+function moneyRuns(iterable $seeds, Closure $each): array
 {
-    $summary = MoneyProperty::run($seed, $steps);
+    // Each run checks its own school after every step and at its end (LedgerChecker); the after-each check would read
+    // only the last run's school.
+    ChecksBooksAfterEach::leaveUnchecked('each run checks its own books after every step and at its end');
+    $done = [];
+    foreach ($seeds as [$seed, $steps]) {
+        $summary = MoneyProperty::run($seed, $steps);
+        expect($summary['done'] + $summary['refused'])->toBe($summary['taken'], "seed {$seed}: a step neither done nor refused");
+        $ran = [...$summary['doneBy'], ...$summary['counts']];
+        $each($seed, $summary, $ran);
+        foreach ($ran as $name => $count) {
+            $done[$name] = ($done[$name] ?? 0) + $count;
+        }
+    }
 
-    expect($summary['taken'])->toBeGreaterThan(0, "seed {$seed}")
-        ->and($summary['done'] * 2)->toBeGreaterThanOrEqual($summary['taken'], "seed {$seed}: fewer than half the steps were done")
-        ->and($summary['done'] + $summary['refused'])->toBe($summary['taken'])
-        ->and($summary['charges'])->toBeGreaterThanOrEqual(MONEY_CHARGES_FLOOR, "seed {$seed}: dues generation made too few charges");
-
-    return [...$summary['doneBy'], ...$summary['counts']];
+    return $done;
 }
 
 if (getenv('NIGHTLY') === '1') {
-    // 300 steps a seed: each seed alone must do every operation.
-    it('property: random postings and reversals keep the books balanced', function (int $seed, int $steps): void {
-        expectEveryOperationDone(moneyRun($seed, $steps), "with seed {$seed}");
-    })->with(moneySeeds());
-} else {
-    it('property: random postings and reversals keep the books balanced, and every operation is done', function (): void {
-        // Each run checks its own school after every step and at its end (LedgerChecker); the after-each check would
-        // read every run's school with the last run's fixture subledger.
-        ChecksBooksAfterEach::leaveUnchecked('each run checks its own books after every step and at its end');
-        $done = [];
-        foreach (moneySeeds() as [$seed, $steps]) {
-            foreach (moneyRun($seed, $steps) as $operation => $count) {
-                $done[$operation] = ($done[$operation] ?? 0) + $count;
-            }
+    it('property: random fee operations keep the books right, and every operation is done across the nightly seeds', function (): void {
+        // Ten random seeds of 300 steps by default; NIGHTLY_SEEDS and NIGHTLY_STEPS change them (a short local run),
+        // and NIGHTLY_SEED_LIST=a,b,c runs those seeds instead, in that order (a failed batch again, review I3).
+        $steps = max(1, (int) (getenv('NIGHTLY_STEPS') ?: 300));
+        $list = array_values(array_filter(array_map(intval(...), explode(',', (string) getenv('NIGHTLY_SEED_LIST')))));
+        $seeds = $list !== [] ? $list : array_map(fn (): int => random_int(1, PHP_INT_MAX), range(1, max(1, (int) (getenv('NIGHTLY_SEEDS') ?: 10))));
+        $again = 'NIGHTLY_SEED_LIST='.implode(',', $seeds)." NIGHTLY_STEPS={$steps} composer test:nightly";
+        // Printed before any run, so a failure, or a run cut short, still names the batch.
+        fwrite(STDERR, 'money property: seeds '.implode(', ', $seeds).", {$steps} steps each; to run this batch again: {$again}\n");
+
+        try {
+            $done = moneyRuns(array_map(fn (int $seed): array => [$seed, $steps], $seeds), function (int $seed, array $summary, array $ran): void {
+                $missed = operationsMissed($ran);
+                fwrite(STDERR, "  seed {$seed}: {$summary['done']} of {$summary['taken']} steps done; missed: ".($missed === [] ? 'none' : implode('; ', $missed))."\n");
+            });
+        } catch (Throwable $e) {
+            fwrite(STDERR, "money property failed; to run this batch again: {$again}\n");
+
+            throw $e;
         }
 
-        expectEveryOperationDone($done, 'across the fixed seeds');
-        // The concessions approved are written with later charges, and posted (P3), in some run at least.
-        expect($done['concession adjustments'] ?? 0)->toBeGreaterThan(0, 'no concession was written with a charge across the fixed seeds')
-            // A payment for siblings, and one that left money in advance (so the advance tie-out had something to tie).
-            ->and($done['sibling payments'] ?? 0)->toBeGreaterThan(0, 'no payment for siblings across the fixed seeds')
-            ->and($done['payments with advance'] ?? 0)->toBeGreaterThan(0, 'no payment left money in advance across the fixed seeds')
-            // Advance used later (P8), and a payment for a closed month entered on today's date (D19).
-            ->and($done['advance applied'] ?? 0)->toBeGreaterThan(0, 'no advance was applied across the fixed seeds')
-            ->and($done['advance applied alone'] ?? 0)->toBeGreaterThan(0, 'the apply advance operation never applied any across the fixed seeds')
-            ->and($done['payments posted on today'] ?? 0)->toBeGreaterThan(0, 'no payment was posted on today\'s date across the fixed seeds')
-            // A void that reversed a later P8, and one that reversed a P9 of a release made while it stood (C9).
-            ->and($done['voids reversing a P8'] ?? 0)->toBeGreaterThan(0, 'no void reversed an advance applied across the fixed seeds')
-            ->and($done['voids reversing a P9'] ?? 0)->toBeGreaterThan(0, 'no void reversed a release across the fixed seeds')
-            // A cancellation that released money paid, one that reversed a concession first, and a write-off (C10a).
-            ->and($done['cancellations releasing'] ?? 0)->toBeGreaterThan(0, 'no cancellation released a payment across the fixed seeds')
-            ->and($done['concessions reversed'] ?? 0)->toBeGreaterThan(0, 'no cancellation reversed a concession across the fixed seeds')
-            ->and($done['write-offs'] ?? 0)->toBeGreaterThan(0, 'no write-off was approved across the fixed seeds')
-            // A cancellation by month, a concession written again on a part kept, and released money put back on the
-            // charge (C10a fix round 1: review M3, I2).
-            ->and($done['cancellations by month'] ?? 0)->toBeGreaterThan(0, 'no charge was cancelled by month across the fixed seeds')
-            ->and($done['concessions written again'] ?? 0)->toBeGreaterThan(0, 'no concession was written again across the fixed seeds')
-            ->and($done['released money put back'] ?? 0)->toBeGreaterThan(0, 'no released money was put back across the fixed seeds')
-            // A refund paid (P10), and a paid one voided, its journal reversed (C10b).
-            ->and($done['refunds paid'] ?? 0)->toBeGreaterThan(0, 'no refund was paid across the fixed seeds')
-            ->and($done['paid refunds voided'] ?? 0)->toBeGreaterThan(0, 'no paid refund was voided across the fixed seeds');
+        expect(operationsMissed($done))->toBe([], 'operations not done across the '.count($seeds).' nightly seeds');
+    });
+} else {
+    it('property: random fee operations keep the books right, and every operation is done across the fixed seeds', function (): void {
+        $done = moneyRuns(moneySeeds(), function (int $seed, array $summary): void {
+            expect($summary['taken'])->toBeGreaterThan(0, "seed {$seed}")
+                ->and($summary['done'] * 2)->toBeGreaterThanOrEqual($summary['taken'], "seed {$seed}: fewer than half the steps were done")
+                ->and($summary['charges'])->toBeGreaterThanOrEqual(MONEY_CHARGES_FLOOR, "seed {$seed}: dues generation made too few charges");
+        });
+
+        expect(operationsMissed($done))->toBe([], 'operations not done across the fixed seeds');
+        foreach (MONEY_REQUIRED_COUNTS as $count => $what) {
+            expect($done[$count] ?? 0)->toBeGreaterThan(0, "no {$what} across the fixed seeds");
+        }
     });
 }

@@ -27,6 +27,10 @@
         </include>
     </source>
     <php>
+        <!-- The one memory limit of every test run, plain, parallel and the mutation workers (C16 review M2): the guard
+             rails keep one parsed tree of every source file for the whole run (SourceFile::cached), about 480 MB by
+             C16, which the CLI's 512 MB no longer leaves room beside. -->
+        <ini name="memory_limit" value="1G"/>
         <env name="APP_ENV" value="testing"/>
         <env name="APP_MAINTENANCE_DRIVER" value="file"/>
         <env name="BCRYPT_ROUNDS" value="4"/>

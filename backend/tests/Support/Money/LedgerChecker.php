@@ -6,6 +6,10 @@ namespace Tests\Support\Money;
 
 use App\Modules\Fees\ChargeSource;
 use App\Modules\Fees\Models\FeeCharge;
+use App\Modules\Fees\Models\FeeHead;
+use App\Modules\Fees\Models\FeeScheduleLine;
+use App\Modules\Fees\Models\FeeScheduleVersion;
+use App\Modules\Fees\ScheduleStatus;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\Verify\LedgerVerifier;
 use App\Platform\Database\ConstraintMode;
@@ -15,18 +19,17 @@ use Illuminate\Support\Facades\DB;
 /**
  * The checker after every step of the money property harness (design 10.2): the same LedgerVerifier as ledger:verify
  * (for $month, or the whole school), after the deferred checks a commit would run. The properties of 10.2 that apply
- * to what exists: 1 (debits equal credits, every journal balances), 2 (Fees receivable per student equals what the
- * fixture's subledger says is owed: FixtureSubledger, run by the verifier as a module's SubledgerChecks), 5 (the
- * journals per source type, document and event are the run's expected ones, and no other), 6 (no gap in journal numbers), 7 (no
- * journal posted into a month closed at the time); 3 (Fees received in advance per student equals their unallocated
- * payment money: Fees' own check, run by the verifier, C7a); 8 (a replay changes nothing) is MoneyProperty's. 4
- * (payables) arrives with the Actions that post it.
+ * to what exists: 1 (debits equal credits, every journal balances); 2 (Fees receivable per student equals the
+ * student's outstanding charges: Fees' own check, run by the verifier, and the run's own record of what each owes,
+ * RunSubledger); 3 (Fees received in advance per student equals their unallocated payment money less refunds paid:
+ * Fees' own check); 5 (every fee document has exactly one journal per event and every journal its document, read
+ * from the fee rows through SourceJournals::counts(): FeeDocumentChecks; and the journals per source type, document
+ * and event are the run's expected ones, and no other); 6 (no gap in journal numbers, the verifier's; nor in receipt,
+ * opening credit and refund voucher numbers, FeeDocumentChecks); 7 (no journal posted into a month closed at the
+ * time); 8 (a replay changes nothing) is MoneyProperty's. 4 (payables) arrives with the Actions that post it.
  */
 final class LedgerChecker
 {
-    /** Twelve months at the template's Nu. 14,000. */
-    private const int YEAR_OF_TUITION = 16_800_000;
-
     /** @return list<string> */
     public static function problems(MoneyProperty $run, ?FiscalPeriod $month = null): array
     {
@@ -52,14 +55,14 @@ final class LedgerChecker
             $problems[] = 'The journals per document and event are '.json_encode($posted).', not '.json_encode($expected).'.';
         }
 
-        return [...$problems, ...self::chargeProblems()];
+        return [...$problems, ...FeeDocumentChecks::problems(), ...self::chargeProblems()];
     }
 
     /**
      * The fee charges, checked on their own (not from the journals): no month of an enrolment and head charged twice
      * by a charge that covers months (of any source), at most one generated once charge per enrolment and head (a
-     * charge added by hand is the office's own and may repeat a head), and no enrolment's tuition above the year's
-     * twelve months at the template's price.
+     * charge added by hand is the office's own and may repeat a head), and no enrolment's tuition from the schedule
+     * above twelve months at the dearest tuition price any published version holds (review M8).
      *
      * @return list<string>
      */
@@ -78,7 +81,8 @@ final class LedgerChecker
                     $months[$key][$month->format('Y-m')] = ($months[$key][$month->format('Y-m')] ?? 0) + 1;
                 }
             }
-            if ($charge->head->code === 'TUI') {
+            // The schedule's tuition only: a charge by hand (a dearer class correction, C12) comes on top of the year's.
+            if ($charge->head->code === 'TUI' && $charge->source === ChargeSource::Schedule) {
                 $tuition[$charge->enrolment_id] = ($tuition[$charge->enrolment_id] ?? 0) + $charge->amount->chhetrum;
             }
         }
@@ -94,8 +98,14 @@ final class LedgerChecker
                 $problems[] = "{$key} has {$count} once charges.";
             }
         }
+        $dearest = 0;
+        foreach (FeeScheduleLine::query()->whereIn('fee_schedule_version_id', FeeScheduleVersion::query()->where('status', ScheduleStatus::Published)->select('id'))
+            ->whereIn('fee_head_id', FeeHead::query()->where('code', 'TUI')->select('id'))->get(['amount']) as $line) {
+            $dearest = max($dearest, $line->amount->chhetrum);
+        }
+        $year = 12 * $dearest;
         foreach ($tuition as $enrolmentId => $chhetrum) {
-            if ($chhetrum > self::YEAR_OF_TUITION) {
+            if ($chhetrum > $year) {
                 $problems[] = "Enrolment {$enrolmentId} is charged {$chhetrum} of tuition, more than a year's.";
             }
         }

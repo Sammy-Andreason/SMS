@@ -251,3 +251,21 @@ it('asks for approval when the charge is paid in part or more, or older than its
         ->and(CancellationPlan::needsApproval(cpCharge(14_000), CarbonImmutable::parse('2026-04-01')))->toBeTrue()
         ->and(CancellationPlan::needsApproval(cpCharge(14_000, issued: '2026-02-28'), CarbonImmutable::parse('2026-03-01')))->toBeTrue();
 });
+
+it('writes again what one concession was written in all, of a concession not known, and of a numeric id (C16 fix round 1)', function (): void {
+    // One concession written twice on the charge (Nu. 3,000 and Nu. 4,000): both count as what it was written, the
+    // most it is written again (50% of the Nu. 14,000 kept would be Nu. 7,000; Nu. 4,000 alone would cap it).
+    $twice = cpCharge(28_000, 2, [cpConceded(3_000, 'a-1'), cpConceded(4_000, 'a-2')], [], [cpPercent('0.5')]);
+    expect(cpSteps($twice, fromMonth: '2026-04-01'))->toBe([
+        ['reverse_concession', 'a-1', 'Nu. 3,000.00'], ['reverse_concession', 'a-2', 'Nu. 4,000.00'], ['cancel', null, 'Nu. 14,000.00'],
+        ['concede', 'c-1', 'Nu. 7,000.00'],
+    ])
+        // Written under a concession the charge's facts no longer hold: by its share of the gross.
+        ->and(cpSteps(cpCharge(28_000, 2, [cpConceded(7_000)]), fromMonth: '2026-04-01'))->toBe([
+            ['reverse_concession', 'a-c', 'Nu. 7,000.00'], ['cancel', null, 'Nu. 14,000.00'], ['concede', 'c-1', 'Nu. 3,500.00'],
+        ])
+        // A concession whose id reads as a number keeps it as text.
+        ->and(cpSteps(cpCharge(28_000, 2, [cpConceded(7_000, 'a-c', '7')], [], [cpPercent('0.25', '7')]), fromMonth: '2026-04-01'))->toBe([
+            ['reverse_concession', 'a-c', 'Nu. 7,000.00'], ['cancel', null, 'Nu. 14,000.00'], ['concede', '7', 'Nu. 3,500.00'],
+        ]);
+});

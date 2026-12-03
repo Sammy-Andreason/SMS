@@ -26,7 +26,9 @@ final class ClassFinder
                 continue;
             }
 
-            foreach (SourceFile::in([$directory]) as $file) {
+            // The run's one parse of each file (cached()): a second tree of every class file outgrew 512 MB after the
+            // architecture rules had parsed theirs (C6 carry, C15).
+            foreach (SourceFile::cached([$directory]) as $file) {
                 $relative = substr($file->path, strlen($directory) + 1);
 
                 if ($directoryName !== null && ! in_array($directoryName, explode('/', dirname($file->path)), true)) {

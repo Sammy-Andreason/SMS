@@ -908,7 +908,7 @@ final class ArchitectureRules
         $problems = [];
 
         foreach ($files as $file) {
-            if (! in_array('Actions', explode('/', $file->path), true)) {
+            if (! self::isAction($file)) {
                 continue;
             }
 
@@ -922,6 +922,87 @@ final class ArchitectureRules
         }
 
         return $problems;
+    }
+
+    /**
+     * Every posting recipe has a worked-example test and an operation in the money property generator (design 10.4,
+     * "Posting coverage"): each public static method of a class in a `app/Modules/<Module>/Posting` directory of
+     * $modules must be called from one of $examples (the `tests/Modules/<Module>/Posting` worked examples), and
+     * reached from one of the Action classes of $modules in $registered (those Operations::all() names): called by the
+     * Action itself, or by a recipe it reaches (ChargeCancelled::of reaches opening(), and every adjustment recipe
+     * AdjustmentJournal). A class with no public static method is not a recipe (the Poster itself, LedgerPoster: every
+     * operation posts through it, and PosterTest is its test) and is left out. Static on both halves: an example need
+     * assert nothing, and a call on a branch the generator never draws counts (the dynamic backstop is the property
+     * test's every-operation-done rule).
+     *
+     * @param  list<SourceFile>  $modules
+     * @param  list<SourceFile>  $examples
+     * @param  list<string>  $registered
+     * @return list<string>
+     */
+    public static function uncoveredPostingRecipes(array $modules, array $examples, array $registered): array
+    {
+        $recipes = [];
+        foreach (self::postingFiles($modules) as $file) {
+            foreach ($file->publicStaticMethods() as $recipe => $calls) {
+                $recipes[$recipe] = ['path' => $file->path, 'calls' => $calls];
+            }
+        }
+
+        $exampled = [];
+        foreach ($examples as $file) {
+            foreach ($file->staticCalls() as $call) {
+                $exampled["{$call['class']}::{$call['method']}"] = true;
+            }
+        }
+
+        // What the registered Actions call, then every recipe those call, until nothing new is reached.
+        $reached = [];
+        $queue = [];
+        foreach ($modules as $file) {
+            if (self::isAction($file) && in_array($file->className(), $registered, true)) {
+                foreach ($file->staticCalls() as $call) {
+                    $queue[] = "{$call['class']}::{$call['method']}";
+                }
+            }
+        }
+        while ($queue !== []) {
+            $call = array_pop($queue);
+            if (isset($reached[$call]) || ! isset($recipes[$call])) {
+                continue;
+            }
+            $reached[$call] = true;
+            array_push($queue, ...$recipes[$call]['calls']);
+        }
+
+        $problems = [];
+        foreach ($recipes as $recipe => ['path' => $path]) {
+            if (! isset($exampled[$recipe])) {
+                $problems[] = "{$path} {$recipe} has no worked-example test in tests/Modules/*/Posting";
+            }
+            if (! isset($reached[$recipe])) {
+                $problems[] = "{$path} {$recipe} is reached by no Action of an operation in tests/Support/Money/Operations.php";
+            }
+        }
+
+        return $problems;
+    }
+
+    /**
+     * The files of $files in a module's Posting directory.
+     *
+     * @param  list<SourceFile>  $files
+     * @return list<SourceFile>
+     */
+    public static function postingFiles(array $files): array
+    {
+        return array_values(array_filter($files, fn (SourceFile $file): bool => (bool) preg_match('#^app/Modules/[^/]+/Posting/#', $file->path)));
+    }
+
+    /** Whether $file is in an Actions directory (how the Poster rails tell an Action). */
+    private static function isAction(SourceFile $file): bool
+    {
+        return in_array('Actions', explode('/', $file->path), true);
     }
 
     /**

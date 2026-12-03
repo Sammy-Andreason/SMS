@@ -16,11 +16,12 @@ use Tests\Support\SourceFile;
 it('registers every Action that calls Poster with the property generator', function (): void {
     expect(ArchitectureRules::unregisteredPosterActions(SourceFile::in(['app/Modules']), Operations::actions()))->toBe([]);
 
-    // The fixture module's Actions call the Poster and are registered; with no registry, both are reported.
+    // The fixture module's Actions call the Poster: unregistered (C16 dropped them from the generator), both are
+    // reported; registered, neither is.
     $fixtures = SourceFile::in(['tests/Fixtures/Modules/FixturePosting']);
-    expect(Operations::actions())->toContain(PostFixtureDocument::class, ReverseFixtureDocument::class)
-        ->and(ArchitectureRules::unregisteredPosterActions($fixtures, Operations::actions()))->toBe([])
-        ->and(ArchitectureRules::unregisteredPosterActions($fixtures, []))->toBe([
+    expect(array_intersect(Operations::actions(), [PostFixtureDocument::class, ReverseFixtureDocument::class]))->toBe([])
+        ->and(ArchitectureRules::unregisteredPosterActions($fixtures, [PostFixtureDocument::class, ReverseFixtureDocument::class]))->toBe([])
+        ->and(ArchitectureRules::unregisteredPosterActions($fixtures, Operations::actions()))->toBe([
             'tests/Fixtures/Modules/FixturePosting/Actions/PostFixtureDocument.php:12 '.PostFixtureDocument::class.' calls the Poster but has no operation in tests/Support/Money/Operations.php',
             'tests/Fixtures/Modules/FixturePosting/Actions/ReverseFixtureDocument.php:8 '.ReverseFixtureDocument::class.' calls the Poster but has no operation in tests/Support/Money/Operations.php',
         ]);

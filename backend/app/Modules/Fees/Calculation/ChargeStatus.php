@@ -32,7 +32,8 @@ final class ChargeStatus
             $taken[$adjustment->kind->value] = $taken[$adjustment->kind->value]->plus($adjustment->amount);
         }
         $paid = $charge->paid();
-        $owed = $charge->amount->minusAllowingNegative(Money::sum(array_values($taken)))->minusAllowingNegative($paid);
+        // Money::sum adds every value, whatever its keys: a list for the type only (C16 fix round 1).
+        $owed = $charge->amount->minusAllowingNegative(Money::sum(array_values($taken)))->minusAllowingNegative($paid); // @pest-mutate-ignore: UnwrapArrayValues
         $day = CalendarDay::of($today);
 
         if ($owed->isPositive()) {

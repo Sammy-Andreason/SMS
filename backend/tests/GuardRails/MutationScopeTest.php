@@ -2,12 +2,17 @@
 
 declare(strict_types=1);
 
+use Illuminate\Support\Facades\Process;
+use Pest\Mutate\Support\Configuration\CliConfiguration;
 use Symfony\Component\Yaml\Yaml;
+use Tests\Support\CiWorkflow;
 use Tests\Support\MutationScope;
 
 it('keeps at least the scope the plan has reached', function (): void {
     // A ratchet: later tasks add their namespaces (B4, B5, C5a, C7a, C16), and none is taken out again.
-    expect(MutationScope::NAMESPACES)->toContain('App\Platform\Money');
+    expect(MutationScope::NAMESPACES)->toContain('App\Platform\Money')
+        // C16: the whole of the fees arithmetic and the fee posting recipes (design 10.3), every mutant killed.
+        ->and(MutationScope::NAMESPACES)->toContain('App\Modules\Fees\Calculation', 'App\Modules\Fees\Posting');
 });
 
 it('takes in every module\'s Posting and Calculation directory, and the ledger\'s Verify', function (): void {
@@ -57,23 +62,58 @@ it('finds a file in scope that no test executed', function (): void {
 });
 
 it('runs composer mutate in CI with a coverage driver, and lets nothing skip or excuse it', function (): void {
-    /** @var array{jobs: array<string, array<string, mixed>>} $workflow */
-    $workflow = Yaml::parseFile(base_path('../.github/workflows/ci.yml'));
+    $workflow = CiWorkflow::load();
     /** @var array{runs: array{steps: list<array{uses?: string, with?: array<string, string>}>}} $setup */
     $setup = Yaml::parseFile(base_path('../.github/actions/backend-setup/action.yml'));
     /** @var array{scripts: array<string, list<string>>} $composer */
     $composer = json_decode((string) file_get_contents(base_path('composer.json')), true, flags: JSON_THROW_ON_ERROR);
 
-    expect($workflow['jobs'])->toHaveKey('mutation');
-    $job = $workflow['jobs']['mutation'];
-    /** @var list<array{uses?: string, run?: string, if?: mixed, continue-on-error?: mixed, with?: array<string, string>}> $steps */
-    $steps = $job['steps'];
+    expect($workflow->hasJob('mutation'))->toBeTrue();
+    $job = $workflow->job('mutation');
 
     expect($job)->not->toHaveKey('if')
         ->and($job)->not->toHaveKey('continue-on-error')
-        ->and(array_filter($steps, fn (array $step): bool => array_key_exists('if', $step) || array_key_exists('continue-on-error', $step)))->toBe([])
-        ->and(array_filter($steps, fn (array $step): bool => ($step['uses'] ?? null) === './.github/actions/backend-setup' && ($step['with']['coverage'] ?? null) === 'pcov'))->toHaveCount(1)
-        ->and(array_filter($steps, fn (array $step): bool => ($step['run'] ?? null) === 'composer mutate'))->toHaveCount(1)
+        ->and($workflow->excusedSteps('mutation'))->toBe([])
+        ->and(array_filter($workflow->stepsWith('mutation', 'uses', './.github/actions/backend-setup'), fn (array $step): bool => is_array($step['with'] ?? null) && ($step['with']['coverage'] ?? null) === 'pcov'))->toHaveCount(1)
+        ->and($workflow->stepsWith('mutation', 'run', 'composer mutate'))->toHaveCount(1)
         ->and(array_filter($setup['runs']['steps'], fn (array $step): bool => str_starts_with($step['uses'] ?? '', 'shivammathur/setup-php') && ($step['with']['coverage'] ?? null) === '${{ inputs.coverage }}'))->toHaveCount(1)
         ->and($composer['scripts']['mutate'])->toBe(['@test-db', '@php bin/mutate.php @additional_args']);
+});
+
+/**
+ * What the mutation plugin hands each mutant's own test process, from the run's arguments: what its configuration
+ * leaves (CliConfiguration::fromArguments), less the coverage options (MutationTest::start).
+ *
+ * @param  list<string>  $arguments
+ * @return list<string>
+ */
+function mutantProcessArguments(array $arguments): array
+{
+    return array_values(array_filter((new CliConfiguration)->fromArguments($arguments), fn (string $argument): bool => ! str_starts_with($argument, '--coverage')));
+}
+
+/**
+ * The exit code of a plain Pest process with $arguments, as a mutant's own, on a passing test file.
+ *
+ * @param  list<string>  $arguments
+ */
+function mutantProcessExit(array $arguments): int
+{
+    // Not a parallel worker's (this test may run in one): a mutant's process makes no worker database of its own.
+    $result = Process::path(base_path())->timeout(120)->env(['PARATEST' => false, 'TEST_TOKEN' => false, 'UNIQUE_TEST_TOKEN' => false, 'LARAVEL_PARALLEL_TESTING' => false])
+        ->run([PHP_BINARY, 'vendor/bin/pest', ...$arguments, 'tests/Modules/Fees/Calculation/MonthRangeTest.php']);
+
+    return $result->exitCode() ?? -1;
+}
+
+it('hands each mutant\'s test process only options a plain run accepts, so a mutant can survive (C16 fix round 2, R-M1)', function (): void {
+    // C6 to C16, `--passthru-php` (an option of parallel runs only) reached every mutant's own plain Pest process, which
+    // refused it (exit 2) before running a test: every mutant was counted killed, and the gate could not fail.
+    $arguments = mutantProcessArguments(MutationScope::pestArguments('/tmp/clover.xml'));
+    expect(array_map(fn (string $argument): string => explode('=', $argument)[0], $arguments))->toBe(['--min']);
+
+    // The canary: a mutant's process, with those options, runs a passing test file and passes; so a mutant no test
+    // kills is reported alive. With the old option it dies before any test, as every mutant's did.
+    expect(mutantProcessExit($arguments))->toBe(0)
+        ->and(mutantProcessExit([...$arguments, ...mutantProcessArguments(["--passthru-php='-d' 'memory_limit=1G'"])]))->not->toBe(0);
 });

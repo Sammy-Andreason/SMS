@@ -293,3 +293,28 @@ it('settles the months away within what is owed once concessions are written aga
     expect(lsAway(new ChargeFacts('tuition', FeeBasis::Plan, Money::chhetrum(10_001), 3, CarbonImmutable::parse('2026-04-01'), CarbonImmutable::parse('2026-06-30'), CarbonImmutable::parse('2026-04-01'), CarbonImmutable::parse('2026-04-10'),
         [new InForceAdjustment('a-c', AdjustmentKind::Concession, Money::chhetrum(5_000), 'c-1')], [new InForceAllocation('p-1', Money::chhetrum(4_999))], ['c-1' => lsPercent('0.50')], RoundingMode::HalfUpNgultrum)))->toBeNull();
 });
+
+it('reads every cancellation after any other adjustment, and one whose months lie past the charge (C16 fix round 1)', function (): void {
+    // A write-off before the cheaper price's cancellation still leaves that cancellation counted (as without it).
+    expect(lsSettle('2027-01-20', ['half' => lsSeptember([lsTaken(AdjustmentKind::WriteOff, 1_000, 'a-w'), lsTaken(AdjustmentKind::Cancellation, 8_000, monthsFrom: '2026-11-01')])]))->toBe([['half', 'Nu. 12,000.00', null, '2027-02-01']])
+        // Months away: a concession before the settlement of the months away is passed over, and they are not
+        // cancelled again.
+        ->and(lsAway(lsCharge(adjustments: [lsTaken(AdjustmentKind::Concession, 1_000, 'a-c', 'c-1'), lsTaken(AdjustmentKind::Cancellation, 28_000, 'a-2', leavingTo: '2026-06-01', leavingFrom: '2026-05-01')], concessions: [lsFixed(1_000)])))->toBeNull()
+        // A cancellation of months past the charge's own takes none of the months away.
+        ->and(lsAway(lsCharge(adjustments: [lsTaken(AdjustmentKind::Cancellation, 14_000, monthsFrom: '2026-10-01')])))->toBe(['Nu. 28,000.00', '2026-05-01', '2026-06-01']);
+});
+
+it('cancels of the months away the gross whose net is what is owed, on uneven shares (C16 fix round 1)', function (): void {
+    // 50% concession, Nu. 38,500 paid of Nu. 42,000: Nu. 3,500 owed, so a quarter of the months away's gross.
+    $percent = lsCharge(adjustments: [lsTaken(AdjustmentKind::Concession, 42_000, 'a-c', 'c-1')], allocations: [lsPaid(38_500)], concessions: [lsPercent('0.50')]);
+    expect(lsAway($percent))->toBe(['Nu. 7,000.00', '2026-05-01', '2026-06-01']);
+});
+
+it('cancels the months away of a full scholarship, though nothing is owed on them (C16 fix round 2, re-review R-I1)', function (): void {
+    // A 100% concession, nothing paid: nothing is owed, yet the months away are still charged gross and conceded. They
+    // are cancelled (and the concession comes back off the months kept), leaving exactly what is paid, nothing.
+    $full = lsCharge(adjustments: [lsTaken(AdjustmentKind::Concession, 84_000, 'a-c', 'c-1')], concessions: [lsPercent('1')]);
+    expect(lsAway($full))->toBe(['Nu. 28,000.00', '2026-05-01', '2026-06-01'])
+        // Paid in part on a 50% concession, what is left after the whole cancellation is just what is paid: the whole.
+        ->and(lsAway(lsCharge(adjustments: [lsTaken(AdjustmentKind::Concession, 42_000, 'a-c', 'c-1')], allocations: [lsPaid(28_000)], concessions: [lsPercent('0.50')])))->toBe(['Nu. 28,000.00', '2026-05-01', '2026-06-01']);
+});

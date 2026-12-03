@@ -8,6 +8,7 @@ use App\Platform\Audit\AuditContext;
 use App\Platform\Authorization\Http\SetSchoolTenant;
 use App\Platform\Authorization\PermissionRegistry;
 use App\Platform\Database\BlueprintMacros;
+use App\Platform\Database\DryRunDatabases;
 use App\Platform\Files\Http\NoStoreFilePreview;
 use App\Platform\Http\TrustedProxies;
 use App\Platform\Identity\Console\MakePlatformOwner;
@@ -52,6 +53,9 @@ class AppServiceProvider extends ServiceProvider
         if (ini_set('zend.exception_ignore_args', '1') === false) {
             throw new \RuntimeException('Could not switch off exception trace arguments (zend.exception_ignore_args).');
         }
+
+        // The pilot dry run (APP_ENV=dryrun) refuses any database but a dry run's, before anything connects.
+        DryRunDatabases::check((string) $this->app->environment(), [config('database.connections.pgsql.database'), config('database.connections.pgsql_owner.database')]);
 
         $this->app->scoped(CurrentSchool::class);
         $this->app->scoped(LoginCodeService::class);

@@ -205,6 +205,28 @@ it('the import validates before it commits', function (): void {
         ->and(FeeCharge::query()->where('source', ChargeSource::Opening)->count())->toBe(1);
 });
 
+it('reads 0 in the amount column not used as blank, of either kind (C16 review M10)', function (): void {
+    ['karma' => $karma, 'sonam' => $sonam, 'pema' => $pema] = oiSchool();
+
+    // An accountant's sheet holds zeros where the row has no amount of that kind: as a number, or as text.
+    $import = oiImport([
+        ['admission_no' => oiNo($karma), 'owed_amount' => 14000, 'original_due_on' => '2026-01-10', 'credit_amount' => 0],
+        ['admission_no' => oiNo($sonam), 'owed_amount' => '0.00', 'credit_amount' => 2500],
+        // Zero in both is still neither.
+        ['admission_no' => oiNo($pema), 'owed_amount' => 0, 'credit_amount' => '0'],
+    ]);
+
+    expect(oiErrors($import))->toBe([4 => [__('fees.opening.import.error.neither')]]);
+
+    $import = oiImport([
+        ['admission_no' => oiNo($karma), 'owed_amount' => 14000, 'original_due_on' => '2026-01-10', 'credit_amount' => 0],
+        ['admission_no' => oiNo($sonam), 'owed_amount' => '0.00', 'credit_amount' => 2500],
+    ]);
+
+    expect($import->status)->toBe(OpeningImportStatus::Validated)
+        ->and($import->summary)->toEqual(['students' => 2, 'arrears' => 1, 'owed' => 1_400_000, 'credits' => 1, 'credit' => 250_000]);
+});
+
 it('reports an unknown admission number as a row error and commits nothing', function (): void {
     ['karma' => $karma] = oiSchool();
 

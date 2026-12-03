@@ -3,6 +3,10 @@ name: CI
 on:
   push:
   pull_request:
+  # Every night: the `nightly` job's money property with random seeds, and the mutation job (which may carry no
+  # `if`: tests/GuardRails/MutationScopeTest.php); the backend and mobile jobs skip the schedule.
+  schedule:
+    - cron: '30 20 * * *'   # 02:30 in Thimphu
 
 # Shared by the backend and mutation jobs (the mobile job ignores them).
 env:
@@ -20,6 +24,7 @@ env:
 
 jobs:
   backend:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -111,7 +116,44 @@ jobs:
       - name: Mutation testing
         run: composer mutate
 
+  # The money property with random seeds (`composer test:nightly`, NIGHTLY=1; design 10.2): ten seeds of 300 steps,
+  # the batch printed before it runs, each seed checked after every step, with the operations each seed missed
+  # printed and every operation required across the batch (ruling C16). A failure prints the command that runs the
+  # same batch again, in order (NIGHTLY_SEED_LIST=…). Only on the schedule; tests/GuardRails/CiWorkflowTest.php checks
+  # this job.
+  nightly:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    # About nine minutes on a laptop.
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: backend
+
+    services:
+      postgres:
+        image: postgres:latest
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/backend-setup
+
+      - name: Money property, random seeds
+        run: composer test:nightly
+
   mobile:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
