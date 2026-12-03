@@ -70,12 +70,14 @@ final readonly class ReleaseAllocation
     /**
      * The release itself, under the caller's transaction and locks (the student, their fee enrolments, the line's
      * payment and $today's month, held already: CancelCharge::apply() takes them for every release at once), its
-     * permission and reason checked by the caller: refused for a voided payment's allocation and one not in force;
+     * reason checked by the caller and its permission by both (C10a N1): refused for a voided payment's allocation and one not in force;
      * the releasing row, P9 and `fees.allocation.released`. Returns the releasing row.
      */
     public function release(FeeAllocation $allocation, FeePaymentLine $line, FeeCharge $charge, CarbonImmutable $today, string $userId, string $reason): FeeAllocation
     {
         Transactions::requireTransaction('ReleaseAllocation::release()');
+        // Its own check here too (C10a N1): release() is public, so a caller that forgets its own is still refused.
+        AccessContext::requireAny(FeesPermission::CHARGE_ADJUST, FeesPermission::CANCELLATION_APPROVE);
         if (FeePayment::query()->whereKey($line->fee_payment_id)->whereNotNull('voided_at')->exists()) {
             throw new FieldError('allocation', 'fees.allocation.release.payment_voided');
         }

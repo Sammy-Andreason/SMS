@@ -199,3 +199,15 @@ it('a resent write-off request is the one saved under the form\'s id', function 
         ->and(refusedWith(fn () => woRequest($march, 5_000, id: $id)))->toBe('form|fees.writeoff.changed')
         ->and(refusedWith(fn () => woRequest($march, id: 'nope')))->toBe('form|fees.writeoff.id_invalid');
 });
+
+it('the write-off step checks its own permission and writes only an approved request (C10a N1)', function (): void {
+    ['school' => $school, 'accountant' => $accountant, 'march' => $march] = woSchool();
+    $request = woRequest($march, 4_000);
+
+    // WriteOffCharge::apply() is public and needs only a transaction: the accountant, who holds no
+    // fees.writeoff.approve, cannot write off through it, and nobody can write off a request still waiting.
+    expect(fn () => DB::transaction(fn () => app(WriteOffCharge::class)->apply($request, $accountant->id)))->toThrow(AuthorizationException::class);
+    ActsInSchool::signedIn($school, $principal = FeeConcessions::userWith($school, Role::Principal));
+    expect(refusedWith(fn () => DB::transaction(fn () => app(WriteOffCharge::class)->apply($request, $principal->id))))->toBe('decision|fees.adjustment.not_approved')
+        ->and(FeeChargeAdjustment::query()->count())->toBe(0);
+});

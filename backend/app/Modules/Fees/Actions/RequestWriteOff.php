@@ -41,7 +41,7 @@ final readonly class RequestWriteOff
     {
         $this->current->require();
         $userId = AccessContext::require(FeesPermission::WRITEOFF_REQUEST)->userId;
-        $id = self::formId($id, new FieldError('form', 'fees.writeoff.id_invalid'));
+        $id = FormId::newOrValid($id, new FieldError('form', 'fees.writeoff.id_invalid'));
         $reason = FieldInput::requiredText($reason, new FieldError('reason', 'fees.writeoff.reason_required'));
         if (! $amount->isPositive()) {
             throw new FieldError('amount', 'fees.writeoff.amount_positive');

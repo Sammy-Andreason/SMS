@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace App\Modules\Fees\Actions;
 
 use App\Modules\Fees\AdjustmentKind;
+use App\Modules\Fees\AdjustmentRequestStatus;
 use App\Modules\Fees\Calculation\CalendarDay;
+use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Models\FeeAdjustmentRequest;
 use App\Modules\Fees\Models\FeeChargeAdjustment;
 use App\Modules\Fees\Posting\ChargeWrittenOff;
@@ -13,6 +15,7 @@ use App\Modules\Fees\Queries\Outstanding;
 use App\Modules\Ledger\Contracts\Periods;
 use App\Modules\Ledger\Contracts\Poster;
 use App\Platform\Audit\AuditWriter;
+use App\Platform\Authorization\AccessContext;
 use App\Platform\Database\Transactions;
 use App\Platform\Http\FieldError;
 use App\Platform\Tenancy\SchoolClock;
@@ -22,6 +25,8 @@ use App\Platform\Tenancy\SchoolClock;
  * and locks (the student, their fee enrolments, the request): refused as stale (`decision`, `fees.adjustment.stale`)
  * when it is more than is still owed now (a payment may have come since the request); else today's month locked, a
  * `write_off` adjustment naming the request, P5 (`fees.bad_debts`) dated today, and `fees.writeoff.approved`.
+ * apply() is public and needs only a transaction, so it asks for fees.writeoff.approve itself and writes only a
+ * request already approved (`decision`, `fees.adjustment.not_approved`) (C10a N1).
  */
 final readonly class WriteOffCharge
 {
@@ -32,6 +37,10 @@ final readonly class WriteOffCharge
     public function apply(FeeAdjustmentRequest $request, string $userId): FeeChargeAdjustment
     {
         Transactions::requireTransaction('WriteOffCharge::apply()');
+        AccessContext::require(FeesPermission::WRITEOFF_APPROVE);
+        if ($request->status !== AdjustmentRequestStatus::Approved) {
+            throw new FieldError('decision', 'fees.adjustment.not_approved');
+        }
         $charge = $request->charge;
         if ($request->amount->compare(Outstanding::ofCharge($charge)) > 0) {
             throw new FieldError('decision', 'fees.adjustment.stale');

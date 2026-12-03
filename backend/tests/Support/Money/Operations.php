@@ -8,16 +8,20 @@ use App\Modules\Fees\Actions\AddAdHocCharge;
 use App\Modules\Fees\Actions\ApplyAdvance;
 use App\Modules\Fees\Actions\ApproveAdjustmentRequest;
 use App\Modules\Fees\Actions\ApproveConcession;
+use App\Modules\Fees\Actions\ApproveRefund;
 use App\Modules\Fees\Actions\CancelCharge;
 use App\Modules\Fees\Actions\GenerateDues;
 use App\Modules\Fees\Actions\Input\PaymentLineInput;
 use App\Modules\Fees\Actions\Input\RecordPaymentInput;
+use App\Modules\Fees\Actions\MarkRefundPaid;
 use App\Modules\Fees\Actions\ProposeConcession;
 use App\Modules\Fees\Actions\RecordPayment;
 use App\Modules\Fees\Actions\ReleaseAllocation;
+use App\Modules\Fees\Actions\RequestRefund;
 use App\Modules\Fees\Actions\RequestWriteOff;
 use App\Modules\Fees\Actions\ReverseAdjustment;
 use App\Modules\Fees\Actions\VoidPayment;
+use App\Modules\Fees\Actions\VoidRefund;
 use App\Modules\Fees\Actions\WriteOffCharge;
 use App\Modules\Fees\AdjustmentKind;
 use App\Modules\Fees\AdjustmentRequestStatus;
@@ -32,9 +36,13 @@ use App\Modules\Fees\Models\FeeChargeAdjustment;
 use App\Modules\Fees\Models\FeeConcessionType;
 use App\Modules\Fees\Models\FeeHead;
 use App\Modules\Fees\Models\FeePayment;
+use App\Modules\Fees\Models\FeePaymentLine;
+use App\Modules\Fees\Models\FeeRefund;
 use App\Modules\Fees\PaymentMethod;
 use App\Modules\Fees\Queries\ChargeState;
 use App\Modules\Fees\Queries\Outstanding;
+use App\Modules\Fees\RefundMethod;
+use App\Modules\Fees\RefundStatus;
 use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Actions\ReopenPeriod;
 use App\Modules\Ledger\Models\FiscalPeriod;
@@ -55,7 +63,8 @@ use Tests\Fixtures\Modules\FixturePosting\FixtureDocument;
  * C6 a concession proposed and approved, C7a a payment recorded (one student, siblings, overpaid), C7b a payment for a
  * closed month posted on today's date and advance applied (dues generation applies it too), C9 a payment voided, an
  * allocation released and an ad hoc charge added, C10a a charge cancelled (one with a concession too) and written
- * off, each approved by the principal where it needs to be.
+ * off, each approved by the principal where it needs to be, C10b a refund of advance asked (and approved, or left
+ * waiting), paid, and voided.
  */
 final class Operations
 {
@@ -86,6 +95,9 @@ final class Operations
             new Operation('cancel a charge', CancelCharge::class, 2, self::cancel(...)),
             new Operation('cancel a charge with a concession', ReverseAdjustment::class, 1, self::cancelConceded(...)),
             new Operation('write off a charge', WriteOffCharge::class, 1, self::writeOff(...)),
+            new Operation('ask for a refund', RequestRefund::class, 2, self::askRefund(...)),
+            new Operation('pay a refund', MarkRefundPaid::class, 2, self::payRefund(...)),
+            new Operation('void a refund', VoidRefund::class, 1, self::voidRefund(...)),
             new Operation('close a month', ClosePeriod::class, 1, self::close(...)),
             new Operation('reopen a month', ReopenPeriod::class, 1, self::reopen(...)),
             new Operation('replay the previous operation', null, 2, fn (MoneyProperty $run): ?Step => $run->last === null ? null
@@ -298,7 +310,7 @@ final class Operations
             $before = $run->beforeVoid($payment);
             app(VoidPayment::class)->handle($payment, 'The transfer was reversed');
             $run->voided($before);
-        }, [self::PERIOD_CLOSED, 'payment|fees.payment.void.already_voided'], null);
+        }, [self::PERIOD_CLOSED, 'payment|fees.payment.void.already_voided', 'payment|fees.payment.void.refund_held'], null);
     }
 
     /**
@@ -447,6 +459,93 @@ final class Operations
             }
             $run->adjusted($chargeId, []);
         }, [self::PERIOD_CLOSED, 'amount|fees.writeoff.more_than_owed', 'charge|fees.adjustment.open_request', 'decision|fees.adjustment.stale'], $run->monthOf($today));
+    }
+
+    /**
+     * Part or all of what one of the run's standing payment lines holds in advance, asked back by the accountant under
+     * the form's id (C10b, D25); half the time the principal approves it at once. It stays waiting or approved (posting
+     * nothing: the books keep the advance, and ledger:verify ties them to the advance less refunds paid only) until
+     * "pay a refund" or "void a refund" picks it. None while no line holds any. A replay sends the same form again
+     * and must change nothing (it approves only one still waiting). The line used meanwhile (a replay of a payment's
+     * void, say) is a valid refusal.
+     */
+    private static function askRefund(MoneyProperty $run): ?Step
+    {
+        $held = [];
+        foreach (FeePaymentLine::query()->whereIn('fee_payment_id', array_keys($run->payments))->orderBy('id')->get() as $line) {
+            $amount = Outstanding::heldOnLine($line);
+            if ($amount->isPositive()) {
+                $held[$line->id] = $amount;
+            }
+        }
+        if ($held === []) {
+            return null;
+        }
+        $lineId = $run->pick(array_keys($held));
+        $amount = Money::chhetrum($run->rng->getInt(1, $held[$lineId]->chhetrum));
+        $approve = $run->rng->getInt(0, 1) === 1;
+        $id = (string) Str::uuid7();
+
+        return new Step('ask for a refund', "ask for {$amount->format()} of line {$lineId} back".($approve ? ', approved' : ''), function () use ($run, $lineId, $amount, $approve, $id): void {
+            $run->signInAccountant();
+            $refund = app(RequestRefund::class)->handle(FeePaymentLine::query()->findOrFail($lineId), $amount, 'Paid twice by mistake', $id);
+            if ($approve && $refund->status === RefundStatus::Submitted) {
+                $run->signInPrincipal();
+                app(ApproveRefund::class)->handle($refund);
+            }
+            $run->refunds[$refund->id] = true;
+        }, ['amount|fees.refund.more_than_advance', 'line|fees.refund.payment_voided'], null);
+    }
+
+    /**
+     * One of the run's refunds waiting or approved, approved by the principal if it still waits, then marked paid by
+     * the accountant today, by transfer from the bank or in cash from cash on hand (P10, its voucher number, recorded
+     * by refundPaid()). A replay sends the same form again: the refund is paid with these details already, so
+     * nothing changes (FormId). Today's month closed, and one voided meanwhile, are valid refusals.
+     */
+    private static function payRefund(MoneyProperty $run): ?Step
+    {
+        $open = FeeRefund::query()->whereIn('id', array_keys($run->refunds))->whereIn('status', [RefundStatus::Submitted, RefundStatus::Approved])->orderBy('id')->get(['id'])->map(fn (FeeRefund $refund): string => $refund->id)->all();
+        if ($open === []) {
+            return null;
+        }
+        $refundId = $run->pick(array_values($open));
+        $cash = $run->rng->getInt(0, 2) === 0;
+        $today = CalendarDay::of(app(SchoolClock::class)->today());
+
+        return new Step('pay a refund', "pay refund {$refundId}".($cash ? ' in cash' : ' by transfer'), function () use ($run, $refundId, $cash, $today): void {
+            $refund = FeeRefund::query()->findOrFail($refundId);
+            if ($refund->status === RefundStatus::Submitted) {
+                $run->signInPrincipal();
+                app(ApproveRefund::class)->handle($refund);
+            }
+            $run->signInAccountant();
+            app(MarkRefundPaid::class)->handle($refund, $cash ? RefundMethod::Cash : RefundMethod::BankTransfer, $cash ? $run->cashAccountId : $run->bankAccountId,
+                $cash ? null : 'TR-'.strtoupper(substr(str_replace('-', '', $refundId), -10)), $today);
+            $run->refundPaid($refundId);
+        }, ['paid_on|fees.refund.period_closed', 'refund|fees.refund.not_approved'], $run->monthOf($today));
+    }
+
+    /**
+     * One of the run's refunds not yet void or rejected, voided by the accountant: one waiting or approved posts
+     * nothing; a paid one has its P10 reversed (`voided`, recorded by refundVoided()). Voided already (a replay) is a
+     * valid refusal; so is today's month closed when the reversal's own month is closed too.
+     */
+    private static function voidRefund(MoneyProperty $run): ?Step
+    {
+        $live = FeeRefund::query()->whereIn('id', array_keys($run->refunds))->whereIn('status', RefundStatus::holding())->orderBy('id')->get(['id'])->map(fn (FeeRefund $refund): string => $refund->id)->all();
+        if ($live === []) {
+            return null;
+        }
+        $refundId = $run->pick(array_values($live));
+
+        return new Step('void a refund', "void refund {$refundId}", function () use ($run, $refundId): void {
+            $run->signInAccountant();
+            $refund = FeeRefund::query()->findOrFail($refundId);
+            $paid = $refund->status === RefundStatus::Paid;
+            app(VoidRefund::class)->handle($refund, 'The family asked to keep it as credit');
+            $run->refundVoided($refundId, $paid);
+        }, [self::PERIOD_CLOSED, 'refund|fees.refund.void.already_voided'], null);
     }
 
     /**

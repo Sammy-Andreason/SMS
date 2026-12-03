@@ -19,6 +19,7 @@ use App\Modules\Fees\Models\FeeEnrolmentPlan;
 use App\Modules\Fees\Models\FeeHead;
 use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\Models\FeePlanInstalment;
+use App\Modules\Fees\Models\FeeRefund;
 use App\Modules\Fees\Models\FeeScheduleLine;
 use App\Modules\Fees\Models\FeeSchedulePlanTerm;
 use App\Modules\Fees\Models\FeeScheduleVersion;
@@ -69,6 +70,7 @@ class FeesServiceProvider extends ServiceProvider
             'fees.charge' => FeeCharge::class,
             'fees.allocation' => FeeAllocation::class,
             'fees.adjustment_request' => FeeAdjustmentRequest::class,
+            'fees.refund' => FeeRefund::class,
         ]);
     }
 }

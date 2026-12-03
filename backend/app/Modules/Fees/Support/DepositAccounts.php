@@ -5,13 +5,15 @@ declare(strict_types=1);
 namespace App\Modules\Fees\Support;
 
 use App\Modules\Fees\PaymentMethod;
+use App\Modules\Fees\RefundMethod;
 use App\Modules\Ledger\Contracts\MoneyAccounts;
 use App\Modules\Ledger\Contracts\MoneyKind;
+use App\Platform\Http\FieldError;
 
 /**
- * The money accounts the fees screens offer (Ledger\Contracts\MoneyAccounts, which a screen may not reach itself): the
+ * The money accounts the fees screens offer, and the one rule the fee Actions check an account by (assertTakes()) (Ledger\Contracts\MoneyAccounts, which a screen may not reach itself): the
  * ones RecordPayment takes for a method (C7a ruling: a transfer or a cheque into a bank account, cash into cash on
- * hand, never petty cash), or every one (the payments list's filter and its column), by id, in code order.
+ * hand, never petty cash; a refund the same, C10b), or every one (the payments list's filter and its column), by id, in code order.
  */
 final readonly class DepositAccounts
 {
@@ -23,6 +25,28 @@ final readonly class DepositAccounts
         $kind = $method?->depositKind();
 
         return $kind === null ? [] : $this->names($kind);
+    }
+
+    /** @return array<string, string> account id => name: the ones MarkRefundPaid takes for a refund by $method (C10b, the same rule) */
+    public function forRefund(RefundMethod $method): array
+    {
+        return $this->names($method->accountKind());
+    }
+
+    /**
+     * The Actions' own check of an account they post to (RecordPayment, MarkRefundPaid; the C7a ruling, mirrored for
+     * refunds): refused with $invalid unless it is a live money account of the school, asked first because an
+     * archived or non-postable account would otherwise reach the lines trigger as a raw QueryException; then with
+     * $wrongKind unless it is of $kind (any kind when null).
+     */
+    public function assertTakes(string $accountId, ?MoneyKind $kind, FieldError $invalid, FieldError $wrongKind): void
+    {
+        if (! $this->accounts->isMoneyAccount($accountId)) {
+            throw $invalid;
+        }
+        if (! $this->accounts->isMoneyAccount($accountId, $kind)) {
+            throw $wrongKind;
+        }
     }
 
     /** @return array<string, string> account id => name */

@@ -21,12 +21,13 @@ final class ScreenPermissions
 {
     /**
      * The setup permissions whose screens, lists included, open to their holders only (Fees setup, design 7.1; the
-     * Fees approvals screens, plan N5 and C10a, whose decisions are their route's permission; the concessions list, whose End is
+     * Fees approvals screens, plan N5, C10a and C10b, whose decisions are their route's permission; the refunds list,
+     * C10b, the accountant's alone, whose Mark paid and Void are its route's permission; the concessions list, whose End is
      * the proposer's own permission): a
      * row action there may need the route's own permission (ScreenPermissionsTest). Pinned: a permission joins this
      * list only for a screen no viewer should open.
      */
-    public const array SETUP_SCREEN_PERMISSIONS = ['fees.setup.manage', 'fees.concession.approve', 'fees.cancellation.approve', 'fees.concession.manage'];
+    public const array SETUP_SCREEN_PERMISSIONS = ['fees.setup.manage', 'fees.concession.approve', 'fees.cancellation.approve', 'fees.refund.approve', 'fees.refund.request', 'fees.concession.manage'];
 
     /**
      * The probeable web school routes that render $component.

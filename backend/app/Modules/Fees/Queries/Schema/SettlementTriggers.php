@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Fees\Queries\Schema;
 
+use App\Modules\Fees\RefundStatus;
 use App\Platform\Database\BlueprintMacros;
 use App\Platform\Database\Triggers;
 
@@ -16,7 +17,8 @@ use App\Platform\Database\Triggers;
  * (releasing none, released by none). Queries\Outstanding::inForce() and allocationsInForce() are the same in PHP
  * (what is owed is computed from them): the two are changed together. Every Action checks first, for a clean message;
  * these are the backstops. None is deferred: a cancellation that reverses a concession first (design 4.4) is checked
- * at each step.
+ * at each step. What uses a payment line is its allocations in force and its refunds holding it (C10b: not rejected
+ * or void), so advance = the line's amount less both (design 3.6); Outstanding::advanceLines() is the same in PHP.
  */
 final class SettlementTriggers
 {
@@ -26,8 +28,17 @@ final class SettlementTriggers
     /** The trigger on fee_allocations that keeps what settles a charge within its amount. */
     public const string ALLOCATION_NOT_OVER_SETTLED = 'fee_allocations_not_over_settled';
 
-    /** The trigger on fee_allocations that keeps a payment line's allocations in force within its amount. */
+    /** The trigger on fee_allocations that keeps what uses a payment line within its amount. */
     public const string WITHIN_LINE = 'fee_allocations_within_line';
+
+    /** The trigger on fee_refunds that keeps what uses a payment line within its amount (C10b). */
+    public const string REFUND_WITHIN_LINE = 'fee_refunds_within_line';
+
+    /** The name fee_refunds_within_line raises a refund of a voided payment under (C10b fix round 1, M5). */
+    public const string REFUND_OF_STANDING_PAYMENT = 'fee_refunds_of_standing_payment';
+
+    /** The trigger on fee_payments that refuses voiding a payment while a refund holds part of its lines (C10b). */
+    public const string VOID_WITHOUT_REFUNDS = 'fee_payments_void_without_refunds';
 
     /**
      * After an adjustment is inserted: the charge's fee enrolment is locked FOR UPDATE (the row every money Action
@@ -45,32 +56,113 @@ final class SettlementTriggers
     /**
      * After an allocation is inserted, two checks, in the order their names give: first the charge (as for an
      * adjustment, its fee enrolment locked FOR UPDATE, then its adjustments and allocations in force within its
-     * amount), then the payment line (its payment locked FOR UPDATE, design 5.5 step 6, so two writers of one line's
-     * allocations are taken one at a time, then its allocations in force within its amount; refunds join in C10b). A
-     * line it cannot see is left to the foreign key and RLS.
+     * amount), then the payment line (lockedLine(), withinLine(): its payment locked FOR UPDATE, design 5.5 step 6, then what uses
+     * the line within its amount). Without $withRefunds (before fee_refunds exists: the refunds migration's down()),
+     * the allocations alone, as C7a built it.
      */
-    public static function createAllocationChecks(): void
+    public static function createAllocationChecks(bool $withRefunds = true): void
     {
         Triggers::install('fee_allocations', self::ALLOCATION_NOT_OVER_SETTLED, 'after insert', self::chargeCheck(self::ALLOCATION_NOT_OVER_SETTLED, 'allocated to', true));
-
-        $name = self::WITHIN_LINE;
-        $over = BlueprintMacros::raiseFor("{$name}: a payment line is never used beyond its amount", 'check_violation');
-        Triggers::install('fee_allocations', $name, 'after insert', 'declare
+        Triggers::install('fee_allocations', self::WITHIN_LINE, 'after insert', 'declare
                 line record;
+                payment record;
                 used bigint;
+                refunded bigint;
             begin
-                select l.fee_payment_id, l.amount into line from fee_payment_lines l where l.id = new.fee_payment_line_id and l.school_id = new.school_id;
-                if not found then
+                '.self::lockedLine().'
+                '.self::withinLine(self::WITHIN_LINE, $withRefunds).'
+                return null;
+            end');
+    }
+
+    /**
+     * C10b's refunds (design 3.6, 5.2): a refund that holds its part of a line (RefundStatus::holding(): not rejected
+     * or void), when it is written or moves, is checked as an allocation is (REFUND_WITHIN_LINE: its payment locked
+     * FOR UPDATE, then the line's allocations in force and refunds holding within its amount), and is of a payment
+     * that stands (raised as REFUND_OF_STANDING_PAYMENT, fix round 1 M5: its own name, so an Action answers it apart).
+     * A move to rejected or void frees the line and is not checked. And a payment is voided only while no refund holds part of its lines (VOID_WITHOUT_REFUNDS, on
+     * fee_payments: VoidPayment refuses first, under the same payment lock).
+     */
+    public static function createRefundChecks(): void
+    {
+        $voided = BlueprintMacros::raiseFor(self::REFUND_OF_STANDING_PAYMENT.': a refund is of a payment that stands', 'check_violation');
+        Triggers::install('fee_refunds', self::REFUND_WITHIN_LINE, 'after insert or update', 'declare
+                line record;
+                payment record;
+                used bigint;
+                refunded bigint;
+            begin
+                if not (new.status in ('.self::holdingList().')) then
                     return null;
                 end if;
-                perform 1 from fee_payments p where p.id = line.fee_payment_id and p.school_id = new.school_id for update;
-                select coalesce(sum(a.amount), 0) into used from fee_allocations a
-                    where a.fee_payment_line_id = new.fee_payment_line_id and a.school_id = new.school_id and '.self::allocationInForce().';
-                if used > line.amount then
-                    '.$over.'
+                '.self::lockedLine().'
+                if payment.voided_at is not null then
+                    '.$voided.'
+                end if;
+                '.self::withinLine(self::REFUND_WITHIN_LINE, true).'
+                return null;
+            end');
+
+        $held = BlueprintMacros::raiseFor(self::VOID_WITHOUT_REFUNDS.': a payment is voided only while no refund holds part of its lines', 'check_violation');
+        Triggers::install('fee_payments', self::VOID_WITHOUT_REFUNDS, 'after update of voided_at', 'begin
+                if old.voided_at is null and new.voided_at is not null and exists (select 1 from fee_refunds r
+                    join fee_payment_lines l on l.id = r.fee_payment_line_id and l.school_id = r.school_id
+                    where l.fee_payment_id = new.id and l.school_id = new.school_id and '.self::refundHolding().') then
+                    '.$held.'
                 end if;
                 return null;
             end');
+    }
+
+    /** Removes what createRefundChecks() installed outside fee_refunds (the refunds migration's down()). */
+    public static function dropRefundChecks(): void
+    {
+        Triggers::drop('fee_payments', self::VOID_WITHOUT_REFUNDS);
+    }
+
+    /**
+     * A line check's start (into `line` and `payment`): the line read, a line it cannot see left to the foreign key
+     * and RLS, then its payment locked FOR UPDATE (design 5.5 step 6, so two writers of one line are taken one at a
+     * time).
+     */
+    private static function lockedLine(): string
+    {
+        return 'select l.fee_payment_id, l.amount into line from fee_payment_lines l where l.id = new.fee_payment_line_id and l.school_id = new.school_id;
+                if not found then
+                    return null;
+                end if;
+                select p.voided_at into payment from fee_payments p where p.id = line.fee_payment_id and p.school_id = new.school_id for update;';
+    }
+
+    /**
+     * What uses the line within its amount, raised as $name: its allocations in force and, $withRefunds, its refunds
+     * holding it. Without refunds only for the refunds migration's down(), which puts C7a's body back once
+     * fee_refunds is gone (a body naming the table would then fail at run time).
+     */
+    private static function withinLine(string $name, bool $withRefunds): string
+    {
+        $refunded = $withRefunds
+            ? 'select coalesce(sum(r.amount), 0) into refunded from fee_refunds r
+                    where r.fee_payment_line_id = new.fee_payment_line_id and r.school_id = new.school_id and '.self::refundHolding().';'
+            : 'refunded := 0;';
+
+        return 'select coalesce(sum(a.amount), 0) into used from fee_allocations a
+                    where a.fee_payment_line_id = new.fee_payment_line_id and a.school_id = new.school_id and '.self::allocationInForce().';
+                '.$refunded.'
+                if used + refunded > line.amount then
+                    '.BlueprintMacros::raiseFor("{$name}: a payment line is never used beyond its amount", 'check_violation').'
+                end if;';
+    }
+
+    /** A refund `r` that holds its part of a line (RefundStatus::holding(); Queries\Outstanding::refundedPerLine). */
+    private static function refundHolding(): string
+    {
+        return 'r.status in ('.self::holdingList().')';
+    }
+
+    private static function holdingList(): string
+    {
+        return implode(', ', array_map(BlueprintMacros::sqlLiteral(...), RefundStatus::holdingValues()));
     }
 
     /** The body of a charge's check named $name, for a row that $verb the charge ("adjusted": a charge is adjusted only with its fee enrolment). */

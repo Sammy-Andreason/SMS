@@ -6,6 +6,7 @@ namespace App\Modules\Fees\Livewire;
 
 use App\Modules\Fees\Actions\AddAdHocCharge;
 use App\Modules\Fees\Actions\CancelCharge;
+use App\Modules\Fees\Actions\RequestRefund;
 use App\Modules\Fees\Actions\RequestWriteOff;
 use App\Modules\Fees\AdjustmentKind;
 use App\Modules\Fees\AdjustmentRequestStatus;
@@ -16,6 +17,7 @@ use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeeChargeAdjustment;
 use App\Modules\Fees\Models\FeeHead;
 use App\Modules\Fees\Models\FeePaymentLine;
+use App\Modules\Fees\Models\FeeRefund;
 use App\Modules\Fees\Queries\Outstanding;
 use App\Modules\Fees\Queries\StudentFeeSummary;
 use App\Modules\Fees\Support\FeeEnrolmentView;
@@ -47,7 +49,9 @@ use Livewire\Component;
  * when the head is charged once (`fees.adhoc.once_head_note`). On each charge (C10a), with fees.charge.adjust,
  * Cancel (CancelCharge: all that is left, or its months from one; at once or for the principal) and, with
  * fees.writeoff.request, Write off (RequestWriteOff), each in the kit's confirm dialog with a reason
- * (Platform\Ui\Forms\AsksToConfirm); a charge with a request waiting says so and offers neither. C12 adds the
+ * (Platform\Ui\Forms\AsksToConfirm); a charge with a request waiting says so and offers neither. On each payment
+ * holding advance (C10b), with fees.refund.request, Request refund (RequestRefund, D25), in the same dialog; what
+ * refunds not rejected or void hold is shown and is not advance. C12 adds the
  * balance and the statement.
  * fees.status.view.
  */
@@ -86,8 +90,8 @@ class StudentFees extends Component
     public string $chargeTo = '';
 
     /**
-     * The id of the cancellation or write-off asked for in the open dialog, made as it opens (design 5.3): a save sent
-     * again is the same request or adjustment (CancelCharge, RequestWriteOff, FormId).
+     * The id of the cancellation, write-off or refund asked for in the open dialog, made as it opens (design 5.3): a
+     * save sent again is the same request, adjustment or refund (CancelCharge, RequestWriteOff, RequestRefund, FormId).
      */
     #[Locked]
     public string $adjustFormId = '';
@@ -97,6 +101,9 @@ class StudentFees extends Component
 
     /** The write-off dialog's amount, as typed (what is owed, to start with). */
     public string $writeOffAmount = '';
+
+    /** The refund dialog's amount, as typed (what the payment holds in advance, to start with; C10b). */
+    public string $refundAmount = '';
 
     public function mount(Student $student): void
     {
@@ -199,6 +206,39 @@ class StudentFees extends Component
         $this->adjustFormId = (string) Str::uuid7();
         $this->cancelFrom = '';
         $this->writeOffAmount = $question === 'write_off' ? Outstanding::ofCharge($this->ownCharge($this->askingAbout))->formatPlain() : '';
+        $this->refundAmount = $question === 'refund' ? Outstanding::heldOnLine($this->ownLine($this->askingAbout))->formatPlain() : '';
+    }
+
+    /** Opens the refund dialog for one of the student's payment lines (fees.refund.request), with what it holds in advance. */
+    public function askRefund(string $lineId): void
+    {
+        $this->requirePermission(FeesPermission::REFUND_REQUEST);
+        $this->ask('refund', $this->ownLine($lineId)->id);
+    }
+
+    /** Asks the principal to approve a refund of the amount typed from the line the dialog is open for (RequestRefund, D25). */
+    public function confirmRefund(): void
+    {
+        $this->requirePermission(FeesPermission::REFUND_REQUEST);
+        $lineId = $this->asked('refund');
+        if ($lineId === null) {
+            return;
+        }
+        $line = $this->ownLine($lineId);
+
+        $done = $this->handleFieldErrors(fn (): FeeRefund => app(RequestRefund::class)->handle($line, $this->money('refundAmount'), $this->reason, $this->adjustFormId),
+            fields: ['amount' => 'refundAmount', 'line' => 'formError', 'form' => 'formError']);
+
+        if ($done !== null) {
+            $this->stopAsking();
+            session()->flash('status', __('fees.refund.requested', ['amount' => $done->amount->format()]));
+        }
+    }
+
+    /** One of this page's student's payment lines (an id from the browser, so checked). */
+    private function ownLine(string $lineId): FeePaymentLine
+    {
+        return FeePaymentLine::query()->where('student_id', $this->recordId)->whereKey(Str::isUuid($lineId) ? $lineId : [])->firstOrFail();
     }
 
     /** Asks the principal to write off the amount typed of the charge the dialog is open for (RequestWriteOff). */
@@ -266,7 +306,9 @@ class StudentFees extends Component
             'advance' => $payments['advance']->format(),
             'canAdjust' => $canAdjust,
             'canWriteOff' => $canWriteOff,
-            'asked' => $this->asking === '' ? null : self::askedCharge($charges, $this->askingAbout),
+            'canRefund' => $this->may(FeesPermission::REFUND_REQUEST),
+            'asked' => self::askedCharge($charges, $this->askingAbout),
+            'askedLine' => collect($payments['rows'])->firstWhere('line', $this->askingAbout),
             'enrolmentOptions' => $enrolmentOptions,
             'headOptions' => $heads?->map(fn (FeeHead $head): string => $head->name)->all() ?? [],
             'onceHead' => $heads?->get($this->chargeHead)?->basis->isOnce() ?? false,
@@ -334,38 +376,35 @@ class StudentFees extends Component
 
     /**
      * The student's part of each payment, newest first: the receipt, the bank's date, the method and reference, what
-     * the student's line was, what of it its allocations in force put on charges, and the rest, held in advance; and
-     * the advance of them all.
+     * the student's line was, what of it its allocations in force put on charges, what refunds not rejected or void
+     * hold of it (C10b), and the rest, held in advance; and the advance of them all (Outstanding::advancePerStudent()'s
+     * figure for the student).
      *
-     * @return array{rows: list<array{receipt: string, received: string, method: string, reference: string, paid: string, allocated: string, advance: string, voided: bool}>, advance: Money}
+     * @return array{rows: list<array{line: string, receipt: string, received: string, method: string, reference: string, paid: string, allocated: string, refunded: string, advance: string, holds: bool, voided: bool}>, advance: Money}
      */
     private static function payments(Student $student): array
     {
-        // One read: the student's lines, newest first, with their payment's columns and what is on charges.
-        $rows = FeePaymentLine::query()->where('fee_payment_lines.student_id', $student->id)
-            ->join('fee_payments', 'fee_payments.id', '=', 'fee_payment_lines.fee_payment_id')
-            ->leftJoinSub(Outstanding::allocatedPerLine(), 'p', 'p.fee_payment_line_id', '=', 'fee_payment_lines.id')
-            ->orderByDesc('fee_payments.received_on')->orderByDesc('fee_payments.id')
-            ->select('fee_payment_lines.amount', 'fee_payments.receipt_no', 'fee_payments.received_on', 'fee_payments.method', 'fee_payments.bank_ref')
-            ->selectRaw('coalesce(p.allocated, 0)::bigint as allocated, ('.Outstanding::STANDING.') as standing')->toBase()->get();
+        // One read: the student's lines, newest first, with what Outstanding says of each, and their payment's columns.
+        $rows = Outstanding::linesOf($student->id)
+            ->addSelect('fee_payments.receipt_no', 'fee_payments.received_on', 'fee_payments.method', 'fee_payments.bank_ref')->toBase()->get();
 
         $lines = [];
         $advance = Money::zero();
         foreach ($rows as $row) {
-            /** @var object{amount: int|string, receipt_no: string, received_on: string, method: string, bank_ref: string|null, allocated: int|string, standing: bool} $row */
-            $paid = Money::chhetrum((int) $row->amount);
-            $toCharges = Money::chhetrum((int) $row->allocated);
-            // A voided payment holds nothing: its allocations are released and its journals reversed.
-            $held = $row->standing ? $paid->minus($toCharges) : Money::zero();
+            /** @var object{id: string, amount: int|string, receipt_no: string, received_on: string, method: string, bank_ref: string|null, allocated: int|string, refunded: int|string, held: int|string, standing: bool} $row */
+            $held = Money::chhetrum((int) $row->held);
             $advance = $advance->plus($held);
             $lines[] = [
+                'line' => $row->id,
                 'receipt' => $row->receipt_no,
                 'received' => CarbonImmutable::parse($row->received_on)->translatedFormat(Column::DATE_FORMAT),
                 'method' => (string) __('fees.payment.method.'.$row->method),
                 'reference' => $row->bank_ref ?? '',
-                'paid' => $paid->format(),
-                'allocated' => $toCharges->format(),
+                'paid' => Money::chhetrum((int) $row->amount)->format(),
+                'allocated' => Money::chhetrum((int) $row->allocated)->format(),
+                'refunded' => Money::chhetrum((int) $row->refunded)->format(),
                 'advance' => $held->format(),
+                'holds' => $held->isPositive(),
                 'voided' => ! $row->standing,
             ];
         }

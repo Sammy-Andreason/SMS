@@ -11,6 +11,8 @@ use App\Modules\Fees\Models\FeeAllocation;
 use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeeChargeAdjustment;
 use App\Modules\Fees\Models\FeePaymentLine;
+use App\Modules\Fees\Models\FeeRefund;
+use App\Modules\Fees\RefundStatus;
 use App\Platform\Money\Money;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
@@ -21,7 +23,12 @@ use Illuminate\Support\Facades\DB;
  * What is still owed on charges, and what is held in advance (design 3.6), always computed, never stored: a charge's
  * amount less its adjustments in force (C6, C10a: those that reverse none and that none reverses) and its allocations
  * in force (C7a: those that release none and that none releases); a payment line's amount less its allocations in
- * force (refunds join in C10b). The settlement triggers sum the same (Schema\SettlementTriggers).
+ * force and its refunds (C10b). The settlement triggers sum the same (Schema\SettlementTriggers).
+ *
+ * Advance comes in two figures (C10b): what a student may still use or have back (less every refund not rejected or
+ * void, RefundStatus::holding(): advancePerStudent(), heldAdvance(), the student page), and what the books hold
+ * (less only the refunds paid, since P10 posts when a refund is paid: advancePerStudent(RefundStatus::booked()), which
+ * ledger:verify ties to the advance account). Both are advanceLines() with a different set of refunds.
  */
 final class Outstanding
 {
@@ -32,8 +39,8 @@ final class Outstanding
      */
     public const string STANDING = 'fee_payments.voided_at is null';
 
-    /** What a payment line still holds, over advanceLines(): its amount less its allocations in force. */
-    private const string HELD = 'fee_payment_lines.amount - coalesce(p.allocated, 0)';
+    /** What a payment line still holds, over advanceLines(): its amount less its allocations in force and its refunds counted. */
+    private const string HELD = 'fee_payment_lines.amount - coalesce(p.allocated, 0) - coalesce(r.refunded, 0)';
 
     /**
      * What is owed on each of $charges (already loaded), by charge id, in one read.
@@ -81,7 +88,7 @@ final class Outstanding
             $ids[] = $charge->id;
         }
         $rows = $ids === [] ? [] : self::inForce()->whereIn('fee_charge_adjustments.fee_charge_id', $ids)->where('fee_charge_adjustments.kind', '!=', AdjustmentKind::Concession)
-            ->selectRaw("fee_charge_adjustments.fee_charge_id, sum(case when fee_charge_adjustments.kind = 'cancellation' then fee_charge_adjustments.amount else 0 end)::bigint as cancelled, sum(case when fee_charge_adjustments.kind = 'write_off' then fee_charge_adjustments.amount else 0 end)::bigint as written_off")
+            ->selectRaw('fee_charge_adjustments.fee_charge_id, sum(case when fee_charge_adjustments.kind = ? then fee_charge_adjustments.amount else 0 end)::bigint as cancelled, sum(case when fee_charge_adjustments.kind = ? then fee_charge_adjustments.amount else 0 end)::bigint as written_off', [AdjustmentKind::Cancellation->value, AdjustmentKind::WriteOff->value])
             ->groupBy('fee_charge_adjustments.fee_charge_id')->toBase()->get();
 
         $taken = [];
@@ -146,15 +153,18 @@ final class Outstanding
     }
 
     /**
-     * What each student holds in advance (D16): the lines of payments that stand less those lines' allocations in
-     * force, by student id; those holding nothing left out. A voided payment's lines hold nothing: its journals are
-     * reversed (VoidPayment).
+     * What each student holds in advance (D16), by student id, those holding nothing left out: the lines of payments
+     * that stand less those lines' allocations in force and their refunds of $refunds. By default what the student
+     * may still use or have back (RefundStatus::holding(): every refund not rejected or void, C10b); with
+     * RefundStatus::booked() what the books hold (P10 posts when a refund is paid), which ledger:verify ties to the
+     * advance account. A voided payment's lines hold nothing: its journals are reversed (VoidPayment).
      *
+     * @param  list<RefundStatus>|null  $refunds
      * @return array<string, Money>
      */
-    public static function advancePerStudent(): array
+    public static function advancePerStudent(?array $refunds = null): array
     {
-        $rows = self::advanceLines(null)
+        $rows = self::advanceLines(null, $refunds ?? RefundStatus::holding())
             ->selectRaw('fee_payment_lines.student_id, sum('.self::HELD.')::bigint as amount')
             ->groupBy('fee_payment_lines.student_id')->toBase()->get();
 
@@ -165,13 +175,14 @@ final class Outstanding
      * $studentId's payment lines still holding advance as of $on, as Allocator::applyAdvance takes them: of payments
      * that stand (a voided payment's money is not the student's to use) and that the books hold by $on (entered on
      * or before it, so advance is never used before the journal that holds it), each with what of it is not on a
-     * charge. Read under the caller's fee enrolment locks, it is what is held now.
+     * charge and not held by a refund not rejected or void (C10b: money asked back is never applied meanwhile). Read
+     * under the caller's fee enrolment locks, it is what is held now.
      *
      * @return list<HeldAdvance>
      */
     public static function heldAdvance(string $studentId, CarbonImmutable $on): array
     {
-        $rows = self::advanceLines($studentId)->where('fee_payments.entry_date', '<=', $on->toDateString())
+        $rows = self::advanceLines($studentId, RefundStatus::holding())->where('fee_payments.entry_date', '<=', $on->toDateString())
             ->whereRaw(self::HELD.' > 0')
             ->selectRaw('fee_payment_lines.id, fee_payments.id as payment_id, fee_payments.received_on, ('.self::HELD.')::bigint as held')
             ->orderBy('fee_payment_lines.id')->toBase()->get();
@@ -186,19 +197,76 @@ final class Outstanding
     }
 
     /**
-     * The one statement of advance (D16, design 3.6): each payment line, its payment joined, with what of it is on
-     * charges summed (`p.allocated`), so HELD is what it still holds. For one student ($studentId), only that
-     * student's allocations are summed. Only the lines of payments that stand (STANDING). C10b's refunds change
-     * this one place.
+     * What one payment line still holds that a refund may take (D25): its amount less its allocations in force and
+     * its refunds not rejected or void; nothing for a line of a payment voided. Read under the caller's locks (the
+     * student's fee enrolments and the line's payment), it is what is held now.
+     */
+    public static function heldOnLine(FeePaymentLine $line): Money
+    {
+        $held = self::advanceLines($line->student_id, RefundStatus::holding(), $line->id)
+            ->selectRaw('('.self::HELD.')::bigint as held')->toBase()->value('held');
+
+        return Money::chhetrum(is_numeric($held) ? (int) $held : 0);
+    }
+
+    /**
+     * Each payment line's refunds of $statuses, summed (`fee_payment_line_id`, `refunded`). With $studentId, only that
+     * student's; with $lineId, only that line's. SettlementTriggers sums the refunds holding a line the same way.
+     *
+     * @param  list<RefundStatus>  $statuses
+     * @return Builder<FeeRefund>
+     */
+    public static function refundedPerLine(array $statuses, ?string $studentId = null, ?string $lineId = null): Builder
+    {
+        return FeeRefund::query()->whereIn('fee_refunds.status', array_column($statuses, 'value'))
+            ->when($studentId, fn (Builder $rows, string $id) => $rows->where('fee_refunds.student_id', $id))
+            ->when($lineId, fn (Builder $rows, string $id) => $rows->where('fee_refunds.fee_payment_line_id', $id))
+            ->selectRaw('fee_refunds.fee_payment_line_id, sum(fee_refunds.amount) as refunded')
+            ->groupBy('fee_refunds.fee_payment_line_id');
+    }
+
+    /**
+     * Every payment line of $studentId's, newest payment first, with what the student page shows of it: what of it
+     * is on charges (`allocated`), what refunds not rejected or void hold (`refunded`), whether its payment stands
+     * (`standing`), and what it still holds in advance (`held`: HELD, nothing for a voided payment's line). The
+     * caller adds the payment's own columns. The same statement as advanceLines(), voided payments' lines kept.
      *
      * @return Builder<FeePaymentLine>
      */
-    private static function advanceLines(?string $studentId): Builder
+    public static function linesOf(string $studentId): Builder
+    {
+        return self::linesWithUse($studentId, RefundStatus::holding())
+            ->orderByDesc('fee_payments.received_on')->orderByDesc('fee_payments.id')
+            ->selectRaw('fee_payment_lines.id, fee_payment_lines.amount, coalesce(p.allocated, 0)::bigint as allocated, coalesce(r.refunded, 0)::bigint as refunded, ('.self::STANDING.') as standing, (case when '.self::STANDING.' then '.self::HELD.' else 0 end)::bigint as held');
+    }
+
+    /**
+     * The one statement of advance (D16, design 3.6): each payment line of a payment that stands (STANDING), as
+     * linesWithUse() gives it, so HELD is what it still holds.
+     *
+     * @param  list<RefundStatus>  $refunds
+     * @return Builder<FeePaymentLine>
+     */
+    private static function advanceLines(?string $studentId, array $refunds, ?string $lineId = null): Builder
+    {
+        return self::linesWithUse($studentId, $refunds, $lineId)->whereRaw(self::STANDING);
+    }
+
+    /**
+     * Each payment line, its payment joined, with what of it is on charges summed (`p.allocated`) and its refunds of
+     * $refunds summed (`r.refunded`, C10b). For one student ($studentId), or one line ($lineId), only theirs are
+     * summed.
+     *
+     * @param  list<RefundStatus>  $refunds
+     * @return Builder<FeePaymentLine>
+     */
+    private static function linesWithUse(?string $studentId, array $refunds, ?string $lineId = null): Builder
     {
         return FeePaymentLine::query()->join('fee_payments', 'fee_payments.id', '=', 'fee_payment_lines.fee_payment_id')
-            ->leftJoinSub(self::allocatedPerLine($studentId), 'p', 'p.fee_payment_line_id', '=', 'fee_payment_lines.id')
+            ->leftJoinSub(self::allocatedPerLine($studentId, $lineId), 'p', 'p.fee_payment_line_id', '=', 'fee_payment_lines.id')
+            ->leftJoinSub(self::refundedPerLine($refunds, $studentId, $lineId), 'r', 'r.fee_payment_line_id', '=', 'fee_payment_lines.id')
             ->when($studentId, fn (Builder $lines, string $id) => $lines->where('fee_payment_lines.student_id', $id))
-            ->whereRaw(self::STANDING);
+            ->when($lineId, fn (Builder $lines, string $id) => $lines->where('fee_payment_lines.id', $id));
     }
 
     /**
@@ -227,14 +295,15 @@ final class Outstanding
 
     /**
      * Each payment line's allocations in force, summed (`fee_payment_line_id`, `allocated`): what of the line is on
-     * charges; the rest is advance. With $studentId, only that student's lines.
+     * charges; the rest is advance. With $studentId, only that student's lines; with $lineId, only that line.
      *
      * @return Builder<FeeAllocation>
      */
-    public static function allocatedPerLine(?string $studentId = null): Builder
+    public static function allocatedPerLine(?string $studentId = null, ?string $lineId = null): Builder
     {
         return self::allocationsInForce()
             ->when($studentId, fn (Builder $rows, string $id) => $rows->whereIn('fee_allocations.fee_payment_line_id', FeePaymentLine::query()->select('id')->where('student_id', $id)))
+            ->when($lineId, fn (Builder $rows, string $id) => $rows->where('fee_allocations.fee_payment_line_id', $id))
             ->selectRaw('fee_allocations.fee_payment_line_id, sum(fee_allocations.amount) as allocated')
             ->groupBy('fee_allocations.fee_payment_line_id');
     }

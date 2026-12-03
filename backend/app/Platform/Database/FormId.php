@@ -9,6 +9,7 @@ use Closure;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Str;
 
 /**
  * Idempotent saving by the id the form made (design 5.3): a money form makes its document's id (a UUIDv7) when it
@@ -22,6 +23,19 @@ use Illuminate\Database\QueryException;
  */
 final class FormId
 {
+    /**
+     * The form's id for a save: $id when it is a UUID, refused with $invalid (the caller's `form` refusal) when it is
+     * not, or a new UUIDv7 when none is sent (a caller with no form, such as a job or the money harness).
+     */
+    public static function newOrValid(?string $id, FieldError $invalid): string
+    {
+        if ($id !== null && ! Str::isUuid($id)) {
+            throw $invalid;
+        }
+
+        return $id ?? (string) Str::uuid7();
+    }
+
     /**
      * The row saved under $id: returned when $same says it is this submission, null when there is none (or RLS hides
      * it: another school's), refused with $changed (the caller's `form` refusal, its key a literal there) when it is

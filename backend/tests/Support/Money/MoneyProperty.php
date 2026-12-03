@@ -10,6 +10,7 @@ use App\Modules\Fees\Actions\ReverseAdjustment;
 use App\Modules\Fees\Actions\SetFeePlan;
 use App\Modules\Fees\Actions\SwitchFeesOn;
 use App\Modules\Fees\Actions\VoidPayment;
+use App\Modules\Fees\Actions\VoidRefund;
 use App\Modules\Fees\AdjustmentKind;
 use App\Modules\Fees\FeePlan;
 use App\Modules\Fees\Ledger\FeesSubledgerChecks;
@@ -24,6 +25,7 @@ use App\Modules\Fees\Posting\AllocationReleased;
 use App\Modules\Fees\Posting\ChargeIssued;
 use App\Modules\Fees\Posting\ConcessionApplied;
 use App\Modules\Fees\Posting\PaymentRecorded;
+use App\Modules\Fees\Posting\RefundPaid;
 use App\Modules\Fees\Queries\Outstanding;
 use App\Modules\Ledger\Actions\ApplyChartTemplate;
 use App\Modules\Ledger\Actions\CreateFiscalYear;
@@ -117,6 +119,9 @@ final class MoneyProperty
     /** @var array<string, true> the allocations of advance applied after receipt (P8) the run has seen, by id */
     public array $applied = [];
 
+    /** @var array<string, true> the refunds the run has asked for, by id */
+    public array $refunds = [];
+
     /** @var array<string, true> the charge adjustments the run has seen (concessions, cancellations, write-offs, reversals), by id */
     public array $adjustments = [];
 
@@ -128,7 +133,7 @@ final class MoneyProperty
      *
      * @var array<string, int>
      */
-    public array $counts = ['concession adjustments' => 0, 'sibling payments' => 0, 'payments with advance' => 0, 'advance applied' => 0, 'advance applied alone' => 0, 'payments posted on today' => 0, 'payments voided' => 0, 'voids reversing a P8' => 0, 'voids reversing a P9' => 0, 'cancellations' => 0, 'cancellations releasing' => 0, 'concessions reversed' => 0, 'concessions written again' => 0, 'cancellations by month' => 0, 'released money put back' => 0, 'write-offs' => 0];
+    public array $counts = ['concession adjustments' => 0, 'sibling payments' => 0, 'payments with advance' => 0, 'advance applied' => 0, 'advance applied alone' => 0, 'payments posted on today' => 0, 'payments voided' => 0, 'voids reversing a P8' => 0, 'voids reversing a P9' => 0, 'cancellations' => 0, 'cancellations releasing' => 0, 'concessions reversed' => 0, 'concessions written again' => 0, 'cancellations by month' => 0, 'released money put back' => 0, 'write-offs' => 0, 'refunds paid' => 0, 'paid refunds voided' => 0];
 
     public FixtureSubledger $subledger;
 
@@ -333,6 +338,7 @@ final class MoneyProperty
             DB::select('select id, receipt_no, voided_at from fee_payments order by id'),
             DB::select('select id from fee_payment_lines order by id'),
             DB::select('select id from fee_allocations order by id'),
+            DB::select('select id, status, voucher_no from fee_refunds order by id'),
         ]));
     }
 
@@ -532,6 +538,25 @@ final class MoneyProperty
         $putBack = FeeAllocation::query()->where('fee_charge_id', $chargeId)->where('at_receipt', false)->whereNull('releases_allocation_id')->whereNotIn('id', array_keys($this->applied))->count();
         $this->counts['released money put back'] += $putBack > 0 ? 1 : 0;
         $this->recordApplied();
+    }
+
+    /** Records a refund paid (again, when replayed: then nothing is new): its P10. */
+    public function refundPaid(string $refundId): void
+    {
+        $key = RefundPaid::SOURCE_TYPE." {$refundId} ".RefundPaid::EVENT;
+        if (! isset($this->expectedJournals[$key])) {
+            $this->expectedJournals[$key] = 1;
+            $this->counts['refunds paid']++;
+        }
+    }
+
+    /** Records a refund voided: a paid one's P10 reversed (`voided`). */
+    public function refundVoided(string $refundId, bool $paid): void
+    {
+        if ($paid) {
+            $this->expectedJournals[RefundPaid::SOURCE_TYPE." {$refundId} ".VoidRefund::EVENT] = 1;
+            $this->counts['paid refunds voided']++;
+        }
     }
 
     /** Records a charge added by hand: its P1, what its student owes, and the advance applied to it. */

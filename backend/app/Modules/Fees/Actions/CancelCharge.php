@@ -86,7 +86,7 @@ final readonly class CancelCharge
         $this->current->require();
         $userId = AccessContext::require(FeesPermission::CHARGE_ADJUST)->userId;
         $invalid = new FieldError('form', 'fees.cancel.id_invalid');
-        $id = self::formId($id, $invalid);
+        $id = FormId::newOrValid($id, $invalid);
         $reason = FieldInput::requiredText($reason, new FieldError('reason', 'fees.cancel.reason_required'));
         if ($amount !== null && $fromMonth !== null) {
             throw new FieldError('amount', 'fees.cancel.amount_or_month');

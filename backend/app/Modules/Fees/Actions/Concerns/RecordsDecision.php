@@ -7,6 +7,8 @@ namespace App\Modules\Fees\Actions\Concerns;
 use App\Platform\Approvals\Approvable;
 use App\Platform\Approvals\ApprovalDecision;
 use App\Platform\Approvals\ApprovalGuard;
+use App\Platform\Http\FieldError;
+use BackedEnum;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Auth;
 
@@ -44,5 +46,24 @@ trait RecordsDecision
         $locked->save();
 
         return $locked;
+    }
+
+    /**
+     * A document decided only while it still waits (C10a's requests, C10b's refunds): refused with $decided unless
+     * $waiting (read under the caller's lock: a second click, or another approver first, finds it decided), then
+     * recordDecision() moving its status to $approved or $rejected as $decision says.
+     *
+     * @template TDocument of Model&Approvable
+     *
+     * @param  TDocument  $locked
+     * @return TDocument
+     */
+    private static function decideWaiting(ApprovalGuard $guard, Model&Approvable $locked, bool $waiting, FieldError $decided, ApprovalDecision $decision, BackedEnum $approved, BackedEnum $rejected, ?string $reason): Model&Approvable
+    {
+        if (! $waiting) {
+            throw $decided;
+        }
+
+        return self::recordDecision($guard, $locked, $decision, ['status' => $decision === ApprovalDecision::Approved ? $approved : $rejected], $reason);
     }
 }

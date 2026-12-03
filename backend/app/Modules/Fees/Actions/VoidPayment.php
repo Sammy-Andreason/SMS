@@ -9,10 +9,12 @@ use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Models\FeeAllocation;
 use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\Models\FeePaymentLine;
+use App\Modules\Fees\Models\FeeRefund;
 use App\Modules\Fees\Posting\AdvanceApplied;
 use App\Modules\Fees\Posting\AllocationReleased;
 use App\Modules\Fees\Posting\PaymentRecorded;
 use App\Modules\Fees\Queries\FeeEnrolmentLocks;
+use App\Modules\Fees\RefundStatus;
 use App\Modules\Ledger\Contracts\JournalRef;
 use App\Modules\Ledger\Contracts\Periods;
 use App\Modules\Ledger\Contracts\Poster;
@@ -38,7 +40,9 @@ use LogicException;
  * Who (D20, allows()): on the school day it was recorded (`recorded_at` in the school's time zone), fees.payment.record
  * (the accountant who noticed a typing mistake at once); otherwise, or for anyone without that, fees.payment.void (the
  * principal). The reason is required (`reason`, `fees.payment.void.reason_required`), and a payment is voided once
- * (`payment`, `fees.payment.void.already_voided`, found under the lock).
+ * (`payment`, `fees.payment.void.already_voided`, found under the lock), and not while a refund not rejected or void
+ * holds part of one of its lines (`payment`, `fees.payment.void.refund_held`, under the lock too: RequestRefund takes
+ * the same payment row; C10b; the trigger SettlementTriggers::VOID_WITHOUT_REFUNDS is the backstop).
  *
  * Lock order (design 5.5): the payment's students FOR KEY SHARE, every fee enrolment of theirs FOR UPDATE in id order
  * (step 4), the payment FOR UPDATE (step 6), then each reversal's month (step 7) before any journal number (step 8).
@@ -81,6 +85,11 @@ final readonly class VoidPayment
             $locked = FeePayment::query()->whereKey($payment->id)->lockForUpdate()->firstOrFail();
             if ($locked->voided_at !== null) {
                 throw new FieldError('payment', 'fees.payment.void.already_voided');
+            }
+            // A refund holding part of a line (C10b) is the family's money asked back or paid back from this payment:
+            // it is voided first (VoidRefund), so the books never refund money they no longer hold.
+            if (FeeRefund::query()->whereIn('fee_payment_line_id', $lineIds)->whereIn('status', RefundStatus::holdingValues())->exists()) {
+                throw new FieldError('payment', 'fees.payment.void.refund_held');
             }
 
             $allocations = FeeAllocation::query()->whereIn('fee_payment_line_id', $lineIds)->orderBy('id')->get();

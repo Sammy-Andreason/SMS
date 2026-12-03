@@ -21,8 +21,8 @@ use App\Modules\Fees\Posting\PaymentRecorded;
 use App\Modules\Fees\Queries\DuplicateReference;
 use App\Modules\Fees\Queries\FeeEnrolmentLocks;
 use App\Modules\Fees\Queries\Outstanding;
+use App\Modules\Fees\Support\DepositAccounts;
 use App\Modules\Ledger\Contracts\BooksSetup;
-use App\Modules\Ledger\Contracts\MoneyAccounts;
 use App\Modules\Ledger\Contracts\Periods;
 use App\Modules\Ledger\Contracts\Poster;
 use App\Modules\Ledger\Contracts\PostingRefused;
@@ -86,7 +86,7 @@ final readonly class RecordPayment
         private SchoolClock $clock,
         private EnsureFeeEnrolment $ensure,
         private BooksSetup $books,
-        private MoneyAccounts $moneyAccounts,
+        private DepositAccounts $accounts,
         private Periods $periods,
         private Numbering $numbering,
         private Poster $poster,
@@ -187,12 +187,8 @@ final readonly class RecordPayment
         if ($day < $switchOver->toDateString()) {
             throw new FieldError('received_on', 'fees.payment.before_switch_over');
         }
-        if (! $this->moneyAccounts->isMoneyAccount($payment->depositAccountId)) {
-            throw new FieldError('deposit_account_id', 'fees.payment.deposit_account_invalid');
-        }
-        if (! $this->moneyAccounts->isMoneyAccount($payment->depositAccountId, $payment->method->depositKind())) {
-            throw new FieldError('deposit_account_id', 'fees.payment.deposit_account_kind');
-        }
+        $this->accounts->assertTakes($payment->depositAccountId, $payment->method->depositKind(),
+            new FieldError('deposit_account_id', 'fees.payment.deposit_account_invalid'), new FieldError('deposit_account_id', 'fees.payment.deposit_account_kind'));
         if ($payment->bankRefKey !== null && $payment->method !== PaymentMethod::Cheque) {
             $first = DuplicateReference::standing($payment->depositAccountId, $payment->bankRefKey);
             if ($first !== null) {

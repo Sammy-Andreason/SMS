@@ -10,6 +10,7 @@ use App\Modules\Fees\Livewire\ConcessionTypes;
 use App\Modules\Fees\Livewire\FeeHeads;
 use App\Modules\Fees\Livewire\FeeSetup;
 use App\Modules\Fees\Livewire\Payments;
+use App\Modules\Fees\Livewire\Refunds;
 use App\Modules\Fees\Livewire\Schedule;
 use App\Modules\Fees\Livewire\StartFees;
 use App\Modules\Fees\Livewire\StudentFees;
@@ -69,10 +70,20 @@ Route::prefix('fees')->name('fees.')->middleware(['can:fees.concession.manage', 
 // The Fees approvals screens (plan N5): what waits for this user's decision, a tab per kind of document. Every fee
 // approve permission is the principal's (D33), and a guard rail holds that the roles granted one are granted them all
 // (FeesPermission::APPROVE), so each tab's route names its own kind's (cancellations stand for write-offs); each tab lists its documents by their own
-// permission (Queries\FeeApprovals). C10b adds refunds.
+// permission (Queries\FeeApprovals).
 Route::prefix('fees')->name('fees.')->middleware(['can:fees.concession.approve', 'module:fees'])->group(function (): void {
     Route::livewire('/approvals', Approvals\Index::class)->name('approvals');
 });
 Route::prefix('fees')->name('fees.')->middleware(['can:fees.cancellation.approve', 'module:fees'])->group(function (): void {
     Route::livewire('/approvals/adjustments', Approvals\Adjustments::class)->name('approvals.adjustments');
+});
+Route::prefix('fees')->name('fees.')->middleware(['can:fees.refund.approve', 'module:fees'])->group(function (): void {
+    Route::livewire('/approvals/refunds', Approvals\Refunds::class)->name('approvals.refunds');
+});
+
+// Refunds and write-offs (design 7.1, C10b): the refunds asked for, with their status, "Mark paid" for an approved one
+// and Void; and the write-off requests with theirs. The accountant's (fees.refund.request).
+Route::prefix('fees')->name('fees.')->middleware(['can:fees.refund.request', 'module:fees'])->group(function (): void {
+    Route::livewire('/refunds', Refunds\Index::class)->name('refunds');
+    Route::livewire('/refunds/write-offs', Refunds\WriteOffs::class)->name('refunds.write-offs');
 });

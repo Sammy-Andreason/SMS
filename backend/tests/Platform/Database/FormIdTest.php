@@ -95,3 +95,13 @@ it('a tenant table\'s id has the two keys it answers', function (): void {
 
     expect($keys)->toContain('fixture_vouchers_pkey', 'fixture_vouchers_school_id_id_unique');
 });
+
+it('takes a form id that is a UUID, refuses one that is not, and makes one when none is sent', function (): void {
+    $invalid = new FieldError('form', 'fees.refund.id_invalid');
+    $id = (string) Str::uuid7();
+
+    expect(FormId::newOrValid($id, $invalid))->toBe($id)
+        ->and(Str::isUuid(FormId::newOrValid(null, $invalid)))->toBeTrue()
+        ->and(FormId::newOrValid(null, $invalid))->not->toBe(FormId::newOrValid(null, $invalid))
+        ->and(fn () => FormId::newOrValid('nope', $invalid))->toThrow(fn (FieldError $e) => expect($e)->toBe($invalid));
+});

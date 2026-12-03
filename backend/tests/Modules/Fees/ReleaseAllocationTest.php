@@ -18,6 +18,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Tests\Support\ActsInSchool;
 use Tests\Support\FeePayments;
 use Tests\Support\LockOrder;
@@ -131,4 +132,19 @@ it('needs fees.charge.adjust or fees.cancellation.approve of its own', function 
     ActsInSchool::signedIn($school, ActsInSchool::userWithRole($school, Role::Principal));
     app(ReleaseAllocation::class)->handle($allocation, 'Cancelled');
     expect(FeeAllocation::query()->count())->toBe(2);
+});
+
+it('checks its own permission in the locked step a caller runs (C10a N1)', function (): void {
+    ['school' => $school, 'pema' => $pema] = FeePayments::school();
+    FeePayments::record([[$pema->student_id, 14_000]]);
+    $allocation = FeeAllocation::query()->sole();
+    $line = $allocation->line()->firstOrFail();
+
+    // release() is public and needs only a transaction: it asks for fees.charge.adjust or fees.cancellation.approve
+    // itself, so a later caller that forgets to check cannot move a paid charge back to owed.
+    $facilitator = ActsInSchool::userWithRole($school, Role::Facilitator);
+    ActsInSchool::signedIn($school, $facilitator);
+    expect(fn () => DB::transaction(fn () => app(ReleaseAllocation::class)->release($allocation, $line, $allocation->charge, CarbonImmutable::parse('2026-11-15'), $facilitator->id, 'Cancelled')))
+        ->toThrow(AuthorizationException::class)
+        ->and(FeeAllocation::query()->count())->toBe(1);
 });

@@ -16,7 +16,6 @@ use App\Platform\Database\Violation;
 use App\Platform\Http\FieldError;
 use Closure;
 use Illuminate\Database\QueryException;
-use Illuminate\Support\Str;
 
 /**
  * What the Actions that cancel or write off a charge share (C10a, design 5.5, 5.3):
@@ -26,8 +25,8 @@ use Illuminate\Support\Str;
  *   then the request FOR UPDATE (with step 6's documents), read again and refused unless it still waits (a second
  *   click, or another approver first, finds it decided);
  * - a decision (decide(), through RecordsDecision, as DecidesConcession::decide() is for concessions);
- * - the form's id and the one-open-request rule: an id made when none is sent, one that is no UUID refused; the
- *   write in its own transaction, answered after a rollback (FormId), and a second open request, which the partial
+ * - the one-open-request rule (the form's id is Platform\Database\FormId::newOrValid()'s): the write in its own
+ *   transaction, answered after a rollback (FormId), and a second open request, which the partial
  *   index refuses when two are saved at once, answered as the select-first refusal (`charge`,
  *   `fees.adjustment.open_request`). Never under Transactions::flat: the answer needs the rollback.
  */
@@ -44,17 +43,17 @@ trait AdjustsCharges
     private static function lockRequest(FeeAdjustmentRequest $request): FeeAdjustmentRequest
     {
         self::lockCharge($request->charge);
-        $locked = FeeAdjustmentRequest::query()->lockForUpdate()->findOrFail($request->id);
 
-        return $locked->status === AdjustmentRequestStatus::Submitted ? $locked : throw new FieldError('decision', 'fees.adjustment.not_submitted');
+        return FeeAdjustmentRequest::query()->lockForUpdate()->findOrFail($request->id);
     }
 
     /** A waiting request decided by the signed-in user: locked, asked of the guard, and moved to $decision's status. */
     private static function decide(ApprovalGuard $guard, FeeAdjustmentRequest $request, ApprovalDecision $decision, ?string $reason = null): FeeAdjustmentRequest
     {
-        $status = $decision === ApprovalDecision::Approved ? AdjustmentRequestStatus::Approved : AdjustmentRequestStatus::Rejected;
+        $locked = self::lockRequest($request);
 
-        return self::recordDecision($guard, self::lockRequest($request), $decision, ['status' => $status], $reason);
+        return self::decideWaiting($guard, $locked, $locked->status === AdjustmentRequestStatus::Submitted, new FieldError('decision', 'fees.adjustment.not_submitted'),
+            $decision, AdjustmentRequestStatus::Approved, AdjustmentRequestStatus::Rejected, $reason);
     }
 
     /** A charge waits for one decision at a time: refused while a request of it is submitted. */
@@ -63,16 +62,6 @@ trait AdjustsCharges
         if ($open !== null) {
             throw new FieldError('charge', 'fees.adjustment.open_request');
         }
-    }
-
-    /** The form's id: $id when it is a UUID (else refused with $invalid), or a new one when none is sent. */
-    private static function formId(?string $id, FieldError $invalid): string
-    {
-        if ($id !== null && ! Str::isUuid($id)) {
-            throw $invalid;
-        }
-
-        return $id ?? (string) Str::uuid7();
     }
 
     /**

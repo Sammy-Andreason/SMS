@@ -4,7 +4,8 @@
     then the student's payments, with what went to charges and what is held in advance (a voided one struck through,
     holding nothing). With fees.charge.adjust, Add charge opens the ad hoc charge form, which says so when the head
     chosen is charged once; and each charge offers Cancel (fees.charge.adjust) and Write off (fees.writeoff.request)
-    in the kit's confirm dialog, or says what waits for the principal on it. The balance comes with C12.
+    in the kit's confirm dialog, or says what waits for the principal on it. Each payment shows what refunds hold of it,
+    and one holding advance offers Request refund (fees.refund.request) in the same dialog. The balance comes with C12.
 --}}
 <div class="flex flex-col gap-5">
     <x-ui::page-header :eyebrow="__('fees.student.eyebrow')" :title="$name" :subtitle="__('people.students.admission_no_is', ['no' => $student->admission_no])">
@@ -160,7 +161,11 @@
                             <th scope="col">{{ __('fees.student.method') }}</th>
                             <th scope="col" class="text-right">{{ __('fees.student.paid') }}</th>
                             <th scope="col" class="text-right">{{ __('fees.student.allocated') }}</th>
+                            <th scope="col" class="text-right">{{ __('fees.student.refunded') }}</th>
                             <th scope="col" class="text-right">{{ __('fees.student.advance') }}</th>
+                            @if ($canRefund)
+                                <th scope="col"><span class="sr-only">{{ __('fees.student.payment_actions') }}</span></th>
+                            @endif
                         </tr>
                     </thead>
                     <tbody>
@@ -176,7 +181,15 @@
                                 <td>{{ $payment['method'] }}@if ($payment['reference'] !== '') · {{ $payment['reference'] }}@endif</td>
                                 <td class="text-right tabular-nums">{{ $payment['paid'] }}</td>
                                 <td class="text-right tabular-nums">{{ $payment['allocated'] }}</td>
+                                <td class="text-right tabular-nums">{{ $payment['refunded'] }}</td>
                                 <td class="text-right tabular-nums">{{ $payment['advance'] }}</td>
+                                @if ($canRefund)
+                                    <td class="text-right whitespace-nowrap">
+                                        @if ($payment['holds'])
+                                            <button type="button" class="ui-btn" wire:click="askRefund('{{ $payment['line'] }}')">{{ __('fees.refund.action') }}</button>
+                                        @endif
+                                    </td>
+                                @endif
                             </tr>
                         @endforeach
                     </tbody>
@@ -192,6 +205,16 @@
             @if ($asked['months'] !== [])
                 <x-ui::field.select name="cancelFrom" :label="__('fees.cancel.from')" :options="$asked['months']" :placeholder="__('fees.cancel.whole')" :hint="__('fees.cancel.from_hint')" />
             @endif
+            @error('formError')
+                <p class="ui-note ui-note-bad m-0" role="alert">{{ $message }}</p>
+            @enderror
+        </x-ui::confirm-dialog>
+    @endif
+
+    @if ($asking === 'refund' && $askedLine !== null)
+        <x-ui::confirm-dialog :message="__('fees.refund.confirm', ['receipt' => $askedLine['receipt'], 'held' => $askedLine['advance']])" :warning="__('fees.refund.warning')" :reason="true"
+            confirm="confirmRefund" cancel="stopAsking" :confirm-label="__('fees.refund.confirm_label')">
+            <x-ui::field.money name="refundAmount" :label="__('fees.refund.amount')" required />
             @error('formError')
                 <p class="ui-note ui-note-bad m-0" role="alert">{{ $message }}</p>
             @enderror

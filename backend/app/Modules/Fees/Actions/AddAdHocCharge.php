@@ -83,10 +83,7 @@ final readonly class AddAdHocCharge
     {
         $this->current->require();
         AccessContext::require(FeesPermission::CHARGE_ADJUST);
-        if ($id !== null && ! Str::isUuid($id)) {
-            throw new FieldError('form', 'fees.adhoc.id_invalid');
-        }
-        $id ??= (string) Str::uuid7();
+        $id = FormId::newOrValid($id, new FieldError('form', 'fees.adhoc.id_invalid'));
         $head = Str::isUuid($feeHeadId) ? FeeHead::query()->whereKey($feeHeadId) : FeeHead::query()->whereRaw('false');
         $write = fn (): FeeCharge => $this->write($studentId, $enrolmentId, $head, $amount, $dueOn, $description, $coversFrom, $coversTo, $id);
 

@@ -34,7 +34,13 @@ final class FeesPermission
     /** Approving a write-off (design 6.3, D26): the principal's, never the maker's. */
     public const string WRITEOFF_APPROVE = 'fees.writeoff.approve';
 
-    /** Approving a refund (design 6.3, C10b): the principal's. */
+    /**
+     * Asking for a refund of advance, marking an approved one paid, and voiding one (design 6.1, 7.1, D25; C10b): the
+     * accountant's. The Refunds screen's permission.
+     */
+    public const string REFUND_REQUEST = 'fees.refund.request';
+
+    /** Approving a refund (design 6.3, C10b): the principal's, never the maker's. */
     public const string REFUND_APPROVE = 'fees.refund.approve';
 
     /** Proposing a concession (design 6.1): the accountant's. */

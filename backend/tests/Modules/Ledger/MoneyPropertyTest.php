@@ -32,10 +32,12 @@ function moneySeeds(): array
         return $seeds;
     }
 
-    // The seeds changed at C10a fix round 1: one student now pays half-yearly and the cancellations draw by month, so
-    // the earlier four no longer did every operation and count together; 2027 and 42 do (checked over eight
-    // candidates), and seed 1 stays for its own sequence.
-    return ['seed 1' => [1, 80], 'seed 2027' => [2027, 80], 'seed 42' => [42, 80]];
+    // The seeds changed at C10a fix round 1 (one student pays half-yearly, the cancellations draw by month) and again
+    // at C10b (the refund operations: 42 then made too few charges, and no earlier pair paid and voided a refund
+    // together with the rest); 15, 16 and 13 do every operation and count together (checked over 30 candidates, run
+    // in this order: a seed's run is not quite the same after another in the same process), and seed 1 stays for
+    // its own sequence.
+    return ['seed 1' => [1, 80], 'seed 15' => [15, 80], 'seed 16' => [16, 80], 'seed 13' => [13, 80]];
 }
 
 /**
@@ -107,6 +109,9 @@ if (getenv('NIGHTLY') === '1') {
             // charge (C10a fix round 1: review M3, I2).
             ->and($done['cancellations by month'] ?? 0)->toBeGreaterThan(0, 'no charge was cancelled by month across the fixed seeds')
             ->and($done['concessions written again'] ?? 0)->toBeGreaterThan(0, 'no concession was written again across the fixed seeds')
-            ->and($done['released money put back'] ?? 0)->toBeGreaterThan(0, 'no released money was put back across the fixed seeds');
+            ->and($done['released money put back'] ?? 0)->toBeGreaterThan(0, 'no released money was put back across the fixed seeds')
+            // A refund paid (P10), and a paid one voided, its journal reversed (C10b).
+            ->and($done['refunds paid'] ?? 0)->toBeGreaterThan(0, 'no refund was paid across the fixed seeds')
+            ->and($done['paid refunds voided'] ?? 0)->toBeGreaterThan(0, 'no paid refund was voided across the fixed seeds');
     });
 }
