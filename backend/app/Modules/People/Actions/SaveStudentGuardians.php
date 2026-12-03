@@ -13,6 +13,7 @@ use App\Modules\People\Models\GuardianStudent;
 use App\Modules\People\Models\Student;
 use App\Modules\People\NestedFieldError;
 use App\Modules\People\SlotChange;
+use App\Modules\People\Support\CidHasher;
 use App\Platform\Database\Transactions;
 use App\Platform\Http\FieldError;
 use App\Platform\Identity\Identifier;
@@ -32,7 +33,8 @@ use App\Platform\Tenancy\CurrentSchool;
  * guardian as before (whom siblings share), or a replacement: the link in the slot is ended with the reason
  * (UnlinkGuardian) and the slot is then filled as an empty one is, by a new guardian or a confirmed reuse (O8), all in
  * this one transaction. With no answer, or one about a link no longer in the slot, the save is refused with
- * GuardianChangeToConfirm and nothing is kept.
+ * GuardianChangeToConfirm and nothing is kept. A replacement that still carries the old person's phone, email or CID
+ * is refused on that field (people.guardian.slot_kept_old_contact), before anything is ended.
  *
  * One person is in one slot: contacts or a CID matching the guardian of another of the student's slots (stored,
  * or saved earlier in this call) are refused on that field (people.guardian.same_as_other_slot).
@@ -115,6 +117,13 @@ final readonly class SaveStudentGuardians
                 }
 
                 if ($change->replaces()) {
+                    // The new person cannot keep the old one's phone, email or CID (one guardian per contact, O8):
+                    // said plainly here, rather than as a contact mismatch after the old link has ended.
+                    $kept = self::keptContact($fields, $link->guardian);
+                    if ($kept !== null) {
+                        throw NestedFieldError::in('guardians.'.$role->value, new FieldError($kept, 'people.guardian.slot_kept_old_contact', ['name' => $link->guardian->name]));
+                    }
+
                     NestedFieldError::within('guardians.'.$role->value, fn (): GuardianStudent => $this->unlinkGuardian->handle($link, (string) $change->reason));
                     unset($links[$role->value]);
                 }
@@ -193,6 +202,25 @@ final readonly class SaveStudentGuardians
         $email = is_string($email) && trim($email) !== '' ? Identifier::normalizeEmail($email) : null;
 
         return ($phone !== null && $phone !== $guardian->phone) || ($email !== null && $email !== $guardian->email);
+    }
+
+    /**
+     * The first of phone, email and CID given in $fields that is still $guardian's, or null.
+     *
+     * @param  array<array-key, mixed>  $fields
+     */
+    private static function keptContact(array $fields, Guardian $guardian): ?string
+    {
+        $phone = $fields['phone'] ?? null;
+        $email = $fields['email'] ?? null;
+        $cid = $fields['cid'] ?? null;
+
+        return match (true) {
+            is_string($phone) && $guardian->phone !== null && Phone::normalize($phone) === $guardian->phone => 'phone',
+            is_string($email) && trim($email) !== '' && $guardian->email !== null && Identifier::normalizeEmail($email) === $guardian->email => 'email',
+            is_string($cid) && trim($cid) !== '' && $guardian->cid_hash !== null && CidHasher::hash($cid) === $guardian->cid_hash => 'cid',
+            default => null,
+        };
     }
 
     /**

@@ -182,6 +182,15 @@ class Edit extends Component
         $this->saveTab();
     }
 
+    /**
+     * A slot's fields edited: an answer given about that slot (correction or different person) was about what was
+     * typed then, so it is dropped and the next save asks again.
+     */
+    public function updatedGuardians(mixed $value, string $key): void
+    {
+        unset($this->slotChanges[explode('.', $key)[0]]);
+    }
+
     /** Closes the question about a slot typed over; nothing is saved. */
     public function cancelChange(): void
     {

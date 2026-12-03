@@ -1404,3 +1404,31 @@ it('shows past parents with the day and the reason to those who may manage stude
     Livewire::test(StudentShow::class, ['student' => $pema])->set('tab', 'parents')
         ->assertDontSee(__('people.students.past_parents'))->assertDontSee('Lives with his new family')->assertSee('Dechen');
 });
+
+it('asks again about a slot typed over after its answer, and refuses a new person who keeps the old one\'s email', function (): void {
+    [$a] = twoSchools();
+    ['pema' => $pema, 'karma' => $karma] = parentsTabSetup($a);
+    app(SaveGuardian::class)->handle(['name' => 'Karma', 'phone' => '17112233', 'email' => 'karma@example.com'], $karma);
+
+    // A correction answered, then the save refused elsewhere (the mother's email), then another person typed in:
+    // the old answer does not carry over to what was typed after it.
+    $form = Livewire::test(StudentEdit::class, ['student' => $pema])->set('tab', 'parents')
+        ->set('guardians.father.name', 'Karma Tenzin')->set('guardians.mother.email', 'not-an-email')->call('save');
+    $form->call('confirmCorrection');
+    expect(livewireErrors($form)->has('guardians.mother.email'))->toBeTrue();
+    $form->set('guardians.mother.email', '')->set('guardians.father.name', 'Sonam')->set('guardians.father.phone', '17998877')->call('save');
+    $form->assertSet('changeQuestion.name', 'Karma');
+    expect(Guardian::query()->findOrFail($karma->id)->name)->toBe('Karma');
+
+    // A different person, but the old father's email is still in the slot: refused on the email, nothing kept.
+    $form->set('reason', 'Not the father')->call('confirmDifferent');
+    expect(livewireErrors($form)->first('guardians.father.email'))->toBe(__('people.guardian.slot_kept_old_contact', ['name' => 'Karma']))
+        ->and(GuardianStudent::query()->ended()->count())->toBe(0)
+        ->and(Guardian::query()->findOrFail($karma->id)->only(['name', 'email']))->toBe(['name' => 'Karma', 'email' => 'karma@example.com']);
+
+    // With the email cleared, the new person replaces him.
+    $form->set('guardians.father.email', '')->call('save');
+    $form->set('reason', 'Not the father')->call('confirmDifferent');
+    $form->assertHasNoErrors();
+    expect(GuardianStudent::query()->current()->where('student_id', $pema->id)->where('role', 'father')->sole()->guardian?->name)->toBe('Sonam');
+});
