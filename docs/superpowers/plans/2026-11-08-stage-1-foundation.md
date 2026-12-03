@@ -1377,3 +1377,112 @@ it('has exactly the five definer functions and sms_app cannot bypass RLS');
   4. While signed in as the demo admin of Demo Pilot School, open `/s/second-demo-school` in a second tab and confirm a 403.
   (Signing in to the Flutter app as an imported guardian and seeing the child on the home screen moves to Stage 2 with Tasks 17–20, O26.)
 - [ ] **Step 6: Commit** `chore: two-school demo seed and run instructions`.
+
+---
+
+## Year-end screens (added 2026-12-03)
+
+The follow-up named in the Task 14 batch review (FINAL-4 I3 and the ruling under it): no screen can unlink or replace a parent, mark a student as left, enrol an existing student into a year, or re-admit a leaver. Without them the pilot cannot run a year end, and the fees leaver worklist, settlement and away months (Fees C11, C12) cannot be reached. The owner approved the task on 2026-12-03. It is built in two tasks, in this order, on top of the fees build (HEAD `e4af146`).
+
+Binding for both tasks: this plan's Global Constraints; `docs/ARCHITECTURE.md` §3.4 (no deletes: void, keep history), §3.5 (audit), §3.6 (leaving, enrolments) and owner decisions O7, O8, O12, O13, O14, O18, O22, O24; the fees plan's Global Constraints where a People write meets Fees (the lock order, `EnrolmentChangeGate`). "Facilitator", never "teacher". Screens use the in-house UI kit (no Filament), `HandlesFieldErrors`, kit confirm dialogs and `#[Locked]` ids, as the Task 14 screens do. Every new string goes in `lang/en.json`. Migrations are additive and run on the dev database with `php artisan migrate --database=pgsql_owner`, never fresh or wipe.
+
+### Task 22: Unlink or replace a parent
+
+A guardian record is shared by siblings (O8), so taking a parent off one student must never delete or rewrite the guardian. Today a blanked slot on the Parents tab does nothing, and no Action ends a link (Task 14.1 M2; FINAL-4 I2's carry).
+
+**Files:**
+- Create: `app/Modules/People/Actions/UnlinkGuardian.php`; one additive migration in `app/Modules/People/Database/Migrations/` (and whatever the guard rails need for it: RLS, grants, schema inspector).
+- Modify: `Models/GuardianStudent.php`, `Actions/LinkGuardian.php`, `Actions/SaveStudentGuardians.php`, every reader of `guardian_students` (see below), `Livewire/Students/Edit.php` and `Show.php` with their views, `lang/en.json`.
+- Test: `tests/Modules/People/UnlinkGuardianTest.php`, and additions to the student screens tests.
+
+**Interfaces:**
+- Produces: `UnlinkGuardian::handle(GuardianStudent $link, string $reason): GuardianStudent`, permission `people.student.manage`, one transaction.
+  - The link is **ended, not deleted**: it keeps its row with who ended it, when, and the reason (required, trimmed, at most 255 characters; blank is a `FieldError` on `reason`). The guardian row is not touched. An ended link is never edited or ended again (`FieldError`, found under the lock).
+  - The student's row is locked as `LinkGuardian` locks it for a primary change (`Student::lockForRelatedWrite`), so an unlink and a link on the same student take turns. Follow People's student-then-children order.
+  - An ended link frees its slot (Father, Mother or Guardian) and its place as primary: the unique indexes for "one guardian per slot", "each pair once" and "one primary per student" count only links that are not ended. The same guardian can be linked to the same student again later; that is a new link row, and the ended one stays as history.
+  - If the ended link was the primary one, the student has no primary guardian until one is chosen. Ruling (controller, on the owner's behalf): the last parent may be unlinked, because the add form already allows a student with no parents. The screen warns before it does so.
+  - The audit event carries the reason.
+  - **Every reader of links shows only links that are not ended**, unless it is showing history. Find them all: `Guardian::students`, `Student::guardians`, the list, record and edit screens, the import's guardian matching and ledger, `SaveStudentGuardians`, the sibling reuse offer, the demo seed, Fees (statement, reminders, receipts: whoever is texted or shown as the parent), and login reconciliation. List each reader in the report with what was done.
+  - **A parent whose link is ended loses the child at once.** Sign-in tokens never expire (O4), so nothing may rely on a new sign-in. Whatever today derives "this login is a parent of this student at this school" must stop counting an ended link in the same transaction, and a guardian with no remaining link at the school is no longer a parent there (follow what `ReconcilesLogins` already does when a contact is removed). A guardian with another child at the school keeps that child.
+- Screens:
+  - **Parents tab of `/students/{student}/edit`:** each filled slot gets "Remove from this student", which opens a kit confirm dialog with the reason field and, when the guardian has other children at the school, the line that they stay the parent of those children. Removing the last parent, or the primary one, says so in the dialog.
+  - **Replace** is remove, then fill the freed slot as the add form does (a new guardian, or a confirmed reuse, O8). The tab must never again turn one person into another by typing over a slot: when the name or a contact of a filled slot is changed to match nobody stored, the tab asks whether this is a correction to the same person (saved on the shared guardian, and the tab says it changes the siblings' record too) or a different person (unlink with a reason, then link the new one, in one transaction).
+  - **`/students/{student}`** shows current parents, and below them "Past parents" with the day each was removed and the reason, for those who may manage students.
+
+- [ ] **Step 1: Write the failing tests**
+
+```php
+it('ends a guardian link with a reason and keeps the guardian and the link row');
+it('refuses a blank reason and a link that is already ended');
+it('frees the slot and the primary place, so another guardian can take them');
+it('links the same guardian to the same student again as a new link');
+it('leaves the guardian linked to their other children');
+it('stops the unlinked parent being a parent of the child at once, without a new sign-in');   // token made before the unlink
+it('keeps the parent for a sibling at the same school and for a child at another school');
+it('lets an unlink and a link on one student take turns');                                       // race
+it('shows no ended link in the list, the record, the edit tab, the import match or the sibling offer');
+it('sends no fee reminder or receipt to an unlinked parent');
+it('removes a parent from the Parents tab with a reason, warning on the last and on the primary');
+it('replaces a parent as a different person without changing the shared guardian');
+it('saves a correction to the same person on the shared guardian and says so');
+it('shows past parents with the day and the reason to those who may manage students only');
+it('refuses the unlink from a facilitator, and from another school');
+```
+
+- [ ] **Step 2: Run** `composer test -- tests/Modules/People`. Expected: the new tests FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run** `composer test`, `composer test -- --parallel`, `composer analyse`, `vendor/bin/pint --test` and `npm run build`. Expected: all PASS, PHPStan at max with no baseline. Run the migration on the dev database as the owner role.
+- [ ] **Step 5: Browser check** on the demo school: remove a parent who has a sibling there, replace one, and open the record's past parents.
+- [ ] **Step 6: Commit** `feat(people): a parent can be removed from a student or replaced, keeping the history`.
+
+---
+
+### Task 23: Mark as left, enrol an existing student, re-admit
+
+Three screens over Actions that exist: `SaveStudent` (status `left`, `left_on`, `upcoming_enrolment`; O7, O13), `EnrolStudent` (O24) and `ReadmitStudent` (O14). The Actions' rules are the screens' rules; a screen adds none and repeats none. Read each Action's doc block first.
+
+**Files:**
+- Create in `app/Modules/People/Livewire/Students/`: `MarkLeft.php`, `Enrol.php`, `Readmit.php` and their views (or kit dialogs on `Show`, if that is how the Task 14 screens do a one-step action; say which in the report).
+- Modify: `Routes/web.php`, `Livewire/Students/Show.php` and `Index.php` with their views, `lang/en.json`, `tests/GuardRails/ScreenPermissionsTest.php` and the role-map pins.
+- Test: `tests/Modules/People/YearEndScreensTest.php`; a Fees acceptance test beside the C11 and C12 tests.
+
+**Interfaces:**
+- Produces (under `/s/{school:slug}`):
+  - **Mark as left** (`people.student.manage`), from the record of an active student. Fields: the leaving day (the school's today by default) and, only when the student has an enrolment in a year that has not started, the choice to close it or void it (O13). A confirm step names the student, the class and the day. `SaveStudent`'s refusals show under their fields (`left_on_too_early`, `upcoming_enrolment_required`, and the `EnrolmentChangeGate` refusal when Fees will not let the coming-year enrolment be voided).
+  - **Enrol in a year** (`people.student.manage`), from the record of an active student who has no enrolment that is not void in the chosen year. The year is the current one or an upcoming one (O24); the section list is that year's sections that are not void, grouped by class, every class offered, so a student held back is enrolled in the same class again and a student who skipped promotion is placed by hand. Fields: year, section, the joining day (today kept within the year). `EnrolStudent`'s refusals show under their fields.
+  - **Re-admit** (`people.student.readmit`, the school admin alone), from the record of a student who has left. Fields: a section of the current year (only the enrolment's own class when that year's enrolment was closed by the leaving) and the return day. `ReadmitStudent`'s refusals show under their fields. The button is not rendered for anyone else, and the route refuses them.
+  - **Reaching the students.** The student list finds a student who has left, and one with no enrolment in the year (`enrolment=none` exists; add a status filter if left students cannot be told apart or found by search). The record shows the three buttons only when the Action would not refuse on the student's status, and shows the leaving day of a student who has left.
+  - **The promotion screen's skipped students** (repeaters, the not-promoted) link to the record's "Enrol in a year", so a year end can be finished from the screens alone.
+- Fees acceptance, end to end on a fees school (the reason this task exists):
+  - a student marked as left from the screen appears in Fees' Needs attention leavers list and can be settled there (`SettleLeaver`);
+  - a student re-admitted from the screen appears for away months (`SettleAwayMonths`), and their later dues generate;
+  - an existing student enrolled from the screen gets a fee enrolment and dues on the next run, as an admitted student does.
+  No Fees code should need to change. If it does, stop and report why before changing it.
+- Parked items in this area to fix here: `ReadmitStudent` changes the caller's model before its transaction commits (Task OD minor; copy after the transaction).
+
+- [ ] **Step 1: Write the failing tests**
+
+```php
+it('marks a student as left from the record, closing the enrolment and placement on the day');
+it('asks what to do with a coming-year enrolment only when there is one, and does it');
+it('shows the leaving refusals under their fields, the fees refusal to void among them');
+it('enrols an existing student in the current year and in an upcoming year');
+it('enrols a held-back student in the same class again');
+it('offers enrol only when the student has no enrolment in the year that is not void');
+it('re-admits a leaver into the same class from a day, as the school admin');
+it('re-admits a leaver whose year has no enrolment through a fresh enrolment');
+it('refuses re-admit to a principal and an accountant, and does not render the button');
+it('finds a left student and an unenrolled student from the student list');
+it('links each skipped student on the promotion screen to enrol in a year');
+it('lists the new routes in the screen permissions map');
+it('returns no other school\'s student on any of the three screens');
+it('puts a leaver marked from the screen on the fees leavers list and settles them');
+it('puts a re-admitted student up for away months and bills them again');
+it('gives an existing student enrolled from the screen a fee enrolment and dues');
+```
+
+- [ ] **Step 2: Run** `composer test -- tests/Modules/People tests/Modules/Fees`. Expected: the new tests FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run** `composer test`, `composer test -- --parallel`, `composer analyse`, `vendor/bin/pint --test` and `npm run build`. Expected: all PASS.
+- [ ] **Step 5: Browser check** on Demo Pilot School: mark a student as left and settle them in Fees; re-admit them; enrol a not-enrolled student; walk a promotion with one student held back and enrol that student from the link.
+- [ ] **Step 6: Commit** `feat(people): mark as left, enrol an existing student and re-admit from the student record`.
