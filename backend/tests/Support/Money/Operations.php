@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace Tests\Support\Money;
 
+use App\Modules\Fees\Actions\ApplyAdvance;
 use App\Modules\Fees\Actions\ApproveConcession;
 use App\Modules\Fees\Actions\GenerateDues;
 use App\Modules\Fees\Actions\Input\PaymentLineInput;
 use App\Modules\Fees\Actions\Input\RecordPaymentInput;
 use App\Modules\Fees\Actions\ProposeConcession;
 use App\Modules\Fees\Actions\RecordPayment;
+use App\Modules\Fees\Calculation\CalendarDay;
 use App\Modules\Fees\ConcessionMethod;
 use App\Modules\Fees\Models\FeeConcessionType;
 use App\Modules\Fees\Models\FeeHead;
@@ -32,12 +34,16 @@ use Tests\Fixtures\Modules\FixturePosting\FixtureDocument;
  * picks from. Every Action that calls the Poster adds its operation here in the task that adds the Action
  * (PosterOperationsTest). The fixture module's post and reverse stay alongside the fee operations until C16, with
  * the ledger's own close and reopen and "replay the previous operation". C5b adds dues generation on a moving date,
- * C6 a concession proposed and approved, C7a a payment recorded (one student, siblings, overpaid).
+ * C6 a concession proposed and approved, C7a a payment recorded (one student, siblings, overpaid), C7b a payment for a
+ * closed month posted on today's date and advance applied (dues generation applies it too).
  */
 final class Operations
 {
     /** A posting dated in a closed month: a valid refusal of every posting operation. */
     public const string PERIOD_CLOSED = 'entry_date|ledger.period_closed';
+
+    /** A payment's bank date in a closed month, without "post on today's date instead" (D19). */
+    public const string PAYMENT_PERIOD_CLOSED = 'received_on|'.RecordPayment::PERIOD_CLOSED;
 
     /** A reversal dated before the journal it reverses: a valid refusal of the reverse operation. */
     public const string BEFORE_ORIGINAL = 'entry_date|ledger.reversal.before_original';
@@ -52,6 +58,8 @@ final class Operations
             new Operation('generate dues', GenerateDues::class, 4, self::generate(...)),
             new Operation('propose and approve a concession', ApproveConcession::class, 2, self::concession(...)),
             new Operation('record a payment', RecordPayment::class, 3, self::payment(...)),
+            new Operation('record a payment for a closed month on today\'s date', RecordPayment::class, 2, self::paymentOnToday(...)),
+            new Operation('apply advance', ApplyAdvance::class, 1, self::applyAdvance(...)),
             new Operation('close a month', ClosePeriod::class, 1, self::close(...)),
             new Operation('reopen a month', ReopenPeriod::class, 1, self::reopen(...)),
             new Operation('replay the previous operation', null, 2, fn (MoneyProperty $run): ?Step => $run->last === null ? null
@@ -120,7 +128,7 @@ final class Operations
      */
     private static function generate(MoneyProperty $run): Step
     {
-        $today = CarbonImmutable::parse(app(SchoolClock::class)->today()->toDateString());
+        $today = CalendarDay::of(app(SchoolClock::class)->today());
         $run->duesDate = min($run->duesDate->addDays($run->rng->getInt(0, 21)), $today);
         $enrolment = $run->pick($run->enrolments);
         $asOf = $run->duesDate;
@@ -176,6 +184,30 @@ final class Operations
      */
     private static function payment(MoneyProperty $run): Step
     {
+        return self::paymentOn($run, $run->date(), false);
+    }
+
+    /**
+     * A payment as payment() makes them, its bank date in a month the run has closed, with "post on today's date
+     * instead" (D19): entered on today's date, the bank's date kept. None while no month of the run is closed. Today's
+     * month closed too is a valid refusal (only reopening helps then).
+     */
+    private static function paymentOnToday(MoneyProperty $run): ?Step
+    {
+        $today = CalendarDay::of(app(SchoolClock::class)->today());
+        $closed = array_values(array_filter($run->months, fn (FiscalPeriod $month): bool => $month->fresh()?->status === PeriodStatus::Closed && $month->starts_on->lte($today)));
+        if ($closed === []) {
+            return null;
+        }
+        $on = $run->pick($closed)->starts_on->addDays($run->rng->getInt(0, 27));
+
+        return self::paymentOn($run, $on, true);
+    }
+
+    /** A payment made up as the step is picked, on $on (never after today), with or without "post on today's date instead". */
+    private static function paymentOn(MoneyProperty $run, CarbonImmutable $on, bool $postOnToday): Step
+    {
+        $on = min($on, CalendarDay::of(app(SchoolClock::class)->today()));
         $kind = $run->pick(['one student', 'siblings', 'overpaid']);
         $students = array_map(fn ($enrolment): string => $enrolment->student_id, $run->enrolments);
         $owed = Outstanding::perStudent();
@@ -187,18 +219,38 @@ final class Operations
             default => [new PaymentLineInput($student = $run->pick($students), Money::chhetrum($pay($student, $kind === 'overpaid')))],
         };
         $cash = $run->rng->getInt(0, 3) === 0;
-        $today = CarbonImmutable::parse(app(SchoolClock::class)->today()->toDateString());
-        $on = $run->date();
-        $on = $on->greaterThan($today) ? $today : $on;
         $id = (string) Str::uuid7();
         $in = new RecordPaymentInput($id, $on, $cash ? PaymentMethod::Cash : PaymentMethod::Mbob, $cash ? $run->cashAccountId : $run->bankAccountId,
-            $cash ? null : 'MB-'.strtoupper(substr(str_replace('-', '', $id), -12)), null, null, $lines);
+            $cash ? null : 'MB-'.strtoupper(substr(str_replace('-', '', $id), -12)), null, null, $lines, $postOnToday);
+        $total = Money::sum(array_map(fn (PaymentLineInput $line): Money => $line->amount, $lines))->format();
 
-        return new Step('record a payment', "{$kind} payment of ".Money::sum(array_map(fn (PaymentLineInput $line): Money => $line->amount, $lines))->format()." on {$on->toDateString()}",
+        return new Step($postOnToday ? 'record a payment for a closed month on today\'s date' : 'record a payment', "{$kind} payment of {$total} on {$on->toDateString()}".($postOnToday ? ", posted on today's date" : ''),
             function () use ($run, $in): void {
                 $run->signInAccountant();
                 $run->paid(app(RecordPayment::class)->handle($in));
-            }, [self::PERIOD_CLOSED], $run->monthOf($on));
+            },
+            // The bank's month closed (without the clerk's ask); with it, today's month closed too (the books' own
+            // refusal). Posted on today's date, the step touches today's month, not the bank date's: the whole school
+            // is checked.
+            $postOnToday ? [self::PERIOD_CLOSED] : [self::PAYMENT_PERIOD_CLOSED],
+            $postOnToday ? null : $run->monthOf($on));
+    }
+
+    /**
+     * One of the real school's students' advance applied to their open charges as of today (C11's Needs attention
+     * does this; dues generation does it for new charges), each allocation posted (P8, recorded by recordApplied()). Nothing
+     * held or nothing open is done with nothing made; today's month closed, with something to apply, is a valid
+     * refusal.
+     */
+    private static function applyAdvance(MoneyProperty $run): Step
+    {
+        $enrolment = $run->pick($run->enrolments);
+        $today = CalendarDay::of(app(SchoolClock::class)->today());
+
+        return new Step('apply advance', "apply advance for {$enrolment->student_id} as of {$today->toDateString()}", function () use ($run, $enrolment, $today): void {
+            $run->counts['advance applied alone'] += app(ApplyAdvance::class)->handle($enrolment->student_id, $today);
+            $run->recordApplied();
+        }, [self::PERIOD_CLOSED], $run->monthOf($today));
     }
 
     /** A month of the year's first seven closed, by the accountant. */

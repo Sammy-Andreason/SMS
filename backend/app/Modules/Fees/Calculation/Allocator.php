@@ -17,6 +17,9 @@ use App\Platform\Money\Money;
  * Refused on $field (`allocation` unless the caller names its own, as a payment's line): a charge that is not open for the student (`fees.payment.split_not_open`), named
  * twice (`fees.payment.split_twice`) or given nothing (`fees.payment.split_nothing`); more than a charge's outstanding
  * (`fees.payment.split_over_outstanding`); more than the money (`fees.payment.split_over_amount`).
+ *
+ * Advance applied later (applyAdvance, D16) settles the same way: each line of held advance in turn, the oldest
+ * payment first, over what the lines before it left open.
  */
 final class Allocator
 {
@@ -27,6 +30,34 @@ final class Allocator
     public static function allocate(Money $amount, array $open, ?array $manual = null, string $field = 'allocation'): AllocationResult
     {
         return $manual === null ? self::byDefault($amount, $open) : self::checked($amount, $open, $manual, $field);
+    }
+
+    /**
+     * A student's advance applied to their open charges (design 3.8, D16): the lines that hold it taken oldest first
+     * (the day the payment was received, then the payment, then the line), each settling the open charges in the
+     * default order as far as it goes, over what the lines before it left open. What no charge takes stays held.
+     *
+     * @param  list<HeldAdvance>  $held
+     * @param  list<OpenCharge>  $open
+     * @return list<array{lineId: string, chargeId: string, amount: Money}> in the order applied
+     */
+    public static function applyAdvance(array $held, array $open): array
+    {
+        usort($held, fn (HeldAdvance $a, HeldAdvance $b): int => [$a->receivedOn->toDateString(), $a->paymentId, $a->lineId] <=> [$b->receivedOn->toDateString(), $b->paymentId, $b->lineId]);
+
+        $applied = [];
+        foreach ($held as $line) {
+            $settled = [];
+            foreach (self::byDefault($line->held, $open)->allocations as $allocation) {
+                $applied[] = ['lineId' => $line->lineId, 'chargeId' => $allocation['chargeId'], 'amount' => $allocation['amount']];
+                $settled[$allocation['chargeId']] = $allocation['amount'];
+            }
+            $open = array_map(fn (OpenCharge $charge): OpenCharge => isset($settled[$charge->chargeId])
+                ? new OpenCharge($charge->chargeId, $charge->dueOn, $charge->headPosition, $charge->outstanding->minus($settled[$charge->chargeId]))
+                : $charge, $open);
+        }
+
+        return $applied;
     }
 
     /** @param  list<OpenCharge>  $open */

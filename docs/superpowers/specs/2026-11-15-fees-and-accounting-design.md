@@ -711,7 +711,7 @@ Every Action takes its locks in this order. Because the order is one, two Action
 
 ```
 0. student            (FOR KEY SHARE, by a charge or payment writer only: GenerateDues, the ad hoc charge, ChargeCreator, opening arrears,
-                       RecordPayment and the opening credit (amended at C7a); the charge's or payment line's
+                       RecordPayment and the opening credit (amended at C7a), ApplyAdvance (C7b); the charge's or payment line's
                        foreign key takes it at the insert anyway, so it is taken first, in People's student-then-enrolment order; amended at C5b)
 1. enrolment          (FOR SHARE by GenerateDues; People's own Actions take it FOR UPDATE, with their year and placement locks, before they call the gate)
 2. (Fees takes no other lock on student, academic year or placement rows, so its order cannot cross People's)

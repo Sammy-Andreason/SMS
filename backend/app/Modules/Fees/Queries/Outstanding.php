@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Fees\Queries;
 
+use App\Modules\Fees\Calculation\HeldAdvance;
 use App\Modules\Fees\Calculation\OpenCharge;
 use App\Modules\Fees\Models\FeeAllocation;
 use App\Modules\Fees\Models\FeeCharge;
@@ -23,6 +24,9 @@ use Illuminate\Support\Facades\DB;
  */
 final class Outstanding
 {
+    /** What a payment line still holds, over advanceLines(): its amount less its allocations in force. */
+    private const string HELD = 'fee_payment_lines.amount - coalesce(p.allocated, 0)';
+
     /**
      * What is owed on each of $charges (already loaded), by charge id, in one read.
      *
@@ -51,15 +55,17 @@ final class Outstanding
     /**
      * Each of $studentIds' charges with something still owed, by student id, as the Allocator takes them: due day,
      * head position and outstanding; only the open ones are read. Read under the caller's fee enrolment locks, it is
-     * what is owed now.
+     * what is owed now. With $issuedBy, only the charges issued on or before that day (advance applied as of a day
+     * settles nothing the books do not yet hold).
      *
      * @param  list<string>  $studentIds
      * @return array<string, list<OpenCharge>>
      */
-    public static function openCharges(array $studentIds): array
+    public static function openCharges(array $studentIds, ?CarbonImmutable $issuedBy = null): array
     {
         $rows = DB::query()->fromSub(
-            self::owed()->whereIn('fee_charges.student_id', $studentIds)->join('fee_heads', 'fee_heads.id', '=', 'fee_charges.fee_head_id')
+            self::owed($studentIds)->whereIn('fee_charges.student_id', $studentIds)->join('fee_heads', 'fee_heads.id', '=', 'fee_charges.fee_head_id')
+                ->when($issuedBy, fn (Builder $charges, CarbonImmutable $day) => $charges->where('fee_charges.issued_on', '<=', $day->toDateString()))
                 ->addSelect('fee_charges.id', 'fee_charges.student_id', 'fee_charges.due_on', 'fee_heads.position'),
             'o',
         )->where('owed', '>', 0)->orderBy('id')->get();
@@ -88,31 +94,77 @@ final class Outstanding
 
     /**
      * What each student holds in advance (D16): their payment lines less those lines' allocations in force, by
-     * student id; those holding nothing left out. The voids of C9 and the refunds of C10b change it as they land.
+     * student id; those holding nothing left out. It still counts a voided payment's lines, as the ledger does until
+     * C9 reverses a voided payment's journal (advanceLines(withVoided: true)); C9 and C10b change advanceLines().
      *
      * @return array<string, Money>
      */
     public static function advancePerStudent(): array
     {
-        $rows = FeePaymentLine::query()->leftJoinSub(self::allocatedPerLine(), 'p', 'p.fee_payment_line_id', '=', 'fee_payment_lines.id')
-            ->selectRaw('fee_payment_lines.student_id, sum(fee_payment_lines.amount - coalesce(p.allocated, 0))::bigint as amount')
+        $rows = self::advanceLines(null, withVoided: true)
+            ->selectRaw('fee_payment_lines.student_id, sum('.self::HELD.')::bigint as amount')
             ->groupBy('fee_payment_lines.student_id')->toBase()->get();
 
         return self::nonZero($rows);
     }
 
     /**
+     * $studentId's payment lines still holding advance as of $on, as Allocator::applyAdvance takes them: of payments
+     * that stand (a voided payment's money is not the student's to use) and that the books hold by $on (entered on
+     * or before it, so advance is never used before the journal that holds it), each with what of it is not on a
+     * charge. Read under the caller's fee enrolment locks, it is what is held now.
+     *
+     * @return list<HeldAdvance>
+     */
+    public static function heldAdvance(string $studentId, CarbonImmutable $on): array
+    {
+        $rows = self::advanceLines($studentId, withVoided: false)->where('fee_payments.entry_date', '<=', $on->toDateString())
+            ->whereRaw(self::HELD.' > 0')
+            ->selectRaw('fee_payment_lines.id, fee_payments.id as payment_id, fee_payments.received_on, ('.self::HELD.')::bigint as held')
+            ->orderBy('fee_payment_lines.id')->toBase()->get();
+
+        $held = [];
+        foreach ($rows as $row) {
+            /** @var object{id: string, payment_id: string, received_on: string, held: int|string} $row */
+            $held[] = new HeldAdvance($row->id, $row->payment_id, CarbonImmutable::parse($row->received_on), Money::chhetrum((int) $row->held));
+        }
+
+        return $held;
+    }
+
+    /**
+     * The one statement of advance (D16, design 3.6): each payment line, its payment joined, with what of it is on
+     * charges summed (`p.allocated`), so HELD is what it still holds. For one student ($studentId), only that
+     * student's allocations are summed. A voided payment's lines are left out unless $withVoided. C9's voids and
+     * C10b's refunds change this one place.
+     *
+     * @return Builder<FeePaymentLine>
+     */
+    private static function advanceLines(?string $studentId, bool $withVoided): Builder
+    {
+        return FeePaymentLine::query()->join('fee_payments', 'fee_payments.id', '=', 'fee_payment_lines.fee_payment_id')
+            ->leftJoinSub(self::allocatedPerLine($studentId), 'p', 'p.fee_payment_line_id', '=', 'fee_payment_lines.id')
+            ->when($studentId, fn (Builder $lines, string $id) => $lines->where('fee_payment_lines.student_id', $id))
+            ->when(! $withVoided, fn (Builder $lines) => $lines->whereNull('fee_payments.voided_at'));
+    }
+
+    /**
      * The one statement of what is owed on a charge, as SQL: each charge (`fee_charges`) with `owed`, its amount less
      * its adjustments in force and its allocations in force (SettlementTriggers sums the same). Callers add the
-     * columns they need and filter it.
+     * columns they need and filter it. With $studentIds, the sums are over those students' charges only (so a read
+     * for one student does not sum the whole school); the caller still filters the charges themselves.
      *
+     * @param  list<string>|null  $studentIds
      * @return Builder<FeeCharge>
      */
-    public static function owed(): Builder
+    public static function owed(?array $studentIds = null): Builder
     {
-        $adjusted = self::inForce()->selectRaw('fee_charge_adjustments.fee_charge_id, sum(fee_charge_adjustments.amount) as adjusted')
+        $theirs = fn (string $column) => fn (Builder $rows) => $rows->whereIn($column, FeeCharge::query()->select('id')->whereIn('student_id', $studentIds ?? []));
+        $adjusted = self::inForce()->when($studentIds !== null, $theirs('fee_charge_adjustments.fee_charge_id'))
+            ->selectRaw('fee_charge_adjustments.fee_charge_id, sum(fee_charge_adjustments.amount) as adjusted')
             ->groupBy('fee_charge_adjustments.fee_charge_id');
-        $allocated = self::allocationsInForce()->selectRaw('fee_allocations.fee_charge_id, sum(fee_allocations.amount) as allocated')
+        $allocated = self::allocationsInForce()->when($studentIds !== null, $theirs('fee_allocations.fee_charge_id'))
+            ->selectRaw('fee_allocations.fee_charge_id, sum(fee_allocations.amount) as allocated')
             ->groupBy('fee_allocations.fee_charge_id');
 
         return FeeCharge::query()->leftJoinSub($adjusted, 'a', 'a.fee_charge_id', '=', 'fee_charges.id')
@@ -122,13 +174,15 @@ final class Outstanding
 
     /**
      * Each payment line's allocations in force, summed (`fee_payment_line_id`, `allocated`): what of the line is on
-     * charges; the rest is advance.
+     * charges; the rest is advance. With $studentId, only that student's lines.
      *
      * @return Builder<FeeAllocation>
      */
-    public static function allocatedPerLine(): Builder
+    public static function allocatedPerLine(?string $studentId = null): Builder
     {
-        return self::allocationsInForce()->selectRaw('fee_allocations.fee_payment_line_id, sum(fee_allocations.amount) as allocated')
+        return self::allocationsInForce()
+            ->when($studentId, fn (Builder $rows, string $id) => $rows->whereIn('fee_allocations.fee_payment_line_id', FeePaymentLine::query()->select('id')->where('student_id', $id)))
+            ->selectRaw('fee_allocations.fee_payment_line_id, sum(fee_allocations.amount) as allocated')
             ->groupBy('fee_allocations.fee_payment_line_id');
     }
 

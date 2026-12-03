@@ -60,6 +60,7 @@ final class FeePayments
         ?string $ref = 'MB-1001',
         ?string $payer = null,
         ?string $note = null,
+        bool $postOnToday = false,
     ): RecordPaymentInput {
         return new RecordPaymentInput(
             $id ?? (string) Str::uuid7(),
@@ -70,19 +71,21 @@ final class FeePayments
             $payer,
             $note,
             array_map(fn (array|PaymentLineInput $line): PaymentLineInput => $line instanceof PaymentLineInput ? $line : new PaymentLineInput($line[0], Money::ngultrum($line[1])), $lines),
+            $postOnToday,
         );
     }
 
     /**
-     * Records $in (or the default for $studentId) as the signed-in user.
+     * Records $in (or the default for $studentId) as the signed-in user; $postOnToday is the clerk's "post on today's
+     * date instead" for a closed month (D19).
      *
      * @param  list<array{string, int}|PaymentLineInput>  $lines
      */
-    public static function record(array $lines, ?string $id = null, string $on = '2026-03-12', PaymentMethod $method = PaymentMethod::Mbob, ?string $account = null, ?string $ref = 'MB-1001'): FeePayment
+    public static function record(array $lines, ?string $id = null, string $on = '2026-03-12', PaymentMethod $method = PaymentMethod::Mbob, ?string $account = null, ?string $ref = 'MB-1001', bool $postOnToday = false): FeePayment
     {
         // Cash goes into cash on hand unless another account is given (a method takes only its kind of account).
         $account ??= $method === PaymentMethod::Cash ? self::account('1010') : null;
 
-        return app(RecordPayment::class)->handle(self::input($lines, $id, $on, $method, $account, $ref));
+        return app(RecordPayment::class)->handle(self::input($lines, $id, $on, $method, $account, $ref, postOnToday: $postOnToday));
     }
 }

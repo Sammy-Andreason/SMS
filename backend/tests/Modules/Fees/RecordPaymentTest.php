@@ -32,7 +32,6 @@ use App\Platform\Money\Money;
 use App\Platform\Settings\Models\SchoolSetting;
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
-use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -41,6 +40,7 @@ use Tests\Support\FeeDues;
 use Tests\Support\FeeEnrolments;
 use Tests\Support\FeePayments;
 use Tests\Support\LedgerChart;
+use Tests\Support\LockOrder;
 
 /*
  * Recording a payment (design 3.6, 3.8, 5.2 to 5.5; D14 to D19): one amount, one receipt and one journal, split by
@@ -320,18 +320,7 @@ it('takes its locks in the plan\'s order: students, enrolments, fee enrolments, 
     ['pema' => $pema, 'section' => $section] = FeePayments::school();
     // Karma has no fee enrolment yet, so her enrolment is read FOR SHARE before hers is made.
     $karma = FeeEnrolments::enrol($section, 'Karma');
-    $locks = [];
-    DB::listen(function (QueryExecuted $query) use (&$locks): void {
-        if (preg_match('/for (key share|share|update)\s*$/', $query->sql, $match) === 1 && preg_match('/from "(\w+)"/', $query->sql, $table) === 1) {
-            $lock = "{$table[1]} {$match[1]}";
-            // Each run of one lock once: the order is what is asserted, every row-locking select seen.
-            if (end($locks) !== $lock) {
-                $locks[] = $lock;
-            }
-        }
-    });
-
-    FeePayments::record([[$pema->student_id, 14_000], [$karma->student_id, 1_000]]);
+    $locks = LockOrder::record(fn () => FeePayments::record([[$pema->student_id, 14_000], [$karma->student_id, 1_000]]));
 
     // The counters and the triggers' own locks (the charge's fee enrolment, the payment row) are not in the query log.
     expect($locks)->toBe(['students key share', 'enrolments share', 'fee_enrolments update', 'fiscal_periods share']);

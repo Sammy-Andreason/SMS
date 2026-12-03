@@ -63,7 +63,7 @@ function moneyRun(int $seed, int $steps): array
         ->and($summary['done'] + $summary['refused'])->toBe($summary['taken'])
         ->and($summary['charges'])->toBeGreaterThanOrEqual(MONEY_CHARGES_FLOOR, "seed {$seed}: dues generation made too few charges");
 
-    return [...$summary['doneBy'], 'concession adjustments' => $summary['concessions'], 'sibling payments' => $summary['siblingPayments'], 'payments with advance' => $summary['advancePayments']];
+    return [...$summary['doneBy'], ...$summary['counts']];
 }
 
 if (getenv('NIGHTLY') === '1') {
@@ -88,6 +88,10 @@ if (getenv('NIGHTLY') === '1') {
         expect($done['concession adjustments'] ?? 0)->toBeGreaterThan(0, 'no concession was written with a charge across the fixed seeds')
             // A payment for siblings, and one that left money in advance (so the advance tie-out had something to tie).
             ->and($done['sibling payments'] ?? 0)->toBeGreaterThan(0, 'no payment for siblings across the fixed seeds')
-            ->and($done['payments with advance'] ?? 0)->toBeGreaterThan(0, 'no payment left money in advance across the fixed seeds');
+            ->and($done['payments with advance'] ?? 0)->toBeGreaterThan(0, 'no payment left money in advance across the fixed seeds')
+            // Advance used later (P8), and a payment for a closed month entered on today's date (D19).
+            ->and($done['advance applied'] ?? 0)->toBeGreaterThan(0, 'no advance was applied across the fixed seeds')
+            ->and($done['advance applied alone'] ?? 0)->toBeGreaterThan(0, 'the apply advance operation never applied any across the fixed seeds')
+            ->and($done['payments posted on today'] ?? 0)->toBeGreaterThan(0, 'no payment was posted on today\'s date across the fixed seeds');
     });
 }

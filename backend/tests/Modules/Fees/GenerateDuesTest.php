@@ -26,7 +26,6 @@ use App\Modules\School\Models\AcademicYear;
 use App\Modules\School\Models\SchoolClass;
 use App\Platform\Settings\Settings;
 use Carbon\CarbonImmutable;
-use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -36,6 +35,7 @@ use Tests\Support\FeeCalendars;
 use Tests\Support\FeeDues;
 use Tests\Support\FeeEnrolments;
 use Tests\Support\LedgerChart;
+use Tests\Support\LockOrder;
 use Tests\Support\Money\ChecksBooksAfterEach;
 use Tests\Support\Postings;
 
@@ -186,16 +186,9 @@ it('leaves no charge and no journal when a later post of the run is refused', fu
 it('takes its locks in the plan\'s order: student, enrolment, fee enrolments, calendar, month', function (): void {
     ['section' => $section] = FeeDues::school();
     $enrolment = FeeEnrolments::enrol($section);
-    $locks = [];
-    DB::listen(function (QueryExecuted $query) use (&$locks): void {
-        if (preg_match('/for (key share|share|update)\s*$/', $query->sql, $match) === 1 && preg_match('/from "(\w+)"/', $query->sql, $table) === 1) {
-            $locks[] = "{$table[1]} {$match[1]}";
-        }
-    });
+    $locks = LockOrder::record(fn () => FeeDues::generate($enrolment, '2026-03-01'));
 
-    FeeDues::generate($enrolment, '2026-03-01');
-
-    expect(array_values(array_unique($locks)))->toBe([
+    expect($locks)->toBe([
         'students key share', 'enrolments share', 'fee_enrolments update', 'fee_plan_instalments share', 'fiscal_periods share',
     ]);
 });

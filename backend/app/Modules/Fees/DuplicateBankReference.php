@@ -17,22 +17,35 @@ use App\Platform\Ui\Table\Column;
  */
 final class DuplicateBankReference extends FieldError
 {
-    public function __construct(public readonly FeePayment $existing, string $students, string $recorder)
+    /** @param  array{receipt: string, date: string, students: string, amount: string, recorder: string}  $details */
+    public function __construct(public readonly FeePayment $existing, array $details)
     {
-        parent::__construct('bank_ref', 'fees.payment.duplicate_reference', [
-            'receipt' => $existing->receipt_no,
-            'date' => $existing->received_on->translatedFormat(Column::DATE_FORMAT),
-            'students' => $students,
-            'amount' => $existing->amount->format(),
-            'recorder' => $recorder,
-        ]);
+        parent::__construct('bank_ref', 'fees.payment.duplicate_reference', $details);
     }
 
     /** The refusal naming $existing, its students (by name, in line order) and its recorder read now. */
     public static function of(FeePayment $existing): self
     {
-        $names = $existing->lines()->orderBy('id')->with('student')->get()->map(fn (FeePaymentLine $line): string => $line->student->fullName())->implode(', ');
+        return new self($existing, self::details($existing));
+    }
 
-        return new self($existing, $names, $existing->recordedBy->display_name);
+    /**
+     * What the clerk is shown of $payment (also in the form's warnings, Queries\DuplicateReference): its receipt
+     * number, the bank's date, its students by name in line order, its amount and who recorded it.
+     *
+     * @return array{receipt: string, date: string, students: string, amount: string, recorder: string}
+     */
+    public static function details(FeePayment $payment): array
+    {
+        // Loaded once when the caller has not (the lookup loads them for every payment it reads).
+        $payment->loadMissing(['lines.student', 'recordedBy']);
+
+        return [
+            'receipt' => $payment->receipt_no,
+            'date' => $payment->received_on->translatedFormat(Column::DATE_FORMAT),
+            'students' => $payment->lines->sortBy('id')->map(fn (FeePaymentLine $line): string => $line->student->fullName())->implode(', '),
+            'amount' => $payment->amount->format(),
+            'recorder' => $payment->recordedBy->display_name,
+        ];
     }
 }

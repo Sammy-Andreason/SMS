@@ -51,22 +51,24 @@ use Throwable;
  *    the student FOR UPDATE, in id order (step 4).
  * 3. The inputs again (Queries\DuesInputs::read: the calendar rows FOR SHARE, the start month afresh), and what
  *    ExpectedCharges says is missing.
- * 4. $asOf's month locked open (Periods::lockOpen, step 7) before the first insert: a day in no open month writes
+ * 4. The payments whose lines hold the student's advance FOR UPDATE, in id order (ApplyAdvance::lockHeld, step 6),
+ *    then $asOf's month locked open (Periods::lockOpen, step 7) before the first insert: a day in no open month writes
  *    nothing and says so (GenerateResult::noOpenMonth). All or nothing per run: every charge has the one day.
  * 5. Each charge inserted (source schedule) and posted (P1, `fees.charge`, its id, `issued`), then the concession
  *    adjustments of the approved concessions in force for its first month (C6, D13), each posted (P3,
- *    `fees.adjustment`, its id, `applied`) on the charge's day.
+ *    `fees.adjustment`, its id, `applied`) on the charge's day; then the student's advance applied to their open
+ *    charges (ApplyAdvance, D16: P8 for each allocation, on $asOf), its payments locked in 4.
  *
  * Idempotent: run again it finds nothing to add. The exclusion constraint and the partial unique indexes on
  * fee_charges are the backstop, and the journal's source key a second one. It checks no permission (a job runs it);
  * the screens that run it check their own. Refused (from EnsureFeeEnrolment) before the year has a fee calendar
  * (`calendar`, `fees.calendar.missing`), and by the books (a PostingRefused); attempt() returns those as results.
  * Never run inside Transactions::flat under a caller that catches and carries on: the rollback of a refusal is the
- * caller's there. C7b adds advance applied.
+ * caller's there.
  */
 final readonly class GenerateDues
 {
-    public function __construct(private CurrentSchool $current, private EnsureFeeEnrolment $ensure, private Periods $periods, private Poster $poster) {}
+    public function __construct(private CurrentSchool $current, private EnsureFeeEnrolment $ensure, private Periods $periods, private Poster $poster, private ApplyAdvance $advance) {}
 
     public function handle(string $enrolmentId, CarbonImmutable $asOf, ?DuesContext $context = null, bool $pending = false): GenerateResult
     {
@@ -95,6 +97,8 @@ final readonly class GenerateDues
                 return GenerateResult::nothing();
             }
 
+            // Step 6 before step 7: the payments whose lines hold the student's advance (design 5.5, C7a review I3).
+            $held = ApplyAdvance::lockHeld($enrolment->student_id, $asOf);
             try {
                 $this->periods->lockOpen($asOf);
             } catch (PostingRefused) {
@@ -103,6 +107,9 @@ final readonly class GenerateDues
 
             foreach ($charges as $expected) {
                 $this->issue($enrolment, $inputs->heads[$expected->headId], $expected, $inputs);
+            }
+            if ($held !== []) {
+                $this->advance->applyLocked($enrolment->student_id, $asOf, $held);
             }
 
             $conceded = [];

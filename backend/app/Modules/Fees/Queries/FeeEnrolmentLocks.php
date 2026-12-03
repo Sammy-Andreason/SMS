@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Fees\Queries;
 
 use App\Modules\Fees\Models\FeeEnrolment;
+use App\Modules\Fees\Models\FeePayment;
 use App\Modules\People\Models\Enrolment;
 use App\Modules\People\Models\Student;
 use Illuminate\Database\Eloquent\Collection;
@@ -60,5 +61,21 @@ final class FeeEnrolmentLocks
     {
         return FeeEnrolment::query()->whereIn('enrolment_id', Enrolment::query()->whereIn('student_id', $studentIds)->select('id'))
             ->orderBy('id')->lockForUpdate()->get();
+    }
+
+    /**
+     * $paymentIds' rows FOR UPDATE, in id order (design 5.5 step 6): an Action that adds allocations to payments that
+     * already exist (advance applied, C9's releases) takes them after the fee enrolments and before the month, since
+     * the line-usage trigger locks the line's payment at each allocation insert. Two siblings sharing one payment
+     * have different fee enrolments, so without it one run would hold the journal counter waiting for the payment
+     * row while the other held the row waiting for the counter. The order is the SQL's; $paymentIds may repeat.
+     *
+     * @param  list<string>  $paymentIds
+     */
+    public static function payments(array $paymentIds): void
+    {
+        if ($paymentIds !== []) {
+            FeePayment::query()->whereIn('id', array_values(array_unique($paymentIds)))->orderBy('id')->lockForUpdate()->get(['id']);
+        }
     }
 }

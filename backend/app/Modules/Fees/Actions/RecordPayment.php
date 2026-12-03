@@ -9,6 +9,7 @@ use App\Modules\Fees\Actions\Input\PaymentLineInput;
 use App\Modules\Fees\Actions\Input\RecordPaymentInput;
 use App\Modules\Fees\Calculation\AllocationResult;
 use App\Modules\Fees\Calculation\Allocator;
+use App\Modules\Fees\Calculation\CalendarDay;
 use App\Modules\Fees\DuplicateBankReference;
 use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Models\FeeAllocation;
@@ -17,12 +18,14 @@ use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\Models\FeePaymentLine;
 use App\Modules\Fees\PaymentMethod;
 use App\Modules\Fees\Posting\PaymentRecorded;
+use App\Modules\Fees\Queries\DuplicateReference;
 use App\Modules\Fees\Queries\FeeEnrolmentLocks;
 use App\Modules\Fees\Queries\Outstanding;
 use App\Modules\Ledger\Contracts\BooksSetup;
 use App\Modules\Ledger\Contracts\MoneyAccounts;
 use App\Modules\Ledger\Contracts\Periods;
 use App\Modules\Ledger\Contracts\Poster;
+use App\Modules\Ledger\Contracts\PostingRefused;
 use App\Modules\People\EnrolmentStatus;
 use App\Modules\People\Models\Enrolment;
 use App\Platform\Audit\AuditWriter;
@@ -35,6 +38,7 @@ use App\Platform\Money\Money;
 use App\Platform\Numbering\Numbering;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\QueryException;
 
 /**
@@ -53,8 +57,8 @@ use Illuminate\Database\QueryException;
  *
  * The duplicate index is the real check of a reference: one saved at the same moment by another clerk makes the
  * insert fail, answered after the rollback as DuplicateBankReference with that receipt. That answer needs the
- * savepoint, so this is never run under Transactions::flat. In C7a the entry date is the fact date; C7b adds
- * `postOnToday` for a closed month.
+ * savepoint, so this is never run under Transactions::flat. The entry date is the bank's date, or today's for a
+ * closed month when the clerk asks (lockEntryMonth(), D19).
  */
 final readonly class RecordPayment
 {
@@ -65,6 +69,9 @@ final readonly class RecordPayment
 
     /** The receipt number format setting (D28). */
     public const string RECEIPT_FORMAT = 'fees.receipt.format';
+
+    /** A bank date in a closed month, without "post on today's date instead" (D19). */
+    public const string PERIOD_CLOSED = 'fees.payment.period_closed';
 
     /** The index that keeps a bank journal number to one standing payment per receiving account. */
     public const string REFERENCE_INDEX = 'fee_payments_bank_ref_once';
@@ -92,11 +99,13 @@ final readonly class RecordPayment
         } catch (QueryException $e) {
             // Rolled back: what the other clerk committed can be read now.
             if (Violation::is($e, self::REFERENCE_INDEX) && $payment->bankRefKey !== null) {
-                $first = self::standing($payment->depositAccountId, $payment->bankRefKey);
+                $first = DuplicateReference::standing($payment->depositAccountId, $payment->bankRefKey);
                 // Voided meanwhile: the number is free again, so the clerk saves once more.
                 throw $first === null ? new FieldError('bank_ref', 'fees.payment.reference_freed') : DuplicateBankReference::of($first);
             }
-            if (Violation::is($e, 'fee_payments_pkey')) {
+            // The id is unique twice over: the key, and the tenant's (school_id, id) that tenantForeign() points at.
+            // Within one school either may be the one the insert meets first.
+            if (Violation::is($e, 'fee_payments_pkey', 'fee_payments_school_id_id_unique')) {
                 // Another payload under this id (the same one is found under the locks), or another school's id.
                 return self::same($payment) ?? throw new FieldError('form', 'fees.payment.id_invalid');
             }
@@ -127,9 +136,8 @@ final readonly class RecordPayment
             $allocations[$line->studentId] = Allocator::allocate($line->amount, $open[$line->studentId] ?? [], $line->manualSplit, $payment->field($line->studentId, 'allocation'));
         }
 
-        // C7b: a closed month posts on today's date when the clerk asks.
-        $entryDate = $payment->receivedOn;
-        $receiptNo = $this->numbering->formatted(self::RECEIPT_COUNTER, self::RECEIPT_FORMAT, $this->periods->lockOpen($entryDate))->number;
+        [$entryDate, $year] = $this->lockEntryMonth($payment);
+        $receiptNo = $this->numbering->formatted(self::RECEIPT_COUNTER, self::RECEIPT_FORMAT, $year)->number;
 
         $record = new FeePayment([
             'receipt_no' => $receiptNo,
@@ -156,7 +164,7 @@ final readonly class RecordPayment
 
         $this->poster->post(PaymentRecorded::request($record->id, $payment->depositAccountId, $record->amount, $entryDate, (string) __('fees.payment.journal', ['receipt' => $receiptNo]), $allocations));
         $this->audit->record(self::AUDIT, $record, after: [
-            'receipt_no' => $receiptNo, 'amount' => $record->amount->chhetrum, 'method' => $payment->method->value, 'received_on' => $payment->receivedOn->toDateString(),
+            'receipt_no' => $receiptNo, 'amount' => $record->amount->chhetrum, 'method' => $payment->method->value, 'received_on' => $payment->receivedOn->toDateString(), 'entry_date' => $entryDate->toDateString(),
             'students' => count($payment->lines), 'advance' => Money::sum(array_map(fn (AllocationResult $result): Money => $result->advance, $allocations))->chhetrum,
         ]);
 
@@ -186,10 +194,34 @@ final readonly class RecordPayment
             throw new FieldError('deposit_account_id', 'fees.payment.deposit_account_kind');
         }
         if ($payment->bankRefKey !== null && $payment->method !== PaymentMethod::Cheque) {
-            $first = self::standing($payment->depositAccountId, $payment->bankRefKey);
+            $first = DuplicateReference::standing($payment->depositAccountId, $payment->bankRefKey);
             if ($first !== null) {
                 throw DuplicateBankReference::of($first);
             }
+        }
+    }
+
+    /**
+     * The day the books see the money (design 5.4, D19), its month locked open (step 7), and that month's financial
+     * year: the bank's date when its month is open; when it is not, today's, if the clerk asked to post on today's date
+     * instead (`postOnToday`, the bank's date kept on the receipt and for matching), else refused on the bank's date
+     * (`received_on`, `fees.payment.period_closed`). With today's month closed too, lockOpen's own refusal stands
+     * (`entry_date`, `ledger.period_closed`): only reopening a month helps then. A refused lock is a plain read with
+     * no lock taken (PeriodLock), so the transaction carries on.
+     *
+     * @return array{CarbonImmutable, string}
+     */
+    private function lockEntryMonth(CheckedPayment $payment): array
+    {
+        try {
+            return [$payment->receivedOn, $this->periods->lockOpen($payment->receivedOn)];
+        } catch (PostingRefused) {
+            if (! $payment->postOnToday) {
+                throw new PostingRefused(self::PERIOD_CLOSED, 'received_on');
+            }
+            $today = CalendarDay::of($this->clock->today());
+
+            return [$today, $this->periods->lockOpen($today)];
         }
     }
 
@@ -212,8 +244,9 @@ final readonly class RecordPayment
     /**
      * Every student of the payment with no fee enrolment gets one (plan Phase C: the locks and the triggers need the
      * row), on their newest enrolment not void, in student id order: each such enrolment read FOR SHARE first, then
-     * the fee enrolments made. Refused on the student's line when they have no such enrolment, when its year has no
-     * fee calendar yet (the office makes it first), or before fees are started.
+     * the fee enrolments made. Refused on the student's line when they have no such enrolment (or it was voided while
+     * this waited for its lock), when its year has no fee calendar yet (the office makes it first), or before fees are
+     * started.
      */
     private function ensureFeeEnrolments(CheckedPayment $payment): void
     {
@@ -235,6 +268,8 @@ final readonly class RecordPayment
                 throw match ($refused->messageKey) {
                     'fees.calendar.missing' => new FieldError($payment->field($studentId, 'student_id'), 'fees.payment.no_fee_calendar'),
                     'fees.start.not_started' => new FieldError($payment->field($studentId, 'student_id'), 'fees.payment.fees_not_started'),
+                    // Voided while this waited for its share lock: no enrolment to take fees for now.
+                    'fees.enrolment.void' => new FieldError($payment->field($studentId, 'student_id'), 'fees.payment.student_not_enrolled'),
                     default => $refused,
                 };
             }
@@ -250,12 +285,5 @@ final readonly class RecordPayment
         $existing = FeePayment::query()->find($payment->id);
 
         return $existing === null || $existing->payload_hash === $payment->hash() ? $existing : throw new FieldError('form', 'fees.payment.changed');
-    }
-
-    /** The standing (not voided) payment, not a cheque, into $depositAccountId with the reference key $key. */
-    private static function standing(string $depositAccountId, string $key): ?FeePayment
-    {
-        return FeePayment::query()->where('deposit_account_id', $depositAccountId)->where('bank_ref_key', $key)
-            ->whereNull('voided_at')->where('method', '<>', PaymentMethod::Cheque->value)->first();
     }
 }

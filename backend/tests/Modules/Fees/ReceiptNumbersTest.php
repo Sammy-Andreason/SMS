@@ -31,7 +31,7 @@ it('receipt numbers are gapless per financial year', function (): void {
     // Refusals take no number: a duplicate journal number, a date in a closed month.
     expect(refusedWith(fn () => FeePayments::record([[$s, 1]], on: '2026-12-02', ref: 'MB-1')))->toBe('bank_ref|fees.payment.duplicate_reference');
     app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole());
-    expect(refusedWith(fn () => FeePayments::record([[$s, 1]], on: '2026-11-30', ref: 'MB-2')))->toBe('entry_date|ledger.period_closed');
+    expect(refusedWith(fn () => FeePayments::record([[$s, 1]], on: '2026-11-30', ref: 'MB-2')))->toBe('received_on|fees.payment.period_closed');
     $numbers[] = FeePayments::record([[$s, 1]], on: '2026-12-31', ref: 'MB-3')->receipt_no;
     // The new year starts again from one, by its own name; the old year carries on where it was.
     $numbers[] = FeePayments::record([[$s, 1]], on: '2027-01-02', ref: 'MB-4')->receipt_no;

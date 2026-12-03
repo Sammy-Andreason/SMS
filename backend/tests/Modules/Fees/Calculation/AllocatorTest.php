@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Fees\Calculation\AllocationResult;
 use App\Modules\Fees\Calculation\Allocator;
 use App\Modules\Fees\Calculation\BankRefKey;
+use App\Modules\Fees\Calculation\HeldAdvance;
 use App\Modules\Fees\Calculation\OpenCharge;
 use App\Platform\Http\FieldError;
 use App\Platform\Money\Money;
@@ -116,6 +117,55 @@ it('checks a manual split and refuses one over a charge\'s outstanding', functio
         $field = $e->field;
     }
     expect($field)->toBe('lines.1.allocation');
+});
+
+/** A payment line $line of payment $payment received on $on, with $ngultrum still held in advance. */
+function alHeld(string $line, string $payment, string $on, int $ngultrum): HeldAdvance
+{
+    return new HeldAdvance($line, $payment, CarbonImmutable::parse($on), Money::ngultrum($ngultrum));
+}
+
+/**
+ * What applying advance made, as [line, charge, amount].
+ *
+ * @param  list<HeldAdvance>  $held
+ * @param  list<OpenCharge>  $open
+ * @return list<array{string, string, string}>
+ */
+function alApplied(array $held, array $open): array
+{
+    return array_map(fn (array $a): array => [$a['lineId'], $a['chargeId'], $a['amount']->format()], Allocator::applyAdvance($held, $open));
+}
+
+it('applies advance oldest payment first, each line over what the lines before it left open', function (): void {
+    // Given newest first: a Nu. 6,000 line of a June payment and a Nu. 10,000 line of a March one. The March
+    // money goes first, oldest due first: April's tuition whole and Nu. 4,000 of May's; June's money then settles
+    // the rest of May (Nu. 10,000 left of it, so all of its Nu. 6,000).
+    $held = [alHeld('l-june', 'p-june', '2027-06-02', 6_000), alHeld('l-march', 'p-march', '2027-03-12', 10_000)];
+    $open = [alOpen('may', '2027-05-10', 1, 14_000), alOpen('april', '2027-04-10', 1, 6_000)];
+
+    expect(alApplied($held, $open))->toBe([
+        ['l-march', 'april', 'Nu. 6,000.00'],
+        ['l-march', 'may', 'Nu. 4,000.00'],
+        ['l-june', 'may', 'Nu. 6,000.00'],
+    ]);
+
+    // More advance than is owed: what the charges do not take stays held (nothing applied of nothing).
+    expect(alApplied([alHeld('l1', 'p1', '2027-03-12', 9_000), alHeld('l2', 'p2', '2027-03-13', 5_000)], [alOpen('april', '2027-04-10', 1, 8_000)]))
+        ->toBe([['l1', 'april', 'Nu. 8,000.00']]);
+
+    // Nothing open, or nothing held: nothing applied.
+    expect(alApplied([alHeld('l1', 'p1', '2027-03-12', 9_000)], []))->toBe([])
+        ->and(alApplied([], [alOpen('april', '2027-04-10', 1, 8_000)]))->toBe([]);
+});
+
+it('orders held advance by the day received, then the payment, then the line', function (): void {
+    $april = [alOpen('april', '2027-04-10', 1, 1_000)];
+
+    // The day received wins over the payment id; the payment over the line; the line last.
+    expect(alApplied([alHeld('l-a', 'p-a', '2027-03-13', 1_000), alHeld('l-b', 'p-b', '2027-03-12', 1_000)], $april))->toBe([['l-b', 'april', 'Nu. 1,000.00']])
+        ->and(alApplied([alHeld('l-a', 'p-b', '2027-03-12', 1_000), alHeld('l-b', 'p-a', '2027-03-12', 1_000)], $april))->toBe([['l-b', 'april', 'Nu. 1,000.00']])
+        ->and(alApplied([alHeld('l-b', 'p-a', '2027-03-12', 1_000), alHeld('l-a', 'p-a', '2027-03-12', 1_000)], $april))->toBe([['l-a', 'april', 'Nu. 1,000.00']]);
 });
 
 it('normalises a bank journal number to its key: trimmed, upper case, no spaces or dashes', function (): void {

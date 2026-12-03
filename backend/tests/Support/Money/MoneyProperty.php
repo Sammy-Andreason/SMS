@@ -14,6 +14,7 @@ use App\Modules\Fees\Models\FeeChargeAdjustment;
 use App\Modules\Fees\Models\FeeHead;
 use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\Models\FeeScheduleVersion;
+use App\Modules\Fees\Posting\AdvanceApplied;
 use App\Modules\Fees\Posting\ChargeIssued;
 use App\Modules\Fees\Posting\ConcessionApplied;
 use App\Modules\Fees\Posting\PaymentRecorded;
@@ -103,16 +104,21 @@ final class MoneyProperty
     /** @var array<string, true> the charges the run has seen made, by id */
     public array $charges = [];
 
-    /** How many concession adjustments the charges the run has seen were made with. */
-    public int $concessions = 0;
-
     /** @var array<string, true> the payments the run has seen recorded, by id */
     public array $payments = [];
 
-    /** How many of those were for two or more students (siblings), and how many left money in advance. */
-    public int $siblingPayments = 0;
+    /** @var array<string, true> the allocations of advance applied after receipt (P8) the run has seen, by id */
+    public array $applied = [];
 
-    public int $advancePayments = 0;
+    /**
+     * What the run did that the property test asks for at least once across the fixed seeds, by name: concession
+     * adjustments written with charges, payments for siblings, payments that left money in advance, advance applied
+     * after receipt (P8; and how much of it the apply advance operation made itself), payments posted on today's date
+     * for a closed month (D19).
+     *
+     * @var array<string, int>
+     */
+    public array $counts = ['concession adjustments' => 0, 'sibling payments' => 0, 'payments with advance' => 0, 'advance applied' => 0, 'advance applied alone' => 0, 'payments posted on today' => 0];
 
     public FixtureSubledger $subledger;
 
@@ -133,7 +139,7 @@ final class MoneyProperty
      * none), done and refused, how many of each operation were done, and how many charges dues generation made and
      * how many concession adjustments came with them.
      *
-     * @return array{taken: int, done: int, refused: int, doneBy: array<string, int>, charges: int, concessions: int, siblingPayments: int, advancePayments: int}
+     * @return array{taken: int, done: int, refused: int, doneBy: array<string, int>, charges: int, counts: array<string, int>}
      */
     public static function run(int $seed, int $steps): array
     {
@@ -212,10 +218,10 @@ final class MoneyProperty
         app()->instance(FeesSubledgerChecks::class, new FeesSubledgerChecks(new FixtureLessBalances(app(PartyBalances::class), $this), app(SchoolModules::class), app(BooksSetup::class)));
     }
 
-    /** @return array{taken: int, done: int, refused: int, doneBy: array<string, int>, charges: int, concessions: int, siblingPayments: int, advancePayments: int} */
+    /** @return array{taken: int, done: int, refused: int, doneBy: array<string, int>, charges: int, counts: array<string, int>} */
     private function steps(int $steps): array
     {
-        $summary = ['taken' => 0, 'done' => 0, 'refused' => 0, 'doneBy' => [], 'charges' => 0, 'concessions' => 0, 'siblingPayments' => 0, 'advancePayments' => 0];
+        $summary = ['taken' => 0, 'done' => 0, 'refused' => 0, 'doneBy' => [], 'charges' => 0, 'counts' => []];
         $operations = Operations::all();
         $weights = array_sum(array_map(fn (Operation $operation): int => $operation->weight, $operations));
         $trail = [];
@@ -264,9 +270,7 @@ final class MoneyProperty
         }
 
         $summary['charges'] = count($this->charges);
-        $summary['concessions'] = $this->concessions;
-        $summary['siblingPayments'] = $this->siblingPayments;
-        $summary['advancePayments'] = $this->advancePayments;
+        $summary['counts'] = $this->counts;
 
         return $summary;
     }
@@ -377,8 +381,23 @@ final class MoneyProperty
             foreach (FeeChargeAdjustment::query()->where('fee_charge_id', $charge->id)->get() as $adjustment) {
                 $this->expectedJournals[ConcessionApplied::SOURCE_TYPE." {$adjustment->id} ".ConcessionApplied::EVENT] = 1;
                 $this->subledger->owed[$charge->student_id] -= $adjustment->amount->chhetrum;
-                $this->concessions++;
+                $this->counts['concession adjustments']++;
             }
+        }
+        $this->recordApplied();
+    }
+
+    /**
+     * Records the advance applied after receipt that the run has not seen yet (C7b: dues generation and ApplyAdvance
+     * make it): each allocation its P8 journal, off what its student owes (again, when replayed: nothing is new).
+     */
+    public function recordApplied(): void
+    {
+        foreach (FeeAllocation::query()->where('at_receipt', false)->whereNotIn('id', array_keys($this->applied))->with('line:id,student_id')->get() as $allocation) {
+            $this->applied[$allocation->id] = true;
+            $this->counts['advance applied']++;
+            $this->expectedJournals[AdvanceApplied::SOURCE_TYPE." {$allocation->id} ".AdvanceApplied::EVENT] = 1;
+            $this->subledger->owed[$allocation->line->student_id] -= $allocation->amount->chhetrum;
         }
     }
 
@@ -394,12 +413,13 @@ final class MoneyProperty
         $this->payments[$payment->id] = true;
         $this->expectedJournals[PaymentRecorded::SOURCE_TYPE." {$payment->id} ".PaymentRecorded::EVENT] = 1;
         $allocated = 0;
-        foreach (FeeAllocation::query()->whereIn('fee_payment_line_id', $payment->lines()->select('id'))->with('line:id,student_id')->get() as $allocation) {
+        foreach (FeeAllocation::query()->whereIn('fee_payment_line_id', $payment->lines()->select('id'))->where('at_receipt', true)->with('line:id,student_id')->get() as $allocation) {
             $this->subledger->owed[$allocation->line->student_id] -= $allocation->amount->chhetrum;
             $allocated += $allocation->amount->chhetrum;
         }
-        $this->siblingPayments += $payment->lines()->count() > 1 ? 1 : 0;
-        $this->advancePayments += $allocated < $payment->amount->chhetrum ? 1 : 0;
+        $this->counts['sibling payments'] += $payment->lines()->count() > 1 ? 1 : 0;
+        $this->counts['payments with advance'] += $allocated < $payment->amount->chhetrum ? 1 : 0;
+        $this->counts['payments posted on today'] += $payment->entry_date->equalTo($payment->received_on) ? 0 : 1;
     }
 
     /** Records a document voided (again, when replayed or already voided: then nothing changes). */

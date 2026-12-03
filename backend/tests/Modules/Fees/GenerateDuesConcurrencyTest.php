@@ -6,40 +6,21 @@ use App\Modules\Fees\Actions\GenerateDues;
 use App\Modules\Fees\Actions\Input\PaymentLineInput;
 use App\Modules\Fees\Actions\Input\RecordPaymentInput;
 use App\Modules\Fees\Actions\RecordPayment;
-use App\Modules\Fees\FeeBasis;
-use App\Modules\Fees\FeePlan;
 use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeeEnrolment;
-use App\Modules\Fees\Models\FeeEnrolmentPlan;
 use App\Modules\Fees\Models\FeeHead;
 use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\Models\FeePlanInstalment;
-use App\Modules\Fees\Models\FeeScheduleLine;
-use App\Modules\Fees\Models\FeeScheduleVersion;
 use App\Modules\Fees\PaymentMethod;
-use App\Modules\Fees\ScheduleStatus;
-use App\Modules\Ledger\Actions\ApplyChartTemplate;
-use App\Modules\Ledger\Actions\CreateFiscalYear;
 use App\Modules\People\Models\Enrolment;
 use App\Modules\School\Models\AcademicYear;
-use App\Modules\School\Models\SchoolClass;
-use App\Platform\Authorization\AccessContext;
-use App\Platform\Authorization\PermissionRegistry;
-use App\Platform\Authorization\Role;
-use App\Platform\Identity\Models\User;
 use App\Platform\Money\Money;
-use App\Platform\Settings\Models\SchoolSetting;
-use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Carbon;
-use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
-use Tests\Support\ActsInSchool;
-use Tests\Support\FactPurge;
-use Tests\Support\LedgerChart;
-use Tests\Support\RaceConnection;
+use Tests\Support\FeeRace;
 use Tests\Support\RaceHolder;
 
 /*
@@ -58,53 +39,14 @@ afterEach(function (): void {
 });
 
 /**
- * Runs $race on a committed school: the books from March 2026, fees from March, tuition at Nu. 14,000 a month for
- * March's monthly instalment, published, and one enrolment ($withFeeEnrolment: with its fee enrolment on the monthly
- * plan). Cleans up after.
+ * Runs $race on FeeRace's committed school (tuition at Nu. 14,000 a month, published) with one enrolment
+ * ($withFeeEnrolment: with its fee enrolment on the monthly plan). Cleans up after.
  *
  * @param  Closure(School, Enrolment, FeePlanInstalment, FeeHead): void  $race
  */
 function generateRace(bool $withFeeEnrolment, Closure $race): void
 {
-    $school = null;
-    $user = null;
-
-    try {
-        RaceConnection::open();
-        $school = School::factory()->create();
-        $user = User::factory()->create();
-        app(CurrentSchool::class)->set($school);
-        Auth::guard('web')->setUser($user);
-        app()->instance(AccessContext::class, new AccessContext($user->id, [Role::Accountant], null, [], null, app(PermissionRegistry::class)));
-
-        app(ApplyChartTemplate::class)->handle();
-        app(CreateFiscalYear::class)->handle(CarbonImmutable::parse('2026-01-01'));
-        LedgerChart::switchOverOn('2026-03-01');
-        SchoolSetting::query()->create(['key' => 'fees.start_month', 'value' => '2026-03-01']);
-        $year = AcademicYear::factory()->current()->create(['name' => '2026', 'starts_on' => '2026-03-01', 'ends_on' => '2026-12-15']);
-        $tuition = FeeHead::factory()->create(['code' => 'TUI', 'name' => 'Tuition', 'basis' => FeeBasis::Plan]);
-        $version = FeeScheduleVersion::factory()->create(['academic_year_id' => $year->id]);
-        FeeScheduleLine::factory()->create(['fee_schedule_version_id' => $version->id, 'fee_head_id' => $tuition->id, 'class_id' => null, 'amount' => Money::ngultrum(14_000)]);
-        $version->forceFill(['status' => ScheduleStatus::Published, 'published_at' => now(), 'published_by_user_id' => $user->id])->save();
-        $march = FeePlanInstalment::factory()->create(['academic_year_id' => $year->id]);
-        $enrolment = Enrolment::factory()->create(['academic_year_id' => $year->id, 'class_id' => SchoolClass::factory()->create()->id, 'joined_on' => '2026-03-01']);
-        if ($withFeeEnrolment) {
-            $fe = FeeEnrolment::factory()->create(['enrolment_id' => $enrolment->id, 'billing_from' => '2026-03-01', 'billing_to' => '2027-02-28']);
-            FeeEnrolmentPlan::factory()->create(['fee_enrolment_id' => $fe->id, 'plan' => FeePlan::Monthly, 'effective_from' => '2026-03-01']);
-        }
-
-        $race($school, $enrolment, $march, $tuition);
-    } finally {
-        app()->forgetInstance(AccessContext::class);
-        while (DB::transactionLevel() > 0) {
-            DB::rollBack();
-        }
-        RaceConnection::close(null, fn () => null);
-        if ($school instanceof School) {
-            purgeGenerateRace($school);
-        }
-        $user?->delete();
-    }
+    FeeRace::run(fn (FeeRace $r) => $race($r->school, $r->enrolment('Pema'), $r->march, $r->tuition), withFeeEnrolment: $withFeeEnrolment);
 }
 
 it('two runs at once add nothing twice', function (): void {
@@ -205,31 +147,3 @@ it('a payment waits while any of the student\'s fee enrolments is held', functio
             ->and(FeePayment::query()->whereKey($payment->id)->value('receipt_no'))->toBe('RCT-2026-000001');
     });
 });
-
-/**
- * Removes what the race committed. A published version's lines are refused to any role (ScheduleTriggers), so the
- * owner removes them with that trigger off, in its own transaction; the charges, the journals and the rest go
- * through the owner's purge of insert-only tables.
- */
-function purgeGenerateRace(School $school): void
-{
-    ActsInSchool::purgeAudit($school);
-    $owner = DB::connection('pgsql_owner');
-    $owner->transaction(function () use ($owner, $school): void {
-        FactPurge::on($owner);
-        $owner->select("select set_config('app.school_id', ?, true)", [$school->id]);
-        $owner->table('fee_allocations')->delete();
-        $owner->table('fee_payment_lines')->delete();
-        $owner->table('fee_payments')->delete();
-        $owner->table('fee_charges')->delete();
-        $owner->statement('alter table fee_schedule_lines disable trigger fee_schedule_lines_published');
-        $owner->table('fee_schedule_lines')->delete();
-        $owner->statement('alter table fee_schedule_lines enable trigger fee_schedule_lines_published');
-        $owner->table('fee_schedule_plan_terms')->delete();
-        $owner->table('fee_schedule_versions')->delete();
-    });
-    ActsInSchool::purgeFacts($school, [
-        'journal_lines', 'journals', 'document_counters', 'fee_enrolment_plans', 'fee_enrolments', 'fee_plan_instalments', 'enrolment_placements', 'enrolments', 'students',
-        'classes', 'academic_years', 'fee_heads', 'ledger_account_mappings', 'fiscal_periods', 'fiscal_years', 'ledger_accounts', 'school_settings',
-    ]);
-}
