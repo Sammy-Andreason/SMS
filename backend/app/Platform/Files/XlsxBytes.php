@@ -4,13 +4,16 @@ declare(strict_types=1);
 
 namespace App\Platform\Files;
 
+use OpenSpout\Common\Entity\Row;
+use OpenSpout\Common\Entity\Style\Style;
 use OpenSpout\Writer\XLSX\Writer;
 use RuntimeException;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
  * An .xlsx workbook made in memory's place: openspout's streaming writer writes to a temporary file, which is read
  * back and removed, so the rows are never all held at once while it is written. Used by the report export and the
- * student import's template.
+ * import templates.
  */
 final class XlsxBytes
 {
@@ -38,5 +41,21 @@ final class XlsxBytes
         } finally {
             @unlink($path);
         }
+    }
+
+    /**
+     * An import template for download: a workbook of the header row alone, $columns in bold, named $filename.
+     *
+     * @param  list<string>  $columns
+     */
+    public static function template(string $filename, array $columns): StreamedResponse
+    {
+        $bytes = self::build(function (Writer $writer) use ($columns): void {
+            $writer->addRow(Row::fromValuesWithStyle($columns, (new Style)->withFontBold(true)));
+        });
+
+        return response()->streamDownload(function () use ($bytes): void {
+            echo $bytes;
+        }, $filename, ['Content-Type' => self::MIME]);
     }
 }

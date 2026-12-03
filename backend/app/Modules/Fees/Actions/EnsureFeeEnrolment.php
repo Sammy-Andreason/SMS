@@ -96,6 +96,18 @@ final readonly class EnsureFeeEnrolment
         });
     }
 
+    /**
+     * One of this Action's refusals said as its caller says it (simplify C15 #7): $as maps its message keys
+     * (`fees.calendar.missing`, `fees.start.not_started`, `fees.enrolment.void`) to the caller's own; any other is
+     * $refused as it is.
+     *
+     * @param  array<string, FieldError>  $as
+     */
+    public static function refusedAs(FieldError $refused, array $as): FieldError
+    {
+        return $as[$refused->messageKey] ?? $refused;
+    }
+
     private static function existing(Enrolment $enrolment): ?FeeEnrolment
     {
         return FeeEnrolment::query()->where('enrolment_id', $enrolment->id)->first();

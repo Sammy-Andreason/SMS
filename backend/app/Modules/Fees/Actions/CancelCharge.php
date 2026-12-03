@@ -252,7 +252,9 @@ final readonly class CancelCharge
         $cancellation = null;
         foreach ($of(CancellationStepKind::Cancel) as $step) {
             $cancellation = FeeChargeAdjustment::record($charge->id, AdjustmentKind::Cancellation, $step->amount, $today, $reason, $userId, $adjustmentId, request: $request, monthsFrom: $fromMonth, leaving: $leaving, leftOn: $leftOn);
-            $this->poster->post(ChargeCancelled::request($cancellation->id, $charge->student_id, $head->income_account_id, $step->amount, $today, (string) __('fees.cancel.journal', ['charge' => $charge->description])));
+            $description = (string) __('fees.cancel.journal', ['charge' => $charge->description]);
+            // An opening balance's charge was never income: its cancellation corrects opening equity (ruling C14 M2).
+            $this->poster->post(ChargeCancelled::of($charge->source, $cancellation->id, $charge->student_id, $head->income_account_id, $step->amount, $today, $description));
         }
         $conceded = $this->concede($charge, $of(CancellationStepKind::Concede), $today, $reason, $userId);
         $putBack = Money::zero();

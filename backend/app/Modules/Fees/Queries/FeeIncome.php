@@ -9,6 +9,7 @@ use App\Modules\Fees\ChargeSource;
 use App\Modules\Fees\Models\FeeHead;
 use App\Platform\Money\Money;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -16,8 +17,9 @@ use Illuminate\Support\Facades\DB;
  * is: a charge on its issue day (P1 credits the head's income account), a cancellation on its `effective_on` (P4
  * debits it), a concession on its `effective_on` (P3 debits the head's concession account, a contra income), and a
  * reversal of either on its own `effective_on`, the other way. Write-offs are not here: P5 debits bad debts, and the
- * income stays. An opening balance's charge (C15: P2 credits opening equity, not income) is not income either. A
- * charge belongs to its enrolment's class.
+ * income stays. An opening balance's charge (C15: P2 credits opening equity, not income) is not income either, nor
+ * is its cancellation (P4 of an opening charge debits opening equity: ruling C14 M2). A charge belongs to its
+ * enrolment's class.
  */
 final class FeeIncome
 {
@@ -30,11 +32,11 @@ final class FeeIncome
     {
         $range = [$from->toDateString(), $to->toDateString()];
         $charges = DB::table('fee_charges as c')->join('enrolments as e', 'e.id', '=', 'c.enrolment_id')
-            ->whereBetween('c.issued_on', $range)->where('c.source', '!=', ChargeSource::Opening->value)
+            ->whereBetween('c.issued_on', $range)->where(self::income(...))
             ->selectRaw('c.fee_head_id, e.class_id, c.amount as charged, 0 as cancelled, 0 as conceded');
         $signed = '(case when a.reverses_adjustment_id is null then a.amount else -a.amount end)';
         $adjustments = DB::table('fee_charge_adjustments as a')->join('fee_charges as c', 'c.id', '=', 'a.fee_charge_id')->join('enrolments as e', 'e.id', '=', 'c.enrolment_id')
-            ->whereBetween('a.effective_on', $range)
+            ->whereBetween('a.effective_on', $range)->where(self::income(...))
             ->selectRaw("c.fee_head_id, e.class_id, 0 as charged, case when a.kind = ? then {$signed} else 0 end as cancelled, case when a.kind = ? then {$signed} else 0 end as conceded", [AdjustmentKind::Cancellation->value, AdjustmentKind::Concession->value]);
 
         $query = DB::query()->fromSub($charges->unionAll($adjustments), 'x');
@@ -49,6 +51,14 @@ final class FeeIncome
         }
 
         return $rows;
+    }
+
+    /**
+     * The charges (`c`) that are income, and whose adjustments are: all but an opening balance's (simplify C15 #19).
+     */
+    private static function income(QueryBuilder $charges): void
+    {
+        $charges->where('c.source', '!=', ChargeSource::Opening->value);
     }
 
     /**

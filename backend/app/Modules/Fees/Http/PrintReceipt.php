@@ -24,6 +24,8 @@ final class PrintReceipt
     /** $school is bound only so $payment binds by name: the tenant middleware has already made it the current school. */
     public function __invoke(School $school, FeePayment $payment, FileStore $files, ReceiptPdf $pdf, VoidReceiptPdf $void): Response
     {
+        // An opening credit is no money received: it has no receipt to print (C15 review M3).
+        abort_if($payment->isOpeningCredit(), 404);
         // A voided payment prints only marked VOID, from its rows, whether or not its original was ever stored.
         $bytes = match (true) {
             $payment->voided_at !== null => $void->render($payment),

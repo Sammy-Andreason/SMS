@@ -1,0 +1,140 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Fees\Import;
+
+use App\Platform\Files\XlsxBytes;
+use App\Platform\Files\XlsxCells;
+use OpenSpout\Common\Entity\Row;
+use OpenSpout\Reader\XLSX\Options;
+use OpenSpout\Reader\XLSX\Reader;
+use Symfony\Component\HttpFoundation\StreamedResponse;
+use Throwable;
+
+/**
+ * Reads the first sheet of an uploaded opening balances .xlsx (C15), as the student import reads its own (Task 16):
+ * the first row not blank is the header, each cell matched to a column ignoring case and whitespace; each later row
+ * not wholly blank becomes its sheet row number and its cells as text, by column (a number cell its digits, an Excel
+ * date `Y-m-d`, text trimmed). A problem with the file itself (not a workbook, no rows, a column missing, unknown or
+ * repeated, too many rows) is a message for the header row; none quotes a cell. The template is the header alone.
+ */
+final class OpeningSheetReader
+{
+    /** The sheet's columns, in the template's order. */
+    public const array COLUMNS = ['admission_no', 'owed_amount', 'original_due_on', 'credit_amount', 'not_billed'];
+
+    /** The columns the header must have (not_billed may be left out: then no one is marked). */
+    public const array REQUIRED = ['admission_no', 'owed_amount', 'original_due_on', 'credit_amount'];
+
+    /** The column that holds a date. */
+    public const string DATE_COLUMN = 'original_due_on';
+
+    /**
+     * The most data rows one file may hold: the commit records every row in one transaction (a journal each) within
+     * its job's timeout, as the student import's limit (a larger school uploads one file per class or two).
+     */
+    public const int MAX_ROWS = 300;
+
+    public const string FILENAME = 'opening-balances-template.xlsx';
+
+    /**
+     * @return array{errors: list<string>, rows: list<array{row: int, fields: array<string, string>}>}
+     */
+    public function read(string $path): array
+    {
+        $reader = new Reader(new Options(SHOULD_PRESERVE_EMPTY_ROWS: true));
+
+        try {
+            $reader->open($path);
+            foreach ($reader->getSheetIterator() as $sheet) {
+                return self::sheet($sheet->getRowIterator());
+            }
+        } catch (Throwable) {
+            // openspout throws for anything it cannot open or parse (not a zip, no sheet, bad XML).
+            return ['errors' => [(string) __('fees.opening.import.error.unreadable')], 'rows' => []];
+        } finally {
+            $reader->close();
+        }
+
+        return ['errors' => [(string) __('fees.opening.import.error.unreadable')], 'rows' => []];
+    }
+
+    /** The template: the header row alone. */
+    public static function template(): StreamedResponse
+    {
+        return XlsxBytes::template(self::FILENAME, self::COLUMNS);
+    }
+
+    /**
+     * @param  iterable<int, Row>  $sheetRows
+     * @return array{errors: list<string>, rows: list<array{row: int, fields: array<string, string>}>}
+     */
+    private static function sheet(iterable $sheetRows): array
+    {
+        $columns = null;
+        $rows = [];
+        foreach ($sheetRows as $number => $row) {
+            $cells = array_map(XlsxCells::text(...), $row->cells);
+            if ($columns === null) {
+                if (implode('', $cells) !== '') {
+                    [$columns, $errors] = self::header($cells);
+                    if ($errors !== []) {
+                        return ['errors' => $errors, 'rows' => []];
+                    }
+                }
+
+                continue;
+            }
+
+            $fields = [];
+            foreach ($columns as $index => $column) {
+                $cell = $row->cells[$index] ?? null;
+                $fields[$column] = $cell !== null && $column === self::DATE_COLUMN ? XlsxCells::date($cell) : ($cells[$index] ?? '');
+            }
+            if (implode('', $fields) === '') {
+                continue;
+            }
+            if (count($rows) === self::MAX_ROWS) {
+                return ['errors' => [(string) __('fees.opening.import.error.too_many_rows', ['max' => self::MAX_ROWS])], 'rows' => []];
+            }
+            $rows[] = ['row' => $number, 'fields' => $fields + array_fill_keys(self::COLUMNS, '')];
+        }
+
+        return $rows === [] ? ['errors' => [(string) __('fees.opening.import.error.empty')], 'rows' => []] : ['errors' => [], 'rows' => $rows];
+    }
+
+    /**
+     * Each header cell's column (cell index => column), or the header's problems: a required column missing, an
+     * unknown column (named by its letter, never its text) or one repeated.
+     *
+     * @param  array<int, string>  $cells
+     * @return array{array<int, string>, list<string>}
+     */
+    private static function header(array $cells): array
+    {
+        $columns = [];
+        $errors = [];
+        foreach ($cells as $index => $cell) {
+            $column = mb_strtolower((string) preg_replace('/\s+/u', '_', $cell));
+            if ($column === '') {
+                continue;
+            }
+            if (! in_array($column, self::COLUMNS, true)) {
+                $errors[] = (string) __('fees.opening.import.error.unknown_column', ['column' => XlsxCells::letter($index)]);
+            } elseif (in_array($column, $columns, true)) {
+                $errors[] = (string) __('fees.opening.import.error.duplicate_column', ['column' => $column]);
+            } else {
+                $columns[$index] = $column;
+            }
+        }
+        $missing = [];
+        foreach (self::REQUIRED as $required) {
+            if (! in_array($required, $columns, true)) {
+                $missing[] = (string) __('fees.opening.import.error.missing_column', ['column' => $required]);
+            }
+        }
+
+        return [$columns, [...$missing, ...$errors]];
+    }
+}

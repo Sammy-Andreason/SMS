@@ -15,6 +15,8 @@ use App\Modules\Fees\Actions\Input\PaymentLineInput;
 use App\Modules\Fees\Actions\Input\RecordPaymentInput;
 use App\Modules\Fees\Actions\MarkRefundPaid;
 use App\Modules\Fees\Actions\ProposeConcession;
+use App\Modules\Fees\Actions\RecordOpeningArrears;
+use App\Modules\Fees\Actions\RecordOpeningCredit;
 use App\Modules\Fees\Actions\RecordPayment;
 use App\Modules\Fees\Actions\ReissueCancelledMonths;
 use App\Modules\Fees\Actions\ReleaseAllocation;
@@ -47,6 +49,7 @@ use App\Modules\Fees\Models\FeeRefund;
 use App\Modules\Fees\PaymentMethod;
 use App\Modules\Fees\Queries\ChargeFactsReader;
 use App\Modules\Fees\Queries\NeedsAttention;
+use App\Modules\Fees\Queries\OpeningBalances;
 use App\Modules\Fees\Queries\Outstanding;
 use App\Modules\Fees\RefundMethod;
 use App\Modules\Fees\RefundStatus;
@@ -80,10 +83,14 @@ use Tests\Fixtures\Modules\FixturePosting\FixtureDocument;
  * closed month posted on today's date and advance applied (dues generation applies it too), C9 a payment voided, an
  * allocation released and an ad hoc charge added, C10a a charge cancelled (one with a concession too) and written
  * off, each approved by the principal where it needs to be, C10b a refund of advance asked (and approved, or left
- * waiting), paid, and voided; C11 an ad hoc charge written with a concession (fix round 3), a student leaving, settled (each request approved), coming back and re-issued.
+ * waiting), paid, and voided; C11 an ad hoc charge written with a concession (fix round 3), a student leaving, settled (each request approved), coming back and re-issued;
+ * C15 a student's opening arrears and opening credit, valid only while the switch-over month (January 2027) is open.
  */
 final class Operations
 {
+    /** The refusals of an opening balance: the switch-over month closed, or the student's entry made already. */
+    public const array OPENING_REFUSED = ['form|fees.opening.locked', 'student_id|fees.opening.already_entered'];
+
     /** A posting dated in a closed month: a valid refusal of every posting operation. */
     public const string PERIOD_CLOSED = 'entry_date|ledger.period_closed';
 
@@ -120,6 +127,8 @@ final class Operations
             new Operation('a student comes back', ReadmitStudent::class, 2, self::readmit(...)),
             new Operation('re-issue a returned student\'s months', ReissueCancelledMonths::class, 3, self::reissue(...)),
             new Operation('settle a returned student\'s months away', SettleAwayMonths::class, 3, self::settleAway(...)),
+            new Operation('record opening arrears', RecordOpeningArrears::class, 1, self::openingArrears(...)),
+            new Operation('record an opening credit', RecordOpeningCredit::class, 1, self::openingCredit(...)),
             new Operation('close a month', ClosePeriod::class, 1, self::close(...)),
             new Operation('reopen a month', ReopenPeriod::class, 1, self::reopen(...)),
             new Operation('replay the previous operation', null, 2, fn (MoneyProperty $run): ?Step => $run->last === null ? null
@@ -135,6 +144,62 @@ final class Operations
     public static function actions(): array
     {
         return array_values(array_unique(array_filter(array_map(fn (Operation $operation): ?string => $operation->action, self::all()), is_string(...))));
+    }
+
+    /**
+     * One of the real school's students' opening arrears, entered by the accountant (C15): up to Nu. 50,000, due on a
+     * day of the old books' last months, issued on the switch-over date (P2, an opening journal; recorded by
+     * addedCharge(), so the cancellations and write-offs pick it, and P4 of it takes opening equity back). Valid
+     * only while January 2027 is open. Picks a student with no opening entry yet, and alternates with the credit
+     * (review M9: so a seed can do both); none when it is the credit's turn or every student has one. A replay is
+     * refused as entered already.
+     */
+    private static function openingArrears(MoneyProperty $run): ?Step
+    {
+        $enrolment = self::withoutOpening($run, $run->counts['opening arrears'] > $run->counts['opening credits']);
+        if ($enrolment === null) {
+            return null;
+        }
+        $amount = Money::chhetrum($run->rng->getInt(1, 5_000_000));
+        $due = CarbonImmutable::parse('2026-09-01')->addDays($run->rng->getInt(0, 122));
+
+        return new Step('record opening arrears', "opening arrears of {$amount->format()} for {$enrolment->student_id}, due {$due->toDateString()}", function () use ($run, $enrolment, $amount, $due): void {
+            $run->signInAccountant();
+            $run->addedCharge(app(RecordOpeningArrears::class)->handle($enrolment->student_id, null, $amount, $due, 'Owed in the old books'));
+            $run->counts['opening arrears']++;
+        }, self::OPENING_REFUSED, $run->monthOf(CarbonImmutable::parse('2027-01-01')));
+    }
+
+    /**
+     * One of the real school's students' opening credit, entered by the accountant (C15): up to Nu. 50,000, held in
+     * advance from the switch-over date (P7, an opening journal; recorded by paid(), so the voids and refunds pick
+     * it). Valid only while January 2027 is open; picks and alternates as openingArrears() does.
+     */
+    private static function openingCredit(MoneyProperty $run): ?Step
+    {
+        $enrolment = self::withoutOpening($run, $run->counts['opening credits'] > $run->counts['opening arrears']);
+        if ($enrolment === null) {
+            return null;
+        }
+        $amount = Money::chhetrum($run->rng->getInt(1, 5_000_000));
+
+        return new Step('record an opening credit', "opening credit of {$amount->format()} for {$enrolment->student_id}", function () use ($run, $enrolment, $amount): void {
+            $run->signInAccountant();
+            $run->paid(app(RecordOpeningCredit::class)->handle($enrolment->student_id, $amount));
+            $run->counts['opening credits']++;
+        }, self::OPENING_REFUSED, $run->monthOf(CarbonImmutable::parse('2027-01-01')));
+    }
+
+    /** One of the real school's enrolments whose student has no opening entry yet, or none (also when $notMyTurn). */
+    private static function withoutOpening(MoneyProperty $run, bool $notMyTurn): ?Enrolment
+    {
+        if ($notMyTurn) {
+            return null;
+        }
+        $entered = OpeningBalances::enteredAmong(array_map(fn (Enrolment $enrolment): string => $enrolment->student_id, $run->enrolments));
+        $free = array_values(array_filter($run->enrolments, fn (Enrolment $enrolment): bool => ! isset($entered[$enrolment->student_id])));
+
+        return $free === [] ? null : $run->pick($free);
     }
 
     /** A charge to a student, or a payment from one, on a random date of the year's first seven months. */

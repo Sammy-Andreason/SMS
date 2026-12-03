@@ -3,7 +3,8 @@
     Reprint (audited), both printing that frame. A Reprint that stored the first PDF reloads the frame and prints it
     once loaded. Livewire leaves the frame alone (wire:ignore), so a render never resets what it shows; a void reloads
     it (`receipt-voided`), and it then shows the VOID copy. Void, for whoever may, asks for a reason in the kit's
-    confirm dialog.
+    confirm dialog. An opening credit ($opening, C15) is no money received: what it is, and Void, but no receipt frame,
+    print or reprint (review M3).
 --}}
 <div class="flex flex-col gap-5"
     x-data="{
@@ -14,16 +15,18 @@
     }"
     x-on:receipt-print.window="reprinted($event.detail)"
     x-on:receipt-voided.window="$refs.viewer.src = $event.detail.url">
-    <x-ui::page-header :eyebrow="__('fees.payments.eyebrow')" :title="__('fees.payments.receipt.title', ['receipt' => $payment->receipt_no])">
+    <x-ui::page-header :eyebrow="__('fees.payments.eyebrow')" :title="$opening ? __('fees.opening.credit_page_title', ['number' => $payment->receipt_no]) : __('fees.payments.receipt.title', ['receipt' => $payment->receipt_no])">
         <x-slot:actions>
             <a href="{{ $backUrl }}" class="ui-btn">{{ __('fees.payments.receipt.back') }}</a>
-            @if ($justRecorded)
+            @if ($justRecorded && ! $opening)
                 <button type="button" class="ui-btn" x-on:click="printViewer()">{{ __('fees.payments.receipt.print') }}</button>
             @endif
             @if ($canVoid)
                 <button type="button" class="ui-btn ui-btn-danger" wire:click="askVoid">{{ __('fees.payments.receipt.void') }}</button>
             @endif
-            <button type="button" class="ui-btn ui-btn-primary" wire:click="reprint" title="{{ __('fees.payments.receipt.reprint_hint') }}">{{ __('fees.payments.receipt.reprint') }}</button>
+            @unless ($opening)
+                <button type="button" class="ui-btn ui-btn-primary" wire:click="reprint" title="{{ __('fees.payments.receipt.reprint_hint') }}">{{ __('fees.payments.receipt.reprint') }}</button>
+            @endunless
         </x-slot:actions>
     </x-ui::page-header>
 
@@ -36,11 +39,25 @@
     @error('formError')
         <p class="ui-note ui-note-bad m-0" role="alert">{{ $message }}</p>
     @enderror
-    @if ($payment->receipt_file_id === null && $payment->voided_at === null)
-        <p class="ui-note ui-note-warn m-0" role="status">{{ __('fees.receipt.print_view') }}</p>
-    @endif
+    @if ($opening)
+        <section class="ui-panel flex flex-col gap-3">
+            <p class="ui-note m-0" role="status">{{ __('fees.opening.credit_not_a_receipt') }}</p>
+            <dl class="m-0 grid gap-x-4 gap-y-1.5 sm:grid-cols-[max-content_1fr]">
+                <dt class="text-muted">{{ __('fees.opening.student') }}</dt>
+                <dd class="m-0">{{ $payment->lines->map(fn ($line) => $line->student->fullName())->implode(', ') }}</dd>
+                <dt class="text-muted">{{ __('fees.opening.amount') }}</dt>
+                <dd class="m-0 tabular-nums">{{ $amount }}</dd>
+                <dt class="text-muted">{{ __('fees.opening.credit_on') }}</dt>
+                <dd class="m-0">{{ $payment->received_on->format('j M Y') }}</dd>
+            </dl>
+        </section>
+    @else
+        @if ($payment->receipt_file_id === null && $payment->voided_at === null)
+            <p class="ui-note ui-note-warn m-0" role="status">{{ __('fees.receipt.print_view') }}</p>
+        @endif
 
-    <iframe wire:ignore x-ref="viewer" src="{{ $printUrl }}" x-on:load="loaded()" title="{{ __('fees.payments.receipt.title', ['receipt' => $payment->receipt_no]) }}" class="ui-panel h-[75vh] w-full p-0"></iframe>
+        <iframe wire:ignore x-ref="viewer" src="{{ $printUrl }}" x-on:load="loaded()" title="{{ __('fees.payments.receipt.title', ['receipt' => $payment->receipt_no]) }}" class="ui-panel h-[75vh] w-full p-0"></iframe>
+    @endif
 
     @if ($asking === 'void')
         <x-ui::confirm-dialog :message="__('fees.payments.receipt.void_confirm', ['receipt' => $payment->receipt_no, 'amount' => $amount])" :reason="true" :danger="true"

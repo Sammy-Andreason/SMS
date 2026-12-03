@@ -11,6 +11,7 @@ use App\Modules\Fees\Livewire\FeeHeads;
 use App\Modules\Fees\Livewire\FeeSetup;
 use App\Modules\Fees\Livewire\FeeStatus;
 use App\Modules\Fees\Livewire\NeedsAttention;
+use App\Modules\Fees\Livewire\OpeningBalances;
 use App\Modules\Fees\Livewire\Payments;
 use App\Modules\Fees\Livewire\Refunds;
 use App\Modules\Fees\Livewire\Reminders;
@@ -42,6 +43,10 @@ Route::prefix('fees')->name('fees.')->middleware(['can:fees.setup.manage', 'modu
 
     // An academic year's fee calendar (?year=): its instalments' dates, and the default calendar to create.
     Route::livewire('/calendar', Calendar::class)->name('calendar');
+
+    // Each student's opening balance, typed or imported from Excel (design 7.1, 3.16; C15); locked once the
+    // switch-over month is closed.
+    Route::livewire('/opening', OpeningBalances::class)->name('opening');
 });
 
 // A section's students with their plan, billing period and own heads (?section=, ?year=): Fee setup by class.

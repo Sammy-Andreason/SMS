@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Fees\Jobs\ExpireOpeningImports;
 use App\Modules\Fees\Jobs\GenerateDuesJob;
 use App\Modules\Fees\Jobs\SendFeeRemindersJob;
 use App\Modules\Ledger\Jobs\EnsureNextFiscalYear;
@@ -17,6 +18,9 @@ use Illuminate\Support\Facades\Schedule;
 Schedule::job(new PruneLoginCodes)->daily();
 // people:expire-imports: one ExpireStudentImports job per active school.
 Schedule::command(ExpireStudentImportsCommand::class, ['--all-schools'])->daily();
+// One ExpireOpeningImports per active school (fees on or not: an import may wait while fees are off): opening balances
+// imports not committed within 7 days, their rows and upload purged (C15 review I2).
+Schedule::call(fn (): int => ForEachSchool::dispatch(ExpireOpeningImports::class))->daily()->name(ExpireOpeningImports::SCHEDULE);
 // sms:rebuild-usage: one RebuildSmsUsageJob per active school, checking the SMS meter against the deliveries.
 Schedule::command(RebuildSmsUsageCommand::class, ['--all-schools'])->dailyAt('01:00');
 // One EnsureNextFiscalYear per active school with the ledger on: the next financial year sixty days ahead.

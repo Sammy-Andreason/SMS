@@ -20,6 +20,7 @@ use App\Modules\Fees\PaymentMethod;
 use App\Modules\Fees\Posting\PaymentRecorded;
 use App\Modules\Fees\Queries\DuplicateReference;
 use App\Modules\Fees\Queries\FeeEnrolmentLocks;
+use App\Modules\Fees\Queries\NewestEnrolments;
 use App\Modules\Fees\Queries\Outstanding;
 use App\Modules\Fees\Support\DepositAccounts;
 use App\Modules\Fees\Support\ReceiptNumbers;
@@ -27,7 +28,6 @@ use App\Modules\Ledger\Contracts\BooksSetup;
 use App\Modules\Ledger\Contracts\Periods;
 use App\Modules\Ledger\Contracts\Poster;
 use App\Modules\Ledger\Contracts\PostingRefused;
-use App\Modules\People\EnrolmentStatus;
 use App\Modules\People\Models\Enrolment;
 use App\Platform\Audit\AuditWriter;
 use App\Platform\Authorization\AccessContext;
@@ -255,24 +255,21 @@ final readonly class RecordPayment
 
         $enrolments = [];
         foreach (array_diff($payment->studentIds(), $billed) as $studentId) {
-            $newest = Enrolment::query()->where('enrolments.student_id', $studentId)->where('enrolments.status', '<>', EnrolmentStatus::Void->value)
-                ->join('academic_years', 'academic_years.id', '=', 'enrolments.academic_year_id')
-                ->orderByDesc('academic_years.starts_on')->value('enrolments.id');
-            $enrolments[$studentId] = Enrolment::query()->whereKey($newest ?? throw new FieldError($payment->field($studentId, 'student_id'), 'fees.payment.student_not_enrolled'))
-                ->sharedLock()->firstOrFail();
+            $newest = NewestEnrolments::of($studentId) ?? throw new FieldError($payment->field($studentId, 'student_id'), 'fees.payment.student_not_enrolled');
+            $enrolments[$studentId] = Enrolment::query()->whereKey($newest->id)->sharedLock()->firstOrFail();
         }
 
         foreach ($enrolments as $studentId => $enrolment) {
+            $field = $payment->field($studentId, 'student_id');
             try {
                 $this->ensure->handle($enrolment);
             } catch (FieldError $refused) {
-                throw match ($refused->messageKey) {
-                    'fees.calendar.missing' => new FieldError($payment->field($studentId, 'student_id'), 'fees.payment.no_fee_calendar'),
-                    'fees.start.not_started' => new FieldError($payment->field($studentId, 'student_id'), 'fees.payment.fees_not_started'),
+                throw EnsureFeeEnrolment::refusedAs($refused, [
+                    'fees.calendar.missing' => new FieldError($field, 'fees.payment.no_fee_calendar'),
+                    'fees.start.not_started' => new FieldError($field, 'fees.payment.fees_not_started'),
                     // Voided while this waited for its share lock: no enrolment to take fees for now.
-                    'fees.enrolment.void' => new FieldError($payment->field($studentId, 'student_id'), 'fees.payment.student_not_enrolled'),
-                    default => $refused,
-                };
+                    'fees.enrolment.void' => new FieldError($field, 'fees.payment.student_not_enrolled'),
+                ]);
             }
         }
     }

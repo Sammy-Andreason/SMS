@@ -6,9 +6,6 @@ namespace App\Modules\People\Import;
 
 use App\Modules\People\GuardianRole;
 use App\Platform\Files\XlsxBytes;
-use OpenSpout\Common\Entity\Row;
-use OpenSpout\Common\Entity\Style\Style;
-use OpenSpout\Writer\XLSX\Writer;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
@@ -64,12 +61,6 @@ final class ImportTemplate
 
     public static function download(): StreamedResponse
     {
-        $bytes = XlsxBytes::build(function (Writer $writer): void {
-            $writer->addRow(Row::fromValuesWithStyle(self::columns(), (new Style)->withFontBold(true)));
-        });
-
-        return response()->streamDownload(function () use ($bytes): void {
-            echo $bytes;
-        }, self::FILENAME, ['Content-Type' => XlsxBytes::MIME]);
+        return XlsxBytes::template(self::FILENAME, self::columns());
     }
 }

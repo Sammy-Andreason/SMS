@@ -9,6 +9,7 @@ use App\Modules\Fees\Database\Factories\FeeChargeFactory;
 use App\Modules\Fees\FeeBasis;
 use App\Modules\People\EnrolmentStatus;
 use App\Modules\People\Models\Enrolment;
+use App\Modules\People\Models\Student;
 use App\Platform\Database\Classified;
 use App\Platform\Database\DataClass;
 use App\Platform\Money\Money;
@@ -53,6 +54,7 @@ use Illuminate\Database\Query\Builder as QueryBuilder;
  * @property string|null $origin_id
  * @property-read FeeHead $head
  * @property-read Enrolment $enrolment
+ * @property-read Student $student
  * @property-read FeeScheduleLine|null $scheduleLine
  */
 #[Fillable(['student_id', 'enrolment_id', 'fee_head_id', 'source', 'basis', 'covers_from', 'covers_to', 'months', 'fee_plan_instalment_id', 'fee_schedule_line_id', 'unit_amount', 'amount', 'issued_on', 'due_on', 'description', 'origin_type', 'origin_id'])]
@@ -123,6 +125,12 @@ class FeeCharge extends Model
     public function enrolment(): BelongsTo
     {
         return $this->belongsTo(Enrolment::class);
+    }
+
+    /** @return BelongsTo<Student, $this> */
+    public function student(): BelongsTo
+    {
+        return $this->belongsTo(Student::class);
     }
 
     /**

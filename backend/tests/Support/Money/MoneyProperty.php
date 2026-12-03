@@ -133,7 +133,7 @@ final class MoneyProperty
      *
      * @var array<string, int>
      */
-    public array $counts = ['concession adjustments' => 0, 'sibling payments' => 0, 'payments with advance' => 0, 'advance applied' => 0, 'advance applied alone' => 0, 'payments posted on today' => 0, 'payments voided' => 0, 'voids reversing a P8' => 0, 'voids reversing a P9' => 0, 'cancellations' => 0, 'cancellations releasing' => 0, 'concessions reversed' => 0, 'concessions written again' => 0, 'cancellations by month' => 0, 'released money put back' => 0, 'write-offs' => 0, 'refunds paid' => 0, 'paid refunds voided' => 0];
+    public array $counts = ['concession adjustments' => 0, 'sibling payments' => 0, 'payments with advance' => 0, 'advance applied' => 0, 'advance applied alone' => 0, 'payments posted on today' => 0, 'payments voided' => 0, 'voids reversing a P8' => 0, 'voids reversing a P9' => 0, 'cancellations' => 0, 'cancellations releasing' => 0, 'concessions reversed' => 0, 'concessions written again' => 0, 'cancellations by month' => 0, 'released money put back' => 0, 'write-offs' => 0, 'refunds paid' => 0, 'paid refunds voided' => 0, 'opening arrears' => 0, 'opening credits' => 0];
 
     public FixtureSubledger $subledger;
 

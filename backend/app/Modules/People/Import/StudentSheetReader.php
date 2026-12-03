@@ -4,10 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\People\Import;
 
-use DateTimeImmutable;
-use DateTimeInterface;
-use DateTimeZone;
-use OpenSpout\Common\Entity\Cell;
+use App\Platform\Files\XlsxCells;
 use OpenSpout\Common\Entity\Row;
 use OpenSpout\Reader\XLSX\Options;
 use OpenSpout\Reader\XLSX\Reader;
@@ -83,7 +80,7 @@ final class StudentSheetReader
         $rows = [];
 
         foreach ($sheetRows as $number => $row) {
-            $cells = array_map(self::text(...), $row->cells);
+            $cells = array_map(XlsxCells::text(...), $row->cells);
 
             if ($columns === null) {
                 if (implode('', $cells) !== '') {
@@ -96,7 +93,7 @@ final class StudentSheetReader
             $fields = [];
             foreach ($columns as $index => $column) {
                 $cell = $row->cells[$index] ?? null;
-                $fields[$column] = $cell !== null && isset($dates[$index]) ? self::date($cell) : ($cells[$index] ?? '');
+                $fields[$column] = $cell !== null && isset($dates[$index]) ? XlsxCells::date($cell) : ($cells[$index] ?? '');
             }
 
             if (implode('', $fields) === '') {
@@ -138,7 +135,7 @@ final class StudentSheetReader
 
             if (! in_array($column, ImportTemplate::columns(), true)) {
                 // Named by its letter, never its text: a file with no header row has a student's CID here.
-                $errors[] = (string) __('people.import.error.unknown_column', ['column' => self::letter($index)]);
+                $errors[] = (string) __('people.import.error.unknown_column', ['column' => XlsxCells::letter($index)]);
             } elseif (in_array($column, $columns, true)) {
                 $errors[] = (string) __('people.import.error.duplicate_column', ['column' => $column]);
             } else {
@@ -165,47 +162,5 @@ final class StudentSheetReader
         }
 
         return [$columns, $dates];
-    }
-
-    /** The spreadsheet's letter for a 0-based column index: 0 is A, 26 is AA. */
-    private static function letter(int $index): string
-    {
-        $letter = '';
-        for ($n = $index + 1; $n > 0; $n = intdiv($n - 1, 26)) {
-            $letter = chr(65 + ($n - 1) % 26).$letter;
-        }
-
-        return $letter;
-    }
-
-    /**
-     * A date column's cell as text: a number cell is an Excel date serial (a date typed into a cell with no date
-     * format: days since 30 December 1899, Excel's 1900 date system), as Y-m-d; any other cell as text() reads it,
-     * so "2015" typed as text stays "2015" (and is refused).
-     */
-    private static function date(Cell $cell): string
-    {
-        $value = $cell->getValue();
-
-        if ((is_int($value) || is_float($value)) && $value >= 1 && $value < 2958466 && floor((float) $value) === (float) $value) {
-            return (new DateTimeImmutable('1899-12-30', new DateTimeZone('UTC')))->modify('+'.(int) $value.' days')->format('Y-m-d');
-        }
-
-        return self::text($cell);
-    }
-
-    /** A cell as the import reads it: trimmed text, a whole number without ".0", a date as Y-m-d. */
-    private static function text(Cell $cell): string
-    {
-        $value = $cell->getValue();
-
-        return match (true) {
-            is_string($value) => trim($value),
-            is_int($value) => (string) $value,
-            is_float($value) => is_finite($value) && floor($value) === $value ? sprintf('%.0f', $value) : (string) $value,
-            is_bool($value) => $value ? 'TRUE' : 'FALSE',
-            $value instanceof DateTimeInterface => $value->format('Y-m-d'),
-            default => '',
-        };
     }
 }

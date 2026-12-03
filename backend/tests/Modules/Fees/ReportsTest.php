@@ -367,6 +367,27 @@ it('reads each receipt with every pattern the setting has held, so a pattern cha
         ->and(rpRow($rows, __('fees.reports.register.unread'))['sequence'])->toBe(0);
 });
 
+it('reads receipts numbered in a pattern only the audited history still holds: default, then A, then B (C14 review N1)', function (): void {
+    ['school' => $school, 'accountant' => $accountant] = rpSchool();
+    $principal = FeeConcessions::userWith($school, Role::Principal);
+    // Four receipts in the default pattern; then A, with a fifth and a sixth under it; then B, with a seventh. A is
+    // neither the setting's value now nor its default: only its audited change places the fifth and sixth.
+    FeeConcessions::decideAs($school, $principal, $accountant, fn () => app(SaveSetting::class)->handle('fees.receipt.format', 'A/{FY}/{0000}'));
+    $section = Section::query()->firstOrFail();
+    FeePayments::record([[FeeEnrolments::enrol($section, 'Sonam')->student_id, 1_000]], ref: 'MB-4004', on: '2026-11-13');
+    FeePayments::record([[FeeEnrolments::enrol($section, 'Tshering')->student_id, 1_000]], ref: 'MB-4005', on: '2026-11-13');
+    FeeConcessions::decideAs($school, $principal, $accountant, fn () => app(SaveSetting::class)->handle('fees.receipt.format', 'B-{FY}-{00000}'));
+    FeePayments::record([[FeeEnrolments::enrol($section, 'Yeshi')->student_id, 1_000]], ref: 'MB-4006', on: '2026-11-14');
+    $rows = rpRows(FeeReports::RECEIPT_REGISTER, ['year' => '2026']);
+    $numbers = array_values(array_filter($rows, fn (array $row): bool => isset($row['status'])));
+
+    expect(array_column($numbers, 'sequence'))->toBe([1, 2, 3, 4, 5, 6, 7])
+        ->and(array_column($numbers, 'name'))->toBe(['RCT-2026-000001', 'RCT-2026-000002', 'RCT-2026-000003', 'RCT-2026-000004', 'A/2026/0005', 'A/2026/0006', 'B-2026-00007'])
+        ->and(rpRow($rows, __('fees.reports.register.issued'))['sequence'])->toBe(7)
+        ->and(rpRow($rows, __('fees.reports.register.missing'))['sequence'])->toBe(0)
+        ->and(rpRow($rows, __('fees.reports.register.unread'))['sequence'])->toBe(0);
+});
+
 it('says a year is not provable, and calls no number missing, while a receipt is in no pattern it can read', function (): void {
     ['pema' => $pema] = rpSchool();
     // A receipt whose number no pattern the setting has held makes (written round the Action, as old data might be).

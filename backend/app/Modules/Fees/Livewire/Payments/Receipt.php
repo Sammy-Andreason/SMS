@@ -78,7 +78,9 @@ class Receipt extends Component
         if ($this->attempt(fn () => app(VoidPayment::class)->handle($payment, $this->reason), fields: ['payment' => 'formError'])) {
             $this->stopAsking();
             session()->flash('status', __('fees.payments.receipt.voided_now', ['receipt' => $payment->receipt_no]));
-            $this->dispatch('receipt-voided', url: ReceiptLinks::print($payment));
+            if (! $payment->isOpeningCredit()) {
+                $this->dispatch('receipt-voided', url: ReceiptLinks::print($payment));
+            }
         } elseif ($this->refusedField === 'formError') {
             $this->closeKeepingErrors();
         }
@@ -90,12 +92,13 @@ class Receipt extends Component
 
         return view('fees::livewire.payments.receipt', [
             'payment' => $payment,
-            'printUrl' => ReceiptLinks::print($payment),
+            'opening' => $payment->isOpeningCredit(),
+            'printUrl' => $payment->isOpeningCredit() ? null : ReceiptLinks::print($payment),
             'justRecorded' => session(self::JUST_RECORDED) === $payment->id,
             'canVoid' => $payment->voided_at === null && app(VoidPayment::class)->allows($payment),
             'voidedNote' => $payment->voidedNote(app(SchoolClock::class)),
             'amount' => $payment->amount->format(),
             'backUrl' => route('fees.payments', ['school' => app(CurrentSchool::class)->require()]),
-        ])->title(__('fees.payments.receipt.title', ['receipt' => $payment->receipt_no]));
+        ])->title($payment->isOpeningCredit() ? __('fees.opening.credit_page_title', ['number' => $payment->receipt_no]) : __('fees.payments.receipt.title', ['receipt' => $payment->receipt_no]));
     }
 }

@@ -45,7 +45,11 @@ function moneySeeds(): array
     // late, before the leaver is settled or paid up, is rare), so two longer runs: 15 and 16 at 160 steps do every
     // operation and count together, in this order (checked over seeds 15 to 21 in a time-capped run; 16 does both the
     // re-issue and the months away).
-    return ['seed 15' => [15, 160], 'seed 16' => [16, 160]];
+    // At C15 the opening operations joined (opening arrears and an opening credit, valid only while January 2027 is
+    // open): 15 and 16 no longer settled a leaver. 3 and 6 at 160 steps do every operation and count together, in this
+    // order (checked over seeds 1 to 8 in a time-capped run). At C15 fix round 1 (review M9) the opening operations
+    // pick a student with no opening entry and alternate: 3 and 7 at 160 steps (checked over seeds 1 to 7).
+    return ['seed 3' => [3, 160], 'seed 7' => [7, 160]];
 }
 
 /**

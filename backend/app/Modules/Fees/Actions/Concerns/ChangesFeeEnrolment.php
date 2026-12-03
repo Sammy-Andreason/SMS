@@ -6,6 +6,7 @@ namespace App\Modules\Fees\Actions\Concerns;
 
 use App\Modules\Fees\Actions\GenerateDues;
 use App\Modules\Fees\Models\FeeEnrolment;
+use App\Modules\Fees\PeriodKind;
 use App\Platform\Http\FieldError;
 use App\Platform\Tenancy\SchoolClock;
 use Carbon\CarbonImmutable;
@@ -28,6 +29,16 @@ trait ChangesFeeEnrolment
     private static function firstOfMonth(CarbonImmutable $month, string $field): CarbonImmutable
     {
         return $month->day === 1 ? $month->startOfDay() : throw new FieldError($field, 'fees.enrolment.not_first_of_month');
+    }
+
+    /**
+     * Marks the locked fee enrolment not billed, confirmed by $userId (C15: a leaver's opening entry, ruling R5;
+     * simplify #20). Its dues are not generated after the commit: not billed generates nothing, and an opening entry
+     * applies no advance (ruling C15-R2).
+     */
+    private static function markNotBilled(FeeEnrolment $locked, string $userId): void
+    {
+        $locked->fill(['period_kind' => PeriodKind::NotBilled, 'confirmed_by_user_id' => $userId])->save();
     }
 
     /**

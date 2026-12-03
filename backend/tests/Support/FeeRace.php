@@ -133,7 +133,7 @@ final readonly class FeeRace
             $owner->table('fee_schedule_versions')->delete();
         });
         ActsInSchool::purgeFacts($school, [
-            'journal_lines', 'journals', 'document_counters', 'notification_deliveries', 'sms_usage_monthly', 'fee_enrolment_plans', 'fee_enrolments', 'fee_plan_instalments', 'enrolment_placements', 'enrolments', 'guardian_students', 'guardians', 'students',
+            'fee_opening_imports', 'journal_lines', 'journals', 'document_counters', 'notification_deliveries', 'sms_usage_monthly', 'fee_enrolment_plans', 'fee_enrolments', 'fee_plan_instalments', 'enrolment_placements', 'enrolments', 'guardian_students', 'guardians', 'students',
             'classes', 'academic_years', 'fee_heads', 'ledger_account_mappings', 'fiscal_periods', 'fiscal_years', 'ledger_accounts', 'school_settings',
         ]);
     }

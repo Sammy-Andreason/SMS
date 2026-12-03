@@ -65,7 +65,7 @@ return [
     'nav' => [
         // The Fees group: the start page (switch.startRoute, so it shows while fees are off too), current on every
         // setup page; the start page links the setup lists once fees are on.
-        ['route' => 'fees.start', 'labelKey' => 'fees.nav.fees', 'icon' => 'fees', 'permission' => 'fees.setup.manage', 'active' => ['fees.start', 'fees.heads', 'fees.heads.*', 'fees.concession-types', 'fees.concession-types.*', 'fees.schedule', 'fees.calendar']],
+        ['route' => 'fees.start', 'labelKey' => 'fees.nav.fees', 'icon' => 'fees', 'permission' => 'fees.setup.manage', 'active' => ['fees.start', 'fees.heads', 'fees.heads.*', 'fees.concession-types', 'fees.concession-types.*', 'fees.schedule', 'fees.calendar', 'fees.opening']],
         // Each student's plan, billing period and own heads, a section at a time (design 7.1).
         ['route' => 'fees.setup', 'labelKey' => 'fees.nav.setup', 'icon' => 'list', 'permission' => 'fees.enrolment.manage'],
         // Concessions proposed (the accountant's), and what waits for the principal's decision (plan N5).

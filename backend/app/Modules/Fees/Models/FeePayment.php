@@ -79,6 +79,15 @@ class FeePayment extends Model
      * "Voided on 16 Nov 2026 by Karma Choden: The cheque bounced", in the school's time zone; null while it stands.
      * The receipt page and the VOID copy say it so.
      */
+    /**
+     * Whether it is an opening credit (C15: method opening, brought from the old books): numbered OPN-…, no money
+     * these books received, so it has no receipt to print (review M3).
+     */
+    public function isOpeningCredit(): bool
+    {
+        return $this->method === PaymentMethod::Opening;
+    }
+
     public function voidedNote(SchoolClock $clock): ?string
     {
         $voidedAt = $this->voided_at;
