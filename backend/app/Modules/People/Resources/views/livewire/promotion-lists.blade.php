@@ -39,7 +39,7 @@
                 <li>
                     {{ $row['name'] }}
                     @if ($row['enrolUrl'] !== null)
-                        <a href="{{ $row['enrolUrl'] }}" class="ml-2">{{ __('people.promotion.enrol_link') }}</a>
+                        <a href="{{ $row['enrolUrl'] }}" class="ui-btn ml-2">{{ __('people.promotion.enrol_link') }}</a>
                     @endif
                 </li>
             @endforeach

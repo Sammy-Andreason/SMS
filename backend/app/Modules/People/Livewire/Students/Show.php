@@ -184,17 +184,18 @@ class Show extends Component
     }
 
     /**
-     * The day a student who has left left: the latest leaving day among their enrolments closed by a leaving. An
-     * enrolment closed before its year started (O13's close, left on or before the year's first day: ReadmitStudent's
-     * test) is not a day they left, so it does not count. Null when no enrolment was closed (a leaver never enrolled).
+     * The day a student who has left left: the latest leaving day among their enrolments closed by a leaving. One
+     * closed before its year started (Enrolment::closedAhead(), O13's close, the enrolments ReadmitStudent voids on a
+     * return) is not a day they left, so it does not count; nor, then, does a real leaving on a year's very first day
+     * (an accepted edge: the record shows no day). Null when no enrolment was closed (a leaver never enrolled).
      */
     private static function leavingDay(string $studentId): ?string
     {
-        $days = Enrolment::query()->with('academicYear')->where('student_id', $studentId)->where('status', EnrolmentStatus::Left)->get()
-            ->filter(fn (Enrolment $enrolment): bool => $enrolment->left_on !== null && $enrolment->left_on->greaterThan($enrolment->academicYear->starts_on))
-            ->map(fn (Enrolment $enrolment): string => $enrolment->left_on?->toDateString() ?? '');
+        $day = Enrolment::query()->where('student_id', $studentId)->where('status', EnrolmentStatus::Left)
+            ->whereNotIn('id', Enrolment::query()->where('student_id', $studentId)->closedAhead()->select('id'))
+            ->max('left_on');
 
-        return $days->isEmpty() ? null : $days->max();
+        return is_string($day) ? substr($day, 0, 10) : null;
     }
 
     private function record(): Student
@@ -232,7 +233,7 @@ class Show extends Component
             'editUrl' => $managers ? route('people.students.edit', ['school' => $school, 'student' => $student, 'tab' => $tab]) : null,
             // The year-end screens, each only where its Action would not refuse on the student's status (Task 23).
             'leaveUrl' => $managers && $active ? route('people.students.leave', ['school' => $school, 'student' => $student]) : null,
-            'enrolUrl' => $managers && $active && YearsToEnrol::free($student->id)->isNotEmpty() ? route('people.students.enrol', ['school' => $school, 'student' => $student]) : null,
+            'enrolUrl' => $managers && $active && YearsToEnrol::hasFree($student->id) ? route('people.students.enrol', ['school' => $school, 'student' => $student]) : null,
             'readmitUrl' => ! $active && $this->may('people.student.readmit') ? route('people.students.readmit', ['school' => $school, 'student' => $student]) : null,
             'leftOn' => $active ? null : self::leavingDay($student->id),
             // A section change for a manager, when the student is in a section they may change (a closed year's: O18).

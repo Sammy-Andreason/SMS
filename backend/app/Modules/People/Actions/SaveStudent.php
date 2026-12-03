@@ -53,7 +53,8 @@ use LogicException;
  * with no such enrolment the key is ignored. Making a left student active again reopens nothing: that is
  * ReadmitStudent (owner decision O14).
  *
- * Every refusal is a FieldError naming the field, thrown before anything is written. None carries the CID.
+ * Every refusal is a FieldError naming the field, thrown before anything is written. None carries the CID. The
+ * student given is changed only once the save has committed: a refused one leaves it as it was.
  */
 final readonly class SaveStudent
 {
@@ -80,7 +81,10 @@ final readonly class SaveStudent
     {
         $this->current->require();
 
-        $student ??= new Student;
+        // The save works on a copy: a refusal found after the student is filled (the coming-year void, say) rolls
+        // the transaction back, and must leave the caller's model as it was too.
+        $given = $student;
+        $student = $given === null ? new Student : clone $given;
         $attributes = self::attributes($data, $student->exists);
         $leftOn = FieldInput::date($data['left_on'] ?? null, new FieldError('left_on', 'people.student.left_on_invalid'));
         $upcomingChoice = $data['upcoming_enrolment'] ?? null;
@@ -88,7 +92,7 @@ final readonly class SaveStudent
         $allergies = $hasAllergies ? FieldInput::text($data['allergies'], new FieldError('allergies', 'people.student.allergies_invalid'), FieldInput::MAX_LONG_TEXT) : null;
 
         try {
-            return Transactions::run(function () use ($student, $attributes, $leftOn, $upcomingChoice, $hasAllergies, $allergies): Student {
+            $saved = Transactions::run(function () use ($student, $attributes, $leftOn, $upcomingChoice, $hasAllergies, $allergies): Student {
                 $student = $this->save($student, $attributes, $leftOn, $upcomingChoice);
 
                 if ($hasAllergies) {
@@ -102,6 +106,16 @@ final readonly class SaveStudent
             // rolled back. Answer as the check would have.
             throw self::fieldErrorFor(Violation::constraint($e)) ?? $e;
         }
+
+        if ($given === null) {
+            return $saved;
+        }
+
+        // Only once committed (ReadmitStudent's way): the caller's copy shows what is stored.
+        $given->setRawAttributes($saved->getAttributes(), true);
+        $given->exists = true;
+
+        return $given;
     }
 
     /**
@@ -249,8 +263,7 @@ final readonly class SaveStudent
     {
         $enrolments = Enrolment::query()
             ->where('student_id', $student->id)
-            ->where('status', EnrolmentStatus::Active)
-            ->whereHas('academicYear', fn (Builder $year) => $year->where('status', AcademicYearStatus::Upcoming))
+            ->activeInUpcomingYear()
             ->orderBy('id')
             ->lockForUpdate()
             ->get();

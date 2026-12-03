@@ -121,7 +121,7 @@ it('puts a re-admitted student up for away months and bills them again', functio
 it('gives an existing student enrolled from the screen a fee enrolment and dues', function (): void {
     ['school' => $school, 'accountant' => $accountant, 'pema' => $pema] = FeeCancellations::school();
     $section = Enrolment::query()->with('placements')->findOrFail($pema->id)->placements->sole()->section_id;
-    // Admitted on 15 November with an enrolment (as the add form does), and an existing student with none.
+    // Dawa, an existing student with no enrolment, is enrolled on the screen from 15 November (Pema was enrolled by the setup).
     $dawa = Student::factory()->create(['first_name' => 'Dawa', 'last_name' => 'Lhamo']);
     yeAsAdmin($school, $accountant, fn () => Livewire::test(Enrol::class, ['student' => $dawa])
         ->assertSet('joinedOn', '2026-11-15')->set('section', $section)->call('save')->assertHasNoErrors());

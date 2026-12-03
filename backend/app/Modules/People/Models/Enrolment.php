@@ -6,6 +6,7 @@ namespace App\Modules\People\Models;
 
 use App\Modules\People\Database\Factories\EnrolmentFactory;
 use App\Modules\People\EnrolmentStatus;
+use App\Modules\School\AcademicYearStatus;
 use App\Modules\School\Models\AcademicYear;
 use App\Modules\School\Models\SchoolClass;
 use App\Platform\Audit\Auditable;
@@ -13,7 +14,9 @@ use App\Platform\Database\Classified;
 use App\Platform\Database\DataClass;
 use App\Platform\Tenancy\BelongsToSchool;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Attributes\Scope;
 use Illuminate\Database\Eloquent\Attributes\UseFactory;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -94,6 +97,44 @@ class Enrolment extends Model
     public function currentPlacement(): HasOne
     {
         return $this->hasOne(EnrolmentPlacement::class)->whereNull('ends_on');
+    }
+
+    /**
+     * The active enrolments in a year that has not started (status upcoming): those a leaving closes or voids as the
+     * leaver chooses (SaveStudent, owner decision O13), and so those the leave screen asks about.
+     *
+     * @param  Builder<self>  $query
+     */
+    #[Scope]
+    protected function activeInUpcomingYear(Builder $query): void
+    {
+        $query->where('enrolments.status', EnrolmentStatus::Active)
+            ->whereHas('academicYear', fn (Builder $year) => $year->where('status', AcademicYearStatus::Upcoming));
+    }
+
+    /**
+     * The left enrolments closed on or before their year's first day: a coming-year enrolment a leaving closed before
+     * it started (O13's close). ReadmitStudent voids such a one on a return; the student page does not take its day
+     * as the day the student left.
+     *
+     * @param  Builder<self>  $query
+     */
+    #[Scope]
+    protected function closedAhead(Builder $query): void
+    {
+        $query->where('enrolments.status', EnrolmentStatus::Left)
+            ->whereHas('academicYear', fn (Builder $year) => $year->whereColumn('enrolments.left_on', '<=', 'academic_years.starts_on'));
+    }
+
+    /**
+     * The student's enrolment in the year that is not void (one at most).
+     *
+     * @param  Builder<self>  $query
+     */
+    #[Scope]
+    protected function ofStudentInYear(Builder $query, string $studentId, string $yearId): void
+    {
+        $query->where('enrolments.student_id', $studentId)->where('enrolments.academic_year_id', $yearId)->where('enrolments.status', '!=', EnrolmentStatus::Void);
     }
 
     /**

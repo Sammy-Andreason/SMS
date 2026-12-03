@@ -59,6 +59,18 @@ final readonly class ReadmitStudent
         private VoidEnrolment $voidEnrolment,
     ) {}
 
+    /**
+     * The class a return into $year must be in, read as handle() reads it: the class of the student's enrolment that
+     * year when the leaving closed it (it reopens in that class), else null (a fresh enrolment, any class; or a
+     * return handle() refuses). The re-admit screen offers only that class's sections.
+     */
+    public static function reopenedClass(string $studentId, AcademicYear $year): ?string
+    {
+        $enrolment = Enrolment::query()->ofStudentInYear($studentId, $year->id)->first();
+
+        return $enrolment?->status === EnrolmentStatus::Left ? $enrolment->class_id : null;
+    }
+
     public function handle(Student $student, Section $to, ?CarbonImmutable $on = null): Enrolment
     {
         $this->current->require();
@@ -94,12 +106,7 @@ final readonly class ReadmitStudent
                 throw new FieldError('on', 'people.readmission.too_early');
             }
 
-            $enrolment = Enrolment::query()
-                ->where('student_id', $fresh->id)
-                ->where('academic_year_id', $year->id)
-                ->where('status', '!=', EnrolmentStatus::Void)
-                ->lockForUpdate()
-                ->first();
+            $enrolment = Enrolment::query()->ofStudentInYear($fresh->id, $year->id)->lockForUpdate()->first();
 
             if ($enrolment !== null && $enrolment->status !== EnrolmentStatus::Left) {
                 throw new FieldError('section_id', 'people.readmission.enrolment_not_left');
@@ -111,8 +118,8 @@ final readonly class ReadmitStudent
 
             $closedAhead = Enrolment::query()
                 ->where('student_id', $fresh->id)
-                ->where('status', EnrolmentStatus::Left)
-                ->whereHas('academicYear', fn (Builder $next) => $next->where('starts_on', '>', $year->ends_on->toDateString())->whereColumn('enrolments.left_on', '<=', 'academic_years.starts_on'))
+                ->closedAhead()
+                ->whereHas('academicYear', fn (Builder $next) => $next->where('starts_on', '>', $year->ends_on->toDateString()))
                 ->orderBy('id')
                 ->get();
 

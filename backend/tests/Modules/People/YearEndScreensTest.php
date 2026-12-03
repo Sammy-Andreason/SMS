@@ -28,6 +28,7 @@ use App\Platform\Http\FieldError;
 use App\Platform\Tenancy\Models\School;
 use App\Platform\Ui\Table\TableView;
 use Carbon\CarbonImmutable;
+use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
@@ -201,7 +202,9 @@ it('shows the leaving refusals under their fields, the fees refusal to void amon
     // Before the day the student joined: SaveStudent's refusal, under the day.
     $screen->set('leftOn', '2026-02-01')->call('askLeave')->call('save')
         ->assertSee(__('people.student.left_on_too_early'))->assertSet('asking', '')->assertHasErrors(['leftOn']);
-    $screen->set('leftOn', 'not a day')->call('askLeave')->call('save')->assertHasErrors(['leftOn']);
+    // A day that is not a date is refused under the field before the confirm step opens (it would name the text).
+    $screen->set('leftOn', 'not a day')->call('askLeave')
+        ->assertSet('asking', '')->assertSee(__('people.student.left_on_invalid'))->assertHasErrors(['leftOn']);
 
     // A module that hangs money on the coming-year enrolment refuses its void (Fees' gate): shown under the choice.
     app()->instance(EnrolmentChangeGate::class, new class implements EnrolmentChangeGate
@@ -504,4 +507,66 @@ it('returns no other school\'s student on any of the three screens', function ()
 
     expect(inSchool($b, fn (): array => [Student::query()->findOrFail($other->id)->status, Student::query()->findOrFail($elsewhere->id)->status]))
         ->toBe([StudentStatus::Left, StudentStatus::Active]);
+});
+
+it('leaves the caller\'s student as it was when SaveStudent refuses after filling it', function (): void {
+    [$a] = twoSchools();
+    $s = yearEndSetup($a);
+    $pema = inSchool($a, function () use ($s): Student {
+        $pema = yearEndStudent('Pema', $s['va']);
+        app(EnrolStudent::class)->handle($pema, $s['nextVa'], CarbonImmutable::parse('2027-01-01'));
+
+        return $pema->refresh();
+    });
+    ActsInSchool::setupAdmin($a);
+    // The coming-year void is refused only after the student row was filled and saved inside the transaction.
+    app()->instance(EnrolmentChangeGate::class, new class implements EnrolmentChangeGate
+    {
+        public function refusalToVoid(Enrolment $enrolment): FieldError
+        {
+            return new FieldError('enrolment', 'fees.enrolment.has_money');
+        }
+    });
+
+    expect(refusedWith(fn () => app(SaveStudent::class)->handle(['status' => 'left', 'left_on' => '2026-10-31', 'upcoming_enrolment' => 'void', 'first_name' => 'Renamed'], $pema)))
+        ->toBe('enrolment|fees.enrolment.has_money')
+        ->and([$pema->status, $pema->first_name, $pema->isDirty()])->toBe([StudentStatus::Active, 'Pema', false])
+        ->and(Student::query()->findOrFail($pema->id)->status)->toBe(StudentStatus::Active);
+
+    // A save that commits shows on the caller's copy, as stored.
+    $saved = app(SaveStudent::class)->handle(['first_name' => 'Pemba'], $pema);
+    expect($saved)->toBe($pema)
+        ->and([$pema->first_name, $pema->isDirty(), $pema->exists])->toBe(['Pemba', false, true]);
+});
+
+it('refuses a section and a student of another school forged into each of the three pages', function (): void {
+    [$a, $b] = twoSchools();
+    $s = yearEndSetup($a);
+    $theirs = inSchool($b, function (): array {
+        $year = AcademicYear::factory()->current()->create(['starts_on' => '2026-01-01', 'ends_on' => '2026-12-31']);
+
+        return ['section' => sectionIn($year, SchoolClass::factory()->create(), 'A'), 'student' => Student::factory()->create()];
+    });
+    [$active, $left] = inSchool($a, function () use ($s): array {
+        $left = yearEndStudent('Left', $s['va']);
+        app(SaveStudent::class)->handle(['status' => 'left', 'left_on' => '2026-06-30'], $left);
+
+        return [yearEndStudent('Active'), $left];
+    });
+    ActsInSchool::setupAdmin($a);
+
+    // Another school's section is no section here: refused under the field, and nothing is written.
+    Livewire::test(EnrolScreen::class, ['student' => $active])->set('section', $theirs['section']->id)->call('save')
+        ->assertSee(__('people.enrol.section_required'))->assertHasErrors(['section']);
+    Livewire::test(ReadmitScreen::class, ['student' => $left])->set('section', $theirs['section']->id)->set('returnOn', '2026-08-03')->call('save')
+        ->assertSee(__('people.readmit.section_required'))->assertHasErrors(['section']);
+    expect(Enrolment::query()->where('student_id', $active->id)->exists())->toBeFalse()
+        ->and(Student::query()->findOrFail($left->id)->status)->toBe(StudentStatus::Left);
+
+    // The student is locked state: no page can be pointed at another school's student (or any other).
+    foreach ([[MarkLeftScreen::class, $active], [EnrolScreen::class, $active], [ReadmitScreen::class, $left]] as [$page, $student]) {
+        $screen = Livewire::test($page, ['student' => $student]);
+        expect(fn () => $screen->set('recordId', $theirs['student']->id))->toThrow(CannotUpdateLockedPropertyException::class);
+    }
+    expect(inSchool($b, fn () => Student::query()->findOrFail($theirs['student']->id)->status))->toBe(StudentStatus::Active);
 });

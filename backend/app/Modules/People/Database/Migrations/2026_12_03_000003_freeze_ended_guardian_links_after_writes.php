@@ -22,6 +22,7 @@ return new class extends Migration
 
     public function down(): void
     {
-        // The earlier migration's own down() drops the trigger; nothing of this one's to undo but the timing.
+        // Rolling back only this migration keeps the AFTER timing on purpose: the rule is the same either way, and
+        // AFTER is the safer of the two. The earlier migration's own down() drops the trigger.
     }
 };

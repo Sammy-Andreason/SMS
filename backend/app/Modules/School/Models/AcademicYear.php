@@ -73,10 +73,16 @@ class AcademicYear extends Model
     {
         $options = [];
         foreach (self::query()->orderByDesc('starts_on')->get() as $year) {
-            $options[$year->id] = $year->name.' · '.__('school.setup.years.status.'.$year->status->value);
+            $options[$year->id] = $year->optionLabel();
         }
 
         return $options;
+    }
+
+    /** "2026 · Current": the year as a picker shows it. */
+    public function optionLabel(): string
+    {
+        return $this->name.' · '.__('school.setup.years.status.'.$this->status->value);
     }
 
     /** Whether $day (a date, or `Y-m-d`) falls within the year, its first and last day included. */
