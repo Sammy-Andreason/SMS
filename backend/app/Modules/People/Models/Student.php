@@ -13,11 +13,13 @@ use App\Modules\School\AcademicYearStatus;
 use App\Platform\Audit\Auditable;
 use App\Platform\Database\Classified;
 use App\Platform\Database\DataClass;
+use App\Platform\Database\Like;
 use App\Platform\Identity\ReconcilesLogins;
 use App\Platform\Identity\SubjectKind;
 use App\Platform\Tenancy\BelongsToSchool;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
+use Illuminate\Database\Eloquent\Attributes\Scope;
 use Illuminate\Database\Eloquent\Attributes\UseFactory;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
@@ -140,6 +142,27 @@ class Student extends Model
     }
 
     /** "First Last", as the screens name the student. */
+    /**
+     * The students a search finds (the fees screens' student search and payments search): by admission number, from
+     * its start, or by each word of it in the first or last name. Typed text is taken literally (Platform Like).
+     *
+     * @param  Builder<self>  $query
+     */
+    #[Scope]
+    protected function matching(Builder $query, string $typed): void
+    {
+        $term = Like::term($typed);
+        $query->where(function (Builder $either) use ($term, $typed): void {
+            $either->where('students.admission_no', 'ilike', Like::literal($term).'%')
+                ->orWhere(function (Builder $named) use ($typed): void {
+                    foreach (Like::words($typed) as $word) {
+                        $pattern = Like::containing($word);
+                        $named->where(fn (Builder $name) => $name->where('students.first_name', 'ilike', $pattern)->orWhere('students.last_name', 'ilike', $pattern));
+                    }
+                });
+        });
+    }
+
     public function fullName(): string
     {
         return $this->first_name.' '.$this->last_name;

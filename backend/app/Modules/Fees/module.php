@@ -56,6 +56,9 @@ return [
         ['route' => 'fees.setup', 'labelKey' => 'fees.nav.setup', 'icon' => 'list', 'permission' => 'fees.enrolment.manage'],
         // Concessions proposed (the accountant's), and what waits for the principal's decision (plan N5).
         ['route' => 'fees.concessions', 'labelKey' => 'fees.nav.concessions', 'icon' => 'list', 'permission' => 'fees.concession.manage', 'active' => ['fees.concessions', 'fees.concessions.*']],
+        // Recording a payment (design 7.4), and every payment with its receipt (design 7.1).
+        ['route' => 'fees.payments.record', 'labelKey' => 'fees.nav.record_payment', 'icon' => 'list', 'permission' => 'fees.payment.record'],
+        ['route' => 'fees.payments', 'labelKey' => 'fees.nav.payments', 'icon' => 'list', 'permission' => 'fees.status.view', 'active' => ['fees.payments', 'fees.payments.receipt']],
         ['route' => 'fees.approvals', 'labelKey' => 'fees.nav.approvals', 'icon' => 'list', 'permission' => 'fees.concession.approve'],
     ],
     // People's student page links the student's fees (plan note: People cannot import Fees).

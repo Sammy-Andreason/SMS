@@ -1,0 +1,642 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Fees\Livewire\Payments;
+
+use App\Modules\Fees\Actions\Input\PaymentLineInput;
+use App\Modules\Fees\Actions\Input\RecordPaymentInput;
+use App\Modules\Fees\Actions\RecordPayment;
+use App\Modules\Fees\Actions\RenderReceipt;
+use App\Modules\Fees\Calculation\Allocator;
+use App\Modules\Fees\Calculation\OpenCharge;
+use App\Modules\Fees\FeesPermission;
+use App\Modules\Fees\Models\FeePayment;
+use App\Modules\Fees\PaymentMethod;
+use App\Modules\Fees\Queries\DuplicateReference;
+use App\Modules\Fees\Queries\DuplicateWarning;
+use App\Modules\Fees\Queries\Outstanding;
+use App\Modules\Fees\Queries\StudentLookup;
+use App\Modules\Fees\Support\DepositAccounts;
+use App\Modules\Fees\Support\ReceiptLinks;
+use App\Modules\People\Models\Student;
+use App\Platform\Authorization\AccessContext;
+use App\Platform\Http\FieldError;
+use App\Platform\Http\FieldInput;
+use App\Platform\Money\InvalidAmount;
+use App\Platform\Money\Money;
+use App\Platform\Tenancy\CurrentSchool;
+use App\Platform\Tenancy\SchoolClock;
+use App\Platform\Ui\Forms\HandlesFieldErrors;
+use App\Platform\Ui\Forms\RequiresPermission;
+use App\Platform\Ui\Table\Column;
+use Carbon\CarbonImmutable;
+use Illuminate\Contracts\View\View;
+use Illuminate\Support\Str;
+use Livewire\Attributes\Layout;
+use Livewire\Attributes\Locked;
+use Livewire\Component;
+
+/**
+ * `/fees/payments/record` (design 7.4): the payment form, built for the 30-second target and the keyboard. The
+ * search box is focused on open (a student's name, admission number, or a guardian's phone, in this school only);
+ * arrow keys move through what it finds and Enter chooses. The student's open charges show, with the students who
+ * share a guardian with them offered below, unticked (D17). Then, in tab order: the amount (prefilled with what the
+ * students chosen owe), the method (the clerk's last), the journal number (hidden for cash, which has none; the
+ * duplicate check runs as it is left), the bank's date (today) and the account it was paid into (only those
+ * RecordPayment takes for the method; the browser remembers the last one per method, a convenience only). The
+ * allocation is shown as the default order makes it (D15) and can be changed. Save and print (the form's submit,
+ * so Enter sends it) records the payment (RecordPayment), stores its receipt (RenderReceipt), prints it, and returns
+ * a clean form with the search focused and a new form id.
+ *
+ * One amount among several students: each in turn (the student chosen first, then the ticked ones in name order)
+ * is given what they owe, and what is left is the first student's advance; the clerk can change each part, and the
+ * amount follows the parts. A student's allocation, untouched, is left to RecordPayment's default order (no split
+ * is sent, so the charges are settled as they stand under its locks); once the clerk changes it, the split typed is
+ * sent, and the Allocator checks it. Ticking a sibling fills the amount from what the students owe only while the
+ * clerk has typed none; a typed amount is shared out instead. The amount and the parts go to the server as their
+ * field is left, so the allocation shown follows them; a save that arrives in the same request as a change to them
+ * (Enter pressed inside the field), with several students or an allocation the clerk changed, records nothing and
+ * shows the new figures to be checked and saved again, so what is saved is always what was on the screen.
+ */
+#[Layout('ui::layouts.school')]
+class Record extends Component
+{
+    use HandlesFieldErrors, RequiresPermission;
+
+    /** The payment's id, made when the form opens and again after each save (design 5.3). */
+    #[Locked]
+    public string $formId = '';
+
+    public string $search = '';
+
+    /** Which of the search's students Enter chooses. */
+    public int $highlight = 0;
+
+    /** The student chosen first. */
+    #[Locked]
+    public ?string $studentId = null;
+
+    /** @var list<string> the siblings ticked: choices the browser sends, kept to the siblings offered */
+    public array $ticked = [];
+
+    /** The whole amount, in ngultrum as typed. */
+    public string $amount = '';
+
+    public string $method = '';
+
+    public string $bankRef = '';
+
+    /** The bank's date, Y-m-d. */
+    public string $receivedOn = '';
+
+    public string $depositAccount = '';
+
+    /** @var array<string, string> each student's part, by student id, as typed (shown with more than one student) */
+    public array $shares = [];
+
+    /** @var array<string, array<string, string>> the allocation, by student id and charge id, as typed */
+    public array $split = [];
+
+    /** @var array<string, bool> the students whose allocation the clerk changed */
+    #[Locked]
+    public array $splitEdited = [];
+
+    public bool $postOnToday = false;
+
+    /** Set once a save is refused for a closed month: then "post on today's date instead" is offered (D19). */
+    #[Locked]
+    public bool $offerPostOnToday = false;
+
+    /** @var list<string> the duplicate check's warnings for the journal number, which refuse nothing */
+    #[Locked]
+    public array $warnings = [];
+
+    /** Whether the clerk typed the amount or a part (then ticking a sibling shares it out rather than replacing it). */
+    #[Locked]
+    public bool $amountTyped = false;
+
+    /** The payment last saved here, for its receipt link. */
+    #[Locked]
+    public ?string $savedPaymentId = null;
+
+    /** This request changed the amount or a part where that changes what a save records (not kept between requests). */
+    private bool $figuresChanged = false;
+
+    /** @var array{string, list<Student>}|null this request's siblings, with the student they are of */
+    private ?array $siblingsMemo = null;
+
+    /** @var array<string, array<string, string>> this request's deposit accounts, by method */
+    private array $accountsMemo = [];
+
+    /** @var array{string, list<Student>}|null this request's search results, with the search */
+    private ?array $foundMemo = null;
+
+    public function mount(): void
+    {
+        $this->requirePermission(FeesPermission::PAYMENT_RECORD);
+        $this->fresh();
+    }
+
+    public function updatedSearch(): void
+    {
+        $this->highlight = 0;
+    }
+
+    /** The arrow keys in the search box. */
+    public function moveHighlight(int $by): void
+    {
+        $found = count($this->found());
+        $this->highlight = $found === 0 ? 0 : max(0, min($found - 1, $this->highlight + $by));
+    }
+
+    /** Enter in the search box. */
+    public function chooseHighlighted(): void
+    {
+        $found = $this->found();
+        $student = $found[$this->highlight] ?? $found[0] ?? null;
+        if ($student !== null) {
+            $this->choose($student->id);
+        }
+    }
+
+    public function choose(string $studentId): void
+    {
+        $student = Str::isUuid($studentId) ? Student::query()->find($studentId) : null;
+        if ($student === null) {
+            return;
+        }
+
+        $this->studentId = $student->id;
+        $this->reset('ticked', 'search', 'highlight');
+        $this->clearAllocation();
+        $this->clearPostOnToday();
+        $this->resetErrorBag();
+        $this->recompute(fromDues: true);
+        $this->dispatch('payment-student-chosen');
+    }
+
+    /** Back to the search, keeping the rest of the form. */
+    public function changeStudent(): void
+    {
+        $this->reset('studentId', 'ticked');
+        $this->clearAllocation();
+        $this->dispatch('payment-form-reset');
+    }
+
+    public function updatedTicked(): void
+    {
+        $offered = array_map(fn (Student $sibling): string => $sibling->id, $this->siblings());
+        $this->ticked = array_values(array_filter(array_unique(array_filter($this->ticked, is_string(...))), fn (string $id): bool => in_array($id, $offered, true)));
+        // An amount the clerk typed is shared out among the students; none typed, it is what they owe.
+        $this->recompute(fromDues: ! $this->amountTyped);
+    }
+
+    public function updatedAmount(): void
+    {
+        $this->amountTyped = true;
+        $this->figuresChanged = count($this->studentIds()) > 1 || in_array(true, $this->splitEdited, true);
+        $this->recompute(fromDues: false);
+    }
+
+    /** A part changed: the amount follows the parts, and that student's allocation goes back to the default order. */
+    public function updatedShares(mixed $value, ?string $studentId = null): void
+    {
+        // The key is the browser's: only a student on the form is worked out.
+        if ($studentId === null || ! in_array($studentId, $this->studentIds(), true)) {
+            return;
+        }
+        $parts = [];
+        foreach ($this->studentIds() as $id) {
+            $part = self::parsed($this->shares[$id] ?? '');
+            if ($part === null) {
+                return;
+            }
+            $parts[] = $part;
+        }
+        $this->amount = Money::sum($parts)->formatPlain();
+        $this->amountTyped = true;
+        $this->figuresChanged = true;
+        $this->defaultSplit($studentId, Outstanding::openCharges([$studentId])[$studentId] ?? []);
+    }
+
+    public function updatedSplit(mixed $value, ?string $key = null): void
+    {
+        $studentId = explode('.', (string) $key)[0];
+        if (in_array($studentId, $this->studentIds(), true)) {
+            $this->splitEdited[$studentId] = true;
+        }
+    }
+
+    public function updatedMethod(): void
+    {
+        $method = PaymentMethod::tryFrom($this->method);
+        if ($method === null || ! $method->needsReference()) {
+            $this->bankRef = '';
+            $this->warnings = [];
+            $this->resetErrorBag('bankRef');
+        }
+        $this->keepAccountOfMethod();
+        $this->checkReference();
+    }
+
+    public function updatedDepositAccount(): void
+    {
+        $this->keepAccountOfMethod();
+        $this->checkReference();
+    }
+
+    public function updatedReceivedOn(): void
+    {
+        $this->clearPostOnToday();
+    }
+
+    /**
+     * The duplicate check, as the journal number field is left (design 5.2; Queries\DuplicateReference): the
+     * receipt that already has the number on this account, as the save would refuse it; and the warnings, which
+     * refuse nothing. Run again when the method or the account changes.
+     */
+    public function checkReference(): void
+    {
+        $this->resetErrorBag('bankRef');
+        $this->warnings = [];
+        $method = PaymentMethod::tryFrom($this->method);
+        if ($method === null || ! Str::isUuid($this->depositAccount) || trim($this->bankRef) === '') {
+            return;
+        }
+
+        $finding = DuplicateReference::lookup($this->depositAccount, $method, $this->bankRef);
+        if ($finding->refusal !== null) {
+            $this->addError('bankRef', $finding->refusal->message());
+        }
+        $this->warnings = array_map(fn (DuplicateWarning $warning): string => $warning->message(), $finding->warnings);
+    }
+
+    /** Save and print. */
+    public function save(): void
+    {
+        $this->requirePermission(FeesPermission::PAYMENT_RECORD);
+        if ($this->figuresChanged) {
+            // Enter pressed inside the amount or a part: the figures just changed, so they are shown first.
+            $this->resetErrorBag();
+            $this->addError('formError', __('fees.payments.record.check_amounts'));
+
+            return;
+        }
+
+        $payment = $this->handleFieldErrors(function (): FeePayment {
+            if ($this->studentId === null) {
+                throw new FieldError('search', 'fees.payments.record.choose_student');
+            }
+            $method = FieldInput::enum($this->method, PaymentMethod::class, new FieldError('method', 'fees.payment.method_invalid'));
+            if (! FieldInput::isDate($this->receivedOn)) {
+                throw new FieldError('received_on', 'fees.payments.record.date_invalid');
+            }
+
+            return app(RecordPayment::class)->handle(new RecordPaymentInput(
+                $this->formId,
+                CarbonImmutable::parse($this->receivedOn),
+                $method,
+                Str::isUuid($this->depositAccount) ? $this->depositAccount : null,
+                $method->needsReference() ? $this->bankRef : null,
+                null,
+                null,
+                $this->lines(),
+                $this->postOnToday,
+            ));
+        }, fields: fn (): array => $this->lineFields($this->lineStudents()));
+
+        if ($payment === null) {
+            // Only a closed month the bank's date is in is answered by posting on today's date (D19, C7b).
+            $this->offerPostOnToday = $this->offerPostOnToday || $this->refusedKey === RecordPayment::PERIOD_CLOSED;
+
+            return;
+        }
+
+        // Rendered and stored after the commit; a failure leaves the payment and queues a retry (the print view
+        // shows the receipt from its rows meanwhile).
+        app(RenderReceipt::class)->handle($payment);
+        $this->dispatch('receipt-print', url: ReceiptLinks::print($payment));
+        $this->dispatch('payment-saved', method: $payment->method->value, account: (string) $payment->deposit_account_id);
+
+        session()->put(Receipt::JUST_RECORDED, $payment->id);
+
+        $this->fresh();
+        $this->savedPaymentId = $payment->id;
+        $this->showSaved(__('fees.payments.record.saved', ['receipt' => $payment->receipt_no]));
+        $this->dispatch('payment-form-reset');
+    }
+
+    public function render(): View
+    {
+        $method = PaymentMethod::tryFrom($this->method);
+        $saved = $this->savedPaymentId === null ? null : FeePayment::query()->find($this->savedPaymentId);
+
+        return view('fees::livewire.payments.record', [
+            'found' => $this->studentId === null ? $this->found() : [],
+            'students' => $this->studentRows(),
+            'siblings' => $this->studentId === null ? [] : $this->siblings(),
+            'methodOptions' => PaymentMethod::options(receivedOnly: true),
+            'accountOptions' => $this->accountOptions(),
+            'needsReference' => $method?->needsReference() ?? true,
+            'isCheque' => $method === PaymentMethod::Cheque,
+            'several' => count($this->studentIds()) > 1,
+            'saved' => $saved === null ? null : ['receipt' => $saved->receipt_no, 'url' => ReceiptLinks::page($saved)],
+            'school' => app(CurrentSchool::class)->require()->slug,
+        ])->title(__('fees.payments.record.title'));
+    }
+
+    /** A clean form: a new id, nobody chosen, today's date, the clerk's last method and its account. */
+    private function fresh(): void
+    {
+        $this->reset('search', 'highlight', 'studentId', 'ticked', 'bankRef', 'warnings');
+        $this->clearAllocation();
+        $this->clearPostOnToday();
+        $this->formId = (string) Str::uuid7();
+        $this->receivedOn = app(SchoolClock::class)->today()->toDateString();
+        $this->method = $this->lastMethod()->value;
+        // The account stays for the next payment while the method (the clerk's last) takes it.
+        $this->keepAccountOfMethod();
+        $this->resetErrorBag();
+    }
+
+    /** The amount, the parts and the allocation, as they are before a student is chosen. */
+    private function clearAllocation(): void
+    {
+        $this->reset('amount', 'shares', 'split', 'splitEdited', 'amountTyped');
+    }
+
+    /** "Post on today's date instead", not offered (D19). */
+    private function clearPostOnToday(): void
+    {
+        $this->reset('postOnToday', 'offerPostOnToday');
+    }
+
+    /**
+     * What the search finds, read once a request.
+     *
+     * @return list<Student>
+     */
+    private function found(): array
+    {
+        if ($this->foundMemo === null || $this->foundMemo[0] !== $this->search) {
+            $this->foundMemo = [$this->search, StudentLookup::find($this->search)];
+        }
+
+        return $this->foundMemo[1];
+    }
+
+    /** The method of the last payment this clerk recorded (design 7.4), else mBoB. */
+    private function lastMethod(): PaymentMethod
+    {
+        $userId = AccessContext::current()?->userId;
+        $last = $userId === null ? null : FeePayment::query()->where('recorded_by_user_id', $userId)->where('method', '<>', PaymentMethod::Opening->value)
+            ->orderByDesc('recorded_at')->orderByDesc('id')->first();
+
+        return $last->method ?? PaymentMethod::Mbob;
+    }
+
+    /** The account stays only if the method takes it; otherwise the method's only account, if it has one. */
+    private function keepAccountOfMethod(): void
+    {
+        $options = $this->accountOptions();
+        if (! array_key_exists($this->depositAccount, $options)) {
+            $this->depositAccount = count($options) === 1 ? (string) array_key_first($options) : '';
+        }
+    }
+
+    /**
+     * The money accounts RecordPayment takes for the method (C7a ruling: a transfer or cheque into a bank account,
+     * cash into cash on hand, never petty cash), by id.
+     *
+     * @return array<string, string>
+     */
+    private function accountOptions(): array
+    {
+        return $this->accountsMemo[$this->method] ??= app(DepositAccounts::class)->forMethod(PaymentMethod::tryFrom($this->method));
+    }
+
+    /** @return list<string> the students on the form: the one chosen, then the siblings ticked, in name order */
+    private function studentIds(): array
+    {
+        if ($this->studentId === null) {
+            return [];
+        }
+        $ticked = array_map(fn (Student $sibling): string => $sibling->id, array_filter($this->siblings(), fn (Student $sibling): bool => in_array($sibling->id, $this->ticked, true)));
+
+        return [$this->studentId, ...array_values($ticked)];
+    }
+
+    /** @return list<Student> the students who share a guardian with the one chosen, read once a request */
+    private function siblings(): array
+    {
+        if ($this->studentId === null) {
+            return [];
+        }
+        if ($this->siblingsMemo === null || $this->siblingsMemo[0] !== $this->studentId) {
+            $this->siblingsMemo = [$this->studentId, StudentLookup::siblings($this->studentId)];
+        }
+
+        return $this->siblingsMemo[1];
+    }
+
+    /**
+     * The amount (from what the students owe, with $fromDues), each student's part, and each allocation in the
+     * default order (D15).
+     */
+    private function recompute(bool $fromDues): void
+    {
+        $ids = $this->studentIds();
+        $open = Outstanding::openCharges($ids);
+        $totals = Outstanding::totals($open);
+        $owed = [];
+        foreach ($ids as $id) {
+            $owed[$id] = $totals[$id] ?? Money::zero();
+        }
+        if ($fromDues) {
+            $this->amount = Money::sum($owed)->formatPlain();
+        }
+
+        $left = self::parsed($this->amount) ?? Money::zero();
+        $parts = [];
+        foreach ($ids as $id) {
+            $parts[$id] = $left->min($owed[$id]);
+            $left = $left->minus($parts[$id]);
+        }
+        if ($ids !== []) {
+            $parts[$ids[0]] = $parts[$ids[0]]->plus($left);
+        }
+
+        $this->shares = array_map(fn (Money $part): string => $part->formatPlain(), $parts);
+        $this->split = [];
+        $this->splitEdited = [];
+        foreach ($ids as $id) {
+            $this->defaultSplit($id, $open[$id] ?? []);
+        }
+    }
+
+    /** @param  list<OpenCharge>  $open  the student's open charges */
+    private function defaultSplit(string $studentId, array $open): void
+    {
+        $part = self::parsed($this->shares[$studentId] ?? '') ?? Money::zero();
+        $allocated = [];
+        foreach (Allocator::allocate($part, $open)->allocations as $allocation) {
+            $allocated[$allocation['chargeId']] = $allocation['amount'];
+        }
+        $split = [];
+        foreach ($open as $charge) {
+            $split[$charge->chargeId] = ($allocated[$charge->chargeId] ?? Money::zero())->formatPlain();
+        }
+        $this->split[$studentId] = $split;
+        $this->splitEdited[$studentId] = false;
+    }
+
+    /** @return list<array{chargeId: string, amount: Money}> the split typed for the student, charges at nothing left out */
+    private function typedSplit(string $studentId): array
+    {
+        $split = [];
+        foreach (array_keys($this->split[$studentId] ?? []) as $chargeId) {
+            $amount = $this->moneyOrNull("split.{$studentId}.{$chargeId}");
+            if ($amount !== null && $amount->isPositive()) {
+                $split[] = ['chargeId' => (string) $chargeId, 'amount' => $amount];
+            }
+        }
+
+        return $split;
+    }
+
+    /**
+     * The students on the payment, in the form's order: those on the form, less a ticked sibling whose part is
+     * nothing (one typed so that it cannot be read stays, so its refusal shows under it).
+     *
+     * @return list<string>
+     */
+    private function lineStudents(): array
+    {
+        $ids = $this->studentIds();
+        if (count($ids) === 1) {
+            return $ids;
+        }
+
+        return array_values(array_filter($ids, fn (string $id): bool => $id === $this->studentId || ! (self::parsed($this->shares[$id] ?? '')?->isZero() ?? false)));
+    }
+
+    /**
+     * The payment's lines: each student's part (the amount, for one student), with the split typed once the clerk
+     * changed the allocation, else none (the default order under RecordPayment's locks). Inside handleFieldErrors():
+     * an amount that cannot be read is refused under its field.
+     *
+     * @return list<PaymentLineInput>
+     */
+    private function lines(): array
+    {
+        $students = $this->lineStudents();
+
+        return array_map(fn (string $id): PaymentLineInput => new PaymentLineInput(
+            $id,
+            count($this->studentIds()) === 1 ? $this->money('amount') : $this->money("shares.{$id}"),
+            ($this->splitEdited[$id] ?? false) ? $this->typedSplit($id) : null,
+        ), $students);
+    }
+
+    /**
+     * Where RecordPayment's line refusals show (`lines.N.*`, N the line's place among $lineStudents): the amount,
+     * or the student's part when there are several, and the rest under the student's allocation.
+     *
+     * @param  list<string>  $lineStudents
+     * @return array<string, string>
+     */
+    private function lineFields(array $lineStudents): array
+    {
+        // A refusal of the lines as a whole goes over the form (the search box is not shown once a student is chosen).
+        $fields = ['lines' => 'formError', 'deposit_account_id' => 'depositAccount'];
+        foreach ($lineStudents as $index => $id) {
+            $fields["lines.{$index}.amount"] = count($this->studentIds()) === 1 ? 'amount' : "shares.{$id}";
+            $fields["lines.{$index}.student_id"] = "split.{$id}";
+            $fields["lines.{$index}.allocation"] = "split.{$id}";
+        }
+
+        return $fields;
+    }
+
+    /**
+     * The students on the form with their open charges, each with what it owes and its allocation field.
+     *
+     * @return list<array{id: string, name: string, admissionNo: string, owed: string, charges: list<array{id: string, description: string, due: string, owed: string}>, advance: string|null}>
+     */
+    private function studentRows(): array
+    {
+        $ids = $this->studentIds();
+        if ($ids === []) {
+            return [];
+        }
+        $open = Outstanding::openCharges($ids);
+        $totals = Outstanding::totals($open);
+        $students = [];
+        foreach ([Student::query()->find($this->studentId), ...$this->siblings()] as $student) {
+            if ($student !== null) {
+                $students[$student->id] = $student;
+            }
+        }
+
+        $rows = [];
+        foreach ($ids as $id) {
+            $student = $students[$id] ?? null;
+            if ($student === null) {
+                continue;
+            }
+            $charges = $open[$id] ?? [];
+            usort($charges, fn (OpenCharge $a, OpenCharge $b): int => [$a->dueOn->toDateString(), $a->headPosition, $a->chargeId] <=> [$b->dueOn->toDateString(), $b->headPosition, $b->chargeId]);
+            $rows[] = [
+                'id' => $id,
+                'name' => $student->fullName(),
+                'admissionNo' => $student->admission_no,
+                'owed' => ($totals[$id] ?? Money::zero())->format(),
+                'charges' => array_map(fn (OpenCharge $charge): array => [
+                    'id' => $charge->chargeId,
+                    'description' => $charge->description,
+                    'due' => $charge->dueOn->translatedFormat(Column::DATE_FORMAT),
+                    'owed' => $charge->outstanding->format(),
+                ], $charges),
+                'advance' => $this->advanceOf($id),
+            ];
+        }
+
+        return $rows;
+    }
+
+    /** What of the student's part the allocation typed leaves to advance, or null when it cannot be read. */
+    private function advanceOf(string $studentId): ?string
+    {
+        $part = self::parsed($this->shares[$studentId] ?? '');
+        if ($part === null) {
+            return null;
+        }
+        $split = [];
+        foreach ($this->split[$studentId] ?? [] as $typed) {
+            $amount = self::parsed($typed);
+            if ($amount === null) {
+                return null;
+            }
+            $split[] = $amount;
+        }
+        $allocated = Money::sum($split);
+
+        return $allocated->compare($part) > 0 ? null : $part->minus($allocated)->format();
+    }
+
+    /** An amount typed, or null when blank or unreadable. */
+    private static function parsed(string $typed): ?Money
+    {
+        $typed = trim($typed);
+        if ($typed === '') {
+            return null;
+        }
+
+        try {
+            return Money::parse($typed);
+        } catch (InvalidAmount) {
+            return null;
+        }
+    }
+}

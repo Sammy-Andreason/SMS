@@ -15,6 +15,7 @@ final readonly class TableView
      * @param  list<SelectFilter>  $filters
      * @param  Closure(Model): list<RowAction>  $actionsFor  the permitted actions that apply to a row
      * @param  string|null  $confirmingWarning  the open dialog's extra warning for its row, already translated
+     * @param  (Closure(Model): ?string)|null  $rowClass  extra classes for a row (a voided one struck through)
      */
     public function __construct(
         public array $columns,
@@ -30,7 +31,14 @@ final readonly class TableView
         public ?RowAction $confirming,
         public ?string $confirmingWarning,
         public int $maxReason,
+        private ?Closure $rowClass = null,
     ) {}
+
+    /** The row's extra classes, or null. */
+    public function rowClass(Model $row): ?string
+    {
+        return $this->rowClass === null ? null : ($this->rowClass)($row);
+    }
 
     /** @return list<RowAction> */
     public function actionsFor(Model $row): array

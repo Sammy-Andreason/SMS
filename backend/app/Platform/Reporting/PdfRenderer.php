@@ -51,36 +51,8 @@ final readonly class PdfRenderer
      */
     public function render(string $view, array $data): string
     {
-        if (! is_string($data['title'] ?? null) || $data['title'] === '') {
-            throw new InvalidArgumentException('A PDF needs its title.');
-        }
-
-        $period = $data['period'] ?? null;
-        if ($period !== null && (! is_string($period) || $period === '')) {
-            throw new InvalidArgumentException('A PDF\'s period, when given, is text.');
-        }
-
-        $paper = $data['paper'] ?? self::PAPERS[0];
-        if (! is_string($paper) || ! in_array($paper, self::PAPERS, true)) {
-            throw new InvalidArgumentException('A PDF is printed on '.implode(' or ', self::PAPERS).', not ['.(is_string($paper) ? $paper : get_debug_type($paper)).'].');
-        }
-
-        $printedBy = $data['printedBy'] ?? null;
-        if (! is_string($printedBy)) {
-            $user = Auth::user();
-            $printedBy = $user instanceof User ? $user->display_name : null;
-        }
-
-        $school = $this->school->require();
-        $at = $this->clock->local($this->clock->now())->format(self::PRINTED_FORMAT);
-
-        $html = view($view, [
-            ...$data,
-            'period' => $period,
-            'school' => $school->name,
-            'logo' => SchoolLogo::dataUri($school),
-            'printed' => $printedBy === null ? __('reports.pdf.printed', ['at' => $at]) : __('reports.pdf.printed_by', ['at' => $at, 'name' => $printedBy]),
-        ])->render();
+        $html = $this->html($view, $data);
+        $paper = self::paper($data);
 
         $options = new Options;
         $options->setIsRemoteEnabled(false);
@@ -99,5 +71,61 @@ final readonly class PdfRenderer
         $canvas->page_text($canvas->get_width() - 110, $canvas->get_height() - 28, __('reports.pdf.page'), $font, 7, [0.4, 0.4, 0.4]);
 
         return (string) $dompdf->output();
+    }
+
+    /**
+     * The document as the HTML dompdf is given: its view with the frame's data (school, logo, the time printed and
+     * who printed it), checked as render() checks it. A document shown as a web page (a receipt not stored yet) is
+     * this, so the page and the PDF never differ in their frame.
+     *
+     * @param  view-string  $view
+     * @param  array<string, mixed>  $data  as render()
+     *
+     * @throws InvalidArgumentException without a title, or with a period or paper that is not one
+     */
+    public function html(string $view, array $data): string
+    {
+        if (! is_string($data['title'] ?? null) || $data['title'] === '') {
+            throw new InvalidArgumentException('A PDF needs its title.');
+        }
+
+        $period = $data['period'] ?? null;
+        if ($period !== null && (! is_string($period) || $period === '')) {
+            throw new InvalidArgumentException('A PDF\'s period, when given, is text.');
+        }
+
+        self::paper($data);
+
+        $printedBy = $data['printedBy'] ?? null;
+        if (! is_string($printedBy)) {
+            $user = Auth::user();
+            $printedBy = $user instanceof User ? $user->display_name : null;
+        }
+
+        $school = $this->school->require();
+        $at = $this->clock->local($this->clock->now())->format(self::PRINTED_FORMAT);
+
+        return view($view, [
+            ...$data,
+            'period' => $period,
+            'school' => $school->name,
+            'logo' => SchoolLogo::dataUri($school),
+            'printed' => $printedBy === null ? __('reports.pdf.printed', ['at' => $at]) : __('reports.pdf.printed_by', ['at' => $at, 'name' => $printedBy]),
+        ])->render();
+    }
+
+    /**
+     * The paper $data asks for (PAPERS; the first by default).
+     *
+     * @param  array<string, mixed>  $data
+     */
+    private static function paper(array $data): string
+    {
+        $paper = $data['paper'] ?? self::PAPERS[0];
+        if (! is_string($paper) || ! in_array($paper, self::PAPERS, true)) {
+            throw new InvalidArgumentException('A PDF is printed on '.implode(' or ', self::PAPERS).', not ['.(is_string($paper) ? $paper : get_debug_type($paper)).'].');
+        }
+
+        return $paper;
     }
 }

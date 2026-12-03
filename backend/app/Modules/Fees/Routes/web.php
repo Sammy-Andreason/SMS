@@ -2,12 +2,14 @@
 
 declare(strict_types=1);
 
+use App\Modules\Fees\Http\PrintReceipt;
 use App\Modules\Fees\Livewire\Approvals;
 use App\Modules\Fees\Livewire\Calendar;
 use App\Modules\Fees\Livewire\Concessions;
 use App\Modules\Fees\Livewire\ConcessionTypes;
 use App\Modules\Fees\Livewire\FeeHeads;
 use App\Modules\Fees\Livewire\FeeSetup;
+use App\Modules\Fees\Livewire\Payments;
 use App\Modules\Fees\Livewire\Schedule;
 use App\Modules\Fees\Livewire\StartFees;
 use App\Modules\Fees\Livewire\StudentFees;
@@ -44,6 +46,17 @@ Route::prefix('fees')->name('fees.')->middleware(['can:fees.enrolment.manage', '
 // One student's fees (People's student page links it, manifest studentLinks).
 Route::prefix('fees')->name('fees.')->middleware(['can:fees.status.view', 'module:fees'])->group(function (): void {
     Route::livewire('/students/{student}', StudentFees::class)->name('students.show');
+
+    // Payments (design 7.1): the list, one payment's receipt, and what prints it (the stored PDF, or the print view
+    // from the rows while none is stored).
+    Route::livewire('/payments', Payments\Index::class)->name('payments');
+    Route::livewire('/payments/{payment}/receipt', Payments\Receipt::class)->name('payments.receipt');
+    Route::get('/payments/{payment}/receipt/print', PrintReceipt::class)->name('payments.print');
+});
+
+// The payment form (design 7.4): the accountant's (fees.payment.record), never support's or a facilitator's.
+Route::prefix('fees')->name('fees.')->middleware(['can:fees.payment.record', 'module:fees'])->group(function (): void {
+    Route::livewire('/payments/record', Payments\Record::class)->name('payments.record');
 });
 
 // Concessions (design 7.1, D11): the list with status, the propose form and the end form (fees.concession.manage).

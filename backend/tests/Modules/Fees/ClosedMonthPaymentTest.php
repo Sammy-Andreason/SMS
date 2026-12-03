@@ -89,3 +89,19 @@ it('a double submit after the month closed still returns the receipt', function 
     expect(app(RecordPayment::class)->handle($in)->id)->toBe($first->id)
         ->and(FeePayment::query()->count())->toBe(1);
 });
+
+it('refuses a date in no month of the books as not yet in them, on the bank\'s date or on today\'s', function (): void {
+    ['pema' => $pema] = FeePayments::school();
+    $s = $pema->student_id;
+    // The books run to December 2027; nobody has made 2028 yet.
+    Carbon::setTestNow('2028-01-02 10:00:00');
+
+    // The bank's date in no month: refused on it, whatever the clerk asks; it is no closed month to post past.
+    expect(refusedWith(fn () => FeePayments::record([[$s, 100]], on: '2028-01-01', ref: 'MB-1')))->toBe('received_on|fees.payment.period_missing')
+        ->and(refusedWith(fn () => FeePayments::record([[$s, 100]], on: '2028-01-01', ref: 'MB-1', postOnToday: true)))->toBe('received_on|fees.payment.period_missing');
+
+    // The bank's month closed and today's not in the books: refused on the entry date, saying so.
+    app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2026-03-01')->sole());
+    expect(refusedWith(fn () => FeePayments::record([[$s, 100]], on: '2026-03-12', ref: 'MB-2', postOnToday: true)))->toBe('entry_date|fees.payment.period_missing')
+        ->and(FeePayment::query()->count())->toBe(0);
+});

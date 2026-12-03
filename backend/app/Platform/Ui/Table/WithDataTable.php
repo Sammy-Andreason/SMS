@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Platform\Ui\Table;
 
 use App\Platform\Audit\AuditReason;
+use App\Platform\Database\Like;
 use App\Platform\Http\FieldError;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
@@ -83,6 +84,12 @@ trait WithDataTable
     protected function rowActions(): array
     {
         return [];
+    }
+
+    /** A row's extra classes (a voided payment struck through), or null for none. */
+    protected function rowClass(Model $row): ?string
+    {
+        return null;
     }
 
     /**
@@ -257,6 +264,7 @@ trait WithDataTable
             confirming: $confirming,
             confirmingWarning: $warning,
             maxReason: self::maxReason(),
+            rowClass: fn (Model $row): ?string => $this->rowClass($row),
         );
     }
 
@@ -281,16 +289,16 @@ trait WithDataTable
      */
     private function applySearch(Builder $query, array $searchable): void
     {
-        $term = mb_substr(trim($this->search), 0, 100);
+        $words = Like::words($this->search);
 
-        if ($term === '' || $searchable === []) {
+        if ($words === [] || $searchable === []) {
             return;
         }
 
-        // Word by word: each word must match some search key ("Pema Dorji" over first and last name), in any order.
-        foreach (preg_split('/\s+/u', $term, -1, PREG_SPLIT_NO_EMPTY) ?: [] as $word) {
-            // Literal: a typed % or _ is not a wildcard (backslash is Postgres's default LIKE escape).
-            $pattern = '%'.str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $word).'%';
+        // Word by word: each word must match some search key ("Pema Dorji" over first and last name), in any order;
+        // a typed % or _ is no wildcard (Like).
+        foreach ($words as $word) {
+            $pattern = Like::containing($word);
 
             $query->where(function (Builder $inner) use ($searchable, $pattern): void {
                 foreach ($searchable as $column) {

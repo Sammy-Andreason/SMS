@@ -73,6 +73,9 @@ final readonly class RecordPayment
     /** A bank date in a closed month, without "post on today's date instead" (D19). */
     public const string PERIOD_CLOSED = 'fees.payment.period_closed';
 
+    /** A date in no month of the books yet: its financial year is not made (C8, C7b review M4). */
+    public const string PERIOD_MISSING = 'fees.payment.period_missing';
+
     /** The index that keeps a bank journal number to one standing payment per receiving account. */
     public const string REFERENCE_INDEX = 'fee_payments_bank_ref_once';
 
@@ -206,8 +209,11 @@ final readonly class RecordPayment
      * year: the bank's date when its month is open; when it is not, today's, if the clerk asked to post on today's date
      * instead (`postOnToday`, the bank's date kept on the receipt and for matching), else refused on the bank's date
      * (`received_on`, `fees.payment.period_closed`). With today's month closed too, lockOpen's own refusal stands
-     * (`entry_date`, `ledger.period_closed`): only reopening a month helps then. A refused lock is a plain read with
-     * no lock taken (PeriodLock), so the transaction carries on.
+     * (`entry_date`, `ledger.period_closed`): only reopening a month helps then. A date in no month of the books (its
+     * financial year not made yet, say 1 January before the new year exists) is no closed month: it is refused as
+     * `fees.payment.period_missing`, on `received_on` for the bank's date and on `entry_date` for today's (the ledger
+     * marks that refusal `noMonth`), and today's date is not offered for it. A refused lock still holds the closed month's row FOR SHARE until the transaction
+     * ends (PeriodLock reads the month FOR SHARE, then checks it is open); the transaction carries on.
      *
      * @return array{CarbonImmutable, string}
      */
@@ -215,13 +221,20 @@ final readonly class RecordPayment
     {
         try {
             return [$payment->receivedOn, $this->periods->lockOpen($payment->receivedOn)];
-        } catch (PostingRefused) {
+        } catch (PostingRefused $refused) {
+            if ($refused->noMonth) {
+                throw new PostingRefused(self::PERIOD_MISSING, 'received_on');
+            }
             if (! $payment->postOnToday) {
                 throw new PostingRefused(self::PERIOD_CLOSED, 'received_on');
             }
             $today = CalendarDay::of($this->clock->today());
 
-            return [$today, $this->periods->lockOpen($today)];
+            try {
+                return [$today, $this->periods->lockOpen($today)];
+            } catch (PostingRefused $closed) {
+                throw $closed->noMonth ? new PostingRefused(self::PERIOD_MISSING, 'entry_date') : $closed;
+            }
         }
     }
 

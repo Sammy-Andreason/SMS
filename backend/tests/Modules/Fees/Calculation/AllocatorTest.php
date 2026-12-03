@@ -16,7 +16,7 @@ use Carbon\CarbonImmutable;
 /** An open charge $id due on $due, of a head at $position, with $ngultrum outstanding. */
 function alOpen(string $id, string $due, int $position, int $ngultrum): OpenCharge
 {
-    return new OpenCharge($id, CarbonImmutable::parse($due), $position, Money::ngultrum($ngultrum));
+    return new OpenCharge($id, CarbonImmutable::parse($due), $position, Money::ngultrum($ngultrum), "Charge {$id}");
 }
 
 /**

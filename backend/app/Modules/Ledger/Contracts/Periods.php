@@ -29,7 +29,8 @@ interface Periods
      * returns its financial year's name. An Action that numbers its own document calls this before it takes that
      * number, so the period is locked before any counter (design 5.5, steps 7 and 8); the Poster takes the same lock.
      * Throws Platform\Database\NotInTransaction outside a transaction, and refuses (`entry_date`,
-     * `ledger.period_closed`) a date whose month is closed or not in the books.
+     * `ledger.period_closed`) a date whose month is closed or not in the books; for one not in the books the refusal's
+     * `noMonth` is true.
      */
     public function lockOpen(CarbonImmutable $date): string;
 }

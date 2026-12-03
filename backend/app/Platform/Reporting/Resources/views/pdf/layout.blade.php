@@ -1,5 +1,6 @@
 {{--
-    Every PDF's frame (PdfRenderer): the school's logo and name, the title, the period (when it has one), the time printed and who
+    Every PDF's frame (PdfRenderer): the school's logo and name (and its address lines, when the document gives
+    `address`, a receipt does), the title, the period (when it has one), the time printed and who
     printed it, at the top of the first page and in a footer on every page. A document view extends it and fills
     `content`. dompdf reads this CSS: keep to CSS 2.1, no flex or grid.
 --}}
@@ -17,7 +18,7 @@
         .school { font-size: 13pt; font-weight: bold; }
         h1 { font-size: 12pt; margin: 2px 0 0 0; }
         .meta { color: #4b5563; font-size: 8pt; }
-        .footer { position: fixed; bottom: -12mm; left: 0; right: 0; font-size: 7pt; color: #6b7280; border-top: 1px solid #d1d5db; padding-top: 3px; }
+        .footer { position: fixed; bottom: -12mm; left: 0; right: 0; font-size: 7pt; color: #6b7280; border-top: 1px solid #d1d5db; padding-top: 3px; padding-right: 80px; }
         table.report { width: 100%; border-collapse: collapse; }
         table.report thead { display: table-header-group; }
         table.report tr { page-break-inside: avoid; }
@@ -38,6 +39,9 @@
             @endif
             <td>
                 <div class="school">{{ $school }}</div>
+                @if (($address ?? []) !== [])
+                    <div class="meta">{{ implode(', ', $address) }}</div>
+                @endif
                 <h1>{{ $title }}</h1>
                 <div class="meta">
                     @if ($period !== null){{ __('reports.pdf.period', ['period' => $period]) }} &middot; @endif{{ $printed }}

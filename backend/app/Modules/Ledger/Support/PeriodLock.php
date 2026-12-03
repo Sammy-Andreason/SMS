@@ -19,7 +19,7 @@ final class PeriodLock
 {
     /**
      * The open month of $date, with its year, held FOR SHARE until the transaction ends. Throws NotInTransaction
-     * (naming $caller) outside one, and refuses (`entry_date`, `ledger.period_closed`) a month closed or missing.
+     * (naming $caller) outside one, and refuses (`entry_date`, `ledger.period_closed`) a month closed or missing (a missing one marked `noMonth`).
      */
     public static function open(CarbonImmutable $date, string $caller): FiscalPeriod
     {
@@ -27,11 +27,21 @@ final class PeriodLock
 
         $period = PeriodQueries::periodOn($date, lock: true);
 
-        return $period?->status === PeriodStatus::Open ? $period : throw self::closed();
+        if ($period === null) {
+            throw self::missing();
+        }
+
+        return $period->status === PeriodStatus::Open ? $period : throw self::closed();
     }
 
     public static function closed(): PostingRefused
     {
         return new PostingRefused('ledger.period_closed', 'entry_date');
+    }
+
+    /** The same refusal for a date in no month of the books, marked so (PostingRefused::$noMonth). */
+    public static function missing(): PostingRefused
+    {
+        return new PostingRefused('ledger.period_closed', 'entry_date', noMonth: true);
     }
 }

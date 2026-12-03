@@ -53,6 +53,8 @@ it('builds navigation only from items the user may see', function (): void {
 });
 
 it('carries each entry\'s label, icon and permission from the manifest', function (): void {
+    // In a school, as every request is: the school admin's Fees entries (fees.status.view) ask whether fees are on.
+    ActsInSchool::as(School::factory()->create());
     $manifests = [...ModuleRegistry::all(), navManifest()];
     $access = new AccessContext('user', [Role::SchoolAdmin], null, [], null, new PermissionRegistry(new ModuleList($manifests)));
     $item = collect((new Navigation(new ModuleList($manifests)))->for($access))->first(fn (NavItem $item): bool => $item->route === 'fixture.things');

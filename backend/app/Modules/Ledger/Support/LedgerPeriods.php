@@ -24,7 +24,7 @@ final readonly class LedgerPeriods implements Periods
 
     public function fiscalYearName(CarbonImmutable $date): string
     {
-        return PeriodQueries::yearOn($date)->name ?? throw PeriodLock::closed();
+        return PeriodQueries::yearOn($date)->name ?? throw PeriodLock::missing();
     }
 
     public function lockOpen(CarbonImmutable $date): string

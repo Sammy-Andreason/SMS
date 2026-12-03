@@ -8,6 +8,7 @@ use App\Modules\Fees\Livewire\Concessions\Form as ConcessionForm;
 use App\Modules\Fees\Livewire\ConcessionTypes\Form as ConcessionTypeForm;
 use App\Modules\Fees\Livewire\FeeHeads\Form as FeeHeadForm;
 use App\Modules\Fees\Livewire\FeeHeads\Index as FeeHeadIndex;
+use App\Modules\Fees\Livewire\Payments\Record as PaymentRecord;
 use App\Modules\Fees\Livewire\Schedule;
 use App\Modules\Fees\Livewire\StartFees;
 use App\Modules\Ledger\Livewire\BooksSetup;
@@ -234,6 +235,7 @@ it('refuses mount and save on every form screen without its permission', functio
         ConcessionEnd::class => 'fees.concession.manage',
         ConcessionForm::class => 'fees.concession.manage',
         FeeHeadForm::class => 'fees.setup.manage',
+        PaymentRecord::class => 'fees.payment.record',
         Schedule::class => 'fees.setup.manage',
         StartFees::class => 'fees.setup.manage',
         BooksSetup::class => 'ledger.setup.manage',

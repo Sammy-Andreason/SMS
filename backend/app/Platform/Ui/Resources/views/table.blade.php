@@ -59,7 +59,7 @@
                 </thead>
                 <tbody>
                     @foreach ($table->rows as $row)
-                        <tr wire:key="row-{{ $row->getKey() }}">
+                        <tr wire:key="row-{{ $row->getKey() }}" @if ($rowClass = $table->rowClass($row)) class="{{ $rowClass }}" @endif>
                             @foreach ($table->columns as $column)
                                 <td>
                                     @if ($tone = $column->tone($row))

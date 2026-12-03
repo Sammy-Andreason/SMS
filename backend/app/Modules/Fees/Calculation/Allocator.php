@@ -53,7 +53,7 @@ final class Allocator
                 $settled[$allocation['chargeId']] = $allocation['amount'];
             }
             $open = array_map(fn (OpenCharge $charge): OpenCharge => isset($settled[$charge->chargeId])
-                ? new OpenCharge($charge->chargeId, $charge->dueOn, $charge->headPosition, $charge->outstanding->minus($settled[$charge->chargeId]))
+                ? new OpenCharge($charge->chargeId, $charge->dueOn, $charge->headPosition, $charge->outstanding->minus($settled[$charge->chargeId]), $charge->description)
                 : $charge, $open);
         }
 

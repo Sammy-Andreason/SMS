@@ -18,12 +18,16 @@ trait HandlesFieldErrors
     /** Where the last handleFieldErrors() showed its refusal (a field, or `formError`); null when it was not refused. */
     protected ?string $refusedField = null;
 
+    /** The message key of the last handleFieldErrors() refusal; null when it was not refused. */
+    protected ?string $refusedKey = null;
+
     /**
      * Runs the Action. Its FieldError becomes an error on `{$prefix}{field}`, the field in camelCase (`staff_no` is
      * `staffNo`) unless $fields renames it, and the result is null. When the screen has no such property (the
      * Action names a field this form does not show), the message goes to the form itself (`formError`, which
      * `<x-ui::form>` shows above its submit bar), so a refusal is never invisible. The browser is then asked to
-     * focus the first invalid field (`ui-form-invalid`), and $refusedField names where the error went.
+     * focus the first invalid field (`ui-form-invalid`), and $refusedField names where the error went ($refusedKey its
+     * message key).
      *
      * @template TResult
      *
@@ -36,6 +40,7 @@ trait HandlesFieldErrors
         // Livewire keeps the error bag between updates: an earlier refusal must not stay beside (or after) this one.
         $this->resetErrorBag();
         $this->refusedField = null;
+        $this->refusedKey = null;
 
         try {
             return $action();
@@ -43,6 +48,7 @@ trait HandlesFieldErrors
             $fields = $fields instanceof Closure ? $fields() : $fields;
             $target = $prefix.($fields[$e->field] ?? Str::camel($e->field));
             $this->refusedField = $this->hasFormField($target) ? $target : 'formError';
+            $this->refusedKey = $e->messageKey;
 
             $this->addError($this->refusedField, $e->message());
             $this->dispatch('ui-form-invalid');

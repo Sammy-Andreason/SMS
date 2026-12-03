@@ -66,17 +66,29 @@ final class Outstanding
         $rows = DB::query()->fromSub(
             self::owed($studentIds)->whereIn('fee_charges.student_id', $studentIds)->join('fee_heads', 'fee_heads.id', '=', 'fee_charges.fee_head_id')
                 ->when($issuedBy, fn (Builder $charges, CarbonImmutable $day) => $charges->where('fee_charges.issued_on', '<=', $day->toDateString()))
-                ->addSelect('fee_charges.id', 'fee_charges.student_id', 'fee_charges.due_on', 'fee_heads.position'),
+                ->addSelect('fee_charges.id', 'fee_charges.student_id', 'fee_charges.due_on', 'fee_charges.description', 'fee_heads.position'),
             'o',
         )->where('owed', '>', 0)->orderBy('id')->get();
 
         $open = [];
         foreach ($rows as $row) {
-            /** @var object{id: string, student_id: string, due_on: string, position: int|string, owed: int|string} $row */
-            $open[$row->student_id][] = new OpenCharge($row->id, CarbonImmutable::parse($row->due_on), (int) $row->position, Money::chhetrum((int) $row->owed));
+            /** @var object{id: string, student_id: string, due_on: string, description: string, position: int|string, owed: int|string} $row */
+            $open[$row->student_id][] = new OpenCharge($row->id, CarbonImmutable::parse($row->due_on), (int) $row->position, Money::chhetrum((int) $row->owed), $row->description);
         }
 
         return $open;
+    }
+
+    /**
+     * What each student of $open (openCharges()) owes over those charges, by student id: the one sum the payment form
+     * and the receipt show.
+     *
+     * @param  array<string, list<OpenCharge>>  $open
+     * @return array<string, Money>
+     */
+    public static function totals(array $open): array
+    {
+        return array_map(fn (array $charges): Money => Money::sum(array_map(fn (OpenCharge $charge): Money => $charge->outstanding, $charges)), $open);
     }
 
     /**

@@ -46,4 +46,21 @@ enum PaymentMethod: string
     {
         return $this !== self::Opening;
     }
+
+    /**
+     * The methods as a picker or filter offers them, labelled: every one, or ($receivedOnly) those a clerk records by.
+     *
+     * @return array<string, string> value => label
+     */
+    public static function options(bool $receivedOnly = false): array
+    {
+        $options = [];
+        foreach (self::cases() as $method) {
+            if (! $receivedOnly || $method->isReceived()) {
+                $options[$method->value] = (string) __('fees.payment.method.'.$method->value);
+            }
+        }
+
+        return $options;
+    }
 }
