@@ -10,15 +10,20 @@ use App\Modules\Fees\Actions\PublishSchedule;
 use App\Modules\Fees\Actions\ReissueCancelledMonths;
 use App\Modules\Fees\Actions\RejectAdjustmentRequest;
 use App\Modules\Fees\Actions\RejectRefund;
+use App\Modules\Fees\Actions\ReleaseAllocation;
 use App\Modules\Fees\Actions\SetFeePlan;
+use App\Modules\Fees\Actions\SettleAwayMonths;
 use App\Modules\Fees\Actions\SettleLeaver;
+use App\Modules\Fees\Actions\VoidRefund;
 use App\Modules\Fees\AdjustmentKind;
 use App\Modules\Fees\Calculation\CancellationStep;
 use App\Modules\Fees\Calculation\LeaverCancellation;
 use App\Modules\Fees\CancellationStepKind;
 use App\Modules\Fees\FeePlan;
 use App\Modules\Fees\Livewire\NeedsAttention;
+use App\Modules\Fees\Livewire\StudentFees;
 use App\Modules\Fees\Models\FeeAdjustmentRequest;
+use App\Modules\Fees\Models\FeeAllocation;
 use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeeChargeAdjustment;
 use App\Modules\Fees\Models\FeeClassAcceptance;
@@ -61,6 +66,7 @@ use Tests\Support\FeeDues;
 use Tests\Support\FeeEnrolments;
 use Tests\Support\FeePayments;
 use Tests\Support\FeeRefunds;
+use Tests\Support\LockOrder;
 
 /*
  * The Needs attention worklist (design 4.3, 7.1): leavers to settle, re-admitted students to re-issue, class
@@ -85,6 +91,7 @@ function naPage(string $tab): Testable
 {
     return Livewire::test(match ($tab) {
         'readmitted' => NeedsAttention\Readmitted::class,
+        'away' => NeedsAttention\Away::class,
         'class' => NeedsAttention\ClassCorrections::class,
         'plan' => NeedsAttention\DefaultPlans::class,
         'advance' => NeedsAttention\Advance::class,
@@ -706,4 +713,267 @@ it('carries a percentage concession onto a dearer difference, never a fixed one 
     // Nu. 1,000 a month off at V's price is Nu. 1,000 off at VI's too: the difference carries none.
     $difference = FeeCharge::query()->where('source', 'ad_hoc')->sole();
     expect(Outstanding::ofCharge($difference)->format())->toBe('Nu. 8,000.00');
+});
+
+it('lists advance freed by a refund voided or an allocation released, and the student page offers to apply it (carry 3)', function (): void {
+    ['school' => $school, 'accountant' => $accountant, 'principal' => $principal, 'pema' => $pema] = FeeCancellations::school();
+    FeeDues::generate($pema, '2026-03-01');
+    // Nu. 28,000 on 12 March: March, and Nu. 14,000 held, all of it asked back; April is charged and gets none of it.
+    $payment = FeePayments::record([[$pema->student_id, 28_000]]);
+    $refund = FeeRefunds::approve($school, FeeRefunds::request($payment->lines()->sole(), 14_000), $principal, $accountant);
+    FeeDues::generate($pema, '2026-04-01');
+    $student = Student::query()->findOrFail($pema->student_id);
+    expect(Worklist::advance())->toBe([]);
+    Livewire::test(StudentFees::class, ['student' => $student])->assertDontSee(__('fees.attention.apply'));
+
+    // The approved refund is voided before it is paid: the advance is free again, and nothing applies it by itself.
+    app(VoidRefund::class)->handle($refund, 'The family will keep it for April');
+    expect(array_map(fn (Money $held): string => $held->format(), Worklist::advance()))->toBe([$pema->student_id => 'Nu. 14,000.00']);
+
+    // The page says so and applies it, as Needs attention would.
+    $page = Livewire::test(StudentFees::class, ['student' => $student])
+        ->assertSee(__('fees.student.advance_could_apply', ['amount' => 'Nu. 14,000.00']));
+    $page->call('applyAdvance');
+    $page->assertHasNoErrors();
+    $page->assertSee(__('fees.attention.advance_applied', ['count' => 1]))
+        ->assertDontSee(__('fees.student.advance_could_apply', ['amount' => 'Nu. 14,000.00']));
+    expect(Worklist::advance())->toBe([]);
+
+    // April's allocation released: the money is advance again, April owed again, and both say so.
+    $april = FeeAllocation::query()->where('at_receipt', false)->sole();
+    app(ReleaseAllocation::class)->handle($april, 'Applied to the wrong month');
+    expect(array_keys(Worklist::advance()))->toBe([$pema->student_id]);
+    Livewire::test(StudentFees::class, ['student' => $student])->assertSee(__('fees.attention.apply'));
+
+    // Without fees.charge.adjust the page shows the advance but offers no Apply, and refuses it.
+    ActsInSchool::signedIn($school, $principal);
+    Livewire::test(StudentFees::class, ['student' => $student])->assertDontSee(__('fees.attention.apply'))->call('applyAdvance')->assertForbidden();
+});
+
+it('the accountant\'s home shows how many rows each Needs attention tab lists (C11 carry)', function (): void {
+    ['school' => $school, 'accountant' => $accountant, 'pema' => $pema] = FeeCancellations::school();
+    FeeDues::generate($pema, '2026-03-01');
+    FeePayments::record([[$pema->student_id, 28_000]]);
+    // Pema is still on the default plan; nothing else is listed.
+    expect(Worklist::counts())->toBe(['leavers' => 0, 'away' => 0, 'readmitted' => 0, 'class' => 0, 'plan' => 1, 'advance' => 0]);
+    ActsInSchool::none();
+
+    http()->actingAs($accountant, 'web')->get("/s/{$school->slug}")->assertOk()
+        ->assertSee(__('fees.attention.home.title'))
+        ->assertSeeInOrder([__('fees.attention.home.leavers'), '0', __('fees.attention.home.plan'), '1'])
+        ->assertSee(route('fees.attention.plan', ['school' => $school]), false);
+
+    // The principal does not work the list: no card.
+    $principal = ActsInSchool::userWithRole($school, Role::Principal);
+    ActsInSchool::none();
+    http()->actingAs($principal, 'web')->get("/s/{$school->slug}")->assertOk()->assertDontSee(__('fees.attention.home.title'));
+});
+
+it('says in the confirm dialog that undoing a dearer correction cancels on the charge itself and may need the principal (C11 re-review Q3)', function (): void {
+    ['enrolments' => ['Pema' => $pema], 'sections' => $sections, 'second' => $second] = naCorrectedToSix();
+    $line = __('fees.attention.correct_undo_warning');
+
+    // A charge with no dearer correction standing: the dialog says nothing of it.
+    $first = naTuition($pema, '2026-03-01');
+    naPage('class')->call('askRowAction', 'correct', $first->id)->assertDontSee($line);
+
+    // Back in V after a dearer correction: correcting again cancels on the half-year itself.
+    app(ChangeClass::class)->handle(Enrolment::query()->findOrFail($pema->id), $sections['V']);
+    naPage('class')->call('askRowAction', 'correct', $second->id)->assertSee($line);
+});
+
+it('settles a leaver after a cheaper correction counting its cancellation only against the months it took (C11 re-review Q2)', function (): void {
+    // Pema, enrolled in VI and moved to V: her half-year from September is Nu. 96,000 at VI's price; corrected on 15
+    // November, Nu. 8,000 comes off November to February (Nu. 2,000 a month), at once (issued today, unpaid).
+    ['enrolments' => ['Pema' => $pema]] = naClassMoved(['Pema' => 'VI']);
+    $second = naTuition($pema, '2026-09-01');
+    $correction = app(CorrectClassPrice::class)->handle($second, 'In V since the start');
+    expect([$correction->fee_charge_adjustment_id !== null, $correction->months_from?->toDateString(), Outstanding::ofCharge($second)->format()])->toBe([true, '2026-11-01', 'Nu. 88,000.00']);
+
+    // She leaves in January: February goes at its price now, Nu. 14,000 (not Nu. 8,000, as if the correction's
+    // Nu. 8,000 had all come off February).
+    Carbon::setTestNow('2027-01-20 10:00:00');
+    app(SaveStudent::class)->handle(['status' => 'left', 'left_on' => '2027-01-20'], Student::query()->findOrFail($pema->student_id));
+    app(SettleLeaver::class)->handle(FeeEnrolment::query()->where('enrolment_id', $pema->id)->sole(), 'Left in January');
+    $request = FeeAdjustmentRequest::query()->where('status', 'submitted')->sole();
+    expect([$request->fee_charge_id, $request->amount->format(), $request->leaving_from?->toDateString()])->toBe([$second->id, 'Nu. 14,000.00', '2027-02-01']);
+});
+
+it('corrects the price only for the months not cancelled: a half-year with January and February cancelled by hand (C11 re-review Q1)', function (): void {
+    // Pema, enrolled in V and moved to VI: her half-year from September is Nu. 84,000 at V's price. January and
+    // February are cancelled by hand (Nu. 28,000). Corrected on 15 November: only November and December are still
+    // charged, so VI's Nu. 2,000 a month more for them, Nu. 4,000 (not Nu. 8,000 for November to February).
+    ['enrolments' => ['Pema' => $pema]] = naClassMoved(['Pema' => 'V']);
+    $second = naTuition($pema, '2026-09-01');
+    app(CancelCharge::class)->handle($second, null, CarbonImmutable::parse('2027-01-01'), 'Away in January and February');
+    expect(Outstanding::ofCharge($second)->format())->toBe('Nu. 56,000.00');
+
+    app(CorrectClassPrice::class)->handle($second, 'Was in VI');
+    $difference = FeeCharge::query()->where('enrolment_id', $pema->id)->where('source', 'ad_hoc')->sole();
+    expect([$difference->amount->format(), $difference->covers_from?->toDateString()])->toBe(['Nu. 4,000.00', '2026-11-01']);
+});
+
+it('corrects the price for what a cancellation by amount leaves of each month, and for months all cancelled not at all (C11 re-review Q1)', function (): void {
+    // Nu. 21,000 off the half-year by hand, months unknown: spread over its six months (Nu. 3,500 each), so each of
+    // November to February is charged Nu. 10,500 of V's 14,000: VI's price on what is left, Nu. 1,500 more each.
+    ['enrolments' => ['Pema' => $pema, 'Karma' => $karma]] = naClassMoved(['Pema' => 'V', 'Karma' => 'V']);
+    $second = naTuition($pema, '2026-09-01');
+    app(CancelCharge::class)->handle($second, Money::ngultrum(21_000), null, 'Agreed with the family');
+    app(CorrectClassPrice::class)->handle($second, 'Was in VI');
+    expect(FeeCharge::query()->where('enrolment_id', $pema->id)->where('source', 'ad_hoc')->sole()->amount->format())->toBe('Nu. 6,000.00');
+
+    // Karma's half-year, all of it cancelled by hand from November: nothing is left to correct.
+    $karmas = naTuition($karma, '2026-09-01');
+    app(CancelCharge::class)->handle($karmas, null, CarbonImmutable::parse('2026-11-01'), 'Away from November');
+    expect(refusedWith(fn () => app(CorrectClassPrice::class)->handle($karmas, 'Was in VI')))->toBe('charge|fees.class_price.no_difference');
+});
+
+/**
+ * The worklist's months away as [left, from, back] for each gap, by fee enrolment.
+ *
+ * @return array<string, list<array{string, string, string}>>
+ */
+function naAway(): array
+{
+    return array_map(fn (array $gaps): array => array_map(fn (array $m): array => [$m['left']->toDateString(), $m['from']->toDateString(), $m['back']->toDateString()], $gaps), Worklist::away());
+}
+
+/** $pema leaves on $leftOn and comes back on $back into her first section, never settled (C11 M6). */
+function naBackUnsettled(Enrolment $pema, string $leftOn, string $back): FeeEnrolment
+{
+    $student = Student::query()->findOrFail($pema->student_id);
+    $section = naSection($pema);
+    app(SaveStudent::class)->handle(['status' => 'left', 'left_on' => $leftOn], $student);
+    app(ReadmitStudent::class)->handle($student->refresh(), $section, CarbonImmutable::parse($back));
+
+    return FeeEnrolment::query()->where('enrolment_id', $pema->id)->sole();
+}
+
+it('lists a student re-admitted before being settled and settles the months away (C11 M6)', function (): void {
+    ['pema' => $pema] = FeeCancellations::school();
+    FeeDues::generate($pema, '2026-11-01');
+    // Left on 30 April, back on 3 August, never settled: May, June and July are still charged.
+    $fe = naBackUnsettled($pema, '2026-04-30', '2026-08-03');
+    expect(naAway())->toBe([$fe->id => [['2026-04-30', '2026-05-01', '2026-08-01']]])
+        ->and(Worklist::readmitted())->toBe([])
+        ->and(Worklist::counts()['away'])->toBe(1);
+
+    $page = naPage('away')->assertSee('Pema Dorji')->assertSee('May 2026');
+    $page->call('runRowAction', 'settle_away', $fe->id, 'Away from May to July');
+    $page->assertHasNoErrors();
+    $page->assertSee(__('fees.attention.away_settled', ['count' => 3]));
+
+    // May, June and July cancelled at once (unpaid, in their issue month), each marked as months away.
+    foreach (['2026-05-01', '2026-06-01', '2026-07-01'] as $month) {
+        $charge = naTuition($pema, $month);
+        $mark = FeeChargeAdjustment::query()->where('fee_charge_id', $charge->id)->sole();
+        expect([Outstanding::ofCharge($charge)->format(), $mark->leaving_from?->toDateString(), $mark->leaving_to?->toDateString(), $mark->left_on?->toDateString()])
+            ->toBe(['Nu. 0.00', $month, $month, '2026-04-30']);
+    }
+    expect(Outstanding::ofCharge(naTuition($pema, '2026-08-01'))->format())->toBe('Nu. 14,000.00')
+        ->and(Worklist::away())->toBe([])
+        ->and(Worklist::readmitted())->toBe([])
+        ->and(AuditEvent::query()->where('action', SettleAwayMonths::AUDIT)->sole()->after)->toMatchArray(['away' => [['left_on' => '2026-04-30', 'from' => '2026-05-01', 'back' => '2026-08-01']], 'cancelled' => 3, 'requested' => 0]);
+
+    // A second click finds nothing more to settle.
+    expect(app(SettleAwayMonths::class)->handle($fe, 'Again'))->toBe(0);
+});
+
+it('settles the months away through the principal where needed, and the approved mark is never offered for re-issue (C11 M6)', function (): void {
+    ['school' => $school, 'accountant' => $accountant, 'principal' => $principal, 'pema' => $pema] = FeeCancellations::school();
+    app(SetFeePlan::class)->handle($pema, FeePlan::HalfYearly, CarbonImmutable::parse('2026-03-01'));
+    FeeDues::generate($pema, '2026-11-01');
+    // March's Nu. 14,000 paid on the first half-year: part paid, so its cancellation waits for the principal; the
+    // second half-year, unpaid and issued this month, is cancelled at once.
+    FeePayments::record([[$pema->student_id, 14_000]]);
+    $fe = naBackUnsettled($pema, '2026-04-30', '2026-10-05');
+    expect(array_keys(Worklist::away()))->toBe([$fe->id]);
+
+    expect(app(SettleAwayMonths::class)->handle($fe, 'Away from May to September'))->toBe(2);
+    $request = FeeAdjustmentRequest::query()->where('status', 'submitted')->sole();
+    // March to August: May to August, Nu. 56,000 (waiting); September to February: September, Nu. 14,000 (at once).
+    expect([$request->amount->format(), $request->leaving_from?->toDateString(), $request->leaving_to?->toDateString(), $request->left_on?->toDateString()])->toBe(['Nu. 56,000.00', '2026-05-01', '2026-08-01', '2026-04-30'])
+        // A request waiting: not listed again meanwhile, and a second click asks nothing more.
+        ->and(Worklist::away())->toBe([])
+        ->and(app(SettleAwayMonths::class)->handle($fe, 'Again'))->toBe(0);
+
+    FeeCancellations::approve($school, $request, $principal, $accountant);
+    $marks = FeeChargeAdjustment::query()->whereNotNull('leaving_from')->orderBy('amount')->get();
+    expect($marks->map(fn (FeeChargeAdjustment $m): array => [$m->amount->format(), $m->leaving_from?->toDateString(), $m->leaving_to?->toDateString()])->all())
+        ->toBe([['Nu. 14,000.00', '2026-09-01', '2026-09-01'], ['Nu. 56,000.00', '2026-05-01', '2026-08-01']])
+        ->and(Outstanding::ofCharge(naTuition($pema, '2026-03-01'))->format())->toBe('Nu. 14,000.00')
+        ->and(Worklist::away())->toBe([])
+        ->and(Worklist::readmitted())->toBe([]);
+});
+
+it('refuses to settle months away for a student never away (C11 M6)', function (): void {
+    ['school' => $school, 'pema' => $pema] = FeeCancellations::school();
+    FeeDues::generate($pema, '2026-11-01');
+    $fe = FeeEnrolment::query()->where('enrolment_id', $pema->id)->sole();
+
+    expect(refusedWith(fn () => app(SettleAwayMonths::class)->handle($fe, 'Never away')))->toBe('enrolment|fees.away.none')
+        ->and(refusedWith(fn () => app(SettleAwayMonths::class)->handle($fe, ' ')))->toBe('reason|fees.away.reason_required');
+
+    ActsInSchool::signedIn($school, ActsInSchool::userWithRole($school, Role::Facilitator));
+    expect(fn () => app(SettleAwayMonths::class)->handle($fe, 'No'))->toThrow(AuthorizationException::class);
+});
+
+it('settles the months away in the settlement\'s lock order (C11 M6, plan Global Constraints)', function (): void {
+    ['pema' => $pema] = FeeCancellations::school();
+    FeeDues::generate($pema, '2026-11-01');
+    $fe = naBackUnsettled($pema, '2026-04-30', '2026-08-03');
+
+    $locks = LockOrder::record(fn () => app(SettleAwayMonths::class)->handle($fe, 'Away from May to July'));
+
+    // As SettleLeaver: the student, the People enrolment, every fee enrolment, then the month; nothing paid moves.
+    expect(array_slice($locks, 0, 4))->toBe(['students key share', 'enrolments share', 'fee_enrolments update', 'fiscal_periods share']);
+});
+
+it('lists and settles the months away of a student who came back and left again before being settled (C12 review M4)', function (): void {
+    ['pema' => $pema] = FeeCancellations::school();
+    FeeDues::generate($pema, '2026-11-01');
+    // Away May to July, back in August, then left again at the end of September: the earlier gap is still charged.
+    $fe = naBackUnsettled($pema, '2026-04-30', '2026-08-03');
+    app(SaveStudent::class)->handle(['status' => 'left', 'left_on' => '2026-09-30'], Student::query()->findOrFail($pema->student_id));
+    expect(naAway())->toBe([$fe->id => [['2026-04-30', '2026-05-01', '2026-08-01']]]);
+
+    // Settling the leaving takes October on; settling the months away takes May to July.
+    app(SettleLeaver::class)->handle($fe, 'Left again');
+    expect(app(SettleAwayMonths::class)->handle($fe, 'Away from May to July'))->toBe(3)
+        ->and(naAway())->toBe([])
+        ->and(array_map(fn (string $month): string => Outstanding::ofCharge(naTuition($pema, $month))->format(), ['2026-05-01', '2026-08-01', '2026-09-01', '2026-10-01']))
+        ->toBe(['Nu. 0.00', 'Nu. 14,000.00', 'Nu. 14,000.00', 'Nu. 0.00']);
+});
+
+it('reads every gap: two times away, each settled (C12 review M4)', function (): void {
+    ['pema' => $pema] = FeeCancellations::school();
+    FeeDues::generate($pema, '2026-11-01');
+    $fe = naBackUnsettled($pema, '2026-03-31', '2026-05-04');
+    naBackUnsettled($pema, '2026-06-30', '2026-09-01');
+    expect(naAway())->toBe([$fe->id => [['2026-03-31', '2026-04-01', '2026-05-01'], ['2026-06-30', '2026-07-01', '2026-09-01']]]);
+
+    expect(app(SettleAwayMonths::class)->handle($fe, 'Away twice'))->toBe(3)
+        ->and(naAway())->toBe([]);
+});
+
+it('settles the months away of a half-year with a concession and money paid, and it drops off the list (C12 review I1)', function (): void {
+    ['school' => $school, 'accountant' => $accountant, 'principal' => $principal, 'pema' => $pema] = FeeCancellations::school();
+    FeeConcessions::approve($school, FeeConcessions::propose($pema, '0.50'), $principal, $accountant);
+    // Setting the plan charges both half-years at once (SetFeePlan's own run), the concession with them.
+    app(SetFeePlan::class)->handle($pema, FeePlan::HalfYearly, CarbonImmutable::parse('2026-03-01'));
+    $first = naTuition($pema, '2026-03-01');
+    // March to August, Nu. 84,000 less half: Nu. 42,000 owed, Nu. 35,000 of it paid (Nu. 7,000 owed). Away May and
+    // June: only the gross whose net is the Nu. 7,000 owed may go (Nu. 14,000); more would release money paid.
+    FeePayments::record([[$pema->student_id, 35_000]]);
+    $fe = naBackUnsettled($pema, '2026-04-30', '2026-07-01');
+    expect(array_keys(Worklist::away()))->toBe([$fe->id]);
+
+    app(SettleAwayMonths::class)->handle($fe, 'Away May and June');
+    $request = FeeAdjustmentRequest::query()->where('fee_charge_id', $first->id)->where('status', 'submitted')->sole();
+    expect($request->amount->format())->toBe('Nu. 14,000.00');
+    // The principal can approve it (it releases nothing paid), and the student is no longer listed.
+    FeeCancellations::approve($school, $request, $principal, $accountant);
+    expect($request->refresh()->status->value)->toBe('approved')
+        ->and(Outstanding::ofCharge($first)->format())->toBe('Nu. 0.00')
+        ->and(Worklist::away())->toBe([]);
 });

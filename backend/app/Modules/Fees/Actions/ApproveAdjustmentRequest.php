@@ -10,7 +10,7 @@ use App\Modules\Fees\Calculation\CancellationPlan;
 use App\Modules\Fees\Calculation\CancellationStep;
 use App\Modules\Fees\CancellationStepKind;
 use App\Modules\Fees\Models\FeeAdjustmentRequest;
-use App\Modules\Fees\Queries\ChargeState;
+use App\Modules\Fees\Queries\ChargeFactsReader;
 use App\Platform\Approvals\ApprovalDecision;
 use App\Platform\Approvals\ApprovalGuard;
 use App\Platform\Database\Transactions;
@@ -31,7 +31,7 @@ use InvalidArgumentException;
  *   and written again, P4, the money put back), refused as stale (`decision`, `fees.adjustment.stale`) when it no
  *   longer fits the charge (its gross no longer open, or the charge part cancelled since a by-month request), or when a
  *   leaver's settlement would now release money paid since it was asked for (D22; C11 fix round 1); the settlement's
- *   mark (`leaving_from`) goes onto the adjustment; `fees.charge.cancelled`;
+ *   mark (`leaving_from`, and `leaving_to` for a returned student's months away, C11 M6) goes onto the adjustment; `fees.charge.cancelled`;
  * - a write-off by WriteOffCharge (stale when more than is owed now); `fees.writeoff.approved`.
  *
  * Lock order (design 5.5): the student FOR KEY SHARE, the student's fee enrolments FOR UPDATE, the request FOR UPDATE,
@@ -59,7 +59,7 @@ final readonly class ApproveAdjustmentRequest
             // A leaver's settlement by amount writes its concessions again by share, as it was worked out (C11 fix round 1).
             $settlement = $locked->leaving_from;
             try {
-                $steps = CancellationPlan::forRequest(ChargeState::facts($locked->charge), $locked->amount, $locked->months_from, byShare: $settlement !== null && $locked->months_from === null);
+                $steps = CancellationPlan::forRequest(ChargeFactsReader::facts($locked->charge), $locked->amount, $locked->months_from, byShare: $settlement !== null && $locked->months_from === null);
             } catch (InvalidArgumentException) {
                 throw new FieldError('decision', 'fees.adjustment.stale');
             }
@@ -68,7 +68,11 @@ final readonly class ApproveAdjustmentRequest
             if ($settlement !== null && array_filter($steps, fn (CancellationStep $step): bool => $step->kind === CancellationStepKind::Release) !== []) {
                 throw new FieldError('decision', 'fees.adjustment.stale');
             }
-            $this->cancel->apply($locked->charge, $steps, $locked->reason, $userId, null, $locked, $locked->months_from, $settlement === null ? null : [$settlement], $locked->left_on);
+            $this->cancel->apply($locked->charge, $steps, $locked->reason, $userId, null, $locked, $locked->months_from, match (true) {
+                $settlement === null => null,
+                $locked->leaving_to === null => [$settlement],
+                default => [$settlement, $locked->leaving_to],
+            }, $locked->left_on);
 
             return $locked;
         });

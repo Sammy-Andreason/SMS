@@ -12,7 +12,8 @@ use Carbon\CarbonImmutable;
 
 /**
  * A charge as it is now, for a cancellation plan (design 3.6, 4.4): its head and basis, its gross amount, the months
- * it covers and counts (none for a charge with no months), the day it was issued; what reduces it now: its
+ * it covers and counts (none for a charge with no months), the day it was issued and the day it is due (C12: its status
+ * words, ChargeStatus); what reduces it now: its
  * adjustments in force and its allocations in force (the allocations in the order a cancellation releases them, the
  * caller's: newest first); the concessions its concession adjustments applied, by id, as generation reads them; and
  * the school's rounding (`fees.rounding`), which a concession written again for the months kept is rounded by.
@@ -32,6 +33,8 @@ final readonly class ChargeFacts
     public ?CarbonImmutable $coversTo;
 
     public CarbonImmutable $issuedOn;
+
+    public CarbonImmutable $dueOn;
 
     /** @var list<InForceAdjustment> */
     public array $adjustments;
@@ -59,6 +62,7 @@ final readonly class ChargeFacts
         ?CarbonImmutable $coversFrom,
         ?CarbonImmutable $coversTo,
         CarbonImmutable $issuedOn,
+        CarbonImmutable $dueOn,
         array $adjustments,
         array $allocations,
         array $concessions,
@@ -71,9 +75,16 @@ final readonly class ChargeFacts
         $this->coversFrom = CalendarDay::orNull($coversFrom);
         $this->coversTo = CalendarDay::orNull($coversTo);
         $this->issuedOn = CalendarDay::of($issuedOn);
+        $this->dueOn = CalendarDay::of($dueOn);
         $this->adjustments = $adjustments;
         $this->allocations = $allocations;
         $this->concessions = $concessions;
         $this->rounding = $rounding;
+    }
+
+    /** What is paid on it: its allocations in force, summed (simplify C12 #2: the one sum ChargeStatus and LeaverSettlement read). */
+    public function paid(): Money
+    {
+        return Money::sum(array_map(fn (InForceAllocation $allocation): Money => $allocation->amount, $this->allocations));
     }
 }

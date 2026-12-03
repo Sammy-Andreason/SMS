@@ -1,4 +1,23 @@
+{{-- The school's home: the cards of the modules on that the viewer may see (HomeCards), or a placeholder while none. --}}
 <div class="flex flex-col gap-5">
     <x-ui::page-header :eyebrow="__('ui.home.eyebrow')" :title="$school->name" :subtitle="__('ui.home.subtitle')" />
-    <x-ui::empty-state :title="__('ui.home.empty_title')" :body="__('ui.home.empty_body')" />
+    @if ($cards === [])
+        <x-ui::empty-state :title="__('ui.home.empty_title')" :body="__('ui.home.empty_body')" />
+    @else
+        <div class="grid gap-4 md:grid-cols-2">
+            @foreach ($cards as $card)
+                <section class="ui-panel flex flex-col gap-2" aria-label="{{ $card['title'] }}">
+                    <h2 class="m-0 text-[18px]">{{ $card['title'] }}</h2>
+                    <ul class="m-0 flex list-none flex-col gap-1 p-0">
+                        @foreach ($card['items'] as $item)
+                            <li class="flex items-center justify-between gap-3">
+                                <a href="{{ $item['url'] }}">{{ $item['label'] }}</a>
+                                <span @class(['ui-pill', 'ui-pill-warn' => $item['count'] > 0, 'ui-pill-mute' => $item['count'] === 0])>{{ $item['count'] }}</span>
+                            </li>
+                        @endforeach
+                    </ul>
+                </section>
+            @endforeach
+        </div>
+    @endif
 </div>

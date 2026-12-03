@@ -42,6 +42,9 @@ final class Outstanding
     /** What a payment line still holds, over advanceLines(): its amount less its allocations in force and its refunds counted. */
     private const string HELD = 'fee_payment_lines.amount - coalesce(p.allocated, 0) - coalesce(r.refunded, 0)';
 
+    /** What is owed on a charge, over chargeFigures(): its amount less its adjustments in force by kind and its allocations in force. */
+    private const string OWED = '(fee_charges.amount - coalesce(a.conceded, 0) - coalesce(a.cancelled, 0) - coalesce(a.written_off, 0) - coalesce(p.allocated, 0))';
+
     /**
      * What is owed on each of $charges (already loaded), by charge id, in one read.
      *
@@ -164,11 +167,21 @@ final class Outstanding
      */
     public static function advancePerStudent(?array $refunds = null): array
     {
-        $rows = self::advanceLines(null, $refunds ?? RefundStatus::holding())
-            ->selectRaw('fee_payment_lines.student_id, sum('.self::HELD.')::bigint as amount')
-            ->groupBy('fee_payment_lines.student_id')->toBase()->get();
+        return self::nonZero(self::advanceByStudent($refunds ?? RefundStatus::holding())->toBase()->get());
+    }
 
-        return self::nonZero($rows);
+    /**
+     * advancePerStudent()'s statement, for a caller to join (`student_id`, `amount`; C12's fee status): what each
+     * student's lines of payments that stand hold, less their refunds of $refunds.
+     *
+     * @param  list<RefundStatus>  $refunds
+     * @return Builder<FeePaymentLine>
+     */
+    public static function advanceByStudent(array $refunds): Builder
+    {
+        return self::advanceLines(null, $refunds)
+            ->selectRaw('fee_payment_lines.student_id, sum('.self::HELD.')::bigint as amount')
+            ->groupBy('fee_payment_lines.student_id');
     }
 
     /**
@@ -291,6 +304,52 @@ final class Outstanding
         return FeeCharge::query()->leftJoinSub($adjusted, 'a', 'a.fee_charge_id', '=', 'fee_charges.id')
             ->leftJoinSub($allocated, 'p', 'p.fee_charge_id', '=', 'fee_charges.id')
             ->selectRaw('(fee_charges.amount - coalesce(a.adjusted, 0) - coalesce(p.allocated, 0))::bigint as owed');
+    }
+
+    /**
+     * The charges $charges selects (a FeeCharge builder of `fee_charges.id`), each with what is in force on it by kind
+     * (`conceded`, `cancelled`, `written_off`), what is paid (`allocated`) and what is owed (`owed`): owed()'s statement
+     * with the kinds apart (simplify C12 #1: fee status reads it, the in-force rule stays written once). The sums are
+     * over those charges only. The caller adds its columns.
+     *
+     * @param  Builder<FeeCharge>  $charges
+     * @return Builder<FeeCharge>
+     */
+    public static function chargeFigures(Builder $charges): Builder
+    {
+        $kinds = [AdjustmentKind::Concession->value, AdjustmentKind::Cancellation->value, AdjustmentKind::WriteOff->value];
+        $adjusted = self::inForce()->whereIn('fee_charge_adjustments.fee_charge_id', (clone $charges))
+            ->selectRaw('fee_charge_adjustments.fee_charge_id, sum(case when fee_charge_adjustments.kind = ? then fee_charge_adjustments.amount else 0 end) as conceded, sum(case when fee_charge_adjustments.kind = ? then fee_charge_adjustments.amount else 0 end) as cancelled, sum(case when fee_charge_adjustments.kind = ? then fee_charge_adjustments.amount else 0 end) as written_off', $kinds)
+            ->groupBy('fee_charge_adjustments.fee_charge_id');
+        $allocated = self::allocationsInForce()->whereIn('fee_allocations.fee_charge_id', (clone $charges))
+            ->selectRaw('fee_allocations.fee_charge_id, sum(fee_allocations.amount) as allocated')
+            ->groupBy('fee_allocations.fee_charge_id');
+
+        return FeeCharge::query()->whereIn('fee_charges.id', $charges)
+            ->leftJoinSub($adjusted, 'a', 'a.fee_charge_id', '=', 'fee_charges.id')
+            ->leftJoinSub($allocated, 'p', 'p.fee_charge_id', '=', 'fee_charges.id')
+            ->selectRaw('coalesce(a.conceded, 0) as conceded, coalesce(a.cancelled, 0) as cancelled, coalesce(a.written_off, 0) as written_off, coalesce(p.allocated, 0) as allocated, '.self::OWED.' as owed');
+    }
+
+    /**
+     * Both advance figures per student in one statement (simplify C12 #3): what the books hold (`booked`: less refunds
+     * paid, RefundStatus::booked()) and what the student may still use (`usable`: less every refund holding,
+     * RefundStatus::holding()); advanceLines()' lines of payments that stand.
+     *
+     * @return Builder<FeePaymentLine>
+     */
+    public static function advanceFiguresByStudent(): Builder
+    {
+        $refunds = FeeRefund::query()->whereIn('fee_refunds.status', RefundStatus::holdingValues())
+            ->selectRaw('fee_refunds.fee_payment_line_id, sum(case when fee_refunds.status in ('.implode(', ', array_fill(0, count(RefundStatus::booked()), '?')).') then fee_refunds.amount else 0 end) as booked, sum(fee_refunds.amount) as holding', array_column(RefundStatus::booked(), 'value'))
+            ->groupBy('fee_refunds.fee_payment_line_id');
+
+        return FeePaymentLine::query()->join('fee_payments', 'fee_payments.id', '=', 'fee_payment_lines.fee_payment_id')
+            ->leftJoinSub(self::allocatedPerLine(), 'p', 'p.fee_payment_line_id', '=', 'fee_payment_lines.id')
+            ->leftJoinSub($refunds, 'r', 'r.fee_payment_line_id', '=', 'fee_payment_lines.id')
+            ->whereRaw(self::STANDING)
+            ->selectRaw('fee_payment_lines.student_id, sum(fee_payment_lines.amount - coalesce(p.allocated, 0) - coalesce(r.booked, 0))::bigint as booked, sum(fee_payment_lines.amount - coalesce(p.allocated, 0) - coalesce(r.holding, 0))::bigint as usable')
+            ->groupBy('fee_payment_lines.student_id');
     }
 
     /**

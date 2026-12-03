@@ -91,4 +91,13 @@ final readonly class AcceptClassPrice
 
         return Enrolment::query()->findOrFail($charge->enrolment_id)->class_id;
     }
+
+    /**
+     * Whether a dearer correction of $charge stands (its difference charge posted): correcting it again to a cheaper
+     * price cancels on the charge itself, not on that difference charge (C11 re-review Q3: the dialog says so).
+     */
+    public static function hasDearerCorrection(FeeCharge $charge): bool
+    {
+        return FeeClassAcceptance::query()->where('fee_charge_id', $charge->id)->where('corrected', true)->whereNotNull('difference_charge_id')->exists();
+    }
 }

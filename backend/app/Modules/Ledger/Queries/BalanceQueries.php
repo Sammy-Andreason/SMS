@@ -80,6 +80,29 @@ final class BalanceQueries
         return $counts;
     }
 
+    /**
+     * The entry date of each of $sourceIds' journal of $sourceType and $sourceEvent (SourceJournals::entryDates()).
+     *
+     * @param  list<string>  $sourceIds  uuids
+     * @return array<string, CarbonImmutable>
+     */
+    public static function sourceDates(string $sourceType, array $sourceIds, string $sourceEvent): array
+    {
+        if ($sourceIds === []) {
+            return [];
+        }
+        $dates = [];
+        foreach (DB::table('journals')->where('source_type', $sourceType)->where('source_event', $sourceEvent)->whereIn('source_id', $sourceIds)
+            ->selectRaw('source_id::text as source_id, entry_date::text as entry_date')->get() as $row) {
+            if (! is_string($row->source_id ?? null) || ! is_string($row->entry_date ?? null)) {
+                throw new LogicException('A source date came back in another shape.');
+            }
+            $dates[$row->source_id] = CarbonImmutable::parse($row->entry_date);
+        }
+
+        return $dates;
+    }
+
     /** A bigint column of an aggregate row (one always comes back), as Money; anything else is a driver surprise. */
     private static function chhetrum(mixed $row, string $column): Money
     {

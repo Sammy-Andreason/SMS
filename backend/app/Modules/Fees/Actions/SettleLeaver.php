@@ -8,7 +8,7 @@ use App\Modules\Fees\Calculation\Input\ChargeFacts;
 use App\Modules\Fees\Calculation\LeaverCancellation;
 use App\Modules\Fees\Calculation\LeaverSettlement;
 use App\Modules\Fees\FeesPermission;
-use App\Modules\Fees\Models\FeeAdjustmentRequest;
+use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeeEnrolment;
 use App\Modules\Fees\Queries\LeaverCharges;
 use App\Modules\People\EnrolmentStatus;
@@ -62,16 +62,8 @@ final readonly class SettleLeaver
             }
             $left = CarbonImmutable::parse($leftOn->toDateString());
 
-            $cancelled = 0;
-            $requested = 0;
-            foreach (LeaverCharges::toSettle($enrolment)->get() as $charge) {
-                $done = $this->cancel->settleLocked($charge, fn (ChargeFacts $facts): ?LeaverCancellation => LeaverSettlement::forCharge($charge->id, $facts, $left), $reason, $userId, $left);
-                if ($done instanceof FeeAdjustmentRequest) {
-                    $requested++;
-                } elseif ($done !== null) {
-                    $cancelled++;
-                }
-            }
+            ['cancelled' => $cancelled, 'requested' => $requested] = $this->cancel->settleEach(LeaverCharges::toSettle($enrolment)->get(),
+                fn (FeeCharge $charge, ChargeFacts $facts): ?LeaverCancellation => LeaverSettlement::forCharge($charge->id, $facts, $left), $reason, $userId, $left);
 
             if ($cancelled + $requested > 0) {
                 $this->audit->record(self::AUDIT, $fe, after: ['left_on' => $left->toDateString(), 'cancelled' => $cancelled, 'requested' => $requested], reason: $reason);

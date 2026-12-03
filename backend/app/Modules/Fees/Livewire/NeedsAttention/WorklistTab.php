@@ -21,22 +21,19 @@ use Illuminate\Database\Eloquent\Model;
  */
 trait WorklistTab
 {
-    /** Each tab: its route, its label (with its count) and what it lists. */
-    private const array TABS = [
-        'leavers' => ['fees.attention', 'fees.attention.tabs.leavers', 'fees.attention.about.leavers'],
-        'readmitted' => ['fees.attention.readmitted', 'fees.attention.tabs.readmitted', 'fees.attention.about.readmitted'],
-        'class' => ['fees.attention.class', 'fees.attention.tabs.class', 'fees.attention.about.class'],
-        'plan' => ['fees.attention.plan', 'fees.attention.tabs.plan', 'fees.attention.about.plan'],
-        'advance' => ['fees.attention.advance', 'fees.attention.tabs.advance', 'fees.attention.about.advance'],
-    ];
-
-    /** @var array{leavers?: list<string>, readmitted?: array<string, array{back: CarbonImmutable, away: CarbonImmutable|null}>, advance?: array<string, Money>} this request's lists */
+    /** @var array{leavers?: list<string>, away?: array<string, list<array{left: CarbonImmutable, from: CarbonImmutable, back: CarbonImmutable}>>, readmitted?: array<string, array{back: CarbonImmutable, away: CarbonImmutable|null}>, advance?: array<string, Money>} this request's lists */
     private array $lists = [];
 
     /** @return list<string> */
     protected function leavers(): array
     {
         return $this->lists['leavers'] ??= Worklist::leavers();
+    }
+
+    /** @return array<string, list<array{left: CarbonImmutable, from: CarbonImmutable, back: CarbonImmutable}>> */
+    protected function awayMonths(): array
+    {
+        return $this->lists['away'] ??= Worklist::away();
     }
 
     /** @return array<string, array{back: CarbonImmutable, away: CarbonImmutable|null}> */
@@ -75,26 +72,20 @@ trait WorklistTab
     protected function worklist(string $tab): View
     {
         $school = app(CurrentSchool::class)->require();
-        $counts = [
-            'leavers' => count($this->leavers()),
-            'readmitted' => count($this->readmitted()),
-            'class' => Worklist::classCorrections()->count(),
-            'plan' => Worklist::defaultPlans()->count(),
-            'advance' => count($this->toApply()),
-        ];
+        $counts = Worklist::counts($this->leavers(), $this->awayMonths(), $this->readmitted(), $this->toApply());
         $labels = [];
         $urls = [];
-        foreach (self::TABS as $kind => [$route, $label]) {
-            $labels[$kind] = (string) __($label, ['count' => $counts[$kind]]);
-            $urls[$kind] = route($route, ['school' => $school]);
+        foreach (Worklist::KINDS as $kind => $about) {
+            $labels[$kind] = (string) __($about['tab'], ['count' => $counts[$kind]]);
+            $urls[$kind] = route($about['route'], ['school' => $school]);
         }
 
         return view('fees::livewire.needs-attention', [
             'tab' => $tab,
-            'kinds' => array_keys(self::TABS),
+            'kinds' => array_keys(Worklist::KINDS),
             'labels' => $labels,
             'urls' => $urls,
-            'about' => (string) __(self::TABS[$tab][2]),
+            'about' => (string) __(Worklist::KINDS[$tab]['about']),
             'applyAll' => $tab === 'advance' && $counts['advance'] > 0,
             'table' => $this->table(),
         ])->title(__('fees.attention.title'));

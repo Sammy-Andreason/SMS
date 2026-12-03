@@ -18,7 +18,7 @@ use App\Modules\Fees\Models\FeeAdjustmentRequest;
 use App\Modules\Fees\Models\FeeAllocation;
 use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeeChargeAdjustment;
-use App\Modules\Fees\Queries\ChargeState;
+use App\Modules\Fees\Queries\ChargeFactsReader;
 use App\Modules\Fees\Queries\Outstanding;
 use App\Modules\Ledger\Contracts\JournalRef;
 use App\Modules\Ledger\Contracts\PartyBalances;
@@ -404,7 +404,7 @@ it('checks its own permission where it writes an adjustment for a caller', funct
     $facilitator = ActsInSchool::userWithRole($school, Role::Facilitator);
     ActsInSchool::signedIn($school, $facilitator);
 
-    expect(fn () => DB::transaction(fn () => app(CancelCharge::class)->apply($november, CancellationPlan::for(ChargeState::facts($november), null, null), 'x', $facilitator->id)))
+    expect(fn () => DB::transaction(fn () => app(CancelCharge::class)->apply($november, CancellationPlan::for(ChargeFactsReader::facts($november), null, null), 'x', $facilitator->id)))
         ->toThrow(AuthorizationException::class)
         ->and(fn () => DB::transaction(fn () => app(ReverseAdjustment::class)->handle(FeeChargeAdjustment::factory()->make(), CarbonImmutable::parse('2026-11-15'), 'x', $facilitator->id)))
         ->toThrow(AuthorizationException::class)

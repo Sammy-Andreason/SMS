@@ -21,6 +21,7 @@ use App\Modules\Fees\Actions\ReleaseAllocation;
 use App\Modules\Fees\Actions\RequestRefund;
 use App\Modules\Fees\Actions\RequestWriteOff;
 use App\Modules\Fees\Actions\ReverseAdjustment;
+use App\Modules\Fees\Actions\SettleAwayMonths;
 use App\Modules\Fees\Actions\SettleLeaver;
 use App\Modules\Fees\Actions\VoidPayment;
 use App\Modules\Fees\Actions\VoidRefund;
@@ -44,7 +45,7 @@ use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\Models\FeePaymentLine;
 use App\Modules\Fees\Models\FeeRefund;
 use App\Modules\Fees\PaymentMethod;
-use App\Modules\Fees\Queries\ChargeState;
+use App\Modules\Fees\Queries\ChargeFactsReader;
 use App\Modules\Fees\Queries\NeedsAttention;
 use App\Modules\Fees\Queries\Outstanding;
 use App\Modules\Fees\RefundMethod;
@@ -118,6 +119,7 @@ final class Operations
             new Operation('settle a leaver', SettleLeaver::class, 2, self::settle(...)),
             new Operation('a student comes back', ReadmitStudent::class, 2, self::readmit(...)),
             new Operation('re-issue a returned student\'s months', ReissueCancelledMonths::class, 3, self::reissue(...)),
+            new Operation('settle a returned student\'s months away', SettleAwayMonths::class, 3, self::settleAway(...)),
             new Operation('close a month', ClosePeriod::class, 1, self::close(...)),
             new Operation('reopen a month', ReopenPeriod::class, 1, self::reopen(...)),
             new Operation('replay the previous operation', null, 2, fn (MoneyProperty $run): ?Step => $run->last === null ? null
@@ -440,7 +442,7 @@ final class Operations
     private static function laterMonths(string $chargeId): array
     {
         $charge = FeeCharge::query()->findOrFail($chargeId);
-        if ($charge->covers_from === null || $charge->covers_to === null || ($charge->months ?? 0) < 2 || CancellationPlan::partCancelled(ChargeState::facts($charge))) {
+        if ($charge->covers_from === null || $charge->covers_to === null || ($charge->months ?? 0) < 2 || CancellationPlan::partCancelled(ChargeFactsReader::facts($charge))) {
             return [];
         }
 
@@ -664,7 +666,7 @@ final class Operations
 
     /**
      * One of the run's students who left comes back (ReadmitStudent) into the section they were last in, on a day after
-     * their last placement ended, to today. Nothing posts; the months cancelled are re-issued by reissue().
+     * their last placement ended, to today (on or after the first of the month two months on, when it has come: months away). Nothing posts; the months cancelled are re-issued by reissue().
      */
     private static function readmit(MoneyProperty $run): ?Step
     {
@@ -683,6 +685,12 @@ final class Operations
             return null;
         }
         $on = $from->addDays($run->rng->getInt(0, (int) $from->diffInDays($today)));
+        // Back after a whole month away at least, when the calendar allows it, so a student re-admitted before being
+        // settled has months away to settle (C12 review I2); a return within weeks otherwise.
+        $later = $from->startOfMonth()->addMonths(2);
+        if (! $later->greaterThan($today)) {
+            $on = $later->addDays($run->rng->getInt(0, (int) $later->diffInDays($today)));
+        }
 
         return new Step('a student comes back', "student {$enrolment->student_id} comes back on {$on->toDateString()}", function () use ($run, $enrolment, $last, $on): void {
             $student = Student::query()->findOrFail($enrolment->student_id);
@@ -724,6 +732,38 @@ final class Operations
     }
 
     /**
+     * A student who came back before being settled has the months away settled (SettleAwayMonths, C11 M6, C12 review
+     * I2), each request it writes approved by the principal (stale when paid since: a valid refusal), every adjustment
+     * recorded. Again: nothing more (a replay).
+     */
+    private static function settleAway(MoneyProperty $run): ?Step
+    {
+        $listed = NeedsAttention::away();
+        if ($listed === []) {
+            return null;
+        }
+        $feId = $run->pick(array_keys($listed));
+        $today = CalendarDay::of(app(SchoolClock::class)->today());
+
+        return new Step('settle a returned student\'s months away', "settle the months away of fee enrolment {$feId}", function () use ($run, $feId): void {
+            $fe = FeeEnrolment::query()->findOrFail($feId);
+            $before = self::inForceOf(Enrolment::query()->findOrFail($fe->enrolment_id));
+            try {
+                $run->signInAccountant();
+                app(SettleAwayMonths::class)->handle($fe, 'Away and back');
+                $run->signInPrincipal();
+                foreach (FeeAdjustmentRequest::query()->whereNotNull('leaving_to')->where('status', AdjustmentRequestStatus::Submitted)->orderBy('id')->get() as $request) {
+                    app(ApproveAdjustmentRequest::class)->handle($request);
+                }
+            } finally {
+                foreach ($before as $chargeId => $allocations) {
+                    $run->adjusted($chargeId, $allocations);
+                }
+            }
+        }, [self::PERIOD_CLOSED, 'decision|fees.adjustment.stale', 'enrolment|fees.away.none'], $run->monthOf($today));
+    }
+
+    /**
      * Each of $enrolment's charges the run has seen, with its allocations in force (what adjusted() is given).
      *
      * @return array<string, list<string>>
@@ -752,7 +792,7 @@ final class Operations
             $left = Outstanding::of($charges);
         } else {
             foreach ($charges as $charge) {
-                $left[$charge->id] = CancellationPlan::open(ChargeState::facts($charge));
+                $left[$charge->id] = CancellationPlan::open(ChargeFactsReader::facts($charge));
             }
         }
 

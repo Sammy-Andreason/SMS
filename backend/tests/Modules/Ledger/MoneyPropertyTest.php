@@ -40,7 +40,12 @@ function moneySeeds(): array
     // At C11 fix round 1 the leaver operations joined (leave, settle, come back, re-issue), and at fix round 3 an ad hoc
     // charge written with a concession: every seed's sequence changed. 2, 14, 17 and 1 do every operation and count
     // together (checked over seeds 1 to 17, in time-capped runs; 14 is the one that re-issues).
-    return ['seed 2' => [2, 80], 'seed 14' => [14, 80], 'seed 17' => [17, 80], 'seed 1' => [1, 80]];
+    // At C12 fix round 1 (review I2) "settle a returned student's months away" joined, and a student comes back after a
+    // month away at least when the calendar allows: at 80 steps no seed of 1 to 14 settled months away (a return that
+    // late, before the leaver is settled or paid up, is rare), so two longer runs: 15 and 16 at 160 steps do every
+    // operation and count together, in this order (checked over seeds 15 to 21 in a time-capped run; 16 does both the
+    // re-issue and the months away).
+    return ['seed 15' => [15, 160], 'seed 16' => [16, 160]];
 }
 
 /**

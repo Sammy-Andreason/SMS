@@ -3,6 +3,8 @@
 declare(strict_types=1);
 
 use App\Modules\Fees\FeesServiceProvider;
+use App\Modules\Fees\Reports\FeeStatusReport;
+use App\Modules\Fees\Support\AttentionHomeCard;
 use App\Modules\Fees\Support\FeesReady;
 use App\Platform\Authorization\PermissionRegistry;
 use App\Platform\Money\RoundingMode;
@@ -58,6 +60,8 @@ return [
         ['route' => 'fees.concessions', 'labelKey' => 'fees.nav.concessions', 'icon' => 'list', 'permission' => 'fees.concession.manage', 'active' => ['fees.concessions', 'fees.concessions.*']],
         // Recording a payment (design 7.4), and every payment with its receipt (design 7.1).
         ['route' => 'fees.payments.record', 'labelKey' => 'fees.nav.record_payment', 'icon' => 'list', 'permission' => 'fees.payment.record'],
+        // Fee status, school to student (design 7.1, C12).
+        ['route' => 'fees.status', 'labelKey' => 'fees.nav.status', 'icon' => 'list', 'permission' => 'fees.status.view'],
         ['route' => 'fees.payments', 'labelKey' => 'fees.nav.payments', 'icon' => 'list', 'permission' => 'fees.status.view', 'active' => ['fees.payments', 'fees.payments.receipt']],
         // Refunds of advance and write-off requests, with their status (design 7.1, C10b).
         ['route' => 'fees.refunds', 'labelKey' => 'fees.nav.refunds', 'icon' => 'list', 'permission' => 'fees.refund.request', 'active' => ['fees.refunds', 'fees.refunds.*']],
@@ -99,5 +103,9 @@ return [
         'readiness' => FeesReady::class,
         'startRoute' => 'fees.start',
     ],
+    // Exportable reports (ReportRegistry): fee status (C12).
+    'reports' => [FeeStatusReport::class],
+    // The accountant's home: the Needs attention counts (design 6.2, C12).
+    'homeCards' => [AttentionHomeCard::class],
     'provider' => FeesServiceProvider::class,
 ];

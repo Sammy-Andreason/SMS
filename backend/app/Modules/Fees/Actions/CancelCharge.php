@@ -20,7 +20,7 @@ use App\Modules\Fees\Models\FeeChargeAdjustment;
 use App\Modules\Fees\Posting\AdvanceApplied;
 use App\Modules\Fees\Posting\ChargeCancelled;
 use App\Modules\Fees\Posting\ConcessionApplied;
-use App\Modules\Fees\Queries\ChargeState;
+use App\Modules\Fees\Queries\ChargeFactsReader;
 use App\Modules\Fees\Queries\FeeEnrolmentLocks;
 use App\Modules\Ledger\Contracts\Periods;
 use App\Modules\Ledger\Contracts\Poster;
@@ -141,12 +141,37 @@ final readonly class CancelCharge
     }
 
     /**
+     * settleLocked() for each of $charges in turn, under the caller's lockForSettlement() (simplify C12 #8: SettleLeaver
+     * and SettleAwayMonths), $decide giving each charge's settlement from its facts; how many were cancelled at once
+     * and how many asked of the principal.
+     *
+     * @param  iterable<FeeCharge>  $charges
+     * @param  Closure(FeeCharge, ChargeFacts): ?LeaverCancellation  $decide
+     * @return array{cancelled: int, requested: int}
+     */
+    public function settleEach(iterable $charges, Closure $decide, string $reason, string $userId, CarbonImmutable $leftOn): array
+    {
+        $done = ['cancelled' => 0, 'requested' => 0];
+        foreach ($charges as $charge) {
+            $made = $this->settleLocked($charge, fn (ChargeFacts $facts): ?LeaverCancellation => $decide($charge, $facts), $reason, $userId, $leftOn);
+            if ($made instanceof FeeAdjustmentRequest) {
+                $done['requested']++;
+            } elseif ($made !== null) {
+                $done['cancelled']++;
+            }
+        }
+
+        return $done;
+    }
+
+    /**
      * A leaver's settlement of one charge, decided under the locks the caller took (lockForSettlement()): with a
      * request waiting, nothing (the principal decides it); otherwise $decide works the cancellation out of the
      * charge's facts as they are now (LeaverSettlement), and nothing when it no longer applies (paid meanwhile,
      * settled meanwhile: review I2). Then at once, or as a request where design 6.3 says (both marked with the
      * settlement's first month, review I3); by amount its concessions are written again by share. A settlement never
-     * releases money paid (D22): a plan that would is a LogicException. The mark keeps the day the student left,
+     * releases money paid (D22): a plan that would is a LogicException. A returned student's months away (C11 M6) mark
+     * their last month too, on the request as on the adjustment. The mark keeps the day the student left,
      * $leftOn (C11 fix round 2, N10). fees.charge.adjust or fees.cancellation.approve, checked here as apply() does
      * (N9: the request path writes without reaching apply()).
      *
@@ -156,10 +181,10 @@ final readonly class CancelCharge
     {
         Transactions::requireTransaction('CancelCharge::settleLocked()');
         AccessContext::requireAny(FeesPermission::CHARGE_ADJUST, FeesPermission::CANCELLATION_APPROVE);
-        if (ChargeState::openRequest($charge) !== null) {
+        if (ChargeFactsReader::openRequest($charge) !== null) {
             return null;
         }
-        $facts = ChargeState::facts($charge);
+        $facts = ChargeFactsReader::facts($charge);
         $settlement = $decide($facts);
         if ($settlement === null) {
             return null;
@@ -167,14 +192,14 @@ final readonly class CancelCharge
         $gross = self::gross($facts, $settlement->amount, $settlement->fromMonth);
         $id = FormId::newOrValid(null, new FieldError('form', 'fees.cancel.id_invalid'));
         if (CancellationPlan::needsApproval($facts, $this->clock->today())) {
-            return FeeAdjustmentRequest::submit($charge, AdjustmentKind::Cancellation, $gross, $settlement->fromMonth, $reason, $id, $userId, $settlement->leavingFrom, $leftOn);
+            return FeeAdjustmentRequest::submit($charge, AdjustmentKind::Cancellation, $gross, $settlement->fromMonth, $reason, $id, $userId, $settlement->leavingFrom, $leftOn, $settlement->leavingTo);
         }
         $steps = CancellationPlan::forRequest($facts, $gross, $settlement->fromMonth, byShare: $settlement->amount !== null);
         if (array_filter($steps, fn (CancellationStep $step): bool => $step->kind === CancellationStepKind::Release) !== []) {
             throw new LogicException('A leaver\'s settlement releases nothing paid.');
         }
 
-        return $this->apply($charge, $steps, $reason, $userId, $id, null, $settlement->fromMonth, [$settlement->leavingFrom], $leftOn);
+        return $this->apply($charge, $steps, $reason, $userId, $id, null, $settlement->fromMonth, $settlement->leavingTo === null ? [$settlement->leavingFrom] : [$settlement->leavingFrom, $settlement->leavingTo], $leftOn);
     }
 
     /**
@@ -317,9 +342,9 @@ final readonly class CancelCharge
         if ($existing !== null) {
             return $existing;
         }
-        self::noOpenRequest(ChargeState::openRequest($charge));
+        self::noOpenRequest(ChargeFactsReader::openRequest($charge));
 
-        $facts = ChargeState::facts($charge);
+        $facts = ChargeFactsReader::facts($charge);
         $gross = self::gross($facts, $amount, $fromMonth);
         if (CancellationPlan::needsApproval($facts, $this->clock->today())) {
             return FeeAdjustmentRequest::submit($charge, AdjustmentKind::Cancellation, $gross, $fromMonth, $reason, $id, $userId);

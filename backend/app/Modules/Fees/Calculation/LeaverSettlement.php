@@ -6,7 +6,6 @@ namespace App\Modules\Fees\Calculation;
 
 use App\Modules\Fees\AdjustmentKind;
 use App\Modules\Fees\Calculation\Input\ChargeFacts;
-use App\Modules\Fees\Calculation\Input\InForceAllocation;
 use App\Modules\Fees\CancellationStepKind;
 use App\Platform\Money\Money;
 use Carbon\CarbonImmutable;
@@ -32,6 +31,12 @@ use Carbon\CarbonImmutable;
  * concession as it was issued on the charge (review M9: not as the concession is now) written again on the part
  * kept, its share by gross, within what is owed (D13). The concessions in force are reversed first. Nothing when the
  * charge is already as that would make it.
+ *
+ * away(): a student who left and came back before being settled (C11 M6: re-admitted, so no leaving day is left on
+ * the enrolment and no settlement's mark on its charges): the months away (from $awayFrom to the month before $back)
+ * cancelled by amount, their share of the gross, less what cancellations whose months are known already took of them
+ * (by month, a settlement's or a re-issue's mark, a price correction's), within what is owed (nothing paid moves, D22),
+ * marked from the first month away to the last.
  */
 final class LeaverSettlement
 {
@@ -98,23 +103,35 @@ final class LeaverSettlement
 
         return $byMonth
             ? CancellationPlan::gross($charge, null, $months[$k])
-            : CancellationPlan::uncancelled($charge)->plus(self::awayBefore($charge, $months[$k]))->minusAllowingNegative($charge->amount->allocate([$k, $count - $k])[0])->min(CancellationPlan::open($charge))->max(Money::zero());
+            : CancellationPlan::uncancelled($charge)->plus(self::takenBefore($charge, $months, $months[$k]))->minusAllowingNegative($charge->amount->allocate([$k, $count - $k])[0])->min(CancellationPlan::open($charge))->max(Money::zero());
     }
 
     /**
-     * What a re-issue cancelled of the months away before $month (`leaving_to` before it): those months lie among the
-     * months kept, so they do not count against the later months (re-review N5: left, came back, left again).
+     * What the cancellations whose months are known took of the months before $month: those lie among the months
+     * kept, so they do not count against the later months. A cancellation with a first month ($monthsFrom: by month,
+     * or a cheaper price correction's, C11 re-review Q2) is spread evenly over its months, to `leaving_to` or the
+     * charge's last month (a chhetrum over stays with its first months); one with only a last month before $month (a
+     * re-issue's months away, re-review N5: left, came back, left again) took them all.
+     *
+     * @param  list<CarbonImmutable>  $months  the charge's
      */
-    private static function awayBefore(ChargeFacts $charge, CarbonImmutable $month): Money
+    private static function takenBefore(ChargeFacts $charge, array $months, CarbonImmutable $month): Money
     {
-        $away = Money::zero();
+        $taken = Money::zero();
         foreach ($charge->adjustments as $adjustment) {
-            if ($adjustment->leavingTo !== null && $adjustment->leavingTo->lessThan($month)) {
-                $away = $away->plus($adjustment->amount);
+            if ($adjustment->kind !== AdjustmentKind::Cancellation) {
+                continue;
+            }
+            if ($adjustment->monthsFrom !== null) {
+                $took = MonthRange::taken($months, $adjustment->monthsFrom, $adjustment->leavingTo);
+                $before = count(array_filter($took, fn (CarbonImmutable $m): bool => $m->lessThan($month)));
+                $taken = $before === 0 ? $taken : $taken->plus($adjustment->amount->allocate([$before, count($took) - $before])[0]);
+            } elseif ($adjustment->leavingTo !== null && $adjustment->leavingTo->lessThan($month)) {
+                $taken = $taken->plus($adjustment->amount);
             }
         }
 
-        return $away;
+        return $taken;
     }
 
     /**
@@ -144,6 +161,67 @@ final class LeaverSettlement
         $cancel = self::cancelFrom($charge, $months, $byMonth, $k);
 
         return $cancel->isPositive() ? new LeaverCancellation($id, $byMonth ? null : $cancel, $byMonth ? $months[$k] : null, $months[$k]) : null;
+    }
+
+    public static function away(string $id, ChargeFacts $charge, CarbonImmutable $awayFrom, CarbonImmutable $back): ?LeaverCancellation
+    {
+        if ($charge->basis->isOnce() || $charge->coversFrom === null || $charge->coversTo === null) {
+            return null;
+        }
+        $awayFrom = CalendarDay::of($awayFrom)->startOfMonth();
+        $back = CalendarDay::of($back)->startOfMonth();
+        $months = MonthRange::monthsBetween($charge->coversFrom, $charge->coversTo);
+        $isAway = fn (CarbonImmutable $month): bool => ! $month->lessThan($awayFrom) && $month->lessThan($back);
+        $away = array_values(array_filter($months, $isAway));
+        if ($away === []) {
+            return null;
+        }
+        $before = count(array_filter($months, fn (CarbonImmutable $month): bool => $month->lessThan($awayFrom)));
+        $share = $charge->amount->allocate([$before, count($away), count($months) - $before - count($away)])[1];
+
+        $taken = Money::zero();
+        foreach ($charge->adjustments as $adjustment) {
+            $from = $adjustment->monthsFrom ?? $adjustment->leavingFrom;
+            if ($adjustment->kind !== AdjustmentKind::Cancellation || $from === null) {
+                continue;
+            }
+            $took = MonthRange::taken($months, $from, $adjustment->leavingTo);
+            $inside = count(array_filter($took, $isAway));
+            $taken = $inside === 0 ? $taken : $taken->plus($adjustment->amount->allocate([$inside, count($took) - $inside])[0]);
+        }
+        $cancel = self::fitting($charge, $share->minusAllowingNegative($taken)->min(CancellationPlan::open($charge)));
+
+        return $cancel === null ? null : new LeaverCancellation($id, $cancel, null, $away[0], $away[count($away) - 1]);
+    }
+
+    /**
+     * Of $cancel (gross, by amount), what fits within what is owed (C12 review I1, as forCharge() through roomFrom()):
+     * what is left once it is cancelled and the concessions are written again by share on the part kept still covers
+     * what is paid. When the whole does not fit, the share of it whose net is what is owed now (one Money::allocate,
+     * as the month paid in part of review I5); null when that does not fit either (rounding), or nothing is owed.
+     */
+    private static function fitting(ChargeFacts $charge, Money $cancel): ?Money
+    {
+        if (! $cancel->isPositive()) {
+            return null;
+        }
+        $paid = self::paid($charge);
+        if (self::leftAfter($charge, $cancel)->compare($paid) >= 0) {
+            return $cancel;
+        }
+        $owed = self::left($charge)->minusAllowingNegative($paid);
+        if (! $owed->isPositive()) {
+            return null;
+        }
+        $part = $cancel->allocate([$owed->chhetrum, self::left($charge)->minus(self::leftAfter($charge, $cancel))->minus($owed)->chhetrum])[0];
+
+        return self::leftAfter($charge, $part)->compare($paid) >= 0 ? $part : null;
+    }
+
+    /** What is left on the charge once $amount of its gross is cancelled and its concessions written again by share. */
+    private static function leftAfter(ChargeFacts $charge, Money $amount): Money
+    {
+        return CancellationPlan::open($charge)->minus($amount)->minus(self::conceded(CancellationPlan::for($charge, $amount, null, byShare: true)));
     }
 
     /**
@@ -201,7 +279,7 @@ final class LeaverSettlement
     /** What is paid on the charge: its allocations in force. */
     private static function paid(ChargeFacts $charge): Money
     {
-        return Money::sum(array_map(fn (InForceAllocation $allocation): Money => $allocation->amount, $charge->allocations));
+        return $charge->paid();
     }
 
     /** What is left on the charge as it is: its amount less its adjustments in force (what is owed plus what is paid). */

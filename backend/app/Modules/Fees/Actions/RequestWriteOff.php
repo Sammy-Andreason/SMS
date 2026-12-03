@@ -9,7 +9,7 @@ use App\Modules\Fees\AdjustmentKind;
 use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Models\FeeAdjustmentRequest;
 use App\Modules\Fees\Models\FeeCharge;
-use App\Modules\Fees\Queries\ChargeState;
+use App\Modules\Fees\Queries\ChargeFactsReader;
 use App\Modules\Fees\Queries\Outstanding;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Database\FormId;
@@ -63,7 +63,7 @@ final readonly class RequestWriteOff
         if ($existing !== null) {
             return $existing;
         }
-        self::noOpenRequest(ChargeState::openRequest($charge));
+        self::noOpenRequest(ChargeFactsReader::openRequest($charge));
         if ($amount->compare(Outstanding::ofCharge($charge)) > 0) {
             throw new FieldError('amount', 'fees.writeoff.more_than_owed');
         }

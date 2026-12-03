@@ -5,12 +5,17 @@ declare(strict_types=1);
 namespace App\Modules\Fees\Livewire;
 
 use App\Modules\Fees\Actions\AddAdHocCharge;
+use App\Modules\Fees\Actions\ApplyAdvance;
 use App\Modules\Fees\Actions\CancelCharge;
+use App\Modules\Fees\Actions\PrintStatement;
 use App\Modules\Fees\Actions\RequestRefund;
 use App\Modules\Fees\Actions\RequestWriteOff;
 use App\Modules\Fees\AdjustmentKind;
 use App\Modules\Fees\AdjustmentRequestStatus;
+use App\Modules\Fees\Calculation\ChargeStatus;
+use App\Modules\Fees\Calculation\HeldAdvance;
 use App\Modules\Fees\Calculation\MonthRange;
+use App\Modules\Fees\ChargeState;
 use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Models\FeeAdjustmentRequest;
 use App\Modules\Fees\Models\FeeCharge;
@@ -18,14 +23,17 @@ use App\Modules\Fees\Models\FeeChargeAdjustment;
 use App\Modules\Fees\Models\FeeHead;
 use App\Modules\Fees\Models\FeePaymentLine;
 use App\Modules\Fees\Models\FeeRefund;
+use App\Modules\Fees\Queries\ChargeFactsReader;
 use App\Modules\Fees\Queries\Outstanding;
 use App\Modules\Fees\Queries\StudentFeeSummary;
+use App\Modules\Fees\RefundStatus;
 use App\Modules\Fees\Support\FeeEnrolmentView;
 use App\Modules\Fees\Support\MonthLabels;
 use App\Modules\People\Models\Student;
 use App\Platform\Http\FieldError;
 use App\Platform\Http\FieldInput;
 use App\Platform\Money\Money;
+use App\Platform\Settings\Settings;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
 use App\Platform\Ui\Forms\AsksToConfirm;
@@ -38,6 +46,7 @@ use Illuminate\Support\Str;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
 use Livewire\Component;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
  * `/fees/students/{student}`: one student's fees (design 7.1), linked from People's student page (manifest
@@ -51,9 +60,13 @@ use Livewire\Component;
  * fees.writeoff.request, Write off (RequestWriteOff), each in the kit's confirm dialog with a reason
  * (Platform\Ui\Forms\AsksToConfirm); a charge with a request waiting says so and offers neither. On each payment
  * holding advance (C10b), with fees.refund.request, Request refund (RequestRefund, D25), in the same dialog; what
- * refunds not rejected or void hold is shown and is not advance. C12 adds the
- * balance and the statement.
- * fees.status.view.
+ * refunds not rejected or void hold is shown and is not advance. C12: the balance at the top (what is owed, what of it
+ * is overdue, what is held in advance, and what of that refunds asked for hold), each charge's status word
+ * (Calculation\ChargeStatus), the buttons by permission (Record payment, Add charge, Propose concession, Request
+ * refund, Request write-off), and the statement as a PDF (PrintStatement, audited) for whoever sees the page; and,
+ * when the student holds advance free to use and owes a charge issued by today (freed by a refund rejected or voided,
+ * or an allocation released: carry 3, no auto-apply), "advance could be applied" with Apply (ApplyAdvance,
+ * fees.charge.adjust, as Needs attention offers it). fees.status.view.
  */
 #[Layout('ui::layouts.school')]
 class StudentFees extends Component
@@ -270,6 +283,46 @@ class StudentFees extends Component
         return FeeCharge::query()->where('student_id', $this->recordId)->whereKey(Str::isUuid($chargeId) ? $chargeId : [])->firstOrFail();
     }
 
+    /** The statement's period, `Y-m-d` each, as typed: blank from the first row, blank to today (review M9). */
+    public string $statementFrom = '';
+
+    public string $statementTo = '';
+
+    /** The student's statement for the period chosen, as a PDF download (PrintStatement audits it). */
+    public function statement(): ?StreamedResponse
+    {
+        $this->requirePermission(FeesPermission::STATUS_VIEW);
+        $this->resetErrorBag(['statementFrom', 'statementTo']);
+        $day = fn (string $typed, string $field): ?CarbonImmutable => trim($typed) === '' ? null : (FieldInput::isDate(trim($typed)) ? CarbonImmutable::parse(trim($typed)) : throw new FieldError($field, 'fees.statement.day_invalid'));
+        $period = $this->handleFieldErrors(function () use ($day): array {
+            [$from, $to] = [$day($this->statementFrom, 'statementFrom'), $day($this->statementTo, 'statementTo')];
+            if ($from !== null && $to !== null && $to->lessThan($from)) {
+                throw new FieldError('statementTo', 'fees.statement.period_order');
+            }
+
+            return [$from, $to];
+        }, fields: ['statementFrom' => 'statementFrom', 'statementTo' => 'statementTo']);
+        if ($period === null) {
+            return null;
+        }
+        $student = Student::query()->whereKey($this->recordId)->firstOrFail();
+        $bytes = app(PrintStatement::class)->handle($student, $period[0], $period[1]);
+
+        return response()->streamDownload(function () use ($bytes): void {
+            echo $bytes;
+        }, Str::slug($student->fullName()).'-statement.pdf', ['Content-Type' => 'application/pdf']);
+    }
+
+    /** Applies the student's free advance to what they owe (ApplyAdvance, as Needs attention does; carry 3). */
+    public function applyAdvance(): void
+    {
+        $this->requirePermission(FeesPermission::CHARGE_ADJUST);
+        $made = $this->handleFieldErrors(fn (): int => app(ApplyAdvance::class)->handle($this->recordId, app(SchoolClock::class)->today()), fields: ['entry_date' => 'formError']);
+        if ($made !== null) {
+            session()->flash('status', __('fees.attention.advance_applied', ['count' => $made]));
+        }
+    }
+
     public function render(): View
     {
         $student = Student::query()->whereKey($this->recordId)->firstOrFail();
@@ -292,6 +345,15 @@ class StudentFees extends Component
         }
 
         $payments = self::payments($student);
+        $today = app(SchoolClock::class)->today();
+        $owed = Money::sum(array_map(fn (array $row): Money => $row['owed'], $charges));
+        $overdue = Money::sum(array_map(fn (array $row): Money => $row['overdue'], $charges));
+        // Only for whoever may apply it (simplify #14): the advance free to use today, and whether a charge is owed.
+        $held = $this->may(FeesPermission::CHARGE_ADJUST) ? Money::sum(array_map(fn (HeldAdvance $line): Money => $line->held, Outstanding::heldAdvance($student->id, $today))) : Money::zero();
+        $canApplyAdvance = $held->isPositive() && (Outstanding::openCharges([$student->id], $today)[$student->id] ?? []) !== [];
+        // The books' figure is the headline (review I3, carry 1): what the student may use plus what refunds asked for
+        // or approved still hold; what is free to use beside it when they differ.
+        $books = $payments['advance']->plus($payments['asked']);
         // The enrolments a charge may go on are the page's own (not void, newest year first); the newest by default.
         $enrolmentOptions = [];
         foreach ($enrolments as $row) {
@@ -308,6 +370,11 @@ class StudentFees extends Component
             'enrolments' => $enrolments,
             'payments' => $payments['rows'],
             'advance' => $payments['advance']->format(),
+            'balance' => ['owed' => $owed->format(), 'overdue' => $overdue->format(), 'advance' => $books->format(), 'free' => $payments['asked']->isPositive() ? $payments['advance']->format() : null],
+            'canApplyAdvance' => $canApplyAdvance,
+            'freeAdvance' => $held->format(),
+            'recordUrl' => $this->addUrlFor(FeesPermission::PAYMENT_RECORD, 'fees.payments.record'),
+            'proposeUrl' => $enrolments === [] ? null : $this->addUrlFor(FeesPermission::CONCESSION_MANAGE, 'fees.concessions.create', ['enrolment' => $enrolments[0]['id']]),
             'canAdjust' => $canAdjust,
             'canWriteOff' => $canWriteOff,
             'canRefund' => $this->may(FeesPermission::REFUND_REQUEST),
@@ -329,12 +396,18 @@ class StudentFees extends Component
      * (not cancelled or written off already), and the months it may be cancelled from (`Y-m-d` => "July 2026": a plan
      * charge of several months not part cancelled already, review C1; its first month is the whole, so left out).
      *
-     * @return array<string, array{rows: list<array{id: string, description: string, issued: string, due: string, amount: string, owed: string, owing: bool, cancellable: bool, months: array<string, string>, waiting: string|null}>, owed: Money}>
+     * Each row also has its status word (Calculation\ChargeStatus, with the school's grace days, D4), and each enrolment
+     * what of its total is overdue.
+     *
+     * @return array<string, array{rows: list<array{id: string, description: string, issued: string, due: string, amount: string, owed: string, status: string, tone: string, owing: bool, cancellable: bool, months: array<string, string>, waiting: string|null}>, owed: Money, overdue: Money}>
      */
     private static function charges(Student $student, bool $actions): array
     {
         $charges = FeeCharge::query()->where('student_id', $student->id)->orderBy('issued_on')->orderBy('id')->get();
         $owed = Outstanding::of($charges);
+        $facts = ChargeFactsReader::factsOf($charges);
+        $today = app(SchoolClock::class)->today();
+        $grace = app(Settings::class)->int('fees.grace_days');
         $taken = $actions ? Outstanding::takenOff($charges) : [];
         $waiting = $actions ? FeeAdjustmentRequest::query()->whereIn('fee_charge_id', $charges->modelKeys())->where('status', AdjustmentRequestStatus::Submitted)->pluck('kind', 'fee_charge_id') : collect();
         $byEnrolment = [];
@@ -342,9 +415,12 @@ class StudentFees extends Component
             $outstanding = $owed[$charge->id] ?? Money::zero();
             $kind = $waiting[$charge->id] ?? null;
             $cancelled = $taken[$charge->id]['cancelled'] ?? Money::zero();
+            $status = ChargeStatus::of($facts[$charge->id], $today, $grace);
             $byEnrolment[$charge->enrolment_id]['rows'][] = [
                 'id' => $charge->id,
-                'owing' => $outstanding->isPositive(),
+                'status' => $status->label(),
+                'tone' => $status->tone(),
+                'owing' => $status->owing(),
                 'cancellable' => $charge->amount->compare($cancelled->plus($taken[$charge->id]['writtenOff'] ?? Money::zero())) > 0,
                 'months' => $actions && $cancelled->isZero() ? self::cancellableMonths($charge) : [],
                 'waiting' => $kind instanceof AdjustmentKind ? (string) __('fees.student.waiting.'.$kind->value) : null,
@@ -355,6 +431,7 @@ class StudentFees extends Component
                 'owed' => $outstanding->format(),
             ];
             $byEnrolment[$charge->enrolment_id]['owed'] = ($byEnrolment[$charge->enrolment_id]['owed'] ?? Money::zero())->plus($outstanding);
+            $byEnrolment[$charge->enrolment_id]['overdue'] = ($byEnrolment[$charge->enrolment_id]['overdue'] ?? Money::zero())->plus($status === ChargeState::Overdue ? $outstanding : Money::zero());
         }
 
         return $byEnrolment;
@@ -384,7 +461,9 @@ class StudentFees extends Component
      * hold of it (C10b), and the rest, held in advance; and the advance of them all (Outstanding::advancePerStudent()'s
      * figure for the student).
      *
-     * @return array{rows: list<array{line: string, receipt: string, received: string, method: string, reference: string, paid: string, allocated: string, refunded: string, advance: string, holds: bool, voided: bool}>, advance: Money}
+     * And what refunds asked for or approved, not yet paid, hold of the student's advance (`asked`: the books still hold it).
+     *
+     * @return array{rows: list<array{line: string, receipt: string, received: string, method: string, reference: string, paid: string, allocated: string, refunded: string, advance: string, holds: bool, voided: bool}>, advance: Money, asked: Money}
      */
     private static function payments(Student $student): array
     {
@@ -413,14 +492,16 @@ class StudentFees extends Component
             ];
         }
 
-        return ['rows' => $lines, 'advance' => $advance];
+        $asked = Money::sum(FeeRefund::query()->where('student_id', $student->id)->whereIn('status', [RefundStatus::Submitted, RefundStatus::Approved])->get(['amount'])->map(fn (FeeRefund $refund): Money => $refund->amount));
+
+        return ['rows' => $lines, 'advance' => $advance, 'asked' => $asked];
     }
 
     /**
      * The charge the open dialog is about, from the rows the page already read (charges()): its description, what is
      * owed, and the months it may be cancelled from.
      *
-     * @param  array<string, array{rows: list<array{id: string, description: string, owed: string, months: array<string, string>, ...}>, owed: Money}>  $charges
+     * @param  array<string, array{rows: list<array{id: string, description: string, owed: string, months: array<string, string>, ...}>, owed: Money, overdue: Money}>  $charges
      * @return array{description: string, owed: string, months: array<string, string>}|null
      */
     private static function askedCharge(array $charges, string $chargeId): ?array

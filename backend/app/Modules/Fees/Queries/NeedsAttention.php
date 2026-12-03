@@ -6,6 +6,7 @@ namespace App\Modules\Fees\Queries;
 
 use App\Modules\Fees\AdjustmentKind;
 use App\Modules\Fees\AdjustmentRequestStatus;
+use App\Modules\Fees\Calculation\LeaverSettlement;
 use App\Modules\Fees\ChargeSource;
 use App\Modules\Fees\FeeBasis;
 use App\Modules\Fees\Models\FeeCharge;
@@ -33,6 +34,10 @@ use Illuminate\Database\Query\Builder as QueryBuilder;
  *   that class (accepted or corrected: FeeClassAcceptance; a correction whose request was rejected is not);
  * - defaultPlans(): enrolments of the current year, active, still on the defaults (no fee enrolment yet, or one no
  *   one has confirmed: confirmed_by_user_id null);
+ * - away(): fee enrolments (active, or left again: C12 review M4) re-admitted before being settled (C11 M6: no
+ *   leaving day left, no settlement's mark), whose months away (LeaverCharges::aways(), every gap) are still charged and unpaid in part at least
+ *   (LeaverSettlement::away()), with the day they left, the first month away and the month they came back (Settle
+ *   the months away, SettleAwayMonths);
  * - advance(): students holding advance (refunds asked for not counted, C10b) with a charge issued by today still
  *   owed, with what they hold: ApplyAdvance would use it.
  *
@@ -42,6 +47,19 @@ use Illuminate\Database\Query\Builder as QueryBuilder;
  */
 final class NeedsAttention
 {
+    /**
+     * Each kind, in tab order (simplify C12 #10: the one list the tabs and the home card read): its route, its tab's
+     * label (with :count), what it lists, and its home card line.
+     */
+    public const array KINDS = [
+        'leavers' => ['route' => 'fees.attention', 'tab' => 'fees.attention.tabs.leavers', 'about' => 'fees.attention.about.leavers', 'home' => 'fees.attention.home.leavers'],
+        'away' => ['route' => 'fees.attention.away', 'tab' => 'fees.attention.tabs.away', 'about' => 'fees.attention.about.away', 'home' => 'fees.attention.home.away'],
+        'readmitted' => ['route' => 'fees.attention.readmitted', 'tab' => 'fees.attention.tabs.readmitted', 'about' => 'fees.attention.about.readmitted', 'home' => 'fees.attention.home.readmitted'],
+        'class' => ['route' => 'fees.attention.class', 'tab' => 'fees.attention.tabs.class', 'about' => 'fees.attention.about.class', 'home' => 'fees.attention.home.class'],
+        'plan' => ['route' => 'fees.attention.plan', 'tab' => 'fees.attention.tabs.plan', 'about' => 'fees.attention.about.plan', 'home' => 'fees.attention.home.plan'],
+        'advance' => ['route' => 'fees.attention.advance', 'tab' => 'fees.attention.tabs.advance', 'about' => 'fees.attention.about.advance', 'home' => 'fees.attention.home.advance'],
+    ];
+
     /**
      * The fee enrolments of leavers with something to settle.
      *
@@ -106,6 +124,39 @@ final class NeedsAttention
     }
 
     /**
+     * The fee enrolments of students re-admitted before being settled with months away to cancel.
+     *
+     * @return array<string, list<array{left: CarbonImmutable, from: CarbonImmutable, back: CarbonImmutable}>> fee enrolment id => each gap with months to settle
+     */
+    public static function away(): array
+    {
+        $candidates = FeeEnrolment::query()->whereHas('enrolment', fn (Builder $enrolment) => $enrolment->whereIn('status', [EnrolmentStatus::Active, EnrolmentStatus::Left])
+            ->whereExists(fn (QueryBuilder $gap) => $gap->selectRaw('1')->from('enrolment_placements as p1')->join('enrolment_placements as p2', 'p2.enrolment_id', '=', 'p1.enrolment_id')
+                ->whereColumn('p1.enrolment_id', 'enrolments.id')->whereRaw("p2.starts_on >= date_trunc('month', p1.ends_on) + interval '2 months'")))
+            ->with('enrolment.placements')->orderBy('id')->get();
+
+        $away = [];
+        foreach ($candidates as $fe) {
+            $listed = [];
+            foreach (LeaverCharges::aways($fe->enrolment->placements) as $months) {
+                $charges = LeaverCharges::awayCharges($fe->enrolment, $months['from'], $months['back'])->get();
+                foreach (ChargeFactsReader::factsOf($charges) as $id => $facts) {
+                    if (LeaverSettlement::away($id, $facts, $months['from'], $months['back']) !== null) {
+                        $listed[] = $months;
+
+                        break;
+                    }
+                }
+            }
+            if ($listed !== []) {
+                $away[$fe->id] = $listed;
+            }
+        }
+
+        return $away;
+    }
+
+    /**
      * Charges priced for another class than their enrolment's, not dealt with.
      *
      * @return Builder<FeeCharge>
@@ -157,5 +208,30 @@ final class NeedsAttention
         ksort($advance);
 
         return $advance;
+    }
+
+    /**
+     * How many rows each kind lists now (the accountant's home, C11 carry, C12): the lists as their tabs read them.
+     * leavers() walks only the leavers with a charge past their leaving month (C11 simplify #1); index or narrow it if
+     * a school's past leavers grow many.
+     *
+     * The lists a tab has read already may be given, so they are not read again (simplify #10).
+     *
+     * @param  list<string>|null  $leavers
+     * @param  array<string, mixed>|null  $away
+     * @param  array<string, mixed>|null  $readmitted
+     * @param  array<string, Money>|null  $advance
+     * @return array{leavers: int, away: int, readmitted: int, class: int, plan: int, advance: int}
+     */
+    public static function counts(?array $leavers = null, ?array $away = null, ?array $readmitted = null, ?array $advance = null): array
+    {
+        return [
+            'leavers' => count($leavers ?? self::leavers()),
+            'away' => count($away ?? self::away()),
+            'readmitted' => count($readmitted ?? self::readmitted()),
+            'class' => self::classCorrections()->count(),
+            'plan' => self::defaultPlans()->count(),
+            'advance' => count($advance ?? self::advance()),
+        ];
     }
 }

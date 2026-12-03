@@ -13,10 +13,11 @@ use App\Modules\Fees\ConcessionMethod;
 use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Models\FeeAdjustmentRequest;
 use App\Modules\Fees\Models\FeeCharge;
+use App\Modules\Fees\Models\FeeChargeAdjustment;
 use App\Modules\Fees\Models\FeeClassAcceptance;
 use App\Modules\Fees\Models\FeeEnrolment;
 use App\Modules\Fees\Models\FeeHead;
-use App\Modules\Fees\Queries\ChargeState;
+use App\Modules\Fees\Queries\ChargeFactsReader;
 use App\Modules\Fees\Queries\DuesContext;
 use App\Modules\Fees\Queries\DuesInputs;
 use App\Modules\Fees\Queries\FeeEnrolmentLocks;
@@ -81,7 +82,7 @@ final readonly class CorrectClassPrice
             FeeHead::query()->whereKey($charge->fee_head_id)->sharedLock()->firstOrFail();
             FeeEnrolmentLocks::feeEnrolmentsOf([$charge->student_id]);
             $classId = AcceptClassPrice::otherClassOf($charge);
-            if (ChargeState::openRequest($charge) !== null) {
+            if (ChargeFactsReader::openRequest($charge) !== null) {
                 throw new FieldError('charge', 'fees.adjustment.open_request');
             }
             // Dealt with already for the class now (a second click, re-review N1): the record there is.
@@ -99,7 +100,11 @@ final readonly class CorrectClassPrice
                 throw new FieldError('charge', 'fees.class_price.all_past');
             }
             // What those months should be charged for the class now, less what they are charged now (re-review P1, P4).
-            $delta = self::forMonths($now, count($months), count($ahead))->minusAllowingNegative(self::chargedFor($charge, $months, count($ahead), $today));
+            // A cancellation of the charge that is not a correction's (by hand, by month or amount, a leaver's
+            // settlement) takes its months out of both sides (C11 re-review Q1): each month not yet past is priced
+            // afresh only on what of it is still charged.
+            [$priced, $cancelledAhead] = self::keptAhead($charge, $now, $months, count($ahead), $today);
+            $delta = $priced->minusAllowingNegative(self::chargedFor($charge, $months, count($ahead), $today)->minusAllowingNegative($cancelledAhead));
             if ($delta->isZero()) {
                 throw new FieldError('charge', 'fees.class_price.no_difference');
             }
@@ -146,7 +151,7 @@ final readonly class CorrectClassPrice
                 $difference = FeeCharge::query()->findOrFail($row->difference_charge_id);
                 $covered = $difference->covers_from === null || $difference->covers_to === null ? [] : MonthRange::monthsBetween(CalendarDay::of($difference->covers_from), CalendarDay::of($difference->covers_to));
                 $inside = count(array_filter($covered, fn (CarbonImmutable $month): bool => ! $month->lessThan($today)));
-                $charged = $charged->plus(self::forMonths(CancellationPlan::uncancelled(ChargeState::facts($difference)), count($covered), $inside));
+                $charged = $charged->plus(self::forMonths(CancellationPlan::uncancelled(ChargeFactsReader::facts($difference)), count($covered), $inside));
 
                 continue;
             }
@@ -158,6 +163,74 @@ final readonly class CorrectClassPrice
         }
 
         return $charged;
+    }
+
+    /**
+     * The months not yet past priced for the class now on what of each is still charged, and what the charge's own
+     * cancellations that are no correction's took of those months (C11 re-review Q1). Each such cancellation is
+     * placed in its months where they are known (from its first month, a cancellation by month's or a leaver's
+     * settlement's, to `leaving_to` or the charge's last month) and spread over all the charge's months where they
+     * are not (by amount, by hand); each month's price now is then taken in the share of it still charged. With none,
+     * the share of $now for those months as before (forMonths). A once charge is one unit, ahead.
+     *
+     * @param  list<CarbonImmutable>  $months  the charge's months (none for a once charge)
+     * @return array{Money, Money}
+     */
+    private static function keptAhead(FeeCharge $charge, Money $now, array $months, int $ahead, CarbonImmutable $today): array
+    {
+        $cancellations = self::ownCancellations($charge);
+        if ($cancellations === []) {
+            return [self::forMonths($now, count($months), $ahead), Money::zero()];
+        }
+        $units = $months === [] ? [$today] : $months;
+        $count = count($units);
+        $first = $count - ($months === [] ? 1 : $ahead);
+        $old = $charge->amount->allocate(array_fill(0, $count, 1));
+        $new = $now->allocate(array_fill(0, $count, 1));
+        $taken = array_fill(0, $count, Money::zero());
+        foreach ($cancellations as $cancellation) {
+            $from = $cancellation->months_from ?? $cancellation->leaving_from;
+            $in = [];
+            foreach ($units as $i => $month) {
+                if ($months === [] || $from === null || (! $month->lessThan(CalendarDay::of($from)) && ($cancellation->leaving_to === null || ! $month->greaterThan(CalendarDay::of($cancellation->leaving_to))))) {
+                    $in[] = $i;
+                }
+            }
+            if ($in === []) {
+                continue;
+            }
+            foreach ($cancellation->amount->allocate(array_fill(0, count($in), 1)) as $j => $share) {
+                $taken[$in[$j]] = $taken[$in[$j]]->plus($share);
+            }
+        }
+
+        $priced = Money::zero();
+        $cancelled = Money::zero();
+        for ($i = $first; $i < $count; $i++) {
+            $kept = $old[$i]->minusAllowingNegative($taken[$i])->max(Money::zero());
+            $priced = $priced->plus($kept->isZero() ? Money::zero() : $new[$i]->allocate([$kept->chhetrum, $old[$i]->minus($kept)->chhetrum])[0]);
+            $cancelled = $cancelled->plus($old[$i]->minus($kept));
+        }
+
+        return [$priced, $cancelled];
+    }
+
+    /**
+     * The charge's cancellations in force that no standing correction made: by hand (by month or amount) or a
+     * leaver's settlement.
+     *
+     * @return list<FeeChargeAdjustment>
+     */
+    private static function ownCancellations(FeeCharge $charge): array
+    {
+        $corrections = self::corrections($charge);
+        $made = $corrections->pluck('fee_charge_adjustment_id')->filter()->all();
+        $requests = $corrections->pluck('fee_adjustment_request_id')->filter()->all();
+
+        return array_values(Outstanding::inForce()->where('fee_charge_adjustments.fee_charge_id', $charge->id)->where('fee_charge_adjustments.kind', AdjustmentKind::Cancellation)
+            ->whereNotIn('fee_charge_adjustments.id', $made)
+            ->where(fn (Builder $rows) => $rows->whereNull('fee_charge_adjustments.fee_adjustment_request_id')->orWhereNotIn('fee_charge_adjustments.fee_adjustment_request_id', $requests))
+            ->orderBy('fee_charge_adjustments.id')->get()->all());
     }
 
     /** What a correction's cancellation of the charge took and is still in force (made at once, or its request approved), or null. */
@@ -188,7 +261,7 @@ final readonly class CorrectClassPrice
      */
     private static function concessionsOn(FeeCharge $charge, Money $difference): array
     {
-        $facts = ChargeState::facts($charge);
+        $facts = ChargeFactsReader::facts($charge);
         $conceded = [];
         foreach ($facts->adjustments as $adjustment) {
             $id = (string) $adjustment->concessionId;

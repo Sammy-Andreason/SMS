@@ -158,6 +158,31 @@ it('counts the journals of a source type per document and event, for a module\'s
         ->and(app(SourceJournals::class)->counts('tests.other'))->toBe([]);
 });
 
+/**
+ * SourceJournals::entryDates() of `tests.source` for $ids and $event, as days.
+ *
+ * @param  list<string>  $ids
+ * @return array<string, string>
+ */
+function ctDates(array $ids, string $event): array
+{
+    return array_map(fn (CarbonImmutable $day): string => $day->toDateString(), app(SourceJournals::class)->entryDates('tests.source', $ids, $event));
+}
+
+it('gives the day each document of a source type was posted on, for one event, as a statement dates its rows', function (): void {
+    booksOf(School::factory()->create());
+    [$first, $second, $none] = [(string) Str::uuid7(), (string) Str::uuid7(), (string) Str::uuid7()];
+    $charge = Postings::post(Postings::charge((string) Str::uuid7(), 100, '2027-01-15', sourceId: $first));
+    Postings::post(Postings::charge((string) Str::uuid7(), 100, '2027-01-20', sourceId: $second));
+    Postings::reverse($charge, '2027-01-25');
+
+    expect(ctDates([$first, $second, $none], 'recorded'))->toEqualCanonicalizing([$first => '2027-01-15', $second => '2027-01-20'])
+        ->and(ctDates([$first, $second], 'voided'))->toBe([$first => '2027-01-25'])
+        ->and(ctDates([$second], 'recorded'))->toBe([$second => '2027-01-20'])
+        ->and(ctDates([], 'recorded'))->toBe([])
+        ->and(ctDates(['not-a-uuid'], 'recorded'))->toBe([]);
+});
+
 it('says whether a date is open and which is the earliest open date', function (): void {
     $school = School::factory()->create();
     ActsInSchool::signedIn($school, ActsInSchool::userWithRole($school, Role::Accountant));

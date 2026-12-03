@@ -188,6 +188,7 @@ it('refuses every row action of every kit table to a role that may only view the
             'NeedsAttention.correct' => 'fees.charge.adjust',
             'NeedsAttention.reissue' => 'fees.charge.adjust',
             'NeedsAttention.settle' => 'fees.charge.adjust',
+            'NeedsAttention.settle_away' => 'fees.charge.adjust',
             'Refunds.mark_paid' => 'fees.refund.request',
             'Refunds.void' => 'fees.refund.request',
             'Sections.void' => 'school.class.manage',

@@ -57,7 +57,10 @@ class ClassCorrections extends Component
                     $this->done('fees.attention.accepted', ['charge' => $row->description]);
                 }),
             RowAction::make('correct', 'fees.attention.correct')->permission(FeesPermission::CHARGE_ADJUST)
-                ->confirm('fees.attention.correct_confirm', reason: true)->warning(fn (): string => (string) __('fees.attention.correct_warning'))
+                ->confirm('fees.attention.correct_confirm', reason: true)->warning(fn (FeeCharge $row): string => (string) __('fees.attention.correct_warning')
+                    // C11 re-review Q3: a correction after a dearer one cancels on the charge itself (usually part paid
+                    // or past its issue month), so it usually waits for the principal.
+                    .(AcceptClassPrice::hasDearerCorrection($row) ? ' '.__('fees.attention.correct_undo_warning') : ''))
                 ->handle(function (FeeCharge $row, ?string $reason): void {
                     app(CorrectClassPrice::class)->handle($row, (string) $reason);
                     $this->done('fees.attention.corrected', ['charge' => $row->description]);

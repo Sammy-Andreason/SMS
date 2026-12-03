@@ -9,6 +9,7 @@ use App\Modules\Fees\Livewire\Concessions;
 use App\Modules\Fees\Livewire\ConcessionTypes;
 use App\Modules\Fees\Livewire\FeeHeads;
 use App\Modules\Fees\Livewire\FeeSetup;
+use App\Modules\Fees\Livewire\FeeStatus;
 use App\Modules\Fees\Livewire\NeedsAttention;
 use App\Modules\Fees\Livewire\Payments;
 use App\Modules\Fees\Livewire\Refunds;
@@ -54,6 +55,9 @@ Route::prefix('fees')->name('fees.')->middleware(['can:fees.status.view', 'modul
     Route::livewire('/payments', Payments\Index::class)->name('payments');
     Route::livewire('/payments/{payment}/receipt', Payments\Receipt::class)->name('payments.receipt');
     Route::get('/payments/{payment}/receipt/print', PrintReceipt::class)->name('payments.print');
+
+    // Fee status (design 7.1, C12): school, class, section and student, read only, with Export. Not a facilitator's (D33).
+    Route::livewire('/status', FeeStatus::class)->name('status');
 });
 
 // The payment form (design 7.4): the accountant's (fees.payment.record), never support's or a facilitator's.
@@ -93,6 +97,7 @@ Route::prefix('fees')->name('fees.')->middleware(['can:fees.refund.request', 'mo
 // class corrections, enrolments on the default plan and advance to apply, each with its action (fees.charge.adjust).
 Route::prefix('fees')->name('fees.')->middleware(['can:fees.charge.adjust', 'module:fees'])->group(function (): void {
     Route::livewire('/attention', NeedsAttention\Leavers::class)->name('attention');
+    Route::livewire('/attention/away', NeedsAttention\Away::class)->name('attention.away');
     Route::livewire('/attention/readmitted', NeedsAttention\Readmitted::class)->name('attention.readmitted');
     Route::livewire('/attention/class', NeedsAttention\ClassCorrections::class)->name('attention.class');
     Route::livewire('/attention/plan', NeedsAttention\DefaultPlans::class)->name('attention.plan');

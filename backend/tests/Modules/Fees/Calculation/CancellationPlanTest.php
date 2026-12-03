@@ -36,7 +36,7 @@ function cpCharge(int $ngultrum, ?int $months = 1, array $adjustments = [], arra
 
     return new ChargeFacts('tuition', FeeBasis::Plan, Money::ngultrum($ngultrum), $months,
         $months === null ? null : $from, $months === null ? null : $from->addMonths($months - 1)->endOfMonth()->startOfDay(),
-        CarbonImmutable::parse($issued), $adjustments, $allocations, $byId, RoundingMode::HalfUpNgultrum);
+        CarbonImmutable::parse($issued), CarbonImmutable::parse($issued)->addDays(9), $adjustments, $allocations, $byId, RoundingMode::HalfUpNgultrum);
 }
 
 function cpPercent(string $rate, string $id = 'c-1', ?string $to = null): FeeConcessionFacts
@@ -136,7 +136,7 @@ it('works out the gross of the months dropped, and the whole from the first mont
     expect(CancellationPlan::gross($half, null, CarbonImmutable::parse('2026-07-01'))->format())->toBe('Nu. 28,000.00')
         ->and(CancellationPlan::gross($half, null, CarbonImmutable::parse('2026-08-01'))->format())->toBe('Nu. 14,000.00')
         ->and(CancellationPlan::gross($half, null, CarbonImmutable::parse('2026-03-01'))->format())->toBe('Nu. 84,000.00')
-        ->and(CancellationPlan::gross(new ChargeFacts('t', FeeBasis::Plan, Money::chhetrum(10_001), 3, CarbonImmutable::parse('2026-03-01'), CarbonImmutable::parse('2026-05-31'), CarbonImmutable::parse('2026-03-01'), [], [], [], RoundingMode::HalfUpNgultrum), null, CarbonImmutable::parse('2026-05-01'))->format())->toBe('Nu. 33.33')
+        ->and(CancellationPlan::gross(new ChargeFacts('t', FeeBasis::Plan, Money::chhetrum(10_001), 3, CarbonImmutable::parse('2026-03-01'), CarbonImmutable::parse('2026-05-31'), CarbonImmutable::parse('2026-03-01'), CarbonImmutable::parse('2026-03-10'), [], [], [], RoundingMode::HalfUpNgultrum), null, CarbonImmutable::parse('2026-05-01'))->format())->toBe('Nu. 33.33')
         ->and(CancellationPlan::gross($half, Money::ngultrum(500), null)->format())->toBe('Nu. 500.00')
         ->and(cpSteps($half, fromMonth: '2026-03-01'))->toBe([['cancel', null, 'Nu. 84,000.00']]);
 
@@ -195,7 +195,7 @@ it('never writes less than the part kept\'s share of what was written', function
     // Review I3, scenario A: 25% written on September's half-year (Nu. 21,000), the concession since ended in August,
     // so not in force for September. January and February cancelled: the four months kept keep their share, by gross.
     $september = new ChargeFacts('tuition', FeeBasis::Plan, Money::ngultrum(84_000), 6, CarbonImmutable::parse('2026-09-01'), CarbonImmutable::parse('2027-02-28'),
-        CarbonImmutable::parse('2026-03-01'), [cpConceded(21_000)], [], ['c-1' => cpPercent('0.25', to: '2026-08-01')], RoundingMode::HalfUpNgultrum);
+        CarbonImmutable::parse('2026-03-01'), CarbonImmutable::parse('2026-03-10'), [cpConceded(21_000)], [], ['c-1' => cpPercent('0.25', to: '2026-08-01')], RoundingMode::HalfUpNgultrum);
     expect(cpSteps($september, fromMonth: '2027-01-01'))->toBe([['reverse_concession', 'a-c', 'Nu. 21,000.00'], ['cancel', null, 'Nu. 28,000.00'], ['concede', 'c-1', 'Nu. 14,000.00']]);
 
     // Scenario B: a fixed Nu. 1,000 a month written as Nu. 6,000, since ended to May. Cancelling July and August keeps

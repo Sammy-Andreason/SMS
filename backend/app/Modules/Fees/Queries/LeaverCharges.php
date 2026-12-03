@@ -36,6 +36,11 @@ use Illuminate\Support\Collection;
  *   starts the day after the last ends). A return the day after leaving leaves no gap: then the current placement's
  *   first month. Only asked of an enrolment with a settlement's mark in force, which only a leaver's settlement
  *   writes, so it is a return either way (ruling C11-R5, replaced).
+ * - gaps(), aways(), awayCharges(): a student re-admitted before being settled (C11 M6; ReadmitStudent clears
+ *   `left_on`, and no mark was written): every gap between two placements (the day the one before ended is the day they left,
+ *   the next one's first month the month they came back), the months away between (from the month after the one they
+ *   left in, D22: charged up to and including it, to the month before the return), and the charges a settlement
+ *   reads (as toSettle()) covering any of them.
  */
 final class LeaverCharges
 {
@@ -44,10 +49,20 @@ final class LeaverCharges
     {
         $after = CarbonImmutable::parse((string) $enrolment->left_on?->toDateString())->startOfMonth()->addMonth();
 
+        return self::settleable($enrolment)->where('covers_to', '>=', $after->toDateString());
+    }
+
+    /**
+     * What a settlement reads of $enrolment's charges (simplify C12 #7): its plan charges and its ad hoc charges with a
+     * cover, from the schedule or by hand, none with a request waiting, in the order of their months.
+     *
+     * @return Builder<FeeCharge>
+     */
+    private static function settleable(Enrolment $enrolment): Builder
+    {
         return FeeCharge::query()->where('enrolment_id', $enrolment->id)
             ->whereIn('basis', [FeeBasis::Plan, FeeBasis::AdHoc])
             ->whereIn('source', [ChargeSource::Schedule, ChargeSource::AdHoc])
-            ->where('covers_to', '>=', $after->toDateString())
             ->whereNotExists(fn (QueryBuilder $request) => $request->selectRaw('1')->from('fee_adjustment_requests')
                 ->whereColumn('fee_adjustment_requests.fee_charge_id', 'fee_charges.id')
                 ->where('fee_adjustment_requests.status', AdjustmentRequestStatus::Submitted->value))
@@ -62,7 +77,7 @@ final class LeaverCharges
         }
         $facts = [];
         foreach (self::toSettle($enrolment)->get() as $charge) {
-            $facts[$charge->id] = ChargeState::facts($charge);
+            $facts[$charge->id] = ChargeFactsReader::facts($charge);
         }
 
         return LeaverSettlement::for(CarbonImmutable::parse($enrolment->left_on->toDateString()), $facts);
@@ -113,15 +128,67 @@ final class LeaverCharges
 
             return $after === null ? null : CalendarDay::of(CarbonImmutable::parse($after->starts_on->toDateString()))->startOfMonth();
         }
-        $back = null;
-        foreach ($sorted as $index => $placement) {
-            $before = $sorted->get($index - 1);
-            if ($before instanceof EnrolmentPlacement && $before->ends_on !== null && $placement->starts_on->toDateString() > $before->ends_on->copy()->addDay()->toDateString()) {
-                $back = $placement;
-            }
-        }
+        $gaps = self::gaps($placements);
+        $back = $gaps === [] ? null : $gaps[count($gaps) - 1][1];
         $back ??= $sorted->first(fn (EnrolmentPlacement $placement): bool => $placement->ends_on === null);
 
         return $back === null ? null : CalendarDay::of(CarbonImmutable::parse($back->starts_on->toDateString()))->startOfMonth();
+    }
+
+    /**
+     * Every gap between $placements (one enrolment's), in order: the placement before it and the one after, a gap
+     * being a next placement that starts later than the day after the one before ended (a section change is
+     * contiguous). Simplify C12 #7: the one statement of a gap for returnMonth() and aways().
+     *
+     * @param  Collection<int, EnrolmentPlacement>  $placements
+     * @return list<array{EnrolmentPlacement, EnrolmentPlacement}>
+     */
+    public static function gaps(Collection $placements): array
+    {
+        $sorted = $placements->sortBy(fn (EnrolmentPlacement $placement): string => $placement->starts_on->toDateString())->values();
+        $gaps = [];
+        foreach ($sorted as $index => $placement) {
+            $before = $sorted->get($index - 1);
+            if ($before instanceof EnrolmentPlacement && $before->ends_on !== null && $placement->starts_on->toDateString() > $before->ends_on->copy()->addDay()->toDateString()) {
+                $gaps[] = [$before, $placement];
+            }
+        }
+
+        return $gaps;
+    }
+
+    /**
+     * The months a returned student was away (C11 M6), for every gap between their placements (C12 review M4: a student
+     * who came back and left again has an earlier gap): the day they left (`left`), the first month away (`from`, the
+     * month after the one they left in) and the month they came back (`back`); a gap inside a month or two neighbouring
+     * months has nothing away and is left out.
+     *
+     * @param  Collection<int, EnrolmentPlacement>  $placements  one enrolment's
+     * @return list<array{left: CarbonImmutable, from: CarbonImmutable, back: CarbonImmutable}>
+     */
+    public static function aways(Collection $placements): array
+    {
+        $aways = [];
+        foreach (self::gaps($placements) as [$before, $after]) {
+            $left = CalendarDay::of(CarbonImmutable::parse((string) $before->ends_on?->toDateString()));
+            $from = $left->startOfMonth()->addMonth();
+            $back = CalendarDay::of(CarbonImmutable::parse($after->starts_on->toDateString()))->startOfMonth();
+            if ($from->lessThan($back)) {
+                $aways[] = ['left' => $left, 'from' => $from, 'back' => $back];
+            }
+        }
+
+        return $aways;
+    }
+
+    /**
+     * The charges of $enrolment a settlement reads (settleable()) covering any month from $from to the month before
+     * $back.
+     *
+     * @return Builder<FeeCharge>
+     */
+    public static function awayCharges(Enrolment $enrolment, CarbonImmutable $from, CarbonImmutable $back): Builder
+    {
+        return self::settleable($enrolment)->where('covers_to', '>=', $from->toDateString())->where('covers_from', '<', $back->toDateString());
     }
 }

@@ -58,6 +58,8 @@ it('refuses a malformed module manifest', function (array $change, string $messa
     'nav entry keyed by number' => [['nav' => [[1 => 'x']]], 'nav entries must be keyed by string'],
     'studentLinks not a list' => [['studentLinks' => 'x'], 'studentLinks must be a list of entries'],
     'studentLink without a route' => [['permissions' => ['probe.view' => 'probe.view'], 'studentLinks' => [['labelKey' => 'probe.tab', 'permission' => 'probe.view']]], 'studentLinks entries need a string route, labelKey and permission'],
+    'homeCards not a list' => [['homeCards' => 'x'], 'homeCards'],
+    'homeCard not a card' => [['homeCards' => [stdClass::class]], 'home card [stdClass] is not a'],
     'studentLink with another module\'s permission' => [['studentLinks' => [['route' => 'probe.show', 'labelKey' => 'probe.tab', 'permission' => 'people.student.view']]], 'studentLinks permission [people.student.view] is not one of its permissions'],
 ]);
 

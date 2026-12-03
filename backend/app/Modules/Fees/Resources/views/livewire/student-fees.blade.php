@@ -5,25 +5,73 @@
     holding nothing). With fees.charge.adjust, Add charge opens the ad hoc charge form, which says so when the head
     chosen is charged once; and each charge offers Cancel (fees.charge.adjust) and Write off (fees.writeoff.request)
     in the kit's confirm dialog, or says what waits for the principal on it. Each payment shows what refunds hold of it,
-    and one holding advance offers Request refund (fees.refund.request) in the same dialog. The balance comes with C12.
+    and one holding advance offers Request refund (fees.refund.request) in the same dialog. At the top (C12): what is
+    owed, what of it is overdue, and what is held in advance (with what refunds asked for hold of it); each charge's
+    status word; Record payment and Propose concession by permission; the statement as a PDF for all who see the page;
+    and, with fees.charge.adjust, "advance could be applied" with Apply when free advance meets a charge owed.
 --}}
 <div class="flex flex-col gap-5">
     <x-ui::page-header :eyebrow="__('fees.student.eyebrow')" :title="$name" :subtitle="__('people.students.admission_no_is', ['no' => $student->admission_no])">
-        @if ($studentUrl !== null || $canAdjust)
-            <x-slot:actions>
+        <x-slot:actions>
                 @if ($studentUrl !== null)
                     <a href="{{ $studentUrl }}" class="ui-btn">{{ __('fees.student.back') }}</a>
                 @endif
-                @if ($canAdjust && ! $adding && $enrolments !== [])
-                    <button type="button" class="ui-btn ui-btn-primary" wire:click="addCharge">{{ __('fees.adhoc.add') }}</button>
+                @if ($proposeUrl !== null)
+                    <a href="{{ $proposeUrl }}" class="ui-btn">{{ __('fees.student.propose_concession') }}</a>
                 @endif
-            </x-slot:actions>
-        @endif
+                @if ($recordUrl !== null)
+                    <a href="{{ $recordUrl }}" class="ui-btn ui-btn-primary">{{ __('fees.student.record_payment') }}</a>
+                @endif
+                @if ($canAdjust && ! $adding && $enrolments !== [])
+                    <button type="button" class="ui-btn" wire:click="addCharge">{{ __('fees.adhoc.add') }}</button>
+                @endif
+        </x-slot:actions>
     </x-ui::page-header>
 
     @if (session('status'))
         <p class="ui-note ui-note-good m-0" role="status">{{ session('status') }}</p>
     @endif
+
+    <section class="ui-panel" aria-labelledby="student-fees-balance">
+        <h2 id="student-fees-balance" class="sr-only">{{ __('fees.student.balance.title') }}</h2>
+        <dl class="m-0 grid gap-x-6 gap-y-1.5 sm:grid-cols-3">
+            <div><dt class="text-muted">{{ __('fees.student.balance.owed') }}</dt><dd class="m-0 text-[20px] font-semibold tabular-nums">{{ $balance['owed'] }}</dd></div>
+            <div><dt class="text-muted">{{ __('fees.student.balance.overdue') }}</dt><dd class="m-0 text-[20px] font-semibold tabular-nums">{{ $balance['overdue'] }}</dd></div>
+            <div>
+                <dt class="text-muted">{{ __('fees.student.balance.advance') }}</dt>
+                <dd class="m-0 text-[20px] font-semibold tabular-nums">{{ $balance['advance'] }}</dd>
+                @if ($balance['free'] !== null)
+                    <dd class="m-0 text-muted">{{ __('fees.student.balance.free', ['amount' => $balance['free']]) }}</dd>
+                @endif
+            </div>
+        </dl>
+        @if ($canApplyAdvance)
+            <div class="mt-3 flex flex-wrap items-center gap-2">
+                <p class="ui-note ui-note-warn m-0" role="status">{{ __('fees.student.advance_could_apply', ['amount' => $freeAdvance]) }}</p>
+                <button type="button" class="ui-btn" wire:click="applyAdvance">{{ __('fees.attention.apply') }}</button>
+            </div>
+        @endif
+        @error('formError')
+            <p class="ui-note ui-note-bad m-0 mt-2" role="alert">{{ $message }}</p>
+        @enderror
+        <form class="mt-3 flex flex-wrap items-end gap-2" wire:submit="statement" aria-label="{{ __('fees.student.statement') }}">
+            <label class="ui-label">
+                {{ __('fees.student.statement_from') }}
+                <input type="date" class="ui-input" wire:model="statementFrom" @error('statementFrom') aria-invalid="true" @enderror>
+            </label>
+            <label class="ui-label">
+                {{ __('fees.student.statement_to') }}
+                <input type="date" class="ui-input" wire:model="statementTo" @error('statementTo') aria-invalid="true" @enderror>
+            </label>
+            <button type="submit" class="ui-btn">{{ __('fees.student.statement') }}</button>
+            @error('statementFrom')
+                <p class="ui-error m-0" role="alert">{{ $message }}</p>
+            @enderror
+            @error('statementTo')
+                <p class="ui-error m-0" role="alert">{{ $message }}</p>
+            @enderror
+        </form>
+    </section>
 
     @if ($adding)
         <section class="ui-panel flex flex-col gap-3" aria-labelledby="student-fees-add-charge">
@@ -108,6 +156,7 @@
                                 <th scope="col">{{ __('fees.student.due_on') }}</th>
                                 <th scope="col" class="text-right">{{ __('fees.student.amount') }}</th>
                                 <th scope="col" class="text-right">{{ __('fees.student.owed') }}</th>
+                                <th scope="col">{{ __('fees.student.status') }}</th>
                                 @if ($canAdjust || $canWriteOff)
                                     <th scope="col"><span class="sr-only">{{ __('fees.student.charge_actions') }}</span></th>
                                 @endif
@@ -121,6 +170,7 @@
                                     <td>{{ $charge['due'] }}</td>
                                     <td class="text-right tabular-nums">{{ $charge['amount'] }}</td>
                                     <td class="text-right tabular-nums">{{ $charge['owed'] }}</td>
+                                    <td><span class="ui-pill ui-pill-{{ $charge['tone'] }}">{{ $charge['status'] }}</span></td>
                                     @if ($canAdjust || $canWriteOff)
                                         <td class="text-right whitespace-nowrap">
                                             @if ($charge['waiting'] !== null)

@@ -16,12 +16,14 @@ use App\Modules\Fees\Models\FeeHead;
 use App\Modules\Fees\Queries\Outstanding;
 use App\Modules\People\Livewire\Students\Show as StudentShow;
 use App\Modules\People\Models\Student;
+use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Authorization\Role;
 use App\Platform\Money\Money;
 use App\Platform\Settings\Actions\SwitchModule;
 use App\Platform\Tenancy\Models\School;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
@@ -29,6 +31,7 @@ use Tests\Support\FeeCancellations;
 use Tests\Support\FeeDues;
 use Tests\Support\FeeEnrolments;
 use Tests\Support\FeePayments;
+use Tests\Support\FeeRefunds;
 
 beforeEach(function (): void {
     Carbon::setTestNow('2026-11-15 10:00:00');
@@ -254,4 +257,81 @@ it('cancels an amount of a charge from the cancel dialog, also one part cancelle
 
     expect(FeeChargeAdjustment::query()->where('fee_charge_id', $half->id)->orderBy('amount')->get()->map(fn (FeeChargeAdjustment $a): string => $a->amount->format())->all())
         ->toBe(['Nu. 1,000.00', 'Nu. 2,000.00']);
+});
+
+it('shows the balance at the top and each charge with its status word', function (): void {
+    ['school' => $school, 'pema' => $pema] = FeePayments::school();
+    $student = Student::query()->findOrFail($pema->student_id);
+    // Nu. 20,000 on 12 March: March paid, Nu. 6,000 held; April charged and the advance applied to it (part paid,
+    // and overdue on 15 November); May charged, nothing paid.
+    FeePayments::record([[$pema->student_id, 20_000]]);
+    FeeDues::generate($pema, '2026-05-01');
+
+    $page = Livewire::test(StudentFees::class, ['student' => $student])->assertOk()
+        ->assertSeeInOrder([__('fees.student.balance.owed'), 'Nu. 22,000.00', __('fees.student.balance.overdue'), 'Nu. 22,000.00', __('fees.student.balance.advance'), 'Nu. 0.00'])
+        ->assertSee(__('fees.status.word.paid'))->assertSee(__('fees.status.word.overdue'));
+
+    // A support session sees the same, read only.
+    ActsInSchool::asSupport($school);
+    Livewire::test(StudentFees::class, ['student' => $student])->assertOk()->assertSee('Nu. 22,000.00');
+});
+
+it('offers the buttons the user may use, and the statement as a PDF to all who see the page', function (): void {
+    ['school' => $school, 'pema' => $pema, 'accountant' => $accountant] = FeePayments::school();
+    $student = Student::query()->findOrFail($pema->student_id);
+    $record = route('fees.payments.record', ['school' => $school]);
+    $propose = route('fees.concessions.create', ['school' => $school, 'enrolment' => $pema->id]);
+
+    // The accountant records, adds charges and proposes concessions.
+    Livewire::test(StudentFees::class, ['student' => $student])->assertOk()
+        ->assertSee($record, false)->assertSee(__('fees.student.record_payment'))
+        ->assertSee($propose, false)->assertSee(__('fees.student.propose_concession'))
+        ->assertSee(__('fees.adhoc.add'))->assertSee(__('fees.student.statement'));
+
+    // The principal sees the page and the statement, and none of the accountant's buttons.
+    ActsInSchool::signedIn($school, ActsInSchool::userWithRole($school, Role::Principal));
+    Livewire::test(StudentFees::class, ['student' => $student])->assertOk()
+        ->assertDontSee(__('fees.student.record_payment'))->assertDontSee(__('fees.student.propose_concession'))->assertDontSee(__('fees.adhoc.add'))
+        ->assertSee(__('fees.student.statement'))
+        ->call('statement')->assertFileDownloaded(Str::slug($student->fullName()).'-statement.pdf');
+
+    $event = DB::table('audit_events')->where('action', 'fees.statement.printed')->sole();
+    expect($event->subject_id)->toBe($student->id);
+    ActsInSchool::signedIn($school, $accountant);
+});
+
+it('shows the books\' advance with what is free to use beside it while a refund waits (C12 review I3)', function (): void {
+    ['school' => $school, 'accountant' => $accountant, 'principal' => $principal, 'pema' => $pema, 'line' => $line] = FeeRefunds::school();
+    $student = Student::query()->findOrFail($pema->student_id);
+    // Nu. 6,000 held; Nu. 2,000 of it asked back: the books hold Nu. 6,000, Nu. 4,000 is free to use.
+    FeeRefunds::request($line, 2_000);
+
+    Livewire::test(StudentFees::class, ['student' => $student])
+        ->assertSeeInOrder([__('fees.student.balance.advance'), 'Nu. 6,000.00', __('fees.student.balance.free', ['amount' => 'Nu. 4,000.00'])]);
+
+    // All of it asked back: the books' Nu. 6,000, nothing free.
+    FeeRefunds::approve($school, FeeRefunds::request($line->refresh(), 4_000), $principal, $accountant);
+    Livewire::test(StudentFees::class, ['student' => $student])
+        ->assertSeeInOrder([__('fees.student.balance.advance'), 'Nu. 6,000.00', __('fees.student.balance.free', ['amount' => 'Nu. 0.00'])]);
+});
+
+it('prints the statement for the period chosen, refusing a day that is none or a period back to front (C12 review M9)', function (): void {
+    ['pema' => $pema] = FeePayments::school();
+    $student = Student::query()->findOrFail($pema->student_id);
+
+    $page = Livewire::test(StudentFees::class, ['student' => $student])->assertSee(__('fees.student.statement_from'));
+    $page->set('statementFrom', 'soon');
+    $page->call('statement');
+    $page->assertHasErrors('statementFrom');
+    $page->set('statementFrom', '2026-04-01');
+    $page->set('statementTo', '2026-03-01');
+    $page->call('statement');
+    $page->assertHasErrors('statementTo');
+    $page->set('statementTo', '2026-04-30');
+    $page->call('statement');
+    $page->assertHasNoErrors();
+    $page->assertFileDownloaded(Str::slug($student->fullName()).'-statement.pdf');
+
+    $after = AuditEvent::query()->where('action', 'fees.statement.printed')->sole()->after;
+    expect($after)->toMatchArray(['from' => '2026-04-01', 'to' => '2026-04-30']);
 });

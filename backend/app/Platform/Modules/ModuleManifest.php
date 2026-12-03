@@ -8,6 +8,7 @@ use App\Platform\Authorization\PermissionRegistry;
 use App\Platform\Notifications\Channel;
 use App\Platform\Reporting\Contracts\Report;
 use App\Platform\Settings\SettingDefinition;
+use App\Platform\Ui\Contracts\HomeCard;
 use InvalidArgumentException;
 
 /**
@@ -40,6 +41,7 @@ final readonly class ModuleManifest
      * @param  array<string, array{channels: list<'sms'|'email'>}>  $notifications  notification type ("{key}.<name>") => its channels, in order
      * @param  list<class-string<Report>>  $reports  the module's exportable reports (ReportRegistry)
      * @param  list<array{route: string, labelKey: string, permission: string}>  $studentLinks  pages about one student (Ui\StudentLinks)
+     * @param  list<class-string<HomeCard>>  $homeCards  the module's cards on the school's home (Ui\HomeCards)
      */
     public function __construct(
         public string $key,
@@ -55,6 +57,7 @@ final readonly class ModuleManifest
         public array $notifications = [],
         public array $reports = [],
         public array $studentLinks = [],
+        public array $homeCards = [],
     ) {}
 
     /** Whether a school switches this module on and off (school_modules); otherwise it is always on. */
@@ -110,6 +113,7 @@ final readonly class ModuleManifest
             notifications: self::notificationsOf($data['notifications'] ?? [], $key),
             reports: self::reportsOf($data['reports'] ?? [], $key),
             studentLinks: self::studentLinksOf($data['studentLinks'] ?? [], $key, $permissions),
+            homeCards: self::homeCardsOf($data['homeCards'] ?? [], $key),
         );
     }
 
@@ -179,15 +183,38 @@ final readonly class ModuleManifest
      */
     private static function reportsOf(mixed $value, string $key): array
     {
-        $reports = [];
-        foreach (self::stringList($value, $key, 'reports') as $class) {
-            if (! is_subclass_of($class, Report::class)) {
-                throw new InvalidArgumentException("Module [{$key}] report [{$class}] is not a ".Report::class.'.');
+        return self::classListOf($value, $key, 'reports', 'report', Report::class);
+    }
+
+    /**
+     * Each class the module lists under `homeCards`: a HomeCard.
+     *
+     * @return list<class-string<HomeCard>>
+     */
+    private static function homeCardsOf(mixed $value, string $key): array
+    {
+        return self::classListOf($value, $key, 'homeCards', 'home card', HomeCard::class);
+    }
+
+    /**
+     * The classes the module lists under $field, each implementing $contract (simplify C12 #15: reports, home cards).
+     *
+     * @template T of object
+     *
+     * @param  class-string<T>  $contract
+     * @return list<class-string<T>>
+     */
+    private static function classListOf(mixed $value, string $key, string $field, string $what, string $contract): array
+    {
+        $classes = [];
+        foreach (self::stringList($value, $key, $field) as $class) {
+            if (! is_subclass_of($class, $contract)) {
+                throw new InvalidArgumentException("Module [{$key}] {$what} [{$class}] is not a ".$contract.'.');
             }
-            $reports[] = $class;
+            $classes[] = $class;
         }
 
-        return $reports;
+        return $classes;
     }
 
     /**

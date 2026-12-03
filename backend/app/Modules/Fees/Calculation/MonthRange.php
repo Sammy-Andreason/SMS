@@ -42,6 +42,19 @@ final readonly class MonthRange
     }
 
     /**
+     * Of $months (a charge's, firsts of month, in order), the ones an adjustment took: from $from to $to (its last
+     * month; null: the charge's last), both included; all of them when $from is null (C12 simplify #6: the one rule
+     * for leaver settlement, the months away and a price correction).
+     *
+     * @param  list<CarbonImmutable>  $months
+     * @return list<CarbonImmutable>
+     */
+    public static function taken(array $months, ?CarbonImmutable $from, ?CarbonImmutable $to = null): array
+    {
+        return array_values(array_filter($months, fn (CarbonImmutable $month): bool => ($from === null || ! $month->lessThan($from)) && ($to === null || ! $month->greaterThan($to))));
+    }
+
+    /**
      * $months (firsts of month, in order; the keys do not matter) as the runs of consecutive months they make.
      *
      * @param  array<int, CarbonImmutable>  $months

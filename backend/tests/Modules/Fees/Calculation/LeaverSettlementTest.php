@@ -37,7 +37,7 @@ function lsCharge(int $ngultrum = 84_000, int $months = 6, string $from = '2026-
 
     return new ChargeFacts('tuition', $basis, Money::ngultrum($ngultrum), $counted ? $months : null,
         $covered ? $start : null, $covered ? $start->addMonths($months - 1)->endOfMonth()->startOfDay() : null,
-        CarbonImmutable::parse('2026-03-01'), $adjustments, $allocations, $byId, RoundingMode::HalfUpNgultrum);
+        CarbonImmutable::parse('2026-03-01'), CarbonImmutable::parse('2026-03-10'), $adjustments, $allocations, $byId, RoundingMode::HalfUpNgultrum);
 }
 
 function lsPaid(int $ngultrum, string $id = 'p-1'): InForceAllocation
@@ -45,9 +45,11 @@ function lsPaid(int $ngultrum, string $id = 'p-1'): InForceAllocation
     return new InForceAllocation($id, Money::ngultrum($ngultrum));
 }
 
-function lsTaken(AdjustmentKind $kind, int $ngultrum, string $id = 'a-1', ?string $concession = null, ?string $leavingTo = null): InForceAdjustment
+function lsTaken(AdjustmentKind $kind, int $ngultrum, string $id = 'a-1', ?string $concession = null, ?string $leavingTo = null, ?string $monthsFrom = null, ?string $leavingFrom = null): InForceAdjustment
 {
-    return new InForceAdjustment($id, $kind, Money::ngultrum($ngultrum), $concession, $leavingTo === null ? null : CarbonImmutable::parse($leavingTo));
+    $day = fn (?string $month): ?CarbonImmutable => $month === null ? null : CarbonImmutable::parse($month);
+
+    return new InForceAdjustment($id, $kind, Money::ngultrum($ngultrum), $concession, $day($leavingTo), $day($monthsFrom), $day($leavingFrom));
 }
 
 function lsPercent(string $rate, string $id = 'c-1'): FeeConcessionFacts
@@ -176,7 +178,7 @@ it('gives a re-issued charge its concessions back as they were issued, within wh
         ->and(lsReissue(lsCharge(adjustments: [lsTaken(AdjustmentKind::Cancellation, 14_000)]), ['c-1' => 21_000]))->toBe([['concede', 'c-1', 'Nu. 17,500.00']])
         // No cover, or half a cover (never stored: the database keeps both ends or neither): nothing.
         ->and(lsReissue(lsCharge(2_000, basis: FeeBasis::AdHoc, counted: false, covered: false), ['c-1' => 500]))->toBe([])
-        ->and(lsReissue(new ChargeFacts('tuition', FeeBasis::Plan, Money::ngultrum(14_000), 1, CarbonImmutable::parse('2026-03-01'), null, CarbonImmutable::parse('2026-03-01'), [], [], [], RoundingMode::HalfUpNgultrum), ['c-1' => 1_000]))->toBe([]);
+        ->and(lsReissue(new ChargeFacts('tuition', FeeBasis::Plan, Money::ngultrum(14_000), 1, CarbonImmutable::parse('2026-03-01'), null, CarbonImmutable::parse('2026-03-01'), CarbonImmutable::parse('2026-03-10'), [], [], [], RoundingMode::HalfUpNgultrum), ['c-1' => 1_000]))->toBe([]);
 });
 
 it('cancels the months away again when the return falls inside the charge', function (): void {
@@ -193,4 +195,101 @@ it('cancels the months away again when the return falls inside the charge', func
         ->and(lsReissue(lsCharge(14_000, 1, '2026-06-01'), [], '2026-05-01', '2026-06-01'))->toBe([])
         // Away from the charge's first month, back after its last: the whole charge.
         ->and(lsReissue(lsCharge(14_000, 1, '2026-05-01'), [], '2026-05-01', '2026-06-01'))->toBe([['cancel', null, 'Nu. 14,000.00']]);
+});
+
+/**
+ * A half-year from September 2026 at Nu. 14,000 a month, with $adjustments and $allocations in force.
+ *
+ * @param  list<InForceAdjustment>  $adjustments
+ * @param  list<InForceAllocation>  $allocations
+ */
+function lsSeptember(array $adjustments, array $allocations = []): ChargeFacts
+{
+    return lsCharge(from: '2026-09-01', adjustments: $adjustments, allocations: $allocations);
+}
+
+it('counts a cancellation that took months only against the months it took (C11 re-review Q2)', function (): void {
+    // A half-year from September at Nu. 14,000 a month, Nu. 8,000 taken off November to February by a cheaper price
+    // (Nu. 2,000 a month). The student leaves in January: February is cancelled at its price now, Nu. 12,000.
+    expect(lsSettle('2027-01-20', ['half' => lsSeptember([lsTaken(AdjustmentKind::Cancellation, 8_000, monthsFrom: '2026-11-01')])]))->toBe([['half', 'Nu. 12,000.00', null, '2027-02-01']])
+        // Leaving in December: January and February, Nu. 24,000.
+        ->and(lsSettle('2026-12-20', ['half' => lsSeptember([lsTaken(AdjustmentKind::Cancellation, 8_000, monthsFrom: '2026-11-01')])]))->toBe([['half', 'Nu. 24,000.00', null, '2027-01-01']])
+        // Leaving in October, before the months it took: November to February, Nu. 48,000.
+        ->and(lsSettle('2026-10-20', ['half' => lsSeptember([lsTaken(AdjustmentKind::Cancellation, 8_000, monthsFrom: '2026-11-01')])]))->toBe([['half', 'Nu. 48,000.00', null, '2026-11-01']])
+        // A remainder stays with the first months it took: Nu. 8,001 over four months is 2,000.25, 2,000.25, ...
+        ->and(lsSettle('2027-01-20', ['half' => lsSeptember([new InForceAdjustment('a-1', AdjustmentKind::Cancellation, Money::chhetrum(800_100), null, null, CarbonImmutable::parse('2026-11-01'))])]))->toBe([['half', 'Nu. 11,999.75', null, '2027-02-01']])
+        // A cancellation that took months ending before the leaving (a re-issue's months away, to January): all kept.
+        ->and(lsSettle('2027-01-20', ['half' => lsSeptember([lsTaken(AdjustmentKind::Cancellation, 14_000, leavingTo: '2026-12-01', monthsFrom: '2026-12-01')])]))->toBe([['half', 'Nu. 14,000.00', null, '2027-02-01']])
+        // A write-off takes no months, whatever it says: February is cancelled whole.
+        ->and(lsSettle('2027-01-20', ['half' => lsSeptember([lsTaken(AdjustmentKind::WriteOff, 8_000, monthsFrom: '2026-11-01')])]))->toBe([['half', 'Nu. 14,000.00', null, '2027-02-01']])
+        // Months that lie past the charge's own (none of them before the leaving): nothing kept back.
+        ->and(lsSettle('2027-01-20', ['half' => lsSeptember([lsTaken(AdjustmentKind::Cancellation, 8_000, monthsFrom: '2027-03-01')])]))->toBe([['half', 'Nu. 6,000.00', null, '2027-02-01']])
+        // Paid up to January at the new price: nothing paid is released.
+        ->and(lsSettle('2027-01-20', ['half' => lsSeptember([lsTaken(AdjustmentKind::Cancellation, 8_000, monthsFrom: '2026-11-01')], [lsPaid(64_000)])]))->toBe([['half', 'Nu. 12,000.00', null, '2027-02-01']]);
+});
+
+/**
+ * LeaverSettlement::away() for a student away from $awayFrom to the month before $back, as [amount, leaving from,
+ * leaving to], or null.
+ *
+ * @return array{string, string, string|null}|null
+ */
+function lsAway(ChargeFacts $charge, string $awayFrom = '2026-05-01', string $back = '2026-07-01'): ?array
+{
+    $away = LeaverSettlement::away('half', $charge, CarbonImmutable::parse($awayFrom), CarbonImmutable::parse($back));
+
+    return $away === null ? null : [(string) $away->amount?->format(), $away->leavingFrom->toDateString(), $away->leavingTo?->toDateString()];
+}
+
+it('cancels a returned student\'s months away when they were never settled (C11 M6)', function (): void {
+    // Away May and June from the half-year of March to August: their share of the gross, marked May to June.
+    expect(lsAway(lsCharge()))->toBe(['Nu. 28,000.00', '2026-05-01', '2026-06-01'])
+        ->and(LeaverSettlement::away('half', lsCharge(), CarbonImmutable::parse('2026-05-01'), CarbonImmutable::parse('2026-07-01'))?->fromMonth)->toBeNull()
+        ->and(LeaverSettlement::away('half', lsCharge(), CarbonImmutable::parse('2026-05-01'), CarbonImmutable::parse('2026-07-01'))?->chargeId)->toBe('half')
+        // Away from May to past the end of the charge: May to August, marked to August.
+        ->and(lsAway(lsCharge(), back: '2026-11-01'))->toBe(['Nu. 56,000.00', '2026-05-01', '2026-08-01'])
+        // Within what is owed: what is paid stays on the months still charged (July and August after the return), so
+        // Nu. 56,000 paid leaves both months away to cancel, Nu. 70,000 one of them, the whole paid none.
+        ->and(lsAway(lsCharge(allocations: [lsPaid(56_000)])))->toBe(['Nu. 28,000.00', '2026-05-01', '2026-06-01'])
+        ->and(lsAway(lsCharge(allocations: [lsPaid(70_000)])))->toBe(['Nu. 14,000.00', '2026-05-01', '2026-06-01'])
+        ->and(lsAway(lsCharge(allocations: [lsPaid(84_000)])))->toBeNull()
+        // Months already cancelled by month (June to August) or already settled as away are not cancelled again.
+        ->and(lsAway(lsCharge(adjustments: [lsTaken(AdjustmentKind::Cancellation, 42_000, monthsFrom: '2026-06-01')])))->toBe(['Nu. 14,000.00', '2026-05-01', '2026-06-01'])
+        ->and(lsAway(lsCharge(adjustments: [lsTaken(AdjustmentKind::Cancellation, 28_000, leavingTo: '2026-06-01', leavingFrom: '2026-05-01')])))->toBeNull()
+        ->and(lsAway(lsCharge(adjustments: [lsTaken(AdjustmentKind::Cancellation, 14_000, leavingTo: '2026-05-01', leavingFrom: '2026-05-01')])))->toBe(['Nu. 14,000.00', '2026-05-01', '2026-06-01'])
+        // A cancellation by amount has no months: it is not taken to be of the months away; a write-off is no cancellation.
+        ->and(lsAway(lsCharge(adjustments: [lsTaken(AdjustmentKind::Cancellation, 10_000)])))->toBe(['Nu. 28,000.00', '2026-05-01', '2026-06-01'])
+        ->and(lsAway(lsCharge(adjustments: [lsTaken(AdjustmentKind::WriteOff, 28_000, monthsFrom: '2026-05-01')])))->toBe(['Nu. 28,000.00', '2026-05-01', '2026-06-01'])
+        // A remainder: Nu. 100.01 over three months is 33.34, 33.34, 33.33.
+        ->and(lsAway(new ChargeFacts('tuition', FeeBasis::Plan, Money::chhetrum(10_001), 3, CarbonImmutable::parse('2026-04-01'), CarbonImmutable::parse('2026-06-30'), CarbonImmutable::parse('2026-04-01'), CarbonImmutable::parse('2026-04-10'), [], [], [], RoundingMode::HalfUpNgultrum)))->toBe(['Nu. 66.67', '2026-05-01', '2026-06-01'])
+        // Months away outside the charge, a charge with no cover, or a once charge: nothing.
+        ->and(lsAway(lsCharge(), '2026-09-01', '2026-10-01'))->toBeNull()
+        ->and(lsAway(lsCharge(14_000, 1, '2026-04-01')))->toBeNull()
+        ->and(lsAway(lsCharge(covered: false)))->toBeNull()
+        ->and(lsAway(lsCharge(basis: FeeBasis::OncePerYear, counted: false)))->toBeNull();
+});
+
+it('settles the months away within what is owed once concessions are written again on the part kept (C12 review I1)', function (): void {
+    // March to August, Nu. 84,000 with a 50% concession (Nu. 42,000 owed); away May and June (Nu. 28,000 gross).
+    $percent = fn (int $paid): ChargeFacts => lsCharge(adjustments: [lsTaken(AdjustmentKind::Concession, 42_000, 'a-c', 'c-1')], allocations: $paid === 0 ? [] : [lsPaid($paid)], concessions: [lsPercent('0.50')]);
+    // Paid in full: nothing is owed, so nothing is cancelled (before: Nu. 28,000, which would release money paid).
+    expect(lsAway($percent(42_000)))->toBeNull()
+        // Nu. 35,000 paid, Nu. 7,000 owed: the gross whose net is what is owed, Nu. 14,000.
+        ->and(lsAway($percent(35_000)))->toBe(['Nu. 14,000.00', '2026-05-01', '2026-06-01'])
+        // Nu. 21,000 paid: the whole of the months away fits.
+        ->and(lsAway($percent(21_000)))->toBe(['Nu. 28,000.00', '2026-05-01', '2026-06-01'])
+        ->and(lsAway($percent(0)))->toBe(['Nu. 28,000.00', '2026-05-01', '2026-06-01']);
+
+    // Nu. 1,000 a month off (Nu. 6,000 in force, Nu. 78,000 owed).
+    $fixed = fn (int $paid): ChargeFacts => lsCharge(adjustments: [lsTaken(AdjustmentKind::Concession, 6_000, 'a-c', 'c-1')], allocations: $paid === 0 ? [] : [lsPaid($paid)], concessions: [lsFixed(1_000)]);
+    expect(lsAway($fixed(78_000)))->toBeNull()
+        // Nu. 65,000 paid, Nu. 13,000 owed: May and June net Nu. 26,000, so half of their gross.
+        ->and(lsAway($fixed(65_000)))->toBe(['Nu. 14,000.00', '2026-05-01', '2026-06-01'])
+        ->and(lsAway($fixed(52_000)))->toBe(['Nu. 28,000.00', '2026-05-01', '2026-06-01'])
+        ->and(lsAway($fixed(0)))->toBe(['Nu. 28,000.00', '2026-05-01', '2026-06-01']);
+
+    // Nu. 0.02 owed on Nu. 100.01 at 50%: the share whose net is that rounds to a concession written again that
+    // would release money paid, so nothing is cancelled rather than anything paid moving.
+    expect(lsAway(new ChargeFacts('tuition', FeeBasis::Plan, Money::chhetrum(10_001), 3, CarbonImmutable::parse('2026-04-01'), CarbonImmutable::parse('2026-06-30'), CarbonImmutable::parse('2026-04-01'), CarbonImmutable::parse('2026-04-10'),
+        [new InForceAdjustment('a-c', AdjustmentKind::Concession, Money::chhetrum(5_000), 'c-1')], [new InForceAllocation('p-1', Money::chhetrum(4_999))], ['c-1' => lsPercent('0.50')], RoundingMode::HalfUpNgultrum)))->toBeNull();
 });

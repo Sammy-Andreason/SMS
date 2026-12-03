@@ -10,7 +10,7 @@ use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeeChargeAdjustment;
 use App\Modules\Fees\Models\FeeEnrolment;
-use App\Modules\Fees\Queries\ChargeState;
+use App\Modules\Fees\Queries\ChargeFactsReader;
 use App\Modules\Fees\Queries\LeaverCharges;
 use App\Modules\Ledger\Contracts\Periods;
 use App\Modules\People\EnrolmentStatus;
@@ -97,7 +97,7 @@ final readonly class ReissueCancelledMonths
             foreach (FeeCharge::query()->whereIn('id', $marks->pluck('fee_charge_id'))->with('head')->orderBy('covers_from')->orderBy('id')->get() as $charge) {
                 $first = $marks->where('fee_charge_id', $charge->id)->map(fn (FeeChargeAdjustment $mark): CarbonImmutable => CalendarDay::of($mark->leaving_from ?? $back))->min();
                 $awayFrom = $first instanceof CarbonImmutable && $first->lessThan($back) ? $first : null;
-                $steps = LeaverSettlement::reissue(ChargeState::facts($charge), ChargeState::issuedConcessions($charge), $awayFrom, $back);
+                $steps = LeaverSettlement::reissue(ChargeFactsReader::facts($charge), ChargeFactsReader::issuedConcessions($charge), $awayFrom, $back);
                 $reversed = Money::sum($marks->where('fee_charge_id', $charge->id)->map(fn (FeeChargeAdjustment $mark): Money => $mark->amount)->values()->all());
                 $this->cancel->rework($charge, $steps, $reason, $userId, $awayFrom === null ? null : [$awayFrom, $back->subMonth()], $reversed);
                 $away += $awayFrom === null ? 0 : 1;
