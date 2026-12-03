@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Fees\Models\FeeAdjustmentRequest;
 use App\Platform\Approvals\Approvable;
 use App\Platform\Approvals\ApprovalGuard;
 use App\Platform\Approvals\ApprovalRefused;
@@ -58,11 +59,31 @@ function decideAs(User $user, array $roles): void
     app()->instance(AccessContext::class, new AccessContext($user->id, $roles, null, [], null, app(PermissionRegistry::class)));
 }
 
-/** A $class document made by its factory (not saved), submitted by $maker. */
-function submittedBy(string $class, User $maker): Approvable
+/**
+ * The factories of $class's documents to run through the rules: its factory's approvalVariants() when it has them (a
+ * model whose rule depends on its columns, as a fee adjustment request's on its kind: one of each), else its factory.
+ *
+ * @return list<Factory<Model>>
+ */
+function approvalFactories(string $class): array
 {
     $factory = (new ReflectionMethod($class, 'factory'))->invoke(null);
-    $document = $factory instanceof Factory ? $factory->make() : throw new LogicException("{$class} has no factory");
+    if (! $factory instanceof Factory) {
+        throw new LogicException("{$class} has no factory");
+    }
+    $variants = method_exists($factory, 'approvalVariants') ? $factory->approvalVariants() : [$factory];
+
+    return is_array($variants) && $variants !== [] ? array_values(array_filter($variants, fn (mixed $variant): bool => $variant instanceof Factory)) : throw new LogicException("{$class}'s approvalVariants() gives none");
+}
+
+/**
+ * A $class document made by $factory (not saved), submitted by $maker.
+ *
+ * @param  Factory<Model>  $factory
+ */
+function submittedBy(string $class, User $maker, Factory $factory): Approvable
+{
+    $document = $factory->make();
     if (! $document instanceof Model || ! $document instanceof Approvable) {
         throw new LogicException("{$class}'s factory makes no approvable model");
     }
@@ -102,18 +123,29 @@ it('runs every approvable model through maker, permission and threshold', functi
     $dataset = approvableDataset();
     expect($dataset)->toContain(FixtureVoucher::class);
 
+    $rules = [];
     foreach ($dataset as $class) {
-        assertApprovalRules($class);
+        foreach (approvalFactories($class) as $factory) {
+            $rules[$class][] = assertApprovalRules($class, $factory);
+        }
     }
+
+    // A fee adjustment request's rule is its kind's: both kinds are run.
+    expect($rules[FeeAdjustmentRequest::class] ?? [])->toBe(['fees.cancellation.approve', 'fees.writeoff.approve']);
 });
 
-/** Runs $class through maker, permission and threshold, in the current school. */
-function assertApprovalRules(string $class): void
+/**
+ * Runs $class (made by $factory) through maker, permission and threshold, in the current school; gives the permission
+ * its rule named.
+ *
+ * @param  Factory<Model>  $factory
+ */
+function assertApprovalRules(string $class, Factory $factory): string
 {
     $permissions = app(PermissionRegistry::class);
 
     $maker = User::factory()->create();
-    $document = submittedBy($class, $maker);
+    $document = submittedBy($class, $maker, $factory);
     $rule = $document->approvalRule();
     expect($permissions->permissions())->toHaveKey($rule->permission);
 
@@ -177,4 +209,6 @@ function assertApprovalRules(string $class): void
         expect(app(ApprovalGuard::class)->needsApproval($document))->toBeFalse()
             ->and(Approvals::refusal($document))->toBeNull();
     }
+
+    return $rule->permission;
 }

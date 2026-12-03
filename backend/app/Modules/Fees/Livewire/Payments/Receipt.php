@@ -11,6 +11,7 @@ use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\Support\ReceiptLinks;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
+use App\Platform\Ui\Forms\AsksToConfirm;
 use App\Platform\Ui\Forms\HandlesFieldErrors;
 use App\Platform\Ui\Forms\RequiresPermission;
 use Illuminate\Contracts\View\View;
@@ -29,19 +30,13 @@ use Livewire\Component;
 #[Layout('ui::layouts.school')]
 class Receipt extends Component
 {
-    use HandlesFieldErrors, RequiresPermission;
+    use AsksToConfirm, HandlesFieldErrors, RequiresPermission;
 
     /** The session key naming the payment just recorded here (Record), whose first print is not a reprint. */
     public const string JUST_RECORDED = 'fees.receipt.just_recorded';
 
     #[Locked]
     public string $paymentId = '';
-
-    /** The void dialog is open. */
-    public bool $confirmingVoid = false;
-
-    /** The void's reason, typed in the dialog (the kit's confirm dialog binds `reason`). */
-    public string $reason = '';
 
     public function mount(FeePayment $payment): void
     {
@@ -67,16 +62,7 @@ class Receipt extends Component
     public function askVoid(): void
     {
         $this->requirePermission(FeesPermission::STATUS_VIEW);
-        $this->resetErrorBag();
-        $this->reason = '';
-        $this->confirmingVoid = true;
-    }
-
-    public function cancelVoid(): void
-    {
-        $this->confirmingVoid = false;
-        $this->reason = '';
-        $this->resetErrorBag();
+        $this->ask('void');
     }
 
     /** Voids the payment (VoidPayment, which checks who may); the frame then shows the VOID copy. */
@@ -85,13 +71,16 @@ class Receipt extends Component
         $this->requirePermission(FeesPermission::STATUS_VIEW);
         $payment = FeePayment::query()->findOrFail($this->paymentId);
 
+        if ($this->asked('void') === null) {
+            return;
+        }
+
         if ($this->attempt(fn () => app(VoidPayment::class)->handle($payment, $this->reason), fields: ['payment' => 'formError'])) {
-            $this->confirmingVoid = false;
-            $this->reason = '';
+            $this->stopAsking();
             session()->flash('status', __('fees.payments.receipt.voided_now', ['receipt' => $payment->receipt_no]));
             $this->dispatch('receipt-voided', url: ReceiptLinks::print($payment));
         } elseif ($this->refusedField === 'formError') {
-            $this->confirmingVoid = false;
+            $this->closeKeepingErrors();
         }
     }
 

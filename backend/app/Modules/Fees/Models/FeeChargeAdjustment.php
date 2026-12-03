@@ -50,6 +50,38 @@ class FeeChargeAdjustment extends Model
 
     protected $table = 'fee_charge_adjustments';
 
+    /**
+     * An adjustment of $chargeId inserted now (under $id when given): of $kind and $amount, effective on $on, with
+     * $reason, by $userId; a concession's names its concession, an approval's its request. The one builder of the
+     * row: CancelCharge, WriteOffCharge and ReverseAdjustment (reversal()) go through it; the caller posts its journal.
+     */
+    public static function record(string $chargeId, AdjustmentKind $kind, Money $amount, CarbonImmutable $on, string $reason, string $userId, ?string $id = null, ?string $concessionId = null, ?FeeAdjustmentRequest $request = null, ?self $reverses = null): self
+    {
+        $adjustment = new self([
+            'fee_charge_id' => $chargeId,
+            'kind' => $kind,
+            'amount' => $amount,
+            'effective_on' => $on->toDateString(),
+            'reason' => $reason,
+            'fee_concession_id' => $concessionId,
+            'fee_adjustment_request_id' => $request?->id,
+            'reverses_adjustment_id' => $reverses?->id,
+            'by_user_id' => $userId,
+        ]);
+        if ($id !== null) {
+            $adjustment->id = $id;
+        }
+        $adjustment->save();
+
+        return $adjustment;
+    }
+
+    /** The row undoing this one, whole, on $on: its charge, kind, concession and amount copied (review C6 M6). */
+    public function reversal(CarbonImmutable $on, string $reason, string $userId): self
+    {
+        return self::record($this->fee_charge_id, $this->kind, $this->amount, $on, $reason, $userId, concessionId: $this->fee_concession_id, reverses: $this);
+    }
+
     /** @return BelongsTo<FeeCharge, $this> */
     public function charge(): BelongsTo
     {

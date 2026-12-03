@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Livewire\Calendar;
 use App\Modules\Fees\Livewire\Concessions\End as ConcessionEnd;
 use App\Modules\Fees\Livewire\Concessions\Form as ConcessionForm;
@@ -29,6 +30,7 @@ use App\Modules\School\Livewire\Subjects\ClassSubjects;
 use App\Modules\School\Livewire\Subjects\Form as SubjectForm;
 use App\Modules\School\Livewire\Subjects\Index as SubjectIndex;
 use App\Platform\Audit\Models\PlatformAuditEvent;
+use App\Platform\Authorization\PermissionRegistry;
 use App\Platform\Authorization\Role;
 use App\Platform\Identity\Models\User;
 use App\Platform\Owner\Http\EnsurePlatformOwner;
@@ -168,7 +170,9 @@ it('refuses every row action of every kit table to a role that may only view the
             'AcademicYears.make_current' => 'school.year.manage',
             'AcademicYears.reopen' => 'school.year.reopen',
             'Approvals.approve' => 'fees.concession.approve',
+            'Approvals.approve_request' => 'fees.cancellation.approve',
             'Approvals.reject' => 'fees.concession.approve',
+            'Approvals.reject_request' => 'fees.cancellation.approve',
             'Classes.archive' => 'school.class.manage',
             'Classes.restore' => 'school.class.manage',
             'ConcessionTypes.archive' => 'fees.setup.manage',
@@ -371,4 +375,24 @@ it('refuses every owner screen, its row actions and its save to anyone but the p
             'Schools.deactivate' => 'platform.owner',
             'Schools.sms_cap' => 'platform.owner',
         ]);
+});
+
+/*
+ * The Fees approvals screens are routed under one approve permission each (Laravel's `can:` and the route guard rails
+ * read one ability), and a write-off's rows sit on the cancellations' screen. So every role granted one Fees approve
+ * permission is granted them all (C6 carry, C10a): a grants change that gave a role, say, write-off approval alone
+ * would otherwise leave it an approver with no screen.
+ */
+it('grants the Fees approve permissions to exactly the same roles', function (): void {
+    $registry = app(PermissionRegistry::class);
+    expect(FeesPermission::APPROVE)->toBe(['fees.concession.approve', 'fees.cancellation.approve', 'fees.writeoff.approve', 'fees.refund.approve']);
+
+    $grants = [];
+    foreach (FeesPermission::APPROVE as $permission) {
+        expect($registry->permissions())->toHaveKey($permission);
+        $grants[$permission] = array_values(array_map(fn (Role $role): string => $role->value, array_filter(Role::cases(), fn (Role $role): bool => $registry->allows($role, $permission))));
+    }
+
+    expect(array_values(array_unique($grants, SORT_REGULAR)))->toHaveCount(1)
+        ->and($grants['fees.concession.approve'])->not->toBe([]);
 });

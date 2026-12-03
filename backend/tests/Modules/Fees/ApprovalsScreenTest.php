@@ -2,22 +2,30 @@
 
 declare(strict_types=1);
 
+use App\Modules\Fees\Actions\CancelCharge;
+use App\Modules\Fees\Actions\RequestWriteOff;
 use App\Modules\Fees\Actions\SetFeePlan;
+use App\Modules\Fees\AdjustmentRequestStatus;
 use App\Modules\Fees\ConcessionStatus;
 use App\Modules\Fees\FeePlan;
+use App\Modules\Fees\Livewire\Approvals\Adjustments;
 use App\Modules\Fees\Livewire\Approvals\Index as Approvals;
 use App\Modules\Fees\Livewire\Concessions\End as ConcessionEnd;
 use App\Modules\Fees\Livewire\Concessions\Form as ConcessionForm;
 use App\Modules\Fees\Livewire\Concessions\Index as Concessions;
+use App\Modules\Fees\Models\FeeAdjustmentRequest;
 use App\Modules\Fees\Models\FeeConcession;
 use App\Modules\Fees\Models\FeeConcessionType;
+use App\Modules\Fees\Queries\Outstanding;
 use App\Platform\Approvals\ApprovalDecision;
 use App\Platform\Authorization\Role;
+use App\Platform\Money\Money;
 use App\Platform\Settings\Models\SchoolModule;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Carbon;
 use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
+use Tests\Support\FeeCancellations;
 use Tests\Support\FeeConcessions;
 use Tests\Support\FeeDues;
 use Tests\Support\FeeEnrolments;
@@ -170,4 +178,38 @@ it('says when a concession starts inside one of the student\'s instalments', fun
     $form->assertSee(__('fees.concessions.mid_instalment', ['plan' => __('fees.plan.half_yearly'), 'start' => 'March 2026', 'month' => 'April 2026']));
     $form->set('fromMonth', '2026-09-01')->assertDontSee(__('fees.concessions.mid_instalment', ['plan' => __('fees.plan.half_yearly'), 'start' => 'March 2026', 'month' => 'September 2026']))
         ->assertDontSee('instalment runs from');
+});
+
+it('lists the cancellations and write-offs waiting and decides them from their tab', function (): void {
+    ['school' => $school, 'accountant' => $accountant, 'principal' => $principal, 'pema' => $pema] = FeeCancellations::school();
+    FeeCancellations::generateOn($pema, '2026-04-01');
+    $march = FeeCancellations::chargeFor($pema, '2026-03-01');
+    $april = FeeCancellations::chargeFor($pema, '2026-04-01');
+    $cancel = app(CancelCharge::class)->handle($march, null, null, 'Charged twice');
+    $writeOff = app(RequestWriteOff::class)->handle($april, Money::ngultrum(4_000), 'The family cannot pay');
+
+    // The maker sees neither (and holds no approve permission: the route refuses).
+    http()->actingAs($accountant, 'web')->get("/s/{$school->slug}/fees/approvals/adjustments")->assertForbidden();
+
+    http()->actingAs($principal, 'web')->get("/s/{$school->slug}/fees/approvals")->assertOk()->assertSee(__('fees.approvals.tabs.adjustments'));
+    ActsInSchool::signedIn($school, $principal);
+    $screen = Livewire::test(Adjustments::class)
+        ->assertSee('Pema Dorji')->assertSee(__('fees.approvals.asked_cancel', ['amount' => 'Nu. 14,000.00']))->assertSee(__('fees.approvals.asked_write_off', ['amount' => 'Nu. 4,000.00']))
+        ->assertSee('Charged twice')->assertSee('The family cannot pay');
+
+    // The cancellation approved (with the warning for its kind), the write-off rejected with a reason.
+    $screen->call('askRowAction', 'approve_request', $cancel->id);
+    $screen->assertSee(__('fees.approvals.cancellation_warning'));
+    $screen->call('confirmRowAction');
+    $screen->assertHasNoErrors();
+    $screen->call('askRowAction', 'reject_request', $writeOff->id)->call('confirmRowAction');
+    $screen->assertHasErrors('reason');
+    $screen->set('reason', 'Ask the family first')->call('confirmRowAction');
+    $screen->assertHasNoErrors();
+    $screen->assertSee(__('ui.table.empty_title'));
+
+    assert($cancel instanceof FeeAdjustmentRequest);
+    expect($cancel->fresh()?->status)->toBe(AdjustmentRequestStatus::Approved)
+        ->and($writeOff->fresh()?->only(['status', 'decision_reason']))->toEqual(['status' => AdjustmentRequestStatus::Rejected, 'decision_reason' => 'Ask the family first'])
+        ->and(Outstanding::of([$march])[$march->id]->format())->toBe('Nu. 0.00');
 });

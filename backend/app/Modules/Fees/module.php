@@ -59,7 +59,7 @@ return [
         // Recording a payment (design 7.4), and every payment with its receipt (design 7.1).
         ['route' => 'fees.payments.record', 'labelKey' => 'fees.nav.record_payment', 'icon' => 'list', 'permission' => 'fees.payment.record'],
         ['route' => 'fees.payments', 'labelKey' => 'fees.nav.payments', 'icon' => 'list', 'permission' => 'fees.status.view', 'active' => ['fees.payments', 'fees.payments.receipt']],
-        ['route' => 'fees.approvals', 'labelKey' => 'fees.nav.approvals', 'icon' => 'list', 'permission' => 'fees.concession.approve'],
+        ['route' => 'fees.approvals', 'labelKey' => 'fees.nav.approvals', 'icon' => 'list', 'permission' => 'fees.concession.approve', 'active' => ['fees.approvals', 'fees.approvals.*']],
     ],
     // People's student page links the student's fees (plan note: People cannot import Fees).
     'studentLinks' => [

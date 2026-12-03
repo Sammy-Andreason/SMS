@@ -22,7 +22,8 @@ use Livewire\Component;
 /**
  * `/fees/approvals` (plan N5): the fee documents waiting for this user's decision, which FeeApprovals lists (those
  * of a type whose approve permission they hold, never their own, D34), each with Approve and Reject (with a reason)
- * through its Actions, which ask ApprovalGuard again. Concessions now; C10a and C10b add their documents.
+ * through its Actions, which ask ApprovalGuard again. This tab lists concessions; Approvals\Adjustments the requests to
+ * cancel or write off a charge (C10a); C10b adds refunds.
  */
 #[Layout('ui::layouts.school')]
 class Index extends Component
@@ -57,11 +58,6 @@ class Index extends Component
 
     public function render(): View
     {
-        return view('ui::livewire.table-screen', [
-            'eyebrow' => 'fees.setup.eyebrow',
-            'title' => 'fees.approvals.title',
-            'subtitle' => 'fees.approvals.intro',
-            'table' => $this->table(),
-        ])->title(__('fees.approvals.title'));
+        return view('fees::livewire.approvals', ['tab' => 'concessions', 'table' => $this->table()])->title(__('fees.approvals.title'));
     }
 }

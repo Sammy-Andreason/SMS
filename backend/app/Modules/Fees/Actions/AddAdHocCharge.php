@@ -73,6 +73,12 @@ final readonly class AddAdHocCharge
         private AuditWriter $audit,
     ) {}
 
+    /**
+     * The charge added, in a transaction of its own. Never under Transactions::flat (as RecordPayment): a resend that
+     * committed under the form's id while this one waited breaks the insert, and the answer (FormId::answer) is read
+     * only after this transaction has rolled back, which a flattened transaction cannot do without aborting its
+     * caller's.
+     */
     public function handle(string $studentId, string $enrolmentId, string $feeHeadId, Money $amount, CarbonImmutable $dueOn, string $description, ?CarbonImmutable $coversFrom = null, ?CarbonImmutable $coversTo = null, ?string $id = null): FeeCharge
     {
         $this->current->require();

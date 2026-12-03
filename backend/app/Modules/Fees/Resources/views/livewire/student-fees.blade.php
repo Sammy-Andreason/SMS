@@ -3,16 +3,17 @@
     and the student's own heads (the defaults while no fee enrolment exists), and its charges with what is still owed;
     then the student's payments, with what went to charges and what is held in advance (a voided one struck through,
     holding nothing). With fees.charge.adjust, Add charge opens the ad hoc charge form, which says so when the head
-    chosen is charged once. The balance comes with C12.
+    chosen is charged once; and each charge offers Cancel (fees.charge.adjust) and Write off (fees.writeoff.request)
+    in the kit's confirm dialog, or says what waits for the principal on it. The balance comes with C12.
 --}}
 <div class="flex flex-col gap-5">
     <x-ui::page-header :eyebrow="__('fees.student.eyebrow')" :title="$name" :subtitle="__('people.students.admission_no_is', ['no' => $student->admission_no])">
-        @if ($studentUrl !== null || $canAddCharge)
+        @if ($studentUrl !== null || $canAdjust)
             <x-slot:actions>
                 @if ($studentUrl !== null)
                     <a href="{{ $studentUrl }}" class="ui-btn">{{ __('fees.student.back') }}</a>
                 @endif
-                @if ($canAddCharge && ! $adding && $enrolments !== [])
+                @if ($canAdjust && ! $adding && $enrolments !== [])
                     <button type="button" class="ui-btn ui-btn-primary" wire:click="addCharge">{{ __('fees.adhoc.add') }}</button>
                 @endif
             </x-slot:actions>
@@ -106,6 +107,9 @@
                                 <th scope="col">{{ __('fees.student.due_on') }}</th>
                                 <th scope="col" class="text-right">{{ __('fees.student.amount') }}</th>
                                 <th scope="col" class="text-right">{{ __('fees.student.owed') }}</th>
+                                @if ($canAdjust || $canWriteOff)
+                                    <th scope="col"><span class="sr-only">{{ __('fees.student.charge_actions') }}</span></th>
+                                @endif
                             </tr>
                         </thead>
                         <tbody>
@@ -116,6 +120,20 @@
                                     <td>{{ $charge['due'] }}</td>
                                     <td class="text-right tabular-nums">{{ $charge['amount'] }}</td>
                                     <td class="text-right tabular-nums">{{ $charge['owed'] }}</td>
+                                    @if ($canAdjust || $canWriteOff)
+                                        <td class="text-right whitespace-nowrap">
+                                            @if ($charge['waiting'] !== null)
+                                                <span class="ui-pill ui-pill-warn">{{ $charge['waiting'] }}</span>
+                                            @else
+                                                @if ($canAdjust && $charge['cancellable'])
+                                                    <button type="button" class="ui-btn" wire:click="askCancel('{{ $charge['id'] }}')">{{ __('fees.cancel.action') }}</button>
+                                                @endif
+                                                @if ($canWriteOff && $charge['owing'])
+                                                    <button type="button" class="ui-btn" wire:click="askWriteOff('{{ $charge['id'] }}')">{{ __('fees.writeoff.action') }}</button>
+                                                @endif
+                                            @endif
+                                        </td>
+                                    @endif
                                 </tr>
                             @endforeach
                         </tbody>
@@ -166,5 +184,27 @@
             </div>
             <p class="m-0 font-semibold">{{ __('fees.student.advance_total', ['total' => $advance]) }}</p>
         </section>
+    @endif
+
+    @if ($asking === 'cancel' && $asked !== null)
+        <x-ui::confirm-dialog :message="__('fees.cancel.confirm', ['charge' => $asked['description'], 'owed' => $asked['owed']])" :warning="__('fees.cancel.warning')" :reason="true" :danger="true"
+            confirm="confirmCancel" cancel="stopAsking" :confirm-label="__('fees.cancel.confirm_label')">
+            @if ($asked['months'] !== [])
+                <x-ui::field.select name="cancelFrom" :label="__('fees.cancel.from')" :options="$asked['months']" :placeholder="__('fees.cancel.whole')" :hint="__('fees.cancel.from_hint')" />
+            @endif
+            @error('formError')
+                <p class="ui-note ui-note-bad m-0" role="alert">{{ $message }}</p>
+            @enderror
+        </x-ui::confirm-dialog>
+    @endif
+
+    @if ($asking === 'write_off' && $asked !== null)
+        <x-ui::confirm-dialog :message="__('fees.writeoff.confirm', ['charge' => $asked['description'], 'owed' => $asked['owed']])" :warning="__('fees.writeoff.warning')" :reason="true" :danger="true"
+            confirm="confirmWriteOff" cancel="stopAsking" :confirm-label="__('fees.writeoff.confirm_label')">
+            <x-ui::field.money name="writeOffAmount" :label="__('fees.writeoff.amount')" required />
+            @error('formError')
+                <p class="ui-note ui-note-bad m-0" role="alert">{{ $message }}</p>
+            @enderror
+        </x-ui::confirm-dialog>
     @endif
 </div>

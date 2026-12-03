@@ -18,6 +18,7 @@ use App\Modules\School\Models\AcademicYear;
 use App\Platform\Http\FieldError;
 use App\Platform\Http\FieldInput;
 use App\Platform\Settings\Settings;
+use App\Platform\Ui\Forms\AsksToConfirm;
 use App\Platform\Ui\Forms\HandlesFieldErrors;
 use App\Platform\Ui\Forms\Options;
 use App\Platform\Ui\Forms\RequiresPermission;
@@ -42,7 +43,7 @@ use Livewire\Component;
 #[Layout('ui::layouts.school')]
 class Calendar extends Component
 {
-    use HandlesFieldErrors, RequiresPermission;
+    use AsksToConfirm, HandlesFieldErrors, RequiresPermission;
 
     /** Action fields shown under another name here. */
     private const array FIELDS = ['issue_on' => 'issueOn', 'due_on' => 'dueOn', DefaultCalendar::LAST_ISSUE_MONTH => 'lastIssueMonth'];
@@ -61,10 +62,6 @@ class Calendar extends Component
     public string $issueOn = '';
 
     public string $dueOn = '';
-
-    /** Whether the recreate confirm dialog is open. Set only by askRecreate(); recreate() needs it. */
-    #[Locked]
-    public bool $confirmingRecreate = false;
 
     public function mount(): void
     {
@@ -91,12 +88,8 @@ class Calendar extends Component
     public function askRecreate(): void
     {
         $this->requirePermission(FeesPermission::SETUP);
-        $this->confirmingRecreate = true;
-    }
-
-    public function cancelRecreate(): void
-    {
-        $this->confirmingRecreate = false;
+        // The recreate confirm dialog (Platform\Ui\Forms\AsksToConfirm): recreate() needs it open.
+        $this->ask('recreate');
     }
 
     public function recreate(): void
@@ -104,10 +97,10 @@ class Calendar extends Component
         $this->requirePermission(FeesPermission::SETUP);
 
         // Only from the confirm dialog.
-        if (! $this->confirmingRecreate) {
+        if ($this->asked('recreate') === null) {
             return;
         }
-        $this->confirmingRecreate = false;
+        $this->stopAsking();
         $year = $this->yearModel();
 
         if ($year !== null && $this->attempt(fn () => app(RecreateFeeCalendar::class)->handle($year, $this->choice($year)), fields: self::FIELDS)) {
@@ -216,8 +209,7 @@ class Calendar extends Component
         $year = $this->yearModel();
         $this->year = $year->id ?? '';
         $this->editingId = null;
-        $this->confirmingRecreate = false;
-        $this->resetErrorBag();
+        $this->stopAsking();
         // The school's stored choice, when it is one this year offers; else each month in its own (the setting is
         // the school's, and another year may end in another month).
         $month = (string) app(Settings::class)->intOrNull(DefaultCalendar::LAST_ISSUE_MONTH);

@@ -6,21 +6,34 @@ namespace Tests\Support\Money;
 
 use App\Modules\Fees\Actions\AddAdHocCharge;
 use App\Modules\Fees\Actions\ApplyAdvance;
+use App\Modules\Fees\Actions\ApproveAdjustmentRequest;
 use App\Modules\Fees\Actions\ApproveConcession;
+use App\Modules\Fees\Actions\CancelCharge;
 use App\Modules\Fees\Actions\GenerateDues;
 use App\Modules\Fees\Actions\Input\PaymentLineInput;
 use App\Modules\Fees\Actions\Input\RecordPaymentInput;
 use App\Modules\Fees\Actions\ProposeConcession;
 use App\Modules\Fees\Actions\RecordPayment;
 use App\Modules\Fees\Actions\ReleaseAllocation;
+use App\Modules\Fees\Actions\RequestWriteOff;
+use App\Modules\Fees\Actions\ReverseAdjustment;
 use App\Modules\Fees\Actions\VoidPayment;
+use App\Modules\Fees\Actions\WriteOffCharge;
+use App\Modules\Fees\AdjustmentKind;
+use App\Modules\Fees\AdjustmentRequestStatus;
 use App\Modules\Fees\Calculation\CalendarDay;
+use App\Modules\Fees\Calculation\CancellationPlan;
+use App\Modules\Fees\Calculation\MonthRange;
 use App\Modules\Fees\ConcessionMethod;
+use App\Modules\Fees\Models\FeeAdjustmentRequest;
 use App\Modules\Fees\Models\FeeAllocation;
+use App\Modules\Fees\Models\FeeCharge;
+use App\Modules\Fees\Models\FeeChargeAdjustment;
 use App\Modules\Fees\Models\FeeConcessionType;
 use App\Modules\Fees\Models\FeeHead;
 use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\PaymentMethod;
+use App\Modules\Fees\Queries\ChargeState;
 use App\Modules\Fees\Queries\Outstanding;
 use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Actions\ReopenPeriod;
@@ -41,7 +54,8 @@ use Tests\Fixtures\Modules\FixturePosting\FixtureDocument;
  * the ledger's own close and reopen and "replay the previous operation". C5b adds dues generation on a moving date,
  * C6 a concession proposed and approved, C7a a payment recorded (one student, siblings, overpaid), C7b a payment for a
  * closed month posted on today's date and advance applied (dues generation applies it too), C9 a payment voided, an
- * allocation released and an ad hoc charge added.
+ * allocation released and an ad hoc charge added, C10a a charge cancelled (one with a concession too) and written
+ * off, each approved by the principal where it needs to be.
  */
 final class Operations
 {
@@ -69,6 +83,9 @@ final class Operations
             new Operation('void a payment', VoidPayment::class, 2, self::voidPayment(...)),
             new Operation('release an allocation', ReleaseAllocation::class, 1, self::release(...)),
             new Operation('add an ad hoc charge', AddAdHocCharge::class, 2, self::adHoc(...)),
+            new Operation('cancel a charge', CancelCharge::class, 2, self::cancel(...)),
+            new Operation('cancel a charge with a concession', ReverseAdjustment::class, 1, self::cancelConceded(...)),
+            new Operation('write off a charge', WriteOffCharge::class, 1, self::writeOff(...)),
             new Operation('close a month', ClosePeriod::class, 1, self::close(...)),
             new Operation('reopen a month', ReopenPeriod::class, 1, self::reopen(...)),
             new Operation('replay the previous operation', null, 2, fn (MoneyProperty $run): ?Step => $run->last === null ? null
@@ -327,6 +344,140 @@ final class Operations
             $charge = app(AddAdHocCharge::class)->handle($enrolment->student_id, $enrolment->id, FeeHead::query()->where('code', $code)->sole()->id, $amount, $due, 'A charge by hand', id: $id);
             $run->addedCharge($charge);
         }, [self::PERIOD_CLOSED], $run->monthOf($today));
+    }
+
+    /**
+     * One of the charges the run has seen with something left to cancel, cancelled by the accountant under the form's
+     * id: all of what is left, or a part of it (a gross amount); at once (unpaid, in its issue month) or asked of the
+     * principal, who approves it at once (recorded by adjusted(): P9 for each release, the concessions reversed, P4,
+     * a concession written again). A replay sends the same form again and must change nothing. Today's month closed,
+     * a charge cancelled meanwhile (by a replay of another), and the request found stale are valid refusals.
+     */
+    private static function cancel(MoneyProperty $run): ?Step
+    {
+        $open = self::chargesWith($run, 'open');
+        if ($open === []) {
+            return null;
+        }
+        $how = $run->rng->getInt(0, 2);
+        // By month: one of the charges of several months (the half-yearly student's), when there is one.
+        $byMonth = $how === 2 ? array_values(array_filter(array_keys($open), fn (string $id): bool => self::laterMonths($id) !== [])) : [];
+        if ($byMonth !== []) {
+            $chargeId = $run->pick($byMonth);
+
+            return self::cancelStep($run, 'cancel a charge', $chargeId, null, $run->pick(self::laterMonths($chargeId)));
+        }
+        $chargeId = $run->pick(array_keys($open));
+        $part = $how === 0 ? null : Money::chhetrum($run->rng->getInt(1, $open[$chargeId]->chhetrum));
+
+        return self::cancelStep($run, 'cancel a charge', $chargeId, $part);
+    }
+
+    /**
+     * The months after its first a charge may be cancelled from (a plan charge of several months not part cancelled
+     * already: review C1); none otherwise.
+     *
+     * @return list<CarbonImmutable>
+     */
+    private static function laterMonths(string $chargeId): array
+    {
+        $charge = FeeCharge::query()->findOrFail($chargeId);
+        if ($charge->covers_from === null || $charge->covers_to === null || ($charge->months ?? 0) < 2 || CancellationPlan::partCancelled(ChargeState::facts($charge))) {
+            return [];
+        }
+
+        return array_slice(MonthRange::monthsBetween($charge->covers_from, $charge->covers_to), 1);
+    }
+
+    /** One of the charges carrying a concession in force, cancelled whole as cancel() does: the concession is reversed first (design 4.4). */
+    private static function cancelConceded(MoneyProperty $run): ?Step
+    {
+        $conceded = array_values(array_unique(Outstanding::inForce()->where('fee_charge_adjustments.kind', AdjustmentKind::Concession)->whereIn('fee_charge_adjustments.fee_charge_id', array_keys($run->charges))
+            ->orderBy('fee_charge_adjustments.fee_charge_id')->get()->map(fn (FeeChargeAdjustment $adjustment): string => $adjustment->fee_charge_id)->all()));
+        if ($conceded === []) {
+            return null;
+        }
+
+        return self::cancelStep($run, 'cancel a charge with a concession', $run->pick($conceded), null);
+    }
+
+    private static function cancelStep(MoneyProperty $run, string $operation, string $chargeId, ?Money $part, ?CarbonImmutable $fromMonth = null): Step
+    {
+        $id = (string) Str::uuid7();
+        $today = CalendarDay::of(app(SchoolClock::class)->today());
+        $what = $fromMonth !== null ? 'the months from '.$fromMonth->format('M Y') : ($part?->format() ?? 'all that is left');
+
+        return new Step($operation, "cancel {$what} of charge {$chargeId}", function () use ($run, $chargeId, $part, $fromMonth, $id): void {
+            $run->signInAccountant();
+            $charge = FeeCharge::query()->findOrFail($chargeId);
+            $before = self::inForce($chargeId);
+            $done = app(CancelCharge::class)->handle($charge, $part, $fromMonth, 'The charge was made in error', $id);
+            if ($done instanceof FeeAdjustmentRequest && $done->status === AdjustmentRequestStatus::Submitted) {
+                $run->signInPrincipal();
+                app(ApproveAdjustmentRequest::class)->handle($done);
+            }
+            $run->counts['cancellations by month'] += $fromMonth !== null ? 1 : 0;
+            $run->adjusted($chargeId, $before);
+        }, [self::PERIOD_CLOSED, 'charge|fees.cancel.nothing_open', 'amount|fees.cancel.more_than_open', 'from_month|fees.cancel.already_part_cancelled', 'charge|fees.adjustment.open_request', 'decision|fees.adjustment.stale'], $run->monthOf($today));
+    }
+
+    /**
+     * Part or all of what is still owed on one of the run's charges, asked to be written off by the accountant under
+     * the form's id and approved by the principal (P5, recorded by adjusted()). A replay sends the same form again and
+     * must change nothing. Today's month closed, more than is owed by then, a request waiting, and stale are valid
+     * refusals.
+     */
+    private static function writeOff(MoneyProperty $run): ?Step
+    {
+        $owed = self::chargesWith($run, 'owed');
+        if ($owed === []) {
+            return null;
+        }
+        $chargeId = $run->pick(array_keys($owed));
+        $amount = Money::chhetrum($run->rng->getInt(1, $owed[$chargeId]->chhetrum));
+        $id = (string) Str::uuid7();
+        $today = CalendarDay::of(app(SchoolClock::class)->today());
+
+        return new Step('write off a charge', "write off {$amount->format()} of charge {$chargeId}", function () use ($run, $chargeId, $amount, $id): void {
+            $run->signInAccountant();
+            $request = app(RequestWriteOff::class)->handle(FeeCharge::query()->findOrFail($chargeId), $amount, 'The family cannot pay', $id);
+            if ($request->status === AdjustmentRequestStatus::Submitted) {
+                $run->signInPrincipal();
+                app(ApproveAdjustmentRequest::class)->handle($request);
+            }
+            $run->adjusted($chargeId, []);
+        }, [self::PERIOD_CLOSED, 'amount|fees.writeoff.more_than_owed', 'charge|fees.adjustment.open_request', 'decision|fees.adjustment.stale'], $run->monthOf($today));
+    }
+
+    /**
+     * The run's charges with something left, by id: `open` (not cancelled or written off: CancellationPlan::open) or
+     * `owed` (Queries\Outstanding); those at nothing left out.
+     *
+     * @return array<string, Money>
+     */
+    private static function chargesWith(MoneyProperty $run, string $what): array
+    {
+        $charges = FeeCharge::query()->whereIn('id', array_keys($run->charges))->orderBy('id')->get();
+        $left = [];
+        if ($what === 'owed') {
+            $left = Outstanding::of($charges);
+        } else {
+            foreach ($charges as $charge) {
+                $left[$charge->id] = CancellationPlan::open(ChargeState::facts($charge));
+            }
+        }
+
+        return array_filter($left, fn (Money $amount): bool => $amount->isPositive());
+    }
+
+    /**
+     * The ids of $chargeId's allocations in force.
+     *
+     * @return list<string>
+     */
+    private static function inForce(string $chargeId): array
+    {
+        return array_values(Outstanding::allocationsInForce()->where('fee_allocations.fee_charge_id', $chargeId)->get()->map(fn (FeeAllocation $allocation): string => $allocation->id)->all());
     }
 
     /** A month of the year's first seven closed, by the accountant. */

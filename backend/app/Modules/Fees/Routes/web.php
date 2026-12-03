@@ -66,9 +66,13 @@ Route::prefix('fees')->name('fees.')->middleware(['can:fees.concession.manage', 
     Route::livewire('/concessions/{concession}/end', Concessions\End::class)->name('concessions.end');
 });
 
-// The Fees approvals screen (plan N5): what waits for this user's decision. Every fee approve permission is the
-// principal's (D33), so the route names the concessions' one; the screen lists each type by its own permission
-// (Queries\FeeApprovals), and C10a and C10b add theirs.
+// The Fees approvals screens (plan N5): what waits for this user's decision, a tab per kind of document. Every fee
+// approve permission is the principal's (D33), and a guard rail holds that the roles granted one are granted them all
+// (FeesPermission::APPROVE), so each tab's route names its own kind's (cancellations stand for write-offs); each tab lists its documents by their own
+// permission (Queries\FeeApprovals). C10b adds refunds.
 Route::prefix('fees')->name('fees.')->middleware(['can:fees.concession.approve', 'module:fees'])->group(function (): void {
     Route::livewire('/approvals', Approvals\Index::class)->name('approvals');
+});
+Route::prefix('fees')->name('fees.')->middleware(['can:fees.cancellation.approve', 'module:fees'])->group(function (): void {
+    Route::livewire('/approvals/adjustments', Approvals\Adjustments::class)->name('approvals.adjustments');
 });

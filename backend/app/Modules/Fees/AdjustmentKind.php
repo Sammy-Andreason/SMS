@@ -14,4 +14,25 @@ enum AdjustmentKind: string
     case Concession = 'concession';
     case Cancellation = 'cancellation';
     case WriteOff = 'write_off';
+
+    /**
+     * The kinds a request may ask for (fee_adjustment_requests, plan N3): a cancellation or a write-off. A concession is
+     * written with its charge, never requested.
+     *
+     * @return list<self>
+     */
+    public static function requestable(): array
+    {
+        return [self::Cancellation, self::WriteOff];
+    }
+
+    /** Who decides an adjustment of this kind (design 6.3): a cancellation's, a write-off's or a concession's approver. */
+    public function approvePermission(): string
+    {
+        return match ($this) {
+            self::Concession => FeesPermission::CONCESSION_APPROVE,
+            self::Cancellation => FeesPermission::CANCELLATION_APPROVE,
+            self::WriteOff => FeesPermission::WRITEOFF_APPROVE,
+        };
+    }
 }

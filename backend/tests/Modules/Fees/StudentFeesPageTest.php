@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\Fees\Actions\AssignFeeHead;
+use App\Modules\Fees\Actions\CancelCharge;
 use App\Modules\Fees\Actions\SetFeePlan;
 use App\Modules\Fees\Actions\VoidPayment;
 use App\Modules\Fees\ChargeSource;
@@ -11,15 +12,19 @@ use App\Modules\Fees\Livewire\StudentFees;
 use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeeEnrolment;
 use App\Modules\Fees\Models\FeeHead;
+use App\Modules\Fees\Queries\Outstanding;
 use App\Modules\People\Livewire\Students\Show as StudentShow;
 use App\Modules\People\Models\Student;
 use App\Platform\Authorization\Role;
+use App\Platform\Money\Money;
 use App\Platform\Settings\Actions\SwitchModule;
 use App\Platform\Tenancy\Models\School;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Str;
 use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
+use Tests\Support\FeeCancellations;
 use Tests\Support\FeeDues;
 use Tests\Support\FeeEnrolments;
 use Tests\Support\FeePayments;
@@ -169,4 +174,65 @@ it('adds a charge by hand, saying so when the head is charged once', function ()
     Livewire::test(StudentFees::class, ['student' => Student::query()->findOrFail($pema->student_id)])
         ->assertDontSee(__('fees.adhoc.add'))
         ->call('addCharge')->assertForbidden();
+});
+
+it('cancels a charge and asks for a write-off from the page, saying what waits for the principal', function (): void {
+    ['school' => $school, 'accountant' => $accountant, 'pema' => $pema] = FeeCancellations::school();
+    FeeCancellations::generateOn($pema, '2026-03-01');
+    FeeDues::generate($pema, '2026-11-15');
+    $march = FeeCancellations::chargeFor($pema, '2026-03-01');
+    $november = FeeCancellations::chargeFor($pema, '2026-11-01');
+    $student = Student::query()->findOrFail($pema->student_id);
+
+    $page = Livewire::test(StudentFees::class, ['student' => $student])->assertSeeHtml("askCancel('{$november->id}')")->assertSeeHtml("askWriteOff('{$march->id}')");
+
+    // November, issued today and unpaid: cancelled at once. A reason is needed; a confirm with no dialog does nothing.
+    $page->call('confirmCancel')->assertHasNoErrors();
+    $page->call('askCancel', $november->id);
+    $page->assertSee(__('fees.cancel.confirm', ['charge' => $november->description, 'owed' => 'Nu. 14,000.00']));
+    $page->call('confirmCancel');
+    $page->assertHasErrors('reason');
+    $page->set('reason', 'Left in October')->call('confirmCancel');
+    $page->assertHasNoErrors();
+    $page->assertSet('asking', '');
+    $page->assertSee(__('fees.cancel.done', ['charge' => $november->description, 'amount' => 'Nu. 14,000.00']));
+    expect(Outstanding::of([$november])[$november->id]->format())->toBe('Nu. 0.00');
+
+    // March: a write-off of part of it is asked for; then the page says it waits, and offers neither again.
+    $page->call('askWriteOff', $march->id);
+    $page->assertSet('writeOffAmount', '14000.00');
+    $page->set('writeOffAmount', '20000')->set('reason', 'The family cannot pay')->call('confirmWriteOff');
+    $page->assertHasErrors('writeOffAmount');
+    $page->set('writeOffAmount', '4000')->call('confirmWriteOff');
+    $page->assertHasNoErrors();
+    $page->assertSee(__('fees.writeoff.requested', ['charge' => $march->description, 'amount' => 'Nu. 4,000.00']));
+    $page->assertSee(__('fees.student.waiting.write_off'));
+    $page->assertDontSeeHtml("askWriteOff('{$march->id}')");
+    $page->assertDontSeeHtml("askCancel('{$november->id}')");
+
+    // Another student's charge is not this page's.
+    $page->call('askCancel', (string) Str::uuid7())->assertNotFound();
+
+    // The principal sees the page, but no Cancel or Write off.
+    ActsInSchool::signedIn($school, ActsInSchool::userWithRole($school, Role::Principal));
+    Livewire::test(StudentFees::class, ['student' => $student])->assertDontSeeHtml('askCancel(')->assertDontSeeHtml('askWriteOff(');
+});
+
+it('offers no cancel by month for a charge part cancelled already', function (): void {
+    ['pema' => $pema] = FeeCancellations::school();
+    // Half-yearly set today: the half-years are issued today and cancelled at once.
+    app(SetFeePlan::class)->handle($pema, FeePlan::HalfYearly, CarbonImmutable::parse('2026-03-01'));
+    $half = FeeCancellations::chargeFor($pema, '2026-03-01');
+    $student = Student::query()->findOrFail($pema->student_id);
+
+    $page = Livewire::test(StudentFees::class, ['student' => $student]);
+    $page->call('askCancel', $half->id);
+    $page->assertSee('July 2026');
+
+    // Nu. 1,000 of it cancelled: an amount still may be, by month no longer (review C1).
+    app(CancelCharge::class)->handle($half, Money::ngultrum(1_000), null, 'Overcharged');
+    $page = Livewire::test(StudentFees::class, ['student' => $student]);
+    $page->call('askCancel', $half->id);
+    $page->assertSee(__('fees.cancel.confirm', ['charge' => $half->description, 'owed' => 'Nu. 83,000.00']));
+    $page->assertDontSee('July 2026');
 });

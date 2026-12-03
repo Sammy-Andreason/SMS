@@ -1,0 +1,66 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Fees\Actions;
+
+use App\Modules\Fees\Actions\Concerns\AdjustsCharges;
+use App\Modules\Fees\AdjustmentKind;
+use App\Modules\Fees\Calculation\CancellationPlan;
+use App\Modules\Fees\Models\FeeAdjustmentRequest;
+use App\Modules\Fees\Queries\ChargeState;
+use App\Platform\Approvals\ApprovalDecision;
+use App\Platform\Approvals\ApprovalGuard;
+use App\Platform\Database\Transactions;
+use App\Platform\Http\FieldError;
+use App\Platform\Tenancy\CurrentSchool;
+use Illuminate\Support\Facades\Auth;
+use InvalidArgumentException;
+
+/**
+ * Approves a request waiting to cancel or write off a charge (design 6.3, D26): by a holder of its kind's approve
+ * permission (fees.cancellation.approve or fees.writeoff.approve) who is not its maker, even one holding both roles
+ * (D34, ApprovalGuard, Concerns\AdjustsCharges::decide()). Refused unless it still waits (`decision`,
+ * `fees.adjustment.not_submitted`): a second approval applies nothing.
+ *
+ * The request's amount is what was decided, and exactly that is applied; the steps around it are worked out again
+ * from the charge as it is now, since a payment may have arrived after the request:
+ * - a cancellation by CancellationPlan::forRequest() and CancelCharge::apply() (releases, the concessions reversed
+ *   and written again, P4, the money put back), refused as stale (`decision`, `fees.adjustment.stale`) when it no
+ *   longer fits the charge (its gross no longer open, or the charge part cancelled since a by-month request);
+ *   `fees.charge.cancelled`;
+ * - a write-off by WriteOffCharge (stale when more than is owed now); `fees.writeoff.approved`.
+ *
+ * Lock order (design 5.5): the student FOR KEY SHARE, the student's fee enrolments FOR UPDATE, the request FOR UPDATE,
+ * then the payments released and today's month (CancelCharge::apply), or today's month (WriteOffCharge).
+ */
+final readonly class ApproveAdjustmentRequest
+{
+    use AdjustsCharges;
+
+    public function __construct(private CurrentSchool $current, private ApprovalGuard $guard, private CancelCharge $cancel, private WriteOffCharge $writeOff) {}
+
+    public function handle(FeeAdjustmentRequest $request): FeeAdjustmentRequest
+    {
+        $this->current->require();
+
+        return Transactions::run(function () use ($request): FeeAdjustmentRequest {
+            $locked = self::decide($this->guard, $request, ApprovalDecision::Approved);
+            $userId = (string) Auth::id();
+            if ($locked->kind === AdjustmentKind::WriteOff) {
+                $this->writeOff->apply($locked, $userId);
+
+                return $locked;
+            }
+
+            try {
+                $steps = CancellationPlan::forRequest(ChargeState::facts($locked->charge), $locked->amount, $locked->months_from);
+            } catch (InvalidArgumentException) {
+                throw new FieldError('decision', 'fees.adjustment.stale');
+            }
+            $this->cancel->apply($locked->charge, $steps, $locked->reason, $userId, null, $locked, $locked->months_from);
+
+            return $locked;
+        });
+    }
+}

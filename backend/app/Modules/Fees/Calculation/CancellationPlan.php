@@ -1,0 +1,241 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Fees\Calculation;
+
+use App\Modules\Fees\AdjustmentKind;
+use App\Modules\Fees\Calculation\Input\ChargeFacts;
+use App\Modules\Fees\Calculation\Input\FeeConcessionFacts;
+use App\Modules\Fees\Calculation\Input\InForceAdjustment;
+use App\Modules\Fees\Calculation\Input\InForceAllocation;
+use App\Modules\Fees\CancellationStepKind;
+use App\Modules\Fees\ConcessionMethod;
+use App\Platform\Money\Money;
+use Carbon\CarbonImmutable;
+use InvalidArgumentException;
+
+/**
+ * How a charge is cancelled, step by step (design 4.4 notes, the worked example: charge 100, concession 20), pure.
+ *
+ * What is cancelled is a gross amount: the whole of what is not already cancelled or written off (open()), a given
+ * amount of it, or the gross of the months from a month to the charge's last (its share of the charge by months,
+ * Money::allocate: a chhetrum over stays with the months kept). The steps, in order, each leaving the charge within
+ * its amount, so the database's check holds at every one of them:
+ *
+ * 1. release allocations, in the order given (newest first), while more stays paid than the part kept will owe;
+ * 2. reverse every concession adjustment in force;
+ * 3. cancel the gross;
+ * 4. write each concession again for the part kept: as generation would write it on a charge of that part
+ *    (ExpectedCharge::withConcessions: the months kept, and the gross kept, which is the amount less every
+ *    cancellation in force and this one: write-offs stay in it, the fee was earned), but never less than the part
+ *    kept's share of what was written for the charge (by months for a fixed amount a month, by gross for a percent:
+ *    D13, a charge issued keeps its concession), never more than it was, and in all never more than the part kept
+ *    that is not written off;
+ * 5. put the money released back on the charge, in the order released, up to what it still owes (D22: fees paid are
+ *    not refunded; a release is whole, so a part cancellation would otherwise leave the months kept owing while
+ *    their money sat in advance).
+ *
+ * A charge already part cancelled is not cancelled again by month (review C1): the months a cancellation took are
+ * not stored, so its months could not be priced; an amount, or all that is left, still can be.
+ *
+ * A charge may be cancelled at once while nothing is paid on it in its issue month; otherwise the principal approves
+ * (design 6.3: needsApproval()).
+ */
+final class CancellationPlan
+{
+    /**
+     * @return list<CancellationStep>
+     */
+    public static function for(ChargeFacts $charge, ?Money $amount, ?CarbonImmutable $fromMonth): array
+    {
+        $cancel = self::gross($charge, $amount, $fromMonth);
+        $open = self::open($charge);
+        if (! $cancel->isPositive() || $cancel->compare($open) > 0) {
+            throw new InvalidArgumentException('A cancellation takes more than nothing and no more than is not already cancelled or written off.');
+        }
+
+        $concessions = array_values(array_filter($charge->adjustments, fn (InForceAdjustment $adjustment): bool => $adjustment->kind === AdjustmentKind::Concession));
+        $left = $open->minus($cancel);
+        $kept = self::uncancelled($charge)->minus($cancel);
+        $concede = self::concessions($charge, $concessions, $kept, $cancel, $fromMonth, $left);
+        foreach ($concede as $step) {
+            $left = $left->minus($step->amount);
+        }
+        [$releases, $putBack] = self::releases($charge, $left);
+
+        return [
+            ...$releases,
+            ...array_map(fn (InForceAdjustment $adjustment): CancellationStep => new CancellationStep(CancellationStepKind::ReverseConcession, $adjustment->id, $adjustment->amount), $concessions),
+            new CancellationStep(CancellationStepKind::Cancel, null, $cancel),
+            ...$concede,
+            ...$putBack,
+        ];
+    }
+
+    /**
+     * The steps of a request as decided: the gross is $amount, or, for one of the months from $monthsFrom, their
+     * share, which must still be $amount. Refused (InvalidArgumentException) when it no longer fits the charge.
+     *
+     * @return list<CancellationStep>
+     */
+    public static function forRequest(ChargeFacts $charge, Money $amount, ?CarbonImmutable $monthsFrom): array
+    {
+        $steps = self::for($charge, $monthsFrom === null ? $amount : null, $monthsFrom);
+        foreach ($steps as $step) {
+            if ($step->kind === CancellationStepKind::Cancel && ! $step->amount->equals($amount)) {
+                throw new InvalidArgumentException('The months asked for no longer price as the amount asked.');
+            }
+        }
+
+        return $steps;
+    }
+
+    /** What of the charge is not already cancelled or written off: its amount less those adjustments in force. */
+    public static function open(ChargeFacts $charge): Money
+    {
+        return self::less($charge, false);
+    }
+
+    /** Whether a cancellation of the charge is in force (it is part cancelled, or all). */
+    public static function partCancelled(ChargeFacts $charge): bool
+    {
+        return self::uncancelled($charge)->compare($charge->amount) < 0;
+    }
+
+    /**
+     * The gross a cancellation takes: $amount when given; the share of the months from $fromMonth to the last when
+     * that is given (all that is open from the charge's first month or before); else all that is open. A charge with
+     * no months has none to drop, and one part cancelled already is not priced by month again.
+     */
+    public static function gross(ChargeFacts $charge, ?Money $amount, ?CarbonImmutable $fromMonth): Money
+    {
+        if ($amount !== null) {
+            return $amount;
+        }
+        if ($fromMonth === null) {
+            return self::open($charge);
+        }
+        if ($charge->months === null || $charge->coversFrom === null || $charge->coversTo === null) {
+            throw new InvalidArgumentException('A charge with no months has none to cancel from a month.');
+        }
+        if (self::partCancelled($charge)) {
+            throw new InvalidArgumentException('A charge part cancelled already is not cancelled by month again.');
+        }
+
+        $dropped = count(MonthRange::monthsBetween(CalendarDay::of($fromMonth), $charge->coversTo));
+        $kept = $charge->months - $dropped;
+        if ($kept < 1) {
+            return self::open($charge);
+        }
+
+        return $charge->amount->allocate([$kept, $dropped])[1];
+    }
+
+    /**
+     * Whether cancelling the charge waits for the principal (design 6.3): something is paid on it (an allocation in
+     * force), or today is past its issue month.
+     */
+    public static function needsApproval(ChargeFacts $charge, CarbonImmutable $today): bool
+    {
+        return $charge->allocations !== [] || CalendarDay::of($today)->startOfMonth()->greaterThan($charge->issuedOn->startOfMonth());
+    }
+
+    /** The charge's amount less its cancellations in force (write-offs and concessions stay in it). */
+    private static function uncancelled(ChargeFacts $charge): Money
+    {
+        return self::less($charge, true);
+    }
+
+    /** The charge's amount less its cancellations in force, and, unless $cancellationsOnly, its write-offs too. */
+    private static function less(ChargeFacts $charge, bool $cancellationsOnly): Money
+    {
+        $left = $charge->amount;
+        foreach ($charge->adjustments as $adjustment) {
+            if ($adjustment->kind === AdjustmentKind::Cancellation || (! $cancellationsOnly && $adjustment->kind === AdjustmentKind::WriteOff)) {
+                $left = $left->minus($adjustment->amount);
+            }
+        }
+
+        return $left;
+    }
+
+    /**
+     * The allocations to release, in the order given, until what stays paid is within $room; then those released put
+     * back, in that order, until the charge owes nothing.
+     *
+     * @return array{list<CancellationStep>, list<CancellationStep>}
+     */
+    private static function releases(ChargeFacts $charge, Money $room): array
+    {
+        $paid = Money::sum(array_map(fn (InForceAllocation $allocation): Money => $allocation->amount, $charge->allocations));
+        $released = [];
+        foreach ($charge->allocations as $allocation) {
+            if ($paid->compare($room) <= 0) {
+                break;
+            }
+            $released[] = new CancellationStep(CancellationStepKind::Release, $allocation->id, $allocation->amount);
+            $paid = $paid->minus($allocation->amount);
+        }
+
+        $owing = $room->minus($paid);
+        $putBack = [];
+        foreach ($released as $release) {
+            if (! $owing->isPositive()) {
+                break;
+            }
+            $amount = $release->amount->min($owing);
+            $putBack[] = new CancellationStep(CancellationStepKind::PutBack, $release->id, $amount);
+            $owing = $owing->minus($amount);
+        }
+
+        return [$released, $putBack];
+    }
+
+    /**
+     * Each concession of $concessions (in the order made) written again on the part kept: $kept of the gross after
+     * $cancel, and the months before $fromMonth when given. As generation would write it, but never less than the
+     * part kept's share of what was written, never more than that was, and, in all, within $room.
+     *
+     * @param  list<InForceAdjustment>  $concessions
+     * @return list<CancellationStep>
+     */
+    private static function concessions(ChargeFacts $charge, array $concessions, Money $kept, Money $cancel, ?CarbonImmutable $fromMonth, Money $room): array
+    {
+        if (! $kept->isPositive()) {
+            return [];
+        }
+
+        $was = [];
+        foreach ($concessions as $adjustment) {
+            $id = (string) $adjustment->concessionId;
+            $was[$id] = ($was[$id] ?? Money::zero())->plus($adjustment->amount);
+        }
+
+        $keptMonths = null;
+        $generated = [];
+        if ($charge->coversFrom !== null && $charge->coversTo !== null) {
+            $coversTo = $fromMonth === null ? $charge->coversTo : min($charge->coversTo, CalendarDay::of($fromMonth)->subDay());
+            $keptMonths = $charge->months === null ? null : count(MonthRange::monthsBetween($charge->coversFrom, $coversTo));
+            $part = new ExpectedCharge($charge->headId, $charge->basis, $charge->coversFrom, $coversTo, $keptMonths, null, null, $kept, $kept, $charge->issuedOn, $charge->issuedOn);
+            $facts = array_values(array_filter(array_map(fn (string $id): ?FeeConcessionFacts => $charge->concessions[$id] ?? null, array_keys($was))));
+            foreach ($part->withConcessions($facts, $charge->rounding)->concessions as $concession) {
+                $generated[$concession->concessionId] = $concession->amount;
+            }
+        }
+
+        $steps = [];
+        foreach ($was as $id => $written) {
+            $share = ($charge->concessions[$id] ?? null)?->method === ConcessionMethod::FixedPerMonth && $keptMonths !== null
+                ? $written->allocate([$keptMonths, $charge->months - $keptMonths])[0]
+                : $written->allocate([$kept->chhetrum, $cancel->chhetrum])[0];
+            $amount = ($generated[$id] ?? Money::zero())->max($share)->min($written)->min($room);
+            if ($amount->isPositive()) {
+                $steps[] = new CancellationStep(CancellationStepKind::Concede, (string) $id, $amount);
+                $room = $room->minus($amount);
+            }
+        }
+
+        return $steps;
+    }
+}

@@ -42,8 +42,8 @@
 
     <iframe wire:ignore x-ref="viewer" src="{{ $printUrl }}" x-on:load="loaded()" title="{{ __('fees.payments.receipt.title', ['receipt' => $payment->receipt_no]) }}" class="ui-panel h-[75vh] w-full p-0"></iframe>
 
-    @if ($confirmingVoid)
+    @if ($asking === 'void')
         <x-ui::confirm-dialog :message="__('fees.payments.receipt.void_confirm', ['receipt' => $payment->receipt_no, 'amount' => $amount])" :reason="true" :danger="true"
-            confirm="void" cancel="cancelVoid" :confirm-label="__('fees.payments.receipt.void_confirm_label')" />
+            confirm="void" cancel="stopAsking" :confirm-label="__('fees.payments.receipt.void_confirm_label')" />
     @endif
 </div>

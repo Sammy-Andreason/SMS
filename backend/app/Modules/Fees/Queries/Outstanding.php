@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Fees\Queries;
 
+use App\Modules\Fees\AdjustmentKind;
 use App\Modules\Fees\Calculation\HeldAdvance;
 use App\Modules\Fees\Calculation\OpenCharge;
 use App\Modules\Fees\Models\FeeAllocation;
@@ -57,6 +58,39 @@ final class Outstanding
         }
 
         return $owed;
+    }
+
+    /** What is owed on one charge now: of(), for one. */
+    public static function ofCharge(FeeCharge $charge): Money
+    {
+        return self::of([$charge])[$charge->id] ?? Money::zero();
+    }
+
+    /**
+     * What is cancelled and what is written off of each of $charges, by charge id, in force, in one read (only those
+     * with either): what the student page needs to know what is left to cancel, and whether a charge is part
+     * cancelled already (CancellationPlan::open(), partCancelled()).
+     *
+     * @param  iterable<FeeCharge>  $charges
+     * @return array<string, array{cancelled: Money, writtenOff: Money}>
+     */
+    public static function takenOff(iterable $charges): array
+    {
+        $ids = [];
+        foreach ($charges as $charge) {
+            $ids[] = $charge->id;
+        }
+        $rows = $ids === [] ? [] : self::inForce()->whereIn('fee_charge_adjustments.fee_charge_id', $ids)->where('fee_charge_adjustments.kind', '!=', AdjustmentKind::Concession)
+            ->selectRaw("fee_charge_adjustments.fee_charge_id, sum(case when fee_charge_adjustments.kind = 'cancellation' then fee_charge_adjustments.amount else 0 end)::bigint as cancelled, sum(case when fee_charge_adjustments.kind = 'write_off' then fee_charge_adjustments.amount else 0 end)::bigint as written_off")
+            ->groupBy('fee_charge_adjustments.fee_charge_id')->toBase()->get();
+
+        $taken = [];
+        foreach ($rows as $row) {
+            /** @var object{fee_charge_id: string, cancelled: int|string, written_off: int|string} $row */
+            $taken[$row->fee_charge_id] = ['cancelled' => Money::chhetrum((int) $row->cancelled), 'writtenOff' => Money::chhetrum((int) $row->written_off)];
+        }
+
+        return $taken;
     }
 
     /**

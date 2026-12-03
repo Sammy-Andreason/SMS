@@ -111,8 +111,8 @@
         @endif
     @endif
 
-    @if ($confirmingRecreate)
+    @if ($asking === 'recreate')
         <x-ui::confirm-dialog :message="__('fees.calendar.recreate_confirm')" :warning="__('fees.calendar.recreate_warning')"
-            confirm="recreate" cancel="cancelRecreate" :confirm-label="__('fees.calendar.recreate')" />
+            confirm="recreate" cancel="stopAsking" :confirm-label="__('fees.calendar.recreate')" />
     @endif
 </div>

@@ -158,13 +158,13 @@ it('voids a payment from its receipt page, with a reason, for whoever may', func
 
     // The accountant on the day it was recorded: Void asks for a reason first.
     $screen = Livewire::test(Receipt::class, ['payment' => $payment]);
-    $screen->assertSee(__('fees.payments.receipt.void'))->call('askVoid')->assertSet('confirmingVoid', true)
+    $screen->assertSee(__('fees.payments.receipt.void'))->call('askVoid')->assertSet('asking', 'void')
         ->assertSee(__('fees.payments.receipt.void_confirm', ['receipt' => 'RCT-2026-000001', 'amount' => 'Nu. 14,000.00']));
     $screen->set('reason', '   ')->call('void')->assertHasErrors(['reason']);
-    $screen->assertSet('confirmingVoid', true);
+    $screen->assertSet('asking', 'void');
     expect($payment->refresh()->voided_at)->toBeNull();
     $screen->set('reason', 'Entered against the wrong student')->call('void')
-        ->assertSet('confirmingVoid', false)
+        ->assertSet('asking', '')
         ->assertDispatched('receipt-voided', url: route('fees.payments.print', ['school' => $school, 'payment' => $payment]));
     expect($payment->refresh()->void_reason)->toBe('Entered against the wrong student');
 
@@ -184,5 +184,5 @@ it('voids a payment from its receipt page, with a reason, for whoever may', func
     $stale = Livewire::test(Receipt::class, ['payment' => $other])->assertSeeHtml('wire:click="askVoid"')->call('askVoid')->set('reason', 'Bounced');
     app(VoidPayment::class)->handle($other, 'Bounced');
     $stale->call('void')->assertHasErrors(['formError']);
-    $stale->assertSet('confirmingVoid', false);
+    $stale->assertSet('asking', '');
 });

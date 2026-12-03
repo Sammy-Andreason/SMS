@@ -6,8 +6,12 @@ namespace Tests\Support\Money;
 
 use App\Modules\Fees\Actions\CreateFeeCalendar;
 use App\Modules\Fees\Actions\PublishSchedule;
+use App\Modules\Fees\Actions\ReverseAdjustment;
+use App\Modules\Fees\Actions\SetFeePlan;
 use App\Modules\Fees\Actions\SwitchFeesOn;
 use App\Modules\Fees\Actions\VoidPayment;
+use App\Modules\Fees\AdjustmentKind;
+use App\Modules\Fees\FeePlan;
 use App\Modules\Fees\Ledger\FeesSubledgerChecks;
 use App\Modules\Fees\Models\FeeAllocation;
 use App\Modules\Fees\Models\FeeCharge;
@@ -113,6 +117,9 @@ final class MoneyProperty
     /** @var array<string, true> the allocations of advance applied after receipt (P8) the run has seen, by id */
     public array $applied = [];
 
+    /** @var array<string, true> the charge adjustments the run has seen (concessions, cancellations, write-offs, reversals), by id */
+    public array $adjustments = [];
+
     /**
      * What the run did that the property test asks for at least once across the fixed seeds, by name: concession
      * adjustments written with charges, payments for siblings, payments that left money in advance, advance applied
@@ -121,7 +128,7 @@ final class MoneyProperty
      *
      * @var array<string, int>
      */
-    public array $counts = ['concession adjustments' => 0, 'sibling payments' => 0, 'payments with advance' => 0, 'advance applied' => 0, 'advance applied alone' => 0, 'payments posted on today' => 0, 'payments voided' => 0, 'voids reversing a P8' => 0, 'voids reversing a P9' => 0];
+    public array $counts = ['concession adjustments' => 0, 'sibling payments' => 0, 'payments with advance' => 0, 'advance applied' => 0, 'advance applied alone' => 0, 'payments posted on today' => 0, 'payments voided' => 0, 'voids reversing a P8' => 0, 'voids reversing a P9' => 0, 'cancellations' => 0, 'cancellations releasing' => 0, 'concessions reversed' => 0, 'concessions written again' => 0, 'cancellations by month' => 0, 'released money put back' => 0, 'write-offs' => 0];
 
     public FixtureSubledger $subledger;
 
@@ -216,6 +223,11 @@ final class MoneyProperty
             $this->enrolments[] = app(EnrolStudent::class)->handle($student, $section, CarbonImmutable::parse('2027-02-01'));
             $this->subledger->owed[$student->id] = 0;
         }
+        // Dawa pays half-yearly (C10a fix round 1, review M3): charges of several months, which may be cancelled by
+        // month. Setting the plan charges the first half-year at once (SetFeePlan's own run), recorded here.
+        $dawa = $this->enrolments[2] ?? throw new LogicException('No third enrolment.');
+        app(SetFeePlan::class)->handle($dawa, FeePlan::HalfYearly, CarbonImmutable::parse('2027-02-01'));
+        $this->generated($dawa);
         $this->duesDate = CarbonImmutable::parse('2027-02-01');
 
         app()->instance(FeesSubledgerChecks::class, new FeesSubledgerChecks(new FixtureLessBalances(app(PartyBalances::class), $this), app(SchoolModules::class), app(BooksSetup::class)));
@@ -317,6 +329,7 @@ final class MoneyProperty
             DB::select('select counter_key, scope, next_value from document_counters order by counter_key, scope'),
             DB::select('select id from fee_charges order by id'),
             DB::select('select id from fee_charge_adjustments order by id'),
+            DB::select('select id, status from fee_adjustment_requests order by id'),
             DB::select('select id, receipt_no, voided_at from fee_payments order by id'),
             DB::select('select id from fee_payment_lines order by id'),
             DB::select('select id from fee_allocations order by id'),
@@ -382,6 +395,7 @@ final class MoneyProperty
             $this->subledger->owed[$charge->student_id] = ($this->subledger->owed[$charge->student_id] ?? 0) + $charge->amount->chhetrum;
             // The concessions written with it (C6), each its P3 journal, off what the student owes.
             foreach (FeeChargeAdjustment::query()->where('fee_charge_id', $charge->id)->get() as $adjustment) {
+                $this->adjustments[$adjustment->id] = true;
                 $this->expectedJournals[ConcessionApplied::SOURCE_TYPE." {$adjustment->id} ".ConcessionApplied::EVENT] = 1;
                 $this->subledger->owed[$charge->student_id] -= $adjustment->amount->chhetrum;
                 $this->counts['concession adjustments']++;
@@ -481,6 +495,43 @@ final class MoneyProperty
         $release = FeeAllocation::query()->where('releases_allocation_id', $allocationId)->with('line:id,student_id')->sole();
         $this->expectedJournals[AllocationReleased::SOURCE_TYPE." {$release->id} ".AllocationReleased::EVENT] = 1;
         $this->subledger->owed[$release->line->student_id] += $release->amount->chhetrum;
+    }
+
+    /**
+     * Records what a cancellation or write-off did to $chargeId (C10a; again, when replayed: then nothing is new):
+     * each adjustment the run has not seen, its journal (P4, P5, a concession written again: P3, `applied`; a
+     * reversal: its original's, `reversed`) and its amount off what the student owes (on again, for a reversal); and
+     * each allocation of $inForceBefore (those in force before it) it released, as released() does.
+     *
+     * @param  list<string>  $inForceBefore
+     */
+    public function adjusted(string $chargeId, array $inForceBefore): void
+    {
+        $charge = FeeCharge::query()->findOrFail($chargeId);
+        foreach (FeeChargeAdjustment::query()->where('fee_charge_id', $chargeId)->whereNotIn('id', array_keys($this->adjustments))->orderBy('id')->get() as $adjustment) {
+            $this->adjustments[$adjustment->id] = true;
+            if ($adjustment->reverses_adjustment_id !== null) {
+                $this->expectedJournals[ConcessionApplied::SOURCE_TYPE." {$adjustment->reverses_adjustment_id} ".ReverseAdjustment::EVENT] = 1;
+                $this->subledger->owed[$charge->student_id] += $adjustment->amount->chhetrum;
+                $this->counts['concessions reversed']++;
+
+                continue;
+            }
+            $this->expectedJournals[ConcessionApplied::SOURCE_TYPE." {$adjustment->id} ".ConcessionApplied::EVENT] = 1;
+            $this->subledger->owed[$charge->student_id] -= $adjustment->amount->chhetrum;
+            $this->counts['cancellations'] += $adjustment->kind === AdjustmentKind::Cancellation ? 1 : 0;
+            $this->counts['concessions written again'] += $adjustment->kind === AdjustmentKind::Concession ? 1 : 0;
+            $this->counts['write-offs'] += $adjustment->kind === AdjustmentKind::WriteOff ? 1 : 0;
+        }
+        $released = FeeAllocation::query()->whereIn('releases_allocation_id', $inForceBefore)->get()->map(fn (FeeAllocation $release): string => (string) $release->releases_allocation_id)->all();
+        foreach ($released as $allocationId) {
+            $this->released($allocationId);
+        }
+        $this->counts['cancellations releasing'] += $released === [] ? 0 : 1;
+        // What a cancellation put back on the charge from what it released (P8), as advance applied.
+        $putBack = FeeAllocation::query()->where('fee_charge_id', $chargeId)->where('at_receipt', false)->whereNull('releases_allocation_id')->whereNotIn('id', array_keys($this->applied))->count();
+        $this->counts['released money put back'] += $putBack > 0 ? 1 : 0;
+        $this->recordApplied();
     }
 
     /** Records a charge added by hand: its P1, what its student owes, and the advance applied to it. */

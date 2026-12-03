@@ -11,7 +11,8 @@
 {{--
     A modal asking to confirm an action, with an optional warning and an optional required reason. The message and
     the warning are already translated (they come from the action). The reason binds to the component's `reason`
-    property; its error shows under it.
+    property; its error shows under it. The slot holds any other fields the question needs (an amount, a month),
+    above the reason.
 
     Keyboard: while it is open, focus is held inside it (Alpine's x-trap, bundled with Livewire) and the page behind
     is hidden from assistive technology (x-trap.inert sets aria-hidden on everything else); it opens with focus on
@@ -28,6 +29,8 @@
         @if ($warning)
             <p id="confirm-dialog-warning" class="ui-note ui-note-warn m-0">{{ $warning }}</p>
         @endif
+
+        {{ $slot }}
 
         @if ($reason)
             <label class="ui-label" for="confirm-dialog-reason">

@@ -5,8 +5,15 @@ declare(strict_types=1);
 namespace App\Modules\Fees\Livewire;
 
 use App\Modules\Fees\Actions\AddAdHocCharge;
+use App\Modules\Fees\Actions\CancelCharge;
+use App\Modules\Fees\Actions\RequestWriteOff;
+use App\Modules\Fees\AdjustmentKind;
+use App\Modules\Fees\AdjustmentRequestStatus;
+use App\Modules\Fees\Calculation\MonthRange;
 use App\Modules\Fees\FeesPermission;
+use App\Modules\Fees\Models\FeeAdjustmentRequest;
 use App\Modules\Fees\Models\FeeCharge;
+use App\Modules\Fees\Models\FeeChargeAdjustment;
 use App\Modules\Fees\Models\FeeHead;
 use App\Modules\Fees\Models\FeePaymentLine;
 use App\Modules\Fees\Queries\Outstanding;
@@ -19,6 +26,7 @@ use App\Platform\Http\FieldInput;
 use App\Platform\Money\Money;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
+use App\Platform\Ui\Forms\AsksToConfirm;
 use App\Platform\Ui\Forms\HandlesFieldErrors;
 use App\Platform\Ui\Forms\RequiresPermission;
 use App\Platform\Ui\Table\Column;
@@ -36,13 +44,17 @@ use Livewire\Component;
  * to show it), and its charges with what is still owed on each (C5b); and the student's payments, each with what
  * went to charges and what is held in advance (C7a; a voided payment holds nothing, Outstanding::STANDING). With
  * fees.charge.adjust, Add charge (C9, AddAdHocCharge): a charge by hand on one of the student's enrolments, saying so
- * when the head is charged once (`fees.adhoc.once_head_note`). C12 adds the balance and the statement.
+ * when the head is charged once (`fees.adhoc.once_head_note`). On each charge (C10a), with fees.charge.adjust,
+ * Cancel (CancelCharge: all that is left, or its months from one; at once or for the principal) and, with
+ * fees.writeoff.request, Write off (RequestWriteOff), each in the kit's confirm dialog with a reason
+ * (Platform\Ui\Forms\AsksToConfirm); a charge with a request waiting says so and offers neither. C12 adds the
+ * balance and the statement.
  * fees.status.view.
  */
 #[Layout('ui::layouts.school')]
 class StudentFees extends Component
 {
-    use HandlesFieldErrors, RequiresPermission;
+    use AsksToConfirm, HandlesFieldErrors, RequiresPermission;
 
     #[Locked]
     public string $recordId = '';
@@ -72,6 +84,19 @@ class StudentFees extends Component
     public string $chargeFrom = '';
 
     public string $chargeTo = '';
+
+    /**
+     * The id of the cancellation or write-off asked for in the open dialog, made as it opens (design 5.3): a save sent
+     * again is the same request or adjustment (CancelCharge, RequestWriteOff, FormId).
+     */
+    #[Locked]
+    public string $adjustFormId = '';
+
+    /** The cancel dialog: '' for all that is left, or the first month cancelled (`Y-m-d`, one of the charge's own). */
+    public string $cancelFrom = '';
+
+    /** The write-off dialog's amount, as typed (what is owed, to start with). */
+    public string $writeOffAmount = '';
 
     public function mount(Student $student): void
     {
@@ -124,12 +149,91 @@ class StudentFees extends Component
         }
     }
 
+    /** Opens the cancel dialog for one of the student's charges (fees.charge.adjust). */
+    public function askCancel(string $chargeId): void
+    {
+        $this->requirePermission(FeesPermission::CHARGE_ADJUST);
+        $this->ask('cancel', $this->ownCharge($chargeId)->id);
+    }
+
+    /**
+     * Cancels the charge the dialog is open for (CancelCharge): at once, or as a request for the principal, which the
+     * page then shows waiting.
+     */
+    public function confirmCancel(): void
+    {
+        $this->requirePermission(FeesPermission::CHARGE_ADJUST);
+        $chargeId = $this->asked('cancel');
+        if ($chargeId === null) {
+            return;
+        }
+        $charge = $this->ownCharge($chargeId);
+
+        $done = $this->handleFieldErrors(function () use ($charge): FeeAdjustmentRequest|FeeChargeAdjustment {
+            $from = $this->cancelFrom === '' ? null : (FieldInput::isDate($this->cancelFrom) ? CarbonImmutable::parse($this->cancelFrom) : throw new FieldError('from_month', 'fees.cancel.month_outside'));
+
+            return app(CancelCharge::class)->handle($charge, null, $from, $this->reason, $this->adjustFormId);
+        }, fields: ['from_month' => 'cancelFrom', 'charge' => 'formError', 'form' => 'formError', 'amount' => 'cancelFrom']);
+
+        if ($done !== null) {
+            $this->stopAsking();
+            session()->flash('status', $done instanceof FeeAdjustmentRequest
+                ? __('fees.cancel.requested', ['charge' => $charge->description])
+                : __('fees.cancel.done', ['charge' => $charge->description, 'amount' => $done->amount->format()]));
+        }
+    }
+
+    /** Opens the write-off dialog for one of the student's charges (fees.writeoff.request), with what is owed on it. */
+    public function askWriteOff(string $chargeId): void
+    {
+        $this->requirePermission(FeesPermission::WRITEOFF_REQUEST);
+        $this->ask('write_off', $this->ownCharge($chargeId)->id);
+    }
+
+    /**
+     * Each dialog's own fields as it opens (AsksToConfirm): a new form id, the whole charge to cancel, and what is
+     * owed on the charge as the amount to write off.
+     */
+    protected function seedAsking(string $question): void
+    {
+        $this->adjustFormId = (string) Str::uuid7();
+        $this->cancelFrom = '';
+        $this->writeOffAmount = $question === 'write_off' ? Outstanding::ofCharge($this->ownCharge($this->askingAbout))->formatPlain() : '';
+    }
+
+    /** Asks the principal to write off the amount typed of the charge the dialog is open for (RequestWriteOff). */
+    public function confirmWriteOff(): void
+    {
+        $this->requirePermission(FeesPermission::WRITEOFF_REQUEST);
+        $chargeId = $this->asked('write_off');
+        if ($chargeId === null) {
+            return;
+        }
+        $charge = $this->ownCharge($chargeId);
+
+        $done = $this->handleFieldErrors(fn (): FeeAdjustmentRequest => app(RequestWriteOff::class)->handle($charge, $this->money('writeOffAmount'), $this->reason, $this->adjustFormId),
+            fields: ['amount' => 'writeOffAmount', 'charge' => 'formError', 'form' => 'formError']);
+
+        if ($done !== null) {
+            $this->stopAsking();
+            session()->flash('status', __('fees.writeoff.requested', ['charge' => $charge->description, 'amount' => $done->amount->format()]));
+        }
+    }
+
+    /** One of this page's student's charges (an id from the browser, so checked). */
+    private function ownCharge(string $chargeId): FeeCharge
+    {
+        return FeeCharge::query()->where('student_id', $this->recordId)->whereKey(Str::isUuid($chargeId) ? $chargeId : [])->firstOrFail();
+    }
+
     public function render(): View
     {
         $student = Student::query()->whereKey($this->recordId)->firstOrFail();
         $school = app(CurrentSchool::class)->require();
 
-        $charges = self::charges($student);
+        $canAdjust = $this->may(FeesPermission::CHARGE_ADJUST);
+        $canWriteOff = $this->may(FeesPermission::WRITEOFF_REQUEST);
+        $charges = self::charges($student, $canAdjust || $canWriteOff);
         $enrolments = [];
         foreach (StudentFeeSummary::forStudent($student) as $row) {
             $enrolment = $row['enrolment'];
@@ -160,7 +264,9 @@ class StudentFees extends Component
             'enrolments' => $enrolments,
             'payments' => $payments['rows'],
             'advance' => $payments['advance']->format(),
-            'canAddCharge' => $this->may(FeesPermission::CHARGE_ADJUST),
+            'canAdjust' => $canAdjust,
+            'canWriteOff' => $canWriteOff,
+            'asked' => $this->asking === '' ? null : self::askedCharge($charges, $this->askingAbout),
             'enrolmentOptions' => $enrolmentOptions,
             'headOptions' => $heads?->map(fn (FeeHead $head): string => $head->name)->all() ?? [],
             'onceHead' => $heads?->get($this->chargeHead)?->basis->isOnce() ?? false,
@@ -172,16 +278,30 @@ class StudentFees extends Component
      * The student's charges by enrolment, in the order issued, each with what is still owed on it (Queries\Outstanding),
      * and each enrolment's total still owed.
      *
-     * @return array<string, array{rows: list<array{description: string, issued: string, due: string, amount: string, owed: string}>, owed: Money}>
+     * With $actions (the user may cancel or write off), each row also says what waits for the principal on it (a
+     * cancellation or write-off asked for: then neither can be asked again), whether anything is left of it to cancel
+     * (not cancelled or written off already), and the months it may be cancelled from (`Y-m-d` => "July 2026": a plan
+     * charge of several months not part cancelled already, review C1; its first month is the whole, so left out).
+     *
+     * @return array<string, array{rows: list<array{id: string, description: string, issued: string, due: string, amount: string, owed: string, owing: bool, cancellable: bool, months: array<string, string>, waiting: string|null}>, owed: Money}>
      */
-    private static function charges(Student $student): array
+    private static function charges(Student $student, bool $actions): array
     {
         $charges = FeeCharge::query()->where('student_id', $student->id)->orderBy('issued_on')->orderBy('id')->get();
         $owed = Outstanding::of($charges);
+        $taken = $actions ? Outstanding::takenOff($charges) : [];
+        $waiting = $actions ? FeeAdjustmentRequest::query()->whereIn('fee_charge_id', $charges->modelKeys())->where('status', AdjustmentRequestStatus::Submitted)->pluck('kind', 'fee_charge_id') : collect();
         $byEnrolment = [];
         foreach ($charges as $charge) {
             $outstanding = $owed[$charge->id] ?? Money::zero();
+            $kind = $waiting[$charge->id] ?? null;
+            $cancelled = $taken[$charge->id]['cancelled'] ?? Money::zero();
             $byEnrolment[$charge->enrolment_id]['rows'][] = [
+                'id' => $charge->id,
+                'owing' => $outstanding->isPositive(),
+                'cancellable' => $charge->amount->compare($cancelled->plus($taken[$charge->id]['writtenOff'] ?? Money::zero())) > 0,
+                'months' => $actions && $cancelled->isZero() ? self::cancellableMonths($charge) : [],
+                'waiting' => $kind instanceof AdjustmentKind ? (string) __('fees.student.waiting.'.$kind->value) : null,
                 'description' => $charge->description,
                 'issued' => $charge->issued_on->translatedFormat(Column::DATE_FORMAT),
                 'due' => $charge->due_on->translatedFormat(Column::DATE_FORMAT),
@@ -192,6 +312,24 @@ class StudentFees extends Component
         }
 
         return $byEnrolment;
+    }
+
+    /**
+     * The months after its first a charge may be cancelled from, `Y-m-d` => "July 2026"; none for a charge with no
+     * months or of one month.
+     *
+     * @return array<string, string>
+     */
+    private static function cancellableMonths(FeeCharge $charge): array
+    {
+        $months = [];
+        if ($charge->covers_from !== null && $charge->covers_to !== null && ($charge->months ?? 0) > 1) {
+            foreach (array_slice(MonthRange::monthsBetween($charge->covers_from, $charge->covers_to), 1) as $month) {
+                $months[$month->toDateString()] = MonthLabels::month($month);
+            }
+        }
+
+        return $months;
     }
 
     /**
@@ -233,6 +371,26 @@ class StudentFees extends Component
         }
 
         return ['rows' => $lines, 'advance' => $advance];
+    }
+
+    /**
+     * The charge the open dialog is about, from the rows the page already read (charges()): its description, what is
+     * owed, and the months it may be cancelled from.
+     *
+     * @param  array<string, array{rows: list<array{id: string, description: string, owed: string, months: array<string, string>, ...}>, owed: Money}>  $charges
+     * @return array{description: string, owed: string, months: array<string, string>}|null
+     */
+    private static function askedCharge(array $charges, string $chargeId): ?array
+    {
+        foreach ($charges as $enrolment) {
+            foreach ($enrolment['rows'] as $row) {
+                if ($row['id'] === $chargeId) {
+                    return ['description' => $row['description'], 'owed' => $row['owed'], 'months' => $row['months']];
+                }
+            }
+        }
+
+        return null;
     }
 
     /** A month typed (`Y-m`) as its first day; empty as none; anything else refused on $field. */

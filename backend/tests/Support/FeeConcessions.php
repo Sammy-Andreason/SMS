@@ -18,6 +18,7 @@ use App\Platform\Identity\Models\User;
 use App\Platform\Money\Money;
 use App\Platform\Tenancy\Models\School;
 use Carbon\CarbonImmutable;
+use Closure;
 use Illuminate\Support\Str;
 
 /**
@@ -61,11 +62,26 @@ final class FeeConcessions
     /** $concession approved by $principal (signed in for it), then $back signed in again. */
     public static function approve(School $school, FeeConcession $concession, User $principal, User $back): FeeConcession
     {
-        ActsInSchool::signedIn($school, $principal);
-        $approved = app(ApproveConcession::class)->handle($concession);
-        ActsInSchool::signedIn($school, $back);
+        return self::decideAs($school, $principal, $back, fn (): FeeConcession => app(ApproveConcession::class)->handle($concession));
+    }
 
-        return $approved;
+    /**
+     * $decide run with $decider signed in, then $back signed in again, whatever $decide does (the concession and the
+     * cancellation tests' approvals).
+     *
+     * @template T
+     *
+     * @param  Closure(): T  $decide
+     * @return T
+     */
+    public static function decideAs(School $school, User $decider, User $back, Closure $decide): mixed
+    {
+        ActsInSchool::signedIn($school, $decider);
+        try {
+            return $decide();
+        } finally {
+            ActsInSchool::signedIn($school, $back);
+        }
     }
 
     /**

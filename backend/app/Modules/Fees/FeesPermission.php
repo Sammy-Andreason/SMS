@@ -28,9 +28,27 @@ final class FeesPermission
     /** Approving a charge's cancellation (design 6.3): the principal's. ReleaseAllocation also allows it (C10a). */
     public const string CANCELLATION_APPROVE = 'fees.cancellation.approve';
 
+    /** Asking for a charge to be written off (design 6.1, D26): the accountant's. */
+    public const string WRITEOFF_REQUEST = 'fees.writeoff.request';
+
+    /** Approving a write-off (design 6.3, D26): the principal's, never the maker's. */
+    public const string WRITEOFF_APPROVE = 'fees.writeoff.approve';
+
+    /** Approving a refund (design 6.3, C10b): the principal's. */
+    public const string REFUND_APPROVE = 'fees.refund.approve';
+
     /** Proposing a concession (design 6.1): the accountant's. */
     public const string CONCESSION_MANAGE = 'fees.concession.manage';
 
     /** Deciding a concession (design 6.3, D11): the principal's, never the maker's. */
     public const string CONCESSION_APPROVE = 'fees.concession.approve';
+
+    /**
+     * Every Fees approve permission (design 6.3). The Fees approvals screens are routed under the concessions' one:
+     * a guard rail (ScreenPermissionsTest) holds that every role granted one of them is granted them all, so a grants
+     * change can never hide the screens from an approver.
+     *
+     * @var list<string>
+     */
+    public const array APPROVE = [self::CONCESSION_APPROVE, self::CANCELLATION_APPROVE, self::WRITEOFF_APPROVE, self::REFUND_APPROVE];
 }

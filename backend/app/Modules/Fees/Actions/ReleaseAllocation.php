@@ -7,7 +7,9 @@ namespace App\Modules\Fees\Actions;
 use App\Modules\Fees\Calculation\CalendarDay;
 use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Models\FeeAllocation;
+use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeePayment;
+use App\Modules\Fees\Models\FeePaymentLine;
 use App\Modules\Fees\Posting\AllocationReleased;
 use App\Modules\Fees\Queries\FeeEnrolmentLocks;
 use App\Modules\Fees\Queries\Outstanding;
@@ -19,6 +21,7 @@ use App\Platform\Database\Transactions;
 use App\Platform\Http\FieldError;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
+use Carbon\CarbonImmutable;
 
 /**
  * Releases one allocation of a standing payment back to the student's advance (design 3.6, 4.4 P9): C10a's cancel of
@@ -58,20 +61,33 @@ final readonly class ReleaseAllocation
             FeeEnrolmentLocks::students([$line->student_id]);
             FeeEnrolmentLocks::feeEnrolmentsOf([$line->student_id]);
             FeeEnrolmentLocks::payments([$line->fee_payment_id]);
-            if (FeePayment::query()->whereKey($line->fee_payment_id)->whereNotNull('voided_at')->exists()) {
-                throw new FieldError('allocation', 'fees.allocation.release.payment_voided');
-            }
-            if (! Outstanding::allocationsInForce()->whereKey($allocation->id)->exists()) {
-                throw new FieldError('allocation', 'fees.allocation.release.not_in_force');
-            }
-
             $today = CalendarDay::of($this->clock->today());
             $this->periods->lockOpen($today);
-            $release = FeeAllocation::releasing($allocation, $today, $userId);
-
-            $description = (string) __('fees.allocation.release.journal', ['charge' => $allocation->charge->description]);
-            $this->poster->post(AllocationReleased::request($release->id, $line->student_id, $allocation->amount, $today, $description));
-            $this->audit->record(self::AUDIT, $allocation, after: ['release_id' => $release->id, 'amount' => $allocation->amount->chhetrum], reason: $reason);
+            $this->release($allocation, $line, $allocation->charge, $today, $userId, $reason);
         });
+    }
+
+    /**
+     * The release itself, under the caller's transaction and locks (the student, their fee enrolments, the line's
+     * payment and $today's month, held already: CancelCharge::apply() takes them for every release at once), its
+     * permission and reason checked by the caller: refused for a voided payment's allocation and one not in force;
+     * the releasing row, P9 and `fees.allocation.released`. Returns the releasing row.
+     */
+    public function release(FeeAllocation $allocation, FeePaymentLine $line, FeeCharge $charge, CarbonImmutable $today, string $userId, string $reason): FeeAllocation
+    {
+        Transactions::requireTransaction('ReleaseAllocation::release()');
+        if (FeePayment::query()->whereKey($line->fee_payment_id)->whereNotNull('voided_at')->exists()) {
+            throw new FieldError('allocation', 'fees.allocation.release.payment_voided');
+        }
+        if (! Outstanding::allocationsInForce()->whereKey($allocation->id)->exists()) {
+            throw new FieldError('allocation', 'fees.allocation.release.not_in_force');
+        }
+
+        $release = FeeAllocation::releasing($allocation, $today, $userId);
+        $description = (string) __('fees.allocation.release.journal', ['charge' => $charge->description]);
+        $this->poster->post(AllocationReleased::request($release->id, $line->student_id, $allocation->amount, $today, $description));
+        $this->audit->record(self::AUDIT, $allocation, after: ['release_id' => $release->id, 'amount' => $allocation->amount->chhetrum], reason: $reason);
+
+        return $release;
     }
 }

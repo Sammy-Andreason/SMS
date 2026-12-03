@@ -8,6 +8,7 @@ use App\Modules\Fees\Contracts\ChargeCreator;
 use App\Modules\Fees\Ledger\FeesAccountUsage;
 use App\Modules\Fees\Ledger\FeesCloseChecks;
 use App\Modules\Fees\Ledger\FeesSubledgerChecks;
+use App\Modules\Fees\Models\FeeAdjustmentRequest;
 use App\Modules\Fees\Models\FeeAllocation;
 use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeeConcession;
@@ -67,6 +68,7 @@ class FeesServiceProvider extends ServiceProvider
             'fees.payment' => FeePayment::class,
             'fees.charge' => FeeCharge::class,
             'fees.allocation' => FeeAllocation::class,
+            'fees.adjustment_request' => FeeAdjustmentRequest::class,
         ]);
     }
 }

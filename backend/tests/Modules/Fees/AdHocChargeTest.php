@@ -23,13 +23,17 @@ use App\Platform\Money\Money;
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Tests\Support\ActsInSchool;
 use Tests\Support\FeeDues;
 use Tests\Support\FeeEnrolments;
 use Tests\Support\FeePayments;
+use Tests\Support\FeeRace;
 use Tests\Support\LedgerChart;
 use Tests\Support\LockOrder;
+use Tests\Support\Money\ChecksBooksAfterEach;
+use Tests\Support\RaceHolder;
 
 /*
  * A charge added by hand (design 3.6, `source = ad_hoc`; D24: a late fee is added this way): any live head but the
@@ -181,4 +185,44 @@ it('a resent save returns the same charge, and another payload under its id is r
         ->and(refusedWith(fn () => ahAdd($pema, description: 'Late fee, November', id: $id)))->toBe('form|fees.adhoc.changed')
         ->and(refusedWith(fn () => ahAdd($pema, id: 'not-a-uuid')))->toBe('form|fees.adhoc.id_invalid')
         ->and(FeeCharge::query()->where('source', ChargeSource::AdHoc)->count())->toBe(1);
+});
+
+/*
+ * The rollback-then-retry path (C9 review N3): the same form's charge committed by another request while this one
+ * was inserting it. That one's insert holds the id's key until it commits; this insert then breaks it, rolls back,
+ * and FormId::answer() reads the row now there: the same submission, so it is returned, posting nothing more.
+ */
+it('answers a resend that committed while it was saving with the charge saved', function (): void {
+    FeeRace::run(function (FeeRace $r): void {
+        $pema = $r->enrolment('Pema');
+        $id = (string) Str::uuid7();
+
+        // Another request saving the same form: its insert of the charge, held for a moment before it commits.
+        $holder = RaceHolder::start('fees_adhoc_resend_holder', <<<'PHP'
+            $pdo->prepare("insert into fee_charges (id, school_id, student_id, enrolment_id, fee_head_id, source, basis, amount, issued_on, due_on, description, created_at, updated_at)
+                values (?, ?, ?, ?, ?, 'ad_hoc', 'ad_hoc', 50000, '2026-11-15', '2026-11-30', 'Lost library book', now(), now())")
+                ->execute([$c['id'], $c['school'], $c['student'], $c['enrolment'], $c['head']]);
+            echo 'saving';
+            PHP, ['school' => $r->school->id, 'id' => $id, 'student' => $pema->student_id, 'enrolment' => $pema->id, 'head' => $r->tuition->id]);
+
+        $charge = app(AddAdHocCharge::class)->handle($pema->student_id, $pema->id, $r->tuition->id, Money::ngultrum(500), CarbonImmutable::parse('2026-11-30'), ' Lost library book ', id: $id);
+
+        expect($holder->output())->toBe('saving')
+            ->and($charge->id)->toBe($id)
+            ->and(FeeCharge::query()->count())->toBe(1)
+            // This request posted nothing: its P1 rolled back with its insert.
+            ->and(DB::table('journals')->where('source_type', 'fees.charge')->count())->toBe(0);
+    });
+});
+
+it('refuses a form id another school\'s charge holds, after the rollback', function (): void {
+    ['section' => $section] = FeeDues::school();
+    [, $b] = twoSchools();
+    $other = inSchool($b, fn (): FeeCharge => FeeCharge::factory()->create());
+    ChecksBooksAfterEach::leaveUnchecked('another school\'s factory charge, which has no journal');
+    $pema = FeeEnrolments::enrol($section, 'Pema');
+
+    expect(refusedWith(fn () => app(AddAdHocCharge::class)->handle($pema->student_id, $pema->id, FeeDues::head('MIS')->id, Money::ngultrum(500), CarbonImmutable::parse('2026-11-30'), 'Lost library book', id: $other->id)))
+        ->toBe('form|fees.adhoc.id_invalid')
+        ->and(FeeCharge::query()->where('student_id', $pema->student_id)->count())->toBe(0);
 });

@@ -32,7 +32,10 @@ function moneySeeds(): array
         return $seeds;
     }
 
-    return ['seed 1' => [1, 80], 'seed 2027' => [2027, 80], 'seed 1415' => [1415, 80]];
+    // The seeds changed at C10a fix round 1: one student now pays half-yearly and the cancellations draw by month, so
+    // the earlier four no longer did every operation and count together; 2027 and 42 do (checked over eight
+    // candidates), and seed 1 stays for its own sequence.
+    return ['seed 1' => [1, 80], 'seed 2027' => [2027, 80], 'seed 42' => [42, 80]];
 }
 
 /**
@@ -95,6 +98,15 @@ if (getenv('NIGHTLY') === '1') {
             ->and($done['payments posted on today'] ?? 0)->toBeGreaterThan(0, 'no payment was posted on today\'s date across the fixed seeds')
             // A void that reversed a later P8, and one that reversed a P9 of a release made while it stood (C9).
             ->and($done['voids reversing a P8'] ?? 0)->toBeGreaterThan(0, 'no void reversed an advance applied across the fixed seeds')
-            ->and($done['voids reversing a P9'] ?? 0)->toBeGreaterThan(0, 'no void reversed a release across the fixed seeds');
+            ->and($done['voids reversing a P9'] ?? 0)->toBeGreaterThan(0, 'no void reversed a release across the fixed seeds')
+            // A cancellation that released money paid, one that reversed a concession first, and a write-off (C10a).
+            ->and($done['cancellations releasing'] ?? 0)->toBeGreaterThan(0, 'no cancellation released a payment across the fixed seeds')
+            ->and($done['concessions reversed'] ?? 0)->toBeGreaterThan(0, 'no cancellation reversed a concession across the fixed seeds')
+            ->and($done['write-offs'] ?? 0)->toBeGreaterThan(0, 'no write-off was approved across the fixed seeds')
+            // A cancellation by month, a concession written again on a part kept, and released money put back on the
+            // charge (C10a fix round 1: review M3, I2).
+            ->and($done['cancellations by month'] ?? 0)->toBeGreaterThan(0, 'no charge was cancelled by month across the fixed seeds')
+            ->and($done['concessions written again'] ?? 0)->toBeGreaterThan(0, 'no concession was written again across the fixed seeds')
+            ->and($done['released money put back'] ?? 0)->toBeGreaterThan(0, 'no released money was put back across the fixed seeds');
     });
 }
