@@ -10,6 +10,7 @@ use App\Modules\Fees\Actions\SetBillingPeriod;
 use App\Modules\Fees\Actions\SetFeePlan;
 use App\Modules\Fees\Actions\SetPlanForMany;
 use App\Modules\Fees\FeePlan;
+use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeeEnrolment;
 use App\Modules\Fees\Models\FeeEnrolmentHead;
 use App\Modules\Fees\Models\FeeEnrolmentPlan;
@@ -17,6 +18,8 @@ use App\Modules\Fees\Models\FeeHead;
 use App\Modules\Fees\PeriodKind;
 use App\Modules\Fees\Support\FeeEnrolmentView;
 use App\Modules\Fees\Support\FeesStartState;
+use App\Modules\Ledger\Contracts\PostingRefused;
+use App\Modules\Ledger\Models\AccountMapping;
 use App\Modules\People\Actions\VoidEnrolment;
 use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Authorization\Role;
@@ -25,10 +28,12 @@ use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Str;
 use Tests\Support\ActsInSchool;
 use Tests\Support\FeeDues;
 use Tests\Support\FeeEnrolments;
+use Tests\Support\Money\ChecksBooksAfterEach;
 
 beforeEach(function (): void {
     Carbon::setTestNow('2026-11-15 10:00:00');
@@ -295,4 +300,31 @@ it('refuses a plan change from a month already charged (D6), and charges the new
 
     expect(FeeEnrolments::plans(FeeEnrolment::query()->sole()))->toBe([['2026-03-01', 'monthly'], ['2026-04-01', 'half_yearly']])
         ->and(array_map(fn (array $row): array => [$row[1], $row[2]], FeeDues::rows($enrolment)))->toBe([['2026-03-01..2026-03-31', 1], ['2026-04-01..2026-08-31', 5]]);
+});
+
+it('reports, and never throws, what the after-commit generation throws: the save stands', function (): void {
+    ChecksBooksAfterEach::leaveUnchecked('the receivable mapping is removed on purpose');
+    Exceptions::fake();
+    ['section' => $section] = FeeDues::school();
+    $enrolment = FeeEnrolments::enrol($section);
+    AccountMapping::query()->where('mapping_key', 'fees.receivable')->delete();
+
+    app(SetFeePlan::class)->handle($enrolment, FeePlan::Annual, month('2026-03-01'));
+
+    expect(FeeEnrolments::plans(FeeEnrolment::query()->sole()))->toBe([['2026-03-01', 'annual']])
+        ->and(FeeCharge::query()->count())->toBe(0);
+    Exceptions::assertReported(fn (PostingRefused $e): bool => $e->messageKey === 'ledger.mapping_missing');
+});
+
+it('a refused batch generates nothing after it: its after-commit runs go with its rollback', function (): void {
+    ['section' => $section] = FeeDues::school();
+    $first = FeeEnrolments::enrol($section, 'Pema');
+    $second = FeeEnrolments::enrol($section, 'Karma');
+    app(SetBillingPeriod::class)->handle($second, PeriodKind::FirstTerm, month('2026-03-01'), month('2026-06-01'));
+    $charges = FeeCharge::query()->count();
+
+    // July is past Karma's billing period: the whole batch is refused, Pema's change included, and nothing is run.
+    expect(refusedWith(fn () => app(SetPlanForMany::class)->handle([$first->id, $second->id], FeePlan::Annual, month('2026-07-01'))))->toBe('from_month|fees.setup.month_after_period_for')
+        ->and(FeeCharge::query()->count())->toBe($charges)
+        ->and(FeeCharge::query()->where('enrolment_id', $first->id)->count())->toBe(0);
 });

@@ -39,9 +39,11 @@
         <section class="ui-panel flex flex-col gap-3" aria-labelledby="fee-setup-students">
             <div class="flex flex-wrap items-center justify-between gap-2">
                 <h2 id="fee-setup-students" class="m-0 text-[18px]">{{ __('fees.setup.students', ['section' => $sectionModel->label()]) }}</h2>
-                @if ($hasCalendar && $rows !== [])
+                @if ($hasCalendar && $hasPublished && $rows !== [])
                     <button type="button" class="ui-btn" wire:click="generateNow" wire:loading.attr="disabled" wire:target="generateNow"
                         title="{{ __('fees.setup.generate_now_hint') }}">{{ __('fees.setup.generate_now') }}</button>
+                @elseif ($hasCalendar && $rows !== [])
+                    <span class="text-muted text-[13px]">{{ __('fees.setup.generate_needs_schedule') }}</span>
                 @endif
             </div>
             @if ($rows === [])

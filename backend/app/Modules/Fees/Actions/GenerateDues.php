@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Fees\Actions;
 
+use App\Modules\Fees\Calculation\CalendarDay;
 use App\Modules\Fees\Calculation\ExpectedCharge;
 use App\Modules\Fees\ChargeSource;
 use App\Modules\Fees\FeeBasis;
@@ -11,77 +12,89 @@ use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeeEnrolment;
 use App\Modules\Fees\Models\FeeHead;
 use App\Modules\Fees\Posting\ChargeIssued;
+use App\Modules\Fees\Queries\DuesContext;
 use App\Modules\Fees\Queries\DuesInputs;
 use App\Modules\Fees\Support\GenerateResult;
 use App\Modules\Fees\Support\MonthLabels;
-use App\Modules\Ledger\Contracts\BooksSetup;
 use App\Modules\Ledger\Contracts\Periods;
 use App\Modules\Ledger\Contracts\Poster;
 use App\Modules\Ledger\Contracts\PostingRefused;
 use App\Modules\People\EnrolmentStatus;
 use App\Modules\People\Models\Enrolment;
+use App\Modules\People\Models\Student;
 use App\Platform\Database\Transactions;
 use App\Platform\Http\FieldError;
 use App\Platform\Money\Money;
 use App\Platform\Tenancy\CurrentSchool;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
+use LogicException;
+use Throwable;
 
 /**
- * Dues generation for one enrolment (design 3.7), as of $asOf (a calendar day of the school), in one transaction:
+ * Dues generation for one enrolment (design 3.7), as of $asOf (a calendar day of the school). Every charge it makes
+ * is dated $asOf, the day it is made (rulings C5b R-a, R-c, I2: ExpectedCharges).
  *
- * 1. The People enrolment FOR SHARE (design 5.5, step 1: People's own changes wait, or are waited for); a void one
- *    is charged nothing (its fee enrolment, if any, keeps what it has).
- * 2. Its fee enrolment, made with the defaults when it has none (EnsureFeeEnrolment: the fees-start and creation
- *    locks), then every fee enrolment of the student FOR UPDATE, in id order (step 4: all fee work for a student,
- *    the admission fee, which is per student, too, is serialised).
- * 3. The inputs (Queries\DuesInputs, after Ensure, so the start month is the frozen one), the year's calendar rows
- *    FOR SHARE; ExpectedCharges says what should exist and does not.
- * 4. Each day a charge is issued on, its month locked open (Periods::lockOpen, step 7) before anything is written:
- *    a day in no open month (every month closed, or one closed after an open one, review M8) writes nothing and
- *    says so (GenerateResult::noOpenMonth), so a refused post never leaves a charge behind.
- * 5. Each charge inserted (source schedule) and posted (P1, `fees.charge`, its id, `issued`), in the order of their
- *    days, so the journal counters of two financial years are always taken in one order.
+ * First a plain read, a shortcut: a void enrolment, one with no fee enrolment in a year with no published schedule
+ * (ruling R-b: no fee enrolment, and so no start-month freeze, before anything can be priced), or one with nothing
+ * expected, is done with no transaction and no lock. Otherwise, in one transaction, everything is read again under
+ * the locks before anything is written:
+ *
+ * 1. The student FOR KEY SHARE (ruling I7: the charge's foreign key takes it anyway; taken first, it is in People's
+ *    student-then-enrolment order), then the People enrolment FOR SHARE (design 5.5, step 1).
+ * 2. Its fee enrolment, made with the defaults when it has none (EnsureFeeEnrolment), then every fee enrolment of
+ *    the student FOR UPDATE, in id order (step 4).
+ * 3. The inputs again (Queries\DuesInputs::read: the calendar rows FOR SHARE, the start month afresh), and what
+ *    ExpectedCharges says is missing.
+ * 4. $asOf's month locked open (Periods::lockOpen, step 7) before the first insert: a day in no open month writes
+ *    nothing and says so (GenerateResult::noOpenMonth). All or nothing per run: every charge has the one day.
+ * 5. Each charge inserted (source schedule) and posted (P1, `fees.charge`, its id, `issued`).
  *
  * Idempotent: run again it finds nothing to add. The exclusion constraint and the partial unique indexes on
  * fee_charges are the backstop, and the journal's source key a second one. It checks no permission (a job runs it);
  * the screens that run it check their own. Refused (from EnsureFeeEnrolment) before the year has a fee calendar
- * (`calendar`, `fees.calendar.missing`) or before fees are started. C6 adds concession adjustments, C7b advance
- * applied.
+ * (`calendar`, `fees.calendar.missing`), and by the books (a PostingRefused); attempt() returns those as results.
+ * Never run inside Transactions::flat under a caller that catches and carries on: the rollback of a refusal is the
+ * caller's there. C6 adds concession adjustments, C7b advance applied.
  */
 final readonly class GenerateDues
 {
-    public function __construct(private CurrentSchool $current, private EnsureFeeEnrolment $ensure, private Periods $periods, private Poster $poster, private BooksSetup $books) {}
+    public function __construct(private CurrentSchool $current, private EnsureFeeEnrolment $ensure, private Periods $periods, private Poster $poster) {}
 
-    public function handle(FeeEnrolment|Enrolment $target, CarbonImmutable $asOf): GenerateResult
+    public function handle(string $enrolmentId, CarbonImmutable $asOf, ?DuesContext $context = null, bool $pending = false): GenerateResult
     {
         $this->current->require();
-        $enrolmentId = $target instanceof FeeEnrolment ? $target->enrolment_id : $target->id;
+        $asOf = CalendarDay::of($asOf);
+        $context ??= new DuesContext;
 
-        return Transactions::run(function () use ($enrolmentId, $asOf): GenerateResult {
-            $enrolment = Enrolment::query()->with(['academicYear'])->sharedLock()->findOrFail($enrolmentId);
+        if (! $pending && ! self::pending($enrolmentId, $asOf, $context)) {
+            return GenerateResult::nothing();
+        }
+
+        return Transactions::run(function () use ($enrolmentId, $asOf, $context): GenerateResult {
+            $studentId = Enrolment::query()->whereKey($enrolmentId)->value('student_id');
+            Student::query()->whereKey($studentId)->lock('for key share')->first(['id']);
+            $enrolment = Enrolment::query()->with('academicYear')->sharedLock()->findOrFail($enrolmentId);
             if ($enrolment->status === EnrolmentStatus::Void) {
                 return GenerateResult::nothing();
             }
 
-            $feeEnrolment = $this->ensure->handle($enrolment);
-            FeeEnrolment::query()->whereIn('enrolment_id', Enrolment::query()->where('student_id', $enrolment->student_id)->select('id'))
-                ->orderBy('id')->lockForUpdate()->get(['id']);
-            $feeEnrolment = FeeEnrolment::query()->findOrFail($feeEnrolment->id);
+            $feeEnrolmentId = $this->ensure->handle($enrolment)->id;
+            $locked = FeeEnrolment::query()->whereIn('enrolment_id', Enrolment::query()->where('student_id', $enrolment->student_id)->select('id'))
+                ->orderBy('id')->lockForUpdate()->get();
+            $feeEnrolment = $locked->firstWhere('id', $feeEnrolmentId) ?? throw new LogicException('The fee enrolment just ensured is the student\'s.');
 
-            $inputs = DuesInputs::read($enrolment, $feeEnrolment, lock: true);
-            $charges = $inputs->charges($asOf, $this->earliestPostable());
+            $inputs = DuesInputs::read($enrolment, $feeEnrolment, $context);
+            $charges = $inputs->charges($asOf);
             if ($charges === []) {
                 return GenerateResult::nothing();
             }
-            usort($charges, fn (ExpectedCharge $a, ExpectedCharge $b): int => $a->issuedOn <=> $b->issuedOn);
 
-            foreach (array_unique(array_map(fn (ExpectedCharge $charge): string => $charge->issuedOn->toDateString(), $charges)) as $day) {
-                try {
-                    $this->periods->lockOpen(CarbonImmutable::parse($day));
-                } catch (PostingRefused) {
-                    return GenerateResult::noOpenMonth();
-                }
+            try {
+                $this->periods->lockOpen($asOf);
+            } catch (PostingRefused) {
+                return GenerateResult::noOpenMonth();
             }
 
             foreach ($charges as $expected) {
@@ -92,29 +105,69 @@ final readonly class GenerateDues
         });
     }
 
+    /** handle(), with a refusal (a FieldError: no calendar, a posting the books refused) as a result. */
+    public function attempt(string $enrolmentId, CarbonImmutable $asOf, ?DuesContext $context = null, bool $pending = false): GenerateResult
+    {
+        try {
+            return $this->handle($enrolmentId, $asOf, $context, $pending);
+        } catch (FieldError $refused) {
+            return GenerateResult::refused($refused->messageKey);
+        }
+    }
+
+    /**
+     * Among $enrolments (academic years loaded), from a plain read: the ids with a charge expected as of $asOf
+     * (`pending`; the nightly job's shortcut, a chunk at a time: what is found is read again under the locks before it
+     * is written, and a charge that becomes due meanwhile is made by the next run), and the ids whose year has no fee
+     * calendar yet (`noCalendar`: nothing can be billed until it is made).
+     *
+     * @param  Collection<int, Enrolment>  $enrolments
+     * @return array{pending: list<string>, noCalendar: list<string>}
+     */
+    public static function pendingAmong(Collection $enrolments, CarbonImmutable $asOf, DuesContext $context): array
+    {
+        $asOf = CalendarDay::of($asOf);
+        $live = $enrolments->filter(fn (Enrolment $enrolment): bool => $enrolment->status !== EnrolmentStatus::Void);
+        $found = ['pending' => [], 'noCalendar' => []];
+        foreach (DuesInputs::forMany($live, $context) as $enrolmentId => $inputs) {
+            if ($inputs === null) {
+                $found['noCalendar'][] = $enrolmentId;
+            } elseif ($inputs->charges($asOf) !== []) {
+                $found['pending'][] = $enrolmentId;
+            }
+        }
+
+        return $found;
+    }
+
     /**
      * After the caller's transaction commits (the C4 setup Actions, once a plan, a head or a billing period is
-     * saved): generation for $enrolment as of $asOf. What it refuses (no calendar, no open month) is left to the
-     * nightly job and "Generate now", so a save that committed never fails for it.
+     * saved): generation for the enrolment as of $asOf. Whatever it throws is reported, never thrown: the save has
+     * committed, and the next run tries again.
      */
-    public static function afterCommit(Enrolment $enrolment, CarbonImmutable $asOf): void
+    public static function afterCommit(string $enrolmentId, CarbonImmutable $asOf): void
     {
-        DB::afterCommit(function () use ($enrolment, $asOf): void {
+        DB::afterCommit(function () use ($enrolmentId, $asOf): void {
             try {
-                app(self::class)->handle($enrolment, $asOf);
-            } catch (FieldError) {
-                // Refused: nothing was written, and the next run tries again.
+                app(self::class)->handle($enrolmentId, $asOf);
+            } catch (Throwable $e) {
+                report($e);
             }
         });
     }
 
-    /**
-     * The first day a charge may be posted on: the earliest open day on or after the switch-over date (the months
-     * before it may be open, but nothing posts into them, D19). Null when none is open.
-     */
-    private function earliestPostable(): ?CarbonImmutable
+    /** The plain shortcut: whether the enrolment may have a charge to make (ruling R-b first). */
+    private static function pending(string $enrolmentId, CarbonImmutable $asOf, DuesContext $context): bool
     {
-        return $this->periods->earliestOpenDate($this->books->switchOverDate());
+        $enrolment = Enrolment::query()->with('academicYear')->findOrFail($enrolmentId);
+        if ($enrolment->status === EnrolmentStatus::Void) {
+            return false;
+        }
+        if (! $context->hasPublished($enrolment->academic_year_id) && ! FeeEnrolment::query()->where('enrolment_id', $enrolmentId)->exists()) {
+            return false;
+        }
+
+        return self::pendingAmong(new Collection([$enrolment]), $asOf, $context)['pending'] !== [];
     }
 
     private function issue(Enrolment $enrolment, FeeHead $head, ExpectedCharge $expected): void

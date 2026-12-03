@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Fees\Ledger;
 
+use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Posting\ChargeIssued;
 use App\Modules\Fees\Queries\Outstanding;
 use App\Modules\Ledger\Contracts\BooksSetup;
@@ -21,9 +22,9 @@ use App\Platform\Settings\SchoolModules;
  * from one read of every student's balance (PartyBalances::balances) and one of every student's outstanding
  * (Queries\Outstanding), so a balance for a student Fees has no charge for is found too. C7a adds advance.
  *
- * A school that has never switched fees on (or has no books yet) has no fees subledger to tie: nothing of Fees
- * posts there, and Fees receivable is the ledger's own to check. Once fees were switched on (a switch row, off or
- * on), it is checked.
+ * A school that has never switched fees on has no fees subledger to tie: nothing of Fees posts there, and Fees
+ * receivable is the ledger's own to check. Once fees were switched on (a switch row, off or on), it is checked; and
+ * where Books setup is not complete it fails closed: any charge there is a finding.
  */
 final readonly class FeesSubledgerChecks implements SubledgerCheck, SubledgerChecks
 {
@@ -33,7 +34,7 @@ final readonly class FeesSubledgerChecks implements SubledgerCheck, SubledgerChe
 
     public function checks(): array
     {
-        return $this->modules->row('fees') === null || ! $this->books->isComplete() ? [] : [$this];
+        return $this->modules->row('fees') === null ? [] : [$this];
     }
 
     public function name(): string
@@ -43,6 +44,11 @@ final readonly class FeesSubledgerChecks implements SubledgerCheck, SubledgerChe
 
     public function run(): array
     {
+        // Fail closed: with no books there are no balances to tie to, so charges there are a finding of their own.
+        if (! $this->books->isComplete()) {
+            return FeeCharge::query()->exists() ? [new Finding(self::RECEIVABLE, (string) __('fees.verify.books_not_set_up'))] : [];
+        }
+
         $balances = $this->balances->balances(ChargeIssued::RECEIVABLE, PartyKind::Student);
         $owed = Outstanding::perStudent();
 

@@ -21,9 +21,10 @@ final class ChargeTriggers
 
     /**
      * Before a charge is inserted: its student is its enrolment's (design 3.6, "matching parents"). The enrolment is
-     * read as the writer reads it (under RLS), with no lock: an enrolment's student never changes (the People
-     * enrolments_immutable trigger), so there is nothing to hold, and a charge writer that locks its fee enrolments
-     * first never takes the People row late (design 5.5). One it cannot see is left to the foreign key and RLS.
+     * read as the writer reads it (under RLS), with no lock of its own: an enrolment's student never changes (the
+     * People enrolments_immutable trigger). The charge's foreign keys still take the student and the enrolment FOR
+     * KEY SHARE at the insert, so every charge writer takes the student FOR KEY SHARE first (plan lock order, ruling
+     * C5b I7), in People's student-then-enrolment order. One it cannot see is left to the foreign key and RLS.
      * (matchingParents compares a column the two parents share, and a student row has no student_id, so this is its
      * own trigger.)
      */

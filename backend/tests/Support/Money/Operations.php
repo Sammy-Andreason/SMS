@@ -113,7 +113,7 @@ final class Operations
         $asOf = $run->duesDate;
 
         return new Step('generate dues', "generate dues for {$enrolment->student_id} as of {$asOf->toDateString()}", function () use ($run, $enrolment, $asOf): void {
-            app(GenerateDues::class)->handle($enrolment, $asOf);
+            app(GenerateDues::class)->handle($enrolment->id, $asOf);
             $run->generated($enrolment);
         }, [], null);
     }

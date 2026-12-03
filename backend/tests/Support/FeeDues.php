@@ -33,12 +33,13 @@ final class FeeDues
      * The first of two schools with Books setup complete (financial years from 1 January 2026, switched over on
      * $switchOver), its 2026 year (1 March to 15 December) with class V and section V-A, fees switched on from
      * $startMonth by its accountant (signed in), the year's default fee calendar, and the first schedule published
-     * from March 2026: tuition at Nu. 14,000 a month, and the heads of $prices (head code => ngultrum) too.
+     * from March 2026 (unless $publish is false: a draft only): tuition at Nu. 14,000 a month, and the heads of
+     * $prices (head code => ngultrum) too.
      *
      * @param  array<string, int>  $prices
      * @return array{school: School, year: AcademicYear, accountant: User, section: Section}
      */
-    public static function school(string $switchOver = '2026-03-01', string $startMonth = '2026-03-01', array $prices = [], ?int $lastIssueMonth = null): array
+    public static function school(string $switchOver = '2026-03-01', string $startMonth = '2026-03-01', array $prices = [], ?int $lastIssueMonth = null, bool $publish = true): array
     {
         [$school] = twoSchools();
         $accountant = ActsInSchool::userWithRole($school, Role::Accountant);
@@ -53,7 +54,9 @@ final class FeeDues
         foreach ($prices as $code => $ngultrum) {
             $lines[] = ['head_id' => self::head($code)->id, 'class_id' => null, 'amount' => Money::ngultrum($ngultrum)];
         }
-        app(PublishSchedule::class)->handle($draft, CarbonImmutable::parse('2026-03-01'), $lines, $draft->rates());
+        if ($publish) {
+            app(PublishSchedule::class)->handle($draft, CarbonImmutable::parse('2026-03-01'), $lines, $draft->rates());
+        }
 
         $section = sectionIn($year, SchoolClass::query()->where('name', 'V')->sole(), 'A');
 
@@ -67,7 +70,15 @@ final class FeeDues
 
     public static function generate(Enrolment $enrolment, string $asOf): GenerateResult
     {
-        return app(GenerateDues::class)->handle($enrolment, CarbonImmutable::parse($asOf));
+        return app(GenerateDues::class)->handle($enrolment->id, CarbonImmutable::parse($asOf));
+    }
+
+    /** Publishes the year's draft from March 2026 with the prices it holds (as the schedule screen does). */
+    public static function publish(AcademicYear $year): void
+    {
+        $draft = FeeScheduleVersion::query()->where('academic_year_id', $year->id)->where('status', 'draft')->with(['lines', 'terms'])->sole();
+        $lines = array_map(fn (array $line): array => ['head_id' => $line['head_id'], 'class_id' => $line['class_id'], 'amount' => $line['amount']], $draft->priceLines());
+        app(PublishSchedule::class)->handle($draft, CarbonImmutable::parse('2026-03-01'), $lines, $draft->rates());
     }
 
     /**

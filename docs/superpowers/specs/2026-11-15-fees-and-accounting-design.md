@@ -158,7 +158,7 @@ fee_schedule_plan_terms                                          Config
 fee_plan_instalments                                             Config (frozen by trigger once a charge points at it)
   id, school_id, academic_year_id, plan (monthly|half_yearly|annual), seq int,
   covers_from date, covers_to date,      -- whole months; first day and last day
-  issue_on date, due_on date
+  issue_on date, due_on date             -- issue_on: the day from which the row's charges are expected (amended at C5b)
   unique (school_id, academic_year_id, plan, seq)
   exclusion: no two rows of one (year, plan) overlap in [covers_from, covers_to]
   check: covers_from is a first of month, covers_to a last of month, issue_on <= due_on
@@ -176,7 +176,7 @@ instalment amount for a plan head = monthly amount × months charged × (1 − p
 | Half-yearly | 2 | 6 | Nu. 84,000 | Nu. 168,000 |
 | Annual | 1 | 12 | Nu. 168,000 | Nu. 168,000 |
 
-The numbers 12, 2 and 1, and the six and twelve months, are the rows of `fee_plan_instalments`. They are not derived from the length of the academic year. A `CreateFeeCalendar` Action writes the default rows for a year (D3, D4) and the school can move a row's issue and due dates until a charge points at that row, and replace the whole calendar while the year has no charge (D3).
+A row's `issue_on` is the day from which its charges are expected (never before the student's first billable month); a charge is dated the day it is made, which, made on time, is that day (§3.7, "The charge's dates"). The numbers 12, 2 and 1, and the six and twelve months, are the rows of `fee_plan_instalments`. They are not derived from the length of the academic year. A `CreateFeeCalendar` Action writes the default rows for a year (D3, D4) and the school can move a row's issue and due dates until a charge points at that row, and replace the whole calendar while the year has no charge (D3).
 
 **Which price applies.** For a charge that covers months starting on date M, the price is taken from the published version of that year with the greatest `effective_from <= M`. A mid-year price change is a new published version; it applies to months not yet charged. Charges already issued keep the amount they were issued at.
 
@@ -312,7 +312,7 @@ How the pieces relate:
    - `left`: from `billing_from` to the month of `left_on` (D22).
    - `active` **and `completed`**: the whole billing period, to `billing_to`. Promotion marks the old year's enrolment `completed`, and under D3 its last fee months can fall after that. They are still charged: a monthly payer pays the same twelve months as an annual payer.
    - Never a month before the school's **fees start month** (`fees.start_month`, D53). What was owed before it comes in as an opening balance (§3.16), not as generated charges.
-3. Read inputs, run `ExpectedCharges` for every instalment with `issue_on <= asOf`.
+3. Read inputs, run `ExpectedCharges` for every instalment whose charges are expected by `asOf` (`issue_on`, but never before the enrolment's first billable month, `<= asOf`).
 4. Insert the charges and their concession adjustments. For each charge, post one journal (§4.4).
 5. If the student holds advance, allocate it to the new charges, oldest first, and post "advance applied".
 
@@ -321,7 +321,7 @@ How the pieces relate:
 - At once, from the Fees screens, when the office saves a plan, a head assignment or a billing period.
 - On demand, "Generate now" on the fee setup screen, after a schedule is published.
 
-**The charge's dates.** `issued_on` and the journal's `entry_date` are the instalment's `issue_on` when that period is open; otherwise today (a late joiner entered after the month was closed). `due_on` is the instalment's due date, or, when the charge is made after the instalment's issue day (a joiner, a plan set late, the first run after switch-on), the later of that date and **the day the charge is made** plus `fees.late_issue_due_days` (D53: due ten days after it is created; amended at C5a, since `issued_on` can be an issue day already past while its month is open). Days are compared as calendar days. So a charge is never overdue on the day it is created, and the first reminder run after go-live does not text every parent.
+**The charge's dates.** (Amended at C5b, controller rulings R-a, R-c and I2.) A charge, and its journal's `entry_date`, are dated **the day it is made** (`asOf`): made on time, that is the instalment's own `issue_on`; made later (a joiner, a plan set late, a missed night, the first run after switch-on), it is that later day, and it is never backdated into an earlier month, open or not. A row's charges are not expected before `max(issue_on, the enrolment's first billable month)`, so nothing is posted ahead of its day, and a row billed ahead (D3: January and February with December) is charged with December's. If the day it is made is in no open month, nothing is written for the enrolment and the run says so; it is made on a later day. `due_on` is the instalment's due date, or, when the charge is made after the instalment's own issue day, the later of that date and the day the charge is made plus `fees.late_issue_due_days` (D53: due ten days after it is created). Days are compared as calendar days. So a charge is never overdue on the day it is created, and the first reminder run after go-live does not text every parent.
 
 **Once heads at switch-on.** `once_per_year` and `once_on_admission` charges are generated only for enrolments whose `joined_on` is on or after the fees start month. For students already at the school on that day, those fees were dealt with in the old books.
 
@@ -497,7 +497,7 @@ Groups are not postable. Every income and expense account is `operating` for cas
 
 ### 3.12 Periods and month close
 
-`fiscal_periods.status` is the only stored state. Closing and reopening each write a `ledger_period_events` row and an audit event. The checklist is in §3.15. Year end posts nothing (ARCHITECTURE §4.5): reports compute accumulated surplus from earlier years' income and expense (D47).
+`fiscal_periods.status` is the only stored state. Closing and reopening each write a `ledger_period_events` row and an audit event. The checklist is in §3.15. Charges generated after a month's end (a late run, a missed night, a catch-up) are dated in the month they are made (§3.7, D27), which is why Fees' item blocks the close while anything is still to be generated. Year end posts nothing (ARCHITECTURE §4.5): reports compute accumulated surplus from earlier years' income and expense (D47).
 
 ### 3.13 Budgets
 
@@ -527,7 +527,7 @@ Ledger runs every registered `CloseChecks` for the month. Blocking unless marked
 | `ledger:verify` passes for the period | Ledger | blocks |
 | No manual journal draft is dated in the month | Ledger | blocks |
 | Every earlier month of the year is closed | Ledger | blocks |
-| No charge is waiting to be generated with `issue_on` in the month | Fees | blocks |
+| Nothing is waiting to be generated as of the month's last day (amended at C5b: a charge generated after the close is dated the day it is made, in a later month, D27, so the month's income would be short) | Fees | blocks |
 | No refund, write-off or concession dated in the month is waiting for approval | Fees | warning |
 | No bill dated in the month is still `draft` or `submitted` | Payables | warning |
 | Every bank account has a completed reconciliation as of the month end | Banking | warning, overridable with a reason |
@@ -710,8 +710,10 @@ A money document has two dates when they can differ: the **fact date** (`receive
 Every Action takes its locks in this order. Because the order is one, two Actions cannot deadlock.
 
 ```
+0. student            (FOR KEY SHARE, by a charge writer only: GenerateDues, the ad hoc charge, ChargeCreator, opening arrears; the charge's
+                       foreign key takes it at the insert anyway, so it is taken first, in People's student-then-enrolment order; amended at C5b)
 1. enrolment          (FOR SHARE by GenerateDues; People's own Actions take it FOR UPDATE, with their year and placement locks, before they call the gate)
-2. (Fees never locks student, academic year or placement rows, so its order cannot cross People's)
+2. (Fees takes no other lock on student, academic year or placement rows, so its order cannot cross People's)
 3. (EnrolmentChangeGate, called by People after its own locks, takes step 4 and then reads)
 4. fee_enrolment      (FOR UPDATE)      every fee_enrolment of each student in the Action, in id order; serialises all fee work for a student
 5. (no row locks on fee_charges or other insert-only tables: the app role has no UPDATE grant on them, so it cannot lock them; step 4 covers them)

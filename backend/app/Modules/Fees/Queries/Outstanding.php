@@ -15,14 +15,16 @@ use App\Platform\Money\Money;
 final class Outstanding
 {
     /**
-     * Every charge of $studentId with what is owed on it, by charge id.
+     * What is owed on each of $charges (already loaded), by charge id. Later tasks subtract each charge's adjustments
+     * and allocations in force here, read for these charges at once.
      *
+     * @param  iterable<FeeCharge>  $charges
      * @return array<string, Money>
      */
-    public static function forStudent(string $studentId): array
+    public static function of(iterable $charges): array
     {
         $owed = [];
-        foreach (FeeCharge::query()->where('student_id', $studentId)->get(['id', 'amount']) as $charge) {
+        foreach ($charges as $charge) {
             $owed[$charge->id] = $charge->amount;
         }
 

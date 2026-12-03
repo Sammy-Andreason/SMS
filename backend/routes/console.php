@@ -23,6 +23,7 @@ Schedule::call(fn (): int => ForEachSchool::dispatch(EnsureNextFiscalYear::class
 // One VerifyLedgerJob per active school with the ledger on: ledger:verify nightly (20:00 UTC is 02:00 in Bhutan), its
 // failure written to the school's audit log.
 Schedule::call(fn (): int => ForEachSchool::dispatch(VerifyLedgerJob::class, 'ledger'))->dailyAt('20:00')->name(VerifyLedgerJob::SCHEDULE);
-// One GenerateDuesJob per active school with fees on, every hour: each runs at 02:00 in its school's time zone and
-// returns at once otherwise (fees design 9.1), so a school in any zone is generated in its own night.
-Schedule::call(fn (): int => ForEachSchool::dispatch(GenerateDuesJob::class, 'fees'))->hourly()->name(GenerateDuesJob::SCHEDULE);
+// Every hour, one GenerateDuesJob per active school with fees on where it is due: from 02:00 in the school's own time
+// zone, until a run has succeeded for its today (fees design 9.1), so a school in any zone is generated in its own
+// night, and a run an error ended is run again the next hour.
+Schedule::call(fn (): int => ForEachSchool::dispatch(GenerateDuesJob::class, 'fees', when: GenerateDuesJob::isDue(...)))->hourly()->name(GenerateDuesJob::SCHEDULE);

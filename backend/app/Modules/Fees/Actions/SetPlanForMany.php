@@ -58,16 +58,17 @@ final readonly class SetPlanForMany
             }
 
             $feeEnrolmentIds = $enrolments->map(fn (Enrolment $enrolment): string => $this->ensure->handle($enrolment)->id)->values()->all();
-            foreach (FeeEnrolment::query()->whereIn('id', $feeEnrolmentIds)->orderBy('id')->lockForUpdate()->get() as $locked) {
+            $locked = FeeEnrolment::query()->whereIn('id', $feeEnrolmentIds)->orderBy('id')->lockForUpdate()->get();
+            $covers = SetFeePlan::planCovers(array_values($locked->map(fn (FeeEnrolment $row): string => $row->enrolment_id)->all()));
+            foreach ($locked as $row) {
                 try {
-                    SetFeePlan::applyLocked($locked, $plan, $fromMonth, $userId);
+                    SetFeePlan::applyLocked($row, $plan, $fromMonth, $userId, $covers[$row->enrolment_id] ?? []);
                 } catch (FieldError $e) {
-                    $student = $enrolments->get($locked->enrolment_id)?->student;
-                    $name = ['name' => $student?->fullName() ?? ''];
-                    throw match (true) {
-                        $student === null => $e,
-                        $e->messageKey === 'fees.enrolment.month_after_period' => new FieldError('from_month', 'fees.setup.month_after_period_for', $name),
-                        $e->messageKey === 'fees.enrolment.month_charged' => new FieldError('from_month', 'fees.setup.month_charged_for', $name),
+                    $student = $enrolments->get($row->enrolment_id)->student ?? throw $e;
+                    $name = ['name' => $student->fullName()];
+                    throw match ($e->messageKey) {
+                        'fees.enrolment.month_after_period' => new FieldError('from_month', 'fees.setup.month_after_period_for', $name),
+                        'fees.enrolment.month_charged' => new FieldError('from_month', 'fees.setup.month_charged_for', $name),
                         default => $e,
                     };
                 }

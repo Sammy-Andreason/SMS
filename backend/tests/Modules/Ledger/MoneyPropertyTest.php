@@ -16,6 +16,9 @@ use Tests\Support\Money\Operations;
  * picked: an operation that always refuses, or never finds anything to do, fails here.
  */
 
+/** At least this many charges a run, so the fee operations are more than a token. */
+const MONEY_CHARGES_FLOOR = 12;
+
 /** @return array<string, array{int, int}> */
 function moneySeeds(): array
 {
@@ -57,7 +60,7 @@ function moneyRun(int $seed, int $steps): array
     expect($summary['taken'])->toBeGreaterThan(0, "seed {$seed}")
         ->and($summary['done'] * 2)->toBeGreaterThanOrEqual($summary['taken'], "seed {$seed}: fewer than half the steps were done")
         ->and($summary['done'] + $summary['refused'])->toBe($summary['taken'])
-        ->and($summary['charges'])->toBeGreaterThan(0, "seed {$seed}: dues generation made no charge");
+        ->and($summary['charges'])->toBeGreaterThanOrEqual(MONEY_CHARGES_FLOOR, "seed {$seed}: dues generation made too few charges");
 
     return $summary['doneBy'];
 }

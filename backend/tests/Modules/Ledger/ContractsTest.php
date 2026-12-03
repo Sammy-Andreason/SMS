@@ -175,10 +175,6 @@ it('says whether a date is open and which is the earliest open date', function (
     expect($periods->isOpen($date('2027-01-31')))->toBeFalse()
         ->and($periods->isOpen($date('2027-02-01')))->toBeTrue()
         ->and($periods->earliestOpenDate()?->toDateString())->toBe('2027-02-01')
-        // From a day: that day when its month is open, else the first open month after it; none past the books.
-        ->and($periods->earliestOpenDate($date('2027-01-20'))?->toDateString())->toBe('2027-02-01')
-        ->and($periods->earliestOpenDate($date('2027-03-15'))?->toDateString())->toBe('2027-03-15')
-        ->and($periods->earliestOpenDate($date('2028-01-01')))->toBeNull()
         // A closed month still names its year.
         ->and($periods->fiscalYearName($date('2027-01-15')))->toBe('2027');
 

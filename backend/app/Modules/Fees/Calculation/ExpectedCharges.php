@@ -33,7 +33,8 @@ use Carbon\CarbonImmutable;
  * - The plan in force for a month: the plan row with the greatest `from` on or before it, or, for a month before
  *   every row, the earliest row (a month before billing_from is taken as billing_from, C4); rows after the billing
  *   period never meet a billable month.
- * - Plan heads: for each instalment issued by $asOf, the billable months of its cover in force under its plan, for
+ * - Plan heads: for each instalment due to be charged by $asOf (its issue day, but never before the enrolment's
+ *   first billable month: rulings C5b R-a and I2), the billable months of its cover in force under its plan, for
  *   each plan head that applies in the month (every enrolment, or assigned for that month, D9), is priced in it
  *   (D8: a month with no price is not charged, so a price published mid-year charges the months from its start,
  *   on any plan) and is not already charged for it (D23: whatever the year, a month charged is never charged
@@ -41,13 +42,13 @@ use Carbon\CarbonImmutable;
  *   month's price × months × (1 − the plan's rate), rounded once (InstalmentAmount, ruling M2); nothing after
  *   rounding, no charge.
  * - Once heads, with the first instalment: the instalment, of the plan in force in the first billable month, that
- *   covers it, once it is issued. `once_per_year` once per enrolment, `once_on_admission` once per student and on
+ *   covers it, once it is due to be charged. `once_per_year` once per enrolment, `once_on_admission` once per student and on
  *   the first enrolment only (D10); both only for a student who joined on or after the fees start month (design
  *   3.7: those already at the school paid them in the old books). Priced, and for a selected head assigned, in that
  *   first billable month: a once head priced or assigned only later is not charged that year. A once charge has no
  *   months (ExpectedCharge says why) and covers the billable period.
- * - The dates: ChargeDates (D53), then never before the first month the charge covers, and due no earlier than issued
- *   (ruling C5a M2; charge()).
+ * - The dates: ChargeDates (D53, ruling C5b R-c): issued on $asOf, the day it is made; due on the row's due day, or
+ *   ten days (the setting) from $asOf when made after the row's issue day.
  *
  * $existing holds every charge of the enrolment and every admission charge of the student (ExistingCharge); any
  * charge of a once head, whatever its source, stands for it. $heads leaves out archived heads; ad hoc heads in it
@@ -74,7 +75,6 @@ final class ExpectedCharges
         array $existing,
         FeesStart $start,
         CarbonImmutable $asOf,
-        ?CarbonImmutable $earliestOpenDate,
         RoundingMode $rounding,
     ): array {
         $billable = self::billableMonths($enrolment, $fees, $start);
@@ -82,7 +82,6 @@ final class ExpectedCharges
             return [];
         }
         $asOf = CalendarDay::of($asOf);
-        $earliestOpenDate = CalendarDay::orNull($earliestOpenDate);
         $period = MonthRange::spanning($billable[0], $billable[count($billable) - 1]);
         $planOf = self::plansByMonth($plans, $billable);
         $existingOf = self::byHead($existing);
@@ -90,12 +89,14 @@ final class ExpectedCharges
 
         $charges = [];
         foreach ($calendar as $instalment) {
-            if ($instalment->issueOn->greaterThan($asOf)) {
+            // Expected from the row's issue day, but never before the enrolment's first billable month (ruling R-a):
+            // a row billed ahead of the student's first month waits for it, and no charge is made ahead of its day.
+            if (max($instalment->issueOn, $period->first)->greaterThan($asOf)) {
                 continue;
             }
             $months = array_filter($billable, fn (CarbonImmutable $month): bool => self::within($instalment->coversFrom, $instalment->coversTo, $month)
                 && $planOf[$month->toDateString()] === $instalment->plan);
-            $dates = ChargeDates::for($instalment, $asOf, $earliestOpenDate, $start->lateIssueDueDays);
+            $dates = ChargeDates::for($instalment, $asOf, $start->lateIssueDueDays);
 
             foreach ($heads as $head) {
                 if ($head->basis === FeeBasis::Plan) {
@@ -238,16 +239,9 @@ final class ExpectedCharges
         return $charges;
     }
 
-    /**
-     * The charge, issued no earlier than the first day of the first month it covers (ruling C5a M2): so no fee
-     * income is dated before fees start or before the student's first month billed, and a month billed ahead (a
-     * January row issued in December, D3) is issued on its own first day. Due no earlier than it is issued.
-     */
     private static function charge(HeadFacts $head, MonthRange $covers, ?int $months, InstalmentFacts $instalment, PricedLine $price, Money $amount, ChargeDates $dates): ExpectedCharge
     {
-        $issuedOn = max($dates->issuedOn, $covers->first);
-
-        return new ExpectedCharge($head->id, $head->basis, $covers->first, $covers->coversTo(), $months, $instalment->id, $price->lineId, $price->amount, $amount, $issuedOn, max($dates->dueOn, $issuedOn));
+        return new ExpectedCharge($head->id, $head->basis, $covers->first, $covers->coversTo(), $months, $instalment->id, $price->lineId, $price->amount, $amount, $dates->issuedOn, $dates->dueOn);
     }
 
     /** Whether $month falls from $from to $to, both included; a null $to is open-ended. */

@@ -15,11 +15,13 @@ use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Models\FeeEnrolmentHead;
 use App\Modules\Fees\Models\FeeHead;
 use App\Modules\Fees\PeriodKind;
+use App\Modules\Fees\Queries\DuesContext;
 use App\Modules\Fees\Queries\FeeMonths;
 use App\Modules\Fees\Queries\FeeSetupRows;
 use App\Modules\Fees\Support\FeeEnrolmentMonths;
 use App\Modules\Fees\Support\FeeEnrolmentView;
 use App\Modules\Fees\Support\FeesStartState;
+use App\Modules\Fees\Support\GenerateTally;
 use App\Modules\Fees\Support\MonthLabels;
 use App\Modules\People\EnrolmentStatus;
 use App\Modules\People\Models\Enrolment;
@@ -27,7 +29,6 @@ use App\Modules\School\Models\AcademicYear;
 use App\Modules\School\Models\Section;
 use App\Platform\Http\FieldError;
 use App\Platform\Http\FieldInput;
-use App\Platform\Money\Money;
 use App\Platform\Settings\Settings;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
@@ -154,8 +155,9 @@ class FeeSetup extends Component
 
     /**
      * "Generate now" (design 3.7: after a schedule is published): the section's dues, as of today, one student at a
-     * time (GenerateDues, a transaction each). One student refused (no open month for a charge's day, or no fee
-     * calendar) is counted and the rest still run; the screen says what was done.
+     * time (GenerateDues, a transaction each, with one run's DuesContext). A student whose charges would fall in a
+     * closed month, or whom the books refuse, is counted, by reason, and the rest still run; the screen says what
+     * was done. Offered only once the year has a published schedule (nothing can be priced before, ruling R-b).
      */
     public function generateNow(): void
     {
@@ -166,28 +168,22 @@ class FeeSetup extends Component
         }
 
         $today = app(SchoolClock::class)->today();
-        $charges = 0;
-        $total = Money::zero();
-        $students = 0;
-        $notGenerated = 0;
+        $context = new DuesContext;
+        $tally = new GenerateTally;
         foreach (FeeSetupRows::forSection($section) as $row) {
-            try {
-                $result = app(GenerateDues::class)->handle($row['enrolment'], $today);
-            } catch (FieldError) {
-                $notGenerated++;
-
-                continue;
-            }
-            $notGenerated += $result->noOpenMonth ? 1 : 0;
-            $charges += $result->charges;
-            $total = $total->plus($result->total);
-            $students += $result->charges > 0 ? 1 : 0;
+            $tally->add(app(GenerateDues::class)->attempt($row['enrolment']->id, $today, $context));
         }
 
-        $done = $charges === 0
+        $said = [$tally->charges === 0
             ? (string) __('fees.setup.generated_nothing')
-            : trans_choice('fees.setup.generated', $charges, ['charges' => $charges, 'total' => $total->format(), 'students' => $students]);
-        $this->showSaved($notGenerated === 0 ? $done : $done.' '.trans_choice('fees.setup.generated_not_for', $notGenerated, ['count' => $notGenerated]));
+            : trans_choice('fees.setup.generated', $tally->charges, ['charges' => $tally->charges, 'total' => $tally->total->format(), 'students' => $tally->students])];
+        if ($tally->noOpenMonth > 0) {
+            $said[] = trans_choice('fees.setup.generated_month_closed', $tally->noOpenMonth, ['count' => $tally->noOpenMonth]);
+        }
+        foreach ($tally->refused as $key => $count) {
+            $said[] = trans_choice('fees.setup.generated_refused', $count, ['count' => $count, 'reason' => __($key)]);
+        }
+        $this->showSaved(implode(' ', $said));
     }
 
     /** Opens one student's billing period and heads. */
@@ -292,6 +288,7 @@ class FeeSetup extends Component
             'editing' => $editing,
             'months' => MonthLabels::options($this->offeredMonths()),
             'hasCalendar' => $year !== null && FeeMonths::forYear($year) !== [],
+            'hasPublished' => $year !== null && (new DuesContext)->hasPublished($year->id),
             'planOptions' => Options::fromEnum(FeePlan::class, 'fees.plan.'),
             'kindOptions' => Options::fromEnum(PeriodKind::class, 'fees.period_kind.'),
             'headOptions' => FeeHead::query()->live()->where('applies_to', FeeAppliesTo::Selected)->orderBy('position')->pluck('name', 'id')->all(),

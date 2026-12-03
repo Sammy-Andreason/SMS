@@ -8,9 +8,9 @@ use Illuminate\Database\Migrations\Migration;
 return new class extends Migration
 {
     /**
-     * fee_charges_student_matches reads the enrolment plainly, not FOR SHARE: an enrolment's student never changes,
-     * and a charge writer that locks its fee enrolments first (C9, C15) must not take the People row after them
-     * (design 5.5). Replaces the trigger's function in place.
+     * fee_charges_student_matches reads the enrolment plainly, not FOR SHARE: an enrolment's student never changes.
+     * (The charge's foreign keys still take the student and the enrolment FOR KEY SHARE at the insert; every charge
+     * writer takes the student FOR KEY SHARE first, ruling C5b I7.) Replaces the trigger's function in place.
      */
     public function up(): void
     {

@@ -7,27 +7,32 @@ namespace App\Modules\Fees\Support;
 use App\Platform\Money\Money;
 
 /**
- * What one run of GenerateDues did for one enrolment: how many charges it issued and their total, or that it issued
- * nothing because a charge's day is in no open month of the books (`noOpenMonth`: every month closed, or a month
- * closed after an open one; design 3.7, the C5a carries). Then nothing is written for the enrolment, and the job and
- * the screen count it rather than stop.
+ * What one run of GenerateDues did for one enrolment: how many charges it issued and their total; or that it issued
+ * nothing because the day it would date them is in no open month of the books (`noOpenMonth`: nothing is written,
+ * and the next run, once the month is open again or on a later day, makes them); or that it was refused
+ * (`refused`, the message key: no fee calendar, a posting the books refused), from GenerateDues::attempt.
  */
 final readonly class GenerateResult
 {
-    private function __construct(public int $charges, public Money $total, public bool $noOpenMonth) {}
+    private function __construct(public int $charges, public Money $total, public bool $noOpenMonth, public ?string $refused) {}
 
     public static function issued(int $charges, Money $total): self
     {
-        return new self($charges, $total, false);
+        return new self($charges, $total, false, null);
     }
 
     public static function nothing(): self
     {
-        return new self(0, Money::zero(), false);
+        return new self(0, Money::zero(), false, null);
     }
 
     public static function noOpenMonth(): self
     {
-        return new self(0, Money::zero(), true);
+        return new self(0, Money::zero(), true, null);
+    }
+
+    public static function refused(string $messageKey): self
+    {
+        return new self(0, Money::zero(), false, $messageKey);
     }
 }

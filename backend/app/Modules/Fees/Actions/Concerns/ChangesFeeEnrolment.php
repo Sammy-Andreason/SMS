@@ -6,7 +6,6 @@ namespace App\Modules\Fees\Actions\Concerns;
 
 use App\Modules\Fees\Actions\GenerateDues;
 use App\Modules\Fees\Models\FeeEnrolment;
-use App\Modules\People\Models\Enrolment;
 use App\Platform\Http\FieldError;
 use App\Platform\Tenancy\SchoolClock;
 use Carbon\CarbonImmutable;
@@ -41,6 +40,6 @@ trait ChangesFeeEnrolment
         $locked->confirmed_by_user_id = $userId;
         $locked->save();
 
-        GenerateDues::afterCommit(Enrolment::query()->findOrFail($locked->enrolment_id), app(SchoolClock::class)->today());
+        GenerateDues::afterCommit($locked->enrolment_id, app(SchoolClock::class)->today());
     }
 }

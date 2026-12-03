@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 use App\Modules\Fees\Actions\CreateFeeCalendar;
 use App\Modules\Fees\Actions\PublishSchedule;
+use App\Modules\Fees\Actions\SaveInstalment;
 use App\Modules\Fees\Actions\StartScheduleDraft;
+use App\Modules\Fees\FeePlan;
 use App\Modules\Fees\Ledger\FeesCloseChecks;
 use App\Modules\Fees\Ledger\FeesSubledgerChecks;
 use App\Modules\Fees\Models\FeeCharge;
@@ -22,10 +24,15 @@ use App\Modules\People\EnrolmentStatus;
 use App\Modules\People\Models\Enrolment;
 use App\Modules\School\Models\AcademicYear;
 use App\Modules\School\Models\SchoolClass;
+use App\Platform\Settings\Settings;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Tests\Support\ActsInSchool;
+use Tests\Support\FeeCalendars;
 use Tests\Support\FeeDues;
 use Tests\Support\FeeEnrolments;
 use Tests\Support\LedgerChart;
@@ -91,33 +98,32 @@ it('the charge posts receivable against the head\'s income', function (): void {
         ->and(app(PartyBalances::class)->balance('fees.receivable', PartyKind::Student, $enrolment->student_id)->format())->toBe('Nu. 14,000.00');
 });
 
-it('issues a late charge on today\'s date when its month is closed', function (): void {
+it('dates a late charge the day it is made, never back in an earlier open month (ruling R-c)', function (): void {
     ['section' => $section] = FeeDues::school();
     $enrolment = FeeEnrolments::enrol($section);
     app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2026-03-01')->sole());
 
-    // First run on 5 April: March's instalment was issued on 1 March, a closed month, so its charge is issued today
-    // and due ten days on; April's on its own day, due ten days from today too (it is made after its issue day).
-    // Made in the order of their days.
+    // First run on 5 April: March's and April's charges are made today and dated today, both due ten days on.
     FeeDues::generate($enrolment, '2026-04-05');
 
     expect(FeeDues::rows($enrolment))->toBe([
-        ['TUI', '2026-04-01..2026-04-30', 1, 'Nu. 14,000.00', '2026-04-01', '2026-04-15'],
         ['TUI', '2026-03-01..2026-03-31', 1, 'Nu. 14,000.00', '2026-04-05', '2026-04-15'],
+        ['TUI', '2026-04-01..2026-04-30', 1, 'Nu. 14,000.00', '2026-04-05', '2026-04-15'],
     ]);
 });
 
-it('writes nothing when a charge\'s day is in a month closed after an open one', function (): void {
+it('writes nothing when the day it would date the charges is in a closed month, an earlier one open or not', function (): void {
     ['section' => $section] = FeeDues::school();
     $enrolment = FeeEnrolments::enrol($section);
     app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2026-04-01')->sole());
 
-    // March is open, April closed: April's charge would be issued on 1 April, which the books refuse (review M8).
+    // March is open, April closed: the charges would be dated 5 April, which the books refuse; all or nothing.
     $result = FeeDues::generate($enrolment, '2026-04-05');
 
     expect($result->noOpenMonth)->toBeTrue()
         ->and($result->charges)->toBe(0)
-        ->and(FeeCharge::query()->count())->toBe(0);
+        ->and(FeeCharge::query()->count())->toBe(0)
+        ->and(DB::table('journals')->count())->toBe(0);
 });
 
 it('creates the fee enrolment the first time it meets an enrolment', function (): void {
@@ -142,17 +148,56 @@ it('charges a void enrolment nothing', function (): void {
         ->and(FeeEnrolment::query()->count())->toBe(0);
 });
 
-it('issues no charge before the first month it covers (ruling C5a M2)', function (): void {
+it('charges nothing before the enrolment\'s first billable month, then dates it the day it is made (rulings R-a, I2)', function (): void {
     // Fees started in August; the annual plan's instalment is issued on 1 March, and March is still open.
     ['section' => $section] = FeeDues::school(startMonth: '2026-08-01');
     $enrolment = FeeEnrolments::enrol($section);
     FeeEnrolments::ensure($enrolment);
     FeeEnrolment::query()->sole()->plans()->sole()->forceFill(['plan' => 'annual'])->save();
 
-    FeeDues::generate($enrolment, '2026-08-05');
+    // Nothing on 31 July: the charge is not expected before its first month, so nothing is posted ahead of it.
+    expect(FeeDues::generate($enrolment, '2026-07-31')->charges)->toBe(0);
 
-    // August to February on 1 August, never on 1 March.
-    expect(FeeDues::rows($enrolment))->toBe([['TUI', '2026-08-01..2027-02-28', 7, 'Nu. 98,000.00', '2026-08-01', '2026-08-15']]);
+    // August to February on the August run day, never on 1 March; due ten days on.
+    FeeDues::generate($enrolment, '2026-08-05');
+    expect(FeeDues::rows($enrolment))->toBe([['TUI', '2026-08-01..2027-02-28', 7, 'Nu. 98,000.00', '2026-08-05', '2026-08-15']]);
+});
+
+it('makes no fee enrolment for a year with nothing published (ruling R-b)', function (): void {
+    ['section' => $section] = FeeDues::school(publish: false);
+    $enrolment = FeeEnrolments::enrol($section);
+
+    expect(FeeDues::generate($enrolment, '2026-03-05')->charges)->toBe(0)
+        ->and(FeeEnrolment::query()->count())->toBe(0);
+});
+
+it('leaves no charge and no journal when a later post of the run is refused', function (): void {
+    ['section' => $section] = FeeDues::school(prices: ['DEV' => 3_000]);
+    $enrolment = FeeEnrolments::enrol($section);
+    // Development's income account is one the books refuse a line on (a group account): its post, after tuition's
+    // insert and post, fails.
+    FeeDues::head('DEV')->forceFill(['income_account_id' => LedgerChart::account('4000')->id])->save();
+
+    expect(fn () => FeeDues::generate($enrolment, '2026-03-01'))->toThrow(QueryException::class);
+    expect(FeeCharge::query()->count())->toBe(0)
+        ->and(DB::table('journals')->count())->toBe(0);
+});
+
+it('takes its locks in the plan\'s order: student, enrolment, fee enrolments, calendar, month', function (): void {
+    ['section' => $section] = FeeDues::school();
+    $enrolment = FeeEnrolments::enrol($section);
+    $locks = [];
+    DB::listen(function (QueryExecuted $query) use (&$locks): void {
+        if (preg_match('/for (key share|share|update)\s*$/', $query->sql, $match) === 1 && preg_match('/from "(\w+)"/', $query->sql, $table) === 1) {
+            $locks[] = "{$table[1]} {$match[1]}";
+        }
+    });
+
+    FeeDues::generate($enrolment, '2026-03-01');
+
+    expect(array_values(array_unique($locks)))->toBe([
+        'students key share', 'enrolments share', 'fee_enrolments update', 'fee_plan_instalments share', 'fiscal_periods share',
+    ]);
 });
 
 it('charges the admission fee once per student, and the development fee once each year', function (): void {
@@ -213,4 +258,40 @@ it('ties Fees receivable per student to their outstanding charges, both ways', f
         __('fees.verify.receivable_differs', ['student' => $enrolment->student_id, 'outstanding' => 'Nu. 14,000.00', 'balance' => 'Nu. 14,001.00']),
         __('fees.verify.receivable_differs', ['student' => $stranger, 'outstanding' => 'Nu. 0.00', 'balance' => 'Nu. 1.00']),
     ]);
+});
+
+it('the close check watches the month a charge falls due in, not its calendar row\'s (I3)', function (): void {
+    // Fees from August, annual plan: the annual row is issued on 1 March, but nothing falls due before August.
+    ['section' => $section] = FeeDues::school(startMonth: '2026-08-01');
+    FeeEnrolments::ensure(FeeEnrolments::enrol($section));
+    FeeEnrolment::query()->sole()->plans()->sole()->forceFill(['plan' => 'annual'])->save();
+    $check = fn (string $month) => app(FeesCloseChecks::class)->forMonth(CarbonImmutable::parse($month))[0];
+
+    expect($check('2026-03-01')->passed)->toBeTrue()
+        ->and($check('2026-07-01')->passed)->toBeTrue()
+        ->and($check('2026-08-01')->passed)->toBeFalse()
+        ->and($check('2026-08-01')->message)->toBe(trans_choice('fees.close.dues_waiting', 1, ['count' => 1]));
+});
+
+it('fails closed where charges exist but the books are not set up', function (): void {
+    ChecksBooksAfterEach::leaveUnchecked('the switch-over date is cleared on purpose');
+    ['section' => $section] = FeeDues::school();
+    FeeDues::generate(FeeEnrolments::enrol($section), '2026-03-01');
+    LedgerChart::switchOverOn(null);
+    app(Settings::class)->forget();
+
+    $findings = array_map(fn (Finding $finding): string => $finding->message, app(FeesSubledgerChecks::class)->checks()[0]->run());
+    expect($findings)->toBe([__('fees.verify.books_not_set_up')]);
+});
+
+it('the close check asked before the month ends says what cannot be generated yet (N3)', function (): void {
+    ['section' => $section, 'year' => $year] = FeeDues::school();
+    FeeEnrolments::enrol($section);
+    // March's monthly row is issued on the 20th; on the 10th it cannot be generated yet, and still blocks the close.
+    app(SaveInstalment::class)->handle(FeeCalendars::instalmentOf($year, FeePlan::Monthly, 1), CarbonImmutable::parse('2026-03-20'), CarbonImmutable::parse('2026-03-30'));
+    Carbon::setTestNow('2026-03-10 10:00:00');
+
+    $check = app(FeesCloseChecks::class)->forMonth(CarbonImmutable::parse('2026-03-01'))[0];
+    expect($check->passed)->toBeFalse()
+        ->and($check->message)->toBe(trans_choice('fees.close.dues_waiting_later', 1, ['count' => 1, 'later' => 1]));
 });

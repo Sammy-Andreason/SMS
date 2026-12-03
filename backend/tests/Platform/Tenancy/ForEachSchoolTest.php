@@ -58,6 +58,24 @@ it('ForEachSchool queues one job per active school with the module on', function
     expect(ForEachSchool::dispatch(RecordsSchoolJob::class, 'people'))->toBe(3);
 });
 
+it('queues only where the job\'s own condition holds, asked in each school\'s context', function (): void {
+    [$a, $b] = twoSchools();
+    $asked = [];
+
+    $queued = ForEachSchool::dispatch(RecordsSchoolJob::class, when: function () use (&$asked, $a): bool {
+        $asked[] = app(CurrentSchool::class)->get()?->id;
+
+        return app(CurrentSchool::class)->get()?->id === $a->id;
+    });
+
+    $both = [$a->id, $b->id];
+    sort($both);
+    sort($asked);
+    expect($queued)->toBe(1)
+        ->and(queuedSchools())->toBe([$a->id])
+        ->and($asked)->toBe($both);
+});
+
 it('reads no tenant table outside a school context', function (): void {
     [$a, $b] = twoSchools();
     switchedOn($a, 'anchor');

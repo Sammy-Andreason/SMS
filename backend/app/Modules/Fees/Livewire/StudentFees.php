@@ -75,9 +75,10 @@ class StudentFees extends Component
      */
     private static function charges(Student $student): array
     {
-        $owed = Outstanding::forStudent($student->id);
+        $charges = FeeCharge::query()->where('student_id', $student->id)->orderBy('issued_on')->orderBy('id')->get();
+        $owed = Outstanding::of($charges);
         $byEnrolment = [];
-        foreach (FeeCharge::query()->where('student_id', $student->id)->orderBy('issued_on')->orderBy('id')->get() as $charge) {
+        foreach ($charges as $charge) {
             $outstanding = $owed[$charge->id] ?? Money::zero();
             $byEnrolment[$charge->enrolment_id]['rows'][] = [
                 'description' => $charge->description,

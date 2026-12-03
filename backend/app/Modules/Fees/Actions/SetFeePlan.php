@@ -45,25 +45,45 @@ final readonly class SetFeePlan
         $fromMonth = self::firstOfMonth($fromMonth, 'from_month');
 
         Transactions::run(function () use ($enrolment, $plan, $fromMonth, $userId): void {
-            self::applyLocked(self::lockFeeEnrolment($this->ensure->handle($enrolment)), $plan, $fromMonth, $userId);
+            $locked = self::lockFeeEnrolment($this->ensure->handle($enrolment));
+            self::applyLocked($locked, $plan, $fromMonth, $userId, self::planCovers([$locked->enrolment_id])[$locked->enrolment_id] ?? []);
         });
     }
 
     /**
-     * The change on a fee enrolment the caller holds FOR UPDATE, with $fromMonth a first of month and the
-     * permission checked (SetPlanForMany, which locks every row of its batch first).
+     * The months each enrolment's plan charges cover, as [first, last] days, read under the fee enrolments' locks
+     * (every charge of an enrolment is made under its lock): one read for a batch.
+     *
+     * @param  list<string>  $enrolmentIds
+     * @return array<string, list<array{string, string}>>
      */
-    public static function applyLocked(FeeEnrolment $locked, FeePlan $plan, CarbonImmutable $fromMonth, string $userId): void
+    public static function planCovers(array $enrolmentIds): array
+    {
+        $covers = [];
+        foreach (FeeCharge::query()->whereIn('enrolment_id', $enrolmentIds)->where('basis', FeeBasis::Plan)->get(['enrolment_id', 'covers_from', 'covers_to']) as $charge) {
+            if ($charge->covers_from !== null && $charge->covers_to !== null) {
+                $covers[$charge->enrolment_id][] = [$charge->covers_from->toDateString(), $charge->covers_to->toDateString()];
+            }
+        }
+
+        return $covers;
+    }
+
+    /**
+     * The change on a fee enrolment the caller holds FOR UPDATE, with $fromMonth a first of month and the
+     * permission checked (SetPlanForMany, which locks every row of its batch first), given the months its plan
+     * charges cover (planCovers).
+     *
+     * @param  list<array{string, string}>  $covers
+     */
+    public static function applyLocked(FeeEnrolment $locked, FeePlan $plan, CarbonImmutable $fromMonth, string $userId, array $covers): void
     {
         if ($fromMonth->greaterThan($locked->billing_to)) {
             throw new FieldError('from_month', 'fees.enrolment.month_after_period');
         }
         $month = max($fromMonth, $locked->billing_from)->toDateString();
-        // D6: a plan applies to months not yet charged. Read under the fee enrolment's lock, which every charge of
-        // the enrolment is made under.
-        $charged = FeeCharge::query()->where('enrolment_id', $locked->enrolment_id)->where('basis', FeeBasis::Plan)
-            ->where('covers_from', '<=', $month)->where('covers_to', '>=', $month)->exists();
-        if ($charged) {
+        // D6: a plan applies to months not yet charged.
+        if (array_any($covers, fn (array $cover): bool => $cover[0] <= $month && $cover[1] >= $month)) {
             throw new FieldError('from_month', 'fees.enrolment.month_charged');
         }
 

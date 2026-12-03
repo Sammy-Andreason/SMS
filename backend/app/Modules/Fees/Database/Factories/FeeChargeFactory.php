@@ -10,8 +10,8 @@ use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\People\Database\Factories\EnrolmentFactory;
 use App\Modules\People\Models\Enrolment;
 use App\Platform\Money\Money;
-use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Factories\Factory;
+use LogicException;
 
 /**
  * An ad hoc charge of Nu. 14,000 to a new enrolment's student, under a new head, covering no months, issued and due
@@ -28,8 +28,14 @@ class FeeChargeFactory extends Factory
      */
     public function definition(): array
     {
-        $enrolment = fn (array $attributes): Enrolment => Enrolment::query()->whereKey($attributes['enrolment_id'])->firstOrFail();
-        $joined = fn (array $attributes): string => CarbonImmutable::parse($enrolment($attributes)->joined_on->toDateString())->toDateString();
+        // The enrolment read once per charge, for its student and its joining day.
+        $enrolments = [];
+        $enrolment = function (array $attributes) use (&$enrolments): Enrolment {
+            $id = is_string($attributes['enrolment_id']) ? $attributes['enrolment_id'] : throw new LogicException('enrolment_id is an id.');
+
+            return $enrolments[$id] ??= Enrolment::query()->whereKey($id)->firstOrFail();
+        };
+        $joined = fn (array $attributes): string => $enrolment($attributes)->joined_on->toDateString();
 
         return [
             'enrolment_id' => fn (): string => EnrolmentFactory::new()->createOne()->id,

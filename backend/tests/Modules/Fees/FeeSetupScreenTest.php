@@ -9,6 +9,8 @@ use App\Modules\Fees\Models\FeeEnrolment;
 use App\Modules\Fees\Models\FeeEnrolmentHead;
 use App\Modules\Fees\Models\FeeHead;
 use App\Modules\Fees\Support\FeesStartState;
+use App\Modules\Ledger\Actions\ClosePeriod;
+use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\People\Actions\VoidEnrolment;
 use App\Modules\People\Models\Enrolment;
 use App\Modules\School\Models\AcademicYear;
@@ -207,4 +209,21 @@ it('generates the section\'s dues now, and says what it did', function (): void 
     // Not for a principal (fees.enrolment.manage).
     ActsInSchool::signedIn($school, ActsInSchool::userWithRole($school, Role::Principal));
     Livewire::test(FeeSetup::class)->assertForbidden();
+});
+
+it('says why a student was not charged, and offers "Generate now" only once the year has a published schedule', function (): void {
+    ['section' => $section, 'year' => $year] = FeeDues::school(publish: false);
+    FeeEnrolments::enrol($section, 'Pema');
+
+    // Nothing published: the button is not offered, and the screen says what it waits for.
+    Livewire::test(FeeSetup::class)->set('section', $section->id)
+        ->assertDontSee(__('fees.setup.generate_now'))
+        ->assertSee(__('fees.setup.generate_needs_schedule'));
+
+    // Published, but today's month closed: nothing is charged, and the screen says why.
+    FeeDues::publish($year);
+    app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole());
+    Livewire::test(FeeSetup::class)->set('section', $section->id)->call('generateNow')
+        ->assertSee(__('fees.setup.generated_nothing'))
+        ->assertSee(trans_choice('fees.setup.generated_month_closed', 1, ['count' => 1]));
 });

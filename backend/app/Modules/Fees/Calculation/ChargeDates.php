@@ -8,10 +8,11 @@ use App\Modules\Fees\Calculation\Input\InstalmentFacts;
 use Carbon\CarbonImmutable;
 
 /**
- * The days a charge of an instalment made on $asOf is issued and due (design 3.7, D53). Issued on the instalment's
- * issue day when that day is open (on or after the earliest open day; with none open, today), else today. Due on
- * the instalment's due day; when made after its issue day, on the later of that and today plus the late-issue days,
- * so a charge is never overdue on the day it is made.
+ * The days a charge of an instalment made on $asOf is issued and due (design 3.7, D53, rulings C5b R-a and R-c).
+ * Issued on the day it is made, $asOf: a charge is never backdated into an earlier month, nor dated after the day
+ * it is made (made on time, that day is the row's own issue day). Due on the row's due day; when made after the
+ * row's own issue day, on the later of that and $asOf plus the late-issue days, so a charge is never overdue on
+ * the day it is made. Whether the books take $asOf is GenerateDues' question, not this one's.
  */
 final readonly class ChargeDates
 {
@@ -27,14 +28,10 @@ final readonly class ChargeDates
     }
 
     /** All days are calendar days (CalendarDay). */
-    public static function for(InstalmentFacts $instalment, CarbonImmutable $asOf, ?CarbonImmutable $earliestOpenDate, int $lateIssueDueDays): self
+    public static function for(InstalmentFacts $instalment, CarbonImmutable $asOf, int $lateIssueDueDays): self
     {
-        $open = $earliestOpenDate !== null && ! $instalment->issueOn->lessThan($earliestOpenDate);
         $late = $asOf->greaterThan($instalment->issueOn);
 
-        return new self(
-            $open ? $instalment->issueOn : $asOf,
-            $late ? max($instalment->dueOn, $asOf->addDays($lateIssueDueDays)) : $instalment->dueOn,
-        );
+        return new self($asOf, $late ? max($instalment->dueOn, $asOf->addDays($lateIssueDueDays)) : $instalment->dueOn);
     }
 }

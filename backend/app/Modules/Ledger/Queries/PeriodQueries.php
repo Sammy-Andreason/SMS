@@ -29,12 +29,9 @@ final class PeriodQueries
     }
 
     /** The earliest open month. */
-    /** The earliest open month, or the earliest that ends on or after $onOrAfter. */
-    public static function earliestOpen(?CarbonImmutable $onOrAfter = null): ?FiscalPeriod
+    public static function earliestOpen(): ?FiscalPeriod
     {
-        return FiscalPeriod::query()->where('status', PeriodStatus::Open)
-            ->when($onOrAfter !== null, fn (Builder $query) => $query->where('ends_on', '>=', $onOrAfter?->toDateString()))
-            ->orderBy('starts_on')->first();
+        return FiscalPeriod::query()->where('status', PeriodStatus::Open)->orderBy('starts_on')->first();
     }
 
     /**

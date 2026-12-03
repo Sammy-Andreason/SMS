@@ -107,7 +107,6 @@ function ecCharges(
     array $existing = [],
     string $startMonth = '2026-03-01',
     int $lateDays = 10,
-    ?string $earliestOpen = '2026-03-01',
     string $classId = 'class-v',
     RoundingMode $rounding = RoundingMode::HalfUpNgultrum,
     ?array $calendar = null,
@@ -123,7 +122,6 @@ function ecCharges(
         $existing,
         new FeesStart(ecDate($startMonth), $lateDays),
         $asOf instanceof CarbonImmutable ? $asOf : ecDate($asOf),
-        $earliestOpen === null ? null : ecDate($earliestOpen),
         $rounding,
     );
 }
@@ -216,10 +214,10 @@ it('charges twelve monthly instalments as they fall due', function (): void {
 
 it('a joiner in month five on half-yearly is charged two then six months', function (): void {
     // Joined in July (the fifth fee month), billed from July, on the half-yearly plan. The first half-year was
-    // issued on 1 March, before March to June were closed: July and August are charged on the day they are entered.
+    // issued on 1 March: July and August are charged on the day they are entered, and due ten days on.
     $joiner = fn (string $asOf, ExistingCharge ...$existing): array => ecCharges(
         $asOf, plans: [['half_yearly', '2026-07-01']], joinedOn: '2026-07-06', billingFrom: '2026-07-01',
-        existing: array_values($existing), earliestOpen: '2026-07-01',
+        existing: array_values($existing),
     );
 
     $first = $joiner('2026-07-06');
@@ -261,8 +259,8 @@ it('a move from monthly to annual charges only the uncovered months', function (
     $charges = ecCharges('2026-07-01', plans: [['monthly', '2026-03-01'], ['annual', '2026-07-01']], existing: $paid);
 
     expect(ecRows($charges))->toBe([['tuition', '2026-07-01..2027-02-28', 8, 'annual-1', 'Nu. 112,000.00']])
-        // Issued on 1 July, the first month it covers (the annual instalment's own day, 1 March, is earlier: ruling
-        // C5a M2); due ten days from today.
+        // Issued on the day it is made, 1 July (ruling C5b R-c: never backdated to the annual row's 1 March); due ten
+        // days from today.
         ->and(ecDates($charges))->toBe([['2026-07-01', '2026-07-11']]);
 
     // The plan rows may come in any order; the one in force is the latest on or before the month.
@@ -328,55 +326,59 @@ it('no month before the fees start month is charged', function (): void {
 });
 
 it('a late-issued charge is not overdue on the day it is made', function (): void {
-    // Entered on 20 April. March is closed, so March's instalment is issued today and due ten days on; April's is
-    // issued on its own day in the open April, and is due ten days from today too, not on its past 10th.
-    $late = ecCharges('2026-04-20', earliestOpen: '2026-04-01');
+    // Entered on 20 April: March's and April's charges are made today and dated today (ruling C5b R-c: never
+    // backdated), each due ten days on, not on its past 10th.
+    $late = ecCharges('2026-04-20');
     expect(ecRows($late))->toBe([
         ['tuition', '2026-03-01..2026-03-31', 1, 'monthly-1', 'Nu. 14,000.00'],
         ['tuition', '2026-04-01..2026-04-30', 1, 'monthly-2', 'Nu. 14,000.00'],
-    ])->and(ecDates($late))->toBe([['2026-04-20', '2026-04-30'], ['2026-04-01', '2026-04-30']]);
+    ])->and(ecDates($late))->toBe([['2026-04-20', '2026-04-30'], ['2026-04-20', '2026-04-30']]);
 
     // The days come from the setting.
-    expect(ecDates(ecCharges('2026-04-20', lateDays: 15, earliestOpen: '2026-04-01')))->toBe([['2026-04-20', '2026-05-05'], ['2026-04-01', '2026-05-05']]);
+    expect(ecDates(ecCharges('2026-04-20', lateDays: 15)))->toBe([['2026-04-20', '2026-05-05'], ['2026-04-20', '2026-05-05']]);
 
     // Made on its issue day it is on time; made a day late, still before its 10th by more than the days, it keeps
     // the 10th (the later of the two).
     expect(ecDates(ecCharges('2026-03-01')))->toBe([['2026-03-01', '2026-03-10']])
-        ->and(ecDates(ecCharges('2026-03-02', lateDays: 3)))->toBe([['2026-03-01', '2026-03-10']])
-        ->and(ecDates(ecCharges('2026-03-07', lateDays: 3)))->toBe([['2026-03-01', '2026-03-10']])
-        ->and(ecDates(ecCharges('2026-03-08', lateDays: 3)))->toBe([['2026-03-01', '2026-03-11']]);
-
-    // The first open day itself is open; with no open month at all, everything is issued today.
-    expect(ecDates(ecCharges('2026-03-05', earliestOpen: '2026-03-01')))->toBe([['2026-03-01', '2026-03-15']])
-        ->and(ecDates(ecCharges('2026-03-05', earliestOpen: '2026-03-02')))->toBe([['2026-03-05', '2026-03-15']])
-        ->and(ecDates(ecCharges('2026-03-05', earliestOpen: null)))->toBe([['2026-03-05', '2026-03-15']]);
+        ->and(ecDates(ecCharges('2026-03-02', lateDays: 3)))->toBe([['2026-03-02', '2026-03-10']])
+        ->and(ecDates(ecCharges('2026-03-07', lateDays: 3)))->toBe([['2026-03-07', '2026-03-10']])
+        ->and(ecDates(ecCharges('2026-03-08', lateDays: 3)))->toBe([['2026-03-08', '2026-03-11']]);
 });
 
-it('never issues a charge before the first month it covers, nor due before it is issued', function (): void {
-    // Ruling C5a M2. Fees started in August, annual plan, March still open: the run in August charges August to
-    // February (and the year's development fee) on 1 August, not on the instalment's 1 March; due ten days from
-    // the day it is made.
-    $august = ecCharges('2026-08-05', plans: [['annual', '2026-03-01']], joinedOn: '2026-08-01', billingFrom: '2026-08-01', startMonth: '2026-08-01',
-        prices: new PriceBook([ecVersion(lines: [['dev-line', 'development', null, 5_000]])]));
-    expect(ecRows($august))->toBe([
+it('expects a charge from its row\'s issue day, never before the enrolment\'s first billable month', function (): void {
+    // Rulings C5b R-a, R-c and I2. Fees started in August, annual plan (issued 1 March): nothing on 31 July, then the
+    // August run charges August to February (and the year's development fee) on the day it is made, due ten days
+    // on: the row's own day is past.
+    $prices = new PriceBook([ecVersion(lines: [['dev-line', 'development', null, 5_000]])]);
+    $august = fn (string $asOf): array => ecCharges($asOf, plans: [['annual', '2026-03-01']], joinedOn: '2026-08-01', billingFrom: '2026-08-01', startMonth: '2026-08-01', prices: $prices);
+    expect($august('2026-07-31'))->toBe([]);
+    expect(ecRows($august('2026-08-01')))->toBe([
         ['tuition', '2026-08-01..2027-02-28', 7, 'annual-1', 'Nu. 98,000.00'],
         ['development', '2026-08-01..2027-02-28', null, 'annual-1', 'Nu. 5,000.00'],
-    ])->and(ecDates($august))->toBe([['2026-08-01', '2026-08-15'], ['2026-08-01', '2026-08-15']]);
+    ])->and(ecDates($august('2026-08-01')))->toBe([['2026-08-01', '2026-08-11'], ['2026-08-01', '2026-08-11']])
+        ->and(ecDates($august('2026-08-05')))->toBe([['2026-08-05', '2026-08-15'], ['2026-08-05', '2026-08-15']]);
 
-    // An instalment issued on its first month's day is issued then, as before (the clamp changes nothing).
-    expect(ecDates(ecCharges('2026-03-01')))->toBe([['2026-03-01', '2026-03-10']]);
+    // A June joiner on the half-yearly plan: March's row waits for June, then is charged on the day.
+    $june = fn (string $asOf): array => ecCharges($asOf, plans: [['half_yearly', '2026-06-01']], joinedOn: '2026-06-01', billingFrom: '2026-06-01');
+    expect($june('2026-05-31'))->toBe([])
+        ->and(ecRows($june('2026-06-01')))->toBe([['tuition', '2026-06-01..2026-08-31', 3, 'half_yearly-1', 'Nu. 42,000.00']])
+        ->and(ecDates($june('2026-06-01')))->toBe([['2026-06-01', '2026-06-11']]);
 
-    // Issued later than its first month (made late with that month closed): today, which is later still.
-    expect(ecDates(ecCharges('2026-05-20', plans: [['half_yearly', '2026-03-01']], earliestOpen: '2026-05-01')))->toBe([['2026-05-20', '2026-05-30']]);
+    // A plan changed in July from monthly to annual: the annual row's charge is dated the July run day, not 1 March.
+    $paid = [];
+    foreach (['03', '04', '05', '06'] as $month) {
+        $paid[] = ecCovering('tuition', "2026-{$month}-01", ecDate("2026-{$month}-01")->endOfMonth()->toDateString());
+    }
+    expect(ecDates(ecCharges('2026-07-09', plans: [['monthly', '2026-03-01'], ['annual', '2026-07-01']], existing: $paid)))->toBe([['2026-07-09', '2026-07-19']]);
 
-    // Billed ahead (D3, January and February with December): January's row is issued on 1 December, but its charge
-    // on 1 January, and so due then, not on 10 December.
+    // Billed ahead (D3, January and February with December): January's and February's rows are issued with
+    // December's, on 1 December, and due on 10 December, all three.
     $ahead = ecCharges('2026-12-01', existing: ecExisting(ecCharges('2026-11-30')), calendar: ecCalendar(12));
     expect(ecRows($ahead))->toBe([
         ['tuition', '2026-12-01..2026-12-31', 1, 'monthly-10', 'Nu. 14,000.00'],
         ['tuition', '2027-01-01..2027-01-31', 1, 'monthly-11', 'Nu. 14,000.00'],
         ['tuition', '2027-02-01..2027-02-28', 1, 'monthly-12', 'Nu. 14,000.00'],
-    ])->and(ecDates($ahead))->toBe([['2026-12-01', '2026-12-10'], ['2027-01-01', '2027-01-01'], ['2027-02-01', '2027-02-01']]);
+    ])->and(ecDates($ahead))->toBe([['2026-12-01', '2026-12-10'], ['2026-12-01', '2026-12-10'], ['2026-12-01', '2026-12-10']]);
 });
 
 it('a selected head is charged only when assigned', function (): void {

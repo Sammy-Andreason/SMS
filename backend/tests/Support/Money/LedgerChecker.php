@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Support\Money;
 
+use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\Verify\LedgerVerifier;
 use App\Platform\Database\ConstraintMode;
@@ -21,6 +22,9 @@ use Illuminate\Support\Facades\DB;
  */
 final class LedgerChecker
 {
+    /** Twelve months at the template's Nu. 14,000. */
+    private const int YEAR_OF_TUITION = 16_800_000;
+
     /** @return list<string> */
     public static function problems(MoneyProperty $run, ?FiscalPeriod $month = null): array
     {
@@ -44,6 +48,53 @@ final class LedgerChecker
         ksort($expected);
         if ($posted !== $expected) {
             $problems[] = 'The journals per document and event are '.json_encode($posted).', not '.json_encode($expected).'.';
+        }
+
+        return [...$problems, ...self::chargeProblems()];
+    }
+
+    /**
+     * The fee charges, checked on their own (not from the journals): no month of an enrolment and head charged twice
+     * by a plan charge, at most one once charge per enrolment and head, and no enrolment's tuition above the year's
+     * twelve months at the template's price.
+     *
+     * @return list<string>
+     */
+    private static function chargeProblems(): array
+    {
+        $problems = [];
+        $months = [];
+        $once = [];
+        $tuition = [];
+        foreach (FeeCharge::query()->with('head:id,code')->get() as $charge) {
+            $key = "{$charge->enrolment_id} {$charge->head->code}";
+            if ($charge->months === null || $charge->covers_from === null || $charge->covers_to === null) {
+                $once[$key] = ($once[$key] ?? 0) + 1;
+            } else {
+                for ($month = $charge->covers_from; $month->lte($charge->covers_to); $month = $month->addMonth()) {
+                    $months[$key][$month->format('Y-m')] = ($months[$key][$month->format('Y-m')] ?? 0) + 1;
+                }
+            }
+            if ($charge->head->code === 'TUI') {
+                $tuition[$charge->enrolment_id] = ($tuition[$charge->enrolment_id] ?? 0) + $charge->amount->chhetrum;
+            }
+        }
+        foreach ($months as $key => $counts) {
+            foreach ($counts as $month => $count) {
+                if ($count > 1) {
+                    $problems[] = "{$key} is charged {$count} times for {$month}.";
+                }
+            }
+        }
+        foreach ($once as $key => $count) {
+            if ($count > 1) {
+                $problems[] = "{$key} has {$count} once charges.";
+            }
+        }
+        foreach ($tuition as $enrolmentId => $chhetrum) {
+            if ($chhetrum > self::YEAR_OF_TUITION) {
+                $problems[] = "Enrolment {$enrolmentId} is charged {$chhetrum} of tuition, more than a year's.";
+            }
         }
 
         return $problems;

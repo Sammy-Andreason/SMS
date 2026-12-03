@@ -16,32 +16,32 @@ use App\Modules\Fees\Calculation\Input\InstalmentFacts;
 use App\Modules\Fees\Calculation\Input\PlanFrom;
 use App\Modules\Fees\Calculation\PriceBook;
 use App\Modules\Fees\FeeBasis;
-use App\Modules\Fees\FeePlan;
 use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeeEnrolment;
 use App\Modules\Fees\Models\FeeEnrolmentHead;
 use App\Modules\Fees\Models\FeeEnrolmentPlan;
 use App\Modules\Fees\Models\FeeHead;
-use App\Modules\Fees\Models\FeePlanInstalment;
 use App\Modules\Fees\Support\FeeEnrolmentMonths;
 use App\Modules\Fees\Support\FeesStartState;
-use App\Modules\Fees\Support\SchedulePrices;
 use App\Modules\People\EnrolmentStatus;
 use App\Modules\People\Models\Enrolment;
 use App\Platform\Money\RoundingMode;
 use App\Platform\Settings\Settings;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
 use LogicException;
 
 /**
- * What dues generation reads for one enrolment (design 3.7, step 3), as ExpectedCharges takes it: the enrolment's
+ * What dues generation reads for an enrolment (design 3.7, step 3), as ExpectedCharges takes it: the enrolment's
  * facts, its fee side, plan history and own heads, the school's live heads, the year's published prices and fee
- * calendar, the charges that already exist, and the school's fee settings. GenerateDues reads it under its locks
- * (the calendar rows FOR SHARE, $lock); FeesCloseChecks reads it plainly, and for an enrolment with no fee
- * enrolment yet takes the defaults EnsureFeeEnrolment would make (forDefaults).
+ * calendar, the charges that already exist, and the school's fee settings. The year and school parts come from the
+ * run's DuesContext; the per-enrolment parts are read for many enrolments at once (forMany: the nightly job's
+ * shortcut and the close check, a plain read; an enrolment with no fee enrolment yet on the defaults
+ * EnsureFeeEnrolment would make). GenerateDues reads one again under its locks (read: the calendar FOR SHARE, the
+ * start month afresh) before it writes.
  *
- * The charges that exist (ruling C5a M3): every charge of this enrolment, whatever its source, and every charge of
+ * The charges that exist (ruling C5a M3): every charge of the enrolment, whatever its source, and every charge of
  * the student under a head charged on admission, whatever its enrolment; a charge of a once head stands for it.
  * Not the student's other enrolments' charges, so another year's once-a-year fee never stops this year's.
  */
@@ -68,35 +68,34 @@ final readonly class DuesInputs
     ) {}
 
     /**
-     * The inputs of $enrolment's fee enrolment $fees. With $lock, the year's calendar rows are held FOR SHARE until
-     * the transaction ends (GenerateDues), so none moves before its charge points at it.
+     * The inputs of each of $enrolments (their academic years loaded), by enrolment id: from its fee enrolment, or,
+     * with none yet, from the defaults EnsureFeeEnrolment would make (null when its year has no fee calendar yet).
+     * All null before fees are started. A plain read.
+     *
+     * @param  Collection<int, Enrolment>  $enrolments
+     * @return array<string, self|null>
      */
-    public static function read(Enrolment $enrolment, FeeEnrolment $fees, bool $lock = false): self
+    public static function forMany(Collection $enrolments, DuesContext $context): array
     {
-        $plans = array_values(FeeEnrolmentPlan::query()->where('fee_enrolment_id', $fees->id)->orderBy('effective_from')->get()
-            ->map(fn (FeeEnrolmentPlan $row): PlanFrom => new PlanFrom($row->plan, $row->effective_from))->all());
-        $assigned = array_values(FeeEnrolmentHead::query()->where('fee_enrolment_id', $fees->id)->get()
-            ->map(fn (FeeEnrolmentHead $row): AssignedHead => new AssignedHead($row->fee_head_id, $row->from_month, $row->to_month))->all());
+        $fees = [];
+        foreach (FeeEnrolment::query()->whereIn('enrolment_id', $enrolments->modelKeys())->get() as $fe) {
+            $fees[$fe->enrolment_id] = $fe;
+        }
 
-        return self::make($enrolment, new FeeEnrolmentFacts($fees->billing_from, $fees->billing_to, $fees->period_kind), $plans, $assigned, $lock);
+        return self::build($enrolments, $fees, $context, null, $context->startMonth());
     }
 
     /**
-     * The inputs of $enrolment with the fee enrolment EnsureFeeEnrolment would make for it (its default billing
-     * period, on the default plan from its first month), or null when its year has no fee calendar yet or fees are
-     * not started. Reads only.
+     * The inputs of $enrolment's fee enrolment $fees, read under GenerateDues' locks: the year's calendar rows FOR
+     * SHARE until the transaction ends (so none moves before its charge points at it), and the start month as
+     * committed now.
      */
-    public static function forDefaults(Enrolment $enrolment): ?self
+    public static function read(Enrolment $enrolment, FeeEnrolment $fees, DuesContext $context): self
     {
-        $feeMonths = FeeMonths::forYear($enrolment->academicYear);
-        $start = app(Settings::class)->dateOrNull(FeesStartState::START_MONTH);
-        if ($feeMonths === [] || $start === null) {
-            return null;
-        }
-        $period = FeeEnrolmentMonths::of($enrolment, $feeMonths, $start)->defaultPeriod();
-        $plan = new PlanFrom(FeePlan::from(app(Settings::class)->string('fees.default_plan')), $period['from']);
+        $start = app(Settings::class)->fresh(FeesStartState::START_MONTH)->dateOrNull(FeesStartState::START_MONTH);
 
-        return self::make($enrolment, new FeeEnrolmentFacts($period['from'], $period['to'], $period['kind']), [$plan], [], false);
+        return self::build(new Collection([$enrolment]), [$enrolment->id => $fees], $context, DuesContext::calendarRows($enrolment->academic_year_id, lock: true), $start)[$enrolment->id]
+            ?? throw new LogicException('A fee enrolment exists, so fees are started.');
     }
 
     /**
@@ -104,80 +103,133 @@ final readonly class DuesInputs
      *
      * @return list<ExpectedCharge>
      */
-    public function charges(CarbonImmutable $asOf, ?CarbonImmutable $earliestOpenDate): array
+    public function charges(CarbonImmutable $asOf): array
     {
         $heads = array_values(array_map(fn (FeeHead $head): HeadFacts => new HeadFacts($head->id, $head->basis, $head->applies_to), $this->heads));
 
-        return ExpectedCharges::for($this->enrolment, $this->fees, $this->plans, $this->assigned, $heads, $this->prices, $this->calendar, $this->existing, $this->start, $asOf, $earliestOpenDate, $this->rounding);
-    }
-
-    /** The calendar row $instalmentId of the inputs. */
-    public function instalment(string $instalmentId): InstalmentFacts
-    {
-        foreach ($this->calendar as $row) {
-            if ($row->id === $instalmentId) {
-                return $row;
-            }
-        }
-
-        throw new LogicException("No calendar row {$instalmentId} in the inputs.");
+        return ExpectedCharges::for($this->enrolment, $this->fees, $this->plans, $this->assigned, $heads, $this->prices, $this->calendar, $this->existing, $this->start, $asOf, $this->rounding);
     }
 
     /**
-     * @param  list<PlanFrom>  $plans
-     * @param  list<AssignedHead>  $assigned
+     * @param  Collection<int, Enrolment>  $enrolments
+     * @param  array<string, FeeEnrolment>  $fees  by enrolment id
+     * @param  list<InstalmentFacts>|null  $calendar  the one enrolment's calendar as read under the lock, or null for the context's
+     * @return array<string, self|null>
      */
-    private static function make(Enrolment $enrolment, FeeEnrolmentFacts $fees, array $plans, array $assigned, bool $lock): self
+    private static function build(Collection $enrolments, array $fees, DuesContext $context, ?array $calendar, ?CarbonImmutable $start): array
     {
-        $settings = app(Settings::class);
-        $start = $settings->fresh(FeesStartState::START_MONTH)->dateOrNull(FeesStartState::START_MONTH) ?? throw new LogicException('Fees are not started, so nothing is generated.');
+        if ($start === null) {
+            $none = [];
+            foreach ($enrolments as $enrolment) {
+                $none[$enrolment->id] = null;
+            }
 
-        $calendar = array_values(FeePlanInstalment::query()->where('academic_year_id', $enrolment->academic_year_id)->orderBy('plan')->orderBy('seq')
-            ->when($lock, fn (Builder $query) => $query->sharedLock())->get()
-            ->map(fn (FeePlanInstalment $row): InstalmentFacts => new InstalmentFacts($row->id, $row->plan, $row->covers_from, $row->covers_to, $row->issue_on, $row->due_on))
-            ->all());
+            return $none;
+        }
+        $feeIds = array_map(fn (FeeEnrolment $fe): string => $fe->id, array_values($fees));
+        $plans = FeeEnrolmentPlan::query()->whereIn('fee_enrolment_id', $feeIds)->orderBy('effective_from')->get()->groupBy('fee_enrolment_id');
+        $assigned = FeeEnrolmentHead::query()->whereIn('fee_enrolment_id', $feeIds)->get()->groupBy('fee_enrolment_id');
+        $existing = self::existing($enrolments);
+        $first = self::firstEnrolments($enrolments, $context);
+        $feesStart = new FeesStart($start, $context->lateIssueDueDays());
 
-        $heads = [];
-        foreach (FeeHead::query()->live()->orderBy('position')->orderBy('code')->get() as $head) {
-            $heads[$head->id] = $head;
+        $inputs = [];
+        foreach ($enrolments as $enrolment) {
+            $fe = $fees[$enrolment->id] ?? null;
+            if ($fe !== null) {
+                $facts = new FeeEnrolmentFacts($fe->billing_from, $fe->billing_to, $fe->period_kind);
+                $planRows = array_values(($plans[$fe->id] ?? new Collection)->map(fn (FeeEnrolmentPlan $row): PlanFrom => new PlanFrom($row->plan, $row->effective_from))->all());
+                $heads = array_values(($assigned[$fe->id] ?? new Collection)->map(fn (FeeEnrolmentHead $row): AssignedHead => new AssignedHead($row->fee_head_id, $row->from_month, $row->to_month))->all());
+            } else {
+                $feeMonths = $context->feeMonths($enrolment->academicYear);
+                if ($feeMonths === []) {
+                    $inputs[$enrolment->id] = null;
+
+                    continue;
+                }
+                $period = FeeEnrolmentMonths::of($enrolment, $feeMonths, $start)->defaultPeriod();
+                $facts = new FeeEnrolmentFacts($period['from'], $period['to'], $period['kind']);
+                $planRows = [new PlanFrom($context->defaultPlan(), $period['from'])];
+                $heads = [];
+            }
+
+            $inputs[$enrolment->id] = new self(
+                self::facts($enrolment, $first[$enrolment->id] ?? true),
+                $facts,
+                $planRows,
+                $heads,
+                $context->heads(),
+                $context->prices($enrolment->academic_year_id),
+                $calendar ?? $context->calendar($enrolment->academic_year_id),
+                $existing[$enrolment->id] ?? [],
+                $feesStart,
+                $context->rounding(),
+            );
         }
 
-        $admissionHeads = FeeHead::query()->where('basis', FeeBasis::OnceOnAdmission)->select('id');
-        $existing = array_values(FeeCharge::query()
-            ->where(fn (Builder $query) => $query->where('enrolment_id', $enrolment->id)
-                ->orWhere(fn (Builder $query) => $query->where('student_id', $enrolment->student_id)->whereIn('fee_head_id', $admissionHeads)))
-            ->get(['fee_head_id', 'covers_from', 'covers_to'])
-            ->map(fn (FeeCharge $charge): ExistingCharge => new ExistingCharge($charge->fee_head_id, $charge->covers_from, $charge->covers_to))
-            ->all());
-
-        return new self(
-            self::facts($enrolment),
-            $fees,
-            $plans,
-            $assigned,
-            $heads,
-            SchedulePrices::forYear($enrolment->academic_year_id),
-            $calendar,
-            $existing,
-            new FeesStart($start, $settings->int('fees.late_issue_due_days')),
-            RoundingMode::from($settings->string('fees.rounding')),
-        );
+        return $inputs;
     }
 
-    /** The enrolment as the calculation reads it; its first enrolment when no earlier year of the student's is kept. */
-    private static function facts(Enrolment $enrolment): EnrolmentFacts
+    /**
+     * The existing charges of each enrolment: its own, and its student's under a head charged on admission.
+     *
+     * @param  Collection<int, Enrolment>  $enrolments
+     * @return array<string, list<ExistingCharge>>
+     */
+    private static function existing(Collection $enrolments): array
     {
-        $earlier = Enrolment::query()->where('student_id', $enrolment->student_id)->whereKeyNot($enrolment->id)
-            ->where('status', '!=', EnrolmentStatus::Void)
-            ->whereHas('academicYear', fn (Builder $query) => $query->where('starts_on', '<', $enrolment->academicYear->starts_on->toDateString()))
-            ->exists();
+        $studentIds = array_values(array_unique($enrolments->map(fn (Enrolment $enrolment): string => $enrolment->student_id)->all()));
+        $admissionHeads = FeeHead::query()->where('basis', FeeBasis::OnceOnAdmission)->select('id');
+        $charges = FeeCharge::query()
+            ->where(fn (Builder $query) => $query->whereIn('enrolment_id', $enrolments->modelKeys())
+                ->orWhere(fn (Builder $query) => $query->whereIn('student_id', $studentIds)->whereIn('fee_head_id', $admissionHeads)))
+            ->with('head:id,basis')
+            ->get(['id', 'enrolment_id', 'student_id', 'fee_head_id', 'covers_from', 'covers_to']);
 
+        $own = $charges->groupBy('enrolment_id');
+        $admission = $charges->filter(fn (FeeCharge $charge): bool => $charge->head->basis === FeeBasis::OnceOnAdmission)->groupBy('student_id');
+        $existing = [];
+        foreach ($enrolments as $enrolment) {
+            $theirs = ($own[$enrolment->id] ?? new Collection)->concat(($admission[$enrolment->student_id] ?? new Collection)->where('enrolment_id', '!=', $enrolment->id));
+            $existing[$enrolment->id] = array_values($theirs->map(fn (FeeCharge $charge): ExistingCharge => new ExistingCharge($charge->fee_head_id, $charge->covers_from, $charge->covers_to))->all());
+        }
+
+        return $existing;
+    }
+
+    /**
+     * Whether each enrolment is its student's first at the school (no earlier year's enrolment that is not void);
+     * read only when a live head is charged on admission, the one rule it decides (D10).
+     *
+     * @param  Collection<int, Enrolment>  $enrolments
+     * @return array<string, bool>
+     */
+    private static function firstEnrolments(Collection $enrolments, DuesContext $context): array
+    {
+        if (! $context->hasAdmissionHead()) {
+            return [];
+        }
+
+        $all = Enrolment::query()->whereIn('student_id', $enrolments->pluck('student_id')->all())
+            ->where('status', '!=', EnrolmentStatus::Void)->with('academicYear:id,starts_on')->get(['id', 'student_id', 'academic_year_id']);
+        $first = [];
+        foreach ($enrolments as $enrolment) {
+            $starts = $enrolment->academicYear->starts_on->toDateString();
+            $first[$enrolment->id] = ! $all->contains(fn (Enrolment $other): bool => $other->student_id === $enrolment->student_id
+                && $other->id !== $enrolment->id && $other->academicYear->starts_on->toDateString() < $starts);
+        }
+
+        return $first;
+    }
+
+    private static function facts(Enrolment $enrolment, bool $isFirst): EnrolmentFacts
+    {
         return new EnrolmentFacts(
             $enrolment->status,
             CarbonImmutable::parse($enrolment->joined_on->toDateString()),
             $enrolment->left_on === null ? null : CarbonImmutable::parse($enrolment->left_on->toDateString()),
             $enrolment->class_id,
-            ! $earlier,
+            $isFirst,
         );
     }
 }
