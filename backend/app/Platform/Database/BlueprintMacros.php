@@ -596,6 +596,13 @@ final class BlueprintMacros
             $this->addCommand('dropCheckConstraint', ['constraint' => $name]);
         });
 
+        // Drops the constraint {table}_{$name} of any kind (an exclusion from noOverlappingDates, `{table}_no_overlap`):
+        // the same `alter table … drop constraint if exists` as dropCheckConstraint, under a name that says so.
+        Blueprint::macro('dropConstraint', function (string $name): void {
+            /** @var Blueprint $this */
+            $this->addCommand('dropCheckConstraint', ['constraint' => $name]);
+        });
+
         // Rows of one school (and of the same $keys, when given; of those meeting $where, when given) may not have
         // overlapping [start, end] dates.
         Blueprint::macro('noOverlappingDates', function (string $start, string $end, array $keys = [], ?string $where = null): void {

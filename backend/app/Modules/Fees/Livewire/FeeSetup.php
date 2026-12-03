@@ -331,6 +331,9 @@ class FeeSetup extends Component
     private static function concessions(array $rows, CarbonImmutable $month): array
     {
         $ids = array_values(array_filter(array_map(fn (array $row): ?string => $row['fees']->feeEnrolmentId, $rows)));
+        if ($ids === []) {
+            return [];
+        }
         $labels = [];
         $found = FeeConcession::query()->whereIn('fee_enrolment_id', $ids)->whereIn('status', [ConcessionStatus::Submitted, ConcessionStatus::Approved])
             ->where(fn ($query) => $query->whereNull('to_month')->orWhere('to_month', '>=', $month->toDateString()))

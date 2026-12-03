@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use App\Modules\Fees\Actions\EndConcession;
+use App\Modules\Fees\Actions\RejectConcession;
 use App\Modules\Fees\Actions\SetFeePlan;
 use App\Modules\Fees\FeePlan;
 use App\Modules\Fees\Livewire\FeeSetup;
@@ -23,6 +25,7 @@ use Livewire\Component;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
+use Tests\Support\FeeConcessions;
 use Tests\Support\FeeDues;
 use Tests\Support\FeeEnrolments;
 
@@ -226,4 +229,26 @@ it('says why a student was not charged, and offers "Generate now" only once the 
     Livewire::test(FeeSetup::class)->set('section', $section->id)->call('generateNow')
         ->assertSee(__('fees.setup.generated_nothing'))
         ->assertSee(trans_choice('fees.setup.generated_month_closed', 1, ['count' => 1]));
+});
+
+it('shows each student\'s concessions approved or waiting, and leaves out rejected and ended ones', function (): void {
+    ['school' => $school, 'accountant' => $accountant, 'section' => $section] = FeeDues::school();
+    $pema = FeeEnrolments::enrol($section, 'Pema');
+    $karma = FeeEnrolments::enrol($section, 'Karma');
+    $principal = FeeConcessions::userWith($school, Role::Principal);
+    ActsInSchool::signedIn($school, $accountant);
+    FeeConcessions::approve($school, FeeConcessions::propose($pema), $principal, $accountant);
+    FeeConcessions::propose($pema, fixedNgultrum: 2_000, type: 'Staff child');
+    $rejected = FeeConcessions::propose($karma, '0.5', type: 'Hardship');
+    $ended = FeeConcessions::approve($school, FeeConcessions::propose($karma, '0.1', type: 'Sibling'), $principal, $accountant);
+    ActsInSchool::signedIn($school, $principal);
+    app(RejectConcession::class)->handle($rejected, 'Not eligible this year');
+    ActsInSchool::signedIn($school, $accountant);
+    app(EndConcession::class)->handle($ended, CarbonImmutable::parse('2026-04-01'), 'Sibling left');
+
+    Livewire::test(FeeSetup::class)->set('section', $section->id)
+        ->assertSee('Scholarship, 25% of Tuition')
+        ->assertSee(__('fees.concessions.waiting_label', ['concession' => 'Staff child, Nu. 2,000.00 a month of Tuition']))
+        ->assertDontSee('Hardship, 50% of Tuition')
+        ->assertDontSee('Sibling, 10% of Tuition');
 });

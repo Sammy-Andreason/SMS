@@ -16,12 +16,12 @@ final class FeesPermission
     /** Who paid, what is due and overdue; the student fees page. */
     public const string STATUS_VIEW = 'fees.status.view';
 
+    /** Recording a payment (design 6.1, D33): the accountant's; never support's or a facilitator's (Review Focus 9). */
+    public const string PAYMENT_RECORD = 'fees.payment.record';
+
     /** Proposing a concession (design 6.1): the accountant's. */
     public const string CONCESSION_MANAGE = 'fees.concession.manage';
 
     /** Deciding a concession (design 6.3, D11): the principal's, never the maker's. */
     public const string CONCESSION_APPROVE = 'fees.concession.approve';
-
-    /** The approve permissions whose holders open the Fees approvals screen (plan N5); C10a and C10b list theirs. */
-    public const array APPROVE = [self::CONCESSION_APPROVE, 'fees.cancellation.approve', 'fees.writeoff.approve', 'fees.refund.approve'];
 }

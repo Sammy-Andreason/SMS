@@ -51,7 +51,8 @@ function expectEveryOperationDone(array $done, string $where): void
  * Runs $seed and checks the run's own floor: something taken, at least half of it done, every step done or refused,
  * and dues generation made charges (a run that only ever finds its months closed proves nothing of P1).
  *
- * @return array<string, int> what was done, by operation, and the concession adjustments the charges came with
+ * @return array<string, int> what was done, by operation, the concession adjustments the charges came with, and the
+ *                            payments for siblings and those that left money in advance
  */
 function moneyRun(int $seed, int $steps): array
 {
@@ -62,7 +63,7 @@ function moneyRun(int $seed, int $steps): array
         ->and($summary['done'] + $summary['refused'])->toBe($summary['taken'])
         ->and($summary['charges'])->toBeGreaterThanOrEqual(MONEY_CHARGES_FLOOR, "seed {$seed}: dues generation made too few charges");
 
-    return [...$summary['doneBy'], 'concession adjustments' => $summary['concessions']];
+    return [...$summary['doneBy'], 'concession adjustments' => $summary['concessions'], 'sibling payments' => $summary['siblingPayments'], 'payments with advance' => $summary['advancePayments']];
 }
 
 if (getenv('NIGHTLY') === '1') {
@@ -84,6 +85,9 @@ if (getenv('NIGHTLY') === '1') {
 
         expectEveryOperationDone($done, 'across the fixed seeds');
         // The concessions approved are written with later charges, and posted (P3), in some run at least.
-        expect($done['concession adjustments'] ?? 0)->toBeGreaterThan(0, 'no concession was written with a charge across the fixed seeds');
+        expect($done['concession adjustments'] ?? 0)->toBeGreaterThan(0, 'no concession was written with a charge across the fixed seeds')
+            // A payment for siblings, and one that left money in advance (so the advance tie-out had something to tie).
+            ->and($done['sibling payments'] ?? 0)->toBeGreaterThan(0, 'no payment for siblings across the fixed seeds')
+            ->and($done['payments with advance'] ?? 0)->toBeGreaterThan(0, 'no payment left money in advance across the fixed seeds');
     });
 }

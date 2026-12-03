@@ -1,7 +1,7 @@
 {{--
     One student's fees: per enrolment, newest year first, the billing period and what was agreed, the plan history
-    and the student's own heads (the defaults while no fee enrolment exists), and its charges with what is still owed.
-    Payments and the balance come with later tasks.
+    and the student's own heads (the defaults while no fee enrolment exists), and its charges with what is still owed;
+    then the student's payments, with what went to charges and what is held in advance. The balance comes with C12.
 --}}
 <div class="flex flex-col gap-5">
     <x-ui::page-header :eyebrow="__('fees.student.eyebrow')" :title="$name" :subtitle="__('people.students.admission_no_is', ['no' => $student->admission_no])">
@@ -97,4 +97,42 @@
             @endif
         </section>
     @endforeach
+
+    @if ($payments !== [])
+        <section class="ui-panel flex flex-col gap-3" aria-labelledby="student-fees-payments">
+            <h2 id="student-fees-payments" class="m-0 text-[18px]">{{ __('fees.student.payments') }}</h2>
+            <div class="overflow-x-auto">
+                <table class="ui-table">
+                    <thead>
+                        <tr>
+                            <th scope="col">{{ __('fees.student.receipt') }}</th>
+                            <th scope="col">{{ __('fees.student.received_on') }}</th>
+                            <th scope="col">{{ __('fees.student.method') }}</th>
+                            <th scope="col" class="text-right">{{ __('fees.student.paid') }}</th>
+                            <th scope="col" class="text-right">{{ __('fees.student.allocated') }}</th>
+                            <th scope="col" class="text-right">{{ __('fees.student.advance') }}</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach ($payments as $payment)
+                            <tr @class(['line-through text-muted' => $payment['voided']])>
+                                <td>
+                                    {{ $payment['receipt'] }}
+                                    @if ($payment['voided'])
+                                        <span class="ui-pill ui-pill-mute">{{ __('fees.student.voided') }}</span>
+                                    @endif
+                                </td>
+                                <td>{{ $payment['received'] }}</td>
+                                <td>{{ $payment['method'] }}@if ($payment['reference'] !== '') · {{ $payment['reference'] }}@endif</td>
+                                <td class="text-right tabular-nums">{{ $payment['paid'] }}</td>
+                                <td class="text-right tabular-nums">{{ $payment['allocated'] }}</td>
+                                <td class="text-right tabular-nums">{{ $payment['advance'] }}</td>
+                            </tr>
+                        @endforeach
+                    </tbody>
+                </table>
+            </div>
+            <p class="m-0 font-semibold">{{ __('fees.student.advance_total', ['total' => $advance]) }}</p>
+        </section>
+    @endif
 </div>

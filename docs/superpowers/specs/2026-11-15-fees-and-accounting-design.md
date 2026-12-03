@@ -710,14 +710,17 @@ A money document has two dates when they can differ: the **fact date** (`receive
 Every Action takes its locks in this order. Because the order is one, two Actions cannot deadlock.
 
 ```
-0. student            (FOR KEY SHARE, by a charge writer only: GenerateDues, the ad hoc charge, ChargeCreator, opening arrears; the charge's
+0. student            (FOR KEY SHARE, by a charge or payment writer only: GenerateDues, the ad hoc charge, ChargeCreator, opening arrears,
+                       RecordPayment and the opening credit (amended at C7a); the charge's or payment line's
                        foreign key takes it at the insert anyway, so it is taken first, in People's student-then-enrolment order; amended at C5b)
 1. enrolment          (FOR SHARE by GenerateDues; People's own Actions take it FOR UPDATE, with their year and placement locks, before they call the gate)
 2. (Fees takes no other lock on student, academic year or placement rows, so its order cannot cross People's)
 3. (EnrolmentChangeGate, called by People after its own locks, takes step 4 and then reads)
 4. fee_enrolment      (FOR UPDATE)      every fee_enrolment of each student in the Action, in id order; serialises all fee work for a student
 5. (no row locks on fee_charges or other insert-only tables: the app role has no UPDATE grant on them, so it cannot lock them; step 4 covers them)
-6. fee_payment / fee_payment_lines, bills, bank account row
+6. fee_payment       (FOR UPDATE)      a new payment's own row, and, for an Action that adds allocations to payments that already exist
+                                        (advance applied, a release), those payment rows in id order, before step 7: the line-usage trigger
+                                        locks the line's payment at each allocation (amended at C7a); bills, bank account row
 7. fiscal_period      (FOR SHARE; taken explicitly by Poster before numbering, and again by the journals trigger)
 8. document_counters  (FOR UPDATE)      held shortest
 9. ledger_account     (FOR SHARE; taken by the journal_lines trigger on each line's account, after the counter)

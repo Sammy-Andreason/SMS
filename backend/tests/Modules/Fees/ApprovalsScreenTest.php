@@ -2,8 +2,11 @@
 
 declare(strict_types=1);
 
+use App\Modules\Fees\Actions\SetFeePlan;
 use App\Modules\Fees\ConcessionStatus;
+use App\Modules\Fees\FeePlan;
 use App\Modules\Fees\Livewire\Approvals\Index as Approvals;
+use App\Modules\Fees\Livewire\Concessions\End as ConcessionEnd;
 use App\Modules\Fees\Livewire\Concessions\Form as ConcessionForm;
 use App\Modules\Fees\Livewire\Concessions\Index as Concessions;
 use App\Modules\Fees\Models\FeeConcession;
@@ -11,6 +14,7 @@ use App\Modules\Fees\Models\FeeConcessionType;
 use App\Platform\Approvals\ApprovalDecision;
 use App\Platform\Authorization\Role;
 use App\Platform\Settings\Models\SchoolModule;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Carbon;
 use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
@@ -112,4 +116,58 @@ it('proposes a concession from the screen and lists it with its status', functio
 
     Livewire::test(Concessions::class)->assertSee('Pema Dorji')->assertSee('Sibling, Nu. 1,500.00 a month of Tuition')
         ->assertSee('From April 2026')->assertSee(__('fees.concessions.status_submitted'));
+});
+
+it('ends an approved concession from the list, at one of its months or before it starts', function (): void {
+    ['school' => $school, 'accountant' => $accountant, 'section' => $section] = FeeDues::school();
+    $pema = FeeEnrolments::enrol($section, 'Pema');
+    $karma = FeeEnrolments::enrol($section, 'Karma');
+    $principal = FeeConcessions::userWith($school, Role::Principal);
+    ActsInSchool::signedIn($school, $accountant);
+    $scholarship = FeeConcessions::approve($school, FeeConcessions::propose($pema, from: '2026-04-01'), $principal, $accountant);
+    $mistake = FeeConcessions::approve($school, FeeConcessions::propose($karma, from: '2026-05-01'), $principal, $accountant);
+    $waiting = FeeConcessions::propose($karma, '0.5', type: 'Hardship');
+
+    // End is offered on an approved one only; it opens the end form.
+    Livewire::test(Concessions::class)->call('askRowAction', 'end', $scholarship->id)
+        ->assertRedirect(route('fees.concessions.end', ['school' => $school, 'concession' => $scholarship]));
+    Livewire::test(Concessions::class)->call('runRowAction', 'end', $waiting->id)->assertForbidden();
+
+    // Its own months only (March, before it starts, is not one), and a reason.
+    $form = Livewire::test(ConcessionEnd::class, ['concession' => $scholarship])
+        ->assertSee('April 2026')->assertSee('February 2027')->assertDontSee('March 2026')
+        ->set('lastMonth', '2026-03-01')->set('reason', 'Scholarship withdrawn');
+    $form->call('save')->assertHasErrors('lastMonth');
+    $form->set('lastMonth', '2026-06-01')->call('save');
+    $form->assertRedirect(route('fees.concessions', ['school' => $school]));
+    expect($scholarship->fresh()?->only(['status', 'to_month']))->toEqual(['status' => ConcessionStatus::Ended, 'to_month' => CarbonImmutable::parse('2026-06-01')]);
+
+    // Before it starts: ended, and listed as never applied.
+    $end = Livewire::test(ConcessionEnd::class, ['concession' => $mistake])->set('lastMonth', ConcessionEnd::BEFORE_START);
+    $end->call('save')->assertHasErrors('reason');
+    $end->set('reason', 'Approved by mistake')->call('save');
+    $end->assertHasNoErrors();
+    expect($mistake->fresh()?->to_month?->toDateString())->toBe('2026-04-01');
+    Livewire::test(Concessions::class)->assertSee(__('fees.concessions.never_applied'));
+
+    // One a charge already carries cannot be ended before it starts: the form leaves that choice out.
+    $applied = FeeConcessions::approve($school, FeeConcessions::propose($pema, '0.1', type: 'Sibling'), $principal, $accountant);
+    FeeDues::generate($pema, '2026-04-05');
+    Livewire::test(ConcessionEnd::class, ['concession' => $applied])->assertSee('April 2026')->assertDontSee(__('fees.concessions.before_start'));
+
+    // A waiting one has no form.
+    Livewire::test(ConcessionEnd::class, ['concession' => $waiting])->assertSee(__('fees.concessions.not_endable'))->assertDontSee(__('fees.concessions.last_month'));
+});
+
+it('says when a concession starts inside one of the student\'s instalments', function (): void {
+    ['school' => $school, 'accountant' => $accountant, 'section' => $section] = FeeDues::school();
+    $pema = FeeEnrolments::enrol($section, 'Pema');
+    ActsInSchool::signedIn($school, $accountant);
+    app(SetFeePlan::class)->handle($pema, FeePlan::HalfYearly, CarbonImmutable::parse('2026-03-01'));
+
+    // Half-yearly from March: an April start waits for September's instalment; a September start does not.
+    $form = Livewire::test(ConcessionForm::class)->set('enrolment', $pema->id)->set('fromMonth', '2026-04-01');
+    $form->assertSee(__('fees.concessions.mid_instalment', ['plan' => __('fees.plan.half_yearly'), 'start' => 'March 2026', 'month' => 'April 2026']));
+    $form->set('fromMonth', '2026-09-01')->assertDontSee(__('fees.concessions.mid_instalment', ['plan' => __('fees.plan.half_yearly'), 'start' => 'March 2026', 'month' => 'September 2026']))
+        ->assertDontSee('instalment runs from');
 });

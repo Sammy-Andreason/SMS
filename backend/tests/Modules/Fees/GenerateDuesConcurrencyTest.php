@@ -3,15 +3,20 @@
 declare(strict_types=1);
 
 use App\Modules\Fees\Actions\GenerateDues;
+use App\Modules\Fees\Actions\Input\PaymentLineInput;
+use App\Modules\Fees\Actions\Input\RecordPaymentInput;
+use App\Modules\Fees\Actions\RecordPayment;
 use App\Modules\Fees\FeeBasis;
 use App\Modules\Fees\FeePlan;
 use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeeEnrolment;
 use App\Modules\Fees\Models\FeeEnrolmentPlan;
 use App\Modules\Fees\Models\FeeHead;
+use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\Models\FeePlanInstalment;
 use App\Modules\Fees\Models\FeeScheduleLine;
 use App\Modules\Fees\Models\FeeScheduleVersion;
+use App\Modules\Fees\PaymentMethod;
 use App\Modules\Fees\ScheduleStatus;
 use App\Modules\Ledger\Actions\ApplyChartTemplate;
 use App\Modules\Ledger\Actions\CreateFiscalYear;
@@ -154,6 +159,54 @@ it('a run that meets another making the fee enrolment waits for it, then charges
 });
 
 /**
+ * The student's second fee enrolment, in the next year (2027), its row held FOR UPDATE by another process as every
+ * money Action holds all of a student's fee enrolments (design 5.5 step 4). Returns the holder.
+ */
+function holdTheOtherFeeEnrolment(School $school, Enrolment $enrolment, string $name): RaceHolder
+{
+    $next = AcademicYear::factory()->create(['name' => '2027', 'starts_on' => '2027-03-01', 'ends_on' => '2027-12-15']);
+    $other = Enrolment::factory()->create(['student_id' => $enrolment->student_id, 'academic_year_id' => $next->id, 'class_id' => $enrolment->class_id, 'joined_on' => '2027-03-01']);
+    $held = FeeEnrolment::factory()->create(['enrolment_id' => $other->id, 'billing_from' => '2027-03-01', 'billing_to' => '2028-02-29']);
+
+    return RaceHolder::start($name, <<<'PHP'
+        $pdo->prepare('select id from fee_enrolments where id = ? for update')->execute([$c['fee_enrolment']]);
+        echo 'holding';
+        PHP, ['school' => $school->id, 'fee_enrolment' => $held->id]);
+}
+
+it('a run for one enrolment waits while the student\'s other fee enrolment is held (two enrolments of one student)', function (): void {
+    generateRace(true, function (School $school, Enrolment $enrolment): void {
+        $holder = holdTheOtherFeeEnrolment($school, $enrolment, 'fees_generate_two_enrolments_holder');
+
+        $started = microtime(true);
+        $result = app(GenerateDues::class)->handle($enrolment->id, CarbonImmutable::parse('2026-03-01'));
+        $waited = microtime(true) - $started;
+
+        // Both of the student's fee enrolment rows are locked, not only this enrolment's: it waited, then charged.
+        expect($holder->output())->toBe('holding')
+            ->and($waited)->toBeGreaterThan(0.5)
+            ->and($result->charges)->toBe(1);
+    });
+});
+
+it('a payment waits while any of the student\'s fee enrolments is held', function (): void {
+    generateRace(true, function (School $school, Enrolment $enrolment): void {
+        $cash = DB::table('ledger_accounts')->where('code', '1010')->value('id');
+        $holder = holdTheOtherFeeEnrolment($school, $enrolment, 'fees_payment_two_enrolments_holder');
+
+        $started = microtime(true);
+        $payment = app(RecordPayment::class)->handle(new RecordPaymentInput((string) Str::uuid7(), CarbonImmutable::parse('2026-03-12'), PaymentMethod::Cash, is_string($cash) ? $cash : null, null, null, null,
+            [new PaymentLineInput($enrolment->student_id, Money::ngultrum(5_000))]));
+        $waited = microtime(true) - $started;
+
+        // It waited for the other side, then recorded: all of it advance (nothing was charged).
+        expect($holder->output())->toBe('holding')
+            ->and($waited)->toBeGreaterThan(0.5)
+            ->and(FeePayment::query()->whereKey($payment->id)->value('receipt_no'))->toBe('RCT-2026-000001');
+    });
+});
+
+/**
  * Removes what the race committed. A published version's lines are refused to any role (ScheduleTriggers), so the
  * owner removes them with that trigger off, in its own transaction; the charges, the journals and the rest go
  * through the owner's purge of insert-only tables.
@@ -165,6 +218,9 @@ function purgeGenerateRace(School $school): void
     $owner->transaction(function () use ($owner, $school): void {
         FactPurge::on($owner);
         $owner->select("select set_config('app.school_id', ?, true)", [$school->id]);
+        $owner->table('fee_allocations')->delete();
+        $owner->table('fee_payment_lines')->delete();
+        $owner->table('fee_payments')->delete();
         $owner->table('fee_charges')->delete();
         $owner->statement('alter table fee_schedule_lines disable trigger fee_schedule_lines_published');
         $owner->table('fee_schedule_lines')->delete();

@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\Fees\Livewire\Calendar;
+use App\Modules\Fees\Livewire\Concessions\End as ConcessionEnd;
 use App\Modules\Fees\Livewire\Concessions\Form as ConcessionForm;
 use App\Modules\Fees\Livewire\ConcessionTypes\Form as ConcessionTypeForm;
 use App\Modules\Fees\Livewire\FeeHeads\Form as FeeHeadForm;
@@ -171,6 +172,7 @@ it('refuses every row action of every kit table to a role that may only view the
             'Classes.restore' => 'school.class.manage',
             'ConcessionTypes.archive' => 'fees.setup.manage',
             'ConcessionTypes.restore' => 'fees.setup.manage',
+            'Concessions.end' => 'fees.concession.manage',
             'FeeHeads.archive' => 'fees.setup.manage',
             'FeeHeads.restore' => 'fees.setup.manage',
             'Sections.void' => 'school.class.manage',
@@ -229,6 +231,7 @@ it('refuses mount and save on every form screen without its permission', functio
     expect($checked)->toBe([
         Calendar::class => 'fees.setup.manage',
         ConcessionTypeForm::class => 'fees.setup.manage',
+        ConcessionEnd::class => 'fees.concession.manage',
         ConcessionForm::class => 'fees.concession.manage',
         FeeHeadForm::class => 'fees.setup.manage',
         Schedule::class => 'fees.setup.manage',

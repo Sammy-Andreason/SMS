@@ -37,8 +37,8 @@ use LogicException;
 
 /**
  * What dues generation reads for an enrolment (design 3.7, step 3), as ExpectedCharges takes it: the enrolment's
- * facts, its fee side, plan history, own heads and approved concessions (C6), the school's live heads, the year's published prices and fee
- * calendar, the charges that already exist, and the school's fee settings. The year and school parts come from the
+ * facts, its fee side, plan history, own heads and approved concessions (C6), the school's live heads, the year's
+ * published prices and fee calendar, the charges that already exist, and the school's fee settings. The year and school parts come from the
  * run's DuesContext; the per-enrolment parts are read for many enrolments at once (forMany: the nightly job's
  * shortcut and the close check, a plain read; an enrolment with no fee enrolment yet on the defaults
  * EnsureFeeEnrolment would make). GenerateDues reads one again under its locks (read: the calendar FOR SHARE, the
@@ -140,7 +140,7 @@ final readonly class DuesInputs
         $assigned = FeeEnrolmentHead::query()->whereIn('fee_enrolment_id', $feeIds)->get()->groupBy('fee_enrolment_id');
         // Approved, and so ended ones too, for the months they were in force (D13), oldest start first.
         $concessions = FeeConcession::query()->whereIn('fee_enrolment_id', $feeIds)->where('decision', ApprovalDecision::Approved)
-            ->with('type:id,name')->orderBy('from_month')->orderBy('id')->get()->groupBy('fee_enrolment_id');
+            ->orderBy('from_month')->orderBy('id')->get()->groupBy('fee_enrolment_id');
         $existing = self::existing($enrolments);
         $first = self::firstEnrolments($enrolments, $context);
         $feesStart = new FeesStart($start, $context->lateIssueDueDays());
@@ -148,11 +148,11 @@ final readonly class DuesInputs
         $inputs = [];
         foreach ($enrolments as $enrolment) {
             $fe = $fees[$enrolment->id] ?? null;
+            $approved = [];
             if ($fe !== null) {
                 $facts = new FeeEnrolmentFacts($fe->billing_from, $fe->billing_to, $fe->period_kind);
                 $planRows = array_values(($plans[$fe->id] ?? new Collection)->map(fn (FeeEnrolmentPlan $row): PlanFrom => new PlanFrom($row->plan, $row->effective_from))->all());
                 $heads = array_values(($assigned[$fe->id] ?? new Collection)->map(fn (FeeEnrolmentHead $row): AssignedHead => new AssignedHead($row->fee_head_id, $row->from_month, $row->to_month))->all());
-                $approved = [];
                 foreach ($concessions[$fe->id] ?? [] as $concession) {
                     $approved[$concession->id] = $concession;
                 }
@@ -167,7 +167,6 @@ final readonly class DuesInputs
                 $facts = new FeeEnrolmentFacts($period['from'], $period['to'], $period['kind']);
                 $planRows = [new PlanFrom($context->defaultPlan(), $period['from'])];
                 $heads = [];
-                $approved = [];
             }
 
             $inputs[$enrolment->id] = new self(

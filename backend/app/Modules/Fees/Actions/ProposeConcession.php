@@ -12,6 +12,7 @@ use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Models\FeeConcession;
 use App\Modules\Fees\Models\FeeConcessionType;
 use App\Modules\Fees\Models\FeeHead;
+use App\Modules\Fees\Support\DiscountRate;
 use App\Modules\People\Models\Enrolment;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Database\Transactions;
@@ -47,9 +48,6 @@ final readonly class ProposeConcession
 {
     use ChangesFeeEnrolment;
 
-    /** A concession's rate: above 0 and at most 1, of at most six places (numeric(9,6)). */
-    private const string RATE = '/^(?:0\.\d{1,6}|1(?:\.0{1,6})?)$/D';
-
     public function __construct(private CurrentSchool $current, private EnsureFeeEnrolment $ensure) {}
 
     public function handle(
@@ -68,7 +66,7 @@ final readonly class ProposeConcession
         $reason = FieldInput::requiredText($reason, new FieldError('reason', 'fees.concession.reason_required'));
         if ($method === ConcessionMethod::Percent) {
             $rate = trim((string) $rate);
-            if (preg_match(self::RATE, $rate) !== 1 || ! is_numeric($rate) || bccomp($rate, '0', 6) <= 0) {
+            if (! DiscountRate::isValid($rate, toOne: true) || bccomp($rate, '0', 6) <= 0) {
                 throw new FieldError('rate', 'fees.concession.rate_invalid');
             }
             $amount = null;

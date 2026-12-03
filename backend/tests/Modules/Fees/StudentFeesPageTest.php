@@ -18,6 +18,7 @@ use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
 use Tests\Support\FeeDues;
 use Tests\Support\FeeEnrolments;
+use Tests\Support\FeePayments;
 
 beforeEach(function (): void {
     Carbon::setTestNow('2026-11-15 10:00:00');
@@ -102,4 +103,18 @@ it('lists the student\'s charges with what is still owed', function (): void {
         ->assertSee(__('fees.student.charges'))
         ->assertSeeInOrder(['Tuition, March 2026', '1 Mar 2026', '10 Mar 2026', 'Nu. 14,000.00', 'Tuition, April 2026', '1 Apr 2026', '10 Apr 2026'])
         ->assertSee(__('fees.student.charges_total', ['total' => 'Nu. 28,000.00']));
+});
+
+it('lists the student\'s payments with what went to charges and what is held in advance', function (): void {
+    ['school' => $school, 'pema' => $pema, 'section' => $section] = FeePayments::school();
+    $karma = FeeEnrolments::enrol($section, 'Karma');
+    // One transfer for both children: Pema's part settles her March tuition and leaves Nu. 6,000 in advance.
+    FeePayments::record([[$pema->student_id, 20_000], [$karma->student_id, 3_000]]);
+
+    http()->get("/s/{$school->slug}/fees/students/{$pema->student_id}")->assertOk()
+        ->assertSee(__('fees.student.payments'))
+        ->assertSeeInOrder(['RCT-2026-000001', '12 Mar 2026', 'mBoB', 'MB-1001', 'Nu. 20,000.00', 'Nu. 14,000.00', 'Nu. 6,000.00'])
+        ->assertDontSee('Nu. 23,000.00')
+        ->assertSee(__('fees.student.advance_total', ['total' => 'Nu. 6,000.00']))
+        ->assertSee(__('fees.student.charges_total', ['total' => 'Nu. 0.00']));
 });

@@ -8,12 +8,15 @@ use App\Modules\Fees\Actions\CreateFeeCalendar;
 use App\Modules\Fees\Actions\PublishSchedule;
 use App\Modules\Fees\Actions\SwitchFeesOn;
 use App\Modules\Fees\Ledger\FeesSubledgerChecks;
+use App\Modules\Fees\Models\FeeAllocation;
 use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeeChargeAdjustment;
 use App\Modules\Fees\Models\FeeHead;
+use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\Models\FeeScheduleVersion;
 use App\Modules\Fees\Posting\ChargeIssued;
 use App\Modules\Fees\Posting\ConcessionApplied;
+use App\Modules\Fees\Posting\PaymentRecorded;
 use App\Modules\Ledger\Actions\ApplyChartTemplate;
 use App\Modules\Ledger\Actions\CreateFiscalYear;
 use App\Modules\Ledger\Contracts\BooksSetup;
@@ -75,6 +78,8 @@ final class MoneyProperty
 
     public string $cashAccountId = '';
 
+    public string $bankAccountId = '';
+
     /** @var list<FiscalPeriod> January to July 2027, the months the operations post into, close and reopen */
     public array $months = [];
 
@@ -101,6 +106,14 @@ final class MoneyProperty
     /** How many concession adjustments the charges the run has seen were made with. */
     public int $concessions = 0;
 
+    /** @var array<string, true> the payments the run has seen recorded, by id */
+    public array $payments = [];
+
+    /** How many of those were for two or more students (siblings), and how many left money in advance. */
+    public int $siblingPayments = 0;
+
+    public int $advancePayments = 0;
+
     public FixtureSubledger $subledger;
 
     private School $school;
@@ -120,7 +133,7 @@ final class MoneyProperty
      * none), done and refused, how many of each operation were done, and how many charges dues generation made and
      * how many concession adjustments came with them.
      *
-     * @return array{taken: int, done: int, refused: int, doneBy: array<string, int>, charges: int, concessions: int}
+     * @return array{taken: int, done: int, refused: int, doneBy: array<string, int>, charges: int, concessions: int, siblingPayments: int, advancePayments: int}
      */
     public static function run(int $seed, int $steps): array
     {
@@ -146,6 +159,7 @@ final class MoneyProperty
 
         $this->months = array_values(FiscalPeriod::query()->where('starts_on', '<=', '2027-07-01')->orderBy('starts_on')->get()->all());
         $this->cashAccountId = app(MoneyAccounts::class)->list(MoneyKind::Cash)[0]->id ?? throw new LogicException('The chart has no cash account.');
+        $this->bankAccountId = app(MoneyAccounts::class)->list(MoneyKind::Bank)[0]->id ?? throw new LogicException('The chart has no bank account.');
         $this->subledger = FixtureSubledger::install();
         foreach (range(1, 4) as $ignored) {
             $this->students[] = $student = (string) Str::uuid7();
@@ -198,10 +212,10 @@ final class MoneyProperty
         app()->instance(FeesSubledgerChecks::class, new FeesSubledgerChecks(new FixtureLessBalances(app(PartyBalances::class), $this), app(SchoolModules::class), app(BooksSetup::class)));
     }
 
-    /** @return array{taken: int, done: int, refused: int, doneBy: array<string, int>, charges: int, concessions: int} */
+    /** @return array{taken: int, done: int, refused: int, doneBy: array<string, int>, charges: int, concessions: int, siblingPayments: int, advancePayments: int} */
     private function steps(int $steps): array
     {
-        $summary = ['taken' => 0, 'done' => 0, 'refused' => 0, 'doneBy' => [], 'charges' => 0, 'concessions' => 0];
+        $summary = ['taken' => 0, 'done' => 0, 'refused' => 0, 'doneBy' => [], 'charges' => 0, 'concessions' => 0, 'siblingPayments' => 0, 'advancePayments' => 0];
         $operations = Operations::all();
         $weights = array_sum(array_map(fn (Operation $operation): int => $operation->weight, $operations));
         $trail = [];
@@ -251,6 +265,8 @@ final class MoneyProperty
 
         $summary['charges'] = count($this->charges);
         $summary['concessions'] = $this->concessions;
+        $summary['siblingPayments'] = $this->siblingPayments;
+        $summary['advancePayments'] = $this->advancePayments;
 
         return $summary;
     }
@@ -294,6 +310,9 @@ final class MoneyProperty
             DB::select('select counter_key, scope, next_value from document_counters order by counter_key, scope'),
             DB::select('select id from fee_charges order by id'),
             DB::select('select id from fee_charge_adjustments order by id'),
+            DB::select('select id, receipt_no from fee_payments order by id'),
+            DB::select('select id from fee_payment_lines order by id'),
+            DB::select('select id from fee_allocations order by id'),
         ]));
     }
 
@@ -361,6 +380,26 @@ final class MoneyProperty
                 $this->concessions++;
             }
         }
+    }
+
+    /**
+     * Records a payment (again, when replayed: then nothing is new): its P6 journal, and what it settled at receipt
+     * off what each of its students owes (the rest is their advance, which Fees' own check ties).
+     */
+    public function paid(FeePayment $payment): void
+    {
+        if (isset($this->payments[$payment->id])) {
+            return;
+        }
+        $this->payments[$payment->id] = true;
+        $this->expectedJournals[PaymentRecorded::SOURCE_TYPE." {$payment->id} ".PaymentRecorded::EVENT] = 1;
+        $allocated = 0;
+        foreach (FeeAllocation::query()->whereIn('fee_payment_line_id', $payment->lines()->select('id'))->with('line:id,student_id')->get() as $allocation) {
+            $this->subledger->owed[$allocation->line->student_id] -= $allocation->amount->chhetrum;
+            $allocated += $allocation->amount->chhetrum;
+        }
+        $this->siblingPayments += $payment->lines()->count() > 1 ? 1 : 0;
+        $this->advancePayments += $allocated < $payment->amount->chhetrum ? 1 : 0;
     }
 
     /** Records a document voided (again, when replayed or already voided: then nothing changes). */

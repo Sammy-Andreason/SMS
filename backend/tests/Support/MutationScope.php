@@ -50,6 +50,8 @@ final class MutationScope
             '--coverage-clover='.$clover,
             // Each worker runs the whole suite under coverage; the architecture tests' parse of every file outgrew
             // the CLI's 512 MB there at C6 (the plain runs stay well inside it), so the workers get what `analyse` has.
+            // One argument: paratest splits the option's value as a shell would (each quoted word is one argument to
+            // the worker's PHP), and bin/mutate.php quotes the whole option once more for passthru().
             "--passthru-php='-d' 'memory_limit=1G'",
         ];
     }

@@ -46,10 +46,11 @@ Route::prefix('fees')->name('fees.')->middleware(['can:fees.status.view', 'modul
     Route::livewire('/students/{student}', StudentFees::class)->name('students.show');
 });
 
-// Concessions (design 7.1, D11): the list with status, and the propose form (fees.concession.manage).
+// Concessions (design 7.1, D11): the list with status, the propose form and the end form (fees.concession.manage).
 Route::prefix('fees')->name('fees.')->middleware(['can:fees.concession.manage', 'module:fees'])->group(function (): void {
     Route::livewire('/concessions', Concessions\Index::class)->name('concessions');
     Route::livewire('/concessions/create', Concessions\Form::class)->name('concessions.create');
+    Route::livewire('/concessions/{concession}/end', Concessions\End::class)->name('concessions.end');
 });
 
 // The Fees approvals screen (plan N5): what waits for this user's decision. Every fee approve permission is the

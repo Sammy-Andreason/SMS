@@ -13,6 +13,7 @@ use App\Modules\Fees\Models\FeeEnrolment;
 use App\Modules\Fees\Models\FeeEnrolmentHead;
 use App\Modules\Fees\Models\FeeEnrolmentPlan;
 use App\Modules\Fees\Models\FeeHead;
+use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\Models\FeePlanInstalment;
 use App\Modules\Fees\Models\FeeScheduleLine;
 use App\Modules\Fees\Models\FeeSchedulePlanTerm;
@@ -31,8 +32,8 @@ class FeesServiceProvider extends ServiceProvider
     {
         // A fee head's income and concession accounts are in use: the ledger never archives them (ArchiveAccount).
         $this->app->tag([FeesAccountUsage::class], ChartAccounts::USAGE_TAG);
-        // Receivable per student ties to the outstanding charges (ledger:verify), and a month with charges still to
-        // generate is not closed.
+        // Receivable per student ties to the outstanding charges and advance to the unallocated payment money
+        // (ledger:verify), and a month with charges still to generate is not closed.
         $this->app->tag([FeesSubledgerChecks::class], SubledgerChecks::TAG);
         $this->app->tag([FeesCloseChecks::class], CloseChecks::TAG);
     }
@@ -57,6 +58,7 @@ class FeesServiceProvider extends ServiceProvider
             'fees.enrolment_plan' => FeeEnrolmentPlan::class,
             'fees.enrolment_head' => FeeEnrolmentHead::class,
             'fees.concession' => FeeConcession::class,
+            'fees.payment' => FeePayment::class,
         ]);
     }
 }

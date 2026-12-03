@@ -24,9 +24,7 @@ use App\Platform\Database\ConstraintMode;
 use App\Platform\Database\Transactions;
 use App\Platform\Database\Violation;
 use App\Platform\Money\Money;
-use App\Platform\Numbering\NumberFormat;
 use App\Platform\Numbering\Numbering;
-use App\Platform\Settings\Settings;
 use App\Platform\Tenancy\SchoolClock;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\QueryException;
@@ -52,7 +50,6 @@ final readonly class LedgerPoster implements Poster
         private ChartAccounts $chart,
         private Periods $periods,
         private Numbering $numbering,
-        private Settings $settings,
         private SchoolClock $clock,
         private BooksSetup $books,
     ) {}
@@ -157,11 +154,11 @@ final readonly class LedgerPoster implements Poster
         }
 
         $year = $period->fiscalYear->name;
-        $seq = $this->numbering->next('journal', $year);
+        $number = $this->numbering->formatted('journal', 'ledger.journal.format', $year);
 
         $journal = $this->insert([
-            'journal_no' => NumberFormat::apply($this->settings->string('ledger.journal.format'), $seq, ['FY' => $year]),
-            'journal_seq' => $seq,
+            'journal_no' => $number->number,
+            'journal_seq' => $number->sequence,
             'entry_date' => $request->entryDate->toDateString(),
             'fiscal_year_id' => $period->fiscal_year_id,
             'fiscal_period_id' => $period->id,

@@ -6,10 +6,15 @@ namespace Tests\Support\Money;
 
 use App\Modules\Fees\Actions\ApproveConcession;
 use App\Modules\Fees\Actions\GenerateDues;
+use App\Modules\Fees\Actions\Input\PaymentLineInput;
+use App\Modules\Fees\Actions\Input\RecordPaymentInput;
 use App\Modules\Fees\Actions\ProposeConcession;
+use App\Modules\Fees\Actions\RecordPayment;
 use App\Modules\Fees\ConcessionMethod;
 use App\Modules\Fees\Models\FeeConcessionType;
 use App\Modules\Fees\Models\FeeHead;
+use App\Modules\Fees\PaymentMethod;
+use App\Modules\Fees\Queries\Outstanding;
 use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Actions\ReopenPeriod;
 use App\Modules\Ledger\Models\FiscalPeriod;
@@ -27,7 +32,7 @@ use Tests\Fixtures\Modules\FixturePosting\FixtureDocument;
  * picks from. Every Action that calls the Poster adds its operation here in the task that adds the Action
  * (PosterOperationsTest). The fixture module's post and reverse stay alongside the fee operations until C16, with
  * the ledger's own close and reopen and "replay the previous operation". C5b adds dues generation on a moving date,
- * C6 a concession proposed and approved.
+ * C6 a concession proposed and approved, C7a a payment recorded (one student, siblings, overpaid).
  */
 final class Operations
 {
@@ -46,6 +51,7 @@ final class Operations
             new Operation('reverse a document', ReverseFixtureDocument::class, 3, self::reverse(...)),
             new Operation('generate dues', GenerateDues::class, 4, self::generate(...)),
             new Operation('propose and approve a concession', ApproveConcession::class, 2, self::concession(...)),
+            new Operation('record a payment', RecordPayment::class, 3, self::payment(...)),
             new Operation('close a month', ClosePeriod::class, 1, self::close(...)),
             new Operation('reopen a month', ReopenPeriod::class, 1, self::reopen(...)),
             new Operation('replay the previous operation', null, 2, fn (MoneyProperty $run): ?Step => $run->last === null ? null
@@ -159,6 +165,40 @@ final class Operations
                 $run->signInPrincipal();
                 app(ApproveConcession::class)->handle($concession);
             }, ['from_month|fees.concession.overlaps', 'from_month|fees.enrolment.month_not_billed'], null);
+    }
+
+    /**
+     * A payment recorded by the accountant for the real school's students, made up as the step is picked (so a
+     * replay submits the same form again and must change nothing): for one student, part or all of what they owe;
+     * for two siblings at once, each part of it; or overpaid, what one owes and up to Nu. 20,000 more (advance). By
+     * mBoB into the bank, or in cash, on a day of the run's months up to today, each with its own journal number. Its
+     * day in a closed month is a valid refusal; every other outcome posts P6.
+     */
+    private static function payment(MoneyProperty $run): Step
+    {
+        $kind = $run->pick(['one student', 'siblings', 'overpaid']);
+        $students = array_map(fn ($enrolment): string => $enrolment->student_id, $run->enrolments);
+        $owed = Outstanding::perStudent();
+        $pay = fn (string $student, bool $over): int => $over
+            ? ($owed[$student]->chhetrum ?? 0) + $run->rng->getInt(1, 2_000_000)
+            : max(1, intdiv(($owed[$student]->chhetrum ?? 0) * $run->rng->getInt(1, 100), 100));
+        $lines = match ($kind) {
+            'siblings' => array_map(fn (string $student): PaymentLineInput => new PaymentLineInput($student, Money::chhetrum($pay($student, false))), [$students[0], $students[1]]),
+            default => [new PaymentLineInput($student = $run->pick($students), Money::chhetrum($pay($student, $kind === 'overpaid')))],
+        };
+        $cash = $run->rng->getInt(0, 3) === 0;
+        $today = CarbonImmutable::parse(app(SchoolClock::class)->today()->toDateString());
+        $on = $run->date();
+        $on = $on->greaterThan($today) ? $today : $on;
+        $id = (string) Str::uuid7();
+        $in = new RecordPaymentInput($id, $on, $cash ? PaymentMethod::Cash : PaymentMethod::Mbob, $cash ? $run->cashAccountId : $run->bankAccountId,
+            $cash ? null : 'MB-'.strtoupper(substr(str_replace('-', '', $id), -12)), null, null, $lines);
+
+        return new Step('record a payment', "{$kind} payment of ".Money::sum(array_map(fn (PaymentLineInput $line): Money => $line->amount, $lines))->format()." on {$on->toDateString()}",
+            function () use ($run, $in): void {
+                $run->signInAccountant();
+                $run->paid(app(RecordPayment::class)->handle($in));
+            }, [self::PERIOD_CLOSED], $run->monthOf($on));
     }
 
     /** A month of the year's first seven closed, by the accountant. */

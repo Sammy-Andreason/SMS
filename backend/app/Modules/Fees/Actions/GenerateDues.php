@@ -18,6 +18,7 @@ use App\Modules\Fees\Posting\ChargeIssued;
 use App\Modules\Fees\Posting\ConcessionApplied;
 use App\Modules\Fees\Queries\DuesContext;
 use App\Modules\Fees\Queries\DuesInputs;
+use App\Modules\Fees\Queries\FeeEnrolmentLocks;
 use App\Modules\Fees\Support\GenerateResult;
 use App\Modules\Fees\Support\MonthLabels;
 use App\Modules\Ledger\Contracts\Periods;
@@ -25,7 +26,6 @@ use App\Modules\Ledger\Contracts\Poster;
 use App\Modules\Ledger\Contracts\PostingRefused;
 use App\Modules\People\EnrolmentStatus;
 use App\Modules\People\Models\Enrolment;
-use App\Modules\People\Models\Student;
 use App\Platform\Database\Transactions;
 use App\Platform\Http\FieldError;
 use App\Platform\Money\Money;
@@ -79,16 +79,14 @@ final readonly class GenerateDues
         }
 
         return Transactions::run(function () use ($enrolmentId, $asOf, $context): GenerateResult {
-            $studentId = Enrolment::query()->whereKey($enrolmentId)->value('student_id');
-            Student::query()->whereKey($studentId)->lock('for key share')->first(['id']);
+            FeeEnrolmentLocks::students([Enrolment::query()->findOrFail($enrolmentId, ['id', 'student_id'])->student_id]);
             $enrolment = Enrolment::query()->with('academicYear')->sharedLock()->findOrFail($enrolmentId);
             if ($enrolment->status === EnrolmentStatus::Void) {
                 return GenerateResult::nothing();
             }
 
             $feeEnrolmentId = $this->ensure->handle($enrolment)->id;
-            $locked = FeeEnrolment::query()->whereIn('enrolment_id', Enrolment::query()->where('student_id', $enrolment->student_id)->select('id'))
-                ->orderBy('id')->lockForUpdate()->get();
+            $locked = FeeEnrolmentLocks::feeEnrolmentsOf([$enrolment->student_id]);
             $feeEnrolment = $locked->firstWhere('id', $feeEnrolmentId) ?? throw new LogicException('The fee enrolment just ensured is the student\'s.');
 
             $inputs = DuesInputs::read($enrolment, $feeEnrolment, $context);
@@ -107,7 +105,14 @@ final readonly class GenerateDues
                 $this->issue($enrolment, $inputs->heads[$expected->headId], $expected, $inputs);
             }
 
-            return GenerateResult::issued(count($charges), Money::sum(array_map(fn (ExpectedCharge $charge): Money => $charge->amount, $charges)));
+            $conceded = [];
+            foreach ($charges as $expected) {
+                foreach ($expected->concessions as $written) {
+                    $conceded[] = $written->amount;
+                }
+            }
+
+            return GenerateResult::issued(count($charges), Money::sum(array_map(fn (ExpectedCharge $charge): Money => $charge->amount, $charges)), Money::sum($conceded));
         });
     }
 
@@ -220,7 +225,8 @@ final readonly class GenerateDues
             'by_user_id' => $concession->decided_by_user_id ?? throw new LogicException('An approved concession has its approver.'),
         ]);
 
-        $description = (string) __('fees.concession.journal', ['type' => $concession->type->name, 'charge' => $charge->description]);
+        // The type is read here, for the few concessions applied, not with every concession the nightly scan reads.
+        $description = (string) __('fees.concession.journal', ['type' => $concession->loadMissing('type')->type->name, 'charge' => $charge->description]);
         $this->poster->post(ConcessionApplied::request($adjustment->id, $charge->student_id, $head->concession_account_id, $amount, $issuedOn, $description));
     }
 

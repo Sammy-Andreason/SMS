@@ -5,14 +5,11 @@ declare(strict_types=1);
 namespace App\Modules\Fees\Actions;
 
 use App\Modules\Fees\Actions\Concerns\DecidesConcession;
-use App\Modules\Fees\ConcessionStatus;
 use App\Modules\Fees\Models\FeeConcession;
 use App\Platform\Approvals\ApprovalDecision;
 use App\Platform\Approvals\ApprovalGuard;
 use App\Platform\Database\Transactions;
-use App\Platform\Http\FieldError;
 use App\Platform\Tenancy\CurrentSchool;
-use Illuminate\Support\Facades\Auth;
 
 /**
  * Approves a submitted concession (design 6.3, D11): by a holder of fees.concession.approve who is not its maker,
@@ -31,18 +28,6 @@ final readonly class ApproveConcession
     {
         $this->current->require();
 
-        return Transactions::run(function () use ($concession): FeeConcession {
-            $locked = self::lockConcession($concession, ConcessionStatus::Submitted, new FieldError('decision', 'fees.concession.not_submitted'));
-            $this->guard->assertMayDecide($locked);
-
-            $locked->forceFill([
-                'decided_by_user_id' => Auth::id(),
-                'decided_at' => now(),
-                'decision' => ApprovalDecision::Approved,
-                'status' => ConcessionStatus::Approved,
-            ])->save();
-
-            return $locked;
-        });
+        return Transactions::run(fn (): FeeConcession => self::decide($this->guard, $concession, ApprovalDecision::Approved));
     }
 }

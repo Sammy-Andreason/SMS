@@ -48,6 +48,9 @@ final class SourceFile
     /** @var array<string, list<self>> */
     private static array $cache = [];
 
+    /** @var array<string, self> one file per path for every cached() set, so each is parsed once in the run */
+    private static array $byPath = [];
+
     public function __construct(public readonly string $path, private readonly string $code) {}
 
     public static function snippet(string $path, string $code): self
@@ -98,14 +101,19 @@ final class SourceFile
     }
 
     /**
-     * `in()` memoised for the whole run, so the many rules parse each file once.
+     * `in()` memoised for the whole run, so the many rules parse each file once: the sets overlap (`app` and
+     * `app/Modules`), and share one file, with its parsed tree, per path. (A tree per set outgrew a 512 MB parallel
+     * worker at C7a.)
      *
      * @param  list<string>  $directories
      * @return list<self>
      */
     public static function cached(array $directories): array
     {
-        return self::$cache[implode('|', $directories)] ??= self::in($directories);
+        return self::$cache[implode('|', $directories)] ??= array_map(
+            fn (self $file): self => self::$byPath[$file->path] ??= $file,
+            self::in($directories),
+        );
     }
 
     public static function root(): string

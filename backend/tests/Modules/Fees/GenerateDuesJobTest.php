@@ -78,7 +78,7 @@ it('runs from 02:00 school time, once a day, for every enrolment not void, and a
         ->and(FeeDues::rows($karma))->toHaveCount(1)
         ->and(FeeDues::rows($void))->toBe([])
         ->and(duesEvents())->toEqual([[
-            'enrolments' => 2, 'run' => 2, 'charges' => 2, 'total' => 2_800_000, 'students' => 2, 'no_open_month' => 0, 'refused' => [], 'failed' => 0, 'as_of' => '2026-03-05',
+            'enrolments' => 2, 'run' => 2, 'charges' => 2, 'total' => 2_800_000, 'conceded' => 0, 'students' => 2, 'no_open_month' => 0, 'refused' => [], 'failed' => 0, 'as_of' => '2026-03-05',
         ]]);
 
     // Done for the day: at 03:00 it is not due again, and a run that was queued anyway returns at once.
@@ -174,7 +174,7 @@ it('audits an error outside the per-enrolment loop, throws it, and runs again th
     expect(fn () => GenerateDuesJob::dispatchSync())->toThrow(ValueError::class);
     expect(FeeDues::rows($pema))->toBe([])
         ->and(duesEvents(GenerateDuesJob::FAILED))->toEqual([[
-            'enrolments' => 1, 'run' => 0, 'charges' => 0, 'total' => 0, 'students' => 0, 'no_open_month' => 0, 'refused' => [], 'failed' => 0, 'as_of' => '2026-03-05', 'error' => ValueError::class,
+            'enrolments' => 1, 'run' => 0, 'charges' => 0, 'total' => 0, 'conceded' => 0, 'students' => 0, 'no_open_month' => 0, 'refused' => [], 'failed' => 0, 'as_of' => '2026-03-05', 'error' => ValueError::class,
         ]])
         ->and(duesEvents())->toBe([])
         ->and(GenerateDuesJob::$progress)->toBeNull()

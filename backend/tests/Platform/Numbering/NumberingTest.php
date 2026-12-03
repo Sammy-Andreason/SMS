@@ -43,6 +43,22 @@ it('gives several numbers in one transaction in sequence', function (): void {
     ])))->toBe([1, 2]);
 });
 
+it('gives the next number formatted with the school\'s pattern setting', function (): void {
+    $school = School::factory()->create();
+    $pattern = inSchool($school, fn (): string => app(Settings::class)->string('ledger.journal.format'));
+
+    $numbers = inSchool($school, fn (): array => DB::transaction(fn (): array => [
+        app(Numbering::class)->formatted('journal', 'ledger.journal.format', '2027'),
+        app(Numbering::class)->formatted('journal', 'ledger.journal.format', '2027'),
+    ]));
+
+    // The number taken, and the document number the pattern makes of it with the year's name as {FY}.
+    expect(array_map(fn ($n): array => [$n->sequence, $n->number], $numbers))->toBe([
+        [1, NumberFormat::apply($pattern, 1, ['FY' => '2027'])],
+        [2, NumberFormat::apply($pattern, 2, ['FY' => '2027'])],
+    ])->and($numbers[0]->number)->toContain('2027');
+});
+
 it('a rolled-back transaction consumes no number', function (): void {
     $school = School::factory()->create();
     $failing = fn (string $counterKey) => fn () => inSchool($school, fn () => DB::transaction(function () use ($counterKey): never {

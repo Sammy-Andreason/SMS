@@ -37,6 +37,8 @@ return [
 
     // D11.
     'concession_types' => ['Scholarship', 'Staff child', 'Sibling', 'Hardship'],
+    // D11: a concession is on Tuition unless another head is chosen (the propose form's default head, by code).
+    'concession_head' => 'TUI',
 
     'schedule' => [
         // D1, the owner's required default: tuition Nu. 14,000 a month (in chhetrum), the same for every class (a null

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Platform\Numbering;
 
 use App\Platform\Database\Transactions;
+use App\Platform\Settings\Settings;
 use App\Platform\Tenancy\CurrentSchool;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -33,7 +34,7 @@ final readonly class Numbering
         returning next_value - 1
         SQL;
 
-    public function __construct(private CurrentSchool $school) {}
+    public function __construct(private CurrentSchool $school, private Settings $settings) {}
 
     public function next(string $counterKey, string $scope): int
     {
@@ -46,5 +47,16 @@ final readonly class Numbering
         $number = DB::scalar(self::NEXT, [(string) Str::uuid7(), $this->school->require()->id, $counterKey, $scope]);
 
         return is_int($number) ? $number : throw new LogicException("The counter [{$counterKey}] for [{$scope}] gave no number.");
+    }
+
+    /**
+     * next() for $counterKey in $scope (a financial year's name), formatted with the pattern held in the setting
+     * $formatSettingKey ({FY} is $scope): the one recipe of every numbered document (journals, receipts, vouchers).
+     */
+    public function formatted(string $counterKey, string $formatSettingKey, string $scope): DocumentNumber
+    {
+        $sequence = $this->next($counterKey, $scope);
+
+        return new DocumentNumber($sequence, NumberFormat::apply($this->settings->string($formatSettingKey), $sequence, ['FY' => $scope]));
     }
 }

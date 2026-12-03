@@ -117,7 +117,8 @@ final class ExpectedCharges
             }
         }
 
-        return array_map(fn (ExpectedCharge $charge): ExpectedCharge => $charge->withConcessions($concessions, $rounding), $charges);
+        // With none approved (most enrolments), the charges as made; otherwise each with the ones in force for it.
+        return $concessions === [] ? $charges : array_map(fn (ExpectedCharge $charge): ExpectedCharge => $charge->withConcessions($concessions, $rounding), $charges);
     }
 
     /** @return list<CarbonImmutable> */

@@ -39,11 +39,7 @@ class Index extends Component
     protected function columns(): array
     {
         return [
-            Column::make('student', 'fees.approvals.student')
-                ->format(fn (FeeConcession $row): string => $row->feeEnrolment->enrolment->student->fullName()),
-            Column::make('concession', 'fees.approvals.what')->format(fn (FeeConcession $row): string => ConcessionLabel::of($row)),
-            Column::make('from_month', 'fees.concessions.months')->sortable()->format(fn (FeeConcession $row): string => ConcessionLabel::months($row)),
-            Column::make('reason', 'fees.concessions.reason'),
+            ...ConcessionLabel::columns(),
             Column::make('maker', 'fees.approvals.proposed_by')->format(fn (FeeConcession $row): string => $row->maker->display_name),
         ];
     }

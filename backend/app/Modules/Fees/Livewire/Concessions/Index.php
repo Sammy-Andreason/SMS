@@ -8,8 +8,10 @@ use App\Modules\Fees\ConcessionStatus;
 use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Models\FeeConcession;
 use App\Modules\Fees\Support\ConcessionLabel;
+use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Ui\Forms\RequiresPermission;
 use App\Platform\Ui\Table\Column;
+use App\Platform\Ui\Table\RowAction;
 use App\Platform\Ui\Table\SelectFilter;
 use App\Platform\Ui\Table\WithDataTable;
 use Illuminate\Contracts\View\View;
@@ -18,8 +20,8 @@ use Livewire\Attributes\Layout;
 use Livewire\Component;
 
 /**
- * `/fees/concessions` (design 7.1): every concession with its status, newest start first, and Propose
- * (fees.concession.manage). A concession is decided on the approvals screen, by the principal.
+ * `/fees/concessions` (design 7.1): every concession with its status, newest start first, Propose, and End on an
+ * approved one (fees.concession.manage). A concession is decided on the approvals screen, by the principal.
  */
 #[Layout('ui::layouts.school')]
 class Index extends Component
@@ -36,11 +38,7 @@ class Index extends Component
     protected function columns(): array
     {
         return [
-            Column::make('student', 'fees.approvals.student')
-                ->format(fn (FeeConcession $row): string => $row->feeEnrolment->enrolment->student->fullName()),
-            Column::make('concession', 'fees.approvals.what')->format(fn (FeeConcession $row): string => ConcessionLabel::of($row)),
-            Column::make('from_month', 'fees.concessions.months')->sortable()->format(fn (FeeConcession $row): string => ConcessionLabel::months($row)),
-            Column::make('reason', 'fees.concessions.reason'),
+            ...ConcessionLabel::columns(),
             Column::make('status', 'fees.concessions.status')
                 ->format(fn (FeeConcession $row): string => (string) __('fees.concessions.status_'.$row->status->value))
                 ->badge(fn (FeeConcession $row): string => match ($row->status) {
@@ -48,6 +46,22 @@ class Index extends Component
                     ConcessionStatus::Submitted, ConcessionStatus::Draft => 'warn',
                     ConcessionStatus::Rejected, ConcessionStatus::Ended => 'mute',
                 }),
+        ];
+    }
+
+    /**
+     * End, on an approved concession: opens its end form (a last month and a reason; EndConcession).
+     *
+     * @return list<RowAction>
+     */
+    protected function rowActions(): array
+    {
+        $school = app(CurrentSchool::class)->require();
+
+        return [
+            RowAction::make('end', 'fees.concessions.end')->permission(FeesPermission::CONCESSION_MANAGE)
+                ->visible(fn (FeeConcession $row): bool => $row->status === ConcessionStatus::Approved)
+                ->handle(fn (FeeConcession $row) => $this->redirectRoute('fees.concessions.end', ['school' => $school, 'concession' => $row])),
         ];
     }
 

@@ -4,12 +4,18 @@ declare(strict_types=1);
 
 namespace App\Modules\Fees\Queries;
 
+use App\Modules\Fees\Models\FeeEnrolment;
+use App\Modules\People\Models\Enrolment;
+use App\Modules\People\Models\Student;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 
 /**
- * The two locks a new fee enrolment is made under (transaction-scoped advisory locks, held to the caller's commit):
- * raw SQL, so they live here. Lock order: the school's settings (SaveSetting), then fees-start, then one
- * enrolment's creation, then fee_enrolments rows FOR UPDATE in id order.
+ * The locks of a student's fee work, in the plan's order, in one place (design 5.5): the students FOR KEY SHARE
+ * (students(): a charge or payment writer, ruling I7), the People enrolment FOR SHARE (the caller's), the two locks a
+ * new fee enrolment is made under (feesStart(), creation(): transaction-scoped advisory locks, raw SQL), then every
+ * fee enrolment of the students FOR UPDATE in id order (feeEnrolmentsOf(), step 4). An Action that adds allocations
+ * to payments that already exist locks those fee_payments rows next (step 6), before the period and any number.
  */
 final class FeeEnrolmentLocks
 {
@@ -28,5 +34,31 @@ final class FeeEnrolmentLocks
     public static function creation(string $enrolmentId): void
     {
         DB::select('select pg_advisory_xact_lock(hashtext(?))', ['fee_enrolment:'.$enrolmentId]);
+    }
+
+    /**
+     * $studentIds' rows FOR KEY SHARE, in id order (the foreign key of what the caller inserts takes it anyway;
+     * taken first, it is in People's student-then-enrolment order). Returns the ids found, in id order, so the
+     * caller can refuse one it does not see.
+     *
+     * @param  list<string>  $studentIds
+     * @return list<string>
+     */
+    public static function students(array $studentIds): array
+    {
+        return array_values(Student::query()->whereIn('id', $studentIds)->orderBy('id')->lock('for key share')->get(['id'])->map(fn (Student $student): string => $student->id)->all());
+    }
+
+    /**
+     * Every fee enrolment of $studentIds FOR UPDATE, in id order (design 5.5 step 4): it serialises all fee work for
+     * a student, whichever of their enrolments it is about.
+     *
+     * @param  list<string>  $studentIds
+     * @return Collection<int, FeeEnrolment>
+     */
+    public static function feeEnrolmentsOf(array $studentIds): Collection
+    {
+        return FeeEnrolment::query()->whereIn('enrolment_id', Enrolment::query()->whereIn('student_id', $studentIds)->select('id'))
+            ->orderBy('id')->lockForUpdate()->get();
     }
 }

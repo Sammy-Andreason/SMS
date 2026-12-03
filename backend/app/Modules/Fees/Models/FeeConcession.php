@@ -108,6 +108,12 @@ class FeeConcession extends Model implements Approvable
         return $this->belongsTo(User::class, 'submitted_by_user_id');
     }
 
+    /** Whether a charge carries it: an adjustment names it (reversed or not, it did apply). */
+    public function hasBeenApplied(): bool
+    {
+        return FeeChargeAdjustment::query()->where('fee_concession_id', $this->id)->exists();
+    }
+
     /** @return array<string, string> */
     protected function auditStatusVerbs(): array
     {

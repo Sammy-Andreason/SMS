@@ -17,8 +17,9 @@ use Illuminate\Support\Facades\DB;
  * to what exists: 1 (debits equal credits, every journal balances), 2 (Fees receivable per student equals what the
  * fixture's subledger says is owed: FixtureSubledger, run by the verifier as a module's SubledgerChecks), 5 (the
  * journals per source type, document and event are the run's expected ones, and no other), 6 (no gap in journal numbers), 7 (no
- * journal posted into a month closed at the time); 8 (a replay changes nothing) is MoneyProperty's. 3 and 4
- * (advance, payables) arrive with the Actions that post them.
+ * journal posted into a month closed at the time); 3 (Fees received in advance per student equals their unallocated
+ * payment money: Fees' own check, run by the verifier, C7a); 8 (a replay changes nothing) is MoneyProperty's. 4
+ * (payables) arrives with the Actions that post it.
  */
 final class LedgerChecker
 {

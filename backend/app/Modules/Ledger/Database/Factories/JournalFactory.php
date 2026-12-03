@@ -8,9 +8,8 @@ use App\Modules\Ledger\JournalKind;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\Models\Journal;
 use App\Platform\Money\Money;
-use App\Platform\Numbering\NumberFormat;
+use App\Platform\Numbering\DocumentNumber;
 use App\Platform\Numbering\Numbering;
-use App\Platform\Settings\Settings;
 use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -73,12 +72,9 @@ class JournalFactory extends Factory
     {
         return $this->state(function (array $attributes): array {
             $year = self::period($attributes['fiscal_period_id'])->fiscalYear->name;
-            $seq = DB::transaction(fn (): int => app(Numbering::class)->next('journal', $year));
+            $number = DB::transaction(fn (): DocumentNumber => app(Numbering::class)->formatted('journal', 'ledger.journal.format', $year));
 
-            return [
-                'journal_seq' => $seq,
-                'journal_no' => NumberFormat::apply(app(Settings::class)->string('ledger.journal.format'), $seq, ['FY' => $year]),
-            ];
+            return ['journal_seq' => $number->sequence, 'journal_no' => $number->number];
         });
     }
 
