@@ -37,7 +37,10 @@ function moneySeeds(): array
     // together with the rest); 15, 16 and 13 do every operation and count together (checked over 30 candidates, run
     // in this order: a seed's run is not quite the same after another in the same process), and seed 1 stays for
     // its own sequence.
-    return ['seed 1' => [1, 80], 'seed 15' => [15, 80], 'seed 16' => [16, 80], 'seed 13' => [13, 80]];
+    // At C11 fix round 1 the leaver operations joined (leave, settle, come back, re-issue), and at fix round 3 an ad hoc
+    // charge written with a concession: every seed's sequence changed. 2, 14, 17 and 1 do every operation and count
+    // together (checked over seeds 1 to 17, in time-capped runs; 14 is the one that re-issues).
+    return ['seed 2' => [2, 80], 'seed 14' => [14, 80], 'seed 17' => [17, 80], 'seed 1' => [1, 80]];
 }
 
 /**

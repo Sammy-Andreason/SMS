@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 use App\Modules\Fees\Actions\ApplyAdvance;
 use App\Modules\Fees\Actions\Input\PaymentLineInput;
+use App\Modules\Fees\Actions\RejectRefund;
 use App\Modules\Fees\Actions\VoidPayment;
 use App\Modules\Fees\Models\FeeAllocation;
 use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeePayment;
+use App\Modules\Fees\Models\FeePaymentLine;
 use App\Modules\Fees\Posting\AdvanceApplied;
 use App\Modules\Fees\Queries\Outstanding;
 use App\Modules\Ledger\Actions\ClosePeriod;
@@ -17,16 +19,22 @@ use App\Modules\Ledger\Contracts\Poster;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\Models\JournalLine;
 use App\Modules\People\Models\Enrolment;
+use App\Platform\Authorization\Role;
 use App\Platform\Database\NotInTransaction;
+use App\Platform\Database\Transactions;
+use App\Platform\Identity\Models\User;
 use App\Platform\Money\Money;
+use App\Platform\Tenancy\Models\School;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Tests\Support\ActsInSchool;
+use Tests\Support\FeeConcessions;
 use Tests\Support\FeeDues;
 use Tests\Support\FeeEnrolments;
 use Tests\Support\FeePayments;
+use Tests\Support\FeeRefunds;
 use Tests\Support\LockOrder;
 
 /*
@@ -245,4 +253,58 @@ it('reads one student\'s advance and charges without summing the whole school, a
         // The held lines read once, before the payments are locked, and used under the locks.
         ->and(count(array_filter($sql, fn (string $statement): bool => str_contains($statement, 'as held'))))->toBe(1)
         ->and(aaApplied())->toHaveCount(1);
+});
+
+/**
+ * $students each charged March and paid Nu. 28,000 on one payment: Nu. 14,000 each in advance, all of it asked back
+ * (so April's dues run applies none), then the refunds rejected: advance and an open April charge each, for
+ * ApplyAdvance to use (C11). Returns the payment.
+ *
+ * @param  list<Enrolment>  $students
+ */
+function aaHeldBack(School $school, array $students, User $principal, User $back): FeePayment
+{
+    ActsInSchool::signedIn($school, $back);
+    foreach ($students as $enrolment) {
+        FeeDues::generate($enrolment, '2026-03-01');
+    }
+    $payment = FeePayments::record(array_map(fn (Enrolment $e): array => [$e->student_id, 28_000], $students));
+    $refunds = array_map(fn (FeePaymentLine $line) => FeeRefunds::request($line, 14_000), $payment->lines()->orderBy('id')->get()->all());
+    foreach ($students as $enrolment) {
+        FeeDues::generate($enrolment, '2026-04-01');
+    }
+    foreach ($refunds as $refund) {
+        FeeConcessions::decideAs($school, $principal, $back, fn () => app(RejectRefund::class)->handle($refund, 'Keep it for April'));
+    }
+
+    return $payment;
+}
+
+it('advance applied from a screen is the acting user\'s, not the clerk\'s who took the money (C11 carry 1)', function (): void {
+    ['school' => $school, 'accountant' => $clerk, 'pema' => $pema] = FeePayments::school();
+    $principal = FeeConcessions::userWith($school, Role::Principal);
+    $payment = aaHeldBack($school, [$pema], $principal, $clerk);
+    $other = ActsInSchool::userWithRole($school, Role::Accountant);
+    ActsInSchool::signedIn($school, $other);
+
+    expect(app(ApplyAdvance::class)->handle($pema->student_id, CarbonImmutable::parse('2026-11-15')))->toBe(1)
+        ->and(aaApplied())->toBe([['Tuition, April 2026', $payment->receipt_no, 'Nu. 14,000.00', '2026-11-15', $other->id]])
+        ->and(aaOwed($pema))->toBe(['Nu. 0.00', 'Nu. 0.00']);
+});
+
+it('applies advance for siblings sharing a payment one after another inside a caller\'s transaction', function (): void {
+    ['school' => $school, 'accountant' => $clerk, 'pema' => $pema, 'section' => $section] = FeePayments::school();
+    $karma = FeeEnrolments::enrol($section, 'Karma');
+    $principal = FeeConcessions::userWith($school, Role::Principal);
+    aaHeldBack($school, [$pema, $karma], $principal, $clerk);
+
+    // In bulk: each student's own call, in id order, the second while the first's locks are still held.
+    $ids = [$pema->student_id, $karma->student_id];
+    sort($ids);
+    $made = Transactions::run(fn (): array => array_map(fn (string $id): int => app(ApplyAdvance::class)->handle($id, CarbonImmutable::parse('2026-11-15')), $ids));
+
+    expect($made)->toBe([1, 1])
+        ->and(Outstanding::advancePerStudent())->toBe([])
+        ->and(aaOwed($pema))->toBe(['Nu. 0.00', 'Nu. 0.00'])
+        ->and(aaOwed($karma))->toBe(['Nu. 0.00', 'Nu. 0.00']);
 });

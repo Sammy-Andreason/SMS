@@ -7,6 +7,7 @@ namespace App\Modules\People;
 use App\Modules\People\Authorization\StaffNames;
 use App\Modules\People\Authorization\StaffRoles;
 use App\Modules\People\Console\ExpireStudentImportsCommand;
+use App\Modules\People\Contracts\EnrolmentChangeGate;
 use App\Modules\People\Models\Enrolment;
 use App\Modules\People\Models\EnrolmentPlacement;
 use App\Modules\People\Models\Guardian;
@@ -18,6 +19,7 @@ use App\Modules\People\Models\StudentEmergencyContact;
 use App\Modules\People\Models\StudentImport;
 use App\Modules\People\Models\StudentQuestionnaire;
 use App\Modules\People\Owner\CreateFirstAdmin;
+use App\Modules\People\Support\AllowEnrolmentChange;
 use App\Modules\People\Support\CidHasher;
 use App\Modules\People\Support\CountActiveStudents;
 use App\Modules\People\Support\FacilitatorsFromStaff;
@@ -46,6 +48,9 @@ class PeopleServiceProvider extends ServiceProvider
         $this->app->bind(FirstAdminCreator::class, CreateFirstAdmin::class);
         // The default SMS cap is a rate per active student (ruling R3).
         $this->app->bind(ActiveStudentCount::class, CountActiveStudents::class);
+        // Voiding an enrolment is allowed unless a module that hangs records on it binds its own gate (Fees does).
+        // bindIf: the modules register in directory order (ModuleRegistry), so Fees' binding comes first.
+        $this->app->bindIf(EnrolmentChangeGate::class, AllowEnrolmentChange::class);
 
         $this->commands([ExpireStudentImportsCommand::class]);
     }

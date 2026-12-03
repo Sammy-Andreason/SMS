@@ -143,9 +143,10 @@ class Index extends Component
             $this->stopAsking();
             session()->flash('status', __('fees.refunds.paid_now', ['voucher' => $refund->voucher_no, 'amount' => $refund->amount->format()]));
         } elseif ($this->refusedField === 'formError') {
-            // Not one of the dialog's fields: shown where the kit table shows a row action's refusal.
+            // Not one of the dialog's fields: shown where the kit table shows a row action's refusal, as the Action
+            // worded it (its placeholders filled; C10b re-review N1), not its bare key.
             $this->stopAsking();
-            $this->addError('rowAction', (string) __((string) $this->refusedKey));
+            $this->addError('rowAction', (string) $this->refusedMessage);
         }
     }
 

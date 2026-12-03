@@ -61,6 +61,8 @@ return [
         ['route' => 'fees.payments', 'labelKey' => 'fees.nav.payments', 'icon' => 'list', 'permission' => 'fees.status.view', 'active' => ['fees.payments', 'fees.payments.receipt']],
         // Refunds of advance and write-off requests, with their status (design 7.1, C10b).
         ['route' => 'fees.refunds', 'labelKey' => 'fees.nav.refunds', 'icon' => 'list', 'permission' => 'fees.refund.request', 'active' => ['fees.refunds', 'fees.refunds.*']],
+        // The Needs attention worklist (design 7.1, C11).
+        ['route' => 'fees.attention', 'labelKey' => 'fees.nav.attention', 'icon' => 'list', 'permission' => 'fees.charge.adjust', 'active' => ['fees.attention', 'fees.attention.*']],
         ['route' => 'fees.approvals', 'labelKey' => 'fees.nav.approvals', 'icon' => 'list', 'permission' => 'fees.concession.approve', 'active' => ['fees.approvals', 'fees.approvals.*']],
     ],
     // People's student page links the student's fees (plan note: People cannot import Fees).

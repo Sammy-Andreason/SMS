@@ -10,6 +10,7 @@ use App\Modules\Fees\ChargeSource;
 use App\Modules\Fees\FeePlan;
 use App\Modules\Fees\Livewire\StudentFees;
 use App\Modules\Fees\Models\FeeCharge;
+use App\Modules\Fees\Models\FeeChargeAdjustment;
 use App\Modules\Fees\Models\FeeEnrolment;
 use App\Modules\Fees\Models\FeeHead;
 use App\Modules\Fees\Queries\Outstanding;
@@ -235,4 +236,22 @@ it('offers no cancel by month for a charge part cancelled already', function ():
     $page->call('askCancel', $half->id);
     $page->assertSee(__('fees.cancel.confirm', ['charge' => $half->description, 'owed' => 'Nu. 83,000.00']));
     $page->assertDontSee('July 2026');
+});
+
+it('cancels an amount of a charge from the cancel dialog, also one part cancelled already (carry 3)', function (): void {
+    ['pema' => $pema] = FeeCancellations::school();
+    app(SetFeePlan::class)->handle($pema, FeePlan::HalfYearly, CarbonImmutable::parse('2026-03-01'));
+    $half = FeeCancellations::chargeFor($pema, '2026-03-01');
+    $student = Student::query()->findOrFail($pema->student_id);
+    app(CancelCharge::class)->handle($half, Money::ngultrum(1_000), null, 'Overcharged');
+
+    $page = Livewire::test(StudentFees::class, ['student' => $student]);
+    $page->call('askCancel', $half->id)->assertSeeHtml('cancelAmount');
+    // An amount and a month together are refused under the amount; text that is no amount, too.
+    $page->set('reason', 'Overcharged again')->set('cancelAmount', 'abc')->call('confirmCancel')->assertHasErrors(['cancelAmount']);
+    $page->set('cancelAmount', '90,000')->call('confirmCancel')->assertHasErrors(['cancelAmount']);
+    $page->set('cancelAmount', '2,000')->call('confirmCancel')->assertHasNoErrors();
+
+    expect(FeeChargeAdjustment::query()->where('fee_charge_id', $half->id)->orderBy('amount')->get()->map(fn (FeeChargeAdjustment $a): string => $a->amount->format())->all())
+        ->toBe(['Nu. 1,000.00', 'Nu. 2,000.00']);
 });

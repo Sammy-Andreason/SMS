@@ -205,6 +205,7 @@
             @if ($asked['months'] !== [])
                 <x-ui::field.select name="cancelFrom" :label="__('fees.cancel.from')" :options="$asked['months']" :placeholder="__('fees.cancel.whole')" :hint="__('fees.cancel.from_hint')" />
             @endif
+            <x-ui::field.money name="cancelAmount" :label="__('fees.cancel.amount')" :hint="__('fees.cancel.amount_hint')" />
             @error('formError')
                 <p class="ui-note ui-note-bad m-0" role="alert">{{ $message }}</p>
             @enderror

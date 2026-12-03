@@ -1,0 +1,111 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Fees\Actions;
+
+use App\Modules\Fees\Calculation\CalendarDay;
+use App\Modules\Fees\Calculation\LeaverSettlement;
+use App\Modules\Fees\FeesPermission;
+use App\Modules\Fees\Models\FeeCharge;
+use App\Modules\Fees\Models\FeeChargeAdjustment;
+use App\Modules\Fees\Models\FeeEnrolment;
+use App\Modules\Fees\Queries\ChargeState;
+use App\Modules\Fees\Queries\LeaverCharges;
+use App\Modules\Ledger\Contracts\Periods;
+use App\Modules\People\EnrolmentStatus;
+use App\Modules\People\Models\Enrolment;
+use App\Platform\Audit\AuditWriter;
+use App\Platform\Authorization\AccessContext;
+use App\Platform\Database\Transactions;
+use App\Platform\Http\FieldError;
+use App\Platform\Http\FieldInput;
+use App\Platform\Money\Money;
+use App\Platform\Tenancy\CurrentSchool;
+use App\Platform\Tenancy\SchoolClock;
+use Carbon\CarbonImmutable;
+
+/**
+ * Charges a re-admitted student again from the month they came back, $back (O14, design 4.3; T1: a cancelled month is
+ * never generated again, so it comes back by a reversing adjustment). fees.charge.adjust, with a reason.
+ *
+ * Every settlement's cancellation in force on the fee enrolment's charges that reaches $back or later
+ * (Queries\LeaverCharges::reissuable(): `leaving_from` set, review I3) is reversed, whole (ReverseAdjustment: the P4
+ * mirrored under `reversed`), today. Then each such charge is put as a return makes it (LeaverSettlement::reissue(),
+ * through CancelCharge::rework()): when the settlement began before $back, the months away (from its first month to
+ * the month before $back) are cancelled again by amount, marked as months away (`leaving_to`), so they are never owed
+ * again (ruling I4: the review's, made for the owner: no overbilling by default), and each concession is written again
+ * as it was issued on the charge, by share of what is kept (D13, review M9). That cancellation of the months away
+ * needs no request of its own: it is part of the cancellation the principal approved (when one was asked), never more
+ * than it and releasing nothing paid, so design 6.3's "part paid or past its issue month" is the approved request's,
+ * already met. `fees.leaver.reissued` (subject the fee enrolment). Returns how many cancellations were reversed.
+ *
+ * Refused: a blank reason (`reason`, `fees.reissue.reason_required`); $back not a first of month
+ * (`from_month`, `fees.reissue.month_invalid`); $back not the month the student came back, as worked out under the
+ * locks (LeaverCharges::returnMonth(), re-review N6: `from_month`, `fees.reissue.not_the_return`); the enrolment not active (`enrolment`, `fees.reissue.not_active`: the
+ * student is not back), read under the locks (review M3); nothing to re-issue from that month, found under the locks,
+ * so a second click re-issues nothing twice (`from_month`, `fees.reissue.nothing`).
+ *
+ * Lock order (design 5.5): CancelCharge::lockForSettlement() (the student FOR KEY SHARE, the People enrolment FOR
+ * SHARE, every fee enrolment FOR UPDATE), today's month, then the journal numbers. Nothing paid is released, so no
+ * payment row is locked.
+ */
+final readonly class ReissueCancelledMonths
+{
+    public const string AUDIT = 'fees.leaver.reissued';
+
+    public function __construct(
+        private CurrentSchool $current,
+        private SchoolClock $clock,
+        private Periods $periods,
+        private ReverseAdjustment $reverse,
+        private CancelCharge $cancel,
+        private AuditWriter $audit,
+    ) {}
+
+    public function handle(FeeEnrolment $fe, CarbonImmutable $back, string $reason): int
+    {
+        $this->current->require();
+        $userId = AccessContext::require(FeesPermission::CHARGE_ADJUST)->userId;
+        $reason = FieldInput::requiredText($reason, new FieldError('reason', 'fees.reissue.reason_required'));
+        $back = CalendarDay::of($back);
+        if ($back->day !== 1) {
+            throw new FieldError('from_month', 'fees.reissue.month_invalid');
+        }
+
+        return Transactions::run(function () use ($fe, $back, $reason, $userId): int {
+            $enrolment = CancelCharge::lockForSettlement(Enrolment::query()->findOrFail($fe->enrolment_id));
+            if ($enrolment->status !== EnrolmentStatus::Active) {
+                throw new FieldError('enrolment', 'fees.reissue.not_active');
+            }
+            // The month of return is worked out here, under the locks (re-review N6): a wrong month from the caller
+            // would cancel months away the student did not have.
+            $returned = LeaverCharges::returnMonth($enrolment->placements()->get(), LeaverCharges::leftOn($enrolment->id));
+            if ($returned === null || ! $returned->equalTo($back)) {
+                throw new FieldError('from_month', 'fees.reissue.not_the_return');
+            }
+            $marks = LeaverCharges::reissuable($enrolment->id, $back)->orderBy('fee_charge_adjustments.id')->get();
+            if ($marks->isEmpty()) {
+                throw new FieldError('from_month', 'fees.reissue.nothing');
+            }
+
+            $today = CalendarDay::of($this->clock->today());
+            $this->periods->lockOpen($today);
+            $this->reverse->all(array_values($marks->all()), $today, $reason, $userId);
+
+            $away = 0;
+            foreach (FeeCharge::query()->whereIn('id', $marks->pluck('fee_charge_id'))->with('head')->orderBy('covers_from')->orderBy('id')->get() as $charge) {
+                $first = $marks->where('fee_charge_id', $charge->id)->map(fn (FeeChargeAdjustment $mark): CarbonImmutable => CalendarDay::of($mark->leaving_from ?? $back))->min();
+                $awayFrom = $first instanceof CarbonImmutable && $first->lessThan($back) ? $first : null;
+                $steps = LeaverSettlement::reissue(ChargeState::facts($charge), ChargeState::issuedConcessions($charge), $awayFrom, $back);
+                $reversed = Money::sum($marks->where('fee_charge_id', $charge->id)->map(fn (FeeChargeAdjustment $mark): Money => $mark->amount)->values()->all());
+                $this->cancel->rework($charge, $steps, $reason, $userId, $awayFrom === null ? null : [$awayFrom, $back->subMonth()], $reversed);
+                $away += $awayFrom === null ? 0 : 1;
+            }
+
+            $this->audit->record(self::AUDIT, $fe, after: ['from_month' => $back->toDateString(), 'reversed' => $marks->count(), 'away' => $away], reason: $reason);
+
+            return $marks->count();
+        });
+    }
+}

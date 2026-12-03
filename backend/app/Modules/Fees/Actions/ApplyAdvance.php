@@ -15,6 +15,7 @@ use App\Modules\Fees\Queries\FeeEnrolmentLocks;
 use App\Modules\Fees\Queries\Outstanding;
 use App\Modules\Ledger\Contracts\Periods;
 use App\Modules\Ledger\Contracts\Poster;
+use App\Platform\Authorization\AccessContext;
 use App\Platform\Database\Transactions;
 use App\Platform\Money\Money;
 use App\Platform\Tenancy\CurrentSchool;
@@ -24,7 +25,8 @@ use Carbon\CarbonImmutable;
  * Advance applied (design 3.8, 4.4 P8; D16): the money a student holds in advance used for their open charges, as of
  * $on (a calendar day of the school). The lines holding it are taken oldest payment first, each settling the open
  * charges oldest due first (Allocator::applyAdvance); each allocation is inserted (`at_receipt` false, allocated on
- * $on, by the clerk who recorded the payment: a job has nobody signed in) and posted (P8, `fees.allocation`, its id,
+ * $on, by the user acting when there is one, a screen's or a dues run's in a request, C11 carry 1; else by the clerk
+ * who recorded the payment: a job has nobody signed in) and posted (P8, `fees.allocation`, its id,
  * `applied`) on $on. Only money the books hold by $on (a payment entered on or before it, not voided) and only
  * charges issued by then. Returns how many allocations it made; none when nothing is held or nothing is open.
  *
@@ -34,8 +36,9 @@ use Carbon\CarbonImmutable;
  * something to apply; with nothing held or nothing open the month is not asked. Under the fee enrolment locks the
  * held lines cannot change (every writer of a line's allocations, a void or a refund holds the student's fee
  * enrolments), so they are read once. GenerateDues calls lockHeld() before its own lockOpen and applyLocked() after
- * its charges (step 5); C11's Needs attention calls handle(). It checks no permission (a job runs it); a screen checks
- * its own.
+ * its charges (step 5); C11's Needs attention calls handle(), one student a call, each in its own transaction (or a
+ * savepoint of the caller's: handle() assumes neither a fresh transaction nor that no other student's locks are
+ * held, and a bulk caller goes in student id order). It checks no permission (a job runs it); a screen checks its own.
  */
 final readonly class ApplyAdvance
 {
@@ -106,6 +109,8 @@ final readonly class ApplyAdvance
 
         $lines = FeePaymentLine::query()->whereIn('id', array_column($applied, 'lineId'))->with('payment:id,recorded_by_user_id')->get()->keyBy('id');
         $charges = FeeCharge::query()->whereIn('id', array_column($applied, 'chargeId'))->get(['id', 'description'])->keyBy('id');
+        // The acting user, as the module's other Actions take it (AccessContext); a job has none (simplify #14).
+        $userId = AccessContext::current()?->userId;
         foreach ($applied as $part) {
             $allocation = FeeAllocation::query()->create([
                 'fee_payment_line_id' => $part['lineId'],
@@ -113,7 +118,7 @@ final readonly class ApplyAdvance
                 'amount' => $part['amount'],
                 'allocated_on' => $on->toDateString(),
                 'at_receipt' => false,
-                'by_user_id' => $lines[$part['lineId']]?->payment->recorded_by_user_id,
+                'by_user_id' => $userId ?? $lines[$part['lineId']]?->payment->recorded_by_user_id,
             ]);
             $description = (string) __('fees.advance.journal', ['charge' => $charges[$part['chargeId']]?->description]);
             $this->poster->post(AdvanceApplied::request($allocation->id, $studentId, $part['amount'], $on, $description));

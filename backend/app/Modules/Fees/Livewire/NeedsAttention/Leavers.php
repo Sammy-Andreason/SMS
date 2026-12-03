@@ -1,0 +1,59 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Fees\Livewire\NeedsAttention;
+
+use App\Modules\Fees\Actions\SettleLeaver;
+use App\Modules\Fees\FeesPermission;
+use App\Modules\Fees\Models\FeeEnrolment;
+use App\Platform\Ui\Forms\RequiresPermission;
+use App\Platform\Ui\Table\Column;
+use App\Platform\Ui\Table\RowAction;
+use App\Platform\Ui\Table\WithDataTable;
+use Illuminate\Contracts\View\View;
+use Illuminate\Database\Eloquent\Builder;
+use Livewire\Attributes\Layout;
+use Livewire\Component;
+
+/**
+ * `/fees/attention` (design 7.1, 4.3; C11): Needs attention, the leavers to settle: the fee enrolments of students
+ * who left with unpaid charges for months after the month they left (Queries\NeedsAttention::leavers()). Settle, with a
+ * reason (SettleLeaver: the unpaid later months cancelled, at once or for the principal; months paid stay).
+ */
+#[Layout('ui::layouts.school')]
+class Leavers extends Component
+{
+    use RequiresPermission, WithDataTable, WorklistTab;
+
+    /** @return Builder<FeeEnrolment> */
+    protected function query(): Builder
+    {
+        return FeeEnrolment::query()->whereIn('id', $this->leavers())->with('enrolment.student', 'enrolment.schoolClass');
+    }
+
+    /** @return list<Column> */
+    protected function columns(): array
+    {
+        return [
+            self::studentColumn(fn (FeeEnrolment $row): string => $row->enrolment->student->fullName(), fn (FeeEnrolment $row): string => $row->enrolment->student_id),
+            Column::make('class', 'fees.attention.class')->format(fn (FeeEnrolment $row): string => $row->enrolment->schoolClass->name ?? ''),
+            Column::make('left', 'fees.attention.left_on')->format(fn (FeeEnrolment $row): string => $row->enrolment->left_on?->translatedFormat(Column::DATE_FORMAT) ?? ''),
+        ];
+    }
+
+    /** @return list<RowAction> */
+    protected function rowActions(): array
+    {
+        return [
+            RowAction::make('settle', 'fees.attention.settle')->permission(FeesPermission::CHARGE_ADJUST)
+                ->confirm('fees.attention.settle_confirm', reason: true)->warning(fn (): string => (string) __('fees.attention.settle_warning'))
+                ->handle(fn (FeeEnrolment $row, ?string $reason) => $this->done('fees.attention.settled', ['count' => app(SettleLeaver::class)->handle($row, (string) $reason)])),
+        ];
+    }
+
+    public function render(): View
+    {
+        return $this->worklist('leavers');
+    }
+}

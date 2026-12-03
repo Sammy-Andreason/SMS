@@ -110,13 +110,33 @@ final readonly class DuesInputs
      */
     public function charges(CarbonImmutable $asOf): array
     {
+        return $this->expected($asOf, $this->existing);
+    }
+
+    /**
+     * What generation would charge as of $asOf were nothing charged yet: each charge priced as it would be now (a
+     * class correction's new price, C11 fix round 1, CorrectClassPrice).
+     *
+     * @return list<ExpectedCharge>
+     */
+    public function pricedAfresh(CarbonImmutable $asOf): array
+    {
+        return $this->expected($asOf, []);
+    }
+
+    /**
+     * @param  list<ExistingCharge>  $existing
+     * @return list<ExpectedCharge>
+     */
+    private function expected(CarbonImmutable $asOf, array $existing): array
+    {
         $heads = array_values(array_map(fn (FeeHead $head): HeadFacts => new HeadFacts($head->id, $head->basis, $head->applies_to), $this->heads));
 
         $concessions = array_values(array_map(fn (FeeConcession $row): FeeConcessionFacts => new FeeConcessionFacts(
             $row->id, $row->fee_head_id, $row->method, $row->rate, $row->amount, $row->from_month, $row->to_month,
         ), $this->concessions));
 
-        return ExpectedCharges::for($this->enrolment, $this->fees, $this->plans, $this->assigned, $heads, $this->prices, $this->calendar, $this->existing, $this->start, $asOf, $this->rounding, $concessions);
+        return ExpectedCharges::for($this->enrolment, $this->fees, $this->plans, $this->assigned, $heads, $this->prices, $this->calendar, $existing, $this->start, $asOf, $this->rounding, $concessions);
     }
 
     /**

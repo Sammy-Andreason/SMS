@@ -7,6 +7,7 @@ namespace App\Modules\Fees\Models;
 use App\Modules\Fees\ChargeSource;
 use App\Modules\Fees\Database\Factories\FeeChargeFactory;
 use App\Modules\Fees\FeeBasis;
+use App\Modules\People\EnrolmentStatus;
 use App\Modules\People\Models\Enrolment;
 use App\Platform\Database\Classified;
 use App\Platform\Database\DataClass;
@@ -21,6 +22,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 
 /**
  * What a student is charged (design 3.6): one head, for one enrolment, from a source (ChargeSource), covering its
@@ -51,6 +53,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property string|null $origin_id
  * @property-read FeeHead $head
  * @property-read Enrolment $enrolment
+ * @property-read FeeScheduleLine|null $scheduleLine
  */
 #[Fillable(['student_id', 'enrolment_id', 'fee_head_id', 'source', 'basis', 'covers_from', 'covers_to', 'months', 'fee_plan_instalment_id', 'fee_schedule_line_id', 'unit_amount', 'amount', 'issued_on', 'due_on', 'description', 'origin_type', 'origin_id'])]
 #[Classified(DataClass::Fact)]
@@ -72,6 +75,42 @@ class FeeCharge extends Model
     protected function ofOrigin(Builder $query, string $type, string $id): void
     {
         $query->where('source', ChargeSource::Module)->where('origin_type', $type)->where('origin_id', $id);
+    }
+
+    /**
+     * Charges from the schedule, of an enrolment not void, whose price does not fit their enrolment's class now: priced
+     * from a line for another class (after ChangeClass, O9), or corrected (CorrectClassPrice) for a class it is no longer
+     * in (re-review N8: moved on, or back). The class corrections of the Needs attention worklist (C11), and what
+     * AcceptClassPrice and CorrectClassPrice refuse anything else as. A correction stands unless its request was
+     * rejected.
+     *
+     * @param  Builder<self>  $query
+     */
+    #[Scope]
+    protected function pricedForAnotherClass(Builder $query): void
+    {
+        $query->where('fee_charges.source', ChargeSource::Schedule)
+            ->whereExists(fn (QueryBuilder $enrolment) => $enrolment->selectRaw('1')->from('enrolments')
+                ->whereColumn('enrolments.id', 'fee_charges.enrolment_id')
+                ->where('enrolments.status', '<>', EnrolmentStatus::Void->value)
+                ->where(fn (QueryBuilder $other) => $other
+                    ->whereExists(fn (QueryBuilder $line) => $line->selectRaw('1')->from('fee_schedule_lines')
+                        ->whereColumn('fee_schedule_lines.id', 'fee_charges.fee_schedule_line_id')
+                        ->whereNotNull('fee_schedule_lines.class_id')
+                        ->whereColumn('fee_schedule_lines.class_id', '<>', 'enrolments.class_id'))
+                    ->orWhereExists(fn (QueryBuilder $corrected) => $corrected->selectRaw('1')->from('fee_class_acceptances')
+                        ->whereColumn('fee_class_acceptances.fee_charge_id', 'fee_charges.id')
+                        ->where('fee_class_acceptances.corrected', true)
+                        ->whereColumn('fee_class_acceptances.class_id', '<>', 'enrolments.class_id')
+                        ->whereNotExists(fn (QueryBuilder $rejected) => $rejected->selectRaw('1')->from('fee_adjustment_requests')
+                            ->whereColumn('fee_adjustment_requests.id', 'fee_class_acceptances.fee_adjustment_request_id')
+                            ->where('fee_adjustment_requests.status', 'rejected')))));
+    }
+
+    /** @return BelongsTo<FeeScheduleLine, $this> */
+    public function scheduleLine(): BelongsTo
+    {
+        return $this->belongsTo(FeeScheduleLine::class, 'fee_schedule_line_id');
     }
 
     /** @return BelongsTo<FeeHead, $this> */

@@ -1001,6 +1001,35 @@ final class ArchitectureRules
     }
 
     /**
+     * A core module never imports a feature module that builds on it (design 4.3): People reaches Fees only through
+     * its own Contracts (EnrolmentChangeGate), which Fees implements. Every reference from $files (the core module's)
+     * into $feature's namespace, string literals included, since a class name in a string is a reference too.
+     *
+     * @param  list<SourceFile>  $files
+     * @return list<string>
+     */
+    public static function coreImportsFeature(array $files, string $feature): array
+    {
+        $problems = [];
+        $prefix = 'App\\Modules\\'.$feature.'\\';
+
+        foreach ($files as $file) {
+            foreach ($file->references() as $reference) {
+                if (str_starts_with($reference['name'], $prefix)) {
+                    $problems[] = "{$file->path}:{$reference['line']} imports [{$reference['name']}]";
+                }
+            }
+            foreach ($file->strings() as $string) {
+                if (str_starts_with(ltrim($string, '\\'), $prefix)) {
+                    $problems[] = "{$file->path} names [{$string}]";
+                }
+            }
+        }
+
+        return $problems;
+    }
+
+    /**
      * @param  list<SourceFile>  $files  files under app/Platform
      * @return list<string>
      */

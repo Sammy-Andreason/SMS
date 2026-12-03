@@ -7,6 +7,8 @@ namespace App\Modules\Fees\Actions;
 use App\Modules\Fees\Actions\Concerns\AdjustsCharges;
 use App\Modules\Fees\AdjustmentKind;
 use App\Modules\Fees\Calculation\CancellationPlan;
+use App\Modules\Fees\Calculation\CancellationStep;
+use App\Modules\Fees\CancellationStepKind;
 use App\Modules\Fees\Models\FeeAdjustmentRequest;
 use App\Modules\Fees\Queries\ChargeState;
 use App\Platform\Approvals\ApprovalDecision;
@@ -27,8 +29,9 @@ use InvalidArgumentException;
  * from the charge as it is now, since a payment may have arrived after the request:
  * - a cancellation by CancellationPlan::forRequest() and CancelCharge::apply() (releases, the concessions reversed
  *   and written again, P4, the money put back), refused as stale (`decision`, `fees.adjustment.stale`) when it no
- *   longer fits the charge (its gross no longer open, or the charge part cancelled since a by-month request);
- *   `fees.charge.cancelled`;
+ *   longer fits the charge (its gross no longer open, or the charge part cancelled since a by-month request), or when a
+ *   leaver's settlement would now release money paid since it was asked for (D22; C11 fix round 1); the settlement's
+ *   mark (`leaving_from`) goes onto the adjustment; `fees.charge.cancelled`;
  * - a write-off by WriteOffCharge (stale when more than is owed now); `fees.writeoff.approved`.
  *
  * Lock order (design 5.5): the student FOR KEY SHARE, the student's fee enrolments FOR UPDATE, the request FOR UPDATE,
@@ -53,12 +56,19 @@ final readonly class ApproveAdjustmentRequest
                 return $locked;
             }
 
+            // A leaver's settlement by amount writes its concessions again by share, as it was worked out (C11 fix round 1).
+            $settlement = $locked->leaving_from;
             try {
-                $steps = CancellationPlan::forRequest(ChargeState::facts($locked->charge), $locked->amount, $locked->months_from);
+                $steps = CancellationPlan::forRequest(ChargeState::facts($locked->charge), $locked->amount, $locked->months_from, byShare: $settlement !== null && $locked->months_from === null);
             } catch (InvalidArgumentException) {
                 throw new FieldError('decision', 'fees.adjustment.stale');
             }
-            $this->cancel->apply($locked->charge, $steps, $locked->reason, $userId, null, $locked, $locked->months_from);
+            // A leaver's months paid are not refunded (D22): a settlement that would now release money paid since it was
+            // asked for is stale; the principal rejects it and the leaver is settled again (review I2, its second step).
+            if ($settlement !== null && array_filter($steps, fn (CancellationStep $step): bool => $step->kind === CancellationStepKind::Release) !== []) {
+                throw new FieldError('decision', 'fees.adjustment.stale');
+            }
+            $this->cancel->apply($locked->charge, $steps, $locked->reason, $userId, null, $locked, $locked->months_from, $settlement === null ? null : [$settlement], $locked->left_on);
 
             return $locked;
         });

@@ -15,6 +15,7 @@ use App\Modules\Fees\Models\FeeAllocation;
 use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeeChargeAdjustment;
 use App\Modules\Fees\Models\FeeConcession;
+use App\Platform\Money\Money;
 use App\Platform\Money\RoundingMode;
 use App\Platform\Settings\Settings;
 
@@ -22,7 +23,8 @@ use App\Platform\Settings\Settings;
  * One charge as it is now, for cancelling or writing it off (C10a), read under the caller's fee enrolment locks:
  * its adjustments in force (in the order made), its allocations in force (newest first: the order a cancellation
  * releases them in), the concessions its concession adjustments applied, and the school's rounding (facts()); and
- * its request still waiting, if any (openRequest()).
+ * its request still waiting, if any (openRequest()); and each concession as it was issued on it (issuedConcessions(),
+ * for a re-issue).
  */
 final class ChargeState
 {
@@ -45,11 +47,28 @@ final class ChargeState
             $charge->covers_from,
             $charge->covers_to,
             $charge->issued_on,
-            array_values($adjustments->map(fn (FeeChargeAdjustment $row): InForceAdjustment => new InForceAdjustment($row->id, $row->kind, $row->amount, $row->fee_concession_id))->all()),
+            array_values($adjustments->map(fn (FeeChargeAdjustment $row): InForceAdjustment => new InForceAdjustment($row->id, $row->kind, $row->amount, $row->fee_concession_id, $row->leaving_to))->all()),
             array_values($allocations->map(fn (FeeAllocation $row): InForceAllocation => new InForceAllocation($row->id, $row->amount))->all()),
             $concessions,
             RoundingMode::from(app(Settings::class)->string('fees.rounding')),
         );
+    }
+
+    /**
+     * Each concession the charge was given, as it was issued on it: the amount of its first concession adjustment
+     * (dues generation's, before any cancellation wrote it again), by concession id; reversed ones too. What a
+     * re-issue gives back (LeaverSettlement::reissue(), review M9: not the concession as it is now).
+     *
+     * @return array<string, Money>
+     */
+    public static function issuedConcessions(FeeCharge $charge): array
+    {
+        $issued = [];
+        foreach (FeeChargeAdjustment::query()->where('fee_charge_id', $charge->id)->where('kind', AdjustmentKind::Concession)->whereNull('reverses_adjustment_id')->orderBy('id')->get() as $adjustment) {
+            $issued[(string) $adjustment->fee_concession_id] ??= $adjustment->amount;
+        }
+
+        return $issued;
     }
 
     /** The charge's request still waiting for a decision (at most one), or null. */

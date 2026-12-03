@@ -825,6 +825,20 @@ it('uses SmsSender only in Platform Notifications and Identity', function (): vo
         ->and(implode("\n", $problems))->not->toContain('Ok.php');
 });
 
+it('People never imports Fees', function (): void {
+    expect(ArchitectureRules::coreImportsFeature(SourceFile::cached(['app/Modules/People']), 'Fees'))->toBe([]);
+});
+
+it('catches People reaching into Fees, by import or by a class name in a string (canary)', function (): void {
+    expect(ArchitectureRules::coreImportsFeature([
+        SourceFile::snippet('app/Modules/People/Actions/X.php', 'namespace App\Modules\People\Actions; use App\Modules\Fees\Models\FeeCharge; class X { function f() { return app(\'App\\Modules\\Fees\\People\\FeesEnrolmentChangeGate\'); } }'),
+        SourceFile::snippet('app/Modules/People/Actions/Y.php', 'namespace App\Modules\People\Actions; use App\Modules\People\Contracts\EnrolmentChangeGate; class Y {}'),
+    ], 'Fees'))->toBe([
+        'app/Modules/People/Actions/X.php:1 imports [App\Modules\Fees\Models\FeeCharge]',
+        'app/Modules/People/Actions/X.php names [App\Modules\Fees\People\FeesEnrolmentChangeGate]',
+    ]);
+});
+
 it('keeps Platform from importing anything in Modules', function (): void {
     expect(ArchitectureRules::platformImportsModules(SourceFile::cached(['app/Platform'])))->toBe([]);
 });

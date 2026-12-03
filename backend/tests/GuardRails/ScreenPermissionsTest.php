@@ -182,6 +182,12 @@ it('refuses every row action of every kit table to a role that may only view the
             'Concessions.end' => 'fees.concession.manage',
             'FeeHeads.archive' => 'fees.setup.manage',
             'FeeHeads.restore' => 'fees.setup.manage',
+            // The Needs attention worklist (C11), a kit table a tab; each route is fees.charge.adjust's too.
+            'NeedsAttention.accept' => 'fees.charge.adjust',
+            'NeedsAttention.apply' => 'fees.charge.adjust',
+            'NeedsAttention.correct' => 'fees.charge.adjust',
+            'NeedsAttention.reissue' => 'fees.charge.adjust',
+            'NeedsAttention.settle' => 'fees.charge.adjust',
             'Refunds.mark_paid' => 'fees.refund.request',
             'Refunds.void' => 'fees.refund.request',
             'Sections.void' => 'school.class.manage',

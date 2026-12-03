@@ -21,6 +21,9 @@ trait HandlesFieldErrors
     /** The message key of the last handleFieldErrors() refusal; null when it was not refused. */
     protected ?string $refusedKey = null;
 
+    /** The message of the last handleFieldErrors() refusal, its placeholders filled; null when it was not refused. */
+    protected ?string $refusedMessage = null;
+
     /**
      * Runs the Action. Its FieldError becomes an error on `{$prefix}{field}`, the field in camelCase (`staff_no` is
      * `staffNo`) unless $fields renames it, and the result is null. When the screen has no such property (the
@@ -41,6 +44,7 @@ trait HandlesFieldErrors
         $this->resetErrorBag();
         $this->refusedField = null;
         $this->refusedKey = null;
+        $this->refusedMessage = null;
 
         try {
             return $action();
@@ -49,8 +53,9 @@ trait HandlesFieldErrors
             $target = $prefix.($fields[$e->field] ?? Str::camel($e->field));
             $this->refusedField = $this->hasFormField($target) ? $target : 'formError';
             $this->refusedKey = $e->messageKey;
+            $this->refusedMessage = $e->message();
 
-            $this->addError($this->refusedField, $e->message());
+            $this->addError($this->refusedField, $this->refusedMessage);
             $this->dispatch('ui-form-invalid');
 
             return null;

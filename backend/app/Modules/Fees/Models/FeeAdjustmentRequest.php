@@ -38,6 +38,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property AdjustmentKind $kind
  * @property Money $amount the gross it takes off the charge
  * @property CarbonImmutable|null $months_from a cancellation of the charge's months from this one
+ * @property CarbonImmutable|null $leaving_from a leaver's settlement, from this month (C11: copied onto the adjustment)
+ * @property CarbonImmutable|null $left_on a leaver's settlement: the day the student left (copied too)
  * @property string $reason
  * @property AdjustmentRequestStatus $status
  * @property string|null $submitted_by_user_id
@@ -49,7 +51,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property-read FeeCharge $charge
  * @property-read User $maker the user who submitted it
  */
-#[Fillable(['fee_charge_id', 'kind', 'amount', 'months_from', 'reason', 'status'])]
+#[Fillable(['fee_charge_id', 'kind', 'amount', 'months_from', 'reason', 'status', 'leaving_from', 'left_on'])]
 #[Classified(DataClass::Master)]
 #[UseFactory(FeeAdjustmentRequestFactory::class)]
 class FeeAdjustmentRequest extends Model implements Approvable
@@ -70,13 +72,15 @@ class FeeAdjustmentRequest extends Model implements Approvable
      * takes off), from $monthsFrom for a cancellation of later months, with $reason. The maker and the time are set
      * here, never from input (they are not fillable).
      */
-    public static function submit(FeeCharge $charge, AdjustmentKind $kind, Money $amount, ?CarbonImmutable $monthsFrom, string $reason, string $id, string $userId): self
+    public static function submit(FeeCharge $charge, AdjustmentKind $kind, Money $amount, ?CarbonImmutable $monthsFrom, string $reason, string $id, string $userId, ?CarbonImmutable $leavingFrom = null, ?CarbonImmutable $leftOn = null): self
     {
         $request = new self([
             'fee_charge_id' => $charge->id,
             'kind' => $kind,
             'amount' => $amount,
             'months_from' => $monthsFrom?->toDateString(),
+            'leaving_from' => $leavingFrom?->toDateString(),
+            'left_on' => $leftOn?->toDateString(),
             'reason' => $reason,
             'status' => AdjustmentRequestStatus::Submitted,
         ]);
@@ -127,6 +131,8 @@ class FeeAdjustmentRequest extends Model implements Approvable
             'kind' => AdjustmentKind::class,
             'amount' => MoneyCast::class,
             'months_from' => 'immutable_date',
+            'leaving_from' => 'immutable_date',
+            'left_on' => 'immutable_date',
             'status' => AdjustmentRequestStatus::class,
             'submitted_at' => 'immutable_datetime',
             'decided_at' => 'immutable_datetime',

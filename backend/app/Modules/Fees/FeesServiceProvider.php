@@ -11,6 +11,7 @@ use App\Modules\Fees\Ledger\FeesSubledgerChecks;
 use App\Modules\Fees\Models\FeeAdjustmentRequest;
 use App\Modules\Fees\Models\FeeAllocation;
 use App\Modules\Fees\Models\FeeCharge;
+use App\Modules\Fees\Models\FeeClassAcceptance;
 use App\Modules\Fees\Models\FeeConcession;
 use App\Modules\Fees\Models\FeeConcessionType;
 use App\Modules\Fees\Models\FeeEnrolment;
@@ -23,10 +24,12 @@ use App\Modules\Fees\Models\FeeRefund;
 use App\Modules\Fees\Models\FeeScheduleLine;
 use App\Modules\Fees\Models\FeeSchedulePlanTerm;
 use App\Modules\Fees\Models\FeeScheduleVersion;
+use App\Modules\Fees\People\FeesEnrolmentChangeGate;
 use App\Modules\Fees\Support\FeesChargeCreator;
 use App\Modules\Ledger\Contracts\ChartAccounts;
 use App\Modules\Ledger\Contracts\CloseChecks;
 use App\Modules\Ledger\Contracts\SubledgerChecks;
+use App\Modules\People\Contracts\EnrolmentChangeGate;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\ServiceProvider;
@@ -44,6 +47,8 @@ class FeesServiceProvider extends ServiceProvider
         $this->app->tag([FeesCloseChecks::class], CloseChecks::TAG);
         // Another module's charges (design 4.2; Stage 5 calls it).
         $this->app->bind(ChargeCreator::class, FeesChargeCreator::class);
+        // An enrolment with money on it is not voided (design 4.3). People binds its default only when none is bound.
+        $this->app->bind(EnrolmentChangeGate::class, FeesEnrolmentChangeGate::class);
     }
 
     public function boot(): void
@@ -71,6 +76,7 @@ class FeesServiceProvider extends ServiceProvider
             'fees.allocation' => FeeAllocation::class,
             'fees.adjustment_request' => FeeAdjustmentRequest::class,
             'fees.refund' => FeeRefund::class,
+            'fees.class_acceptance' => FeeClassAcceptance::class,
         ]);
     }
 }

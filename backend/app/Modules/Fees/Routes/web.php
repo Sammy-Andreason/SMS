@@ -9,6 +9,7 @@ use App\Modules\Fees\Livewire\Concessions;
 use App\Modules\Fees\Livewire\ConcessionTypes;
 use App\Modules\Fees\Livewire\FeeHeads;
 use App\Modules\Fees\Livewire\FeeSetup;
+use App\Modules\Fees\Livewire\NeedsAttention;
 use App\Modules\Fees\Livewire\Payments;
 use App\Modules\Fees\Livewire\Refunds;
 use App\Modules\Fees\Livewire\Schedule;
@@ -86,4 +87,14 @@ Route::prefix('fees')->name('fees.')->middleware(['can:fees.refund.approve', 'mo
 Route::prefix('fees')->name('fees.')->middleware(['can:fees.refund.request', 'module:fees'])->group(function (): void {
     Route::livewire('/refunds', Refunds\Index::class)->name('refunds');
     Route::livewire('/refunds/write-offs', Refunds\WriteOffs::class)->name('refunds.write-offs');
+});
+
+// The Needs attention worklist (design 7.1, 4.3; C11): leavers to settle, re-admitted students' months to re-issue,
+// class corrections, enrolments on the default plan and advance to apply, each with its action (fees.charge.adjust).
+Route::prefix('fees')->name('fees.')->middleware(['can:fees.charge.adjust', 'module:fees'])->group(function (): void {
+    Route::livewire('/attention', NeedsAttention\Leavers::class)->name('attention');
+    Route::livewire('/attention/readmitted', NeedsAttention\Readmitted::class)->name('attention.readmitted');
+    Route::livewire('/attention/class', NeedsAttention\ClassCorrections::class)->name('attention.class');
+    Route::livewire('/attention/plan', NeedsAttention\DefaultPlans::class)->name('attention.plan');
+    Route::livewire('/attention/advance', NeedsAttention\Advance::class)->name('attention.advance');
 });

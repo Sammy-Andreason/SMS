@@ -4,13 +4,16 @@ declare(strict_types=1);
 
 namespace App\Modules\Fees\Actions;
 
+use App\Modules\Fees\AdjustmentKind;
 use App\Modules\Fees\Calculation\CalendarDay;
 use App\Modules\Fees\ChargeSource;
 use App\Modules\Fees\FeeBasis;
 use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Models\FeeCharge;
+use App\Modules\Fees\Models\FeeChargeAdjustment;
 use App\Modules\Fees\Models\FeeHead;
 use App\Modules\Fees\Posting\ChargeIssued;
+use App\Modules\Fees\Posting\ConcessionApplied;
 use App\Modules\Fees\Queries\FeeEnrolmentLocks;
 use App\Modules\Ledger\Contracts\Periods;
 use App\Modules\Ledger\Contracts\Poster;
@@ -103,8 +106,10 @@ final readonly class AddAdHocCharge
      *
      * @param  Builder<FeeHead>  $head
      * @param  array{type: string, id: string}|null  $origin
+     * @param  array<array-key, Money>  $concessions  concessions written on it with it, by concession id (P3; before any
+     *                                                advance is applied: CorrectClassPrice's dearer difference, re-review N4)
      */
-    public function write(string $studentId, string $enrolmentId, Builder $head, Money $amount, CarbonImmutable $dueOn, string $description, ?CarbonImmutable $coversFrom = null, ?CarbonImmutable $coversTo = null, ?string $id = null, ?array $origin = null): FeeCharge
+    public function write(string $studentId, string $enrolmentId, Builder $head, Money $amount, CarbonImmutable $dueOn, string $description, ?CarbonImmutable $coversFrom = null, ?CarbonImmutable $coversTo = null, ?string $id = null, ?array $origin = null, array $concessions = []): FeeCharge
     {
         Transactions::requireTransaction('AddAdHocCharge::write()');
         $today = CalendarDay::of($this->clock->today());
@@ -168,6 +173,11 @@ final readonly class AddAdHocCharge
         $charge->id = $id;
         $charge->save();
         $this->poster->post(ChargeIssued::request($charge->id, $studentId, $headRow->income_account_id, $amount, $today, $description));
+        foreach ($concessions as $concessionId => $conceded) {
+            $userId = AccessContext::current()->userId ?? throw new LogicException('A concession is written by a signed-in user.');
+            $adjustment = FeeChargeAdjustment::record($charge->id, AdjustmentKind::Concession, $conceded, $today, $description, $userId, concessionId: (string) $concessionId);
+            $this->poster->post(ConcessionApplied::request($adjustment->id, $studentId, $headRow->concession_account_id, $conceded, $today, (string) __('fees.cancel.concession_journal', ['charge' => $description])));
+        }
         if ($held !== []) {
             $this->advance->applyLocked($studentId, $today, $held);
         }

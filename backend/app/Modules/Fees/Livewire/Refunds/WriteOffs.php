@@ -6,7 +6,6 @@ namespace App\Modules\Fees\Livewire\Refunds;
 
 use App\Modules\Fees\AdjustmentKind;
 use App\Modules\Fees\AdjustmentRequestStatus;
-use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Models\FeeAdjustmentRequest;
 use App\Platform\Ui\Forms\RequiresPermission;
 use App\Platform\Ui\Table\Column;
@@ -18,18 +17,13 @@ use Livewire\Component;
 
 /**
  * `/fees/refunds/write-offs` (design 7.1, C10b): the write-off requests tab of Refunds and write-offs
- * (fees.refund.request). A kit table, newest first, paged: the student, the charge, the amount, the reason, who
+ * (fees.refund.request, the route's alone, as for the Refunds tab: C10b re-review N3). A kit table, newest first, paged: the student, the charge, the amount, the reason, who
  * asked, and where it stands. Asked on the student page; decided on the approvals screen. Nothing to do here.
  */
 #[Layout('ui::layouts.school')]
 class WriteOffs extends Component
 {
     use RequiresPermission, WithDataTable;
-
-    public function mount(): void
-    {
-        $this->requirePermission(FeesPermission::REFUND_REQUEST);
-    }
 
     /** @return Builder<FeeAdjustmentRequest> */
     protected function query(): Builder

@@ -47,7 +47,7 @@ use Livewire\Component;
  * went to charges and what is held in advance (C7a; a voided payment holds nothing, Outstanding::STANDING). With
  * fees.charge.adjust, Add charge (C9, AddAdHocCharge): a charge by hand on one of the student's enrolments, saying so
  * when the head is charged once (`fees.adhoc.once_head_note`). On each charge (C10a), with fees.charge.adjust,
- * Cancel (CancelCharge: all that is left, or its months from one; at once or for the principal) and, with
+ * Cancel (CancelCharge: all that is left, an amount of it, or its months from one; at once or for the principal) and, with
  * fees.writeoff.request, Write off (RequestWriteOff), each in the kit's confirm dialog with a reason
  * (Platform\Ui\Forms\AsksToConfirm); a charge with a request waiting says so and offers neither. On each payment
  * holding advance (C10b), with fees.refund.request, Request refund (RequestRefund, D25), in the same dialog; what
@@ -98,6 +98,9 @@ class StudentFees extends Component
 
     /** The cancel dialog: '' for all that is left, or the first month cancelled (`Y-m-d`, one of the charge's own). */
     public string $cancelFrom = '';
+
+    /** The cancel dialog's amount, as typed: blank for all that is left or the months chosen (C11, carry 3). */
+    public string $cancelAmount = '';
 
     /** The write-off dialog's amount, as typed (what is owed, to start with). */
     public string $writeOffAmount = '';
@@ -179,8 +182,8 @@ class StudentFees extends Component
         $done = $this->handleFieldErrors(function () use ($charge): FeeAdjustmentRequest|FeeChargeAdjustment {
             $from = $this->cancelFrom === '' ? null : (FieldInput::isDate($this->cancelFrom) ? CarbonImmutable::parse($this->cancelFrom) : throw new FieldError('from_month', 'fees.cancel.month_outside'));
 
-            return app(CancelCharge::class)->handle($charge, null, $from, $this->reason, $this->adjustFormId);
-        }, fields: ['from_month' => 'cancelFrom', 'charge' => 'formError', 'form' => 'formError', 'amount' => 'cancelFrom']);
+            return app(CancelCharge::class)->handle($charge, $this->moneyOrNull('cancelAmount'), $from, $this->reason, $this->adjustFormId);
+        }, fields: ['from_month' => 'cancelFrom', 'charge' => 'formError', 'form' => 'formError', 'amount' => 'cancelAmount']);
 
         if ($done !== null) {
             $this->stopAsking();
@@ -205,6 +208,7 @@ class StudentFees extends Component
     {
         $this->adjustFormId = (string) Str::uuid7();
         $this->cancelFrom = '';
+        $this->cancelAmount = '';
         $this->writeOffAmount = $question === 'write_off' ? Outstanding::ofCharge($this->ownCharge($this->askingAbout))->formatPlain() : '';
         $this->refundAmount = $question === 'refund' ? Outstanding::heldOnLine($this->ownLine($this->askingAbout))->formatPlain() : '';
     }

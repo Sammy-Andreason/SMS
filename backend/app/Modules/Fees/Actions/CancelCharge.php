@@ -10,6 +10,7 @@ use App\Modules\Fees\Calculation\CalendarDay;
 use App\Modules\Fees\Calculation\CancellationPlan;
 use App\Modules\Fees\Calculation\CancellationStep;
 use App\Modules\Fees\Calculation\Input\ChargeFacts;
+use App\Modules\Fees\Calculation\LeaverCancellation;
 use App\Modules\Fees\CancellationStepKind;
 use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Models\FeeAdjustmentRequest;
@@ -23,6 +24,7 @@ use App\Modules\Fees\Queries\ChargeState;
 use App\Modules\Fees\Queries\FeeEnrolmentLocks;
 use App\Modules\Ledger\Contracts\Periods;
 use App\Modules\Ledger\Contracts\Poster;
+use App\Modules\People\Models\Enrolment;
 use App\Platform\Audit\AuditWriter;
 use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Authorization\AccessContext;
@@ -110,11 +112,99 @@ final readonly class CancelCharge
      * Cancels the charge by $steps (CancellationPlan, worked out under the caller's locks), today, as $userId, who
      * must hold fees.charge.adjust or fees.cancellation.approve (its own check, review M2): the payments released
      * locked and today's month locked open before anything is written, then each step. Returns the cancellation
-     * adjustment, saved under $adjustmentId when given and naming $request when it is an approval's.
+     * adjustment, saved under $adjustmentId when given and naming $request when it is an approval's; a leaver's
+     * settlement marks it ($leaving: its first month, C11 fix round 1).
      *
      * @param  list<CancellationStep>  $steps
+     * @param  array{0: CarbonImmutable, 1?: CarbonImmutable}|null  $leaving
      */
-    public function apply(FeeCharge $charge, array $steps, string $reason, string $userId, ?string $adjustmentId = null, ?FeeAdjustmentRequest $request = null, ?CarbonImmutable $fromMonth = null): FeeChargeAdjustment
+    public function apply(FeeCharge $charge, array $steps, string $reason, string $userId, ?string $adjustmentId = null, ?FeeAdjustmentRequest $request = null, ?CarbonImmutable $fromMonth = null, ?array $leaving = null, ?CarbonImmutable $leftOn = null): FeeChargeAdjustment
+    {
+        return $this->perform($charge, $steps, $reason, $userId, $adjustmentId, $request, $fromMonth, $leaving, $leftOn)
+            ?? throw new LogicException('A cancellation plan always cancels.');
+    }
+
+    /**
+     * The locks of a leaver's settlement or a re-issue (design 5.5; review I2, M3), one sequence for all the charges
+     * of $enrolment's student: the student FOR KEY SHARE, the People enrolment FOR SHARE (so its status and leaving day,
+     * read here, hold until the commit: a re-admission or another leave waits), then every fee enrolment of the student
+     * FOR UPDATE. Returns the enrolment as it is under the lock.
+     */
+    public static function lockForSettlement(Enrolment $enrolment): Enrolment
+    {
+        Transactions::requireTransaction('CancelCharge::lockForSettlement()');
+        FeeEnrolmentLocks::students([$enrolment->student_id]);
+        $locked = Enrolment::query()->whereKey($enrolment->id)->sharedLock()->firstOrFail();
+        FeeEnrolmentLocks::feeEnrolmentsOf([$enrolment->student_id]);
+
+        return $locked;
+    }
+
+    /**
+     * A leaver's settlement of one charge, decided under the locks the caller took (lockForSettlement()): with a
+     * request waiting, nothing (the principal decides it); otherwise $decide works the cancellation out of the
+     * charge's facts as they are now (LeaverSettlement), and nothing when it no longer applies (paid meanwhile,
+     * settled meanwhile: review I2). Then at once, or as a request where design 6.3 says (both marked with the
+     * settlement's first month, review I3); by amount its concessions are written again by share. A settlement never
+     * releases money paid (D22): a plan that would is a LogicException. The mark keeps the day the student left,
+     * $leftOn (C11 fix round 2, N10). fees.charge.adjust or fees.cancellation.approve, checked here as apply() does
+     * (N9: the request path writes without reaching apply()).
+     *
+     * @param  Closure(ChargeFacts): ?LeaverCancellation  $decide
+     */
+    public function settleLocked(FeeCharge $charge, Closure $decide, string $reason, string $userId, ?CarbonImmutable $leftOn = null): FeeAdjustmentRequest|FeeChargeAdjustment|null
+    {
+        Transactions::requireTransaction('CancelCharge::settleLocked()');
+        AccessContext::requireAny(FeesPermission::CHARGE_ADJUST, FeesPermission::CANCELLATION_APPROVE);
+        if (ChargeState::openRequest($charge) !== null) {
+            return null;
+        }
+        $facts = ChargeState::facts($charge);
+        $settlement = $decide($facts);
+        if ($settlement === null) {
+            return null;
+        }
+        $gross = self::gross($facts, $settlement->amount, $settlement->fromMonth);
+        $id = FormId::newOrValid(null, new FieldError('form', 'fees.cancel.id_invalid'));
+        if (CancellationPlan::needsApproval($facts, $this->clock->today())) {
+            return FeeAdjustmentRequest::submit($charge, AdjustmentKind::Cancellation, $gross, $settlement->fromMonth, $reason, $id, $userId, $settlement->leavingFrom, $leftOn);
+        }
+        $steps = CancellationPlan::forRequest($facts, $gross, $settlement->fromMonth, byShare: $settlement->amount !== null);
+        if (array_filter($steps, fn (CancellationStep $step): bool => $step->kind === CancellationStepKind::Release) !== []) {
+            throw new LogicException('A leaver\'s settlement releases nothing paid.');
+        }
+
+        return $this->apply($charge, $steps, $reason, $userId, $id, null, $settlement->fromMonth, [$settlement->leavingFrom], $leftOn);
+    }
+
+    /**
+     * A re-issue's steps on $charge (LeaverSettlement::reissue(); ReissueCancelledMonths), on $on, under the caller's
+     * locks and $on's month: the concessions reversed, the months away cancelled again (P4, marked $leaving: from the
+     * first month away to the last), the concessions written again. Nothing is released. fees.charge.adjust or
+     * fees.cancellation.approve, as apply(). The months away cancelled again are never more than what the re-issue
+     * reversed of the charge, $reversed (re-review concern b: so it needs no request of its own): a LogicException.
+     *
+     * @param  list<CancellationStep>  $steps
+     * @param  array{0: CarbonImmutable, 1?: CarbonImmutable}|null  $leaving
+     */
+    public function rework(FeeCharge $charge, array $steps, string $reason, string $userId, ?array $leaving, Money $reversed): void
+    {
+        foreach ($steps as $step) {
+            if ($step->kind === CancellationStepKind::Release || $step->kind === CancellationStepKind::PutBack) {
+                throw new LogicException('A re-issue releases nothing paid.');
+            }
+            if ($step->kind === CancellationStepKind::Cancel && $step->amount->compare($reversed) > 0) {
+                throw new LogicException('A re-issue cancels no more than it reversed.');
+            }
+        }
+        $this->perform($charge, $steps, $reason, $userId, null, null, null, $leaving);
+    }
+
+    /**
+     * @param  list<CancellationStep>  $steps
+     * @param  array{0: CarbonImmutable, 1?: CarbonImmutable}|null  $leaving
+     */
+    private function perform(FeeCharge $charge, array $steps, string $reason, string $userId, ?string $adjustmentId, ?FeeAdjustmentRequest $request, ?CarbonImmutable $fromMonth, ?array $leaving, ?CarbonImmutable $leftOn = null): ?FeeChargeAdjustment
     {
         Transactions::requireTransaction('CancelCharge::apply()');
         AccessContext::requireAny(FeesPermission::CHARGE_ADJUST, FeesPermission::CANCELLATION_APPROVE);
@@ -136,15 +226,10 @@ final readonly class CancelCharge
         $head = $charge->head;
         $cancellation = null;
         foreach ($of(CancellationStepKind::Cancel) as $step) {
-            $cancellation = FeeChargeAdjustment::record($charge->id, AdjustmentKind::Cancellation, $step->amount, $today, $reason, $userId, $adjustmentId, request: $request);
+            $cancellation = FeeChargeAdjustment::record($charge->id, AdjustmentKind::Cancellation, $step->amount, $today, $reason, $userId, $adjustmentId, request: $request, monthsFrom: $fromMonth, leaving: $leaving, leftOn: $leftOn);
             $this->poster->post(ChargeCancelled::request($cancellation->id, $charge->student_id, $head->income_account_id, $step->amount, $today, (string) __('fees.cancel.journal', ['charge' => $charge->description])));
         }
-        $conceded = Money::zero();
-        foreach ($of(CancellationStepKind::Concede) as $step) {
-            $concession = FeeChargeAdjustment::record($charge->id, AdjustmentKind::Concession, $step->amount, $today, $reason, $userId, concessionId: $step->id);
-            $this->poster->post(ConcessionApplied::request($concession->id, $charge->student_id, $head->concession_account_id, $step->amount, $today, (string) __('fees.cancel.concession_journal', ['charge' => $charge->description])));
-            $conceded = $conceded->plus($step->amount);
-        }
+        $conceded = $this->concede($charge, $of(CancellationStepKind::Concede), $today, $reason, $userId);
         $putBack = Money::zero();
         foreach ($of(CancellationStepKind::PutBack) as $step) {
             $line = ($released[(string) $step->id] ?? throw new LogicException("Allocation {$step->id} was not released."))->line;
@@ -153,19 +238,42 @@ final readonly class CancelCharge
             $putBack = $putBack->plus($step->amount);
         }
 
-        $cancellation ?? throw new LogicException('A cancellation plan always cancels.');
-        $this->audit->record(self::AUDIT, $charge, after: [
-            'adjustment_id' => $cancellation->id,
-            'amount' => $cancellation->amount->chhetrum,
-            'months_from' => $fromMonth?->toDateString(),
-            'released' => $released->count(),
-            'reversed' => $concessions->count(),
-            'conceded' => $conceded->chhetrum,
-            'put_back' => $putBack->chhetrum,
-            'request_id' => $request?->id,
-        ], reason: $reason);
+        if ($cancellation !== null) {
+            $this->audit->record(self::AUDIT, $charge, after: [
+                'adjustment_id' => $cancellation->id,
+                'amount' => $cancellation->amount->chhetrum,
+                'months_from' => $fromMonth?->toDateString(),
+                'leaving_from' => isset($leaving[0]) ? $leaving[0]->toDateString() : null,
+                'leaving_to' => isset($leaving[1]) ? $leaving[1]->toDateString() : null,
+                'released' => $released->count(),
+                'reversed' => $concessions->count(),
+                'conceded' => $conceded->chhetrum,
+                'put_back' => $putBack->chhetrum,
+                'request_id' => $request?->id,
+            ], reason: $reason);
+        }
 
         return $cancellation;
+    }
+
+    /**
+     * Writes each `concede` step of $steps on $charge (a concession adjustment of the step's concession, P3), effective
+     * and posted on $on, by $userId, under the caller's locks and $on's month: a cancellation's concessions on the part
+     * kept, and a re-issue's given back. Returns what was conceded in all. fees.charge.adjust or
+     * fees.cancellation.approve, as apply() (review M12).
+     *
+     * @param  list<CancellationStep>  $steps
+     */
+    private function concede(FeeCharge $charge, array $steps, CarbonImmutable $on, string $reason, string $userId): Money
+    {
+        $conceded = Money::zero();
+        foreach ($steps as $step) {
+            $concession = FeeChargeAdjustment::record($charge->id, AdjustmentKind::Concession, $step->amount, $on, $reason, $userId, concessionId: $step->id);
+            $this->poster->post(ConcessionApplied::request($concession->id, $charge->student_id, $charge->head->concession_account_id, $step->amount, $on, (string) __('fees.cancel.concession_journal', ['charge' => $charge->description])));
+            $conceded = $conceded->plus($step->amount);
+        }
+
+        return $conceded;
     }
 
     /**

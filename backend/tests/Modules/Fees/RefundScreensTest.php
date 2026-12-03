@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Fees\Actions\MarkRefundPaid;
 use App\Modules\Fees\Actions\RequestWriteOff;
 use App\Modules\Fees\Actions\VoidRefund;
 use App\Modules\Fees\Livewire\Approvals\Refunds as RefundApprovals;
@@ -13,6 +14,7 @@ use App\Modules\Fees\RefundStatus;
 use App\Modules\Ledger\Contracts\Poster;
 use App\Modules\People\Models\Student;
 use App\Platform\Authorization\Role;
+use App\Platform\Http\FieldError;
 use App\Platform\Money\Money;
 use App\Platform\Settings\Models\SchoolModule;
 use Illuminate\Support\Carbon;
@@ -147,4 +149,32 @@ it('shows a refusal of Mark paid that is not one of its fields, such as a refund
     $screen->assertHasErrors('rowAction');
     $screen->assertSee(__('fees.refund.not_approved'));
     expect(app(Poster::class)->posted('fees.refund', $approved->id, 'paid'))->toBeNull();
+});
+
+it('shows a refusal above the table with its placeholders filled (C10b re-review N1)', function (): void {
+    ['school' => $school, 'accountant' => $accountant, 'principal' => $principal, 'line' => $line] = FeeRefunds::school();
+    $approved = FeeRefunds::approve($school, FeeRefunds::request($line), $principal, $accountant);
+    // A refusal with a placeholder that is none of the dialog's fields.
+    app()->instance(MarkRefundPaid::class, new class
+    {
+        public function handle(): void
+        {
+            throw new FieldError('refund', 'fees.payments.record.on_charge', ['charge' => 'March tuition', 'owed' => 'Nu. 14,000.00']);
+        }
+    });
+
+    $screen = Livewire::test(Refunds::class);
+    $screen->call('askRowAction', 'mark_paid', $approved->id)->set('payReference', 'TR-5501')->call('confirmPay');
+
+    $screen->assertSet('asking', '');
+    $screen->assertHasErrors('rowAction');
+    $screen->assertSee('March tuition (owed Nu. 14,000.00)');
+});
+
+it('guards both tabs of Refunds and write-offs the same way: by their route alone (C10b re-review N3)', function (): void {
+    ['school' => $school] = FeeRefunds::school();
+    ActsInSchool::signedIn($school, ActsInSchool::userWithRole($school, Role::Facilitator));
+
+    http()->get(route('fees.refunds', ['school' => $school]))->assertForbidden();
+    http()->get(route('fees.refunds.write-offs', ['school' => $school]))->assertForbidden();
 });

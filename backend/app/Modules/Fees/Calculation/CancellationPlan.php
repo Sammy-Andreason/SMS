@@ -41,13 +41,18 @@ use InvalidArgumentException;
  *
  * A charge may be cancelled at once while nothing is paid on it in its issue month; otherwise the principal approves
  * (design 6.3: needsApproval()).
+ *
+ * By share ($byShare, a leaver's settlement by amount, C11 fix round 1): each concession written again is the part
+ * kept's share of what was written, by gross, and nothing else (not as generation would write it on the part kept):
+ * a settlement by amount takes part of a month, which generation cannot price, and a month's share of a fixed
+ * concession is its share of the gross since every month is priced alike.
  */
 final class CancellationPlan
 {
     /**
      * @return list<CancellationStep>
      */
-    public static function for(ChargeFacts $charge, ?Money $amount, ?CarbonImmutable $fromMonth): array
+    public static function for(ChargeFacts $charge, ?Money $amount, ?CarbonImmutable $fromMonth, bool $byShare = false): array
     {
         $cancel = self::gross($charge, $amount, $fromMonth);
         $open = self::open($charge);
@@ -58,7 +63,7 @@ final class CancellationPlan
         $concessions = array_values(array_filter($charge->adjustments, fn (InForceAdjustment $adjustment): bool => $adjustment->kind === AdjustmentKind::Concession));
         $left = $open->minus($cancel);
         $kept = self::uncancelled($charge)->minus($cancel);
-        $concede = self::concessions($charge, $concessions, $kept, $cancel, $fromMonth, $left);
+        $concede = self::concessions($charge, $concessions, $kept, $cancel, $fromMonth, $left, $byShare);
         foreach ($concede as $step) {
             $left = $left->minus($step->amount);
         }
@@ -79,9 +84,9 @@ final class CancellationPlan
      *
      * @return list<CancellationStep>
      */
-    public static function forRequest(ChargeFacts $charge, Money $amount, ?CarbonImmutable $monthsFrom): array
+    public static function forRequest(ChargeFacts $charge, Money $amount, ?CarbonImmutable $monthsFrom, bool $byShare = false): array
     {
-        $steps = self::for($charge, $monthsFrom === null ? $amount : null, $monthsFrom);
+        $steps = self::for($charge, $monthsFrom === null ? $amount : null, $monthsFrom, $byShare);
         foreach ($steps as $step) {
             if ($step->kind === CancellationStepKind::Cancel && ! $step->amount->equals($amount)) {
                 throw new InvalidArgumentException('The months asked for no longer price as the amount asked.');
@@ -142,7 +147,7 @@ final class CancellationPlan
     }
 
     /** The charge's amount less its cancellations in force (write-offs and concessions stay in it). */
-    private static function uncancelled(ChargeFacts $charge): Money
+    public static function uncancelled(ChargeFacts $charge): Money
     {
         return self::less($charge, true);
     }
@@ -200,7 +205,7 @@ final class CancellationPlan
      * @param  list<InForceAdjustment>  $concessions
      * @return list<CancellationStep>
      */
-    private static function concessions(ChargeFacts $charge, array $concessions, Money $kept, Money $cancel, ?CarbonImmutable $fromMonth, Money $room): array
+    private static function concessions(ChargeFacts $charge, array $concessions, Money $kept, Money $cancel, ?CarbonImmutable $fromMonth, Money $room, bool $byShare): array
     {
         if (! $kept->isPositive()) {
             return [];
@@ -226,10 +231,11 @@ final class CancellationPlan
 
         $steps = [];
         foreach ($was as $id => $written) {
+            $byGross = $written->allocate([$kept->chhetrum, $cancel->chhetrum])[0];
             $share = ($charge->concessions[$id] ?? null)?->method === ConcessionMethod::FixedPerMonth && $keptMonths !== null
                 ? $written->allocate([$keptMonths, $charge->months - $keptMonths])[0]
-                : $written->allocate([$kept->chhetrum, $cancel->chhetrum])[0];
-            $amount = ($generated[$id] ?? Money::zero())->max($share)->min($written)->min($room);
+                : $byGross;
+            $amount = ($byShare ? $byGross : ($generated[$id] ?? Money::zero())->max($share)->min($written))->min($room);
             if ($amount->isPositive()) {
                 $steps[] = new CancellationStep(CancellationStepKind::Concede, (string) $id, $amount);
                 $room = $room->minus($amount);
