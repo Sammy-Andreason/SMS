@@ -22,12 +22,12 @@
         @if ($mode === 'period')
             <label class="ui-label">
                 {{ __('ledger.reports.from') }}
-                <input type="date" class="ui-input" wire:model.live="from">
+                <input type="date" class="ui-input" wire:model.live.debounce.500ms="from">
             </label>
         @endif
         <label class="ui-label">
             {{ $mode === 'period' ? __('ledger.reports.to') : __('ledger.trial.as_of_date') }}
-            <input type="date" class="ui-input" wire:model.live="to">
+            <input type="date" class="ui-input" wire:model.live.debounce.500ms="to">
         </label>
     </div>
 
@@ -65,10 +65,10 @@
                 <tfoot>
                     <tr class="font-semibold">
                         <td></td>
-                        <td>{{ $total['name'] }}</td>
+                        <td>{{ __('ledger.trial.total') }}</td>
                         <td></td>
-                        <td class="text-right tabular-nums">{{ $total['debit']->format() }}</td>
-                        <td class="text-right tabular-nums">{{ $total['credit']->format() }}</td>
+                        <td class="text-right tabular-nums">{{ $totals['debit']->format() }}</td>
+                        <td class="text-right tabular-nums">{{ $totals['credit']->format() }}</td>
                     </tr>
                 </tfoot>
             </table>

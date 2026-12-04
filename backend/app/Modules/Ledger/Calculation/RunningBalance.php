@@ -48,10 +48,4 @@ final class RunningBalance
     {
         return $this->balance;
     }
-
-    /** A balance as the ledger shows it: against the account's normal side (below zero) in brackets. */
-    public static function shown(Money $balance): string
-    {
-        return $balance->chhetrum < 0 ? '('.Money::zero()->minusAllowingNegative($balance)->format().')' : $balance->format();
-    }
 }

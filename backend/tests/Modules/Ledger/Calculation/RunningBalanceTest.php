@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Ledger\Calculation\RunningBalance;
 use App\Modules\Ledger\Contracts\AccountType;
+use App\Modules\Ledger\Support\LedgerText;
 use App\Platform\Money\Money;
 
 /*
@@ -60,8 +61,8 @@ it('a liability account runs on the credit side', function (): void {
     expect($balances)->toBe(['Nu. 1,400.00', '-Nu. 200.00'])
         ->and($running->closing()->format())->toBe('-Nu. 200.00')
         // Shown in brackets when against the normal side; as it is otherwise, zero included.
-        ->and(RunningBalance::shown($running->closing()))->toBe('(Nu. 200.00)')
-        ->and(RunningBalance::shown(Money::ngultrum(1400)))->toBe('Nu. 1,400.00')
-        ->and(RunningBalance::shown(Money::zero()))->toBe('Nu. 0.00')
-        ->and(RunningBalance::shown(Money::chhetrum(-1)))->toBe('(Nu. 0.01)');
+        ->and(LedgerText::balance($running->closing()))->toBe('(Nu. 200.00)')
+        ->and(LedgerText::balance(Money::ngultrum(1400)))->toBe('Nu. 1,400.00')
+        ->and(LedgerText::balance(Money::zero()))->toBe('Nu. 0.00')
+        ->and(LedgerText::balance(Money::chhetrum(-1)))->toBe('(Nu. 0.01)');
 });

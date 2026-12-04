@@ -18,6 +18,7 @@ use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Ui\Forms\RequiresPermission;
 use App\Platform\Ui\PartyLabels;
 use App\Platform\Ui\Table\WithExport;
+use App\Platform\Ui\Table\WithPages;
 use Illuminate\Contracts\View\View;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Url;
@@ -27,14 +28,14 @@ use Livewire\Component;
  * `/books/ledger` (design 7.2): the general ledger of one account (`account`) over a range (`from`, `to`; this month
  * to today by default): the opening balance, each line with its running balance (one against the account's normal
  * side in brackets), each opening its journal, then the closing balance; a page of PER_PAGE lines at a time. A
- * control account is listed by party, each by name (PartyLabels; its balances as of `to`, adding up to the account), each party opening its
- * own ledger (`party`). The rows are the GeneralLedger report's, so the screen and the export agree; longer than a
+ * control account is listed by party, each by name (PartyLabels), with its balance as of `to`, the parties adding
+ * up to the account, each opening its own ledger (`party`). The rows are the GeneralLedger report's, so the screen and the export agree; longer than a
  * month, the export is a queued run. Read only. ledger.report.view.
  */
 #[Layout('ui::layouts.school')]
 class GeneralLedger extends Component
 {
-    use RequiresPermission, WithExport;
+    use RequiresPermission, WithExport, WithPages;
 
     public const int PER_PAGE = 100;
 
@@ -50,29 +51,9 @@ class GeneralLedger extends Component
     #[Url]
     public string $party = '';
 
-    #[Url]
-    public int $page = 1;
-
     public function mount(): void
     {
         $this->requirePermission(LedgerReport::PERMISSION);
-    }
-
-    public function updated(string $property): void
-    {
-        if ($property !== 'page') {
-            $this->page = 1;
-        }
-    }
-
-    public function nextPage(): void
-    {
-        $this->page++;
-    }
-
-    public function previousPage(): void
-    {
-        $this->page = max(1, $this->page - 1);
     }
 
     protected function report(): Report
@@ -94,35 +75,34 @@ class GeneralLedger extends Component
 
     public function render(): View
     {
-        $this->page = max(1, $this->page);
+        // Resolved once: what the screen shows is what the report reads, and a value it could not read is written
+        // back as its default.
         $chosen = GeneralLedgerReport::chosen($this->reportParams());
-        // What the screen shows is what the report reads: a value it could not read is written back as its default.
+        $to = $chosen['to'] ?? GeneralLedgerReport::to(['to' => $this->to]);
         $this->account = $chosen['account']->id ?? '';
         $this->party = $chosen['party']->id ?? '';
-        $to = GeneralLedgerReport::to(['to' => $this->to]);
         $this->to = $to->toDateString();
-        $this->from = GeneralLedgerReport::from(['from' => $this->from], $to)->toDateString();
+        $this->from = ($chosen['from'] ?? GeneralLedgerReport::from(['from' => $this->from], $to))->toDateString();
 
-        $report = $this->report();
         $rows = [];
         $more = false;
         $parties = null;
-        if ($chosen !== null) {
-            [$rows, $more] = ReportOutput::snapshot(fn (): array => self::page($report->rows($this->reportParams()), $this->page));
-            if ($chosen['account']->party_kind !== null && $chosen['party'] === null) {
-                $parties = BalanceReads::parties($chosen['account']->id, $to);
-            }
-        }
+        $partyNames = [];
         $kind = $chosen['account']->party_kind ?? null;
-        $partyIds = [...array_keys($parties ?? []), ...($this->party === '' ? [] : [$this->party])];
-        $partyNames = $kind === null || $partyIds === [] ? [] : app(PartyLabels::class)->for($kind->value, array_map(strval(...), $partyIds));
-        $school = app(CurrentSchool::class)->require();
+        if ($chosen !== null) {
+            [$rows, $more] = ReportOutput::snapshot(fn (): array => $this->pageOf(GeneralLedgerReport::rowsOf($chosen), self::PER_PAGE));
+            if ($kind !== null && $chosen['party'] === null) {
+                $parties = BalanceReads::parties($chosen['account'], $to);
+            }
+            $partyIds = [...array_map(strval(...), array_keys($parties ?? [])), ...($this->party === '' ? [] : [$this->party])];
+            $partyNames = $kind === null || $partyIds === [] ? [] : app(PartyLabels::class)->for($kind->value, $partyIds);
+        }
 
         return view('ledger::livewire.general-ledger', [
-            'school' => $school,
+            'school' => app(CurrentSchool::class)->require(),
             'accounts' => ChartReads::postableLabels(),
             'chosen' => $chosen,
-            'period' => $report->period($this->reportParams()),
+            'period' => $chosen === null ? '' : GeneralLedgerReport::periodOf($chosen),
             'rows' => $rows,
             'more' => $more,
             'parties' => $parties,
@@ -132,31 +112,5 @@ class GeneralLedger extends Component
             'drills' => $this->may(Journals::PERMISSION),
             'export' => $chosen === null ? null : $this->exportState(),
         ])->title(__('ledger.general.title'));
-    }
-
-    /**
-     * Page $page of $rows, and whether more follow: the rows are a stream, so the ones before the page are read and
-     * passed over (the running balance needs them), and the read stops one row after it.
-     *
-     * @template TRow
-     *
-     * @param  iterable<TRow>  $rows
-     * @return array{list<TRow>, bool}
-     */
-    private static function page(iterable $rows, int $page): array
-    {
-        $skip = ($page - 1) * self::PER_PAGE;
-        $kept = [];
-        foreach ($rows as $row) {
-            if ($skip-- > 0) {
-                continue;
-            }
-            if (count($kept) === self::PER_PAGE) {
-                return [$kept, true];
-            }
-            $kept[] = $row;
-        }
-
-        return [$kept, false];
     }
 }

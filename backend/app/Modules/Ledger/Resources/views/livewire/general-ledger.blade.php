@@ -4,7 +4,6 @@
     and the closing balance last, each line's running balance in brackets when it is against the account's normal
     side, each line's journal number opening the journal.
 --}}
-@php($shown = fn ($balance) => \App\Modules\Ledger\Calculation\RunningBalance::shown($balance))
 <div class="flex flex-col gap-5">
     <x-ui::page-header :eyebrow="__('ledger.books.eyebrow')" :title="__('ledger.general.title')" :subtitle="$chosen === null ? __('ledger.general.subtitle') : $period">
         @if ($export !== null)
@@ -26,11 +25,11 @@
         </label>
         <label class="ui-label">
             {{ __('ledger.reports.from') }}
-            <input type="date" class="ui-input" wire:model.live="from">
+            <input type="date" class="ui-input" wire:model.live.debounce.500ms="from">
         </label>
         <label class="ui-label">
             {{ __('ledger.reports.to') }}
-            <input type="date" class="ui-input" wire:model.live="to">
+            <input type="date" class="ui-input" wire:model.live.debounce.500ms="to">
         </label>
         @if ($party !== '')
             <button type="button" class="ui-btn" wire:click="$set('party', '')">{{ __('ledger.general.all_parties') }}</button>
@@ -61,14 +60,14 @@
                                     <td>
                                         <button type="button" class="hover:underline" wire:click="$set('party', @js($partyId))">{{ $partyNames[$partyId] ?? $partyId }}</button>
                                     </td>
-                                    <td class="text-right tabular-nums">{{ $shown($balance) }}</td>
+                                    <td class="text-right tabular-nums">{{ \App\Modules\Ledger\Support\LedgerText::balance($balance) }}</td>
                                 </tr>
                             @endforeach
                         </tbody>
                         <tfoot>
                             <tr class="font-semibold">
                                 <td>{{ __('ledger.general.parties_total') }}</td>
-                                <td class="text-right tabular-nums">{{ $shown($partiesTotal) }}</td>
+                                <td class="text-right tabular-nums">{{ \App\Modules\Ledger\Support\LedgerText::balance($partiesTotal) }}</td>
                             </tr>
                         </tfoot>
                     </table>
@@ -109,7 +108,7 @@
                             @endif
                             <td class="text-right tabular-nums">{{ isset($row['debit']) && ! $row['debit']->isZero() ? $row['debit']->format() : '' }}</td>
                             <td class="text-right tabular-nums">{{ isset($row['credit']) && ! $row['credit']->isZero() ? $row['credit']->format() : '' }}</td>
-                            <td class="text-right tabular-nums">{{ isset($row['balance']) ? $shown($row['balance']) : '' }}</td>
+                            <td class="text-right tabular-nums">{{ isset($row['balance']) ? \App\Modules\Ledger\Support\LedgerText::balance($row['balance']) : '' }}</td>
                         </tr>
                     @endforeach
                 </tbody>

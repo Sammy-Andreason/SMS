@@ -32,9 +32,17 @@ final class GeneralLedger extends LedgerReport
     public function period(array $params): string
     {
         $chosen = self::chosen($params);
-        if ($chosen === null) {
-            return '';
-        }
+
+        return $chosen === null ? '' : self::periodOf($chosen);
+    }
+
+    /**
+     * The period of what chosen() resolved: the account and the range.
+     *
+     * @param  array{account: LedgerAccount, from: CarbonImmutable, to: CarbonImmutable, party: PartyRef|null}  $chosen
+     */
+    public static function periodOf(array $chosen): string
+    {
         $range = (string) __('ledger.reports.range', ['from' => LedgerText::day($chosen['from']), 'to' => LedgerText::day($chosen['to'])]);
 
         return $chosen['account']->label().', '.$range;
@@ -57,11 +65,20 @@ final class GeneralLedger extends LedgerReport
     public function rows(array $params): iterable
     {
         $chosen = self::chosen($params);
-        if ($chosen === null) {
-            return;
-        }
+
+        return $chosen === null ? [] : self::rowsOf($chosen);
+    }
+
+    /**
+     * The rows of what chosen() resolved, so a screen that resolved it reads them without resolving it again.
+     *
+     * @param  array{account: LedgerAccount, from: CarbonImmutable, to: CarbonImmutable, party: PartyRef|null}  $chosen
+     * @return iterable<array<string, scalar|Money|null>>
+     */
+    public static function rowsOf(array $chosen): iterable
+    {
         $account = $chosen['account'];
-        $ledger = BalanceReads::ledger($account->id, $chosen['from'], $chosen['to'], $chosen['party']);
+        $ledger = BalanceReads::ledger($account, $chosen['from'], $chosen['to'], $chosen['party']);
 
         yield ['entry_date' => LedgerText::day($chosen['from']), 'description' => (string) __('ledger.general.opening'), 'balance' => $ledger['opening']];
 

@@ -41,25 +41,42 @@ final class TrialBalance extends LedgerReport
 
     public function rows(array $params): iterable
     {
+        $lines = self::lines($params);
+        $totals = self::totals($lines);
+
+        return [...$lines, ['code' => null, 'name' => (string) __('ledger.trial.total'), 'type' => null, 'debit' => $totals['debit'], 'credit' => $totals['credit']]];
+    }
+
+    /**
+     * Each account's row (BalanceReads::trialBalance) with its type in words and its `account_id` for the drill.
+     *
+     * @param  array<string, mixed>  $params
+     * @return list<array{account_id: string, code: string, name: string, type: string, debit: Money, credit: Money}>
+     */
+    public static function lines(array $params): array
+    {
         ['from' => $from, 'to' => $to] = self::range($params);
-        $debits = Money::zero();
-        $credits = Money::zero();
 
+        $lines = [];
         foreach (BalanceReads::trialBalance($from, $to) as $row) {
-            $debits = $debits->plus($row['debit']);
-            $credits = $credits->plus($row['credit']);
-
-            yield [
-                'account_id' => $row['account_id'],
-                'code' => $row['code'],
-                'name' => $row['name'],
-                'type' => (string) __('ledger.account_type.'.$row['type']->value),
-                'debit' => $row['debit'],
-                'credit' => $row['credit'],
-            ];
+            $lines[] = [...$row, 'type' => (string) __('ledger.account_type.'.$row['type']->value)];
         }
 
-        yield ['code' => null, 'name' => (string) __('ledger.trial.total'), 'type' => null, 'debit' => $debits, 'credit' => $credits];
+        return $lines;
+    }
+
+    /**
+     * The two columns' totals of $lines.
+     *
+     * @param  list<array{debit: Money, credit: Money, ...}>  $lines
+     * @return array{debit: Money, credit: Money}
+     */
+    public static function totals(array $lines): array
+    {
+        return [
+            'debit' => Money::sum(array_column($lines, 'debit')),
+            'credit' => Money::sum(array_column($lines, 'credit')),
+        ];
     }
 
     /**

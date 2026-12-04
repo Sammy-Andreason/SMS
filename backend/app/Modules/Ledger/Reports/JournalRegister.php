@@ -73,13 +73,15 @@ final class JournalRegister extends LedgerReport
     }
 
     /**
-     * The year $params name, if it is one of the school's; else the one today falls in, else the latest.
+     * The year $params name, if it is one of the school's ($years, read when not given); else the one today falls
+     * in, else the latest.
      *
      * @param  array<string, mixed>  $params
+     * @param  list<string>|null  $years
      */
-    public static function year(array $params): ?string
+    public static function year(array $params, ?array $years = null): ?string
     {
-        $years = JournalReads::years();
+        $years ??= JournalReads::years();
         $year = $params['year'] ?? null;
         if (is_string($year) && in_array($year, $years, true)) {
             return $year;

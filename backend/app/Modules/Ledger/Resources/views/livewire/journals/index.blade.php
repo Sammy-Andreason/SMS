@@ -29,11 +29,11 @@
     <div class="flex flex-wrap items-end gap-2">
         <label class="ui-label">
             {{ __('ledger.reports.from') }}
-            <input type="date" class="ui-input" wire:model.live="from">
+            <input type="date" class="ui-input" wire:model.live.debounce.500ms="from">
         </label>
         <label class="ui-label">
             {{ __('ledger.reports.to') }}
-            <input type="date" class="ui-input" wire:model.live="to">
+            <input type="date" class="ui-input" wire:model.live.debounce.500ms="to">
         </label>
     </div>
 

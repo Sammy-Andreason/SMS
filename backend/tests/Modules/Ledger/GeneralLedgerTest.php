@@ -42,7 +42,7 @@ afterEach(function (): void {
 function ledgerClosing(string $code, string $from, string $to, ?PartyRef $party = null): Money
 {
     $account = LedgerChart::account($code);
-    $ledger = BalanceReads::ledger($account->id, CarbonImmutable::parse($from), CarbonImmutable::parse($to), $party);
+    $ledger = BalanceReads::ledger($account, CarbonImmutable::parse($from), CarbonImmutable::parse($to), $party);
     $running = new RunningBalance;
     foreach ($running->over($account->type, $ledger['opening'], $ledger['lines']) as $line) {
         // Read through, so the closing balance is the last line's.
@@ -61,7 +61,7 @@ it("the general ledger's closing balance equals the trial balance line", functio
     Postings::post(Postings::request([Postings::line('5220', Side::Debit, 50000), Postings::line('1100', Side::Credit, 50000)], '2026-12-10', description: 'Electricity for November'));
 
     // Over December only, the opening balance is November's close.
-    $ledger = BalanceReads::ledger(LedgerChart::account('1100')->id, CarbonImmutable::parse('2026-12-01'), CarbonImmutable::parse('2026-12-31'));
+    $ledger = BalanceReads::ledger(LedgerChart::account('1100'), CarbonImmutable::parse('2026-12-01'), CarbonImmutable::parse('2026-12-31'));
     $lines = iterator_to_array($ledger['lines'], false);
     expect($ledger['opening']->chhetrum)->toBe(750000)
         ->and($lines)->toHaveCount(1)
@@ -107,7 +107,7 @@ it('a control account lists by party and the parties add up to the account', fun
     Postings::post(Postings::charge($karma, 900000, '2026-12-05'));
 
     $receivable = LedgerChart::account('1200');
-    $parties = BalanceReads::parties($receivable->id, CarbonImmutable::parse('2026-11-30'));
+    $parties = BalanceReads::parties($receivable, CarbonImmutable::parse('2026-11-30'));
     ksort($parties);
     $expected = [$pema => 800000, $karma => 900000];
     ksort($expected);

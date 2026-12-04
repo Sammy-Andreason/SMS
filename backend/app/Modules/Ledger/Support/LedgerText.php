@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Ledger\Support;
 
 use App\Modules\Ledger\JournalKind;
+use App\Platform\Money\Money;
 use App\Platform\Ui\Table\Column;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Lang;
@@ -23,6 +24,12 @@ final class LedgerText
     public static function kind(JournalKind $kind): string
     {
         return (string) __('ledger.journal_kind.'.$kind->value);
+    }
+
+    /** A running balance as the ledger shows it: one against the account's normal side (below zero) in brackets. */
+    public static function balance(Money $balance): string
+    {
+        return $balance->chhetrum < 0 ? '('.Money::zero()->minusAllowingNegative($balance)->format().')' : $balance->format();
     }
 
     /** A day as every list shows it: 3 Dec 2026. */

@@ -6,7 +6,6 @@ namespace App\Modules\Ledger\Livewire;
 
 use App\Modules\Ledger\Reports\LedgerReport;
 use App\Modules\Ledger\Reports\TrialBalance as TrialBalanceReport;
-use App\Platform\Money\Money;
 use App\Platform\Reporting\Contracts\Report;
 use App\Platform\Reporting\ReportOutput;
 use App\Platform\Reporting\ReportRegistry;
@@ -65,18 +64,16 @@ class TrialBalance extends Component
         $this->to = $to->toDateString();
         $this->from = TrialBalanceReport::from(['from' => $this->from], $to)->toDateString();
 
-        $report = $this->report();
-        $rows = ReportOutput::snapshot(fn (): array => iterator_to_array($report->rows($this->reportParams()), false));
-        $total = array_pop($rows);
+        $params = $this->reportParams();
+        $lines = ReportOutput::snapshot(fn (): array => TrialBalanceReport::lines($params));
+        $totals = TrialBalanceReport::totals($lines);
 
         return view('ledger::livewire.trial-balance', [
             'school' => app(CurrentSchool::class)->require(),
-            'period' => $report->period($this->reportParams()),
-            'rows' => $rows,
-            'total' => $total,
-            'difference' => ($total['debit'] ?? null) instanceof Money && ($total['credit'] ?? null) instanceof Money
-                ? $total['debit']->minusAllowingNegative($total['credit'])
-                : Money::zero(),
+            'period' => $this->report()->period($params),
+            'rows' => $lines,
+            'totals' => $totals,
+            'difference' => $totals['debit']->minusAllowingNegative($totals['credit']),
             'export' => $this->exportState(),
         ])->title(__('ledger.trial.title'));
     }

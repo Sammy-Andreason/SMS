@@ -52,6 +52,12 @@ class Index extends Component
     #[Url]
     public string $year = '';
 
+    /** @var list<string>|null this request's financial years, by name */
+    private ?array $years = null;
+
+    /** @var array<string, string>|null this request's source types, in words */
+    private ?array $sources = null;
+
     public function mount(): void
     {
         $this->requirePermission(self::PERMISSION);
@@ -100,7 +106,7 @@ class Index extends Component
     {
         return [
             SelectFilter::make('kind', 'ledger.journals.kind', fn (): array => self::kinds(), fn (Builder $query, string $value) => $query->where('kind', $value))->literalLabels(),
-            SelectFilter::make('source', 'ledger.journals.source', fn (): array => self::sources(), fn (Builder $query, string $value) => $query->where('source_type', $value))->literalLabels(),
+            SelectFilter::make('source', 'ledger.journals.source', fn (): array => $this->sources(), fn (Builder $query, string $value) => $query->where('source_type', $value))->literalLabels(),
             SelectFilter::make('account', 'ledger.journals.account', fn (): array => ChartReads::postableLabels(),
                 fn (Builder $query, string $value) => $query->whereHas('lines', fn (Builder $lines) => $lines->where('account_id', $value)))->literalLabels(),
         ];
@@ -114,7 +120,7 @@ class Index extends Component
     /** @return array<string, string> */
     protected function reportParams(): array
     {
-        return ['year' => (string) JournalRegister::year(['year' => $this->year])];
+        return ['year' => (string) JournalRegister::year(['year' => $this->year], $this->years())];
     }
 
     /**
@@ -129,14 +135,14 @@ class Index extends Component
 
     public function render(): View
     {
-        $this->year = (string) JournalRegister::year(['year' => $this->year]);
+        $this->year = (string) JournalRegister::year(['year' => $this->year], $this->years());
         $verify = VerifyStatus::latest();
         $checkedOn = $verify === null ? null : LedgerText::day($verify['at']->setTimezone(app(CurrentSchool::class)->require()->timezone));
 
         return view('ledger::livewire.journals.index', [
             'table' => $this->table(),
             'export' => $this->exportState(),
-            'years' => JournalReads::years(),
+            'years' => $this->years(),
             'failedOn' => $verify !== null && ! $verify['passed'] ? $checkedOn : null,
             'passedOn' => $verify !== null && $verify['passed'] ? $checkedOn : null,
         ])->title(__('ledger.journals.title'));
@@ -153,14 +159,22 @@ class Index extends Component
         return $kinds;
     }
 
-    /** @return array<string, string> each source type the school's journals have, in words */
-    private static function sources(): array
+    /** @return list<string> */
+    private function years(): array
     {
-        $sources = [];
-        foreach (JournalReads::sourceTypes() as $type) {
-            $sources[$type] = LedgerText::source($type);
+        return $this->years ??= JournalReads::years();
+    }
+
+    /** @return array<string, string> each source type the school's journals have, in words */
+    private function sources(): array
+    {
+        if ($this->sources === null) {
+            $this->sources = [];
+            foreach (JournalReads::sourceTypes() as $type) {
+                $this->sources[$type] = LedgerText::source($type);
+            }
         }
 
-        return $sources;
+        return $this->sources;
     }
 }

@@ -64,23 +64,22 @@ final class BalanceReads
     }
 
     /**
-     * $accountId's general ledger from $from to $to: its opening balance (the lines of journals dated before $from,
+     * $account's general ledger from $from to $to: its opening balance (the lines of journals dated before $from,
      * signed by its normal side) and its lines in the range, in date order, then journal number, then line; only
      * $party's lines, and $party's opening balance, when given. The opening is one grouped query; the lines are
      * read as a stream.
      *
      * @return array{opening: Money, lines: iterable<int, array{journal_id: string, journal_no: string, entry_date: string, description: string, debit: Money, credit: Money, party_id: string|null}>}
      */
-    public static function ledger(string $accountId, CarbonImmutable $from, CarbonImmutable $to, ?PartyRef $party = null): array
+    public static function ledger(LedgerAccount $account, CarbonImmutable $from, CarbonImmutable $to, ?PartyRef $party = null): array
     {
-        $type = LedgerAccount::query()->findOrFail($accountId)->type;
-        $opening = self::onAccount($accountId, $party)->where('j.entry_date', '<', $from->toDateString())
+        $opening = self::onAccount($account->id, $party)->where('j.entry_date', '<', $from->toDateString())
             ->selectRaw('coalesce(sum(l.debit_amount), 0)::bigint as debit, coalesce(sum(l.credit_amount), 0)::bigint as credit')
             ->first();
 
         return [
-            'opening' => NormalSide::net($type, self::money($opening, 'debit'), self::money($opening, 'credit')),
-            'lines' => self::ledgerLines(self::onAccount($accountId, $party)->whereBetween('j.entry_date', [$from->toDateString(), $to->toDateString()])),
+            'opening' => NormalSide::net($account->type, self::money($opening, 'debit'), self::money($opening, 'credit')),
+            'lines' => self::ledgerLines(self::onAccount($account->id, $party)->whereBetween('j.entry_date', [$from->toDateString(), $to->toDateString()])),
         ];
     }
 
@@ -93,17 +92,16 @@ final class BalanceReads
     }
 
     /**
-     * The balance of each party with lines on the control account $accountId, from journals dated $asOf or before,
+     * The balance of each party with lines on the control account $account, from journals dated $asOf or before,
      * signed by the account's normal side, by party id; a party whose lines net to nothing is left out. One grouped
      * query.
      *
      * @return array<string, Money>
      */
-    public static function parties(string $accountId, CarbonImmutable $asOf): array
+    public static function parties(LedgerAccount $account, CarbonImmutable $asOf): array
     {
-        $type = LedgerAccount::query()->findOrFail($accountId)->type;
         $rows = self::lines()
-            ->where('l.account_id', $accountId)
+            ->where('l.account_id', $account->id)
             ->whereNotNull('l.party_id')
             ->where('j.entry_date', '<=', $asOf->toDateString())
             ->groupBy('l.party_id')
@@ -115,7 +113,7 @@ final class BalanceReads
         $balances = [];
         foreach ($rows as $row) {
             $party = is_string($row->party_id ?? null) ? $row->party_id : throw new LogicException('A party id came back as no text.');
-            $balances[$party] = NormalSide::net($type, self::money($row, 'debit'), self::money($row, 'credit'));
+            $balances[$party] = NormalSide::net($account->type, self::money($row, 'debit'), self::money($row, 'credit'));
         }
 
         return $balances;
