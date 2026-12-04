@@ -1,8 +1,9 @@
 {{--
-    A manual journal (JournalDrafts\Form). While it is a draft ($editable): its date, description and the override
-    reason (for a holder of the override, or when one is saved), then the line grid with its running totals; Save
-    draft, and Post (disabled until debits and credits agree) or Submit for approval. Once it is no longer a draft: its
-    state, its lines read only, and Post (approved), Copy to a new draft (rejected) or the link to its journal (posted).
+    A manual journal (JournalDrafts\Form). While it is a draft ($editable): its date and description, the line grid
+    with its running totals, and, when a line is on a control account ($control) or a reason is saved, the reason for
+    the principal; Save draft, and Post (disabled until debits and credits agree) or Send for approval. Once it is no
+    longer a draft: its state, its lines read only, and Post (approved), Copy to a new draft (rejected) or the link to
+    its journal (posted).
 --}}
 <x-ui::form-page :eyebrow="__('ledger.books.eyebrow')" :title="$title" :back-url="$backUrl" :back-label="__('ledger.manual.back')">
     <x-ui::flash />
@@ -11,7 +12,8 @@
         <x-ui::form submit="save" :submit-label="__('ledger.manual.save')">
             <x-ui::field.date name="entryDate" :label="__('ledger.general.date')" required />
             <x-ui::field.text name="description" :label="__('ledger.manual.description')" required />
-            @if ($mayOverride || $overrideReason !== '')
+            @if ($control || $overrideReason !== '')
+                <p class="ui-note ui-note-warn m-0 md:col-span-2" role="status">{{ __('ledger.manual.control_note') }}</p>
                 <x-ui::field.textarea name="overrideReason" :label="__('ledger.manual.override_reason')" :hint="__('ledger.manual.override_reason_hint')" full />
             @endif
 
@@ -30,7 +32,7 @@
                         </thead>
                         <tbody>
                             @foreach ($lines as $index => $line)
-                                <tr wire:key="line-{{ $index }}">
+                                <tr wire:key="line-{{ $line['key'] }}">
                                     <td class="min-w-[220px]">
                                         <select class="ui-input" aria-label="{{ __('ledger.manual.line_account', ['line' => $index + 1]) }}" wire:model.live="lines.{{ $index }}.account"
                                             @error('lines.'.$index.'.account') aria-invalid="true" @enderror>
@@ -113,7 +115,10 @@
             @elseif ($status === \App\Modules\Ledger\JournalDraftStatus::Approved)
                 <p class="ui-note ui-note-good m-0" role="status">{{ __('ledger.manual.state.approved') }}</p>
             @elseif ($status === \App\Modules\Ledger\JournalDraftStatus::Rejected)
-                <p class="ui-note ui-note-bad m-0" role="status">{{ __('ledger.manual.state.rejected', ['reason' => $draft?->decision_reason ?? '']) }}</p>
+                <div class="ui-note ui-note-bad m-0" role="status">
+                    <p class="m-0">{{ __('ledger.manual.state.rejected') }}</p>
+                    <p class="m-0">{{ __('ledger.manual.state.rejected_reason', ['reason' => $draft?->decision_reason ?? '']) }}</p>
+                </div>
             @elseif ($journal !== null)
                 <p class="ui-note ui-note-good m-0" role="status">
                     <a href="{{ route('ledger.journals.show', ['school' => $school, 'journal' => $journal->id]) }}" class="underline">{{ __('ledger.manual.state.posted', ['journal' => $journal->journal_no]) }}</a>

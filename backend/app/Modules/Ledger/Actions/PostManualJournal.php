@@ -10,8 +10,8 @@ use App\Modules\Ledger\Contracts\ChartAccounts;
 use App\Modules\Ledger\Contracts\JournalRef;
 use App\Modules\Ledger\Contracts\PostingLine;
 use App\Modules\Ledger\Contracts\PostingRequest;
-use App\Modules\Ledger\Contracts\Side;
 use App\Modules\Ledger\JournalDraftStatus;
+use App\Modules\Ledger\LedgerPermission;
 use App\Modules\Ledger\Models\JournalDraft;
 use App\Modules\Ledger\Models\JournalDraftLine;
 use App\Modules\Ledger\Posting\LedgerPoster;
@@ -25,12 +25,13 @@ use App\Platform\Tenancy\CurrentSchool;
 /**
  * Posts a manual journal draft (design 3.11, 4.4 P18; D42; plan L3, M10): its lines as entered, as one journal of
  * kind manual, `('ledger.manual', draft id, 'posted')`, on its entry date, through LedgerPoster::postManual (which no
- * other module can reach). Refused: a draft posted already or rejected (`form|ledger.manual.not_a_draft`); with the
- * school's approval switched on, one the principal has not approved, and a submitted or rejected one at any time
- * (`form|ledger.manual.not_approved`); then assertPostable()'s checks (balanced, accounts, the control override and a
- * reason, parties); and the Poster's (a closed month, `entry_date|ledger.period_closed`; accumulated surplus). Money
- * accounts are allowed (design 3.11: a correction, an owner's deposit). The draft becomes posted, by whom and when.
- * Audits `ledger.journal.posted`, and `ledger.control.overridden` with the reason when a line is on a control account.
+ * other module can reach). Refused: a posted draft (`form|ledger.manual.not_a_draft`); one that may not post yet
+ * (JournalDraft::mayPost(): while the school wants approval, or for a line on a control account, only an approved
+ * one; never a submitted or rejected one: `form|ledger.manual.not_approved`); then assertPostable()'s checks; and the
+ * Poster's (a closed month, `entry_date|ledger.period_closed`; accumulated surplus). A control line posts only once
+ * approved by a holder of ledger.control.override who is not its maker (ruling R1: the approval is the override).
+ * Money accounts are allowed (design 3.11). The draft becomes posted, by whom and when. Audits `ledger.journal.posted`,
+ * and for a control line `ledger.control.overridden` with the approver and the override reason.
  * ledger.journal.post. Locks: the draft FOR UPDATE, each account FOR SHARE, then the Poster's (month, counter).
  */
 final readonly class PostManualJournal
@@ -52,7 +53,7 @@ final readonly class PostManualJournal
 
     public function handle(JournalDraft $draft): JournalRef
     {
-        $access = AccessContext::require(self::POST_PERMISSION);
+        $access = AccessContext::require(LedgerPermission::JOURNAL_POST);
         $this->current->require();
 
         return Transactions::run(function () use ($draft, $access): JournalRef {
@@ -60,14 +61,11 @@ final readonly class PostManualJournal
             if ($locked->status === JournalDraftStatus::Posted) {
                 throw new FieldError('form', 'ledger.manual.not_a_draft');
             }
-            $mayPost = $this->settings->bool(self::NEEDS_APPROVAL)
-                ? [JournalDraftStatus::Approved]
-                : [JournalDraftStatus::Draft, JournalDraftStatus::Approved];
-            if (! in_array($locked->status, $mayPost, true)) {
+            if (! $locked->mayPost($this->settings->bool(JournalDraft::NEEDS_APPROVAL_SETTING))) {
                 throw new FieldError('form', 'ledger.manual.not_approved');
             }
-
-            $control = self::assertPostable($locked, $access, $this->chart);
+            self::assertPostable($locked, $this->chart);
+            $control = $locked->hasControlLine();
 
             $ref = $this->poster->postManual(new PostingRequest(
                 $locked->entry_date,
@@ -77,7 +75,7 @@ final readonly class PostManualJournal
                 self::EVENT,
                 array_values($locked->lines->map(fn (JournalDraftLine $line): PostingLine => new PostingLine(
                     AccountRef::id($line->account_id),
-                    $line->debit_amount->isPositive() ? Side::Debit : Side::Credit,
+                    $line->side(),
                     $line->amount(),
                     $line->party(),
                     $line->memo,
@@ -85,11 +83,12 @@ final readonly class PostManualJournal
             ), $control);
 
             $locked->forceFill(['status' => JournalDraftStatus::Posted, 'posted_by_user_id' => $access->userId, 'posted_at' => now()])->save();
-            $draft->setRawAttributes($locked->getAttributes(), true);
+            self::sync($draft, $locked);
 
-            $this->audit->record('ledger.journal.posted', $locked, after: ['journal_id' => $ref->id, 'journal_no' => $ref->journalNo]);
+            $journal = ['journal_id' => $ref->id, 'journal_no' => $ref->journalNo];
+            $this->audit->record('ledger.journal.posted', $locked, after: $journal);
             if ($control) {
-                $this->audit->record('ledger.control.overridden', $locked, after: ['journal_id' => $ref->id, 'journal_no' => $ref->journalNo], reason: $locked->override_reason);
+                $this->audit->record('ledger.control.overridden', $locked, after: [...$journal, 'approved_by_user_id' => $locked->decided_by_user_id], reason: $locked->override_reason);
             }
 
             return $ref;

@@ -6,6 +6,7 @@ namespace App\Modules\Ledger\Models;
 
 use App\Modules\Ledger\Database\Factories\JournalDraftFactory;
 use App\Modules\Ledger\JournalDraftStatus;
+use App\Modules\Ledger\LedgerPermission;
 use App\Platform\Approvals\Approvable;
 use App\Platform\Approvals\ApprovalDecision;
 use App\Platform\Approvals\ApprovalRule;
@@ -26,11 +27,12 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 /**
- * A manual journal being prepared (design 3.11; D42; plan L3, M8): written by the accountant (SaveJournalDraft),
- * posted as one journal of kind manual (PostManualJournal, P18), or, with the school's approval switched on,
- * submitted and decided by the principal first (SubmitJournalDraft, ApproveJournalDraft, RejectJournalDraft; never
- * by its maker). Auditable writes `ledger.journal_draft.created`, `.updated`, `.submitted`, `.approved`, `.rejected`
- * and `.posted`; PostManualJournal writes the design's `ledger.journal.posted` itself.
+ * A manual journal being prepared (design 3.11; D42; plan L3, M8): written by the accountant (SaveJournalDraft,
+ * CopyJournalDraft), posted as one journal of kind manual (PostManualJournal, P18). While the school wants approval,
+ * or when a line is on a control account (ruling R1), it is submitted and decided by the principal first
+ * (SubmitJournalDraft, ApproveJournalDraft, RejectJournalDraft; never by its author or its submitter). Auditable
+ * writes `ledger.journal_draft.created`, `.updated`, `.submitted`, `.approved`, `.rejected` and `.posted`;
+ * PostManualJournal writes the design's `ledger.journal.posted` itself.
  *
  * @property string $id
  * @property string $school_id
@@ -41,6 +43,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property string|null $override_reason why a line touches a control account
  * @property string|null $posted_by_user_id
  * @property CarbonImmutable|null $posted_at
+ * @property string|null $created_by_user_id its author (null only for a draft written before it was kept)
  * @property string|null $submitted_by_user_id
  * @property CarbonImmutable|null $submitted_at
  * @property string|null $decided_by_user_id
@@ -58,15 +61,33 @@ class JournalDraft extends Model implements Approvable
     /** @use HasFactory<JournalDraftFactory> */
     use Auditable, BelongsToSchool, HasFactory;
 
-    /** Who decides a draft when the school wants approval: the principal (D33, D42). */
-    public const string APPROVE_PERMISSION = 'ledger.control.override';
+    /** D42: whether every draft waits for the principal before it posts (a control line's always does). */
+    public const string NEEDS_APPROVAL_SETTING = 'ledger.manual_journal.needs_approval';
 
     protected $table = 'journal_drafts';
 
     /** Decided by a holder of ledger.control.override, never by its maker (design 6.3, D34); no threshold. */
     public function approvalRule(): ApprovalRule
     {
-        return new ApprovalRule(self::APPROVE_PERMISSION);
+        return new ApprovalRule(LedgerPermission::CONTROL_OVERRIDE);
+    }
+
+    /** Whether a line is on a control account (receivable, advance, payable). */
+    public function hasControlLine(): bool
+    {
+        return LedgerAccount::anyControl(array_values($this->lines->map(fn (JournalDraftLine $line): string => $line->account_id)->all()));
+    }
+
+    /** Whether it waits for the principal before it posts: while the school wants approval ($setting), or for a control line. */
+    public function needsApproval(bool $setting): bool
+    {
+        return $setting || $this->hasControlLine();
+    }
+
+    /** Whether it may post now: approved, or a draft that needs no approval. */
+    public function mayPost(bool $setting): bool
+    {
+        return $this->status === JournalDraftStatus::Approved || ($this->status->isEditable() && ! $this->needsApproval($setting));
     }
 
     public function makerUserId(): ?string

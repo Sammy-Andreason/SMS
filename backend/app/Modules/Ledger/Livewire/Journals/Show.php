@@ -6,7 +6,9 @@ namespace App\Modules\Ledger\Livewire\Journals;
 
 use App\Modules\Ledger\Actions\ReverseJournal;
 use App\Modules\Ledger\Contracts\JournalRef;
+use App\Modules\Ledger\Contracts\PartyRef;
 use App\Modules\Ledger\JournalKind;
+use App\Modules\Ledger\LedgerPermission;
 use App\Modules\Ledger\Models\Journal;
 use App\Modules\Ledger\Models\JournalLine;
 use App\Modules\Ledger\Support\LedgerText;
@@ -16,7 +18,6 @@ use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Ui\Forms\AsksToConfirm;
 use App\Platform\Ui\Forms\HandlesFieldErrors;
 use App\Platform\Ui\Forms\RequiresPermission;
-use App\Platform\Ui\PartyLabels;
 use App\Platform\Ui\SourceLinks;
 use Illuminate\Contracts\View\View;
 use Livewire\Attributes\Layout;
@@ -28,8 +29,9 @@ use Livewire\Component;
  * its lines (account, party, memo, debit, credit) with their totals; each party by name (PartyLabels), the link to its source document, when the module
  * that owns it is on and the viewer may open it (SourceLinks); who posted it and when; and the journal it reverses, or
  * the one that reverses it. A journal of another school is not found (the route binding is scoped). ledger.journal.view.
- * A manual journal not yet reversed offers Reverse, with a reason, to a holder of ledger.journal.post (ReverseJournal,
- * after a confirm dialog), which then opens the reversal; a journal from a document is reversed by voiding it there.
+ * A manual journal not yet reversed offers Reverse, with a reason (ReverseJournal, after a confirm dialog), which then
+ * opens the reversal: to a holder of ledger.journal.post, or for one with a line on a control account to a holder of
+ * ledger.control.override alone (ruling R1); a journal from a document is reversed by voiding it there.
  */
 #[Layout('ui::layouts.school')]
 class Show extends Component
@@ -39,23 +41,26 @@ class Show extends Component
     #[Locked]
     public string $journalId = '';
 
+    /** This request's read of the journal (not kept between requests). */
+    private ?Journal $journal = null;
+
     public function mount(Journal $journal): void
     {
         $this->requirePermission(Index::PERMISSION);
         $this->journalId = $journal->id;
     }
 
-    /** Opens the Reverse dialog (ledger.journal.post). */
+    /** Opens the Reverse dialog, to whoever may reverse this journal. */
     public function askReverse(): void
     {
-        $this->requirePermission(ReverseJournal::POST_PERMISSION);
+        abort_unless($this->mayReverse($this->journal()), 403);
         $this->ask('reverse', $this->journalId);
     }
 
     /** The dialog's confirm: reverses the journal with the reason typed, then opens the reversal. */
     public function confirmReverse(): void
     {
-        $this->requirePermission(ReverseJournal::POST_PERMISSION);
+        abort_unless($this->mayReverse($this->journal()), 403);
         $journalId = $this->asked('reverse');
         if ($journalId === null) {
             return;
@@ -74,19 +79,10 @@ class Show extends Component
     {
         $this->requirePermission(Index::PERMISSION);
         $school = app(CurrentSchool::class)->require();
-        $journal = Journal::query()->with('lines.account')->findOrFail($this->journalId);
+        $journal = $this->journal();
         $reverses = $journal->reverses_journal_id === null ? null : Journal::query()->find($journal->reverses_journal_id, ['id', 'journal_no']);
         $reversedBy = Journal::query()->where('reverses_journal_id', $journal->id)->first(['id', 'journal_no']);
-        $parties = [];
-        foreach ($journal->lines as $line) {
-            if ($line->party_kind !== null && $line->party_id !== null) {
-                $parties[$line->party_kind->value][] = $line->party_id;
-            }
-        }
-        $partyNames = [];
-        foreach ($parties as $kind => $ids) {
-            $partyNames += app(PartyLabels::class)->for($kind, $ids);
-        }
+        $partyNames = LedgerText::partyNames($journal->lines->map(fn (JournalLine $line): ?PartyRef => $line->party()));
         $postedBy = $journal->posted_by_user_id === null ? null : User::query()->whereKey($journal->posted_by_user_id)->value('display_name');
 
         return view('ledger::livewire.journals.show', [
@@ -102,8 +98,27 @@ class Show extends Component
             'partyNames' => $partyNames,
             'reverses' => $reverses,
             'reversedBy' => $reversedBy,
-            'mayReverse' => $journal->kind === JournalKind::Manual && $reversedBy === null && $this->may(ReverseJournal::POST_PERMISSION),
+            'mayReverse' => $reversedBy === null && $this->mayReverse($journal),
             'school' => $school,
         ])->title($journal->journal_no);
+    }
+
+    /** The journal this page shows, with its lines and their accounts. */
+    private function journal(): Journal
+    {
+        return $this->journal ??= Journal::query()->with('lines.account')->findOrFail($this->journalId);
+    }
+
+    /**
+     * Whether the viewer may reverse $journal here: a manual one, by ledger.journal.post, or by ledger.control.override
+     * alone when a line is on a control account (ReverseJournal checks it again, and that it is not reversed yet).
+     */
+    private function mayReverse(Journal $journal): bool
+    {
+        if ($journal->kind !== JournalKind::Manual) {
+            return false;
+        }
+
+        return ReverseJournal::overridesControl($journal) ? $this->may(LedgerPermission::CONTROL_OVERRIDE) : $this->may(LedgerPermission::JOURNAL_POST);
     }
 }

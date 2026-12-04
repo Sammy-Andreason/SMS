@@ -7,6 +7,7 @@ namespace App\Modules\Ledger\Livewire\Approvals;
 use App\Modules\Ledger\Actions\ApproveJournalDraft;
 use App\Modules\Ledger\Actions\RejectJournalDraft;
 use App\Modules\Ledger\JournalDraftStatus;
+use App\Modules\Ledger\LedgerPermission;
 use App\Modules\Ledger\Models\JournalDraft;
 use App\Modules\Ledger\Models\JournalDraftLine;
 use App\Platform\Authorization\AccessContext;
@@ -20,8 +21,9 @@ use Livewire\Attributes\Layout;
 use Livewire\Component;
 
 /**
- * `/books/approvals/journals` (design 6.3; D42): the manual journals submitted for this user's decision, when the
- * school wants approval (ledger.control.override, never their own: D34): the date, the description, the lines as
+ * `/books/approvals/journals` (design 6.3; D42): the manual journals submitted for this user's decision, while the
+ * school wants approval or for a line on a control account (ruling R1: the approval is the override;
+ * ledger.control.override, never their own: D34, review m2): the date, the description, the lines as
  * `code name Dr/Cr amount`, the override reason and who asked; each with Approve and Reject (with a reason) through
  * ApproveJournalDraft and RejectJournalDraft, which ask ApprovalGuard again. The principal holds no
  * ledger.journal.post, so the lines are shown here rather than on the draft's page. As the Fees approvals screens:
@@ -38,11 +40,12 @@ class Journals extends Component
         $query = JournalDraft::query()->where('journal_drafts.status', JournalDraftStatus::Submitted)->with(['lines.account', 'maker']);
         $access = AccessContext::current();
 
-        if ($access === null || ! AccessContext::currentCan(JournalDraft::APPROVE_PERMISSION)) {
+        if ($access === null || ! AccessContext::currentCan(LedgerPermission::CONTROL_OVERRIDE)) {
             return $query->whereKey([]);
         }
 
-        return $query->where('journal_drafts.submitted_by_user_id', '!=', $access->userId);
+        return $query->where('journal_drafts.submitted_by_user_id', '!=', $access->userId)
+            ->where(fn (Builder $mine) => $mine->whereNull('journal_drafts.created_by_user_id')->orWhere('journal_drafts.created_by_user_id', '!=', $access->userId));
     }
 
     /** @return list<Column> */
@@ -64,10 +67,10 @@ class Journals extends Component
     protected function rowActions(): array
     {
         return [
-            RowAction::make('approve_journal', 'ledger.manual.approve')->permission(JournalDraft::APPROVE_PERMISSION)
+            RowAction::make('approve_journal', 'ledger.manual.approve')->permission(LedgerPermission::CONTROL_OVERRIDE)
                 ->confirm('ledger.manual.approve_confirm')
                 ->handle(fn (JournalDraft $row) => app(ApproveJournalDraft::class)->handle($row)),
-            RowAction::make('reject_journal', 'ledger.manual.reject')->permission(JournalDraft::APPROVE_PERMISSION)
+            RowAction::make('reject_journal', 'ledger.manual.reject')->permission(LedgerPermission::CONTROL_OVERRIDE)
                 ->confirm('ledger.manual.reject_confirm', reason: true)->tone('danger')
                 ->handle(fn (JournalDraft $row, ?string $reason) => app(RejectJournalDraft::class)->handle($row, $reason)),
         ];

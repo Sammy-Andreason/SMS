@@ -9,6 +9,7 @@ use App\Platform\Modules\ModuleList;
 use App\Platform\Modules\ModuleManifest;
 use App\Platform\Modules\ModuleRegistry;
 use App\Platform\Tenancy\Models\School;
+use App\Platform\Ui\Contracts\NavCondition;
 use App\Platform\Ui\Navigation;
 use App\Platform\Ui\NavItem;
 use Illuminate\Support\Str;
@@ -111,4 +112,30 @@ it('takes an entry\'s current routes as one pattern or a list of them', function
     $current = fn (string $route): array => array_map(fn (NavItem $item): string => $item->route, array_filter($fees, fn (NavItem $item): bool => collect($item->active)->contains(fn (string $pattern): bool => Str::is($pattern, $route))));
     expect(array_values($current('fees.setup')))->toBe(['fees.setup'])
         ->and(array_values($current('fees.heads.edit')))->toBe(['fees.start']);
+});
+
+/** A nav condition the test switches (L3 review m6). */
+final class FixtureNavShown implements NavCondition
+{
+    public static bool $shows = false;
+
+    public function shows(): bool
+    {
+        return self::$shows;
+    }
+}
+
+it('shows an entry with a condition only while it holds, and refuses a condition that is not one (L3 review m6)', function (): void {
+    $entry = ['route' => 'fixture.things', 'labelKey' => 'fixture.nav.things', 'icon' => 'list', 'permission' => 'fixture.things.view', 'shownWhen' => FixtureNavShown::class];
+    $manifests = [...ModuleRegistry::all(), ModuleManifest::fromArray([...Fixtures::THINGS_MANIFEST, 'nav' => [$entry]])];
+    $routes = fn (): array => array_map(fn (NavItem $item): string => $item->route, (new Navigation(new ModuleList($manifests)))->for(
+        new AccessContext('user', [Role::SchoolAdmin], null, [], null, new PermissionRegistry(new ModuleList($manifests)))));
+    ActsInSchool::as(School::factory()->create());
+
+    FixtureNavShown::$shows = false;
+    expect($routes())->not->toContain('fixture.things');
+    FixtureNavShown::$shows = true;
+    expect($routes())->toContain('fixture.things')
+        ->and(fn () => NavItem::fromManifest('fixture', [...$entry, 'shownWhen' => stdClass::class]))->toThrow(LogicException::class, 'is not a NavCondition class');
+    FixtureNavShown::$shows = false;
 });

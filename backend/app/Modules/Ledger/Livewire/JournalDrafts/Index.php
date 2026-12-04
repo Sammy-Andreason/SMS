@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Ledger\Livewire\JournalDrafts;
 
-use App\Modules\Ledger\Actions\SaveJournalDraft;
 use App\Modules\Ledger\JournalDraftStatus;
+use App\Modules\Ledger\LedgerPermission;
 use App\Modules\Ledger\Models\JournalDraft;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Ui\Forms\RequiresPermission;
@@ -29,7 +29,7 @@ class Index extends Component
 
     public function mount(): void
     {
-        $this->requirePermission(SaveJournalDraft::POST_PERMISSION);
+        $this->requirePermission(LedgerPermission::JOURNAL_POST);
     }
 
     /** @return Builder<JournalDraft> */
@@ -79,14 +79,14 @@ class Index extends Component
 
     public function render(): View
     {
-        $this->requirePermission(SaveJournalDraft::POST_PERMISSION);
+        $this->requirePermission(LedgerPermission::JOURNAL_POST);
 
         return view('ui::livewire.table-screen', [
             'eyebrow' => 'ledger.books.eyebrow',
             'title' => 'ledger.manual.title',
             'subtitle' => 'ledger.manual.intro',
             'table' => $this->table(),
-            'addUrl' => $this->addUrlFor(SaveJournalDraft::POST_PERMISSION, 'ledger.manual.create'),
+            'addUrl' => $this->addUrlFor(LedgerPermission::JOURNAL_POST, 'ledger.manual.create'),
             'addLabel' => 'ledger.manual.new',
         ])->title(__('ledger.manual.title'));
     }

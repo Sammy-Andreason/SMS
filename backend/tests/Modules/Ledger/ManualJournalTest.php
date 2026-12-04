@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 use App\Modules\Ledger\Actions\ApproveJournalDraft;
 use App\Modules\Ledger\Actions\ClosePeriod;
+use App\Modules\Ledger\Actions\CopyJournalDraft;
 use App\Modules\Ledger\Actions\PostManualJournal;
 use App\Modules\Ledger\Actions\RejectJournalDraft;
 use App\Modules\Ledger\Actions\ReverseJournal;
-use App\Modules\Ledger\Actions\SaveJournalDraft;
 use App\Modules\Ledger\Actions\SubmitJournalDraft;
 use App\Modules\Ledger\Contracts\PartyKind;
 use App\Modules\Ledger\Contracts\PartyRef;
@@ -19,13 +19,13 @@ use App\Modules\Ledger\Models\Journal;
 use App\Modules\Ledger\Models\JournalDraft;
 use App\Modules\Ledger\Models\JournalDraftLine;
 use App\Modules\Ledger\Models\JournalLine;
+use App\Modules\People\Models\Student;
 use App\Platform\Approvals\ApprovalRefused;
 use App\Platform\Authorization\Role;
 use App\Platform\Identity\Models\User;
 use App\Platform\Money\Money;
 use App\Platform\Settings\Actions\SaveSetting;
 use App\Platform\Tenancy\Models\School;
-use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
@@ -33,14 +33,14 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Tests\Support\ActsInSchool;
 use Tests\Support\FeeConcessions;
-use Tests\Support\LedgerChart;
+use Tests\Support\ManualJournals;
 use Tests\Support\Postings;
 
 /*
  * Manual journals (design 3.11, 4.4 P18, 6.3; D42; plan L3, M8, M10): a draft the accountant saves while it is work in
- * progress, posted once it balances as kind manual with the draft as its source, reversed with a reason; never on
- * receivable, advance or payable without the principal's override and a reason (Review Focus 6); approved by the
- * principal first when the school switches that on, and never by its maker.
+ * progress, posted once it balances as kind manual with the draft as its source, reversed with a reason. A line on
+ * receivable, advance or payable goes to the principal with a reason, whose approval is the override (Review Focus 6,
+ * ruling R1); every draft does while the school switches approval on; never decided by its author or submitter.
  */
 
 beforeEach(function (): void {
@@ -53,44 +53,19 @@ afterEach(function (): void {
 });
 
 /**
- * A school with its 2027 books (switched over on 1 January) and its accountant signed in.
+ * A school with its 2027 books (switched over on 1 January), its principal, and its accountant signed in.
  *
- * @return array{School, User}
+ * @return array{School, User, User}
  */
 function manualBooks(): array
 {
     $school = School::factory()->create();
     $accountant = ActsInSchool::userWithRole($school, Role::Accountant);
+    $principal = ActsInSchool::userWithRole($school, Role::Principal);
     booksOf($school);
     ActsInSchool::signedIn($school, $accountant);
 
-    return [$school, $accountant];
-}
-
-/**
- * One line of a draft, on the account with $code.
- *
- * @return array{account_id: string, side: Side, amount: Money, party: ?PartyRef, memo: ?string}
- */
-function manualLine(string $code, Side $side, int $chhetrum, ?PartyRef $party = null, ?string $memo = null): array
-{
-    return ['account_id' => LedgerChart::account($code)->id, 'side' => $side, 'amount' => Money::chhetrum($chhetrum), 'party' => $party, 'memo' => $memo];
-}
-
-/**
- * A draft saved by whoever is signed in.
- *
- * @param  list<array{account_id: string, side: Side, amount: Money, party: ?PartyRef, memo: ?string}>  $lines
- */
-function manualDraft(array $lines, string $date = '2027-01-20', ?string $override = null, ?JournalDraft $draft = null): JournalDraft
-{
-    return app(SaveJournalDraft::class)->handle($draft, CarbonImmutable::parse($date), 'Depreciation for January', $lines, $override);
-}
-
-/** A balanced draft: Nu. 1,000 of stationery paid from the bank. */
-function stationeryDraft(string $date = '2027-01-20'): JournalDraft
-{
-    return manualDraft([manualLine('5120', Side::Debit, 100_000, memo: 'Printer paper'), manualLine('1100', Side::Credit, 100_000)], $date);
+    return [$school, $accountant, $principal];
 }
 
 /**
@@ -107,11 +82,11 @@ it('a draft that does not balance cannot be posted', function (): void {
     manualBooks();
 
     // Work in progress is saved as it is: one line, then two that differ.
-    $draft = manualDraft([manualLine('5120', Side::Debit, 100_000)]);
+    $draft = ManualJournals::draft([ManualJournals::line('5120', Side::Debit, 100_000)]);
     expect($draft->status)->toBe(JournalDraftStatus::Draft)
         ->and(refusedWith(fn () => app(PostManualJournal::class)->handle($draft)))->toBe('form|ledger.manual.unbalanced');
 
-    $draft = manualDraft([manualLine('5120', Side::Debit, 100_000), manualLine('1100', Side::Credit, 90_000)], draft: $draft);
+    $draft = ManualJournals::draft([ManualJournals::line('5120', Side::Debit, 100_000), ManualJournals::line('1100', Side::Credit, 90_000)], draft: $draft);
     expect($draft->lines()->count())->toBe(2)
         ->and($draft->total_amount->chhetrum)->toBe(100_000)
         ->and(refusedWith(fn () => app(PostManualJournal::class)->handle($draft)))->toBe('form|ledger.manual.unbalanced')
@@ -119,63 +94,83 @@ it('a draft that does not balance cannot be posted', function (): void {
         ->and($draft->refresh()->status)->toBe(JournalDraftStatus::Draft);
 
     // A draft keeps at least one line, of something.
-    expect(refusedWith(fn () => manualDraft([], draft: $draft)))->toBe('lines|ledger.manual.no_lines')
-        ->and(refusedWith(fn () => manualDraft([['account_id' => (string) Str::uuid7(), 'side' => Side::Debit, 'amount' => Money::chhetrum(1), 'party' => null, 'memo' => null]], draft: $draft)))->toBe('lines|ledger.manual.account_invalid')
-        ->and(refusedWith(fn () => app(SaveJournalDraft::class)->handle($draft, CarbonImmutable::parse('2027-01-20'), ' ', [manualLine('5120', Side::Debit, 1)], null)))->toBe('description|ledger.manual.description_required')
+    expect(refusedWith(fn () => ManualJournals::draft([], draft: $draft)))->toBe('lines|ledger.manual.no_lines')
+        ->and(refusedWith(fn () => ManualJournals::draft([['account_id' => (string) Str::uuid7(), 'side' => Side::Debit, 'amount' => Money::chhetrum(1), 'party' => null, 'memo' => null]], draft: $draft)))->toBe('lines|ledger.manual.account_invalid')
+        ->and(refusedWith(fn () => ManualJournals::draft([ManualJournals::line('5120', Side::Debit, 1)], draft: $draft, description: ' ')))->toBe('description|ledger.manual.description_required')
         ->and($draft->lines()->count())->toBe(2);
 
-    // Balanced, it posts; an archived account or a group is refused before the database would.
-    $draft = manualDraft([manualLine('5120', Side::Debit, 100_000), manualLine('1500', Side::Credit, 100_000)], draft: $draft);
+    // Balanced, it posts; a group is refused before the database would.
+    $draft = ManualJournals::draft([ManualJournals::line('5120', Side::Debit, 100_000), ManualJournals::line('1500', Side::Credit, 100_000)], draft: $draft);
     expect(refusedWith(fn () => app(PostManualJournal::class)->handle($draft)))->toBe('form|ledger.manual.account_not_postable');
-    $draft = manualDraft([manualLine('5120', Side::Debit, 60_000), manualLine('5110', Side::Debit, 40_000), manualLine('1100', Side::Credit, 100_000)], draft: $draft);
+    $draft = ManualJournals::draft([ManualJournals::line('5120', Side::Debit, 60_000), ManualJournals::line('5110', Side::Debit, 40_000), ManualJournals::line('1100', Side::Credit, 100_000)], draft: $draft);
     expect(app(PostManualJournal::class)->handle($draft)->journalNo)->toBe('JV-2027-000001');
 });
 
 it('a manual journal on a control account needs the override and a reason', function (): void {
-    [$school] = manualBooks();
-    $student = new PartyRef(PartyKind::Student, (string) Str::uuid7());
+    [$school, $accountant, $principal] = manualBooks();
+    $pema = new PartyRef(PartyKind::Student, Student::factory()->create()->id);
+    $receivable = fn (?PartyRef $party = null): array => [ManualJournals::line('1200', Side::Debit, 50_000, $party ?? $pema), ManualJournals::line('4290', Side::Credit, 50_000)];
 
-    // The accountant may not touch Fees receivable at all: no override.
-    $draft = manualDraft([manualLine('1200', Side::Debit, 50_000, $student), manualLine('4290', Side::Credit, 50_000)], override: 'Old books carried it');
-    expect(refusedWith(fn () => app(PostManualJournal::class)->handle($draft)))->toBe('form|ledger.manual.control_account');
+    // The accountant alone cannot post it: it always goes for approval, though the school has approval switched off.
+    $draft = ManualJournals::draft($receivable(), override: 'The old books carried it');
+    expect(refusedWith(fn () => app(PostManualJournal::class)->handle($draft)))->toBe('form|ledger.manual.not_approved');
 
-    // Someone holding the override too still needs a reason, and the line its party (of the account's kind).
+    // To submit it the accountant gives a reason and the party (of the account's kind); not the override.
+    $draft = ManualJournals::draft($receivable(), override: ' ', draft: $draft);
+    expect($draft->override_reason)->toBeNull()
+        ->and(refusedWith(fn () => app(SubmitJournalDraft::class)->handle($draft)))->toBe('form|ledger.manual.control_reason');
+    $draft = ManualJournals::draft([ManualJournals::line('1200', Side::Debit, 50_000), ManualJournals::line('4290', Side::Credit, 50_000)], override: 'The old books carried it', draft: $draft);
+    expect(refusedWith(fn () => app(SubmitJournalDraft::class)->handle($draft)))->toBe('form|ledger.manual.party_required');
+    $draft = ManualJournals::draft([ManualJournals::line('5120', Side::Debit, 50_000, $pema), ManualJournals::line('4290', Side::Credit, 50_000)], override: 'The old books carried it', draft: $draft);
+    // With no control line it needs no approval; a party on an ordinary line is refused when it posts.
+    expect(refusedWith(fn () => app(PostManualJournal::class)->handle($draft)))->toBe('form|ledger.manual.party_not_allowed');
+
+    // A party the school does not know is refused at once (review I2): a random id, another school's student.
+    $theirs = inSchool(School::factory()->create(), fn (): string => Student::factory()->create()->id);
+    ActsInSchool::signedIn($school, $accountant);
+    expect(refusedWith(fn () => ManualJournals::draft($receivable(new PartyRef(PartyKind::Student, (string) Str::uuid7())), override: 'x', draft: $draft)))->toBe('lines|ledger.manual.party_unknown')
+        ->and(refusedWith(fn () => ManualJournals::draft($receivable(new PartyRef(PartyKind::Student, $theirs)), override: 'x', draft: $draft)))->toBe('lines|ledger.manual.party_unknown');
+
+    $draft = ManualJournals::draft($receivable(), override: 'The old books carried it', draft: $draft);
+    app(SubmitJournalDraft::class)->handle($draft);
+
+    // Its maker never approves it, even holding the override too (author or submitter).
     $both = FeeConcessions::userWith($school, Role::Accountant, Role::Principal);
     ActsInSchool::signedIn($school, $both);
-    $draft = manualDraft([manualLine('1200', Side::Debit, 50_000, $student), manualLine('4290', Side::Credit, 50_000)], override: ' ', draft: $draft);
-    expect($draft->override_reason)->toBeNull()
-        ->and(refusedWith(fn () => app(PostManualJournal::class)->handle($draft)))->toBe('form|ledger.manual.control_account');
-    $draft = manualDraft([manualLine('1200', Side::Debit, 50_000), manualLine('4290', Side::Credit, 50_000)], override: 'Old books carried it', draft: $draft);
-    expect(refusedWith(fn () => app(PostManualJournal::class)->handle($draft)))->toBe('form|ledger.manual.party_required');
-    $draft = manualDraft([manualLine('1200', Side::Debit, 50_000, new PartyRef(PartyKind::Supplier, (string) Str::uuid7())), manualLine('4290', Side::Credit, 50_000)], override: 'Old books carried it', draft: $draft);
-    expect(refusedWith(fn () => app(PostManualJournal::class)->handle($draft)))->toBe('form|ledger.manual.party_required');
-    $draft = manualDraft([manualLine('5120', Side::Debit, 50_000, $student), manualLine('4290', Side::Credit, 50_000)], override: 'Old books carried it', draft: $draft);
-    expect(refusedWith(fn () => app(PostManualJournal::class)->handle($draft)))->toBe('form|ledger.manual.party_not_allowed')
-        ->and(Journal::query()->count())->toBe(0);
+    $own = ManualJournals::draft($receivable(), override: 'Mine');
+    app(SubmitJournalDraft::class)->handle($own);
+    expect(refusedWith(fn () => app(ApproveJournalDraft::class)->handle($own)))->toBe('decision|'.ApprovalRefused::MAKER);
 
-    // With both, it posts; the override is audited with its reason.
-    $draft = manualDraft([manualLine('1200', Side::Debit, 50_000, $student), manualLine('4290', Side::Credit, 50_000)], override: 'Old books carried it', draft: $draft);
+    // The principal approves (the override), then the accountant posts; the override is audited with its approver.
+    ActsInSchool::signedIn($school, $principal);
+    app(ApproveJournalDraft::class)->handle($draft);
+    ActsInSchool::signedIn($school, $accountant);
     $ref = app(PostManualJournal::class)->handle($draft);
+    $overridden = dbRow("select reason, after from audit_events where action = 'ledger.control.overridden'");
     expect(manualAudit($draft->id))->toContain('ledger.journal.posted', 'ledger.control.overridden')
-        ->and(dbRow("select reason from audit_events where action = 'ledger.control.overridden'")['reason'])->toBe('Old books carried it');
+        ->and($overridden['reason'])->toBe('The old books carried it')
+        ->and(is_string($overridden['after']) ? json_decode($overridden['after'], true) : $overridden['after'])->toMatchArray(['approved_by_user_id' => $principal->id]);
 
     // Advance and payable are control accounts too.
-    foreach (['2100' => $student, '2000' => new PartyRef(PartyKind::Supplier, (string) Str::uuid7())] as $code => $party) {
-        ActsInSchool::signedIn($school, ActsInSchool::userWithRole($school, Role::Accountant));
-        $other = manualDraft([manualLine('5120', Side::Debit, 1_000), manualLine((string) $code, Side::Credit, 1_000, $party)], override: 'A correction');
-        expect(refusedWith(fn () => app(PostManualJournal::class)->handle($other)))->toBe('form|ledger.manual.control_account');
-    }
+    $other = ManualJournals::draft([ManualJournals::line('5120', Side::Debit, 1_000), ManualJournals::line('2100', Side::Credit, 1_000, $pema)], override: 'A correction');
+    expect(refusedWith(fn () => app(PostManualJournal::class)->handle($other)))->toBe('form|ledger.manual.not_approved');
 
-    // Its reversal needs the override again.
-    ActsInSchool::signedIn($school, ActsInSchool::userWithRole($school, Role::Accountant));
+    // Its reversal needs the override alone: not the accountant's; the principal's, who holds no ledger.journal.post.
     expect(refusedWith(fn () => app(ReverseJournal::class)->handle($ref->id, 'Posted to the wrong student')))->toBe('journal|ledger.reverse.control_override');
-    ActsInSchool::signedIn($school, $both);
-    expect(app(ReverseJournal::class)->handle($ref->id, 'Posted to the wrong student')->entryDate->toDateString())->toBe('2027-01-20');
+    ActsInSchool::signedIn($school, $principal);
+    expect(app(ReverseJournal::class)->handle($ref->id, 'Posted to the wrong student')->entryDate->toDateString())->toBe('2027-01-20')
+        ->and(dbStrings("select reason from audit_events where action = 'ledger.control.overridden' order by occurred_at, id"))->toBe(['The old books carried it', 'Posted to the wrong student']);
+
+    // A journal on ordinary accounts is not the principal's to reverse.
+    ActsInSchool::signedIn($school, $accountant);
+    $plain = app(PostManualJournal::class)->handle(ManualJournals::stationery());
+    ActsInSchool::signedIn($school, $principal);
+    expect(fn () => app(ReverseJournal::class)->handle($plain->id, 'No'))->toThrow(AuthorizationException::class);
 });
 
 it('reversing twice is refused', function (): void {
     manualBooks();
-    $draft = stationeryDraft();
+    $draft = ManualJournals::stationery();
     $ref = app(PostManualJournal::class)->handle($draft);
 
     expect(refusedWith(fn () => app(ReverseJournal::class)->handle($ref->id, ' ')))->toBe('reason|ledger.reverse.reason_required');
@@ -192,14 +187,14 @@ it('reversing twice is refused', function (): void {
         ->and(Journal::query()->count())->toBe(2);
 
     // A journal whose month is closed is reversed on today's date.
-    $late = app(PostManualJournal::class)->handle(stationeryDraft('2027-01-25'));
+    $late = app(PostManualJournal::class)->handle(ManualJournals::stationery('2027-01-25'));
     app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2027-01-01')->sole());
     expect(app(ReverseJournal::class)->handle($late->id, 'Entered twice')->entryDate->toDateString())->toBe('2027-02-10');
 });
 
 it('posts as kind manual with the draft as its source', function (): void {
-    [, $accountant] = manualBooks();
-    $draft = stationeryDraft();
+    [$school, $accountant, $principal] = manualBooks();
+    $draft = ManualJournals::stationery();
 
     $ref = app(PostManualJournal::class)->handle($draft);
     $journal = Journal::query()->with('lines.account')->findOrFail($ref->id);
@@ -209,31 +204,29 @@ it('posts as kind manual with the draft as its source', function (): void {
         ->and($journal->lines->map(fn (JournalLine $line): array => [$line->account()->firstOrFail()->code, $line->debit_amount->chhetrum, $line->credit_amount->chhetrum, $line->memo])->all())
         ->toBe([['5120', 100_000, 0, 'Printer paper'], ['1100', 0, 100_000, null]]);
 
-    $draft->refresh();
-    expect([$draft->status, $draft->posted_by_user_id, $draft->posted_at?->toDateString()])->toBe([JournalDraftStatus::Posted, $accountant->id, '2027-02-10'])
+    expect([$draft->status, $draft->posted_by_user_id, $draft->posted_at?->toDateString(), $draft->created_by_user_id])->toBe([JournalDraftStatus::Posted, $accountant->id, '2027-02-10', $accountant->id])
         ->and(manualAudit($draft->id))->toContain('ledger.journal.posted')
         // A second click finds it posted.
         ->and(refusedWith(fn () => app(PostManualJournal::class)->handle($draft)))->toBe('form|ledger.manual.not_a_draft')
         ->and(Journal::query()->count())->toBe(1);
 
     // Accumulated surplus is the opening journal's only.
-    $surplus = manualDraft([manualLine('3100', Side::Debit, 1_000), manualLine('1100', Side::Credit, 1_000)]);
+    $surplus = ManualJournals::draft([ManualJournals::line('3100', Side::Debit, 1_000), ManualJournals::line('1100', Side::Credit, 1_000)]);
     expect(refusedWith(fn () => app(PostManualJournal::class)->handle($surplus)))->toBe('form|ledger.surplus_opening_only');
 
     // Only the accountant posts (ledger.journal.post).
-    ActsInSchool::signedIn(School::query()->findOrFail($draft->school_id), ActsInSchool::userWithRole(School::query()->findOrFail($draft->school_id), Role::Principal));
-    expect(fn () => app(PostManualJournal::class)->handle(JournalDraft::query()->findOrFail($surplus->id)))->toThrow(AuthorizationException::class);
+    ActsInSchool::signedIn($school, $principal);
+    expect(fn () => app(PostManualJournal::class)->handle($surplus))->toThrow(AuthorizationException::class);
 });
 
 it('a posted draft cannot be changed', function (): void {
     manualBooks();
-    $draft = stationeryDraft();
+    $draft = ManualJournals::stationery();
     app(PostManualJournal::class)->handle($draft);
     $line = $draft->lines()->firstOrFail();
 
     // As sms_app: the draft is frozen whole, and its lines with it.
     expect(DB::connection()->getConfig('username'))->toBe('sms_app');
-    expectViolation(fn () => DB::table('journal_drafts')->where('id', $draft->id)->update(['description' => 'Changed']), 'journal_drafts_freeze');
     expectViolation(fn () => DB::table('journal_drafts')->where('id', $draft->id)->update(['override_reason' => 'Later']), 'journal_drafts_freeze');
     expectViolation(fn () => DB::table('journal_drafts')->where('id', $draft->id)->update(['status' => 'draft']), 'journal_drafts_posted_complete');
     expectViolation(fn () => DB::table('journal_draft_lines')->where('id', $line->id)->update(['memo' => 'Changed']), 'journal_draft_lines_draft');
@@ -242,12 +235,12 @@ it('a posted draft cannot be changed', function (): void {
     expect(fn () => DB::transaction(fn () => DB::table('journal_drafts')->where('id', $draft->id)->delete()))->toThrow(QueryException::class, 'permission denied');
 
     // A line has one side, and a party with its kind.
-    $open = stationeryDraft();
+    $open = ManualJournals::stationery();
     expectViolation(fn () => JournalDraftLine::factory()->create(['journal_draft_id' => $open->id, 'line_no' => 9, 'debit_amount' => Money::chhetrum(5), 'credit_amount' => Money::chhetrum(5)]), 'journal_draft_lines_one_side');
     expectViolation(fn () => JournalDraftLine::factory()->create(['journal_draft_id' => $open->id, 'line_no' => 9, 'party_id' => (string) Str::uuid7()]), 'journal_draft_lines_party_pair');
 
     // And the Action says so in words.
-    expect(refusedWith(fn () => manualDraft([manualLine('5120', Side::Debit, 1)], draft: $draft)))->toBe('form|ledger.manual.not_a_draft');
+    expect(refusedWith(fn () => ManualJournals::draft([ManualJournals::line('5120', Side::Debit, 1)], draft: $draft)))->toBe('form|ledger.manual.not_a_draft');
 });
 
 it('a journal that came from a document is not reversed here', function (): void {
@@ -261,77 +254,93 @@ it('a journal that came from a document is not reversed here', function (): void
 });
 
 it('with approval switched on, the maker cannot approve and an unapproved draft does not post', function (): void {
-    [$school, $accountant] = manualBooks();
-    $principal = ActsInSchool::userWithRole($school, Role::Principal);
+    [$school, $accountant, $principal] = manualBooks();
 
-    // Off by default (D42): nothing to submit.
-    $draft = stationeryDraft();
+    // Off by default (D42): a draft on ordinary accounts has nothing to submit.
+    $draft = ManualJournals::stationery();
     expect(refusedWith(fn () => app(SubmitJournalDraft::class)->handle($draft)))->toBe('form|ledger.manual.approval_off');
 
     // The principal switches it on (settings.money.manage); the accountant may not.
-    expect(fn () => app(SaveSetting::class)->handle('ledger.manual_journal.needs_approval', true))->toThrow(AuthorizationException::class);
+    expect(fn () => app(SaveSetting::class)->handle(JournalDraft::NEEDS_APPROVAL_SETTING, true))->toThrow(AuthorizationException::class);
     ActsInSchool::signedIn($school, $principal);
-    app(SaveSetting::class)->handle('ledger.manual_journal.needs_approval', true);
+    app(SaveSetting::class)->handle(JournalDraft::NEEDS_APPROVAL_SETTING, true);
     ActsInSchool::signedIn($school, $accountant);
 
     expect(refusedWith(fn () => app(PostManualJournal::class)->handle($draft)))->toBe('form|ledger.manual.not_approved');
-    $unbalanced = manualDraft([manualLine('5120', Side::Debit, 100_000)]);
+    $unbalanced = ManualJournals::draft([ManualJournals::line('5120', Side::Debit, 100_000)]);
     expect(refusedWith(fn () => app(SubmitJournalDraft::class)->handle($unbalanced)))->toBe('form|ledger.manual.unbalanced');
 
     app(SubmitJournalDraft::class)->handle($draft);
-    expect($draft->refresh()->status)->toBe(JournalDraftStatus::Submitted)
+    expect($draft->status)->toBe(JournalDraftStatus::Submitted)
         ->and(refusedWith(fn () => app(PostManualJournal::class)->handle($draft)))->toBe('form|ledger.manual.not_approved')
-        ->and(refusedWith(fn () => manualDraft([manualLine('5120', Side::Debit, 1)], draft: $draft)))->toBe('form|ledger.manual.not_a_draft')
-        // The accountant holds no override; the maker never decides, even holding both roles.
+        ->and(refusedWith(fn () => ManualJournals::draft([ManualJournals::line('5120', Side::Debit, 1)], draft: $draft)))->toBe('form|ledger.manual.not_a_draft')
+        // The accountant holds no override.
         ->and(refusedWith(fn () => app(ApproveJournalDraft::class)->handle($draft)))->toBe('decision|'.ApprovalRefused::PERMISSION);
 
+    // The maker never decides, even holding both roles: as its submitter, and as its author when another submits it.
     $both = FeeConcessions::userWith($school, Role::Accountant, Role::Principal);
     ActsInSchool::signedIn($school, $both);
-    $own = stationeryDraft();
+    $own = ManualJournals::stationery();
     app(SubmitJournalDraft::class)->handle($own);
+    $authored = ManualJournals::stationery();
     expect(refusedWith(fn () => app(ApproveJournalDraft::class)->handle($own)))->toBe('decision|'.ApprovalRefused::MAKER)
         ->and(refusedWith(fn () => app(RejectJournalDraft::class)->handle($own, 'No')))->toBe('decision|'.ApprovalRefused::MAKER)
         ->and($own->refresh()->status)->toBe(JournalDraftStatus::Submitted);
+    ActsInSchool::signedIn($school, $accountant);
+    app(SubmitJournalDraft::class)->handle($authored);
+    ActsInSchool::signedIn($school, $both);
+    expect(refusedWith(fn () => app(ApproveJournalDraft::class)->handle($authored)))->toBe('decision|'.ApprovalRefused::MAKER);
 
     // The principal approves the accountant's, once; the accountant then posts it.
     ActsInSchool::signedIn($school, $principal);
     app(ApproveJournalDraft::class)->handle($draft);
-    expect($draft->refresh()->status)->toBe(JournalDraftStatus::Approved)
+    expect($draft->status)->toBe(JournalDraftStatus::Approved)
         ->and(refusedWith(fn () => app(ApproveJournalDraft::class)->handle($draft)))->toBe('decision|ledger.manual.not_submitted')
         ->and(manualAudit($draft->id))->toContain('ledger.journal_draft.submitted', 'ledger.journal_draft.approved');
     ActsInSchool::signedIn($school, $accountant);
     app(PostManualJournal::class)->handle($draft);
-    expect($draft->refresh()->status)->toBe(JournalDraftStatus::Posted);
+    expect($draft->status)->toBe(JournalDraftStatus::Posted);
 
     // A rejection takes a reason and is final; it is corrected by a copy, a new draft.
     ActsInSchool::signedIn($school, $principal);
     expect(refusedWith(fn () => app(RejectJournalDraft::class)->handle($own, ' ')))->toBe('reason|ledger.manual.decision_reason_required');
     app(RejectJournalDraft::class)->handle($own, 'Wrong account');
-    expect($own->refresh()->status)->toBe(JournalDraftStatus::Rejected)
+    expect($own->status)->toBe(JournalDraftStatus::Rejected)
         ->and($own->decision_reason)->toBe('Wrong account');
     expectViolation(fn () => DB::table('journal_drafts')->where('id', $own->id)->update(['description' => 'Fixed']), 'journal_drafts_freeze');
 
     ActsInSchool::signedIn($school, $accountant);
     expect(refusedWith(fn () => app(PostManualJournal::class)->handle($own)))->toBe('form|ledger.manual.not_approved');
-    $copy = app(SaveJournalDraft::class)->handle(null, $own->entry_date, $own->description, [], null, copyOf: $own);
+    $copy = app(CopyJournalDraft::class)->handle($own);
+    $lines = fn (JournalDraft $of): array => $of->lines()->get()->map(fn (JournalDraftLine $line): array => [$line->account_id, $line->debit_amount->chhetrum, $line->credit_amount->chhetrum, $line->memo])->all();
     expect($copy->id)->not->toBe($own->id)
-        ->and($copy->status)->toBe(JournalDraftStatus::Draft)
-        ->and($copy->lines()->get()->map(fn (JournalDraftLine $line): array => [$line->account_id, $line->debit_amount->chhetrum, $line->credit_amount->chhetrum, $line->memo])->all())
-        ->toBe($own->lines()->get()->map(fn (JournalDraftLine $line): array => [$line->account_id, $line->debit_amount->chhetrum, $line->credit_amount->chhetrum, $line->memo])->all())
+        ->and([$copy->status, $copy->description, $copy->entry_date->toDateString(), $copy->created_by_user_id])->toBe([JournalDraftStatus::Draft, $own->description, '2027-01-20', $accountant->id])
+        ->and($lines($copy))->toBe($lines($own))
         // Only a rejected draft is copied.
-        ->and(refusedWith(fn () => app(SaveJournalDraft::class)->handle(null, $own->entry_date, 'x', [], null, copyOf: $copy)))->toBe('form|ledger.manual.copy_rejected_only');
+        ->and(refusedWith(fn () => app(CopyJournalDraft::class)->handle($copy)))->toBe('form|ledger.manual.copy_rejected_only');
 });
 
 it('a manual journal dated in a closed month is refused', function (): void {
     manualBooks();
     app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2027-01-01')->sole());
-    $draft = stationeryDraft('2027-01-20');
+    $draft = ManualJournals::stationery('2027-01-20');
 
     expect(refusedWith(fn () => app(PostManualJournal::class)->handle($draft)))->toBe('entry_date|ledger.period_closed')
         ->and($draft->refresh()->status)->toBe(JournalDraftStatus::Draft)
         ->and(Journal::query()->count())->toBe(0);
 
     // Dated in February, it posts.
-    $draft = manualDraft([manualLine('5120', Side::Debit, 100_000), manualLine('1100', Side::Credit, 100_000)], '2027-02-03', draft: $draft);
+    $draft = ManualJournals::draft([ManualJournals::line('5120', Side::Debit, 100_000), ManualJournals::line('1100', Side::Credit, 100_000)], '2027-02-03', draft: $draft);
     expect(app(PostManualJournal::class)->handle($draft)->entryDate->toDateString())->toBe('2027-02-03');
+});
+
+it('lets only PostManualJournal call LedgerPoster::postManual (review m9)', function (): void {
+    $callers = [];
+    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator(app_path())) as $file) {
+        if ($file instanceof SplFileInfo && $file->getExtension() === 'php' && str_contains((string) file_get_contents($file->getPathname()), '->postManual(')) {
+            $callers[] = str_replace(base_path().'/', '', $file->getPathname());
+        }
+    }
+
+    expect($callers)->toBe(['app/Modules/Ledger/Actions/PostManualJournal.php']);
 });

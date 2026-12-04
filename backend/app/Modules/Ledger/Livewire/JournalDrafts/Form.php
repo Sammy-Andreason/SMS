@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Ledger\Livewire\JournalDrafts;
 
+use App\Modules\Ledger\Actions\CopyJournalDraft;
 use App\Modules\Ledger\Actions\PostManualJournal;
 use App\Modules\Ledger\Actions\SaveJournalDraft;
 use App\Modules\Ledger\Actions\SubmitJournalDraft;
@@ -11,6 +12,7 @@ use App\Modules\Ledger\Contracts\JournalRef;
 use App\Modules\Ledger\Contracts\PartyRef;
 use App\Modules\Ledger\Contracts\Side;
 use App\Modules\Ledger\JournalDraftStatus;
+use App\Modules\Ledger\LedgerPermission;
 use App\Modules\Ledger\Models\Journal;
 use App\Modules\Ledger\Models\JournalDraft;
 use App\Modules\Ledger\Models\JournalDraftLine;
@@ -30,7 +32,6 @@ use App\Platform\Ui\Forms\RequiresPermission;
 use App\Platform\Ui\PartyLabels;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\View\View;
-use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Str;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
@@ -40,12 +41,11 @@ use Livewire\Component;
  * `/books/manual-journals/new` and `/books/manual-journals/{draft}/edit` (design 3.11, 7.2; D42): a manual journal's
  * date, description and line grid (account, side, amount, the party a control account needs, a note), with the
  * running debit and credit totals and their difference; Post is disabled until they agree. Save keeps the draft as it
- * is (work in progress, SaveJournalDraft); Post saves it, then posts it (PostManualJournal) and opens its journal.
- * With the school's approval switched on, the draft is submitted instead (SubmitJournalDraft) and posted once the
- * principal has approved it. Once it is no longer a draft it is shown read only: waiting, approved (Post), rejected
- * with the principal's reason (Copy to a new draft), or posted (a link to its journal). Control accounts (receivable,
- * advance, payable) and the override reason are offered only to a holder of ledger.control.override (D42), and a
- * control line's party is picked from the parties the account holds a balance for. ledger.journal.post.
+ * is (SaveJournalDraft); Post saves it, then posts it (PostManualJournal) and opens its journal. While the school
+ * wants approval, or when a line is on a control account (ruling R1: with the reason for it), the draft is sent to the
+ * principal instead (SubmitJournalDraft) and posted once approved. Once it is no longer a draft it is shown read only:
+ * waiting, approved (Post), rejected with the principal's reason (Copy to a new draft), or posted (its journal).
+ * ledger.journal.post.
  */
 #[Layout('ui::layouts.school')]
 class Form extends Component
@@ -62,16 +62,22 @@ class Form extends Component
     public string $overrideReason = '';
 
     /**
-     * The grid: each line's account id, side (`debit` or `credit`), amount as typed, party id (a control line's) and
-     * note. Named without `Id`: picked, not a record this screen is bound to.
+     * The grid: each line's own key (stable across removals, for wire:key), account id, side (`debit` or `credit`),
+     * amount as typed, party id (a control line's) and note. Named without `Id`: picked, not a bound record.
      *
-     * @var list<array{account: string, side: string, amount: string, party: string, memo: string}>
+     * @var list<array{key: string, account: string, side: string, amount: string, party: string, memo: string}>
      */
     public array $lines = [];
 
+    /** This request's read of the draft (false: not read yet); private, so never kept between requests. */
+    private JournalDraft|false|null $draft = false;
+
+    /** @var array<string, LedgerAccount>|null this request's accounts the lines may pick */
+    private ?array $accounts = null;
+
     public function mount(?JournalDraft $draft = null): void
     {
-        $this->requirePermission(SaveJournalDraft::POST_PERMISSION);
+        $this->requirePermission(LedgerPermission::JOURNAL_POST);
 
         if ($draft?->exists) {
             $this->draftId = $draft->id;
@@ -79,8 +85,8 @@ class Form extends Component
             $this->description = $draft->description;
             $this->overrideReason = $draft->override_reason ?? '';
             $this->lines = array_values($draft->lines()->get()->map(fn (JournalDraftLine $line): array => [
+                ...self::blankLine($line->side() === Side::Debit ? 'debit' : 'credit'),
                 'account' => $line->account_id,
-                'side' => $line->debit_amount->isPositive() ? 'debit' : 'credit',
                 'amount' => $line->amount()->formatShort(),
                 'party' => $line->party_id ?? '',
                 'memo' => $line->memo ?? '',
@@ -95,13 +101,13 @@ class Form extends Component
 
     public function addLine(): void
     {
-        $this->requirePermission(SaveJournalDraft::POST_PERMISSION);
+        $this->requirePermission(LedgerPermission::JOURNAL_POST);
         $this->lines[] = self::blankLine('debit');
     }
 
     public function removeLine(int $index): void
     {
-        $this->requirePermission(SaveJournalDraft::POST_PERMISSION);
+        $this->requirePermission(LedgerPermission::JOURNAL_POST);
         $this->lines = array_values(array_filter($this->lines, fn (int $at): bool => $at !== $index, ARRAY_FILTER_USE_KEY));
     }
 
@@ -116,32 +122,24 @@ class Form extends Component
         }
     }
 
-    /** Saves the draft as it is; a new one then opens on its own page. */
+    /** Saves the draft as it is, and opens it on its own page. */
     public function save(): void
     {
-        $this->requirePermission(SaveJournalDraft::POST_PERMISSION);
-        $wasNew = $this->draftId === '';
+        $this->requirePermission(LedgerPermission::JOURNAL_POST);
 
         $draft = $this->saveDraft();
-        if ($draft === null) {
-            return;
-        }
-
-        if ($wasNew) {
+        if ($draft !== null) {
             $this->finishSave(__('ledger.manual.saved'), 'ledger.manual.edit', ['draft' => $draft->id]);
-
-            return;
         }
-        $this->showSaved(__('ledger.manual.saved'));
     }
 
-    /** Saves the draft, then posts it (an approved one as it is) and opens its journal. */
+    /** Saves a draft, then posts it (an approved one as it is) and opens its journal. */
     public function post(): void
     {
-        $this->requirePermission(SaveJournalDraft::POST_PERMISSION);
+        $this->requirePermission(LedgerPermission::JOURNAL_POST);
 
         $draft = $this->current();
-        if ($draft === null || $draft->status === JournalDraftStatus::Draft) {
+        if ($draft === null || $draft->status->isEditable()) {
             $draft = $this->saveDraft();
         }
         if ($draft === null) {
@@ -154,10 +152,10 @@ class Form extends Component
         }
     }
 
-    /** Saves the draft, then submits it for the principal's decision (with the school's approval switched on). */
+    /** Saves the draft, then sends it for the principal's decision. */
     public function submit(): void
     {
-        $this->requirePermission(SaveJournalDraft::POST_PERMISSION);
+        $this->requirePermission(LedgerPermission::JOURNAL_POST);
 
         $draft = $this->saveDraft();
         if ($draft !== null && $this->attempt(fn () => app(SubmitJournalDraft::class)->handle($draft))) {
@@ -168,10 +166,10 @@ class Form extends Component
     /** A rejected draft copied to a new draft (plan M8), which then opens. */
     public function copy(): void
     {
-        $this->requirePermission(SaveJournalDraft::POST_PERMISSION);
+        $this->requirePermission(LedgerPermission::JOURNAL_POST);
         $rejected = $this->current() ?? abort(404);
 
-        $copy = $this->handleFieldErrors(fn (): JournalDraft => app(SaveJournalDraft::class)->handle(null, $rejected->entry_date, $rejected->description, [], null, copyOf: $rejected));
+        $copy = $this->handleFieldErrors(fn (): JournalDraft => app(CopyJournalDraft::class)->handle($rejected));
         if ($copy !== null) {
             $this->finishSave(__('ledger.manual.copied'), 'ledger.manual.edit', ['draft' => $copy->id]);
         }
@@ -181,38 +179,41 @@ class Form extends Component
     {
         $school = app(CurrentSchool::class)->require();
         $draft = $this->current();
-        $accounts = $this->accounts($draft);
-        $status = $draft === null ? JournalDraftStatus::Draft : $draft->status;
-        $journal = $draft?->status === JournalDraftStatus::Posted
-            ? Journal::query()->where('source_type', PostManualJournal::SOURCE_TYPE)->where('source_id', $draft->id)->where('source_event', PostManualJournal::EVENT)->first(['id', 'journal_no'])
-            : null;
-        $needsApproval = app(Settings::class)->bool(SaveJournalDraft::NEEDS_APPROVAL);
+        $status = $draft->status ?? JournalDraftStatus::Draft;
+        $control = LedgerAccount::anyControl(self::accountIds($this->lines));
+        $needsApproval = $control || app(Settings::class)->bool(JournalDraft::NEEDS_APPROVAL_SETTING);
         $title = $draft === null ? __('ledger.manual.new') : $draft->description;
 
         return view('ledger::livewire.journal-drafts.form', [
             'school' => $school,
             'title' => $title,
             'status' => $status,
-            'editable' => $status === JournalDraftStatus::Draft,
+            'editable' => $status->isEditable(),
             'draft' => $draft,
-            'journal' => $journal,
-            'accountOptions' => array_map(fn (LedgerAccount $account): string => $account->label(), $accounts),
-            'partyOptions' => $this->partyOptions($accounts),
+            'control' => $control,
+            'journal' => $draft?->status === JournalDraftStatus::Posted
+                ? Journal::query()->where('source_type', PostManualJournal::SOURCE_TYPE)->where('source_id', $draft->id)->where('source_event', PostManualJournal::EVENT)->first(['id', 'journal_no'])
+                : null,
+            'accountOptions' => array_map(fn (LedgerAccount $account): string => $account->label(), $this->accounts()),
+            'partyOptions' => $this->partyOptions(),
             'sideOptions' => ['debit' => __('ledger.trial.debit'), 'credit' => __('ledger.trial.credit')],
             'totals' => $this->totals(),
-            'mayOverride' => $this->may(SaveJournalDraft::OVERRIDE_PERMISSION),
-            'offerPost' => $status === JournalDraftStatus::Approved || ($status === JournalDraftStatus::Draft && ! $needsApproval),
-            'offerSubmit' => $status === JournalDraftStatus::Draft && $needsApproval,
-            'readLines' => $draft === null || $status === JournalDraftStatus::Draft ? [] : $this->readLines($draft->lines()->with('account')->get()),
+            'offerPost' => $status === JournalDraftStatus::Approved || ($status->isEditable() && ! $needsApproval),
+            'offerSubmit' => $status->isEditable() && $needsApproval,
+            'readLines' => $draft === null || $status->isEditable() ? [] : self::readLines($draft),
             'date' => $draft === null ? '' : LedgerText::day($draft->entry_date),
             'backUrl' => route('ledger.manual', ['school' => $school]),
         ])->title($title);
     }
 
-    /** The draft this page is bound to, read again; null on a new one. */
+    /** The draft this page is bound to, read once a request; null on a new one. */
     private function current(): ?JournalDraft
     {
-        return $this->draftId === '' ? null : JournalDraft::query()->findOrFail($this->draftId);
+        if ($this->draft === false) {
+            $this->draft = $this->draftId === '' ? null : JournalDraft::query()->findOrFail($this->draftId);
+        }
+
+        return $this->draft;
     }
 
     /** Saves the grid (SaveJournalDraft); a refusal shows under its field, and the result is null. */
@@ -220,35 +221,28 @@ class Form extends Component
     {
         $draft = $this->handleFieldErrors(fn (): JournalDraft => app(SaveJournalDraft::class)->handle(
             $this->current(),
-            $this->dateTyped(),
+            CarbonImmutable::parse(FieldInput::requiredDate($this->entryDate, new FieldError('entryDate', 'ledger.manual.date_invalid'))),
             $this->description,
             $this->linesTyped(),
             $this->overrideReason,
         ));
         if ($draft !== null) {
             $this->draftId = $draft->id;
+            $this->draft = $draft;
         }
 
         return $draft;
     }
 
-    private function dateTyped(): CarbonImmutable
-    {
-        return CarbonImmutable::parse(FieldInput::requiredDate($this->entryDate, new FieldError('entryDate', 'ledger.manual.date_invalid')));
-    }
-
     /**
-     * The grid's lines as SaveJournalDraft takes them, leaving out a line left wholly blank. An amount that is not
-     * one, a missing account or side, is refused under its line.
+     * The grid's lines as SaveJournalDraft takes them, leaving out a line left wholly blank. A missing account, or an
+     * amount that is not one, is refused under its line.
      *
      * @return list<array{account_id: string, side: Side, amount: Money, party: ?PartyRef, memo: ?string}>
      */
     private function linesTyped(): array
     {
-        $kinds = [];
-        foreach (LedgerAccount::query()->whereKey(self::accountIds($this->lines))->get(['id', 'party_kind']) as $account) {
-            $kinds[$account->id] = $account->party_kind;
-        }
+        $accounts = $this->accounts();
         $typed = [];
         foreach ($this->lines as $index => $line) {
             if (trim($line['account']) === '' && trim($line['amount']) === '' && trim($line['memo']) === '') {
@@ -257,7 +251,7 @@ class Form extends Component
             if (trim($line['account']) === '') {
                 throw new FieldError("lines.{$index}.account", 'ledger.manual.account_required');
             }
-            $kind = $kinds[$line['account']] ?? null;
+            $kind = ($accounts[$line['account']] ?? null)?->party_kind;
             $typed[] = [
                 'account_id' => $line['account'],
                 'side' => $line['side'] === 'credit' ? Side::Credit : Side::Debit,
@@ -300,56 +294,47 @@ class Form extends Component
     }
 
     /**
-     * The accounts a line may pick: live and postable, never accumulated surplus (the opening journal's only), and a
-     * control account only for a holder of the override; with any the draft already uses, so it shows as saved.
+     * The accounts a line may pick, read once a request: live and postable, never accumulated surplus (the opening
+     * journal's only); with any the grid already names, so it shows as saved.
      *
      * @return array<string, LedgerAccount>
      */
-    private function accounts(?JournalDraft $draft): array
+    private function accounts(): array
     {
-        $used = self::accountIds($this->lines);
-        $query = LedgerAccount::query()->where(function ($query) use ($used): void {
-            $query->where(function ($live): void {
-                $live->live()->where('is_postable', true)->where(fn ($key) => $key->whereNull('system_key')->orWhere('system_key', '!=', JournalTriggers::ACCUMULATED_SURPLUS));
-                if (! $this->may(SaveJournalDraft::OVERRIDE_PERMISSION)) {
-                    $live->where('is_control', false);
-                }
-            })->orWhereKey($used);
-        });
-
-        $accounts = [];
-        foreach ($query->orderBy('code')->get() as $account) {
-            $accounts[$account->id] = $account;
+        if ($this->accounts === null) {
+            $used = self::accountIds($this->lines);
+            $this->accounts = [];
+            foreach (LedgerAccount::query()->where(fn ($query) => $query
+                ->where(fn ($live) => $live->live()->where('is_postable', true)->where(fn ($key) => $key->whereNull('system_key')->orWhere('system_key', '!=', JournalTriggers::ACCUMULATED_SURPLUS)))
+                ->orWhereKey($used))->orderBy('code')->get() as $account) {
+                $this->accounts[$account->id] = $account;
+            }
         }
 
-        return $accounts;
+        return $this->accounts;
     }
 
     /**
-     * Each control line's party choices: the parties its account holds a balance for today, by name, with the one
-     * already chosen.
+     * Each control line's party choices, by line: the parties its account holds a balance for today (read once per
+     * account), by name, with the one already chosen.
      *
-     * @param  array<string, LedgerAccount>  $accounts
      * @return array<int, array<string, string>>
      */
-    private function partyOptions(array $accounts): array
+    private function partyOptions(): array
     {
-        $options = [];
         $today = app(SchoolClock::class)->today();
+        $held = [];
+        $options = [];
         foreach ($this->lines as $index => $line) {
-            $account = $accounts[$line['account']] ?? null;
+            $account = $this->accounts()[$line['account']] ?? null;
             if ($account?->party_kind === null) {
                 continue;
             }
-            $ids = array_keys(BalanceReads::parties($account, $today));
+            $ids = $held[$account->id] ??= array_keys(BalanceReads::parties($account, $today));
             if ($line['party'] !== '' && ! in_array($line['party'], $ids, true)) {
                 $ids[] = $line['party'];
             }
-            $names = app(PartyLabels::class)->for($account->party_kind->value, $ids);
-            $options[$index] = [];
-            foreach ($ids as $id) {
-                $options[$index][$id] = $names[$id] ?? __('ledger.manual.party_unnamed');
-            }
+            $options[$index] = app(PartyLabels::class)->for($account->party_kind->value, $ids);
         }
 
         return $options;
@@ -358,17 +343,12 @@ class Form extends Component
     /**
      * A draft's lines, read only.
      *
-     * @param  Collection<int, JournalDraftLine>  $lines
      * @return list<array{account: string, party: string, memo: string, debit: string, credit: string}>
      */
-    private function readLines(Collection $lines): array
+    private static function readLines(JournalDraft $draft): array
     {
-        $names = [];
-        foreach ($lines as $line) {
-            if ($line->party_kind !== null && $line->party_id !== null) {
-                $names += app(PartyLabels::class)->for($line->party_kind->value, [$line->party_id]);
-            }
-        }
+        $lines = $draft->lines()->with('account')->get();
+        $names = LedgerText::partyNames($lines->map(fn (JournalDraftLine $line): ?PartyRef => $line->party()));
 
         return array_values($lines->map(fn (JournalDraftLine $line): array => [
             'account' => $line->account->label(),
@@ -382,7 +362,7 @@ class Form extends Component
     /**
      * The account ids the grid's lines name (a picked value that is no id is left out).
      *
-     * @param  list<array{account: string, side: string, amount: string, party: string, memo: string}>  $lines
+     * @param  list<array{key: string, account: string, side: string, amount: string, party: string, memo: string}>  $lines
      * @return list<string>
      */
     private static function accountIds(array $lines): array
@@ -390,9 +370,9 @@ class Form extends Component
         return array_values(array_filter(array_column($lines, 'account'), Str::isUuid(...)));
     }
 
-    /** @return array{account: string, side: string, amount: string, party: string, memo: string} */
+    /** @return array{key: string, account: string, side: string, amount: string, party: string, memo: string} */
     private static function blankLine(string $side): array
     {
-        return ['account' => '', 'side' => $side, 'amount' => '', 'party' => '', 'memo' => ''];
+        return ['key' => (string) Str::uuid7(), 'account' => '', 'side' => $side, 'amount' => '', 'party' => '', 'memo' => ''];
     }
 }

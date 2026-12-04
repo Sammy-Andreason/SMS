@@ -3,7 +3,6 @@
 declare(strict_types=1);
 
 use App\Modules\Ledger\Actions\PostManualJournal;
-use App\Modules\Ledger\Actions\SaveJournalDraft;
 use App\Modules\Ledger\Actions\SubmitJournalDraft;
 use App\Modules\Ledger\Contracts\Side;
 use App\Modules\Ledger\JournalDraftStatus;
@@ -14,19 +13,19 @@ use App\Modules\Ledger\Livewire\JournalDrafts\Index as DraftIndex;
 use App\Modules\Ledger\Livewire\Journals\Show as JournalShow;
 use App\Modules\Ledger\Models\Journal;
 use App\Modules\Ledger\Models\JournalDraft;
+use App\Modules\People\Models\Student;
 use App\Platform\Authorization\Role;
 use App\Platform\Authorization\SchoolAccess;
 use App\Platform\Identity\Models\User;
-use App\Platform\Money\Money;
 use App\Platform\Settings\Actions\SaveSetting;
 use App\Platform\Ui\Navigation;
 use App\Platform\Ui\NavItem;
-use Carbon\CarbonImmutable;
 use Illuminate\Support\Carbon;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
 use Tests\Support\LedgerChart;
+use Tests\Support\ManualJournals;
 use Tests\Support\Postings;
 
 /*
@@ -45,13 +44,10 @@ afterEach(function (): void {
     ActsInSchool::none();
 });
 
-/** A saved draft of stationery paid from the bank, Nu. $ngultrum, saved by whoever is signed in. */
-function screenDraft(int $ngultrum = 1_000, string $date = '2026-12-10', string $description = 'Stationery for the office'): JournalDraft
+/** A saved draft of stationery paid from the bank, saved by whoever is signed in. */
+function screenDraft(string $description = 'Stationery for the office'): JournalDraft
 {
-    return app(SaveJournalDraft::class)->handle(null, CarbonImmutable::parse($date), $description, [
-        ['account_id' => LedgerChart::account('5120')->id, 'side' => Side::Debit, 'amount' => Money::ngultrum($ngultrum), 'party' => null, 'memo' => null],
-        ['account_id' => LedgerChart::account('1100')->id, 'side' => Side::Credit, 'amount' => Money::ngultrum($ngultrum), 'party' => null, 'memo' => null],
-    ], null);
+    return ManualJournals::stationery('2026-12-10', description: $description);
 }
 
 it('shows the manual journals to the accountant and their approvals to the principal, and to no one else', function (): void {
@@ -79,14 +75,17 @@ it('shows the manual journals to the accountant and their approvals to the princ
         http()->actingAs(ActsInSchool::userWithRole($a, $role))->get("/s/{$a->slug}/{$approvals}")->assertForbidden();
     }
 
-    // The nav gives each their own.
+    // The nav gives each their own; the principal's approvals while the school wants approval or one waits (m6).
     $nav = fn (User $user): array => inSchool($a, fn (): array => array_map(fn (NavItem $item): string => $item->route, app(Navigation::class)->for(app(SchoolAccess::class)->resolve($user, $a))));
     $accountantNav = $nav($accountant);
-    $principalNav = $nav($principal);
     expect(in_array('ledger.manual', $accountantNav, true))->toBeTrue()
         ->and(in_array('ledger.approvals.journals', $accountantNav, true))->toBeFalse()
-        ->and(in_array('ledger.approvals.journals', $principalNav, true))->toBeTrue()
-        ->and(in_array('ledger.manual', $principalNav, true))->toBeFalse();
+        ->and(in_array('ledger.manual', $nav($principal), true))->toBeFalse()
+        ->and(in_array('ledger.approvals.journals', $nav($principal), true))->toBeFalse();
+    ActsInSchool::signedIn($a, $principal);
+    app(SaveSetting::class)->handle(JournalDraft::NEEDS_APPROVAL_SETTING, true);
+    ActsInSchool::none();
+    expect(in_array('ledger.approvals.journals', $nav($principal), true))->toBeTrue();
 });
 
 it('lists the drafts by status', function (): void {
@@ -221,7 +220,7 @@ it('submits with approval on; the principal approves or rejects; a rejected draf
     $accountant = feesBooksOf($a);
     $principal = ActsInSchool::userWithRole($a, Role::Principal);
     ActsInSchool::signedIn($a, $principal);
-    app(SaveSetting::class)->handle('ledger.manual_journal.needs_approval', true);
+    app(SaveSetting::class)->handle(JournalDraft::NEEDS_APPROVAL_SETTING, true);
     ActsInSchool::signedIn($a, $accountant);
     $first = screenDraft(description: 'First journal');
     $second = screenDraft(description: 'Second journal');
@@ -262,4 +261,39 @@ it('lists in the inbox only what was submitted', function (): void {
     ActsInSchool::signedIn($a, ActsInSchool::userWithRole($a, Role::Principal));
 
     Livewire::test(JournalApprovals::class)->assertOk()->assertDontSee('A plain draft');
+});
+
+it('sends a draft with a line on a control account to the principal, whose approval is the override; the principal reverses it', function (): void {
+    [$a] = twoSchools();
+    $accountant = feesBooksOf($a);
+    $principal = ActsInSchool::userWithRole($a, Role::Principal);
+    ActsInSchool::signedIn($a, $accountant);
+    $pema = Student::factory()->create(['first_name' => 'Pema', 'last_name' => 'Dorji']);
+
+    // The accountant may pick fees receivable, and is told it goes for approval; Send for approval, not Post.
+    $form = Livewire::test(DraftForm::class)->assertDontSee(__('ledger.manual.control_note'))
+        ->set('entryDate', '2026-12-12')->set('description', 'Old books carried it')
+        ->set('lines.0.account', LedgerChart::account('1200')->id)->set('lines.0.amount', '500')
+        ->set('lines.1.account', LedgerChart::account('4290')->id)->set('lines.1.amount', '500')
+        ->assertSee(__('ledger.manual.control_note'))
+        ->assertSeeHtml('wire:click="submit"')->assertDontSeeHtml('wire:click="post"');
+    $form->call('submit')->assertHasErrors(['formError']);
+    $form->set('lines.0.party', $pema->id)->set('overrideReason', 'The old books carried it')->call('submit')->assertHasNoErrors();
+    $draft = JournalDraft::query()->sole();
+    expect($draft->status)->toBe(JournalDraftStatus::Submitted);
+
+    // The principal sees it in the nav and the inbox, with the reason, and approves.
+    ActsInSchool::signedIn($a, $principal);
+    expect(in_array('ledger.approvals.journals', array_map(fn (NavItem $item): string => $item->route, app(Navigation::class)->for(app(SchoolAccess::class)->resolve($principal, $a))), true))->toBeTrue();
+    Livewire::test(JournalApprovals::class)->assertSee('The old books carried it')->call('runRowAction', 'approve_journal', $draft->id);
+
+    // The accountant posts; the reversal is the principal's alone, from the journal's page.
+    ActsInSchool::signedIn($a, $accountant);
+    Livewire::test(DraftForm::class, ['draft' => $draft])->assertSee('Pema Dorji')->call('post')->assertHasNoErrors();
+    $journal = Journal::query()->where('kind', JournalKind::Manual)->sole();
+    Livewire::test(JournalShow::class, ['journal' => $journal])->assertDontSee(__('ledger.reverse.button'))->call('askReverse')->assertForbidden();
+    ActsInSchool::signedIn($a, $principal);
+    Livewire::test(JournalShow::class, ['journal' => $journal])->assertSee(__('ledger.reverse.button'))
+        ->call('askReverse')->set('reason', 'Wrong student')->call('confirmReverse')->assertHasNoErrors();
+    expect(Journal::query()->where('kind', JournalKind::Reversal)->count())->toBe(1);
 });

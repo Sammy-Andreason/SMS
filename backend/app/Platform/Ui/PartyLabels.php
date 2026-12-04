@@ -27,6 +27,36 @@ final readonly class PartyLabels
     public function for(string $kind, array $ids): array
     {
         $ids = array_values(array_unique($ids));
+        $named = $this->named($kind, $ids);
+
+        $labels = [];
+        foreach ($ids as $id) {
+            $labels[$id] = $named[$id] ?? self::fallback($kind, $id);
+        }
+
+        return $labels;
+    }
+
+    /**
+     * Which of $ids of the party kind $kind some module that is on names: a party the school knows (no fallback). An
+     * id of another school's party is unknown here (each module reads under row-level security).
+     *
+     * @param  list<string>  $ids
+     * @return list<string>
+     */
+    public function known(string $kind, array $ids): array
+    {
+        return array_keys($this->named($kind, array_values(array_unique($ids))));
+    }
+
+    /**
+     * What the modules that are on name of $ids, in module order (each names what the ones before it did not).
+     *
+     * @param  list<string>  $ids
+     * @return array<string, string>
+     */
+    private function named(string $kind, array $ids): array
+    {
         $named = [];
         foreach ($this->modules->all as $manifest) {
             if ($manifest->partyLabels === [] || ! $this->schoolModules->isOn($manifest->key)) {
@@ -46,12 +76,7 @@ final readonly class PartyLabels
             }
         }
 
-        $labels = [];
-        foreach ($ids as $id) {
-            $labels[$id] = $named[$id] ?? self::fallback($kind, $id);
-        }
-
-        return $labels;
+        return $named;
     }
 
     /** A party no module names: its kind in words (as stored, for a kind without words) and the last 8 characters of its id. */

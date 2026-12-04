@@ -7,6 +7,7 @@ use App\Modules\Ledger\Reports\GeneralLedger;
 use App\Modules\Ledger\Reports\JournalRegister;
 use App\Modules\Ledger\Reports\TrialBalance;
 use App\Modules\Ledger\Support\BooksReady;
+use App\Modules\Ledger\Support\JournalApprovalsShown;
 use App\Modules\Ledger\Support\LedgerSourceLink;
 use App\Platform\Numbering\NumberFormat;
 
@@ -45,9 +46,10 @@ return [
         ['route' => 'ledger.journals', 'labelKey' => 'ledger.nav.journals', 'icon' => 'list', 'permission' => 'ledger.journal.view', 'active' => ['ledger.journals', 'ledger.journals.*']],
         ['route' => 'ledger.general', 'labelKey' => 'ledger.nav.general', 'icon' => 'list', 'permission' => 'ledger.report.view'],
         ['route' => 'ledger.trial', 'labelKey' => 'ledger.nav.trial', 'icon' => 'list', 'permission' => 'ledger.report.view'],
-        // Manual journals, current on a draft too; the principal's approvals of them (design 7.2, D42).
+        // Manual journals, current on a draft too; the principal's approvals of them, while the school wants approval or one
+        // waits (design 7.2, D42).
         ['route' => 'ledger.manual', 'labelKey' => 'ledger.nav.manual', 'icon' => 'list', 'permission' => 'ledger.journal.post', 'active' => ['ledger.manual', 'ledger.manual.*']],
-        ['route' => 'ledger.approvals.journals', 'labelKey' => 'ledger.nav.journal_approvals', 'icon' => 'list', 'permission' => 'ledger.control.override'],
+        ['route' => 'ledger.approvals.journals', 'labelKey' => 'ledger.nav.journal_approvals', 'icon' => 'list', 'permission' => 'ledger.control.override', 'shownWhen' => JournalApprovalsShown::class],
     ],
     'settings' => [
         // D28: the journal number pattern; only one NumberFormat can apply may be saved.
@@ -55,8 +57,9 @@ return [
         // D46: the first day the school's books are kept here; not set until Books setup, which saves it last, once
         // (write-once: only the platform owner's ledger:reset-books clears it).
         'ledger.switch_over_date' => ['type' => 'date', 'default' => null, 'nullable' => true, 'writeOnce' => true, 'permission' => 'ledger.setup.manage'],
-        // D42: manual journals post without approval; switched on, each waits for the principal first. The principal's
-        // and the school admin's to change (settings.money.manage), never the accountant's who makes them.
+        // D42: manual journals post without approval; switched on, each waits for the principal first (one with a line on
+        // a control account always does). The principal's and the school admin's to change (settings.money.manage),
+        // never the accountant's who makes them.
         'ledger.manual_journal.needs_approval' => ['type' => 'bool', 'default' => false, 'permission' => 'settings.money.manage'],
     ],
     'switch' => [

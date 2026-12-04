@@ -6,6 +6,7 @@ namespace App\Modules\Ledger\Models;
 
 use App\Modules\Ledger\Contracts\PartyKind;
 use App\Modules\Ledger\Contracts\PartyRef;
+use App\Modules\Ledger\Contracts\Side;
 use App\Modules\Ledger\Database\Factories\JournalDraftLineFactory;
 use App\Platform\Database\Classified;
 use App\Platform\Database\DataClass;
@@ -60,6 +61,11 @@ class JournalDraftLine extends Model
     public function party(): ?PartyRef
     {
         return $this->party_kind === null || $this->party_id === null ? null : new PartyRef($this->party_kind, $this->party_id);
+    }
+
+    public function side(): Side
+    {
+        return $this->debit_amount->isPositive() ? Side::Debit : Side::Credit;
     }
 
     /** The line's amount, on whichever side it is. */

@@ -8,6 +8,7 @@ use App\Modules\Ledger\Actions\Concerns\HandlesJournalDrafts;
 use App\Modules\Ledger\Contracts\PartyRef;
 use App\Modules\Ledger\Contracts\Side;
 use App\Modules\Ledger\JournalDraftStatus;
+use App\Modules\Ledger\LedgerPermission;
 use App\Modules\Ledger\Models\JournalDraft;
 use App\Modules\Ledger\Models\JournalDraftLine;
 use App\Modules\Ledger\Models\LedgerAccount;
@@ -18,19 +19,17 @@ use App\Platform\Http\FieldInput;
 use App\Platform\Money\Money;
 use App\Platform\Tenancy\CurrentSchool;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Str;
 
 /**
- * Saves a manual journal draft (design 3.11; plan L3, M8): new ($draft null) or one still a draft, whose lines are
- * rewritten whole. Work in progress: an unbalanced draft is saved too, but it keeps at least one line
- * (`lines|ledger.manual.no_lines`), each on one of the school's accounts (`lines|ledger.manual.account_invalid`) with
- * a positive amount (`lines|ledger.manual.amount_positive`); whether it can post is PostManualJournal's to say. A draft
- * that is no longer a draft (submitted, decided, posted) is refused (`form|ledger.manual.not_a_draft`). The override
- * reason is kept trimmed, or none.
- *
- * With $copyOf (a rejected draft, which is final: plan M8), a new draft with its lines and override reason, under
- * $entryDate and $description; $lines is not read. Only a rejected draft is copied
- * (`form|ledger.manual.copy_rejected_only`). ledger.journal.post. Locks: the draft FOR UPDATE (an edit).
+ * Saves a manual journal draft (design 3.11; plan L3, M8): new ($draft null, its author the signed-in user) or one
+ * still a draft (`form|ledger.manual.not_a_draft` otherwise), its lines rewritten whole. Work in progress: an
+ * unbalanced draft is saved too, but it keeps at least one line (`lines|ledger.manual.no_lines`), each on one of the
+ * school's accounts (`lines|ledger.manual.account_invalid`) with a positive amount
+ * (`lines|ledger.manual.amount_positive`) and any party one the school knows (`lines|ledger.manual.party_unknown`);
+ * whether it can post is PostManualJournal's to say. The override reason is kept trimmed, or none.
+ * ledger.journal.post. Locks: the draft FOR UPDATE (an edit).
  */
 final readonly class SaveJournalDraft
 {
@@ -41,37 +40,23 @@ final readonly class SaveJournalDraft
     /**
      * @param  list<array{account_id: string, side: Side, amount: Money, party: ?PartyRef, memo: ?string}>  $lines
      */
-    public function handle(?JournalDraft $draft, CarbonImmutable $entryDate, string $description, array $lines, ?string $overrideReason, ?JournalDraft $copyOf = null): JournalDraft
+    public function handle(?JournalDraft $draft, CarbonImmutable $entryDate, string $description, array $lines, ?string $overrideReason): JournalDraft
     {
-        AccessContext::require(self::POST_PERMISSION);
+        $userId = AccessContext::require(LedgerPermission::JOURNAL_POST)->userId;
         $this->current->require();
 
         $description = FieldInput::requiredText($description, new FieldError('description', 'ledger.manual.description_required'));
-
-        if ($copyOf !== null) {
-            if ($copyOf->status !== JournalDraftStatus::Rejected) {
-                throw new FieldError('form', 'ledger.manual.copy_rejected_only');
-            }
-            $overrideReason = $copyOf->override_reason;
-            $lines = array_map(fn (JournalDraftLine $line): array => [
-                'account_id' => $line->account_id,
-                'side' => $line->debit_amount->isPositive() ? Side::Debit : Side::Credit,
-                'amount' => $line->amount(),
-                'party' => $line->party(),
-                'memo' => $line->memo,
-            ], array_values($copyOf->lines()->get()->all()));
-            $draft = null;
-        }
-
         $rows = self::rows($lines);
+        self::assertKnownParties(array_column($lines, 'party'));
         $override = FieldInput::text($overrideReason, new FieldError('override_reason', 'ledger.manual.override_reason_long'), FieldInput::MAX_LONG_TEXT);
 
-        return Transactions::run(function () use ($draft, $entryDate, $description, $rows, $override): JournalDraft {
+        return Transactions::run(function () use ($draft, $entryDate, $description, $rows, $override, $userId): JournalDraft {
             if ($draft === null) {
                 $locked = new JournalDraft(['status' => JournalDraftStatus::Draft]);
+                $locked->forceFill(['created_by_user_id' => $userId]);
             } else {
                 $locked = self::lockDraft($draft);
-                if ($locked->status !== JournalDraftStatus::Draft) {
+                if (! $locked->status->isEditable()) {
                     throw new FieldError('form', 'ledger.manual.not_a_draft');
                 }
             }
@@ -83,16 +68,27 @@ final readonly class SaveJournalDraft
                 'total_amount' => Money::sum(array_column($rows, 'debit_amount'))->max(Money::sum(array_column($rows, 'credit_amount'))),
             ])->save();
 
-            // The lines are the draft's work in progress, rewritten whole (plan M8: the draft itself is never deleted).
-            foreach ($locked->lines()->get() as $old) {
-                $old->delete();
-            }
-            foreach ($rows as $index => $row) {
-                JournalDraftLine::query()->create([...$row, 'journal_draft_id' => $locked->id, 'line_no' => $index + 1]);
-            }
-
-            return $locked->setRelation('lines', $locked->lines()->get());
+            return self::writeLines($locked, $rows);
         });
+    }
+
+    /**
+     * $draft's lines replaced by $rows (plan M8: the lines are its work in progress; the draft itself is never
+     * deleted), and set as its loaded lines.
+     *
+     * @param  list<array<string, mixed>>  $rows
+     */
+    public static function writeLines(JournalDraft $draft, array $rows): JournalDraft
+    {
+        foreach ($draft->lines()->get() as $old) {
+            $old->delete();
+        }
+        $written = [];
+        foreach ($rows as $index => $row) {
+            $written[] = JournalDraftLine::query()->create([...$row, 'journal_draft_id' => $draft->id, 'line_no' => $index + 1]);
+        }
+
+        return $draft->setRelation('lines', new Collection($written));
     }
 
     /**

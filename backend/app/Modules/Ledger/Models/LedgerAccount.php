@@ -52,6 +52,17 @@ class LedgerAccount extends Model
     protected $attributes = ['is_control' => false];
 
     /** The account as screens and reports name it: `1100 Bank account 1`. */
+    /**
+     * Whether any of $accountIds is a control account (receivable, advance, payable: is_control), live or not: what
+     * a manual journal may touch only with the principal's override (Review Focus 6).
+     *
+     * @param  list<string>  $accountIds
+     */
+    public static function anyControl(array $accountIds): bool
+    {
+        return $accountIds !== [] && self::query()->whereKey($accountIds)->where('is_control', true)->exists();
+    }
+
     public function label(): string
     {
         return $this->code.' '.$this->name;

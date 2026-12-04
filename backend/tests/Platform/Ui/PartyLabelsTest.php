@@ -59,3 +59,15 @@ it('asks a module only while it is on, and falls back to the kind and id while i
     app(SwitchModule::class)->handle('anchor', true);
     expect(app(PartyLabels::class)->for('supplier', [$supplier]))->toBe([$supplier => 'Fixture supplier '.$supplier]);
 });
+
+it('knows only the parties a module names: never an id no module knows, nor another school\'s (L3 review I2)', function (): void {
+    [$a, $b] = twoSchools();
+    $theirs = inSchool($b, fn (): Student => Student::factory()->create());
+    ActsInSchool::as($a);
+    $pema = Student::factory()->create();
+    $unknown = (string) Str::uuid7();
+
+    expect(app(PartyLabels::class)->known('student', [$unknown, $pema->id, $theirs->id, $pema->id]))->toBe([$pema->id])
+        ->and(app(PartyLabels::class)->known('staff', [$pema->id]))->toBe([])
+        ->and(app(PartyLabels::class)->known('student', []))->toBe([]);
+});

@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace App\Modules\Ledger\Support;
 
+use App\Modules\Ledger\Contracts\PartyRef;
 use App\Modules\Ledger\JournalKind;
 use App\Platform\Money\Money;
+use App\Platform\Ui\PartyLabels;
 use App\Platform\Ui\Table\Column;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Lang;
@@ -36,5 +38,28 @@ final class LedgerText
     public static function day(CarbonImmutable|string $day): string
     {
         return ($day instanceof CarbonImmutable ? $day : CarbonImmutable::parse($day))->format(Column::DATE_FORMAT);
+    }
+
+    /**
+     * The names of the parties of a set of lines (each line's PartyRef, or null), by id: one PartyLabels call per kind
+     * (a journal's page, a draft's).
+     *
+     * @param  iterable<PartyRef|null>  $parties
+     * @return array<string, string>
+     */
+    public static function partyNames(iterable $parties): array
+    {
+        $byKind = [];
+        foreach ($parties as $party) {
+            if ($party !== null) {
+                $byKind[$party->kind->value][] = $party->id;
+            }
+        }
+        $names = [];
+        foreach ($byKind as $kind => $ids) {
+            $names += app(PartyLabels::class)->for($kind, $ids);
+        }
+
+        return $names;
     }
 }

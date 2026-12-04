@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Platform\Ui;
 
 use App\Platform\Tenancy\Models\School;
+use App\Platform\Ui\Contracts\NavCondition;
 use LogicException;
 
 /** One entry of the school web's left navigation, from a module manifest's `nav` (or the Platform's own home). */
@@ -17,6 +18,7 @@ final readonly class NavItem
      * @param  string|list<string>|null  $active  the route pattern(s) the entry is current on (`school.setup.*`); by
      *                                            default its route and the routes under it (`people.staff`, `people.staff.*`)
      * @param  string|null  $module  the key of the module whose manifest declares the entry (null for the Platform's)
+     * @param  class-string<NavCondition>|null  $shownWhen  when the entry shows beyond its permission (none: always)
      */
     public function __construct(
         public string $route,
@@ -25,6 +27,7 @@ final readonly class NavItem
         public string $permission,
         string|array|null $active = null,
         public ?string $module = null,
+        public ?string $shownWhen = null,
     ) {
         $this->active = match (true) {
             $active === null => [$route, $route.'.*'],
@@ -35,7 +38,8 @@ final readonly class NavItem
 
     /**
      * @param  array<string, mixed>  $entry  a manifest `nav` entry: route, labelKey, icon, permission, optional active
-     *                                       (a route pattern, or a non-empty list of them)
+     *                                       (a route pattern, or a non-empty list of them), optional shownWhen (a
+     *                                       NavCondition class)
      */
     public static function fromManifest(string $module, array $entry): self
     {
@@ -47,7 +51,12 @@ final readonly class NavItem
 
         $active = self::patterns($module, $entry['active'] ?? null);
 
-        return new self($field('route'), $field('labelKey'), $field('icon'), $field('permission'), $active, $module);
+        $shownWhen = $entry['shownWhen'] ?? null;
+        if ($shownWhen !== null && (! is_string($shownWhen) || ! is_subclass_of($shownWhen, NavCondition::class))) {
+            throw new LogicException("Module [{$module}] has a nav entry whose [shownWhen] is not a NavCondition class.");
+        }
+
+        return new self($field('route'), $field('labelKey'), $field('icon'), $field('permission'), $active, $module, $shownWhen);
     }
 
     /**

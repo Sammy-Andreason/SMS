@@ -8,13 +8,16 @@ use App\Platform\Authorization\AccessContext;
 use App\Platform\Modules\ModuleList;
 use App\Platform\Settings\SchoolModules;
 use App\Platform\Settings\SettingsPages;
+use App\Platform\Ui\Contracts\NavCondition;
+use LogicException;
 
 /**
  * The school web's left navigation: the Platform's home, then every module's manifest `nav` entries, in module
  * order, then the Platform's settings and support access. A user sees only the entries whose permission their
  * access in this school grants. Of a module that is off in the current school (SchoolModules) they see only the
  * entry of its start route (`switch.startRoute`), the page that switches it on. The Settings entry shows to whoever
- * may open any settings page, and links to the first one they may. A singleton (AppServiceProvider), built from the
+ * may open any settings page, and links to the first one they may. An entry with a `shownWhen` condition shows only
+ * while it holds (asked last, in the current school). A singleton (AppServiceProvider), built from the
  * ModuleList.
  */
 final readonly class Navigation
@@ -53,7 +56,8 @@ final readonly class Navigation
             // start route, the page that switches it on, shows while it is off too.
             $switch = $item->module === null ? null : $this->modules->manifest($item->module)?->switch;
             $gated = $switch !== null && $item->route !== $switch->startRoute;
-            if ($access->can($item->permission) && (! $gated || ($modules ??= app(SchoolModules::class))->isOn((string) $item->module))) {
+            if ($access->can($item->permission) && (! $gated || ($modules ??= app(SchoolModules::class))->isOn((string) $item->module))
+                && ($item->shownWhen === null || self::condition($item->shownWhen)->shows())) {
                 $visible[] = $item;
             }
         }
@@ -68,5 +72,13 @@ final readonly class Navigation
         }
 
         return $visible;
+    }
+
+    /** @param  class-string<NavCondition>  $class */
+    private static function condition(string $class): NavCondition
+    {
+        $condition = app($class);
+
+        return $condition instanceof NavCondition ? $condition : throw new LogicException("[{$class}] is not a NavCondition.");
     }
 }

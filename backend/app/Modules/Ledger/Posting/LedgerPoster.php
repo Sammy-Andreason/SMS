@@ -112,15 +112,15 @@ final readonly class LedgerPoster implements Poster
     /**
      * A manual journal (P18; plan M10), as kind manual: not on the Poster contract, so no other module can post one;
      * only Ledger\Actions\PostManualJournal calls it, after its own checks. A line on a control account (receivable,
-     * advance, payable) is refused unless $overrideControl (Review Focus 6: the caller holds ledger.control.override
-     * and gave a reason). The rest is post()'s: balanced, dated after the switch-over in an open month, accumulated
+     * advance, payable) is refused unless $overrideControl (Review Focus 6: the draft was approved by a holder of
+     * ledger.control.override, who is not its maker, with a reason: ruling R1). The rest is post()'s: balanced, dated after the switch-over in an open month, accumulated
      * surplus refused (JournalKind::mayPostSurplus).
      */
     public function postManual(PostingRequest $request, bool $overrideControl): JournalRef
     {
         Transactions::requireTransaction('LedgerPoster::postManual()');
 
-        if (! $overrideControl && LedgerAccount::query()->whereKey($this->accountIds($request->lines))->where('is_control', true)->exists()) {
+        if (! $overrideControl && LedgerAccount::anyControl($this->accountIds($request->lines))) {
             throw new PostingRefused('ledger.manual.control_account');
         }
 
