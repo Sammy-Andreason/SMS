@@ -98,7 +98,7 @@ class Form extends Component
             ));
 
         if ($saved !== null) {
-            $this->finishSave(__('ledger.accounts.saved', ['account' => $saved->code.' '.$saved->name]), 'ledger.accounts');
+            $this->finishSave(__('ledger.accounts.saved', ['account' => $saved->label()]), 'ledger.accounts');
         }
     }
 
@@ -126,7 +126,7 @@ class Form extends Component
         $options = [];
         foreach (LedgerAccount::query()->live()->where('is_postable', false)->orderBy('code')->get() as $group) {
             if ($group->id !== $this->recordId) {
-                $options[$group->id] = $group->code.' '.$group->name.' ('.__('ledger.account_type.'.$group->type->value).')';
+                $options[$group->id] = $group->label().' ('.__('ledger.account_type.'.$group->type->value).')';
             }
         }
 

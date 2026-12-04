@@ -51,6 +51,12 @@ class LedgerAccount extends Model
 
     protected $attributes = ['is_control' => false];
 
+    /** The account as screens and reports name it: `1100 Bank account 1`. */
+    public function label(): string
+    {
+        return $this->code.' '.$this->name;
+    }
+
     /**
      * @return BelongsTo<self, $this>
      */

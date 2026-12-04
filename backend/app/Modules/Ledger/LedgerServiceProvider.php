@@ -28,6 +28,7 @@ use App\Modules\Ledger\Support\LedgerPartyBalances;
 use App\Modules\Ledger\Support\LedgerPeriods;
 use App\Modules\Ledger\Support\LedgerSourceJournals;
 use Illuminate\Database\Eloquent\Relations\Relation;
+use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\ServiceProvider;
 use Livewire\Livewire;
 
@@ -57,6 +58,7 @@ class LedgerServiceProvider extends ServiceProvider
     {
         // The Books setup screen's views (`ledger::livewire.*`), and Livewire's name for this module's screens.
         $this->loadViewsFrom(__DIR__.'/Resources/views', 'ledger');
+        Blade::anonymousComponentPath(__DIR__.'/Resources/views/components', 'ledger');
         Livewire::addNamespace('ledger', classNamespace: 'App\\Modules\\Ledger\\Livewire');
 
         // Stable audit subject names (merged into the map; never class names).

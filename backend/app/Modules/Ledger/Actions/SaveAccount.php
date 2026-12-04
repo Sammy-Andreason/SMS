@@ -145,13 +145,9 @@ final readonly class SaveAccount
             return;
         }
 
-        // Up from the parent to the top: the account itself on the way would make a loop.
-        $parents = [];
-        foreach (LedgerAccount::query()->get(['id', 'parent_id']) as $row) {
-            $parents[$row->id] = $row->parent_id;
-        }
-        for ($at = $parent->id, $steps = 0; $at !== null && $steps <= count($parents); $at = $parents[$at] ?? null, $steps++) {
-            if ($at === $accountId) {
+        // Up from the parent to the top, a group at a time: the account itself on the way would make a loop.
+        for ($at = $parent; $at !== null; $at = $at->parent_id === null ? null : LedgerAccount::query()->find($at->parent_id, ['id', 'parent_id'])) {
+            if ($at->id === $accountId) {
                 throw $invalid;
             }
         }

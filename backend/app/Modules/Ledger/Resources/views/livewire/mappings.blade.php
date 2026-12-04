@@ -4,7 +4,7 @@
 --}}
 <div class="flex flex-col gap-5">
     <x-ui::page-header :eyebrow="__('ledger.books.eyebrow')" :title="__('ledger.mappings.title')" :subtitle="__('ledger.mappings.subtitle')" />
-    <x-ui::tabs :tabs="['accounts', 'mappings']" :labels="['accounts' => __('ledger.accounts.tab'), 'mappings' => __('ledger.mappings.tab')]" current="mappings" :label="__('ledger.accounts.tabs_label')" :urls="$tabUrls" />
+    <x-ledger::chart-tabs current="mappings" />
 
     <x-ui::flash />
 

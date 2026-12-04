@@ -101,29 +101,31 @@ it('archives and restores an account from the chart, after a confirm', function 
     $advances = LedgerChart::account('1300');
 
     // Nothing happens until the dialog is confirmed; Cancel closes it.
-    $screen = Livewire::test(AccountIndex::class)->call('archive');
+    $screen = Livewire::test(AccountIndex::class)->call('confirm');
     expect(LedgerChart::account('1300')->archived_at)->toBeNull();
-    $screen->call('askArchive', $advances->id)->assertSet('asking', 'archive')->assertSee(__('ledger.accounts.archive_confirm', ['account' => '1300 Advances and deposits paid']))
+    $screen->call('askAbout', 'archive', $advances->id)->assertSet('asking', 'archive')->assertSee(__('ledger.accounts.archive_confirm', ['account' => '1300 Advances and deposits paid']))
         ->call('stopAsking')->assertSet('asking', '');
     expect(LedgerChart::account('1300')->archived_at)->toBeNull();
 
-    $screen->call('askArchive', $advances->id)->call('archive')->assertSet('asking', '');
+    $screen->call('askAbout', 'archive', $advances->id)->call('confirm')->assertSet('asking', '');
     $screen->assertHasNoErrors();
     expect(LedgerChart::account('1300')->archived_at)->not->toBeNull();
     // Shown struck through, with Restore.
     $screen->assertSeeHtml('line-through')->assertSee(__('ledger.accounts.restore'));
 
-    $screen->call('askRestore', $advances->id)->call('restore')->assertHasNoErrors();
+    $screen->call('askAbout', 'restore', $advances->id)->call('confirm')->assertHasNoErrors();
     expect(LedgerChart::account('1300')->archived_at)->toBeNull();
 
     // A mapped account is refused in words, above the chart.
-    $screen->call('askArchive', LedgerChart::account('1200')->id)->call('archive')->assertSee(__('ledger.account.in_use'));
+    $screen->call('askAbout', 'archive', LedgerChart::account('1200')->id)->call('confirm')->assertSee(__('ledger.account.in_use'));
     $screen->assertHasErrors('formError');
     expect(LedgerChart::account('1200')->archived_at)->toBeNull();
 
     // Another school's account is no account here.
     $theirs = inSchool(twoSchools()[1], fn (): LedgerAccount => LedgerAccount::factory()->create());
-    Livewire::test(AccountIndex::class)->call('askArchive', $theirs->id)->assertNotFound();
+    Livewire::test(AccountIndex::class)->call('askAbout', 'archive', $theirs->id)->assertNotFound();
+    // And the dialog asks only its own questions.
+    Livewire::test(AccountIndex::class)->call('askAbout', 'delete', $advances->id)->assertNotFound();
 });
 
 it('adds and edits an account on its form', function (): void {
@@ -200,9 +202,9 @@ it('adds a bank account from the chart', function (): void {
     [$a] = twoSchools();
     feesBooksOf($a);
 
-    $screen = Livewire::test(AccountIndex::class)->call('askAddBank')->assertSet('asking', 'add_bank')->set('bankName', '  ')->call('addBank');
+    $screen = Livewire::test(AccountIndex::class)->call('askAbout', 'add_bank')->assertSet('asking', 'add_bank')->set('bankName', '  ')->call('confirm');
     $screen->assertHasErrors('bankName');
-    $screen->set('bankName', 'Bhutan National Bank')->call('addBank')->assertSet('asking', '');
+    $screen->set('bankName', 'Bhutan National Bank')->call('confirm')->assertSet('asking', '');
     $screen->assertHasNoErrors();
 
     $bank = LedgerAccount::query()->where('name', 'Bhutan National Bank')->sole();

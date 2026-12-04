@@ -36,7 +36,7 @@ final readonly class LedgerAccountTotals implements AccountTotals
     {
         $labels = [];
         foreach (LedgerAccount::query()->whereIn('id', array_values(array_filter($accountIds, Str::isUuid(...))))->orderBy('code')->get(['id', 'code', 'name']) as $account) {
-            $labels[$account->id] = $account->code.' '.$account->name;
+            $labels[$account->id] = $account->label();
         }
 
         return $labels;

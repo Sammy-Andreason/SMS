@@ -34,9 +34,12 @@ use Illuminate\Support\Str;
  * SHARE, so its lines are seen), and the new one FOR SHARE, so an archive cannot cross the change. Setting a key to
  * the account it has already changes nothing.
  */
-final readonly class SetMapping
+final class SetMapping
 {
-    public function __construct(private CurrentSchool $current, private JournalAccountUsage $lines) {}
+    /** @var array<string, array{AccountType, PartyKind|null, string|null}>|null the keys, once read (fixed data) */
+    private static ?array $keys = null;
+
+    public function __construct(private readonly CurrentSchool $current, private readonly JournalAccountUsage $lines) {}
 
     public function handle(string $mappingKey, string $accountId): AccountMapping
     {
@@ -92,12 +95,16 @@ final readonly class SetMapping
 
     /**
      * The keys the template declares, each with the type, party kind and system key of the account it maps it to:
-     * what any account the key points at must be (fits()).
+     * what any account the key points at must be (fits()). Read once (fixed data).
      *
      * @return array<string, array{AccountType, PartyKind|null, string|null}>
      */
     public static function keys(): array
     {
+        if (self::$keys !== null) {
+            return self::$keys;
+        }
+
         $template = ApplyChartTemplate::template();
         $byCode = [];
         foreach ($template['accounts'] as [$code, , $type, , , $party, $systemKey]) {
@@ -109,6 +116,6 @@ final readonly class SetMapping
             $keys[$key] = $byCode[$code];
         }
 
-        return $keys;
+        return self::$keys = $keys;
     }
 }

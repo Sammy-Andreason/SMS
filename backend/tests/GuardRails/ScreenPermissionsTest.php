@@ -333,19 +333,18 @@ it('refuses the chart of accounts\' archive, restore and add bank, mount and act
         ActsInSchool::signedIn($a, $outsider);
         Livewire::test(AccountIndex::class)->assertForbidden();
 
-        foreach ([['askArchive', 'archive', $live->id], ['askRestore', 'restore', $archived->id], ['askAddBank', 'addBank', null]] as [$ask, $act, $id]) {
-            $arguments = $id === null ? [] : [$id];
+        foreach ([['archive', $live->id], ['restore', $archived->id], ['add_bank', '']] as [$question, $id]) {
             // Mounted by the accountant, then asked by the outsider (the access is resolved per request).
             ActsInSchool::signedIn($a, $accountant);
             $mounted = Livewire::test(AccountIndex::class);
             ActsInSchool::signedIn($a, $outsider);
-            $mounted->call($ask, ...$arguments)->assertForbidden();
+            $mounted->call('askAbout', $question, $id)->assertForbidden();
 
             // Opened by the accountant, then confirmed by the outsider.
             ActsInSchool::signedIn($a, $accountant);
-            $opened = Livewire::test(AccountIndex::class)->call($ask, ...$arguments)->set('bankName', 'A bank');
+            $opened = Livewire::test(AccountIndex::class)->call('askAbout', $question, $id)->set('bankName', 'A bank');
             ActsInSchool::signedIn($a, $outsider);
-            $opened->call($act)->assertForbidden();
+            $opened->call('confirm')->assertForbidden();
         }
         ActsInSchool::none();
     }

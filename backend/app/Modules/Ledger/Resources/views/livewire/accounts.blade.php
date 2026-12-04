@@ -6,11 +6,11 @@
 <div class="flex flex-col gap-5">
     <x-ui::page-header :eyebrow="__('ledger.books.eyebrow')" :title="__('ledger.accounts.title')" :subtitle="__('ledger.accounts.subtitle')">
         <x-slot:actions>
-            <button type="button" class="ui-btn" wire:click="askAddBank">{{ __('ledger.accounts.add_bank') }}</button>
+            <button type="button" class="ui-btn" wire:click="askAbout('add_bank')">{{ __('ledger.accounts.add_bank') }}</button>
             <a href="{{ $addUrl }}" class="ui-btn ui-btn-primary">{{ __('ledger.accounts.add') }}</a>
         </x-slot:actions>
     </x-ui::page-header>
-    <x-ui::tabs :tabs="['accounts', 'mappings']" :labels="['accounts' => __('ledger.accounts.tab'), 'mappings' => __('ledger.mappings.tab')]" current="accounts" :label="__('ledger.accounts.tabs_label')" :urls="$tabUrls" />
+    <x-ledger::chart-tabs current="accounts" />
 
     <x-ui::flash />
 
@@ -54,11 +54,11 @@
                             <td class="text-right tabular-nums">{{ $row['balance']->format() }}</td>
                             <td class="text-right">
                                 @if ($archived)
-                                    <button type="button" class="ui-btn ui-btn-sm" wire:click="askRestore(@js($account->id))"
-                                        aria-label="{{ __('ledger.accounts.restore_row', ['account' => $account->code.' '.$account->name]) }}">{{ __('ledger.accounts.restore') }}</button>
+                                    <button type="button" class="ui-btn ui-btn-sm" wire:click="askAbout('restore', @js($account->id))"
+                                        aria-label="{{ __('ledger.accounts.restore_row', ['account' => $row['label']]) }}">{{ __('ledger.accounts.restore') }}</button>
                                 @else
-                                    <button type="button" class="ui-btn ui-btn-sm ui-btn-danger" wire:click="askArchive(@js($account->id))"
-                                        aria-label="{{ __('ledger.accounts.archive_row', ['account' => $account->code.' '.$account->name]) }}">{{ __('ledger.accounts.archive') }}</button>
+                                    <button type="button" class="ui-btn ui-btn-sm ui-btn-danger" wire:click="askAbout('archive', @js($account->id))"
+                                        aria-label="{{ __('ledger.accounts.archive_row', ['account' => $row['label']]) }}">{{ __('ledger.accounts.archive') }}</button>
                                 @endif
                             </td>
                         </tr>
@@ -69,13 +69,13 @@
     @endif
 
     @if ($asking === 'archive')
-        <x-ui::confirm-dialog :message="__('ledger.accounts.archive_confirm', ['account' => $askedLabel])" confirm="archive" cancel="stopAsking"
+        <x-ui::confirm-dialog :message="__('ledger.accounts.archive_confirm', ['account' => $askedLabel])" confirm="confirm" cancel="stopAsking"
             :danger="true" :confirm-label="__('ledger.accounts.archive')" />
     @elseif ($asking === 'restore')
-        <x-ui::confirm-dialog :message="__('ledger.accounts.restore_confirm', ['account' => $askedLabel])" confirm="restore" cancel="stopAsking"
+        <x-ui::confirm-dialog :message="__('ledger.accounts.restore_confirm', ['account' => $askedLabel])" confirm="confirm" cancel="stopAsking"
             :confirm-label="__('ledger.accounts.restore')" />
     @elseif ($asking === 'add_bank')
-        <x-ui::confirm-dialog :message="__('ledger.accounts.add_bank_confirm')" confirm="addBank" cancel="stopAsking" :confirm-label="__('ledger.accounts.add_bank')">
+        <x-ui::confirm-dialog :message="__('ledger.accounts.add_bank_confirm')" confirm="confirm" cancel="stopAsking" :confirm-label="__('ledger.accounts.add_bank')">
             <x-ui::field.text name="bankName" :label="__('ledger.books.bank_name')" :hint="__('ledger.books.bank_name_hint')" required />
         </x-ui::confirm-dialog>
     @endif
