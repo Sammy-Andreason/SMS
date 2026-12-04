@@ -14,6 +14,7 @@ use App\Modules\Fees\Reports\ReceiptRegister;
 use App\Modules\Fees\Reports\VoidedReceipts;
 use App\Modules\Fees\Support\AttentionHomeCard;
 use App\Modules\Fees\Support\FeesReady;
+use App\Modules\Fees\Support\FeesSourceLink;
 use App\Modules\Fees\Support\ReminderSettings;
 use App\Modules\Fees\Support\ReminderText;
 use App\Platform\Authorization\PermissionRegistry;
@@ -140,5 +141,7 @@ return [
     ],
     // The accountant's home: the Needs attention counts (design 6.2, C12).
     'homeCards' => [AttentionHomeCard::class],
+    // The journals screen's link from a fee journal to its receipt or the student's fees (plan M1).
+    'sourceLinks' => [FeesSourceLink::class],
     'provider' => FeesServiceProvider::class,
 ];

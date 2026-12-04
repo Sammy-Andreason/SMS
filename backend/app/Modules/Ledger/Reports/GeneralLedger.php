@@ -1,0 +1,115 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Ledger\Reports;
+
+use App\Modules\Ledger\Calculation\RunningBalance;
+use App\Modules\Ledger\Contracts\PartyRef;
+use App\Modules\Ledger\Models\LedgerAccount;
+use App\Modules\Ledger\Queries\BalanceReads;
+use App\Modules\Ledger\Support\LedgerText;
+use App\Platform\Money\Money;
+use App\Platform\Ui\Table\Column;
+use Carbon\CarbonImmutable;
+use Illuminate\Support\Str;
+
+/**
+ * The general ledger of one account (design 7.2, 8.1): `account` (an account of the school that takes entries) from
+ * `from` to `to`, only `party`'s lines when the account is a control account and a party is given. The opening
+ * balance, each line with its running balance (RunningBalance, signed by the account's normal side: below zero is
+ * against it), then the closing balance with the range's debits and credits. Each line carries its `journal_id`,
+ * which the screen links to the journal. Longer than a month, it is a heavy export (the screen queues it).
+ */
+final class GeneralLedger extends LedgerReport
+{
+    public const string KEY = 'ledger.general_ledger';
+
+    public function period(array $params): string
+    {
+        $chosen = self::chosen($params);
+        if ($chosen === null) {
+            return '';
+        }
+        $range = (string) __('ledger.reports.range', ['from' => LedgerText::day($chosen['from']), 'to' => LedgerText::day($chosen['to'])]);
+
+        return $chosen['account']->label().', '.$range;
+    }
+
+    public function columns(): array
+    {
+        return [
+            Column::make('entry_date', 'ledger.general.date'),
+            Column::make('journal_no', 'ledger.general.journal'),
+            Column::make('description', 'ledger.general.description'),
+            Column::make('party_id', 'ledger.general.party'),
+            Column::make('debit', 'ledger.trial.debit'),
+            Column::make('credit', 'ledger.trial.credit'),
+            Column::make('balance', 'ledger.general.balance'),
+        ];
+    }
+
+    public function rows(array $params): iterable
+    {
+        $chosen = self::chosen($params);
+        if ($chosen === null) {
+            return;
+        }
+        $account = $chosen['account'];
+        $ledger = BalanceReads::ledger($account->id, $chosen['from'], $chosen['to'], $chosen['party']);
+
+        yield ['entry_date' => LedgerText::day($chosen['from']), 'description' => (string) __('ledger.general.opening'), 'balance' => $ledger['opening']];
+
+        $running = new RunningBalance;
+        $debits = Money::zero();
+        $credits = Money::zero();
+        foreach ($running->over($account->type, $ledger['opening'], $ledger['lines']) as ['line' => $line, 'balance' => $balance]) {
+            $debits = $debits->plus($line['debit']);
+            $credits = $credits->plus($line['credit']);
+
+            yield [...$line, 'entry_date' => LedgerText::day($line['entry_date']), 'balance' => $balance];
+        }
+
+        yield [
+            'entry_date' => LedgerText::day($chosen['to']),
+            'description' => (string) __('ledger.general.closing'),
+            'debit' => $debits,
+            'credit' => $credits,
+            'balance' => $running->closing(),
+        ];
+    }
+
+    /**
+     * What $params choose: the account (none when `account` is not one of the school's accounts that take entries),
+     * the range, and the party (only on a control account, else none).
+     *
+     * @param  array<string, mixed>  $params
+     * @return array{account: LedgerAccount, from: CarbonImmutable, to: CarbonImmutable, party: PartyRef|null}|null
+     */
+    public static function chosen(array $params): ?array
+    {
+        $id = $params['account'] ?? null;
+        $account = is_string($id) && Str::isUuid($id) ? LedgerAccount::query()->where('is_postable', true)->find($id) : null;
+        if ($account === null) {
+            return null;
+        }
+
+        $to = self::to($params);
+        $partyId = $params['party'] ?? null;
+        $party = $account->party_kind !== null && is_string($partyId) && Str::isUuid($partyId) ? new PartyRef($account->party_kind, $partyId) : null;
+
+        return ['account' => $account, 'from' => self::from($params, $to), 'to' => $to, 'party' => $party];
+    }
+
+    /**
+     * Whether $params cover more than one month: the export is then made by a queued run.
+     *
+     * @param  array<string, mixed>  $params
+     */
+    public static function isHeavy(array $params): bool
+    {
+        $to = self::to($params);
+
+        return self::from($params, $to)->lessThan($to->subMonthNoOverflow());
+    }
+}

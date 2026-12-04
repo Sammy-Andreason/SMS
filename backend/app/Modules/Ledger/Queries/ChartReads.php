@@ -76,6 +76,22 @@ final class ChartReads
     }
 
     /**
+     * Every account that takes entries, archived ones too, by code: id => "code name" (the journals' and the general
+     * ledger's account choices).
+     *
+     * @return array<string, string>
+     */
+    public static function postableLabels(): array
+    {
+        $labels = [];
+        foreach (LedgerAccount::query()->where('is_postable', true)->orderBy('code')->get() as $account) {
+            $labels[$account->id] = $account->label();
+        }
+
+        return $labels;
+    }
+
+    /**
      * Of $accountIds, those with journal lines.
      *
      * @param  list<string>  $accountIds

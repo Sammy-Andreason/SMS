@@ -1,0 +1,40 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Ledger\Support;
+
+use App\Modules\Ledger\Contracts\PartyKind;
+use App\Modules\Ledger\JournalKind;
+use App\Platform\Ui\Table\Column;
+use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\Lang;
+
+/** How the ledger's screens and reports put a journal's facts into words. */
+final class LedgerText
+{
+    /** A source type in words (`ledger.source_type.<type>`), or as it is stored when no words are kept for it. */
+    public static function source(string $sourceType): string
+    {
+        $key = 'ledger.source_type.'.$sourceType;
+
+        return Lang::has($key) ? (string) __($key) : $sourceType;
+    }
+
+    public static function kind(JournalKind $kind): string
+    {
+        return (string) __('ledger.journal_kind.'.$kind->value);
+    }
+
+    /** A control account's party: its kind in words and its id (Ledger reads no module's names for it). */
+    public static function party(PartyKind $kind, string $id): string
+    {
+        return __('ledger.party_kind.'.$kind->value).' '.$id;
+    }
+
+    /** A day as every list shows it: 3 Dec 2026. */
+    public static function day(CarbonImmutable|string $day): string
+    {
+        return ($day instanceof CarbonImmutable ? $day : CarbonImmutable::parse($day))->format(Column::DATE_FORMAT);
+    }
+}

@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 use App\Modules\Ledger\Livewire\Accounts;
 use App\Modules\Ledger\Livewire\BooksSetup;
+use App\Modules\Ledger\Livewire\GeneralLedger;
+use App\Modules\Ledger\Livewire\Journals;
 use App\Modules\Ledger\Livewire\Mappings;
+use App\Modules\Ledger\Livewire\TrialBalance;
 use Illuminate\Support\Facades\Route;
 
 // Ledger screens, inside the /s/{school:slug} group (auth, school.web).
@@ -18,4 +21,17 @@ Route::prefix('books')->name('ledger.')->middleware(['can:ledger.setup.manage', 
     Route::livewire('/accounts/new', Accounts\Form::class)->name('accounts.create');
     Route::livewire('/accounts/{account}/edit', Accounts\Form::class)->name('accounts.edit');
     Route::livewire('/mappings', Mappings::class)->name('mappings');
+});
+
+// The journals (design 7.2): the list and one journal, read only, for whoever may see the books (ledger.journal.view:
+// the accountant, the principal, the school admin and support; never a facilitator).
+Route::prefix('books')->name('ledger.')->middleware(['can:ledger.journal.view', 'module:ledger'])->group(function (): void {
+    Route::livewire('/journals', Journals\Index::class)->name('journals');
+    Route::livewire('/journals/{journal}', Journals\Show::class)->name('journals.show');
+});
+
+// The general ledger and the trial balance (design 7.2, 8.1), read only with Export (ledger.report.view).
+Route::prefix('books')->name('ledger.')->middleware(['can:ledger.report.view', 'module:ledger'])->group(function (): void {
+    Route::livewire('/ledger', GeneralLedger::class)->name('general');
+    Route::livewire('/trial-balance', TrialBalance::class)->name('trial');
 });

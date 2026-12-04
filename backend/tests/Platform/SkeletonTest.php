@@ -60,6 +60,8 @@ it('refuses a malformed module manifest', function (array $change, string $messa
     'studentLink without a route' => [['permissions' => ['probe.view' => 'probe.view'], 'studentLinks' => [['labelKey' => 'probe.tab', 'permission' => 'probe.view']]], 'studentLinks entries need a string route, labelKey and permission'],
     'homeCards not a list' => [['homeCards' => 'x'], 'homeCards'],
     'homeCard not a card' => [['homeCards' => [stdClass::class]], 'home card [stdClass] is not a'],
+    'sourceLinks not a list' => [['sourceLinks' => 'x'], 'sourceLinks'],
+    'sourceLink not a source link' => [['sourceLinks' => [stdClass::class]], 'source link [stdClass] is not a'],
     'studentLink with another module\'s permission' => [['studentLinks' => [['route' => 'probe.show', 'labelKey' => 'probe.tab', 'permission' => 'people.student.view']]], 'studentLinks permission [people.student.view] is not one of its permissions'],
 ]);
 

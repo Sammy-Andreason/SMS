@@ -3,11 +3,14 @@
 declare(strict_types=1);
 
 use App\Modules\Ledger\LedgerServiceProvider;
+use App\Modules\Ledger\Reports\GeneralLedger;
+use App\Modules\Ledger\Reports\JournalRegister;
+use App\Modules\Ledger\Reports\TrialBalance;
 use App\Modules\Ledger\Support\BooksReady;
 use App\Platform\Numbering\NumberFormat;
 
 // The books (design 3.11, D33 for the grants). Depends on nothing but Platform; Fees reaches it through Contracts.
-// Phase B uses only ledger.setup.manage; the rest are registered now so the permission map is whole.
+// The setup and the two view permissions are in use (L1, L2); the rest are registered now so the permission map is whole.
 $view = ['ledger.journal.view', 'ledger.report.view'];
 
 return [
@@ -36,6 +39,10 @@ return [
         ['route' => 'ledger.books.setup', 'labelKey' => 'ledger.nav.books_setup', 'icon' => 'books', 'permission' => 'ledger.setup.manage'],
         // The chart of accounts, current on its form and on the mappings too (design 7.2).
         ['route' => 'ledger.accounts', 'labelKey' => 'ledger.nav.accounts', 'icon' => 'list', 'permission' => 'ledger.setup.manage', 'active' => ['ledger.accounts', 'ledger.accounts.*', 'ledger.mappings']],
+        // The journals, current on a journal too; the general ledger and the trial balance (design 7.2).
+        ['route' => 'ledger.journals', 'labelKey' => 'ledger.nav.journals', 'icon' => 'list', 'permission' => 'ledger.journal.view', 'active' => ['ledger.journals', 'ledger.journals.*']],
+        ['route' => 'ledger.general', 'labelKey' => 'ledger.nav.general', 'icon' => 'list', 'permission' => 'ledger.report.view'],
+        ['route' => 'ledger.trial', 'labelKey' => 'ledger.nav.trial', 'icon' => 'list', 'permission' => 'ledger.report.view'],
     ],
     'settings' => [
         // D28: the journal number pattern; only one NumberFormat can apply may be saved.
@@ -51,5 +58,7 @@ return [
         'readiness' => BooksReady::class,
         'startRoute' => 'ledger.books.setup',
     ],
+    // Exportable reports (ReportRegistry, design 8.1).
+    'reports' => [TrialBalance::class, GeneralLedger::class, JournalRegister::class],
     'provider' => LedgerServiceProvider::class,
 ];

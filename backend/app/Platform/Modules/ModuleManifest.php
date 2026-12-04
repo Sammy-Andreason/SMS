@@ -9,6 +9,7 @@ use App\Platform\Notifications\Channel;
 use App\Platform\Reporting\Contracts\Report;
 use App\Platform\Settings\SettingDefinition;
 use App\Platform\Ui\Contracts\HomeCard;
+use App\Platform\Ui\Contracts\SourceLink;
 use InvalidArgumentException;
 
 /**
@@ -19,6 +20,9 @@ use InvalidArgumentException;
  *
  * `studentLinks` are the module's pages about one student (route parameter `student`), which People's student page
  * links while the module is on and the viewer holds the entry's permission, one of the module's own.
+ *
+ * `sourceLinks` say which of the module's pages shows the document a journal was posted from (Ui\SourceLinks, plan
+ * M1): the journals screen links it while the module is on.
  *
  * `switch` is null for a module that is always on (every core module, and a feature module that declares none); a
  * switchable feature module declares one (ModuleSwitch). `path` is the module's directory (where its `module.php`,
@@ -42,6 +46,7 @@ final readonly class ModuleManifest
      * @param  list<class-string<Report>>  $reports  the module's exportable reports (ReportRegistry)
      * @param  list<array{route: string, labelKey: string, permission: string}>  $studentLinks  pages about one student (Ui\StudentLinks)
      * @param  list<class-string<HomeCard>>  $homeCards  the module's cards on the school's home (Ui\HomeCards)
+     * @param  list<class-string<SourceLink>>  $sourceLinks  the module's pages for a journal's source document (Ui\SourceLinks)
      */
     public function __construct(
         public string $key,
@@ -58,6 +63,7 @@ final readonly class ModuleManifest
         public array $reports = [],
         public array $studentLinks = [],
         public array $homeCards = [],
+        public array $sourceLinks = [],
     ) {}
 
     /** Whether a school switches this module on and off (school_modules); otherwise it is always on. */
@@ -114,6 +120,7 @@ final readonly class ModuleManifest
             reports: self::reportsOf($data['reports'] ?? [], $key),
             studentLinks: self::studentLinksOf($data['studentLinks'] ?? [], $key, $permissions),
             homeCards: self::homeCardsOf($data['homeCards'] ?? [], $key),
+            sourceLinks: self::classListOf($data['sourceLinks'] ?? [], $key, 'sourceLinks', 'source link', SourceLink::class),
         );
     }
 
