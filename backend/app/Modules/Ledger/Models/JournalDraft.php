@@ -1,0 +1,121 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Ledger\Models;
+
+use App\Modules\Ledger\Database\Factories\JournalDraftFactory;
+use App\Modules\Ledger\JournalDraftStatus;
+use App\Platform\Approvals\Approvable;
+use App\Platform\Approvals\ApprovalDecision;
+use App\Platform\Approvals\ApprovalRule;
+use App\Platform\Audit\Auditable;
+use App\Platform\Database\Classified;
+use App\Platform\Database\DataClass;
+use App\Platform\Identity\Models\User;
+use App\Platform\Money\Money;
+use App\Platform\Money\MoneyCast;
+use App\Platform\Tenancy\BelongsToSchool;
+use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Attributes\UseFactory;
+use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+
+/**
+ * A manual journal being prepared (design 3.11; D42; plan L3, M8): written by the accountant (SaveJournalDraft),
+ * posted as one journal of kind manual (PostManualJournal, P18), or, with the school's approval switched on,
+ * submitted and decided by the principal first (SubmitJournalDraft, ApproveJournalDraft, RejectJournalDraft; never
+ * by its maker). Auditable writes `ledger.journal_draft.created`, `.updated`, `.submitted`, `.approved`, `.rejected`
+ * and `.posted`; PostManualJournal writes the design's `ledger.journal.posted` itself.
+ *
+ * @property string $id
+ * @property string $school_id
+ * @property CarbonImmutable $entry_date
+ * @property string $description
+ * @property Money $total_amount the larger of its debits and its credits
+ * @property JournalDraftStatus $status
+ * @property string|null $override_reason why a line touches a control account
+ * @property string|null $posted_by_user_id
+ * @property CarbonImmutable|null $posted_at
+ * @property string|null $submitted_by_user_id
+ * @property CarbonImmutable|null $submitted_at
+ * @property string|null $decided_by_user_id
+ * @property CarbonImmutable|null $decided_at
+ * @property ApprovalDecision|null $decision
+ * @property string|null $decision_reason
+ * @property-read Collection<int, JournalDraftLine> $lines
+ * @property-read User|null $maker the user who submitted it
+ */
+#[Fillable(['entry_date', 'description', 'total_amount', 'status', 'override_reason'])]
+#[Classified(DataClass::Master)]
+#[UseFactory(JournalDraftFactory::class)]
+class JournalDraft extends Model implements Approvable
+{
+    /** @use HasFactory<JournalDraftFactory> */
+    use Auditable, BelongsToSchool, HasFactory;
+
+    /** Who decides a draft when the school wants approval: the principal (D33, D42). */
+    public const string APPROVE_PERMISSION = 'ledger.control.override';
+
+    protected $table = 'journal_drafts';
+
+    /** Decided by a holder of ledger.control.override, never by its maker (design 6.3, D34); no threshold. */
+    public function approvalRule(): ApprovalRule
+    {
+        return new ApprovalRule(self::APPROVE_PERMISSION);
+    }
+
+    public function makerUserId(): ?string
+    {
+        return $this->submitted_by_user_id;
+    }
+
+    /** No threshold: with approval switched on, every manual journal waits for the principal (D42). */
+    public function approvalAmount(): ?Money
+    {
+        return null;
+    }
+
+    /** @return HasMany<JournalDraftLine, $this> */
+    public function lines(): HasMany
+    {
+        return $this->hasMany(JournalDraftLine::class)->orderBy('line_no');
+    }
+
+    /** @return BelongsTo<User, $this> */
+    public function maker(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'submitted_by_user_id');
+    }
+
+    /** @return array<string, string> */
+    protected function auditStatusVerbs(): array
+    {
+        return [
+            JournalDraftStatus::Submitted->value => 'submitted',
+            JournalDraftStatus::Approved->value => 'approved',
+            JournalDraftStatus::Rejected->value => 'rejected',
+            JournalDraftStatus::Posted->value => 'posted',
+        ];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    protected function casts(): array
+    {
+        return [
+            'entry_date' => 'immutable_date',
+            'total_amount' => MoneyCast::class,
+            'status' => JournalDraftStatus::class,
+            'posted_at' => 'immutable_datetime',
+            'submitted_at' => 'immutable_datetime',
+            'decided_at' => 'immutable_datetime',
+            'decision' => ApprovalDecision::class,
+        ];
+    }
+}

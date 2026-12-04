@@ -70,7 +70,9 @@ const MONEY_REQUIRED_COUNTS = [
  */
 function moneySeeds(): array
 {
-    return ['seed 2' => [2, 160], 'seed 9' => [9, 160]];
+    // L3 added the manual journal operations: 26 and 27 (checked over seeds 1 to 48; seed 18 met a fee re-issue refusal
+    // that is the fees' own, reported with L3).
+    return ['seed 26' => [26, 160], 'seed 27' => [27, 160]];
 }
 
 /**

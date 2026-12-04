@@ -3,8 +3,10 @@
 declare(strict_types=1);
 
 use App\Modules\Ledger\Livewire\Accounts;
+use App\Modules\Ledger\Livewire\Approvals;
 use App\Modules\Ledger\Livewire\BooksSetup;
 use App\Modules\Ledger\Livewire\GeneralLedger;
+use App\Modules\Ledger\Livewire\JournalDrafts;
 use App\Modules\Ledger\Livewire\Journals;
 use App\Modules\Ledger\Livewire\Mappings;
 use App\Modules\Ledger\Livewire\TrialBalance;
@@ -34,4 +36,17 @@ Route::prefix('books')->name('ledger.')->middleware(['can:ledger.journal.view', 
 Route::prefix('books')->name('ledger.')->middleware(['can:ledger.report.view', 'module:ledger'])->group(function (): void {
     Route::livewire('/ledger', GeneralLedger::class)->name('general');
     Route::livewire('/trial-balance', TrialBalance::class)->name('trial');
+});
+
+// Manual journals (design 3.11, 7.2; D42): the drafts by status, a new one and one draft (read only once it is no
+// longer a draft), the accountant's (ledger.journal.post).
+Route::prefix('books')->name('ledger.')->middleware(['can:ledger.journal.post', 'module:ledger'])->group(function (): void {
+    Route::livewire('/manual-journals', JournalDrafts\Index::class)->name('manual');
+    Route::livewire('/manual-journals/new', JournalDrafts\Form::class)->name('manual.create');
+    Route::livewire('/manual-journals/{draft}/edit', JournalDrafts\Form::class)->name('manual.edit');
+});
+
+// The manual journals waiting for the principal's decision, when the school wants approval (ledger.control.override).
+Route::prefix('books')->name('ledger.')->middleware(['can:ledger.control.override', 'module:ledger'])->group(function (): void {
+    Route::livewire('/approvals/journals', Approvals\Journals::class)->name('approvals.journals');
 });

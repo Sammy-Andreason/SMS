@@ -1,0 +1,265 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Ledger\Actions\PostManualJournal;
+use App\Modules\Ledger\Actions\SaveJournalDraft;
+use App\Modules\Ledger\Actions\SubmitJournalDraft;
+use App\Modules\Ledger\Contracts\Side;
+use App\Modules\Ledger\JournalDraftStatus;
+use App\Modules\Ledger\JournalKind;
+use App\Modules\Ledger\Livewire\Approvals\Journals as JournalApprovals;
+use App\Modules\Ledger\Livewire\JournalDrafts\Form as DraftForm;
+use App\Modules\Ledger\Livewire\JournalDrafts\Index as DraftIndex;
+use App\Modules\Ledger\Livewire\Journals\Show as JournalShow;
+use App\Modules\Ledger\Models\Journal;
+use App\Modules\Ledger\Models\JournalDraft;
+use App\Platform\Authorization\Role;
+use App\Platform\Authorization\SchoolAccess;
+use App\Platform\Identity\Models\User;
+use App\Platform\Money\Money;
+use App\Platform\Settings\Actions\SaveSetting;
+use App\Platform\Ui\Navigation;
+use App\Platform\Ui\NavItem;
+use Carbon\CarbonImmutable;
+use Illuminate\Support\Carbon;
+use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
+use Livewire\Livewire;
+use Tests\Support\ActsInSchool;
+use Tests\Support\LedgerChart;
+use Tests\Support\Postings;
+
+/*
+ * The manual journal screens (design 7.2, 3.11): the drafts by status, the line grid with its running totals (Post is
+ * disabled until debits and credits agree), Reverse on a posted manual journal's page, and the principal's approvals
+ * (when the school switches approval on). The accountant's (ledger.journal.post); the approvals the principal's
+ * (ledger.control.override); never a facilitator's (Review Focus 10).
+ */
+
+beforeEach(function (): void {
+    Carbon::setTestNow('2026-12-20 10:00:00');
+});
+
+afterEach(function (): void {
+    Carbon::setTestNow();
+    ActsInSchool::none();
+});
+
+/** A saved draft of stationery paid from the bank, Nu. $ngultrum, saved by whoever is signed in. */
+function screenDraft(int $ngultrum = 1_000, string $date = '2026-12-10', string $description = 'Stationery for the office'): JournalDraft
+{
+    return app(SaveJournalDraft::class)->handle(null, CarbonImmutable::parse($date), $description, [
+        ['account_id' => LedgerChart::account('5120')->id, 'side' => Side::Debit, 'amount' => Money::ngultrum($ngultrum), 'party' => null, 'memo' => null],
+        ['account_id' => LedgerChart::account('1100')->id, 'side' => Side::Credit, 'amount' => Money::ngultrum($ngultrum), 'party' => null, 'memo' => null],
+    ], null);
+}
+
+it('shows the manual journals to the accountant and their approvals to the principal, and to no one else', function (): void {
+    [$a] = twoSchools();
+    $accountant = feesBooksOf($a);
+    $draft = screenDraft();
+    ActsInSchool::none();
+
+    $drafts = ['books/manual-journals', 'books/manual-journals/new', "books/manual-journals/{$draft->id}/edit"];
+    $approvals = 'books/approvals/journals';
+    foreach ($drafts as $path) {
+        http()->actingAs($accountant)->get("/s/{$a->slug}/{$path}")->assertOk();
+    }
+    http()->actingAs($accountant)->get("/s/{$a->slug}/{$approvals}")->assertForbidden();
+
+    $principal = ActsInSchool::userWithRole($a, Role::Principal);
+    http()->actingAs($principal)->get("/s/{$a->slug}/{$approvals}")->assertOk();
+    foreach ([Role::Principal, Role::SchoolAdmin, Role::Support, Role::Facilitator] as $role) {
+        $user = ActsInSchool::userWithRole($a, $role);
+        foreach ($drafts as $path) {
+            http()->actingAs($user)->get("/s/{$a->slug}/{$path}")->assertForbidden();
+        }
+    }
+    foreach ([Role::SchoolAdmin, Role::Facilitator] as $role) {
+        http()->actingAs(ActsInSchool::userWithRole($a, $role))->get("/s/{$a->slug}/{$approvals}")->assertForbidden();
+    }
+
+    // The nav gives each their own.
+    $nav = fn (User $user): array => inSchool($a, fn (): array => array_map(fn (NavItem $item): string => $item->route, app(Navigation::class)->for(app(SchoolAccess::class)->resolve($user, $a))));
+    $accountantNav = $nav($accountant);
+    $principalNav = $nav($principal);
+    expect(in_array('ledger.manual', $accountantNav, true))->toBeTrue()
+        ->and(in_array('ledger.approvals.journals', $accountantNav, true))->toBeFalse()
+        ->and(in_array('ledger.approvals.journals', $principalNav, true))->toBeTrue()
+        ->and(in_array('ledger.manual', $principalNav, true))->toBeFalse();
+});
+
+it('lists the drafts by status', function (): void {
+    [$a] = twoSchools();
+    feesBooksOf($a);
+    screenDraft(description: 'Waiting draft');
+    app(PostManualJournal::class)->handle(screenDraft(description: 'Posted stationery'));
+
+    Livewire::test(DraftIndex::class)->assertSee('Waiting draft')->assertSee('Posted stationery')
+        ->set('filterValues.status', 'posted')->assertDontSee('Waiting draft')->assertSee('Posted stationery');
+});
+
+it('writes a draft on the line grid with running totals and posts once they agree', function (): void {
+    [$a] = twoSchools();
+    feesBooksOf($a);
+
+    $form = Livewire::test(DraftForm::class)
+        ->set('entryDate', '2026-12-12')
+        ->set('description', 'Depreciation for December')
+        ->set('lines.0.account', LedgerChart::account('5120')->id)
+        ->set('lines.0.side', 'debit')
+        ->set('lines.0.amount', '1,500')
+        ->set('lines.0.memo', 'Printer paper')
+        ->set('lines.1.account', LedgerChart::account('1100')->id)
+        ->set('lines.1.side', 'credit')
+        ->set('lines.1.amount', '1,200');
+
+    // The totals run as lines are typed; Post waits for them to agree.
+    $form->assertViewHas('totals', fn (array $totals): bool => $totals['debit'] === 'Nu. 1,500.00' && $totals['credit'] === 'Nu. 1,200.00' && $totals['difference'] === 'Nu. 300.00' && $totals['balanced'] === false)
+        ->assertSeeHtml('wire:click="post" disabled');
+
+    // Saved as it is, unbalanced: work in progress.
+    $form->call('save')->assertHasNoErrors();
+    $draft = JournalDraft::query()->sole();
+    $form->assertRedirect(route('ledger.manual.edit', ['school' => $a, 'draft' => $draft]));
+    expect([$draft->description, $draft->status, $draft->lines()->count()])->toBe(['Depreciation for December', JournalDraftStatus::Draft, 2]);
+
+    $edit = Livewire::test(DraftForm::class, ['draft' => $draft]);
+    $edit->assertSet('lines.1.amount', '1,200')
+        ->set('lines.1.amount', '1,000')
+        ->call('addLine')
+        ->set('lines.2.account', LedgerChart::account('1010')->id)
+        ->set('lines.2.side', 'credit')
+        ->set('lines.2.amount', '500')
+        ->assertViewHas('totals', fn (array $totals): bool => $totals['balanced'] === true)
+        ->assertDontSeeHtml('wire:click="post" disabled');
+
+    // The browser may send the whole grid at once.
+    $edit->set('lines', $edit->get('lines'))->assertOk();
+
+    // A line removed, then put back; a blank line is left out.
+    $edit->call('addLine');
+    $edit->call('removeLine', 3);
+    $edit->call('addLine');
+    $edit->call('post')->assertHasNoErrors();
+    $journal = Journal::query()->sole();
+    $edit->assertRedirect(route('ledger.journals.show', ['school' => $a, 'journal' => $journal]));
+    expect([$journal->kind, $journal->source_id, $journal->lines()->count()])->toBe([JournalKind::Manual, $draft->id, 3])
+        ->and($draft->refresh()->status)->toBe(JournalDraftStatus::Posted);
+
+    // A posted draft opens read only, with a link to its journal; it no longer saves.
+    Livewire::test(DraftForm::class, ['draft' => $draft])->assertSee($journal->journal_no)
+        ->call('save')->assertHasErrors(['formError']);
+});
+
+it('shows a refusal under its line or above the form', function (): void {
+    [$a] = twoSchools();
+    feesBooksOf($a);
+
+    Livewire::test(DraftForm::class)->set('entryDate', '2026-12-12')->set('description', 'A journal')
+        ->set('lines.0.account', LedgerChart::account('5120')->id)->set('lines.0.amount', 'abc')
+        ->call('save')->assertHasErrors(['lines.0.amount']);
+    Livewire::test(DraftForm::class)->set('entryDate', '2026-12-12')->set('description', 'A journal')
+        ->set('lines.0.amount', '100')
+        ->call('save')->assertHasErrors(['lines.0.account']);
+    Livewire::test(DraftForm::class)->set('entryDate', '2026-12-12')->set('description', ' ')
+        ->set('lines.0.account', LedgerChart::account('5120')->id)->set('lines.0.amount', '100')
+        ->call('save')->assertHasErrors(['description']);
+
+    // A post that does not balance says so above the form, and the draft stays saved.
+    Livewire::test(DraftForm::class)->set('entryDate', '2026-12-12')->set('description', 'A journal')
+        ->set('lines.0.account', LedgerChart::account('5120')->id)->set('lines.0.amount', '100')
+        ->call('post')->assertHasErrors(['formError']);
+    expect(JournalDraft::query()->count())->toBe(1);
+});
+
+it('refuses a tampered draft id and another school\'s draft', function (): void {
+    [$a, $b] = twoSchools();
+    feesBooksOf($a);
+    $mine = screenDraft();
+    $accountantB = feesBooksOf($b);
+    $theirs = screenDraft();
+    ActsInSchool::none();
+
+    ActsInSchool::signedIn($b, $accountantB);
+    expect(fn () => Livewire::test(DraftForm::class, ['draft' => $theirs])->set('draftId', $mine->id))
+        ->toThrow(CannotUpdateLockedPropertyException::class);
+    http()->actingAs($accountantB)->get("/s/{$b->slug}/books/manual-journals/{$mine->id}/edit")->assertNotFound();
+});
+
+it('reverses a manual journal from its page with a reason, and a viewer may not', function (): void {
+    [$a] = twoSchools();
+    $accountant = feesBooksOf($a);
+    $ref = app(PostManualJournal::class)->handle(screenDraft());
+    $fromDocument = Postings::post(Postings::request([Postings::line('5220', Side::Debit, 1_000), Postings::line('1100', Side::Credit, 1_000)], '2026-12-05'));
+
+    // Reverse is offered on a manual journal, not on one from a document.
+    Livewire::test(JournalShow::class, ['journal' => Journal::query()->findOrFail($fromDocument->id)])->assertDontSee(__('ledger.reverse.button'));
+    $page = Livewire::test(JournalShow::class, ['journal' => Journal::query()->findOrFail($ref->id)])->assertSee(__('ledger.reverse.button'));
+
+    // A viewer (the principal) may neither open the dialog nor confirm one opened by the accountant.
+    $principal = ActsInSchool::userWithRole($a, Role::Principal);
+    ActsInSchool::signedIn($a, $principal);
+    Livewire::test(JournalShow::class, ['journal' => Journal::query()->findOrFail($ref->id)])->assertDontSee(__('ledger.reverse.button'))
+        ->call('askReverse')->assertForbidden();
+    ActsInSchool::signedIn($a, $accountant);
+    $opened = Livewire::test(JournalShow::class, ['journal' => Journal::query()->findOrFail($ref->id)])->call('askReverse')->set('reason', 'Entered twice');
+    ActsInSchool::signedIn($a, $principal);
+    $opened->call('confirmReverse')->assertForbidden();
+    expect(Journal::query()->where('kind', JournalKind::Reversal)->count())->toBe(0);
+
+    ActsInSchool::signedIn($a, $accountant);
+    $page->call('askReverse')->call('confirmReverse')->assertHasErrors(['reason']);
+    $page->call('askReverse')->set('reason', 'Entered twice')->call('confirmReverse')->assertHasNoErrors();
+    $reversal = Journal::query()->where('kind', JournalKind::Reversal)->sole();
+    $page->assertRedirect(route('ledger.journals.show', ['school' => $a, 'journal' => $reversal]));
+    Livewire::test(JournalShow::class, ['journal' => Journal::query()->findOrFail($ref->id)])->assertDontSee(__('ledger.reverse.button'));
+});
+
+it('submits with approval on; the principal approves or rejects; a rejected draft is copied to a new one', function (): void {
+    [$a] = twoSchools();
+    $accountant = feesBooksOf($a);
+    $principal = ActsInSchool::userWithRole($a, Role::Principal);
+    ActsInSchool::signedIn($a, $principal);
+    app(SaveSetting::class)->handle('ledger.manual_journal.needs_approval', true);
+    ActsInSchool::signedIn($a, $accountant);
+    $first = screenDraft(description: 'First journal');
+    $second = screenDraft(description: 'Second journal');
+
+    // With approval on, the draft offers Submit, not Post.
+    Livewire::test(DraftForm::class, ['draft' => $first])->assertDontSeeHtml('wire:click="post"')
+        ->call('submit')->assertHasNoErrors();
+    Livewire::test(DraftForm::class, ['draft' => $second])->call('submit')->assertHasNoErrors();
+    expect($first->refresh()->status)->toBe(JournalDraftStatus::Submitted);
+
+    ActsInSchool::signedIn($a, $principal);
+    $inbox = Livewire::test(JournalApprovals::class)->assertSee('First journal')->assertSee('Second journal')->assertSee('5120');
+    $inbox->call('runRowAction', 'approve_journal', $first->id);
+    $inbox->call('runRowAction', 'reject_journal', $second->id, 'Wrong account');
+    expect([$first->refresh()->status, $second->refresh()->status])->toBe([JournalDraftStatus::Approved, JournalDraftStatus::Rejected]);
+    Livewire::test(JournalApprovals::class)->assertDontSee('First journal')->assertDontSee('Second journal');
+
+    // The approved one posts; the rejected one is read only with its reason, and is copied to a new draft.
+    ActsInSchool::signedIn($a, $accountant);
+    Livewire::test(DraftForm::class, ['draft' => $first])->call('post')->assertHasNoErrors();
+    expect($first->refresh()->status)->toBe(JournalDraftStatus::Posted);
+    $rejected = Livewire::test(DraftForm::class, ['draft' => $second])->assertSee('Wrong account')->call('copy');
+    $copy = JournalDraft::query()->where('status', JournalDraftStatus::Draft)->sole();
+    $rejected->assertRedirect(route('ledger.manual.edit', ['school' => $a, 'draft' => $copy]));
+    expect($copy->description)->toBe('Second journal');
+
+    // The accountant never decides: the inbox lists nothing for them, and its actions refuse them.
+    app(SubmitJournalDraft::class)->handle($copy);
+    Livewire::test(JournalApprovals::class)->assertDontSee('Second journal')
+        ->call('runRowAction', 'approve_journal', $copy->id)->assertForbidden();
+    expect($copy->refresh()->status)->toBe(JournalDraftStatus::Submitted);
+});
+
+it('lists in the inbox only what was submitted', function (): void {
+    [$a] = twoSchools();
+    feesBooksOf($a);
+    screenDraft(description: 'A plain draft');
+    ActsInSchool::signedIn($a, ActsInSchool::userWithRole($a, Role::Principal));
+
+    Livewire::test(JournalApprovals::class)->assertOk()->assertDontSee('A plain draft');
+});

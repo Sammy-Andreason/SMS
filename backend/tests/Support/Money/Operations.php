@@ -61,8 +61,14 @@ use App\Modules\Fees\Queries\Outstanding;
 use App\Modules\Fees\RefundMethod;
 use App\Modules\Fees\RefundStatus;
 use App\Modules\Ledger\Actions\ClosePeriod;
+use App\Modules\Ledger\Actions\PostManualJournal;
 use App\Modules\Ledger\Actions\ReopenPeriod;
+use App\Modules\Ledger\Actions\ReverseJournal;
+use App\Modules\Ledger\Actions\SaveJournalDraft;
+use App\Modules\Ledger\Contracts\Side;
 use App\Modules\Ledger\Models\FiscalPeriod;
+use App\Modules\Ledger\Models\JournalDraft;
+use App\Modules\Ledger\Models\LedgerAccount;
 use App\Modules\Ledger\PeriodStatus;
 use App\Modules\People\Actions\ReadmitStudent;
 use App\Modules\People\Actions\SaveStudent;
@@ -92,7 +98,7 @@ use Illuminate\Support\Str;
  * waiting), paid, and voided; C11 an ad hoc charge written with a concession (fix round 3), a student leaving, settled (each request approved), coming back and re-issued;
  * C15 a student's opening arrears and opening credit, valid only while the switch-over month (January 2027) is open;
  * C16 a schedule published from a later fee month, a plan set (for one student or two), an opening charge cancelled,
- * and returns in the month left, the month after or later.
+ * and returns in the month left, the month after or later; L3 a manual journal posted and reversed.
  */
 final class Operations
 {
@@ -101,6 +107,12 @@ final class Operations
 
     /** A posting dated in a closed month: a valid refusal of every posting operation. */
     public const string PERIOD_CLOSED = 'entry_date|ledger.period_closed';
+
+    /**
+     * The accounts a manual journal posts between (L3), as [debit, credit]: never a control account; a money account
+     * in some (the bank, cash on hand), none in others (equipment bought on a loan, depreciation).
+     */
+    private const array MANUAL_PAIRS = [['5120', '1100'], ['5110', '1010'], ['1510', '2500'], ['5130', '1590']];
 
     /** The tuition prices a schedule published later may set: cheaper or dearer than the template's (review M8). */
     private const array TUITION = [12_000, 14_000, 16_000];
@@ -137,6 +149,8 @@ final class Operations
             new Operation('settle a returned student\'s months away', SettleAwayMonths::class, 3, self::settleAway(...)),
             new Operation('record opening arrears', RecordOpeningArrears::class, 1, self::openingArrears(...)),
             new Operation('record an opening credit', RecordOpeningCredit::class, 1, self::openingCredit(...)),
+            new Operation('post a manual journal', PostManualJournal::class, 2, self::manualJournal(...)),
+            new Operation('reverse a manual journal', ReverseJournal::class, 1, self::reverseManual(...)),
             new Operation('close a month', ClosePeriod::class, 1, self::close(...)),
             new Operation('reopen a month', ReopenPeriod::class, 1, self::reopen(...)),
             new Operation('replay the previous operation', null, 2, fn (MoneyProperty $run): ?Step => $run->last === null ? null
@@ -948,6 +962,54 @@ final class Operations
             $run->signInAccountant();
             app(ClosePeriod::class)->handle($month);
         }, ['period|ledger.period.already_closed'], $month);
+    }
+
+    /**
+     * A manual journal by the accountant (L3, P18): a draft of up to Nu. 20,000 between two of MANUAL_PAIRS' accounts,
+     * dated in one of the run's months, saved and posted. The draft is made once: a replay posts the same one again,
+     * which is refused as posted already. A closed month is a valid refusal (the draft then stays a draft).
+     */
+    private static function manualJournal(MoneyProperty $run): Step
+    {
+        [$debit, $credit] = $run->pick(self::MANUAL_PAIRS);
+        $amount = Money::chhetrum($run->rng->getInt(1, 2_000_000));
+        $date = $run->date();
+        $draftId = null;
+
+        return new Step('post a manual journal', "manual journal of {$amount->format()}, {$debit} from {$credit}, on {$date->toDateString()}", function () use ($run, $debit, $credit, $amount, $date, &$draftId): void {
+            $run->signInAccountant();
+            $draft = $draftId === null
+                ? app(SaveJournalDraft::class)->handle(null, $date, 'A correction', [
+                    ['account_id' => LedgerAccount::query()->where('code', $debit)->sole()->id, 'side' => Side::Debit, 'amount' => $amount, 'party' => null, 'memo' => null],
+                    ['account_id' => LedgerAccount::query()->where('code', $credit)->sole()->id, 'side' => Side::Credit, 'amount' => $amount, 'party' => null, 'memo' => null],
+                ], null)
+                : JournalDraft::query()->findOrFail($draftId);
+            $draftId = $draft->id;
+            $ref = app(PostManualJournal::class)->handle($draft);
+            $run->expectedJournals[PostManualJournal::SOURCE_TYPE." {$draft->id} ".PostManualJournal::EVENT] = 1;
+            $run->manualJournals[$ref->id] = $draft->id;
+        }, [self::PERIOD_CLOSED, 'form|ledger.manual.not_a_draft'], $run->monthOf($date));
+    }
+
+    /**
+     * One of the run's manual journals not yet reversed, reversed by the accountant with a reason (L3): dated the
+     * original's day while its month is open, else today. None while there is none. Reversed already (a replay) is a
+     * valid refusal; so is a closed month.
+     */
+    private static function reverseManual(MoneyProperty $run): ?Step
+    {
+        if ($run->manualJournals === []) {
+            return null;
+        }
+        $journalId = $run->pick(array_keys($run->manualJournals));
+        $draftId = $run->manualJournals[$journalId];
+
+        return new Step('reverse a manual journal', "reverse manual journal {$journalId}", function () use ($run, $journalId, $draftId): void {
+            $run->signInAccountant();
+            app(ReverseJournal::class)->handle($journalId, 'Entered twice');
+            $run->expectedJournals[PostManualJournal::SOURCE_TYPE." {$draftId} ".ReverseJournal::EVENT] = 1;
+            unset($run->manualJournals[$journalId]);
+        }, [self::PERIOD_CLOSED, 'journal|ledger.reverse.already_reversed'], null);
     }
 
     /** A closed month reopened by the principal, mostly; now and then an open one, which is refused. */

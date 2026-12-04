@@ -18,6 +18,7 @@ use App\Modules\Ledger\Actions\ApplyChartTemplate;
 use App\Modules\Ledger\Livewire\Accounts\Form as AccountForm;
 use App\Modules\Ledger\Livewire\Accounts\Index as AccountIndex;
 use App\Modules\Ledger\Livewire\BooksSetup;
+use App\Modules\Ledger\Livewire\JournalDrafts\Form as JournalDraftForm;
 use App\Modules\Ledger\Livewire\Mappings as AccountMappings;
 use App\Modules\Ledger\Models\LedgerAccount;
 use App\Modules\People\Livewire\Staff\Form as StaffForm;
@@ -180,9 +181,12 @@ it('refuses every row action of every kit table to a role that may only view the
             'AcademicYears.make_current' => 'school.year.manage',
             'AcademicYears.reopen' => 'school.year.reopen',
             'Approvals.approve' => 'fees.concession.approve',
+            // The manual journals waiting for the principal (L3, D42); the route is ledger.control.override's too.
+            'Approvals.approve_journal' => 'ledger.control.override',
             'Approvals.approve_refund' => 'fees.refund.approve',
             'Approvals.approve_request' => 'fees.cancellation.approve',
             'Approvals.reject' => 'fees.concession.approve',
+            'Approvals.reject_journal' => 'ledger.control.override',
             'Approvals.reject_refund' => 'fees.refund.approve',
             'Approvals.reject_request' => 'fees.cancellation.approve',
             'Classes.archive' => 'school.class.manage',
@@ -267,6 +271,7 @@ it('refuses mount and save on every form screen without its permission', functio
         StartFees::class => 'fees.setup.manage',
         AccountForm::class => 'ledger.setup.manage',
         BooksSetup::class => 'ledger.setup.manage',
+        JournalDraftForm::class => 'ledger.journal.post',
         AccountMappings::class => 'ledger.setup.manage',
         StaffForm::class => 'people.staff.manage',
         ChangeSectionForm::class => 'people.student.manage',

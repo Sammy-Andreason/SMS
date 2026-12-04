@@ -108,6 +108,9 @@ final class MoneyProperty
     /** @var array<string, true> the refunds the run has asked for, by id */
     public array $refunds = [];
 
+    /** @var array<string, string> the manual journals posted and not yet reversed: journal id => its draft's id */
+    public array $manualJournals = [];
+
     /** @var array<string, true> the charge adjustments the run has seen (concessions, cancellations, write-offs, reversals), by id */
     public array $adjustments = [];
 
@@ -357,6 +360,8 @@ final class MoneyProperty
             DB::select('select id, fee_head_id, class_id, amount from fee_schedule_lines order by id'),
             DB::select('select id, plan, discount_rate from fee_schedule_plan_terms order by id'),
             DB::select('select id, plan, effective_from from fee_enrolment_plans order by id'),
+            // The manual journal drafts (L3): a replayed post makes no second draft.
+            DB::select('select id, status from journal_drafts order by id'),
         ]));
     }
 

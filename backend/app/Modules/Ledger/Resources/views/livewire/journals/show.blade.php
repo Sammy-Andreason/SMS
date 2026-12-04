@@ -1,13 +1,27 @@
 {{--
     One journal (Journals\Show): its facts, the link to its source document (or a note that there is none to open),
-    who posted it and when, the journal it reverses or that reverses it, then its lines with their totals.
+    who posted it and when, the journal it reverses or that reverses it, then its lines with their totals. Reverse,
+    with its confirm dialog and reason, on a manual journal not yet reversed ($mayReverse).
 --}}
 <div class="flex flex-col gap-5">
     <x-ui::page-header :eyebrow="__('ledger.journals.title')" :title="$journal->journal_no" :subtitle="$journal->description">
         <x-slot:actions>
+            @if ($mayReverse)
+                <button type="button" class="ui-btn ui-btn-danger" wire:click="askReverse">{{ __('ledger.reverse.button') }}</button>
+            @endif
             <a href="{{ route('ledger.journals', ['school' => $school]) }}" class="ui-btn">{{ __('ledger.journal.back') }}</a>
         </x-slot:actions>
     </x-ui::page-header>
+
+    <x-ui::flash />
+    @error('formError')
+        <p class="ui-note ui-note-bad m-0" role="alert">{{ $message }}</p>
+    @enderror
+
+    @if ($asking === 'reverse')
+        <x-ui::confirm-dialog :message="__('ledger.reverse.confirm', ['journal' => $journal->journal_no])" :warning="__('ledger.reverse.warning')"
+            reason danger confirm="confirmReverse" cancel="stopAsking" :confirm-label="__('ledger.reverse.button')" />
+    @endif
 
     <dl class="grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2">
         <div><dt class="text-muted">{{ __('ledger.general.date') }}</dt><dd>{{ $date }}</dd></div>

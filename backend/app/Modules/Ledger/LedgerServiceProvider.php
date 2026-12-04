@@ -17,6 +17,7 @@ use App\Modules\Ledger\Contracts\SourceJournals;
 use App\Modules\Ledger\Models\AccountMapping;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\Models\FiscalYear;
+use App\Modules\Ledger\Models\JournalDraft;
 use App\Modules\Ledger\Models\LedgerAccount;
 use App\Modules\Ledger\Posting\LedgerPoster;
 use App\Modules\Ledger\Support\JournalAccountUsage;
@@ -68,6 +69,7 @@ class LedgerServiceProvider extends ServiceProvider
             'ledger.fiscal_year' => FiscalYear::class,
             // `ledger.period`, so its close and reopen audit as ledger.period.closed and ledger.period.reopened.
             'ledger.period' => FiscalPeriod::class,
+            'ledger.journal_draft' => JournalDraft::class,
         ]);
     }
 }

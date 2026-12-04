@@ -4,12 +4,17 @@ declare(strict_types=1);
 
 namespace App\Modules\Ledger\Livewire\Journals;
 
+use App\Modules\Ledger\Actions\ReverseJournal;
+use App\Modules\Ledger\Contracts\JournalRef;
+use App\Modules\Ledger\JournalKind;
 use App\Modules\Ledger\Models\Journal;
 use App\Modules\Ledger\Models\JournalLine;
 use App\Modules\Ledger\Support\LedgerText;
 use App\Platform\Identity\Models\User;
 use App\Platform\Money\Money;
 use App\Platform\Tenancy\CurrentSchool;
+use App\Platform\Ui\Forms\AsksToConfirm;
+use App\Platform\Ui\Forms\HandlesFieldErrors;
 use App\Platform\Ui\Forms\RequiresPermission;
 use App\Platform\Ui\PartyLabels;
 use App\Platform\Ui\SourceLinks;
@@ -23,11 +28,13 @@ use Livewire\Component;
  * its lines (account, party, memo, debit, credit) with their totals; each party by name (PartyLabels), the link to its source document, when the module
  * that owns it is on and the viewer may open it (SourceLinks); who posted it and when; and the journal it reverses, or
  * the one that reverses it. A journal of another school is not found (the route binding is scoped). ledger.journal.view.
+ * A manual journal not yet reversed offers Reverse, with a reason, to a holder of ledger.journal.post (ReverseJournal,
+ * after a confirm dialog), which then opens the reversal; a journal from a document is reversed by voiding it there.
  */
 #[Layout('ui::layouts.school')]
 class Show extends Component
 {
-    use RequiresPermission;
+    use AsksToConfirm, HandlesFieldErrors, RequiresPermission;
 
     #[Locked]
     public string $journalId = '';
@@ -36,6 +43,31 @@ class Show extends Component
     {
         $this->requirePermission(Index::PERMISSION);
         $this->journalId = $journal->id;
+    }
+
+    /** Opens the Reverse dialog (ledger.journal.post). */
+    public function askReverse(): void
+    {
+        $this->requirePermission(ReverseJournal::POST_PERMISSION);
+        $this->ask('reverse', $this->journalId);
+    }
+
+    /** The dialog's confirm: reverses the journal with the reason typed, then opens the reversal. */
+    public function confirmReverse(): void
+    {
+        $this->requirePermission(ReverseJournal::POST_PERMISSION);
+        $journalId = $this->asked('reverse');
+        if ($journalId === null) {
+            return;
+        }
+
+        $reversal = $this->handleFieldErrors(fn (): JournalRef => app(ReverseJournal::class)->handle($journalId, $this->reason));
+        if ($reversal !== null) {
+            $this->stopAsking();
+            $this->finishSave(__('ledger.reverse.done', ['journal' => $reversal->journalNo]), 'ledger.journals.show', ['journal' => $reversal->id]);
+        } elseif ($this->refusedField !== 'reason') {
+            $this->closeKeepingErrors();
+        }
     }
 
     public function render(): View
@@ -70,6 +102,7 @@ class Show extends Component
             'partyNames' => $partyNames,
             'reverses' => $reverses,
             'reversedBy' => $reversedBy,
+            'mayReverse' => $journal->kind === JournalKind::Manual && $reversedBy === null && $this->may(ReverseJournal::POST_PERMISSION),
             'school' => $school,
         ])->title($journal->journal_no);
     }
