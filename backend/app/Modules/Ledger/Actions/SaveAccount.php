@@ -28,7 +28,7 @@ use Illuminate\Support\Str;
  *   it (`parent`, `ledger.account.parent_invalid`).
  * - A new account is never a control account and has no system key, party kind or money kind: banks come from
  *   AddBankAccount, and the template's control accounts are the only ones.
- * - An account with journal lines changes only its name and cash flow activity (`type`, `ledger.account.in_use`),
+ * - An account with journal lines changes only its name and cash flow activity (`type`, `ledger.account.kind_fixed`),
  *   checked here before the database's own guard (ledger_accounts_posted) would refuse part of it.
  * - A money, control or system-key account, and one a mapping or a module uses, keeps its type and postability
  *   (`type`, `ledger.account.kind_fixed`): the CHECKs, the Poster and the modules that found it rely on them. Both
@@ -110,7 +110,7 @@ final readonly class SaveAccount
         $changesPlace = $code !== $locked->code || $parentId !== $locked->parent_id;
 
         if (($changesKind || $changesPlace) && $this->inUse->hasLines($locked->id)) {
-            throw new FieldError('type', 'ledger.account.in_use');
+            throw new FieldError('type', 'ledger.account.kind_fixed');
         }
 
         if ($changesKind && $this->inUse->kindFixed($locked)) {

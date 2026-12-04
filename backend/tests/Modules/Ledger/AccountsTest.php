@@ -421,10 +421,10 @@ it('an account with lines keeps its type and postability', function (): void {
     expect([$saved->name, $saved->cash_flow_activity])->toBe(['Sundry receivables', CashFlowActivity::Investing]);
 
     // Nothing else: refused by the Action before the database's own guard (ledger_accounts_posted) sees it.
-    expect(refusedWith(fn () => saveAccount(LedgerChart::account('1400'), type: AccountType::Liability)))->toBe('type|ledger.account.in_use')
-        ->and(refusedWith(fn () => saveAccount(LedgerChart::account('1400'), postable: false)))->toBe('type|ledger.account.in_use')
-        ->and(refusedWith(fn () => saveAccount(LedgerChart::account('1400'), code: '1410')))->toBe('type|ledger.account.in_use')
-        ->and(refusedWith(fn () => saveAccount(LedgerChart::account('1400'), parent: LedgerChart::account('1500')->id)))->toBe('type|ledger.account.in_use')
+    expect(refusedWith(fn () => saveAccount(LedgerChart::account('1400'), type: AccountType::Liability)))->toBe('type|ledger.account.kind_fixed')
+        ->and(refusedWith(fn () => saveAccount(LedgerChart::account('1400'), postable: false)))->toBe('type|ledger.account.kind_fixed')
+        ->and(refusedWith(fn () => saveAccount(LedgerChart::account('1400'), code: '1410')))->toBe('type|ledger.account.kind_fixed')
+        ->and(refusedWith(fn () => saveAccount(LedgerChart::account('1400'), parent: LedgerChart::account('1500')->id)))->toBe('type|ledger.account.kind_fixed')
         ->and(LedgerChart::account('1400')->type)->toBe(AccountType::Asset);
 
     // Without lines, mapping or module using it, an account changes type: 1300 becomes a liability.

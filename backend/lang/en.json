@@ -976,7 +976,7 @@
     "ledger.account.code_invalid": "Enter a code of four digits.",
     "ledger.account.code_taken": "Another account already has this code.",
     "ledger.account.parent_invalid": "Choose a group of the same type that is not archived and is not this account or one under it.",
-    "ledger.account.kind_fixed": "This account's type and whether it takes entries cannot change: it is a bank, cash or control account, or one the books or a mapping rely on.",
+    "ledger.account.kind_fixed": "The books rely on this account: it has entries, or it is a bank, cash or control account, or a mapping or another module uses it. Its type and whether it takes entries cannot change, nor its code or group once it has entries.",
     "ledger.account.money_no_activity": "A bank or cash account has no cash flow activity.",
     "ledger.account.type_invalid": "Choose the account type.",
     "ledger.account.activity_invalid": "Choose the cash flow activity.",
