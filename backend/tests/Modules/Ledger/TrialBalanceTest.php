@@ -114,7 +114,8 @@ it('a movement trial balance for a month leaves out earlier journals', function 
         ->assertOk()
         ->assertSee('Nu. 376.55')
         ->assertDontSee('Fees receivable')
-        ->assertSee(__('ledger.trial.balanced'));
+        ->assertSee(__('ledger.trial.balanced'))
+        ->assertSee(__('ledger.trial.period_note'));
 
     // A date the screen cannot read is today's, never a 500.
     Livewire::withQueryParams(['mode' => 'period', 'from' => 'nonsense', 'to' => '2026-13-45'])->test(TrialBalanceScreen::class)

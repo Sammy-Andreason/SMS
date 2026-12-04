@@ -2285,5 +2285,6 @@
     "ui.party.fallback": ":kind :id",
     "people.student.party_label": ":name (:number)",
     "ledger.general.party_name": "Party name",
-    "ledger.general.showing_party": "Showing :party only."
+    "ledger.general.showing_party": "Showing :party only.",
+    "ledger.trial.period_note": "These are the movements in the period. An account's general ledger also starts from its opening balance, so it ends on the balance to date."
 }

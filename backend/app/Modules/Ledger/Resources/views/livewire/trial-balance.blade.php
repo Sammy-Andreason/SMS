@@ -31,6 +31,10 @@
         </label>
     </div>
 
+    @if ($mode === 'period')
+        <p class="ui-note m-0">{{ __('ledger.trial.period_note') }}</p>
+    @endif
+
     @if ($rows === [])
         <x-ui::empty-state :title="__('ledger.trial.empty')" />
     @else

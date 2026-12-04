@@ -22,7 +22,7 @@ final readonly class AccountInUse
 {
     public function __construct(private Container $container, private JournalAccountUsage $lines) {}
 
-    /** An account with journal lines changes only its name and cash flow activity (`ledger.account.in_use`). */
+    /** An account with journal lines changes only its name and cash flow activity (`ledger.account.kind_fixed`). */
     public function hasLines(string $accountId): bool
     {
         return $this->lines->usesAccount($accountId);

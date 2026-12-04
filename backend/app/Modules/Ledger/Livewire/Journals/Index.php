@@ -18,6 +18,7 @@ use App\Platform\Reporting\ReportRegistry;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Ui\Forms\RequiresPermission;
 use App\Platform\Ui\Table\Column;
+use App\Platform\Ui\Table\JoinedSort;
 use App\Platform\Ui\Table\SelectFilter;
 use App\Platform\Ui\Table\WithDataTable;
 use App\Platform\Ui\Table\WithExport;
@@ -28,7 +29,7 @@ use Livewire\Attributes\Url;
 use Livewire\Component;
 
 /**
- * `/books/journals` (design 7.2): every posted journal, newest first, with its number (opening the journal), date,
+ * `/books/journals` (design 7.2): every posted journal, newest first (by date, then the number the counter gave), with its number (opening the journal), date,
  * kind, source and total; filtered by date (from, to), kind, source and account, and searched by number. Above it,
  * the nightly check's result: a failure as a banner (VerifyStatus). Export gives the journal register of a financial
  * year (`year`; a queued run). Read only. ledger.journal.view.
@@ -78,7 +79,9 @@ class Index extends Component
         return [
             Column::make('journal_no', 'ledger.journals.number')->sortable()->searchable()
                 ->link(fn (Journal $row): string => route('ledger.journals.show', ['school' => $school, 'journal' => $row])),
-            Column::date('entry_date', 'ledger.general.date')->sortable(),
+            // By date, then by number as the counter gave it (journal_seq), never the formatted number (review minor 2).
+            Column::date('entry_date', 'ledger.general.date')
+                ->sortable(JoinedSort::make('entry_day', fn (): Builder => Journal::query(), 'journals.id', 'id', 'journals', 'entry_date')->then('journal_seq')),
             Column::make('kind', 'ledger.journals.kind')->format(fn (Journal $row): string => LedgerText::kind($row->kind)),
             Column::make('source_type', 'ledger.journals.source')->format(fn (Journal $row): string => LedgerText::source($row->source_type)),
             Column::make('description', 'ledger.general.description'),
@@ -89,7 +92,7 @@ class Index extends Component
     /** @return array{string, 'asc'|'desc'} */
     protected function defaultSort(): array
     {
-        return ['journal_no', 'desc'];
+        return ['entry_date', 'desc'];
     }
 
     /** @return list<SelectFilter> */

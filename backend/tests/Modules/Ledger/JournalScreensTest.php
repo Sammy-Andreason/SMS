@@ -75,10 +75,13 @@ it('lists the journals with their filters', function (): void {
     $bill = Postings::post(Postings::request([Postings::line('5220', Side::Debit, 250000), Postings::line('1100', Side::Credit, 250000)], '2026-11-20', description: 'Electricity bill'));
     Postings::post(Postings::request([Postings::line('1100', Side::Debit, 12345), Postings::line('4210', Side::Credit, 12345)], '2026-12-03', description: 'Bank interest'));
     Postings::reverse($bill, '2026-12-05');
+    // A second journal on the reversal's day, and one dated back after them: the list is by date, then by number.
+    Postings::post(Postings::request([Postings::line('5220', Side::Debit, 1000), Postings::line('1100', Side::Credit, 1000)], '2026-12-05', description: 'Second bill'));
+    Postings::post(Postings::request([Postings::line('5220', Side::Debit, 1000), Postings::line('1100', Side::Credit, 1000)], '2026-11-18', description: 'Backdated bill'));
 
     $list = Livewire::test(JournalsIndex::class);
     $list->assertOk()
-        ->assertSeeInOrder(['JV-2026-000003', 'JV-2026-000002', 'JV-2026-000001'])
+        ->assertSeeInOrder(['Second bill', 'Reversal of JV-2026-000001', 'Bank interest', 'Electricity bill', 'Backdated bill'])
         ->assertSee('Electricity bill')->assertSee('Nu. 2,500.00')->assertSee(__('ledger.journal_kind.reversal'));
 
     // By date, kind, account and number (by description and amount: the reversal's description names the journal it reverses, and an account's name is a filter choice).
