@@ -9,7 +9,7 @@ use App\Modules\Ledger\Actions\SaveAccount;
 use App\Modules\Ledger\Contracts\AccountType;
 use App\Modules\Ledger\Contracts\CashFlowActivity;
 use App\Modules\Ledger\Models\LedgerAccount;
-use App\Modules\Ledger\Support\JournalAccountUsage;
+use App\Modules\Ledger\Support\AccountInUse;
 use App\Platform\Http\FieldError;
 use App\Platform\Http\FieldInput;
 use App\Platform\Tenancy\CurrentSchool;
@@ -43,6 +43,10 @@ class Form extends Component
     #[Locked]
     public bool $fixed = false;
 
+    /** An account whose type and postability are shown, not changed (AccountInUse::kindFixed, as SaveAccount refuses). */
+    #[Locked]
+    public bool $kindFixed = false;
+
     public string $code = '';
 
     public string $name = '';
@@ -64,7 +68,9 @@ class Form extends Component
         if ($account?->exists) {
             $this->recordId = $account->id;
             $this->money = $account->money_kind !== null;
-            $this->fixed = app(JournalAccountUsage::class)->usesAccount($account->id);
+            $inUse = app(AccountInUse::class);
+            $this->fixed = $inUse->hasLines($account->id);
+            $this->kindFixed = $inUse->kindFixed($account);
             $this->code = $account->code;
             $this->name = $account->name;
             $this->type = $account->type->value;

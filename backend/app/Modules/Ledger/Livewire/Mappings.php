@@ -45,14 +45,17 @@ class Mappings extends Component
         $this->requirePermission(SaveAccount::PERMISSION);
         $this->resetErrorBag();
 
-        if (! array_key_exists($key, SetMapping::keys())) {
+        $current = AccountMapping::query()->where('mapping_key', $key)->first()->account_id ?? '';
+
+        // A key not in the template, or one whose account has lines (shown fixed, with no Change), opens nothing.
+        if (! array_key_exists($key, SetMapping::keys()) || ($current !== '' && ChartReads::withLines([$current]) !== [])) {
             $this->changing = '';
 
             return;
         }
 
         $this->changing = $key;
-        $this->account = AccountMapping::query()->where('mapping_key', $key)->first()->account_id ?? '';
+        $this->account = $current;
     }
 
     public function cancel(): void
@@ -103,16 +106,18 @@ class Mappings extends Component
     }
 
     /**
-     * The accounts $key may point at: live, postable, of the type and party kind SetMapping requires.
+     * The accounts $key may point at, by SetMapping's own rule (fits()).
      *
      * @return array<string, string>
      */
     private static function options(string $key): array
     {
-        [$type, $partyKind] = SetMapping::keys()[$key];
+        [$type, $partyKind, $systemKey] = SetMapping::keys()[$key];
         $options = [];
-        foreach (LedgerAccount::query()->postable()->where('type', $type)->where('party_kind', $partyKind?->value)->orderBy('code')->get() as $account) {
-            $options[$account->id] = $account->code.' '.$account->name;
+        foreach (LedgerAccount::query()->postable()->where('type', $type)->orderBy('code')->get() as $account) {
+            if (SetMapping::fits($account, $type, $partyKind, $systemKey)) {
+                $options[$account->id] = $account->code.' '.$account->name;
+            }
         }
 
         return $options;

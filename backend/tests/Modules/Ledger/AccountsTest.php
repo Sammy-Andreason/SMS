@@ -401,10 +401,10 @@ it('a new account cannot be made a control or money account', function (): void 
         ->and(LedgerChart::account('4010')->system_key)->toBe(saveAccount(LedgerChart::account('4010'), name: 'Tuition')->system_key);
 
     // But neither changes its type or becomes a group; a money account takes no cash flow activity.
-    expect(refusedWith(fn () => saveAccount(LedgerChart::account('1100'), postable: false)))->toBe('type|ledger.account.in_use')
-        ->and(refusedWith(fn () => saveAccount(LedgerChart::account('1010'), type: AccountType::Expense)))->toBe('type|ledger.account.in_use')
-        ->and(refusedWith(fn () => saveAccount(LedgerChart::account('2000'), type: AccountType::Asset)))->toBe('type|ledger.account.in_use')
-        ->and(refusedWith(fn () => saveAccount(LedgerChart::account('4010'), type: AccountType::Expense)))->toBe('type|ledger.account.in_use')
+    expect(refusedWith(fn () => saveAccount(LedgerChart::account('1100'), postable: false)))->toBe('type|ledger.account.kind_fixed')
+        ->and(refusedWith(fn () => saveAccount(LedgerChart::account('1010'), type: AccountType::Expense)))->toBe('type|ledger.account.kind_fixed')
+        ->and(refusedWith(fn () => saveAccount(LedgerChart::account('2000'), type: AccountType::Asset)))->toBe('type|ledger.account.kind_fixed')
+        ->and(refusedWith(fn () => saveAccount(LedgerChart::account('4010'), type: AccountType::Expense)))->toBe('type|ledger.account.kind_fixed')
         ->and(refusedWith(fn () => saveAccount(LedgerChart::account('1100'), activity: CashFlowActivity::Operating)))->toBe('activity|ledger.account.money_no_activity')
         ->and(LedgerChart::account('1100')->is_postable)->toBeTrue()
         ->and(LedgerChart::account('2000')->type)->toBe(AccountType::Liability);
@@ -430,8 +430,10 @@ it('an account with lines keeps its type and postability', function (): void {
     // Without lines, mapping or module using it, an account changes type: 1300 becomes a liability.
     expect(saveAccount(LedgerChart::account('1300'), type: AccountType::Liability)->type)->toBe(AccountType::Liability)
         // A mapped account keeps its type and postability even before anything is posted to it.
-        ->and(refusedWith(fn () => saveAccount(LedgerChart::account('2200'), type: AccountType::Expense)))->toBe('type|ledger.account.in_use')
-        ->and(refusedWith(fn () => saveAccount(LedgerChart::account('5460'), postable: false)))->toBe('type|ledger.account.in_use');
+        ->and(refusedWith(fn () => saveAccount(LedgerChart::account('2200'), type: AccountType::Expense)))->toBe('type|ledger.account.kind_fixed')
+        ->and(refusedWith(fn () => saveAccount(LedgerChart::account('5460'), postable: false)))->toBe('type|ledger.account.kind_fixed')
+        // A mapped account without lines may still be renumbered or moved (only lines fix those).
+        ->and(saveAccount(LedgerChart::account('2200'), code: '2210')->code)->toBe('2210');
 });
 
 it('a mapping points only at an account of the right type, and not once it has lines', function (): void {
@@ -458,6 +460,11 @@ it('a mapping points only at an account of the right type, and not once it has l
         ->and($invalid('banking.charges', 'not-a-uuid'))->toBe('account|ledger.mapping.account_invalid')
         ->and($invalid('fees.receivable', LedgerChart::account('1400')->id))->toBe('account|ledger.mapping.account_invalid')
         ->and($invalid('payables.tax_withheld', LedgerChart::account('2000')->id))->toBe('account|ledger.mapping.account_invalid')
+        // Another account a module finds by its system key is never mapped: not 3100 Accumulated surplus as the
+        // opening balances' equity, nor a fee head's income account as bank interest.
+        ->and($invalid('ledger.opening_equity', LedgerChart::account('3100')->id))->toBe('account|ledger.mapping.account_invalid')
+        ->and($invalid('banking.interest', LedgerChart::account('4010')->id))->toBe('account|ledger.mapping.account_invalid')
+        ->and(app(ChartAccounts::class)->idForMapping('ledger.opening_equity'))->toBe(LedgerChart::account('3900')->id)
         ->and(app(ChartAccounts::class)->idForMapping('banking.charges'))->toBe(LedgerChart::account('5490')->id);
 
     // Posted to through the mapping, it stays: a mapping whose account has lines is not changed.
@@ -465,6 +472,24 @@ it('a mapping points only at an account of the right type, and not once it has l
     app(RestoreAccount::class)->handle(LedgerChart::account('5460'));
     expect($invalid('banking.charges', LedgerChart::account('5460')->id))->toBe('account|ledger.mapping.in_use')
         ->and(app(ChartAccounts::class)->idForMapping('banking.charges'))->toBe(LedgerChart::account('5490')->id);
+
+    // The two accounts are locked in id order, whichever is the current one, so two re-mappings that swap accounts
+    // between keys cannot deadlock.
+    $locked = function (Closure $change): array {
+        $ids = [];
+        DB::listen(function (QueryExecuted $query) use (&$ids): void {
+            if (str_contains($query->sql, '"ledger_accounts"') && (str_contains($query->sql, 'for update') || str_contains($query->sql, 'for share'))) {
+                $ids[] = $query->bindings[0] ?? null;
+            }
+        });
+        $change();
+
+        return $ids;
+    };
+    [$low, $high] = collect([LedgerChart::account('5240')->id, LedgerChart::account('5230')->id])->sort()->values()->all();
+    $set->handle('fees.bad_debts', $high);
+    expect($locked(fn () => $set->handle('fees.bad_debts', $low)))->toBe([$low, $high])
+        ->and($locked(fn () => $set->handle('fees.bad_debts', $high)))->toBe([$low, $high]);
 
     // Setting it to the account it has already changes nothing.
     expect($set->handle('banking.charges', LedgerChart::account('5490')->id)->account_id)->toBe(LedgerChart::account('5490')->id);

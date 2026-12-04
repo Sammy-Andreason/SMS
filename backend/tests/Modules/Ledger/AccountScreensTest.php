@@ -128,7 +128,7 @@ it('archives and restores an account from the chart, after a confirm', function 
 
 it('adds and edits an account on its form', function (): void {
     [$a] = twoSchools();
-    feesBooksOf($a);
+    $accountant = feesBooksOf($a);
 
     Livewire::test(AccountForm::class)
         ->set('code', '5250')
@@ -176,6 +176,18 @@ it('adds and edits an account on its form', function (): void {
     expect(LedgerChart::account('1010')->name)->toBe('Cash box')
         ->and(LedgerChart::account('1010')->money_kind)->toBe(MoneyKind::Cash);
 
+    // A control or mapped account shows its type and postability fixed, by the rule SaveAccount refuses on.
+    Livewire::test(AccountForm::class, ['account' => LedgerChart::account('1200')])
+        ->assertSet('kindFixed', true)->assertSet('fixed', false)
+        ->assertSee(__('ledger.accounts.kind_fixed_hint'));
+    Livewire::test(AccountForm::class, ['account' => LedgerChart::account('1300')])->assertSet('kindFixed', false);
+
+    // Another school's account is no account here: its edit page is a 404.
+    $theirs = inSchool(twoSchools()[1], fn (): LedgerAccount => LedgerAccount::factory()->create());
+    ActsInSchool::none();
+    http()->actingAs($accountant)->get("/s/{$a->slug}/books/accounts/{$theirs->id}/edit")->assertNotFound();
+    ActsInSchool::signedIn($a, $accountant);
+
     // The record id is the account the page was opened for; the browser cannot swap it.
     $other = LedgerChart::account('1400');
     expect(fn () => Livewire::test(AccountForm::class, ['account' => LedgerChart::account('5250')])->set('recordId', $other->id))
@@ -221,8 +233,13 @@ it('changes a mapping on the mappings screen', function (): void {
     // A key not in the template is not offered.
     $screen->call('change', 'payroll.net_pay_payable')->assertSet('changing', '');
 
-    // Once its account has lines, the mapping shows as fixed, with no Change.
+    // Once its account has lines, the mapping shows as fixed, with no Change, and Change sent anyway opens nothing.
     Postings::post(Postings::request([Postings::line('fees.bad_debts', Side::Debit, 100), Postings::line('1010', Side::Credit, 100)], '2026-11-10'));
+    Livewire::test(Mappings::class)->call('change', 'fees.bad_debts')->assertSet('changing', '')->assertDontSee(__('ledger.mappings.change_row', ['key' => __('ledger.mapping_key.fees.bad_debts')]));
+    // Nor is another account a module finds by its system key offered: opening balances never list 3100.
+    $opening = Livewire::test(Mappings::class)->call('change', 'ledger.opening_equity');
+    expect($opening->viewData('options'))->toHaveKey(LedgerChart::account('3900')->id)
+        ->and($opening->viewData('options'))->not->toHaveKey(LedgerChart::account('3100')->id);
     Livewire::test(Mappings::class)->assertSeeInOrder([__('ledger.mapping_key.fees.bad_debts'), '5500 Bad debts written off', __('ledger.mappings.fixed'), __('ledger.mapping_key.ledger.opening_equity')]);
 });
 

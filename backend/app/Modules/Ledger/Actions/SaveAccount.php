@@ -9,7 +9,6 @@ use App\Modules\Ledger\Contracts\CashFlowActivity;
 use App\Modules\Ledger\Models\LedgerAccount;
 use App\Modules\Ledger\Support\AccountInUse;
 use App\Modules\Ledger\Support\AccountName;
-use App\Modules\Ledger\Support\JournalAccountUsage;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Database\Transactions;
 use App\Platform\Database\Violation;
@@ -31,8 +30,9 @@ use Illuminate\Support\Str;
  *   AddBankAccount, and the template's control accounts are the only ones.
  * - An account with journal lines changes only its name and cash flow activity (`type`, `ledger.account.in_use`),
  *   checked here before the database's own guard (ledger_accounts_posted) would refuse part of it.
- * - A money, control or system-key account, and one a mapping or a module uses (AccountInUse), keeps its type and
- *   postability (`type`, `ledger.account.in_use`): the CHECKs, the Poster and the modules that found it rely on them.
+ * - A money, control or system-key account, and one a mapping or a module uses, keeps its type and postability
+ *   (`type`, `ledger.account.kind_fixed`): the CHECKs, the Poster and the modules that found it rely on them. Both
+ *   rules are AccountInUse's (hasLines(), kindFixed()), which the account form disables its fields by.
  *   A money account takes no cash flow activity (`activity`, `ledger.account.money_no_activity`).
  * - A group with accounts under it stays a group (`is_postable`) of its type (`type`), `ledger.account.has_children`.
  * - An archived account is restored before it is changed (`account`, `ledger.account.archived`).
@@ -46,7 +46,7 @@ final readonly class SaveAccount
 
     private const string CODE_INDEX = 'ledger_accounts_school_id_code_unique';
 
-    public function __construct(private CurrentSchool $current, private AccountInUse $inUse, private JournalAccountUsage $lines) {}
+    public function __construct(private CurrentSchool $current, private AccountInUse $inUse) {}
 
     public function handle(?LedgerAccount $account, string $code, string $name, AccountType $type, ?string $parentId, bool $isPostable, ?CashFlowActivity $activity): LedgerAccount
     {
@@ -106,22 +106,22 @@ final readonly class SaveAccount
             throw new FieldError('account', 'ledger.account.archived');
         }
 
-        $keepsKind = $type === $locked->type && $isPostable === $locked->is_postable;
+        $changesKind = $type !== $locked->type || $isPostable !== $locked->is_postable;
+        $changesPlace = $code !== $locked->code || $parentId !== $locked->parent_id;
 
-        if (! ($keepsKind && $code === $locked->code && $parentId === $locked->parent_id) && $this->lines->usesAccount($locked->id)) {
+        if (($changesKind || $changesPlace) && $this->inUse->hasLines($locked->id)) {
             throw new FieldError('type', 'ledger.account.in_use');
         }
 
-        $fixedKind = $locked->money_kind !== null || $locked->is_control || $locked->system_key !== null;
-        if (! $keepsKind && ($fixedKind || $this->inUse->check($locked->id))) {
-            throw new FieldError('type', 'ledger.account.in_use');
+        if ($changesKind && $this->inUse->kindFixed($locked)) {
+            throw new FieldError('type', 'ledger.account.kind_fixed');
         }
 
         if ($locked->money_kind !== null && $activity !== null) {
             throw new FieldError('activity', 'ledger.account.money_no_activity');
         }
 
-        if (! $keepsKind && LedgerAccount::query()->where('parent_id', $locked->id)->exists()) {
+        if ($changesKind && LedgerAccount::query()->where('parent_id', $locked->id)->exists()) {
             throw $isPostable !== $locked->is_postable
                 ? new FieldError('is_postable', 'ledger.account.has_children')
                 : new FieldError('type', 'ledger.account.has_children');
