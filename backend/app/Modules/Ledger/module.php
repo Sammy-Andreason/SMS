@@ -34,6 +34,8 @@ return [
     'nav' => [
         // The start route: shown while the ledger is off too (Navigation), since it is how the ledger is switched on.
         ['route' => 'ledger.books.setup', 'labelKey' => 'ledger.nav.books_setup', 'icon' => 'books', 'permission' => 'ledger.setup.manage'],
+        // The chart of accounts, current on its form and on the mappings too (design 7.2).
+        ['route' => 'ledger.accounts', 'labelKey' => 'ledger.nav.accounts', 'icon' => 'list', 'permission' => 'ledger.setup.manage', 'active' => ['ledger.accounts', 'ledger.accounts.*', 'ledger.mappings']],
     ],
     'settings' => [
         // D28: the journal number pattern; only one NumberFormat can apply may be saved.

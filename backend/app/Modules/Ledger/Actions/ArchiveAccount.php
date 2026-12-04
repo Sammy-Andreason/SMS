@@ -4,13 +4,10 @@ declare(strict_types=1);
 
 namespace App\Modules\Ledger\Actions;
 
-use App\Modules\Ledger\Contracts\AccountUsage;
-use App\Modules\Ledger\Contracts\ChartAccounts;
-use App\Modules\Ledger\Models\AccountMapping;
 use App\Modules\Ledger\Models\LedgerAccount;
+use App\Modules\Ledger\Support\AccountInUse;
 use App\Platform\Database\Transactions;
 use App\Platform\Http\FieldError;
-use Illuminate\Contracts\Container\Container;
 
 /**
  * Archives an account of the current school (never deletes it); Auditable writes `ledger.account.archived`.
@@ -25,7 +22,7 @@ use Illuminate\Contracts\Container\Container;
  */
 final readonly class ArchiveAccount
 {
-    public function __construct(private Container $container) {}
+    public function __construct(private AccountInUse $inUse) {}
 
     public function handle(LedgerAccount $account): void
     {
@@ -36,7 +33,7 @@ final readonly class ArchiveAccount
                 return;
             }
 
-            if (AccountMapping::query()->where('account_id', $locked->id)->exists() || $this->usedByAModule($locked->id)) {
+            if ($this->inUse->check($locked->id)) {
                 throw new FieldError('account', 'ledger.account.in_use');
             }
 
@@ -48,16 +45,5 @@ final readonly class ArchiveAccount
             $locked->save();
             $account->setRawAttributes($locked->getAttributes(), sync: true);
         });
-    }
-
-    private function usedByAModule(string $accountId): bool
-    {
-        foreach ($this->container->tagged(ChartAccounts::USAGE_TAG) as $usage) {
-            if ($usage instanceof AccountUsage && $usage->usesAccount($accountId)) {
-                return true;
-            }
-        }
-
-        return false;
     }
 }

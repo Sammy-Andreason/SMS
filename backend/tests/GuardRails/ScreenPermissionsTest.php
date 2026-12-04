@@ -14,7 +14,12 @@ use App\Modules\Fees\Livewire\Payments\Record as PaymentRecord;
 use App\Modules\Fees\Livewire\Reminders;
 use App\Modules\Fees\Livewire\Schedule;
 use App\Modules\Fees\Livewire\StartFees;
+use App\Modules\Ledger\Actions\ApplyChartTemplate;
+use App\Modules\Ledger\Livewire\Accounts\Form as AccountForm;
+use App\Modules\Ledger\Livewire\Accounts\Index as AccountIndex;
 use App\Modules\Ledger\Livewire\BooksSetup;
+use App\Modules\Ledger\Livewire\Mappings as AccountMappings;
+use App\Modules\Ledger\Models\LedgerAccount;
 use App\Modules\People\Livewire\Staff\Form as StaffForm;
 use App\Modules\People\Livewire\Staff\Index as StaffIndex;
 use App\Modules\People\Livewire\Students\ChangeSection as ChangeSectionForm;
@@ -260,7 +265,9 @@ it('refuses mount and save on every form screen without its permission', functio
         Reminders::class => 'fees.reminder.manage',
         Schedule::class => 'fees.setup.manage',
         StartFees::class => 'fees.setup.manage',
+        AccountForm::class => 'ledger.setup.manage',
         BooksSetup::class => 'ledger.setup.manage',
+        AccountMappings::class => 'ledger.setup.manage',
         StaffForm::class => 'people.staff.manage',
         ChangeSectionForm::class => 'people.student.manage',
         StudentCreate::class => 'people.student.manage',
@@ -303,6 +310,52 @@ it('refuses the module switches, mount and switch, to every role without setting
 
     expect(auditCount($a))->toBe($before)
         ->and(inSchool($a, fn (): bool => app(SchoolModules::class)->isOn('anchor')))->toBeFalse();
+});
+
+it('refuses the chart of accounts\' archive, restore and add bank, mount and act, to every role without ledger.setup.manage', function (): void {
+    // The chart is a tree, not a kit table, and its writes are not save(), so it is pinned here as the Modules screen is.
+    [$a] = twoSchools();
+    $accountant = screenUser($a, Role::Accountant);
+    $outsiders = array_map(fn (Role $role): User => screenUser($a, $role), ScreenPermissions::rolesWithout('ledger.setup.manage'));
+    inSchool($a, fn () => app(ApplyChartTemplate::class)->handle());
+    [$live, $archived] = inSchool($a, function (): array {
+        $archived = LedgerAccount::query()->where('code', '1400')->sole();
+        $archived->forceFill(['archived_at' => now()])->save();
+
+        return [LedgerAccount::query()->where('code', '1300')->sole(), $archived];
+    });
+
+    expect(ScreenPermissions::routePermission(AccountIndex::class))->toBe('ledger.setup.manage')
+        ->and($outsiders)->not->toBeEmpty();
+    $before = auditCount($a);
+
+    foreach ($outsiders as $outsider) {
+        ActsInSchool::signedIn($a, $outsider);
+        Livewire::test(AccountIndex::class)->assertForbidden();
+
+        foreach ([['askArchive', 'archive', $live->id], ['askRestore', 'restore', $archived->id], ['askAddBank', 'addBank', null]] as [$ask, $act, $id]) {
+            $arguments = $id === null ? [] : [$id];
+            // Mounted by the accountant, then asked by the outsider (the access is resolved per request).
+            ActsInSchool::signedIn($a, $accountant);
+            $mounted = Livewire::test(AccountIndex::class);
+            ActsInSchool::signedIn($a, $outsider);
+            $mounted->call($ask, ...$arguments)->assertForbidden();
+
+            // Opened by the accountant, then confirmed by the outsider.
+            ActsInSchool::signedIn($a, $accountant);
+            $opened = Livewire::test(AccountIndex::class)->call($ask, ...$arguments)->set('bankName', 'A bank');
+            ActsInSchool::signedIn($a, $outsider);
+            $opened->call($act)->assertForbidden();
+        }
+        ActsInSchool::none();
+    }
+
+    expect(auditCount($a))->toBe($before)
+        ->and(inSchool($a, fn (): array => [
+            LedgerAccount::query()->whereKey($live->id)->sole()->archived_at,
+            LedgerAccount::query()->whereKey($archived->id)->sole()->archived_at !== null,
+            LedgerAccount::query()->where('name', 'A bank')->exists(),
+        ]))->toBe([null, true, false]);
 });
 
 it('has every row action\'s label and confirm message in lang/en.json', function (): void {
