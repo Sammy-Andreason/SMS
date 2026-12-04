@@ -11,6 +11,7 @@ use App\Modules\Ledger\Livewire\GeneralLedger as GeneralLedgerScreen;
 use App\Modules\Ledger\Models\Journal;
 use App\Modules\Ledger\Queries\BalanceReads;
 use App\Modules\Ledger\Reports\GeneralLedger;
+use App\Modules\People\Models\Student;
 use App\Platform\Money\Money;
 use App\Platform\Reporting\ReportRegistry;
 use Carbon\CarbonImmutable;
@@ -96,7 +97,8 @@ it("the general ledger's closing balance equals the trial balance line", functio
 it('a control account lists by party and the parties add up to the account', function (): void {
     [$a] = twoSchools();
     feesBooksOf($a);
-    $pema = (string) Str::uuid7();
+    // Pema is a student of the school, so People names her; Karma's id is no student here, shown by kind and id.
+    $pema = Student::factory()->create(['first_name' => 'Pema', 'last_name' => 'Dorji', 'admission_no' => '2026-014'])->id;
     $karma = (string) Str::uuid7();
     Postings::post(Postings::charge($pema, 1400000, '2026-11-05'));
     Postings::post(Postings::charge($karma, 900000, '2026-11-05'));
@@ -120,12 +122,21 @@ it('a control account lists by party and the parties add up to the account', fun
     Livewire::withQueryParams(['account' => $receivable->id, 'from' => '2026-11-01', 'to' => '2026-11-30'])->test(GeneralLedgerScreen::class)
         ->assertOk()
         ->assertSee(__('ledger.general.by_party'))
-        ->assertSee('Nu. 8,000.00')->assertSee('Nu. 9,000.00')->assertSee('Nu. 17,000.00');
+        ->assertSeeInOrder(['Pema Dorji (2026-014)', 'Nu. 8,000.00'])
+        ->assertSeeInOrder(['Student '.substr($karma, -8), 'Nu. 9,000.00'])
+        ->assertSee('Nu. 17,000.00');
     Livewire::withQueryParams(['account' => $receivable->id, 'from' => '2026-11-01', 'to' => '2026-11-30', 'party' => $pema])->test(GeneralLedgerScreen::class)
         ->assertOk()
         ->assertSet('party', $pema)
+        ->assertSee(__('ledger.general.showing_party', ['party' => 'Pema Dorji (2026-014)']))
         ->assertSee('Nu. 6,000.00')
         ->assertDontSee('Nu. 9,000.00');
+
+    // The export names each line's party beside its id.
+    $rows = iterator_to_array(app(ReportRegistry::class)->get(GeneralLedger::KEY)->rows(['account' => $receivable->id, 'from' => '2026-11-01', 'to' => '2026-11-30']), false);
+    $named = array_values(array_filter($rows, fn (array $row): bool => isset($row['party_id'])));
+    expect(array_column($named, 'party'))->toBe(['Pema Dorji (2026-014)', 'Student '.substr($karma, -8), 'Pema Dorji (2026-014)'])
+        ->and(array_column($named, 'party_id'))->toBe([$pema, $karma, $pema]);
 
     // A party on an account that is not a control account is dropped.
     Livewire::withQueryParams(['account' => LedgerChart::account('1100')->id, 'party' => $pema])->test(GeneralLedgerScreen::class)->assertSet('party', '');

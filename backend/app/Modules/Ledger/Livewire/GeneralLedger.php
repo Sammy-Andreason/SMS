@@ -16,6 +16,7 @@ use App\Platform\Reporting\ReportOutput;
 use App\Platform\Reporting\ReportRegistry;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Ui\Forms\RequiresPermission;
+use App\Platform\Ui\PartyLabels;
 use App\Platform\Ui\Table\WithExport;
 use Illuminate\Contracts\View\View;
 use Livewire\Attributes\Layout;
@@ -26,7 +27,7 @@ use Livewire\Component;
  * `/books/ledger` (design 7.2): the general ledger of one account (`account`) over a range (`from`, `to`; this month
  * to today by default): the opening balance, each line with its running balance (one against the account's normal
  * side in brackets), each opening its journal, then the closing balance; a page of PER_PAGE lines at a time. A
- * control account is listed by party (its balances as of `to`, adding up to the account), each party opening its
+ * control account is listed by party, each by name (PartyLabels; its balances as of `to`, adding up to the account), each party opening its
  * own ledger (`party`). The rows are the GeneralLedger report's, so the screen and the export agree; longer than a
  * month, the export is a queued run. Read only. ledger.report.view.
  */
@@ -112,6 +113,9 @@ class GeneralLedger extends Component
                 $parties = BalanceReads::parties($chosen['account']->id, $to);
             }
         }
+        $kind = $chosen['account']->party_kind ?? null;
+        $partyIds = [...array_keys($parties ?? []), ...($this->party === '' ? [] : [$this->party])];
+        $partyNames = $kind === null || $partyIds === [] ? [] : app(PartyLabels::class)->for($kind->value, array_map(strval(...), $partyIds));
         $school = app(CurrentSchool::class)->require();
 
         return view('ledger::livewire.general-ledger', [
@@ -123,7 +127,8 @@ class GeneralLedger extends Component
             'more' => $more,
             'parties' => $parties,
             'partiesTotal' => $parties === null ? null : Money::sum($parties),
-            'partyKind' => $chosen['account']->party_kind ?? null,
+            'partyNames' => $partyNames,
+            'control' => $kind !== null,
             'drills' => $this->may(Journals::PERMISSION),
             'export' => $chosen === null ? null : $this->exportState(),
         ])->title(__('ledger.general.title'));

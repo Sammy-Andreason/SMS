@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Tests\Fixtures\Modules\Anchor\AnchorServiceProvider;
+use Tests\Fixtures\Ui\FixturePartyLabel;
 
 // A switchable fixture module that Annex requires (as fees requires the ledger). Its setup permission is the
 // accountant's, as Books setup's is. Loaded only by Fixtures::enableSwitchableModules().
@@ -18,5 +19,7 @@ return [
     ],
     'nav' => [],
     'switch' => ['requires' => [], 'setupPermission' => 'anchor.setup.manage'],
+    // Names suppliers while it is on (PartyLabelsTest).
+    'partyLabels' => [FixturePartyLabel::class],
     'provider' => AnchorServiceProvider::class,
 ];

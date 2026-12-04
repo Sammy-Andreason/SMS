@@ -123,7 +123,9 @@ it('a journal links to its source document', function (): void {
 
     $charged = Journal::query()->where('source_type', 'fees.charge')->where('source_id', $charge->id)->sole();
     Livewire::test(JournalShow::class, ['journal' => $charged])->assertOk()
-        ->assertSee(route('fees.students.show', ['school' => $school, 'student' => $pema->student_id]));
+        ->assertSee(route('fees.students.show', ['school' => $school, 'student' => $pema->student_id]))
+        // Its receivable line names the student (PartyLabels), not the id.
+        ->assertSee(__('people.student.party_label', ['name' => $pema->student->fullName(), 'number' => $pema->student->admission_no]));
 
     // The journal list names each source in words.
     Livewire::test(JournalsIndex::class)->assertSee(__('ledger.source_type.fees.payment'))->assertSee(__('ledger.source_type.fees.charge'));

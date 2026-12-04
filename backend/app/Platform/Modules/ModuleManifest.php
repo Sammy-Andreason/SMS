@@ -9,6 +9,7 @@ use App\Platform\Notifications\Channel;
 use App\Platform\Reporting\Contracts\Report;
 use App\Platform\Settings\SettingDefinition;
 use App\Platform\Ui\Contracts\HomeCard;
+use App\Platform\Ui\Contracts\PartyLabel;
 use App\Platform\Ui\Contracts\SourceLink;
 use InvalidArgumentException;
 
@@ -22,7 +23,8 @@ use InvalidArgumentException;
  * links while the module is on and the viewer holds the entry's permission, one of the module's own.
  *
  * `sourceLinks` say which of the module's pages shows the document a journal was posted from (Ui\SourceLinks, plan
- * M1): the journals screen links it while the module is on.
+ * M1): the journals screen links it while the module is on. `partyLabels` name the parties of a kind the module
+ * owns (a student, a supplier) for the ledger's screens (Ui\PartyLabels).
  *
  * `switch` is null for a module that is always on (every core module, and a feature module that declares none); a
  * switchable feature module declares one (ModuleSwitch). `path` is the module's directory (where its `module.php`,
@@ -47,6 +49,7 @@ final readonly class ModuleManifest
      * @param  list<array{route: string, labelKey: string, permission: string}>  $studentLinks  pages about one student (Ui\StudentLinks)
      * @param  list<class-string<HomeCard>>  $homeCards  the module's cards on the school's home (Ui\HomeCards)
      * @param  list<class-string<SourceLink>>  $sourceLinks  the module's pages for a journal's source document (Ui\SourceLinks)
+     * @param  list<class-string<PartyLabel>>  $partyLabels  the module's names for a control account's parties (Ui\PartyLabels)
      */
     public function __construct(
         public string $key,
@@ -64,6 +67,7 @@ final readonly class ModuleManifest
         public array $studentLinks = [],
         public array $homeCards = [],
         public array $sourceLinks = [],
+        public array $partyLabels = [],
     ) {}
 
     /** Whether a school switches this module on and off (school_modules); otherwise it is always on. */
@@ -121,6 +125,7 @@ final readonly class ModuleManifest
             studentLinks: self::studentLinksOf($data['studentLinks'] ?? [], $key, $permissions),
             homeCards: self::homeCardsOf($data['homeCards'] ?? [], $key),
             sourceLinks: self::classListOf($data['sourceLinks'] ?? [], $key, 'sourceLinks', 'source link', SourceLink::class),
+            partyLabels: self::classListOf($data['partyLabels'] ?? [], $key, 'partyLabels', 'party label', PartyLabel::class),
         );
     }
 

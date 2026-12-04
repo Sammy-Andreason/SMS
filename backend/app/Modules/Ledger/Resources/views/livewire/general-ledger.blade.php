@@ -37,6 +37,10 @@
         @endif
     </div>
 
+    @if ($party !== '')
+        <p class="ui-note m-0" role="status">{{ __('ledger.general.showing_party', ['party' => $partyNames[$party] ?? $party]) }}</p>
+    @endif
+
     @if ($chosen === null)
         <x-ui::empty-state :title="__('ledger.general.choose_account')" />
     @else
@@ -55,7 +59,7 @@
                             @foreach ($parties as $partyId => $balance)
                                 <tr wire:key="party-{{ $partyId }}">
                                     <td>
-                                        <button type="button" class="hover:underline" wire:click="$set('party', @js($partyId))">{{ \App\Modules\Ledger\Support\LedgerText::party($partyKind, $partyId) }}</button>
+                                        <button type="button" class="hover:underline" wire:click="$set('party', @js($partyId))">{{ $partyNames[$partyId] ?? $partyId }}</button>
                                     </td>
                                     <td class="text-right tabular-nums">{{ $shown($balance) }}</td>
                                 </tr>
@@ -79,6 +83,9 @@
                         <th scope="col">{{ __('ledger.general.date') }}</th>
                         <th scope="col">{{ __('ledger.general.journal') }}</th>
                         <th scope="col">{{ __('ledger.general.description') }}</th>
+                        @if ($control)
+                            <th scope="col">{{ __('ledger.general.party') }}</th>
+                        @endif
                         <th scope="col" class="text-right">{{ __('ledger.trial.debit') }}</th>
                         <th scope="col" class="text-right">{{ __('ledger.trial.credit') }}</th>
                         <th scope="col" class="text-right">{{ __('ledger.general.balance') }}</th>
@@ -97,6 +104,9 @@
                                 @endif
                             </td>
                             <td>{{ $row['description'] ?? '' }}</td>
+                            @if ($control)
+                                <td>{{ $row['party'] ?? '' }}</td>
+                            @endif
                             <td class="text-right tabular-nums">{{ isset($row['debit']) && ! $row['debit']->isZero() ? $row['debit']->format() : '' }}</td>
                             <td class="text-right tabular-nums">{{ isset($row['credit']) && ! $row['credit']->isZero() ? $row['credit']->format() : '' }}</td>
                             <td class="text-right tabular-nums">{{ isset($row['balance']) ? $shown($row['balance']) : '' }}</td>

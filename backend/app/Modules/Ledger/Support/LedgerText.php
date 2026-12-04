@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Modules\Ledger\Support;
 
-use App\Modules\Ledger\Contracts\PartyKind;
 use App\Modules\Ledger\JournalKind;
 use App\Platform\Ui\Table\Column;
 use Carbon\CarbonImmutable;
@@ -24,12 +23,6 @@ final class LedgerText
     public static function kind(JournalKind $kind): string
     {
         return (string) __('ledger.journal_kind.'.$kind->value);
-    }
-
-    /** A control account's party: its kind in words and its id (Ledger reads no module's names for it). */
-    public static function party(PartyKind $kind, string $id): string
-    {
-        return __('ledger.party_kind.'.$kind->value).' '.$id;
     }
 
     /** A day as every list shows it: 3 Dec 2026. */

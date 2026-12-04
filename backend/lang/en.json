@@ -2222,9 +2222,6 @@
     "ledger.journal_kind.manual": "Manual",
     "ledger.journal_kind.opening": "Opening balances",
     "ledger.journal_kind.reversal": "Reversal",
-    "ledger.party_kind.student": "Student",
-    "ledger.party_kind.supplier": "Supplier",
-    "ledger.party_kind.staff": "Staff",
     "ledger.source_type.fees.payment": "Fee payment",
     "ledger.source_type.fees.charge": "Fee charge",
     "ledger.source_type.fees.adjustment": "Fee concession, cancellation or write-off",
@@ -2281,5 +2278,12 @@
     "ledger.trial.difference": "Not balanced: the debits and the credits differ by :amount.",
     "ledger.trial.empty": "Nothing is posted in this range.",
     "fees.source_link.payment": "Open the receipt",
-    "fees.source_link.student": "Open the student's fees"
+    "fees.source_link.student": "Open the student's fees",
+    "ui.party.student": "Student",
+    "ui.party.supplier": "Supplier",
+    "ui.party.staff": "Staff",
+    "ui.party.fallback": ":kind :id",
+    "people.student.party_label": ":name (:number)",
+    "ledger.general.party_name": "Party name",
+    "ledger.general.showing_party": "Showing :party only."
 }

@@ -10,6 +10,7 @@ use App\Modules\Ledger\Models\LedgerAccount;
 use App\Modules\Ledger\Queries\BalanceReads;
 use App\Modules\Ledger\Support\LedgerText;
 use App\Platform\Money\Money;
+use App\Platform\Ui\PartyLabels;
 use App\Platform\Ui\Table\Column;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Str;
@@ -18,12 +19,15 @@ use Illuminate\Support\Str;
  * The general ledger of one account (design 7.2, 8.1): `account` (an account of the school that takes entries) from
  * `from` to `to`, only `party`'s lines when the account is a control account and a party is given. The opening
  * balance, each line with its running balance (RunningBalance, signed by the account's normal side: below zero is
- * against it), then the closing balance with the range's debits and credits. Each line carries its `journal_id`,
+ * against it) and its party's name beside the id, then the closing balance with the range's debits and credits. Each line carries its `journal_id`,
  * which the screen links to the journal. Longer than a month, it is a heavy export (the screen queues it).
  */
 final class GeneralLedger extends LedgerReport
 {
     public const string KEY = 'ledger.general_ledger';
+
+    /** How many lines' parties are named in one ask (PartyLabels), as the lines stream. */
+    private const int NAMED_TOGETHER = 500;
 
     public function period(array $params): string
     {
@@ -42,6 +46,7 @@ final class GeneralLedger extends LedgerReport
             Column::make('entry_date', 'ledger.general.date'),
             Column::make('journal_no', 'ledger.general.journal'),
             Column::make('description', 'ledger.general.description'),
+            Column::make('party', 'ledger.general.party_name'),
             Column::make('party_id', 'ledger.general.party'),
             Column::make('debit', 'ledger.trial.debit'),
             Column::make('credit', 'ledger.trial.credit'),
@@ -63,11 +68,21 @@ final class GeneralLedger extends LedgerReport
         $running = new RunningBalance;
         $debits = Money::zero();
         $credits = Money::zero();
+        $batch = [];
         foreach ($running->over($account->type, $ledger['opening'], $ledger['lines']) as ['line' => $line, 'balance' => $balance]) {
             $debits = $debits->plus($line['debit']);
             $credits = $credits->plus($line['credit']);
+            $batch[] = [...$line, 'entry_date' => LedgerText::day($line['entry_date']), 'balance' => $balance];
 
-            yield [...$line, 'entry_date' => LedgerText::day($line['entry_date']), 'balance' => $balance];
+            if (count($batch) === self::NAMED_TOGETHER) {
+                foreach (self::named($batch, $account) as $row) {
+                    yield $row;
+                }
+                $batch = [];
+            }
+        }
+        foreach (self::named($batch, $account) as $row) {
+            yield $row;
         }
 
         yield [
@@ -77,6 +92,25 @@ final class GeneralLedger extends LedgerReport
             'credit' => $credits,
             'balance' => $running->closing(),
         ];
+    }
+
+    /**
+     * $rows, each with its party's name (`party`, PartyLabels), all named in one ask.
+     *
+     * @param  list<array{party_id: string|null, ...}>  $rows
+     * @return list<array<string, scalar|Money|null>>
+     */
+    private static function named(array $rows, LedgerAccount $account): array
+    {
+        $ids = array_values(array_filter(array_column($rows, 'party_id'), is_string(...)));
+        $names = $account->party_kind === null || $ids === [] ? [] : app(PartyLabels::class)->for($account->party_kind->value, $ids);
+
+        $named = [];
+        foreach ($rows as $row) {
+            $named[] = [...$row, 'party' => $row['party_id'] === null ? null : ($names[$row['party_id']] ?? null)];
+        }
+
+        return $named;
     }
 
     /**

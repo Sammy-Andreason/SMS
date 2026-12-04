@@ -55,7 +55,7 @@
                 @foreach ($journal->lines as $line)
                     <tr wire:key="line-{{ $line->id }}">
                         <td>{{ $line->account->label() }}</td>
-                        <td>{{ $line->party_kind === null || $line->party_id === null ? '' : \App\Modules\Ledger\Support\LedgerText::party($line->party_kind, $line->party_id) }}</td>
+                        <td>{{ $line->party_id === null ? '' : ($partyNames[$line->party_id] ?? '') }}</td>
                         <td>{{ $line->memo }}</td>
                         <td class="text-right tabular-nums">{{ $line->debit_amount->isZero() ? '' : $line->debit_amount->format() }}</td>
                         <td class="text-right tabular-nums">{{ $line->credit_amount->isZero() ? '' : $line->credit_amount->format() }}</td>
