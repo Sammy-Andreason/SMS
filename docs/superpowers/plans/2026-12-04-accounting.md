@@ -57,7 +57,7 @@ Each conflict found while writing this plan, and how the plan resolves it. Each 
 | M5 | The approvals inbox (E5) covers Fees, Payables and Ledger documents; it cannot live in Payables. `ApprovalRegistry` was deleted in the fees plan's A5 follow-up for E5 to re-add. | Platform owns it. Manifest field `approvals: list<class-string<Platform\Approvals\Contracts\ApprovalQueue>>`; a queue has `key()`, `label()`, `permission()`, `count(): int` (waiting for this user, never their own) and `url()` (the module's own page, where the document and its photo are shown and decided). `/approvals` lists the queues the user may decide, with counts; the shell shows the total. Fees' three tabs stay where they are and register as queues. |
 | M6 | §3.15 gives "the petty cash count was entered and agrees" to Banking, the count has no table, and the petty cash screen is Payables'. A top-up "is a transfer in Banking", which E4 cannot import and which is built later. | The count is Payables': `cash_counts` (E4) and Payables' close check. The top-up is a link (`Route::has('banking.transfers.create')` and the module on) that opens Banking's transfer form with the float account and the top-up amount filled; until F1 the screen says a top-up needs Banking. |
 | M7 | "A voucher cannot overdraw the float" needs two vouchers serialised, and the float's `ledger_accounts` row must not be write-locked by a transaction that posts. | An advisory lock per float account (`PayablesLocks::pettyCash`), then the balance read through a new `AccountTotals::balance(string $accountId, ?CarbonImmutable $asOf = null): Money`. Only vouchers are guarded; a Banking transfer out of petty cash is the accountant's own act and is not refused. |
-| M8 | `bills` and manual journal drafts are "Draft until approved, then Fact", but a model has one `Classified` class, and draft lines must be replaceable under "no delete". | As `fee_refunds` (fees plan N4): `bills` is Master, approvable, with `freezeRows(..., changeable: ['status'], when: "old.status in ('approved','void')", exitTo: ['status' => ['void']])`. `bill_lines` are deleted and rewritten by `SaveBill` only while the bill is `draft` or `rejected`; a trigger (`Payables\Queries\Schema\BillTriggers`) refuses any insert, update or delete of a line once the bill is submitted. Deleting a draft's lines is not a deletion of a record: the bill itself is never deleted, only voided or left rejected. `journal_drafts` follows the same shape. |
+| M8 | `bills` and manual journal drafts are "Draft until approved, then Fact", but a model has one `Classified` class, and draft lines must be replaceable under "no delete". | As `fee_refunds` (fees plan N4): `bills` is Master, approvable, with `freezeRows(..., changeable: ['status'], when: "old.status in ('approved','rejected','void')", exitTo: ['status' => ['void']])`. `bill_lines` are deleted and rewritten by `SaveBill` only while the bill is `draft`; a trigger (`Payables\Queries\Schema\BillTriggers`) refuses any insert, update or delete of a line once the bill is submitted. Deleting a draft's lines is not a deletion of a record: the bill itself is never deleted. **A rejected document is final**: `approvable()`'s `{table}_decided` trigger freezes the approval columns and the decided columns once a decision is written, so a rejected row cannot be resubmitted. Each rejected bill, journal draft and budget offers "Copy to a new draft" (a new row with the same lines and, for a bill, the same photo file). `journal_drafts` and `budgets` follow the same shape. |
 | M9 | A bill at or below the limit is "approved at once under the submitter's name", the first use of `ApprovalRule`'s threshold; the fees plan's Phase A review carried "the threshold setting must declare a permission, and a maker who moved the limit must not gain by it". | `SubmitBill` asks `ApprovalGuard::needsApproval()`. The setting `payables.bill.approval_limit` is editable only with `settings.money.manage` (principal and school admin; the accountant does not hold it, D33). As a second guard, a bill whose submitter is the user who last changed the limit always waits for approval (read from the setting's audit trail). **(check at build)** that the `decision_complete` CHECK accepts `decided_by_user_id = submitted_by_user_id`; the rule "maker never approves" is the guard's, for decisions, and an automatic approval is not a decision. |
 | M10 | `PostingRequest.kind` is `normal` or `opening`; manual journals need `JournalKind::Manual` and must not be postable by another module. | `LedgerPoster` gains an internal `postManual(PostingRequest $request, bool $overrideControl): JournalRef` that is not on the `Poster` contract; only `Ledger\Actions\PostManualJournal` calls it. Other modules cannot reach it (they may use only `Ledger\Contracts`). |
 | M11 | §3.16's opening journal is "entered on its own screen", and the opening check compares the system with "the figures the accountant typed". Two entry points for the same figures would disagree. | One entry point. The accountant types the old books' closing trial balance, every account, into `ledger_opening_figures` (L4). `PostOpeningJournal` posts the lines of every account that is not a control account, balancing to 3900. The control accounts (receivable, advance, payable) are compared with what Fees and Payables posted through their own opening documents. 3900 reads zero exactly when the typed figures balance and every control account agrees. |
@@ -69,7 +69,7 @@ Each conflict found while writing this plan, and how the plan resolves it. Each 
 
 Smaller resolutions:
 - Supplier and bank account numbers use Laravel's `encrypted` cast on a `text` column; `Auditable` already redacts encrypted attributes **(check at build)**. `account_no_last4` is stored beside it for display.
-- `settings.money.manage` is named by the design and by `SettingDefinition`; E1 registers it in the Platform settings manifest with its grants (principal, school admin) if it is not registered yet **(check at build)**, and adds a Money settings page at `/settings/money` listing every setting that declares it.
+- `settings.money.manage` exists (`PermissionRegistry::SETTINGS_MONEY`) but no page uses it yet; E1 adds the Money settings page at `/settings/money`, listing every setting that declares it, and updates `NavigationTest`, which today pins that it gives no entry. L3's setting is saved through `SaveSetting` in its tests until that page exists.
 - Vouchers are numbered per financial year with `Numbering::formatted()`: `payables.voucher.format` (`PV-{FY}-{000000}`), `payables.petty_cash.format` (`PC-{FY}-{000000}`) (D28).
 - The nightly verify's result becomes a banner on the Journals screen in L2 (fees plan B5 carry), read from the audit log's `ledger.verify.failed` and `ledger.verify.passed`.
 - Statement balances are stored as a non-negative amount with a sign column (`credit` or `overdrawn`), as money columns never go negative.
@@ -139,13 +139,7 @@ backend/
 | G6 | Demo books for two schools; the exit checklist; docs | 1.25 |
 | | **Total** | **26** (21 tasks: the design's 19, with E2 and F3 split in two. About five weeks at five days a week. An estimate, not a measurement.) |
 
-Build the tasks in this order. Each one's Interfaces block names what it consumes, and each is buildable on the code as the task before it leaves it. Every task ends with the same five steps, written once here:
-
-- [ ] **Step 1:** write the task's failing tests (the names listed are the minimum; add each refusal the Actions imply, and a screen test per screen: renders for the role, refused without the permission, a tampered locked id).
-- [ ] **Step 2:** run them (`cd backend && composer test -- <the task's test paths>`). Expected: FAIL.
-- [ ] **Step 3:** implement.
-- [ ] **Step 4:** run the four gates: `cd backend && composer test && composer test -- --parallel && composer analyse && vendor/bin/pint --test`. Expected: PASS. Run new migrations on the dev database with `php artisan migrate --database=pgsql_owner`.
-- [ ] **Step 5:** commit with the message the task gives.
+Build the tasks in this order. Each one's Interfaces block names what it consumes, and each is buildable on the code as the task before it leaves it. In every task, Step 1's test names are the minimum: add each refusal the Actions imply, and a screen test per screen (renders for the role, refused without the permission, a tampered locked id).
 
 ---
 
@@ -176,7 +170,11 @@ it('a mapping points only at an account of the right type, and not once it has l
 it('only the accountant may change the chart');
 ```
 
-Commit: `feat(ledger): chart of accounts and mappings screens`.
+- [ ] **Step 1: Write the failing tests** listed above.
+- [ ] **Step 2: Run** `cd backend && composer test -- <this task's test paths>`. Expected: FAIL.
+- [ ] **Step 3: Implement.** Run new migrations on the dev database with `php artisan migrate --database=pgsql_owner`.
+- [ ] **Step 4: Run** the four gates: `cd backend && composer test && composer test -- --parallel && composer analyse && vendor/bin/pint --test`. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(ledger): chart of accounts and mappings screens`.
 
 ---
 
@@ -215,7 +213,11 @@ it('a liability account runs on the credit side');
 
 Mutation scope: `App\Modules\Ledger\Calculation` is already listed; the new class must reach 100%.
 
-Commit: `feat(ledger): journals, general ledger and trial balance with links to source documents`.
+- [ ] **Step 1: Write the failing tests** listed above.
+- [ ] **Step 2: Run** `cd backend && composer test -- <this task's test paths>`. Expected: FAIL.
+- [ ] **Step 3: Implement.** Run new migrations on the dev database with `php artisan migrate --database=pgsql_owner`.
+- [ ] **Step 4: Run** the four gates: `cd backend && composer test && composer test -- --parallel && composer analyse && vendor/bin/pint --test`. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(ledger): journals, general ledger and trial balance with links to source documents`.
 
 ---
 
@@ -229,9 +231,9 @@ Commit: `feat(ledger): journals, general ledger and trial balance with links to 
 **Interfaces:**
 - Consumes: L2; `ApprovalGuard`, `approvable()`; M8, M10.
 - Produces:
-  - `journal_drafts` (Master, Auditable, `Approvable`): `entry_date`, `description`, `total_amount` (money), `status` (`JournalDraftStatus`: draft|submitted|rejected|posted), `override_reason null`, `posted_by_user_id null`, `posted_at null`, `$table->approvable(decides: ['entry_date', 'total_amount'])`, `freezeRows(changeable: ['status'], when: "old.status = 'posted'")` (a posted draft is frozen whole). `journal_draft_lines` (Draft): `journal_draft_id`, `line_no`, `account_id` (tenantForeign), `debit_amount`, `credit_amount` (CHECK one side), `party_kind null`, `party_id null`, `memo null`; `DraftTriggers` refuses a line change unless the draft is `draft` or `rejected`.
+  - `journal_drafts` (Master, Auditable, `Approvable`): `entry_date`, `description`, `total_amount` (money), `status` (`JournalDraftStatus`: draft|submitted|approved|rejected|posted), `override_reason null`, `posted_by_user_id null`, `posted_at null`, `$table->approvable(decides: ['entry_date', 'total_amount'])`, `freezeRows(changeable: ['status'], when: "old.status = 'posted'")` (a posted draft is frozen whole). `journal_draft_lines` (Draft): `journal_draft_id`, `line_no`, `account_id` (tenantForeign), `debit_amount`, `credit_amount` (CHECK one side), `party_kind null`, `party_id null`, `memo null`; `DraftTriggers` refuses a line change unless the draft is `draft`. A rejected draft is final; `SaveJournalDraft` with `$copyOf` starts a new one from it.
   - Setting `ledger.manual_journal.needs_approval` (bool, default off, permission `settings.money.manage`) (D42).
-  - `SaveJournalDraft::handle(?JournalDraft $draft, CarbonImmutable $entryDate, string $description, list<array{account_id, side: Side, amount: Money, party: ?PartyRef, memo: ?string}> $lines, ?string $overrideReason): JournalDraft` (`ledger.journal.post`): saves an unbalanced draft too (it is work in progress); at least one line.
+  - `SaveJournalDraft::handle(?JournalDraft $draft, CarbonImmutable $entryDate, string $description, list<array{account_id, side: Side, amount: Money, party: ?PartyRef, memo: ?string}> $lines, ?string $overrideReason, ?JournalDraft $copyOf = null): JournalDraft` (`ledger.journal.post`): saves an unbalanced draft too (it is work in progress); at least one line.
   - `PostManualJournal::handle(JournalDraft $draft): JournalRef` (`ledger.journal.post`): locks the draft; refuses unless balanced with two lines or more (`form|ledger.manual.unbalanced`), unless every account is postable and live, and, when a line is on a control account (`is_control`), unless the user holds `ledger.control.override` and the draft has an override reason (`form|ledger.manual.control_account`); a control line needs its party. With the approval setting on, refuses a draft not approved. Posts `('ledger.manual', draft id, 'posted')` through `LedgerPoster::postManual` as `JournalKind::Manual`; audits `ledger.journal.posted`, and `ledger.control.overridden` with the reason when used. Money accounts are allowed (§3.11).
   - `ReverseJournal::handle(string $journalId, string $reason): JournalRef` (`ledger.journal.post`): only a `manual` journal here (L4 adds `opening`); another kind is refused in words (`journal|ledger.reverse.by_document`: "void the document it came from"). Dated the original's day while open, else today. Event `reversed`; audit `ledger.journal.reversed`. A reversal of a journal that overrode a control account needs `ledger.control.override` again.
   - `SubmitJournalDraft`, `ApproveJournalDraft`, `RejectJournalDraft` (rule: permission `ledger.control.override`, maker never), used only while the setting is on.
@@ -252,7 +254,11 @@ it('a manual journal dated in a closed month is refused');
 
 Defaults built: D42.
 
-Commit: `feat(ledger): manual journals with reversal, control override and optional approval`.
+- [ ] **Step 1: Write the failing tests** listed above.
+- [ ] **Step 2: Run** `cd backend && composer test -- <this task's test paths>`. Expected: FAIL.
+- [ ] **Step 3: Implement.** Run new migrations on the dev database with `php artisan migrate --database=pgsql_owner`.
+- [ ] **Step 4: Run** the four gates: `cd backend && composer test && composer test -- --parallel && composer analyse && vendor/bin/pint --test`. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(ledger): manual journals with reversal, control override and optional approval`.
 
 ---
 
@@ -290,7 +296,11 @@ it('typed receivable 50,000 against students opening 42,000 shows 8,000 still to
 
 Defaults built: D46.
 
-Commit: `feat(ledger): opening figures, the opening journal and the opening check`.
+- [ ] **Step 1: Write the failing tests** listed above.
+- [ ] **Step 2: Run** `cd backend && composer test -- <this task's test paths>`. Expected: FAIL.
+- [ ] **Step 3: Implement.** Run new migrations on the dev database with `php artisan migrate --database=pgsql_owner`.
+- [ ] **Step 4: Run** the four gates: `cd backend && composer test && composer test -- --parallel && composer analyse && vendor/bin/pint --test`. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(ledger): opening figures, the opening journal and the opening check`.
 
 ---
 
@@ -327,14 +337,18 @@ it('the accountant cannot change the approval limit; the principal can');
 
 Defaults built: D40, D41 (as settings).
 
-Commit: `feat(payables): the module, suppliers and the money settings page`.
+- [ ] **Step 1: Write the failing tests** listed above.
+- [ ] **Step 2: Run** `cd backend && composer test -- <this task's test paths>`. Expected: FAIL.
+- [ ] **Step 3: Implement.** Run new migrations on the dev database with `php artisan migrate --database=pgsql_owner`.
+- [ ] **Step 4: Run** the four gates: `cd backend && composer test && composer test -- --parallel && composer analyse && vendor/bin/pint --test`. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(payables): the module, suppliers and the money settings page`.
 
 ---
 
 ### Task E2a: bills: draft, lines, photo, submit, approve, reject; P11
 
 **Files:**
-- Create in `app/Modules/Payables/`: `BillStatus.php`, `Models/{Bill,BillLine}.php` + factories, `Actions/{SaveBill,SubmitBill,ApproveBill,RejectBill}.php`, `Actions/Concerns/DecidesBills.php`, `Posting/BillApproved.php`, `Queries/Schema/BillTriggers.php`, `Queries/{BillReads,BillApprovals}.php`, `Calculation/BillOwed.php`, `Livewire/Bills/{Index,Form,Show}.php`, `Livewire/Approvals/Bills.php` + views, migrations.
+- Create in `app/Modules/Payables/`: `BillStatus.php`, `Models/{Bill,BillLine}.php` + factories, `Actions/{SaveBill,CopyBill,SubmitBill,ApproveBill,RejectBill}.php`, `Actions/Concerns/DecidesBills.php`, `Posting/BillApproved.php`, `Queries/Schema/BillTriggers.php`, `Queries/{BillReads,BillApprovals}.php`, `Calculation/BillOwed.php`, `Livewire/Bills/{Index,Form,Show}.php`, `Livewire/Approvals/Bills.php` + views, migrations.
 - Modify: `PayablesAccountUsage`, `Suppliers\Index` (Owed), `tests/Support/Money/Operations.php`, `MutationScope` (+ `App\Modules\Payables\Posting`, `App\Modules\Payables\Calculation`).
 - Create: `tests/Support/Bills.php` (helpers).
 - Test: `tests/Modules/Payables/{BillsTest,BillInvariantsTest,BillScreensTest}.php`, `tests/Modules/Payables/Posting/BillApprovedTest.php`.
@@ -342,11 +356,11 @@ Commit: `feat(payables): the module, suppliers and the money settings page`.
 **Interfaces:**
 - Consumes: E1; `FileStore::putUpload($file, 'payables')`, `x-ui::field.upload`; `approvable()`, `ApprovalGuard`, `ApprovalRule('payables.bill.approve', 'payables.bill.approval_limit')`; `linesSumTo`; M8, M9.
 - Produces:
-  - `bills` (Master, Auditable, `Approvable`): `supplier_id`, `supplier_bill_no null`, `bill_date`, `due_on`, `description`, `total_amount` (money, positive), `photo_file_id null` (tenantForeign `files`), `status` (`BillStatus`: draft|submitted|approved|rejected|void), `entry_date null`, `is_opening bool default false` (E2b), `$table->approvable(decides: ['supplier_id', 'total_amount'])`, the three void columns. `uniqueWhere('bills_supplier_bill_no_once', ['school_id', 'supplier_id', 'supplier_bill_no'], "status <> 'void' and supplier_bill_no is not null")`. CHECKs: `due_not_before_bill`, `entry_when_approved` (`entry_date` set exactly when approved or voided after approval), `void_complete`, `status_as_decided`. `freezeRows(settableOnce: [void columns], changeable: ['status'], when: "old.status in ('approved','void')", exitTo: ['status' => ['void']])`.
-  - `bill_lines`: `bill_id`, `line_no`, `expense_account_id` (tenantForeign `ledger_accounts`), `description`, `amount` (money, positive); `linesSumTo('bill_id', 'bills', 'total_amount', ['amount'])` deferred as `bill_lines_sum`; `BillTriggers::linesOfOpenBill()` refuses a line insert, update or delete unless the bill is `draft` or `rejected`.
-  - `SaveBill::handle(?Bill $bill, string $supplierId, ?string $supplierBillNo, CarbonImmutable $billDate, ?CarbonImmutable $dueOn, string $description, list<array{expense_account_id, description, amount: Money}> $lines, ?UploadedFile $photo): Bill` (`payables.bill.manage`): draft or rejected only; `due_on` defaults to the bill date plus the supplier's terms; `total_amount` is the lines' sum; lines replaced; expense accounts checked `isPostable(…, Expense)` (an asset account is also allowed, for equipment: type asset, not money, not control); a duplicate supplier bill number answers `supplier_bill_no|payables.bill.duplicate_number` with the first bill.
+  - `bills` (Master, Auditable, `Approvable`): `supplier_id`, `supplier_bill_no null`, `bill_date`, `due_on`, `description`, `total_amount` (money, positive), `photo_file_id null` (tenantForeign `files`), `status` (`BillStatus`: draft|submitted|approved|rejected|void), `entry_date null`, `is_opening bool default false` (E2b), `$table->approvable(decides: ['supplier_id', 'total_amount'])`, the three void columns. `uniqueWhere('bills_supplier_bill_no_once', ['school_id', 'supplier_id', 'supplier_bill_no'], "status not in ('void','rejected') and supplier_bill_no is not null")`. CHECKs: `due_not_before_bill`, `entry_when_approved` (`entry_date` set exactly when approved or voided after approval), `void_complete`, `status_as_decided`. `freezeRows(settableOnce: [void columns], changeable: ['status'], when: "old.status in ('approved','rejected','void')", exitTo: ['status' => ['void']])` (only an approved bill exits to void).
+  - `bill_lines`: `bill_id`, `line_no`, `expense_account_id` (tenantForeign `ledger_accounts`), `description`, `amount` (money, positive); `linesSumTo('bill_id', 'bills', 'total_amount', ['amount'])` deferred as `bill_lines_sum`; `BillTriggers::linesOfOpenBill()` refuses a line insert, update or delete unless the bill is `draft`.
+  - `SaveBill::handle(?Bill $bill, string $supplierId, ?string $supplierBillNo, CarbonImmutable $billDate, ?CarbonImmutable $dueOn, string $description, list<array{expense_account_id, description, amount: Money}> $lines, ?UploadedFile $photo): Bill` (`payables.bill.manage`): a draft only; `CopyBill::handle(Bill $rejected): Bill` makes a new draft from a rejected one; `due_on` defaults to the bill date plus the supplier's terms; `total_amount` is the lines' sum; lines replaced; expense accounts checked `isPostable(…, Expense)` (an asset account is also allowed, for equipment: type asset, not money, not control); a duplicate supplier bill number answers `supplier_bill_no|payables.bill.duplicate_number` with the first bill.
   - `SubmitBill::handle(Bill $bill): Bill` (`payables.bill.manage`): takes the settings lock, the supplier, the bill; refuses without a photo while `payables.bill.photo_required` is on (`photo|payables.bill.photo_required`), an archived supplier, no lines, a bill date in the future. Then `needsApproval()` (and M9's second guard): above the limit, or the submitter last changed the limit, the bill becomes `submitted` (audit `payables.bill.submitted`); otherwise it is approved at once under the submitter's name, exactly as `ApproveBill` does.
-  - `ApproveBill::handle(Bill $bill): Bill` and `RejectBill::handle(Bill $bill, string $reason): Bill` (`payables.bill.approve` through `ApprovalGuard`; maker never). Approval (shared `DecidesBills::approve`): `entry_date` = the bill date while its month is open, else today (a bill dated in a closed month posts today; the bill date is kept for ageing); `Periods::lockOpen`; `Poster::post(BillApproved::request(…))`; status `approved`; audit `payables.bill.approved`. A rejected bill is editable again and may be resubmitted.
+  - `ApproveBill::handle(Bill $bill): Bill` and `RejectBill::handle(Bill $bill, string $reason): Bill` (`payables.bill.approve` through `ApprovalGuard`; maker never). Approval (shared `DecidesBills::approve`): `entry_date` = the bill date while its month is open, else today (a bill dated in a closed month posts today; the bill date is kept for ageing); `Periods::lockOpen`; `Poster::post(BillApproved::request(…))`; status `approved`; audit `payables.bill.approved`. A rejected bill is final (M8); the screen offers Copy to a new draft.
   - `Posting\BillApproved` (P11): `SOURCE_TYPE = 'payables.bill'`, `EVENT = 'approved'`, `PAYABLE = 'payables.payable'`. `request(string $billId, string $supplierId, list<array{account_id, amount: Money}> $lines, CarbonImmutable $entryDate, string $description): PostingRequest`: debit each line's account, credit `payables.payable` for the total with `PartyRef(PartyKind::Supplier, $supplierId)`. Lines on the same account are merged.
   - `BillOwed::of(Money $total, Money $allocated): Money`; `BillReads::owed(list<string> $billIds): array<string, Money>` (total less allocations of unvoided payments; nothing is allocated until E3), `::owedBySupplier(): array<string, Money>`.
   - Routes, `module:payables`: `/payables/bills` (`can:payables.bill.manage`: by status, supplier, due date; owed), `/payables/bills/new`, `/{bill}/edit`, `/{bill}` (the bill, its photo through a signed link, its journal link); `/payables/approvals` (`can:payables.bill.approve`: the bill with its photo, Approve, Reject with a reason).
@@ -364,7 +378,7 @@ it('the maker cannot approve their own bill');
 it('a submitter who changed the limit does not get an automatic approval');
 it('the same supplier bill number twice is refused with the first bill');
 it('a bill dated in a closed month posts on today and keeps its bill date');
-it('a rejected bill can be corrected and submitted again');
+it('a rejected bill cannot be changed, and copies to a new draft with its lines and photo');
 it('approving twice at once approves once');                     // two connections
 // Posting/BillApprovedTest
 it('P11: a bill of Nu. 12,500 for stationery 4,500 and repairs 8,000 debits both expenses and credits accounts payable for the supplier');
@@ -372,7 +386,11 @@ it('P11: a bill of Nu. 12,500 for stationery 4,500 and repairs 8,000 debits both
 
 Defaults built: D37 (expense when the bill is approved), D38 (the full amount, no tax line), D40.
 
-Commit: `feat(payables): supplier bills with photo, approval above the limit and posting on approval`.
+- [ ] **Step 1: Write the failing tests** listed above.
+- [ ] **Step 2: Run** `cd backend && composer test -- <this task's test paths>`. Expected: FAIL.
+- [ ] **Step 3: Implement.** Run new migrations on the dev database with `php artisan migrate --database=pgsql_owner`.
+- [ ] **Step 4: Run** the four gates: `cd backend && composer test && composer test -- --parallel && composer analyse && vendor/bin/pint --test`. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(payables): supplier bills with photo, approval above the limit and posting on approval`.
 
 ---
 
@@ -387,7 +405,7 @@ Commit: `feat(payables): supplier bills with photo, approval above the limit and
 - Consumes: E2a; `PartyBalances::balances('payables.payable', PartyKind::Supplier)`, `SubledgerChecks`, `CloseChecks`, `BooksSetup::switchOverDate()`, `SourceJournals::counts`.
 - Produces:
   - `VoidBill::handle(Bill $bill, string $reason): Bill` (`payables.bill.approve` for an approved bill; `payables.bill.manage` withdraws its own `submitted` one, which posts nothing): refused while an unvoided payment is allocated to it (`bill|payables.bill.void.paid`); reverses the `approved` journal under `voided`; audit `payables.bill.voided`.
-  - `RecordOpeningBill::handle(string $supplierId, ?string $supplierBillNo, CarbonImmutable $billDate, CarbonImmutable $dueOn, Money $amount, string $description, ?string $id = null): Bill` (`payables.bill.manage`): a bill with `is_opening = true`, no lines (CHECK `bill_lines_sum` applies where not opening; an opening bill has none), no photo needed, approved at once, `entry_date` the switch-over date, bill date before it. Refused once the switch-over month is closed. Posts `Posting\OpeningBill` (P12): debit `ledger.opening_equity`, credit `payables.payable` (supplier), `PostingKind::Opening`, source `('payables.bill', id, 'approved')`.
+  - `RecordOpeningBill::handle(string $supplierId, ?string $supplierBillNo, CarbonImmutable $billDate, CarbonImmutable $dueOn, Money $amount, string $description, ?string $id = null): Bill` (`payables.bill.manage`): a bill with `is_opening = true` and exactly one line, on the Opening balance equity account (`ChartAccounts::idForMapping('ledger.opening_equity')`), so `bill_lines_sum` holds unchanged; `BillTriggers` allows a line on that account only for an opening bill. No photo needed, approved at once, `entry_date` the switch-over date, bill date before it. Refused once the switch-over month is closed. Posts `Posting\OpeningBill` (P12): debit `ledger.opening_equity`, credit `payables.payable` (supplier), `PostingKind::Opening`, source `('payables.bill', id, 'approved')`.
   - `PayablesSubledgerChecks` (name `payables.owed_per_supplier`): for every supplier, the ledger balance on `payables.payable` equals the sum owed on its approved, unvoided bills; both directions. Skipped while Payables is off.
   - `PayablesCloseChecks` (name `payables.bills_waiting`, warning): no bill dated in the month is `draft` or `submitted`.
   - `LedgerChecker`: every approved bill has exactly one `approved` journal, a voided one its `voided` reversal, and every `payables.*` journal its document.
@@ -409,14 +427,18 @@ it('P12: an unpaid bill of Nu. 30,000 at switch-over debits opening equity and c
 
 Defaults built: D46 (supplier side).
 
-Commit: `feat(payables): void a bill, opening bills, and accounts payable tied per supplier`.
+- [ ] **Step 1: Write the failing tests** listed above.
+- [ ] **Step 2: Run** `cd backend && composer test -- <this task's test paths>`. Expected: FAIL.
+- [ ] **Step 3: Implement.** Run new migrations on the dev database with `php artisan migrate --database=pgsql_owner`.
+- [ ] **Step 4: Run** the four gates: `cd backend && composer test && composer test -- --parallel && composer analyse && vendor/bin/pint --test`. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(payables): void a bill, opening bills, and accounts payable tied per supplier`.
 
 ---
 
 ### Task E3: bill payments, tax deducted, voucher, void; P13
 
 **Files:**
-- Create in `app/Modules/Payables/`: `PayMethod.php`, `Models/{BillPayment,BillPaymentAllocation}.php` + factories, `Actions/{PayBills,VoidBillPayment}.php`, `Posting/BillPaymentRecorded.php`, `Documents/VoucherPdf.php` + view, `Jobs/RenderVoucherJob.php`, `Ledger/PayablesSourceReferences.php`, `Livewire/Payments/{Pay,Index,Show}.php` + views, migrations; `BillTriggers::withinBill()`.
+- Create in `app/Modules/Payables/`: `PayMethod.php`, `Models/{BillPayment,BillPaymentAllocation}.php` + factories, `Actions/{PayBills,VoidBillPayment}.php`, `Posting/BillPaymentRecorded.php`, `Documents/VoucherPdf.php` + view, `Jobs/RenderVoucherJob.php`, `Livewire/Payments/{Pay,Index,Show}.php` + views, migrations; `BillTriggers::withinBill()`.
 - Modify: `BillReads` (allocations), `PayablesSubledgerChecks`, `PayablesAccountUsage`, `PayablesSourceLink`, `tests/Support/Money/Operations.php`.
 - Test: `tests/Modules/Payables/{PayBillsTest,PayBillsInvariantsTest,PayBillsRaceTest,PayScreensTest}.php`, `tests/Modules/Payables/Posting/BillPaymentRecordedTest.php`.
 
@@ -428,9 +450,7 @@ Commit: `feat(payables): void a bill, opening bills, and accounts payable tied p
   - `PayBills::handle(string $id, string $supplierId, array<string, Money> $billAmounts, PayMethod $method, string $paidFromAccountId, ?string $reference, CarbonImmutable $paidOn, Money $withheld, bool $postToday = false): BillPayment` (`payables.bill.pay`): FormId replay first; locks in order; each amount at most the bill's owed, re-read under the lock (`bills|payables.payment.over_owed`); the account by method; paid day not in the future, not before the latest approval entry date among the bills; closed month refused unless `$postToday`; voucher number, then `Poster::post`. `amount` = the amounts' sum less `$withheld`; `$withheld` below the sum. Audit `payables.bill_payment.recorded`. After commit renders the voucher (`VoucherPdf`: school, voucher number, supplier, bills paid, method and reference, tax deducted, amount in figures and words, who recorded) and stores it; on failure `RenderVoucherJob`.
   - `Posting\BillPaymentRecorded` (P13): `SOURCE_TYPE = 'payables.bill_payment'`, `EVENT = 'recorded'`, `TAX_WITHHELD = 'payables.tax_withheld'`. `request(string $paymentId, string $supplierId, Money $amount, Money $withheld, string $paidFromAccountId, CarbonImmutable $entryDate, string $description): PostingRequest`: debit `payables.payable` (supplier) for amount plus withheld; credit the money account for amount (one line, the line a statement matches); credit `payables.tax_withheld` for withheld when positive.
   - `VoidBillPayment::handle(BillPayment $p, string $reason): BillPayment` (`payables.bill.pay` on the school day it was recorded, `payables.bill.approve` after, as D20 rules for fee payments): reverses under `voided`; the allocations stop counting (their payment is voided), so the bills are owed again. Audit `payables.bill_payment.voided`.
-  - `PayablesSourceReferences` (tag `ledger.source_references`): `payables.bill_payment` to `reference_key`. Until F3a adds the contract this file waits: create it in F3a if `SourceReferences` does not exist yet, and say so in the report.
-  - Routes, `module:payables`, `can:payables.bill.pay`: `/payables/pay` (`payables.pay`: pick a supplier, its bills with owed and due dates and a tick and amount each, method, account, reference, tax deducted, date; Save and print; reads `amount`, `date`, `reference` query defaults for M4), `/payables/payments`, `/payables/payments/{payment}` (the voucher; Void).
-  - Manifest `bankLineLinks`: `payables.pay`, direction `money_out`.
+  - Routes, `module:payables`, `can:payables.bill.pay`: `/payables/pay` (`payables.pay`: pick a supplier, its bills with owed and due dates and a tick and amount each, method, account, reference, tax deducted, date; Save and print), `/payables/payments`, `/payables/payments/{payment}` (the voucher; Void).
   - Harness operations: `pay bills` (one and several of a supplier, part payment, with tax deducted), `void a bill payment`, replay.
 
 **Tests:**
@@ -454,7 +474,11 @@ it('P13: with nothing deducted there is no tax line');
 
 Defaults built: D39 (an amount typed, no rate held), D28 (`PV-`).
 
-Commit: `feat(payables): pay bills by transfer, cheque or cash, with tax deducted and a voucher`.
+- [ ] **Step 1: Write the failing tests** listed above.
+- [ ] **Step 2: Run** `cd backend && composer test -- <this task's test paths>`. Expected: FAIL.
+- [ ] **Step 3: Implement.** Run new migrations on the dev database with `php artisan migrate --database=pgsql_owner`.
+- [ ] **Step 4: Run** the four gates: `cd backend && composer test && composer test -- --parallel && composer analyse && vendor/bin/pint --test`. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(payables): pay bills by transfer, cheque or cash, with tax deducted and a voucher`.
 
 ---
 
@@ -475,7 +499,7 @@ Commit: `feat(payables): pay bills by transfer, cheque or cash, with tax deducte
   - `Posting\PettyCashSpent` (P14): `SOURCE_TYPE = 'payables.petty_cash_voucher'`, `EVENT = 'recorded'`; debit the expense account, credit the petty cash account.
   - `VoidPettyCashVoucher::handle(PettyCashVoucher $v, string $reason)` (same day `payables.pettycash.spend`, later `payables.bill.approve`).
   - `RecordCashCount::handle(string $moneyAccountId, CarbonImmutable $countedOn, Money $counted, ?string $note): CashCount` (`payables.pettycash.spend`).
-  - `PayablesCloseChecks` adds `payables.petty_cash_counted` (warning): each petty cash account has a count dated the month's last day (or later within five days, counted "as of" by its `ledger_amount`) whose `counted_amount` equals `ledger_amount`.
+  - `PayablesCloseChecks` adds `payables.petty_cash_counted` (warning): each petty cash account has a count dated the month's last day whose `counted_amount` equals the float's ledger balance as of that day, worked out when the check runs (`ledger_amount` on the row is only what the screen showed at the count).
   - Routes, `module:payables`, `can:payables.pettycash.spend`: `/payables/petty-cash` (`payables.petty_cash`: the float's balance, the float level and what a top-up would be, the vouchers with a running balance, the last count; "Top up" link per M6), `/payables/petty-cash/voucher`, `/payables/petty-cash/count`.
   - Harness operations: `spend petty cash`, `void a petty cash voucher`.
 
@@ -495,7 +519,11 @@ it('P14: Nu. 850 of stationery from petty cash debits stationery and credits pet
 
 Defaults built: D41, D28 (`PC-`).
 
-Commit: `feat(payables): petty cash vouchers against the float, and the month-end cash count`.
+- [ ] **Step 1: Write the failing tests** listed above.
+- [ ] **Step 2: Run** `cd backend && composer test -- <this task's test paths>`. Expected: FAIL.
+- [ ] **Step 3: Implement.** Run new migrations on the dev database with `php artisan migrate --database=pgsql_owner`.
+- [ ] **Step 4: Run** the four gates: `cd backend && composer test && composer test -- --parallel && composer analyse && vendor/bin/pint --test`. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(payables): petty cash vouchers against the float, and the month-end cash count`.
 
 ---
 
@@ -528,7 +556,11 @@ it('the petty cash book ends at the float\'s ledger balance');
 it('every approvable model belongs to one inbox queue');
 ```
 
-Commit: `feat(payables): payables reports, and one approvals inbox for every module`.
+- [ ] **Step 1: Write the failing tests** listed above.
+- [ ] **Step 2: Run** `cd backend && composer test -- <this task's test paths>`. Expected: FAIL.
+- [ ] **Step 3: Implement.** Run new migrations on the dev database with `php artisan migrate --database=pgsql_owner`.
+- [ ] **Step 4: Run** the four gates: `cd backend && composer test && composer test -- --parallel && composer analyse && vendor/bin/pint --test`. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(payables): payables reports, and one approvals inbox for every module`.
 
 ---
 
@@ -537,7 +569,7 @@ Commit: `feat(payables): payables reports, and one approvals inbox for every mod
 ### Task F1: Banking module, bank details, transfers, bank adjustments; P15 to P17
 
 **Files:**
-- Create `app/Modules/Banking/`: `module.php`, `BankingServiceProvider.php`, `BankingPermission.php`, `AdjustmentDirection.php`, `Models/{BankAccount,MoneyTransfer,BankAdjustment}.php` + factories, `Actions/{SwitchBankingOn,EnsureBankAccounts,SaveBankAccount,RecordTransfer,VoidTransfer,RecordBankAdjustment,VoidBankAdjustment}.php`, `Posting/{TransferRecorded,BankAdjustmentRecorded}.php`, `Support/BankingReady.php`, `Ledger/{BankingAccountUsage,BankingSourceLink}.php`, `Livewire/{Start,Accounts/Index,Accounts/Form,Transfers/Index,Transfers/Form,Adjustments/Form}.php` + views, `Routes/web.php`, migrations.
+- Create `app/Modules/Banking/`: `module.php`, `BankingServiceProvider.php`, `BankingPermission.php`, `AdjustmentDirection.php`, `Models/{BankAccount,MoneyTransfer,BankAdjustment}.php` + factories, `Actions/{SwitchBankingOn,EnsureBankAccounts,SaveBankAccount,RecordTransfer,VoidTransfer,RecordBankAdjustment,VoidBankAdjustment}.php`, `Posting/{TransferRecorded,BankAdjustmentRecorded}.php`, `Support/BankingReady.php`, `Ledger/{BankingAccountUsage,BankingSourceLink}.php`, `Livewire/{Start,Accounts/Index,Accounts/Form,Transfers/Index,Transfers/Form,Adjustments/Index,Adjustments/Form}.php` + views, `Routes/web.php`, migrations.
 - Modify: module list, `ArchitectureRules`, `MutationScope` (+ `App\Modules\Banking\Posting`), `tests/Support/Money/Operations.php`.
 - Test: `tests/Modules/Banking/{BankAccountsTest,TransfersTest,BankAdjustmentsTest,BankingScreensTest}.php`, `tests/Modules/Banking/Posting/{TransferRecordedTest,BankAdjustmentRecordedTest}.php`.
 
@@ -551,7 +583,7 @@ Commit: `feat(payables): payables reports, and one approvals inbox for every mod
   - `RecordTransfer::handle(string $id, string $fromAccountId, string $toAccountId, CarbonImmutable $transferredOn, Money $amount, ?string $reference, string $description, bool $postToday = false): MoneyTransfer` (`banking.transfer.create`): both money accounts of any kind (bank to bank, cash banked, petty cash top-up), different (`to_account|banking.transfer.same_account`). `VoidTransfer::handle(MoneyTransfer $t, string $reason)`. Audits `banking.transfer.recorded|voided`.
   - `RecordBankAdjustment::handle(string $id, string $bankAccountId, CarbonImmutable $entryDate, AdjustmentDirection $direction, ?string $counterAccountId, Money $amount, string $description): BankAdjustment` (`banking.transfer.create`): the counter account defaults to `banking.charges` (money out) or `banking.interest` (money in); a chosen one must be postable, not money, not control. `VoidBankAdjustment`.
   - `Posting\TransferRecorded` (P15): `'banking.transfer'`, `'recorded'`; debit the receiving account, credit the paying account. `Posting\BankAdjustmentRecorded` (P16, P17): `'banking.adjustment'`, `'recorded'`; money out: debit the counter, credit the bank; money in: debit the bank, credit the counter.
-  - Routes, `module:banking`: `/banking/start`; `/banking/accounts`, `/{account}/edit` (`can:banking.account.manage`: details and, from F2, the statement format); `/banking/transfers`, `/banking/transfers/new` (`banking.transfers.create`; reads `from`, `to`, `amount`, `date`, `reference` query defaults), `/banking/adjustments/new` (`can:banking.transfer.create`).
+  - Routes, `module:banking`: `/banking/start`; `/banking/accounts`, `/{account}/edit` (`can:banking.account.manage`: details and, from F2, the statement format); `/banking/transfers`, `/banking/transfers/new` (`banking.transfers.create`; reads `from`, `to`, `amount`, `date`, `reference` query defaults), `/banking/adjustments` (the list, with Void) and `/banking/adjustments/new` (`can:banking.transfer.create`). `BankingSourceLink`: `banking.transfer` and `banking.adjustment` to their lists, filtered to the document.
   - Harness operations: `transfer money`, `void a transfer`, `record a bank adjustment` (both directions), `void a bank adjustment`.
 
 **Tests:**
@@ -572,21 +604,27 @@ it('P17: interest of Nu. 1,200 debits the bank and credits bank interest');
 
 Defaults built: D44 (accounts).
 
-Commit: `feat(banking): the module, bank details, transfers and bank adjustments`.
+- [ ] **Step 1: Write the failing tests** listed above.
+- [ ] **Step 2: Run** `cd backend && composer test -- <this task's test paths>`. Expected: FAIL.
+- [ ] **Step 3: Implement.** Run new migrations on the dev database with `php artisan migrate --database=pgsql_owner`.
+- [ ] **Step 4: Run** the four gates: `cd backend && composer test && composer test -- --parallel && composer analyse && vendor/bin/pint --test`. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(banking): the module, bank details, transfers and bank adjustments`.
 
 ---
 
 ### Task F2: statement import
 
 **Files:**
+- Create: `app/Platform/Support/ReferenceKey.php`, `tests/Platform/Support/ReferenceKeyTest.php`.
 - Create in `app/Modules/Banking/`: `Parsers/{StatementParser,ParserRegistry,MappedParser,ParsedStatement,ParsedLine,StatementRefused}.php`, `Calculation/{LineHash,StatementBalance}.php`, `BalanceSign.php`, `Models/{BankStatement,BankStatementLine}.php` + factories, `Actions/{SaveStatementFormat,ImportStatement}.php`, `Jobs/ImportBankStatementJob.php`, `Livewire/Statements/{Index,Import,Show}.php`, `Livewire/Accounts/Format.php` + views, migrations.
 - Create: `tests/Fixtures/statements/{plain.csv,plain.xlsx,overlap.csv,bad-balance.csv,wrong-columns.csv,formula.xlsx,empty.csv,same-day-twins.csv}`, `tests/Support/BankStatements.php`.
 - Modify: `MutationScope` (+ `App\Modules\Banking\Calculation`).
 - Test: `tests/Modules/Banking/{StatementImportTest,StatementScreensTest}.php`, `tests/Modules/Banking/Parsers/MappedParserTest.php`, `tests/Modules/Banking/Calculation/{LineHashTest,StatementBalanceTest}.php`.
 
 **Interfaces:**
-- Consumes: F1; `FileStore::putUpload($file, 'banking')`; the sheet reading of People's and Fees' imports (`XlsxCells`: a formula cell is read as its saved result, or refused with none); `ReferenceKey` arrives in F3a, so this task stores `reference` only and F3a fills `reference_key` (nullable now).
+- Consumes: F1; `FileStore::putUpload($file, 'banking')`; the sheet reading of People's and Fees' imports (`XlsxCells`: a formula cell is read as its saved result, or refused with none).
 - Produces:
+  - `Platform\Support\ReferenceKey::of(?string $text): ?string` (trim, upper-case, remove spaces and dashes; empty is null), created here; Fees' own normaliser delegates to it and must give identical results on its existing tests. Each imported line stores `reference_key = ReferenceKey::of($reference)`.
   - `interface StatementParser { public function key(): string; public function parse(string $path, string $mime, array $options): ParsedStatement; }`; `ParsedStatement(CarbonImmutable $from, CarbonImmutable $to, Money $opening, BalanceSign $openingSign, Money $closing, BalanceSign $closingSign, list<ParsedLine> $lines)`; `ParsedLine(CarbonImmutable $date, string $description, ?string $reference, Money $in, Money $out, ?Money $balance)`. `ParserRegistry::get(string $key)`.
   - `MappedParser` (key `mapped`; CSV and xlsx): options `{header_row:int, date:col, date_format:string, description:col, reference:?col, money_in:?col, money_out:?col, amount:?col (signed, in place of the two), balance:?col, opening:?{row,col}, closing:?{row,col}}`. With no opening or closing cell the import form asks for the two balances. Refuses in words (`StatementRefused` with a row number): a missing column, a date it cannot read, text in an amount, both or neither amount on a row, an empty file, more than 5,000 lines.
   - `SaveStatementFormat::handle(BankAccount $a, string $parserKey, array $options): BankAccount` (`banking.account.manage`), with a "try it on a file" preview on `/banking/accounts/{account}/format`.
@@ -608,30 +646,35 @@ it('an empty file is refused');
 it('a signed amount column is split into money in and money out');
 it('an overdrawn opening balance is carried as overdrawn');
 it('only the accountant may import');
+// ReferenceKeyTest
+it("reads 'fts-12 345' and 'FTS12345' as the same number");
 ```
 
 Defaults built: D44 (the column map).
 
-Commit: `feat(banking): bank statement import from CSV or Excel with a saved column map`.
+- [ ] **Step 1: Write the failing tests** listed above.
+- [ ] **Step 2: Run** `cd backend && composer test -- <this task's test paths>`. Expected: FAIL.
+- [ ] **Step 3: Implement.** Run new migrations on the dev database with `php artisan migrate --database=pgsql_owner`.
+- [ ] **Step 4: Run** the four gates: `cd backend && composer test && composer test -- --parallel && composer analyse && vendor/bin/pint --test`. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(banking): bank statement import from CSV or Excel with a saved column map`.
 
 ---
 
 ### Task F3a: money lines, references, the matcher, matches
 
 **Files:**
-- Create: `app/Platform/Support/ReferenceKey.php`; in `app/Modules/Ledger/`: `Contracts/{MoneyLines,MoneyLine,SourceReferences}.php`, `Support/LedgerMoneyLines.php`, `Queries/MoneyLineReads.php`.
-- Create in `app/Modules/Banking/`: `MatchMethod.php`, `MatchStatus.php`, `Models/BankMatch.php` + factory, `Calculation/Matcher.php` (+ `MatchProposal`, `Candidate`), `Actions/{RunMatcher,ConfirmMatch,MatchByHand,VoidMatch}.php`, `Queries/{MatchReads,BankLocks}.php`, `Queries/Schema/MatchTriggers.php`, `Jobs/MatchBankLinesJob.php`, `Ledger/BankingSourceReferences.php`, migrations (matches; backfill `bank_statement_lines.reference_key` is not possible on an insert-only table, so the column is filled at import from this task on and the migration recreates nothing: F2 has no production rows).
-- Create: `app/Modules/Fees/Ledger/FeesSourceReferences.php`; `app/Modules/Payables/Ledger/PayablesSourceReferences.php` (if E3 deferred it). Modify Fees' reference normaliser to delegate to `ReferenceKey`, `ImportStatement` (key and matcher hook), `routes/console.php` (nightly `MatchBankLinesJob` through `ForEachSchool`, `'banking'`).
-- Test: `tests/Modules/Banking/Calculation/MatcherTest.php`, `tests/Modules/Banking/{MatchingTest,MatchInvariantsTest,MatchRaceTest}.php`, `tests/Modules/Ledger/MoneyLinesTest.php`, `tests/Platform/Support/ReferenceKeyTest.php`.
+- Create in `app/Modules/Ledger/`: `Contracts/{MoneyLines,MoneyLine,SourceReferences,MoneyLineGuard}.php`, `Support/LedgerMoneyLines.php`, `Queries/MoneyLineReads.php`.
+- Create in `app/Modules/Banking/`: `MatchMethod.php`, `MatchStatus.php`, `Models/BankMatch.php` + factory, `Calculation/Matcher.php` (+ `MatchProposal`, `Candidate`), `Actions/{RunMatcher,ConfirmMatch,MatchByHand,VoidMatch}.php`, `Queries/{MatchReads,BankLocks}.php`, `Queries/Schema/MatchTriggers.php`, `Jobs/MatchBankLinesJob.php`, `Ledger/BankingSourceReferences.php`, migration.
+- Create: `app/Modules/Fees/Ledger/FeesSourceReferences.php`; `app/Modules/Payables/Ledger/PayablesSourceReferences.php` (`payables.bill_payment` to its `reference_key`). Modify `ImportStatement` (the matcher hook), `routes/console.php` (nightly `MatchBankLinesJob` through `ForEachSchool`, `'banking'`).
+- Test: `tests/Modules/Banking/Calculation/MatcherTest.php`, `tests/Modules/Banking/{MatchingTest,MatchInvariantsTest,MatchRaceTest}.php`, `tests/Modules/Ledger/MoneyLinesTest.php`.
 
 **Interfaces:**
 - Consumes: F2; M2, M3.
 - Produces:
-  - `ReferenceKey::of(?string $text): ?string` (trim, upper-case, remove spaces and dashes; empty is null). Fees' existing rule must give identical results on its own tests.
   - `MoneyLine(string $id, string $journalId, string $journalNo, CarbonImmutable $entryDate, string $sourceType, string $sourceId, string $sourceEvent, Side $side, Money $amount, string $description, bool $cancelled)` where `cancelled` is true for a line of a reversed journal and of its reversal. `MoneyLines::on(string $accountId, ?CarbonImmutable $from, CarbonImmutable $to): list<MoneyLine>`; `::byIds(list<string> $lineIds): array<string, MoneyLine>`.
   - `SourceReferences::TAG = 'ledger.source_references'`; `referenceKeys(string $sourceType, list<string> $sourceIds): array<string, string>`; implementations answer only their own source types and an empty array otherwise. Fees: `fees.payment` and `fees.refund`. Banking: `banking.transfer`.
-  - `bank_matches` (Fact, voidable): `bank_statement_line_id`, `bank_account_id`, `journal_line_id` (FK to `journal_lines`; a migration may point at it, a model may not), `amount` (money, positive), `method` (`MatchMethod`: auto_reference|auto_amount|manual), `status` (`MatchStatus`: proposed|confirmed), `confirmed_by_user_id null`, `confirmed_at null`, void columns; `freezeRows(settableOnce: [void columns, 'confirmed_by_user_id', 'confirmed_at'], changeable: ['status'], exitTo: ['status' => ['confirmed']])`. `uniqueWhere` one unvoided match per (statement line, journal line). Constraint trigger `bank_matches_within` (`MatchTriggers`): the journal line is on the bank account's ledger account; money in pairs with a debit, money out with a credit; unvoided matches of a statement line add up to at most its amount, and of a journal line to at most its amount.
-  - `Matcher::propose(list<StatementLineView> $lines, list<Candidate> $candidates, int $windowDays): list<MatchProposal>` (pure; a `Candidate` is an uncleared, not cancelled `MoneyLine` with its remaining amount and reference key). Rules (D45), in order: (1) same reference key and same amount: `auto_reference`, confirmed; (2) same reference key, and several candidates share it and add up to the line (one deposit, several receipts): `auto_reference`, confirmed, one match each; (3) no reference match, same amount, entry date within the window, exactly one candidate for the line and the candidate fits exactly one line: `auto_amount`, proposed; (4) nothing else. A candidate is used once per run.
+  - `bank_matches` (Fact, voidable): `bank_statement_line_id`, `bank_account_id`, `journal_line_id` (a plain uuid with no foreign key: the architecture rule lets only `Modules\Ledger` name `journal_lines`, in migrations too), `amount` (money, positive), `method` (`MatchMethod`: auto_reference|auto_amount|manual), `status` (`MatchStatus`: proposed|confirmed), `confirmed_by_user_id null`, `confirmed_at null`, void columns; `freezeRows(settableOnce: [void columns, 'confirmed_by_user_id', 'confirmed_at'], changeable: ['status'], exitTo: ['status' => ['confirmed']])`. `uniqueWhere` one unvoided match per (statement line, journal line). Constraint trigger `bank_matches_within` (`MatchTriggers`, Banking's own tables only): unvoided matches of a statement line add up to at most its amount; money in or out as the line says. The journal side is the Ledger's: `Ledger\Contracts\MoneyLineGuard::install(string $table, string $lineColumn, string $accountColumn, string $sideColumn, string $amountColumn, string $voidedColumn)`, called from Banking's migration, installs a Ledger-owned constraint trigger on the table that refuses a row whose journal line does not exist on that account, is on the wrong side, or whose unvoided rows add up to more than the line's amount (`bank_matches` therefore carries `ledger_account_id` and `side`, copied from the bank account and the statement line). **(check at build)** that the boundary rule lets a migration call a static installer in `Ledger\Contracts`; if not, the installer moves to `Platform\Database` with the table names passed in by a Ledger-published constant.
+  - `Matcher::propose(list<StatementLineView> $lines, list<Candidate> $candidates, int $windowDays, list<array{string, string}> $declined = []): list<MatchProposal>` (pure; a `Candidate` is an uncleared, not cancelled `MoneyLine` with its remaining amount and reference key). Rules (D45), in order: (1) same reference key and same amount: `auto_reference`, confirmed; (2) same reference key, and several candidates share it and add up to the line (one deposit, several receipts): `auto_reference`, confirmed, one match each; (3) no reference match, same amount, entry date within the window, exactly one candidate for the line and the candidate fits exactly one line: `auto_amount`, proposed; (4) nothing else. A candidate is used once per run. A pair the accountant turned down (a voided proposal) is passed in as `$declined` and never proposed again; it can still be matched by hand.
   - `RunMatcher::handle(BankAccount $account): array{confirmed: int, proposed: int}` (system; `MatchBankLinesJob` and the screen's "Match now" under `banking.reconcile`): locks the bank account row (`BankLocks::account`), drops nothing, adds matches for lines still unmatched; safe to run twice. `ConfirmMatch::handle(BankMatch $m)`, `MatchByHand::handle(BankStatementLine $line, array<string, Money> $journalLineAmounts): list<BankMatch>` (confirmed at once, method manual; totals within both sides), `VoidMatch::handle(BankMatch $m, string $reason)` (`banking.reconcile`). Audits `banking.match.confirmed|voided` (automatic confirmations: one event per run with counts).
   - `MatchReads`: `matchedAmount(list<string> $statementLineIds)`, `clearedAmount(list<string> $journalLineIds)` (confirmed, unvoided, and not on a cancelled journal line: M3), `unmatchedLines(BankAccount)`, `unclearedLines(BankAccount, CarbonImmutable $asOf)`, `staleMatches(BankAccount)` (confirmed matches whose journal line is now cancelled).
 
@@ -649,22 +692,25 @@ it('a line cannot be over-matched');                              // as sms_app
 it('a voided match frees both sides');
 it('a match to a receipt that is later voided stops counting and is listed as stale');
 it('running the matcher twice adds nothing twice');
+it('a proposal the accountant turned down is not proposed again');
 it('two people matching the same line at once match it once');    // two connections
 it('a fee payment and a bill payment are both found by their reference');
-// ReferenceKeyTest
-it("reads 'fts-12 345' and 'FTS12345' as the same number");
 ```
 
 Defaults built: D45.
 
-Commit: `feat(banking): match statement lines to the books by reference and amount`.
+- [ ] **Step 1: Write the failing tests** listed above.
+- [ ] **Step 2: Run** `cd backend && composer test -- <this task's test paths>`. Expected: FAIL.
+- [ ] **Step 3: Implement.** Run new migrations on the dev database with `php artisan migrate --database=pgsql_owner`.
+- [ ] **Step 4: Run** the four gates: `cd backend && composer test && composer test -- --parallel && composer analyse && vendor/bin/pint --test`. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(banking): match statement lines to the books by reference and amount`.
 
 ---
 
 ### Task F3b: the Reconcile screen
 
 **Files:**
-- Create in `app/Modules/Banking/`: `Livewire/Reconcile/{Index,Account}.php` + views, `Support/BankLineLinks.php`. Modify `ModuleManifest` (+ `bankLineLinks`), Fees `module.php` and `Payments\Record` (reads `amount`, `date`, `reference`, `account` defaults), Banking `module.php`.
+- Create in `app/Modules/Banking/`: `Livewire/Reconcile/{Index,Account}.php` + views, `Support/BankLineLinks.php`. Modify `ModuleManifest` (+ `bankLineLinks`), Fees `module.php` and `Payments\Record`, Payables `module.php` and `Payments\Pay` (each reads `amount`, `date`, `reference`, `account` query defaults), Banking `module.php`.
 - Test: `tests/Modules/Banking/ReconcileScreenTest.php`, `tests/Modules/Fees/RecordPaymentDefaultsTest.php`.
 
 **Interfaces:**
@@ -687,7 +733,11 @@ it('record payment opens with the amount, date and journal number of the bank li
 it('support can see the screen but not match');
 ```
 
-Commit: `feat(banking): the reconcile screen`.
+- [ ] **Step 1: Write the failing tests** listed above.
+- [ ] **Step 2: Run** `cd backend && composer test -- <this task's test paths>`. Expected: FAIL.
+- [ ] **Step 3: Implement.** Run new migrations on the dev database with `php artisan migrate --database=pgsql_owner`.
+- [ ] **Step 4: Run** the four gates: `cd backend && composer test && composer test -- --parallel && composer analyse && vendor/bin/pint --test`. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(banking): the reconcile screen`.
 
 ---
 
@@ -702,9 +752,9 @@ Commit: `feat(banking): the reconcile screen`.
 - Consumes: F3; `AccountTotals::balance` (E4); `CloseChecks`.
 - Produces:
   - `ReconciliationFigures::of(Money $ledgerBalance, Money $unclearedIn, Money $unclearedOut, Money $statementBalance, BalanceSign $sign, Money $unmatchedStatementIn, Money $unmatchedStatementOut): array{adjusted_ledger: Money, adjusted_statement: Money, difference: Money, difference_sign}`: the ledger balance less receipts not yet on the statement plus payments not yet on it must equal the statement balance less statement lines not yet in the books.
-  - `bank_reconciliations` (Fact, `insertOnly()`): `bank_account_id`, `as_of`, `statement_balance_amount`, `statement_sign`, `ledger_balance_amount`, `uncleared_in_amount`, `uncleared_out_amount`, `difference_amount` (CHECK = 0), `completed_by_user_id`, `completed_at`; unique `(school_id, bank_account_id, as_of)`.
+  - `bank_reconciliations` (Fact, `insertOnly()`): `bank_account_id`, `as_of`, `statement_balance_amount`, `statement_sign`, `ledger_balance_amount`, `uncleared_in_amount`, `uncleared_out_amount`, `difference_amount` (CHECK = 0), `completed_by_user_id`, `completed_at`. No unique on the date: the latest row for an account and date stands.
   - `CompleteReconciliation::handle(BankAccount $a, CarbonImmutable $asOf): BankReconciliation` (`banking.reconcile`): locks the bank account row; needs a statement whose period ends on `$asOf` (the statement balance is its closing balance); refuses any unmatched statement line dated up to `$asOf` (`form|banking.reconcile.unmatched`), any proposal or stale match (`form|banking.reconcile.unsettled`), and a difference (`form|banking.reconcile.difference`). Audit `banking.reconciliation.completed`.
-  - A completed reconciliation is "in doubt" when a match it counted is now stale or voided (`MatchReads::inDoubt(BankReconciliation)`), shown on the reconcile index and failing the close check until a later one is completed.
+  - A completed reconciliation is "in doubt" when a match it counted is now stale or voided (`MatchReads::inDoubt(BankReconciliation)`), shown on the reconcile index and failing the close check. It clears when the accountant settles the lines and completes the same date again, which is allowed only while the standing one is in doubt (`form|banking.reconcile.already_completed` otherwise).
   - `BankingCloseChecks` (name `banking.reconciled`, warning, overridable with a reason in G4): every live bank account has a completed reconciliation as of the month's last day that is not in doubt.
   - Reports (`banking.report.view`): `banking.reconciliation_statement` (ledger balance, add and less the uncleared items listed, statement balance, difference), `banking.unmatched_items`. `BankingHomeCard` (permission `banking.reconcile`): unmatched bank lines, proposals to confirm.
 
@@ -713,7 +763,7 @@ Commit: `feat(banking): the reconcile screen`.
 it('cannot complete with a difference');
 it('ledger balance less uncleared items equals the statement balance');
 it('cannot complete while a statement line is unmatched');
-it('a reconciliation is completed once per account and date');
+it('a date already reconciled is refused, unless the standing reconciliation is in doubt');
 it('voiding a matched receipt puts a completed reconciliation in doubt');
 it('an unreconciled bank account warns at the month close');
 it('the reconciliation statement lists each uncleared item and ends at the statement balance');
@@ -723,7 +773,11 @@ it('ledger 250,000, a receipt of 14,000 not yet banked and a cheque of 6,000 not
 
 Defaults built: D43 (the warning), D52 (the reconciliation in the pack).
 
-Commit: `feat(banking): complete a reconciliation, with its statement and reports`.
+- [ ] **Step 1: Write the failing tests** listed above.
+- [ ] **Step 2: Run** `cd backend && composer test -- <this task's test paths>`. Expected: FAIL.
+- [ ] **Step 3: Implement.** Run new migrations on the dev database with `php artisan migrate --database=pgsql_owner`.
+- [ ] **Step 4: Run** the four gates: `cd backend && composer test && composer test -- --parallel && composer analyse && vendor/bin/pint --test`. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(banking): complete a reconciliation, with its statement and reports`.
 
 ---
 
@@ -761,7 +815,11 @@ it('income 900,000 and expenditure 650,000 before the year, with 100,000 posted 
 
 Defaults built: D47, D37.
 
-Commit: `feat(ledger): income and expenditure and the balance sheet`.
+- [ ] **Step 1: Write the failing tests** listed above.
+- [ ] **Step 2: Run** `cd backend && composer test -- <this task's test paths>`. Expected: FAIL.
+- [ ] **Step 3: Implement.** Run new migrations on the dev database with `php artisan migrate --database=pgsql_owner`.
+- [ ] **Step 4: Run** the four gates: `cd backend && composer test && composer test -- --parallel && composer analyse && vendor/bin/pint --test`. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(ledger): income and expenditure and the balance sheet`.
 
 ---
 
@@ -790,7 +848,11 @@ it('buying equipment from the bank is investing');
 
 Defaults built: D50.
 
-Commit: `feat(ledger): cash flow statement by the direct method`.
+- [ ] **Step 1: Write the failing tests** listed above.
+- [ ] **Step 2: Run** `cd backend && composer test -- <this task's test paths>`. Expected: FAIL.
+- [ ] **Step 3: Implement.** Run new migrations on the dev database with `php artisan migrate --database=pgsql_owner`.
+- [ ] **Step 4: Run** the four gates: `cd backend && composer test && composer test -- --parallel && composer analyse && vendor/bin/pint --test`. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(ledger): cash flow statement by the direct method`.
 
 ---
 
@@ -804,7 +866,7 @@ Commit: `feat(ledger): cash flow statement by the direct method`.
 **Interfaces:**
 - Consumes: G1; `approvable()`, `ApprovalRule('ledger.budget.approve')`; E5's queues.
 - Produces:
-  - `budgets` (Master, Auditable, `Approvable`): `fiscal_year_id`, `name`, `status` (`BudgetStatus`: draft|submitted|approved|rejected), `total_amount` (money: the lines' sum, so the decision covers the money, as `ApprovalsTest` asks), `$table->approvable(decides: ['fiscal_year_id', 'total_amount'])`; `uniqueWhere('budgets_one_approved', ['school_id', 'fiscal_year_id'], "status = 'approved'")`; frozen once approved. `budget_lines`: `budget_id`, `account_id` (income or expense, postable), `fiscal_period_id null`, `amount`; unique `(school_id, budget_id, account_id, fiscal_period_id)` with a second partial unique for the null period; `BudgetTriggers` freezes the lines unless the budget is draft or rejected.
+  - `budgets` (Master, Auditable, `Approvable`): `fiscal_year_id`, `name`, `status` (`BudgetStatus`: draft|submitted|approved|rejected), `total_amount` (money: the lines' sum, so the decision covers the money, as `ApprovalsTest` asks), `$table->approvable(decides: ['fiscal_year_id', 'total_amount'])`; `uniqueWhere('budgets_one_approved', ['school_id', 'fiscal_year_id'], "status = 'approved'")`; frozen once approved. `budget_lines`: `budget_id`, `account_id` (income or expense, postable), `fiscal_period_id null`, `amount`; unique `(school_id, budget_id, account_id, fiscal_period_id)` with a second partial unique for the null period; `BudgetTriggers` freezes the lines unless the budget is a draft; a rejected budget is final and copies to a new draft.
   - `SaveBudget::handle(?Budget $b, string $fiscalYearId, string $name, list<array{account_id, fiscal_period_id: ?string, amount: Money}> $lines): Budget` (`ledger.budget.manage`); an account takes either one yearly line or monthly lines, not both. `SubmitBudget`, `ApproveBudget` (`form|ledger.budget.already_approved` when the year has one and `$replace` is false; audit `ledger.budget.approved`), `RejectBudget` (reason). A change after approval is a new budget for the same year, which the principal approves in place of the old one: `ApproveBudget::handle(Budget $b, bool $replace = false)`. An approved budget is frozen, so with `$replace` the old one only gains `superseded_at` (a column settable once), and the partial unique index reads `status = 'approved' and superseded_at is null`. Without `$replace` the approval is refused while the year has an approved budget.
   - `BudgetSpread::monthly(Money $yearly, int $months = 12): list<Money>` (even, the remainder in the last month, D49); `BudgetReads::byAccountAndMonth(FiscalYear $y): array<string, array<string, Money>>`.
   - `ledger.budget_against_actual` (params: financial year, month): per account, the month's budget, actual and variance, and the year to date the same; totals for income and expenditure. Actual is read from the ledger (`StatementReads::movement`).
@@ -825,7 +887,11 @@ it('Nu. 100,000 over twelve months is eleven of 8,333.33 and a last of 8,333.37'
 
 Defaults built: D49.
 
-Commit: `feat(ledger): budgets approved by the principal, and budget against actual`.
+- [ ] **Step 1: Write the failing tests** listed above.
+- [ ] **Step 2: Run** `cd backend && composer test -- <this task's test paths>`. Expected: FAIL.
+- [ ] **Step 3: Implement.** Run new migrations on the dev database with `php artisan migrate --database=pgsql_owner`.
+- [ ] **Step 4: Run** the four gates: `cd backend && composer test && composer test -- --parallel && composer analyse && vendor/bin/pint --test`. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(ledger): budgets approved by the principal, and budget against actual`.
 
 ---
 
@@ -833,17 +899,19 @@ Commit: `feat(ledger): budgets approved by the principal, and budget against act
 
 **Files:**
 - Create in `app/Modules/Ledger/`: `Support/{CloseChecklist,LedgerCloseChecks}.php`, `Livewire/Periods.php` + view, migration (`ledger_period_events` + `overrides jsonb null`).
-- Modify: `Actions/{ClosePeriod,ReopenPeriod}.php`, `Support/PeriodTransition.php`, `Fees/Livewire/OpeningBalances` and the Ledger's and Payables' opening screens only if they do not already read "the switch-over month is closed" through `Periods::isOpen`, `tests/Support/Money/Operations.php` (close and reopen now go through the checklist).
+- Create: `tests/Support/Periods.php`. Modify: `app/Modules/Fees/Ledger/FeesCloseChecks.php`, `Actions/{ClosePeriod,ReopenPeriod}.php`, `Support/PeriodTransition.php`, `Fees/Livewire/OpeningBalances` and the Ledger's and Payables' opening screens only if they do not already read "the switch-over month is closed" through `Periods::isOpen`, `tests/Support/Money/Operations.php` (close and reopen now go through the checklist).
 - Test: `tests/Modules/Ledger/{MonthCloseTest,MonthCloseRaceTest,PeriodsScreenTest}.php`.
 
 **Interfaces:**
 - Consumes: `CloseChecks::TAG` (Fees, Payables, Banking), `LedgerVerifier::run($period)`, L3 (drafts), L4 (3900), `PeriodLock`; M13; fees plan C7b carry (months locked in date order).
 - Produces:
-  - `CloseChecklist::run(FiscalPeriod $period): list<CloseCheckResult>`: the Ledger's own (`LedgerCloseChecks`) then every tagged `CloseChecks::forMonth($period->starts_on)` of a module that is on. Ledger's own, all blocking: `ledger.verified` (`LedgerVerifier` passes for the period); `ledger.no_drafts` (no manual journal draft, not posted, dated in the month); `ledger.earlier_closed` (every earlier month of the year, and every month of earlier years, is closed); `ledger.opening_settled` (for the switch-over month only: Opening balance equity is nothing, L4).
+  - `CloseChecklist::run(FiscalPeriod $period): list<CloseCheckResult>`: the Ledger's own (`LedgerCloseChecks`) then every tagged `CloseChecks::forMonth($period->starts_on)` of a module that is on. Ledger's own, all blocking: `ledger.verified` (`LedgerVerifier` passes for the period); `ledger.no_drafts` (no manual journal draft, not posted, dated in the month); `ledger.earlier_closed` (every earlier month from the switch-over month on is closed; months before the switch-over month hold nothing and are not asked); `ledger.opening_settled` (for the switch-over month only: Opening balance equity is nothing, L4).
   - `ClosePeriod::handle(FiscalPeriod $period, array<string, string> $overrides = []): FiscalPeriod` (`ledger.period.close`): opens its transaction, locks the period `FOR UPDATE`, **then** runs the checklist. A failed blocking check refuses (`form|ledger.close.blocked` with the names). A failed warning needs an entry in `$overrides` (check name to a reason of at least ten characters), else refused (`form|ledger.close.needs_reason`). The overrides are stored on the period event and audited with `ledger.period.closed`. Closing a closed month is refused.
   - `ReopenPeriod::handle(FiscalPeriod $period, string $reason)` (`ledger.period.reopen`): only the latest closed month (`form|ledger.reopen.not_latest`), with a reason.
   - Route `/books/periods` (`ledger.periods`, `can:ledger.journal.view`, `module:ledger`; the buttons by permission): each financial year's twelve months with status and who closed them; the next month to close with its checklist, each line passed, blocking or a warning with a reason box; Close; Reopen on the latest closed month (principal, reason); the event log.
   - Harness: `close a month` and `reopen a month` call these Actions; a blocked close is a valid refusal.
+  - **Tests that close a month only as setup** (about twenty files call `ClosePeriod` today: `tests/Modules/Fees/ClosedMonthPaymentTest.php`, `tests/Modules/Ledger/PosterTest.php` and the rest) move to a new helper `Tests\Support\Periods::close(FiscalPeriod $p)` and `::reopen()`, which call `PeriodTransition::apply` directly, so they keep testing what they test and do not meet the checklist. `PeriodCloseMinimalTest` is replaced by `MonthCloseTest`.
+  - `FeesCloseChecks` gains the design's second Fees item (§3.15), `fees.approvals_waiting`, a warning: no concession, cancellation or write-off request, or refund, dated in the month is waiting for a decision.
 
 **Tests:**
 ```php
@@ -856,12 +924,18 @@ it('a warning is closed over only with a reason, which is kept');
 it('the first month cannot be closed while opening balance equity is not nothing');
 it('only the latest closed month can be reopened');
 it('a check from a module that is switched off is not run');
+it('a refund waiting for approval warns at the close');
+it('months before the switch-over month do not block the first close');
 it('the checklist runs after the lock, inside the close');           // a draft saved between an earlier look and the close blocks it
 ```
 
 Defaults built: D43.
 
-Commit: `feat(ledger): month close with the checklist, in order, and logged reopening`.
+- [ ] **Step 1: Write the failing tests** listed above.
+- [ ] **Step 2: Run** `cd backend && composer test -- <this task's test paths>`. Expected: FAIL.
+- [ ] **Step 3: Implement.** Run new migrations on the dev database with `php artisan migrate --database=pgsql_owner`.
+- [ ] **Step 4: Run** the four gates: `cd backend && composer test && composer test -- --parallel && composer analyse && vendor/bin/pint --test`. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(ledger): month close with the checklist, in order, and logged reopening`.
 
 ---
 
@@ -892,7 +966,11 @@ it('no mutant survives in the money namespaces');                    // composer
 
 Defaults built: D52.
 
-Commit: `feat(ledger): the month-end pack; every money operation in the property run`.
+- [ ] **Step 1: Write the failing tests** listed above.
+- [ ] **Step 2: Run** `cd backend && composer test -- <this task's test paths>`. Expected: FAIL.
+- [ ] **Step 3: Implement.** Run new migrations on the dev database with `php artisan migrate --database=pgsql_owner`.
+- [ ] **Step 4: Run** the four gates: `cd backend && composer test && composer test -- --parallel && composer analyse && vendor/bin/pint --test`. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(ledger): the month-end pack; every money operation in the property run`.
 
 ---
 
@@ -918,7 +996,11 @@ it('the demo has a closed month with a completed reconciliation and a month-end 
 it('seeding twice gives the same books');
 ```
 
-Commit: `feat(demo): a year of books for the two demo schools, and the accounting go-live checklist`.
+- [ ] **Step 1: Write the failing tests** listed above.
+- [ ] **Step 2: Run** `cd backend && composer test -- <this task's test paths>`. Expected: FAIL.
+- [ ] **Step 3: Implement.** Run new migrations on the dev database with `php artisan migrate --database=pgsql_owner`.
+- [ ] **Step 4: Run** the four gates: `cd backend && composer test && composer test -- --parallel && composer analyse && vendor/bin/pint --test`. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(demo): a year of books for the two demo schools, and the accounting go-live checklist`.
 
 ---
 
@@ -957,10 +1039,11 @@ Each is in the Plan notes above; these are the ones that change what a person se
 5. **A bill dated in a closed month posts on today's date** and keeps its bill date for ageing (E2a).
 6. **A bill may be charged to an asset account** (equipment), not only an expense (E2a).
 7. **An accountant who changed the approval limit gets no automatic approval** (M9). Today the accountant cannot change it at all; this guards a person holding two roles.
-8. **Creating a missing fee receipt or bill payment from a bank line opens that module's own form, filled in** (M4), not a form inside the reconcile screen.
+8. **A rejected bill, manual journal or budget is final.** It is corrected by "Copy to a new draft", which the principal then sees as a new request (M8). The database already freezes a decided document.
+9. **Creating a missing fee receipt or bill payment from a bank line opens that module's own form, filled in** (M4), not a form inside the reconcile screen.
 
 ## Self-review notes
 
 - Spec coverage: §3.9 (E1 to E4), §3.10 (F1 to F4), §3.11 screens (L1), §3.12 and §3.15 (G4), §3.13 (G3), §3.14 (each void Action), §3.16 (L4, E2b), §4.4 P11 to P19 (E2a, E2b, E3, E4, F1, L3, L4), §5.2 rows for payables and banking (E2a, E3, F2, F3a), §6.1 to §6.4 (manifests, E5, audits named per Action), §7.2 (every screen has a route above), §8.1 (L2, E5, F4, G1 to G5), §9.1 (`ImportBankStatementJob`, `MatchBankLinesJob`, voucher render), §10 (harness, mutation, guard rails per task), §12 L to G.
 - Not built here, by design: a fixed asset register (D48); bank-specific statement readers (added when samples arrive, D44); the mobile API; payroll.
-- Known soft spots for the reviewer: M9's "who last changed the limit" read; the `encrypted` cast with `Auditable`; G3's replacement of an approved budget (`superseded_at`); the size of F3a.
+- Known soft spots for the reviewer: M9's "who last changed the limit" read; the `encrypted` cast with `Auditable`; G3's replacement of an approved budget (`superseded_at`); the size of F3a; F3a's `MoneyLineGuard` (the Ledger-owned check on Banking's match table).
