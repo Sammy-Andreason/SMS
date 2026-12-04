@@ -2371,5 +2371,7 @@
     "ledger.manual.control_note": "A line is on a control account (fees receivable, fees received in advance, accounts payable or salaries payable). This journal goes to the principal for approval before it is posted; their approval is the override.",
     "ledger.manual.control_reason": "A line is on a control account (fees receivable, fees received in advance, accounts payable or salaries payable). Give the reason for it.",
     "ledger.manual.party_unknown": "A line names someone this school does not know. Choose who it is for again.",
-    "ledger.manual.state.rejected_reason": "Their reason: :reason"
+    "ledger.manual.state.rejected_reason": "Their reason: :reason",
+    "ledger.manual.party_supplier_unknown": "This supplier is not known here. Suppliers come with the Payables module; until it is on, a line on accounts payable cannot be entered.",
+    "people.staff.party_label": ":name (:number)"
 }

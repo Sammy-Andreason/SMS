@@ -201,6 +201,8 @@ it('cancels the months away again only as far as a cancellation of unknown month
     // Nu. 30,000 cancelled by hand, months unknown: it counts against the later months, so from May (the first away)
     // only Nu. 84,000 - 30,000 - 28,000 (March and April) = Nu. 26,000 is left, less than May and June's Nu. 28,000.
     expect(lsReissue(lsCharge(adjustments: [lsTaken(AdjustmentKind::Cancellation, 30_000)]), [], '2026-05-01'))->toBe([['cancel', null, 'Nu. 26,000.00']])
+        // Nu. 35,000 paid as well (May paid in part): what is owed, Nu. 19,000, caps it below the Nu. 26,000 (re-review m3).
+        ->and(lsReissue(lsCharge(adjustments: [lsTaken(AdjustmentKind::Cancellation, 30_000)], allocations: [lsPaid(35_000)]), [], '2026-05-01'))->toBe([['cancel', null, 'Nu. 19,000.00']])
         // Nu. 14,000 by hand leaves them whole (review I3).
         ->and(lsReissue(lsCharge(adjustments: [lsTaken(AdjustmentKind::Cancellation, 14_000)]), [], '2026-05-01'))->toBe([['cancel', null, 'Nu. 28,000.00']]);
 });

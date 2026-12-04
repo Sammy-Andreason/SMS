@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\People\Models\Staff;
 use App\Modules\People\Models\Student;
 use App\Platform\Authorization\Role;
 use App\Platform\Settings\Actions\SwitchModule;
@@ -70,4 +71,21 @@ it('knows only the parties a module names: never an id no module knows, nor anot
     expect(app(PartyLabels::class)->known('student', [$unknown, $pema->id, $theirs->id, $pema->id]))->toBe([$pema->id])
         ->and(app(PartyLabels::class)->known('staff', [$pema->id]))->toBe([])
         ->and(app(PartyLabels::class)->known('student', []))->toBe([]);
+});
+
+it('names staff by name and staff number, one read for the batch, never another school\'s (L3 re-review m1)', function (): void {
+    [$a, $b] = twoSchools();
+    $theirs = inSchool($b, fn (): Staff => Staff::factory()->create());
+    ActsInSchool::as($a);
+    $karma = Staff::factory()->create(['name' => 'Karma Wangdi', 'staff_no' => 'ST-07']);
+    $dechen = Staff::factory()->create(['name' => 'Dechen Lhamo', 'staff_no' => null]);
+
+    DB::enableQueryLog();
+    $labels = app(PartyLabels::class)->for('staff', [$karma->id, $dechen->id, $theirs->id]);
+    $reads = array_filter(DB::getQueryLog(), fn (array $query): bool => str_contains($query['query'], '"staff"'));
+    DB::disableQueryLog();
+
+    expect($labels)->toBe([$karma->id => 'Karma Wangdi (ST-07)', $dechen->id => 'Dechen Lhamo', $theirs->id => 'Staff '.substr($theirs->id, -8)])
+        ->and($reads)->toHaveCount(1)
+        ->and(app(PartyLabels::class)->known('staff', [$karma->id, $theirs->id]))->toBe([$karma->id]);
 });

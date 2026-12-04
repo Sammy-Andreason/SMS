@@ -14,10 +14,12 @@ return new class extends Migration
     /**
      * Manual journals being prepared (design 3.11, 4.1; D42; plan L3, M8; Master, approvable). A draft is the
      * accountant's work in progress: its date, description and lines change freely while it is a `draft`
-     * (SaveJournalDraft). It posts as one journal of kind manual (PostManualJournal, P18), when the school wants it
-     * after the principal's approval (submitted, then approved or rejected, never by its maker). `total_amount` is the
-     * larger of its two sides, so an unbalanced draft has one too. `override_reason` is why a line touches a control
-     * account (receivable, advance, payable), which only a holder of ledger.control.override may post.
+     * (SaveJournalDraft). It posts as one journal of kind manual (PostManualJournal, P18); while the school wants it,
+     * and always when a line is on a control account (receivable, advance, payable; ruling R1), only after the
+     * principal's approval (submitted, then approved or rejected by a holder of ledger.control.override, never by its
+     * author, last editor or submitter: later migrations add the first two). `total_amount` is the larger of its two
+     * sides, so an unbalanced draft has one too. `override_reason` is the maker's reason for a control line, which the
+     * principal reads; their approval is the override.
      *
      * Each status is held by a CHECK: a draft is neither submitted nor decided; a submitted one waits; an approved or
      * rejected one is decided so; a posted one carries who posted it and when, and was approved or never submitted.

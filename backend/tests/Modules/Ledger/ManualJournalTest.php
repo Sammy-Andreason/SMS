@@ -14,11 +14,13 @@ use App\Modules\Ledger\Contracts\PartyRef;
 use App\Modules\Ledger\Contracts\Side;
 use App\Modules\Ledger\JournalDraftStatus;
 use App\Modules\Ledger\JournalKind;
+use App\Modules\Ledger\Livewire\Approvals\Journals;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\Models\Journal;
 use App\Modules\Ledger\Models\JournalDraft;
 use App\Modules\Ledger\Models\JournalDraftLine;
 use App\Modules\Ledger\Models\JournalLine;
+use App\Modules\People\Models\Staff;
 use App\Modules\People\Models\Student;
 use App\Platform\Approvals\ApprovalRefused;
 use App\Platform\Authorization\Role;
@@ -166,6 +168,45 @@ it('a manual journal on a control account needs the override and a reason', func
     $plain = app(PostManualJournal::class)->handle(ManualJournals::stationery());
     ActsInSchool::signedIn($school, $principal);
     expect(fn () => app(ReverseJournal::class)->handle($plain->id, 'No'))->toThrow(AuthorizationException::class);
+});
+
+it('never lets the last editor of a draft approve it (re-review I1)', function (): void {
+    [$school, $accountant, $principal] = manualBooks();
+    $pema = new PartyRef(PartyKind::Student, Student::factory()->create()->id);
+    $both = FeeConcessions::userWith($school, Role::Accountant, Role::Principal);
+
+    // The accountant writes a draft; a colleague holding both permissions writes control lines into it; the
+    // accountant submits it. The colleague is its last editor, so a maker: not theirs to approve, nor listed for them.
+    ActsInSchool::signedIn($school, $accountant);
+    $draft = ManualJournals::stationery();
+    ActsInSchool::signedIn($school, $both);
+    $draft = ManualJournals::draft([ManualJournals::line('1200', Side::Debit, 50_000, $pema), ManualJournals::line('4290', Side::Credit, 50_000)], override: 'A correction', draft: $draft);
+    ActsInSchool::signedIn($school, $accountant);
+    app(SubmitJournalDraft::class)->handle($draft);
+    ActsInSchool::signedIn($school, $both);
+    expect([$draft->created_by_user_id, $draft->updated_by_user_id, $draft->submitted_by_user_id])->toBe([$accountant->id, $both->id, $accountant->id])
+        ->and(refusedWith(fn () => app(ApproveJournalDraft::class)->handle($draft)))->toBe('decision|'.ApprovalRefused::MAKER)
+        ->and(refusedWith(fn () => app(RejectJournalDraft::class)->handle($draft, 'No')))->toBe('decision|'.ApprovalRefused::MAKER);
+    Livewire\Livewire::test(Journals::class)->assertDontSee('Depreciation for January');
+
+    // The principal, who wrote none of it, may.
+    ActsInSchool::signedIn($school, $principal);
+    Livewire\Livewire::test(Journals::class)->assertSee('Depreciation for January');
+    expect(app(ApproveJournalDraft::class)->handle($draft)->status)->toBe(JournalDraftStatus::Approved);
+});
+
+it('takes a staff member on salaries payable, and says a supplier needs the Payables module (re-review m1)', function (): void {
+    [$school, , $principal] = manualBooks();
+    $karma = Staff::factory()->create(['name' => 'Karma Wangdi', 'staff_no' => 'ST-07']);
+
+    // Salaries payable carries a staff member, whom People names.
+    $draft = ManualJournals::draft([ManualJournals::line('5010', Side::Debit, 20_000), ManualJournals::line('2300', Side::Credit, 20_000, new PartyRef(PartyKind::Staff, $karma->id))], override: 'December salary owed');
+    app(SubmitJournalDraft::class)->handle($draft);
+    expect($draft->status)->toBe(JournalDraftStatus::Submitted)
+        ->and(refusedWith(fn () => ManualJournals::draft([ManualJournals::line('5010', Side::Debit, 1), ManualJournals::line('2300', Side::Credit, 1, new PartyRef(PartyKind::Staff, (string) Str::uuid7()))], override: 'x')))->toBe('lines|ledger.manual.party_unknown')
+        // No module names suppliers before Payables (E1): the refusal says so.
+        ->and(refusedWith(fn () => ManualJournals::draft([ManualJournals::line('5120', Side::Debit, 1), ManualJournals::line('2000', Side::Credit, 1, new PartyRef(PartyKind::Supplier, (string) Str::uuid7()))], override: 'x')))->toBe('lines|ledger.manual.party_supplier_unknown')
+        ->and(__('ledger.manual.party_supplier_unknown'))->toContain('Payables module');
 });
 
 it('reversing twice is refused', function (): void {

@@ -28,7 +28,8 @@ use Illuminate\Support\Str;
  * unbalanced draft is saved too, but it keeps at least one line (`lines|ledger.manual.no_lines`), each on one of the
  * school's accounts (`lines|ledger.manual.account_invalid`) with a positive amount
  * (`lines|ledger.manual.amount_positive`) and any party one the school knows (`lines|ledger.manual.party_unknown`);
- * whether it can post is PostManualJournal's to say. The override reason is kept trimmed, or none.
+ * whether it can post is PostManualJournal's to say. The override reason is kept trimmed, or none. Every save records
+ * the signed-in user as its last editor.
  * ledger.journal.post. Locks: the draft FOR UPDATE (an edit).
  */
 final readonly class SaveJournalDraft
@@ -61,7 +62,8 @@ final readonly class SaveJournalDraft
                 }
             }
 
-            $locked->fill([
+            // Its last editor counts as its maker for the approval, as its author does (re-review I1).
+            $locked->forceFill(['updated_by_user_id' => $userId])->fill([
                 'entry_date' => $entryDate->toDateString(),
                 'description' => $description,
                 'override_reason' => $override,

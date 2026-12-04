@@ -30,7 +30,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * A manual journal being prepared (design 3.11; D42; plan L3, M8): written by the accountant (SaveJournalDraft,
  * CopyJournalDraft), posted as one journal of kind manual (PostManualJournal, P18). While the school wants approval,
  * or when a line is on a control account (ruling R1), it is submitted and decided by the principal first
- * (SubmitJournalDraft, ApproveJournalDraft, RejectJournalDraft; never by its author or its submitter). Auditable
+ * (SubmitJournalDraft, ApproveJournalDraft, RejectJournalDraft; never by its author, its last editor or its submitter). Auditable
  * writes `ledger.journal_draft.created`, `.updated`, `.submitted`, `.approved`, `.rejected` and `.posted`;
  * PostManualJournal writes the design's `ledger.journal.posted` itself.
  *
@@ -44,6 +44,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property string|null $posted_by_user_id
  * @property CarbonImmutable|null $posted_at
  * @property string|null $created_by_user_id its author (null only for a draft written before it was kept)
+ * @property string|null $updated_by_user_id its last editor (null only for a draft written before it was kept)
  * @property string|null $submitted_by_user_id
  * @property CarbonImmutable|null $submitted_at
  * @property string|null $decided_by_user_id
@@ -70,6 +71,17 @@ class JournalDraft extends Model implements Approvable
     public function approvalRule(): ApprovalRule
     {
         return new ApprovalRule(LedgerPermission::CONTROL_OVERRIDE);
+    }
+
+    /**
+     * Who counts as its maker, so never decides it (D34; review m2, re-review I1): its author, its last editor and its
+     * submitter, as far as known.
+     *
+     * @return list<string>
+     */
+    public function makers(): array
+    {
+        return array_values(array_unique(array_filter([$this->created_by_user_id, $this->updated_by_user_id, $this->submitted_by_user_id], is_string(...))));
     }
 
     /** Whether a line is on a control account (receivable, advance, payable). */

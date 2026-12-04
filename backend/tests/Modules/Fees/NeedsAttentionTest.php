@@ -390,6 +390,27 @@ it('re-issues the months away within what the settlement took after a cancellati
         ->and(naReadmitted())->toBe([]);
 });
 
+it('re-issues no more than it reversed when the month at the settlement\'s mark was paid in part (L3 re-review m3)', function (): void {
+    ['school' => $school, 'accountant' => $accountant, 'principal' => $principal, 'pema' => $pema] = FeeCancellations::school();
+    // Half-yearly, March to August (Nu. 84,000), Nu. 30,000 cancelled by hand, Nu. 35,000 paid: March, April and
+    // Nu. 7,000 of May. The settlement (left 10 April) takes what is owed from May on, Nu. 19,000, marked from May.
+    app(SetFeePlan::class)->handle($pema, FeePlan::HalfYearly, CarbonImmutable::parse('2026-03-01'));
+    $half = FeeCancellations::chargeFor($pema, '2026-03-01');
+    app(CancelCharge::class)->handle($half, Money::ngultrum(30_000), null, 'Overcharged');
+    FeePayments::record([[$pema->student_id, 35_000]]);
+    $fe = naLeaveAndReturn($pema, '2026-04-10', '2026-07-06', $school, $principal, $accountant);
+    $reversed = FeeChargeAdjustment::query()->where('fee_charge_id', $half->id)->whereNotNull('leaving_from')->sole()->amount;
+
+    // Back in July: May and June (Nu. 28,000 gross; Nu. 26,000 by the settlement's rule) are cancelled again only as
+    // far as what is owed allows, Nu. 19,000: no more than was reversed, and nothing paid is released.
+    app(ReissueCancelledMonths::class)->handle($fe, CarbonImmutable::parse('2026-07-01'), 'Back from 6 July');
+    $away = FeeChargeAdjustment::query()->whereNotNull('leaving_to')->where('fee_charge_id', $half->id)->sole();
+    expect($reversed->format())->toBe('Nu. 19,000.00')
+        ->and($away->amount->format())->toBe('Nu. 19,000.00')
+        ->and($away->amount->compare($reversed))->toBeLessThanOrEqual(0)
+        ->and(Outstanding::ofCharge($half)->format())->toBe('Nu. 0.00');
+});
+
 it('refuses each tab\'s row action to a facilitator', function (string $tab, string $action): void {
     ['school' => $school] = FeeCancellations::school();
     ActsInSchool::signedIn($school, ActsInSchool::userWithRole($school, Role::Facilitator));

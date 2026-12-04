@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Ledger\Actions\Concerns;
 
 use App\Modules\Ledger\Contracts\ChartAccounts;
+use App\Modules\Ledger\Contracts\PartyKind;
 use App\Modules\Ledger\Contracts\PartyRef;
 use App\Modules\Ledger\JournalDraftStatus;
 use App\Modules\Ledger\Models\JournalDraft;
@@ -76,8 +77,8 @@ trait HandlesJournalDrafts
     }
 
     /**
-     * Refuses a party no module of the school names (`lines|ledger.manual.party_unknown`): a random id, or another
-     * school's (L3 review I2).
+     * Refuses a party no module of the school names (`lines|ledger.manual.party_unknown`; a supplier's
+     * `lines|ledger.manual.party_supplier_unknown`): a random id, or another school's (L3 review I2).
      *
      * @param  array<array-key, PartyRef|null>  $parties
      */
@@ -91,6 +92,12 @@ trait HandlesJournalDrafts
         }
         foreach ($byKind as $kind => $ids) {
             if (array_diff($ids, app(PartyLabels::class)->known($kind, $ids)) !== []) {
+                // Suppliers are named by the Payables module (E1): until it is here and on, none is known, and the
+                // refusal says why (re-review m1).
+                if ($kind === PartyKind::Supplier->value) {
+                    throw new FieldError('lines', 'ledger.manual.party_supplier_unknown');
+                }
+
                 throw new FieldError('lines', 'ledger.manual.party_unknown');
             }
         }
@@ -99,7 +106,8 @@ trait HandlesJournalDrafts
     /**
      * A submitted draft decided by the signed-in user (design 6.3): locked, refused unless it still waits
      * (`decision|ledger.manual.not_submitted`: a second click, or another approver first), asked of the guard (the
-     * permission, never the submitter, D34), never by its author either (L3 review m2), then moved to approved or
+     * permission, never the submitter, D34), never by its author or its last editor either (review m2, re-review I1),
+     * then moved to approved or
      * rejected with the reason on its audit event.
      */
     private static function decide(ApprovalGuard $guard, JournalDraft $draft, ApprovalDecision $decision, ?string $reason = null): JournalDraft
@@ -110,7 +118,7 @@ trait HandlesJournalDrafts
             throw new FieldError('decision', 'ledger.manual.not_submitted');
         }
         $guard->assertMayDecide($locked);
-        if ($locked->created_by_user_id === $userId) {
+        if (in_array($userId, $locked->makers(), true)) {
             throw new ApprovalRefused(ApprovalRefused::MAKER);
         }
 

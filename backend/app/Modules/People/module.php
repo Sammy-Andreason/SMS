@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\People\PeopleServiceProvider;
-use App\Modules\People\Support\StudentPartyLabels;
+use App\Modules\People\Support\PeoplePartyLabels;
 
 $manage = [
     'people.staff.view', 'people.staff.manage', 'people.student.view', 'people.student.manage',
@@ -50,6 +50,6 @@ return [
         ['route' => 'people.promotion', 'labelKey' => 'people.nav.promotion', 'icon' => 'promotion', 'permission' => 'people.enrolment.promote'],
     ],
     // The ledger's names for the students its control accounts carry (Platform\Ui\PartyLabels).
-    'partyLabels' => [StudentPartyLabels::class],
+    'partyLabels' => [PeoplePartyLabels::class],
     'provider' => PeopleServiceProvider::class,
 ];

@@ -39,7 +39,7 @@ final readonly class CopyJournalDraft
                 'total_amount' => $rejected->total_amount,
                 'status' => JournalDraftStatus::Draft,
             ]);
-            $copy->forceFill(['created_by_user_id' => $userId])->save();
+            $copy->forceFill(['created_by_user_id' => $userId, 'updated_by_user_id' => $userId])->save();
 
             return SaveJournalDraft::writeLines($copy, array_values($rejected->lines()->get()->map(fn (JournalDraftLine $line): array => [
                 'account_id' => $line->account_id,
