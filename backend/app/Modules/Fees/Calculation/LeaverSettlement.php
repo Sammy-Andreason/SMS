@@ -27,7 +27,9 @@ use Carbon\CarbonImmutable;
  *
  * reissue(): a charge charged again for a re-admitted student (O14) once the settlement's cancellations are reversed:
  * the months away (from $awayFrom to the month before $back, when the settlement began before the return) cancelled
- * again by amount, their share of the gross, within what is owed (review I4: they are never owed again); and each
+ * again by amount, their share of the gross, within what is owed and within what the settlement's rule leaves on
+ * the months from the first away (a cancellation of unknown months counts against the later months, as in
+ * forCharge()), so never more than the settlement took (review I4: they are never owed again); and each
  * concession as it was issued on the charge (review M9: not as the concession is now) written again on the part
  * kept, its share by gross, within what is owed (D13). The concessions in force are reversed first. Nothing when the
  * charge is already as that would make it.
@@ -241,7 +243,10 @@ final class LeaverSettlement
         $before = $awayFrom === null ? count($months) : count(array_filter($months, fn (CarbonImmutable $month): bool => $month->lessThan($awayFrom)));
         $away = $awayFrom === null ? 0 : count(array_filter($months, fn (CarbonImmutable $month): bool => ! $month->lessThan($awayFrom) && $month->lessThan($back)));
         $room = CancellationPlan::open($charge)->minus(self::paid($charge));
-        $cancel = $charge->amount->allocate([$before, $away, count($months) - $before - $away])[1]->min($room);
+        // Their share of the gross, but never more than the settlement's own rule leaves on the months from the first
+        // away (cancelFrom() by amount): a cancellation whose months are unknown counts against the later months
+        // there, so it does here, and the months away are never cancelled beyond what the settlement took (L3 fix).
+        $cancel = $charge->amount->allocate([$before, $away, count($months) - $before - $away])[1]->min($room)->min(self::cancelFrom($charge, $months, false, $before));
         $kept = CancellationPlan::uncancelled($charge)->minus($cancel);
 
         $inForce = [];

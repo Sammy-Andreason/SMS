@@ -197,6 +197,14 @@ it('cancels the months away again when the return falls inside the charge', func
         ->and(lsReissue(lsCharge(14_000, 1, '2026-05-01'), [], '2026-05-01', '2026-06-01'))->toBe([['cancel', null, 'Nu. 14,000.00']]);
 });
 
+it('cancels the months away again only as far as a cancellation of unknown months left them (L3 fix, seed 18)', function (): void {
+    // Nu. 30,000 cancelled by hand, months unknown: it counts against the later months, so from May (the first away)
+    // only Nu. 84,000 - 30,000 - 28,000 (March and April) = Nu. 26,000 is left, less than May and June's Nu. 28,000.
+    expect(lsReissue(lsCharge(adjustments: [lsTaken(AdjustmentKind::Cancellation, 30_000)]), [], '2026-05-01'))->toBe([['cancel', null, 'Nu. 26,000.00']])
+        // Nu. 14,000 by hand leaves them whole (review I3).
+        ->and(lsReissue(lsCharge(adjustments: [lsTaken(AdjustmentKind::Cancellation, 14_000)]), [], '2026-05-01'))->toBe([['cancel', null, 'Nu. 28,000.00']]);
+});
+
 /**
  * A half-year from September 2026 at Nu. 14,000 a month, with $adjustments and $allocations in force.
  *
