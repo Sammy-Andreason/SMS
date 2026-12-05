@@ -63,16 +63,16 @@ const MONEY_REQUIRED_COUNTS = [
 ];
 
 /**
- * The fixed seeds: a pair that together does every operation and count, in this order. When the generator changes,
+ * The fixed seeds: a few that together do every operation and count, in this order. When the generator changes,
  * find another over a time-capped run of candidate seeds (the plan's as-built blocks say which were checked).
  *
  * @return array<string, array{int, int}>
  */
 function moneySeeds(): array
 {
-    // L4 added the opening journal operations: 4 and 29 (checked over seeds 1 to 29; seed 24 met the fees' own re-issue
-    // replay refusal, reported with L4 as L3 reported seed 18's).
-    return ['seed 4' => [4, 160], 'seed 29' => [29, 160]];
+    // L4 added the opening journal operations: 4 and 29. Seed 24 met a second re-issue refused as "not the return"
+    // instead of "nothing to re-issue", fixed in Fees (L3 fix round 3), and is kept here. All of seeds 1 to 60 pass.
+    return ['seed 4' => [4, 160], 'seed 24' => [24, 160], 'seed 29' => [29, 160]];
 }
 
 /**
