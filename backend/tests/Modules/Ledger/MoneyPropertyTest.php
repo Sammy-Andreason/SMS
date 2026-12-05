@@ -80,7 +80,8 @@ function moneySeeds(): array
     // instead of "nothing to re-issue", fixed in Fees (L3 fix round 3). All of seeds 1 to 60 pass.
     // E2a added the bill operations (add, approve, reject), which changes what every seed does: seeds 1 to 60 (160
     // steps, each run on its own) all pass, and 4, 29 and 37 between them do every operation and count; 24 no longer
-    // adds anything they do not, so 37 takes its place.
+    // adds anything they do not, so 37 takes its place. E2a fix round 1 (every maker of a bill kept): seeds 1 to 60
+    // checked again, all pass, and 4, 29 and 37 still do every operation and count.
     return ['seed 4' => [4, 160], 'seed 29' => [29, 160], 'seed 37' => [37, 160]];
 }
 
