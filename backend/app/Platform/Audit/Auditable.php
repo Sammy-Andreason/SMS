@@ -21,8 +21,9 @@ use Illuminate\Database\Eloquent\Model;
  *    `closed`, its `open` as `reopened`), when the change is not an archive or a restore;
  *  - `{morph}.deleted`  before = the row, for hard deletes (e.g. a role taken off a staff member).
  *
- * `{morph}` is the model's morph-map alias (requireMorphMap makes a class name impossible). Attributes named by
- * auditRedact(), and always cid, cid_encrypted and cid_hash, are written as "[redacted]". Every other value is
+ * `{morph}` is the model's morph-map alias (requireMorphMap makes a class name impossible). Every attribute cast as
+ * encrypted (`encrypted`, `encrypted:array`, ...), those named by auditRedact(), and always cid, cid_encrypted and
+ * cid_hash, are written as "[redacted]". Every other value is
  * written as the model serialises it (auditValues), the same on the before side and the after side.
  *
  * save() and delete() run inside a transaction (a savepoint when one is already open), so a change whose audit
@@ -113,7 +114,7 @@ trait Auditable
     }
 
     /**
-     * Extra attributes to redact besides cid, cid_encrypted and cid_hash.
+     * Extra attributes to redact besides cid, cid_encrypted, cid_hash and every encrypted cast.
      *
      * @return list<string>
      */
@@ -190,7 +191,9 @@ trait Auditable
      */
     private function auditValues(array $attributes): array
     {
-        $redacted = array_intersect([...self::ALWAYS_REDACTED, ...$this->auditRedact()], array_keys($attributes));
+        // Every attribute cast as encrypted (any `encrypted:*` too) is redacted whatever the model says (E1 review M1).
+        $encrypted = array_keys(array_filter($this->getCasts(), fn (string $cast): bool => str_starts_with($cast, 'encrypted')));
+        $redacted = array_intersect([...self::ALWAYS_REDACTED, ...$encrypted, ...$this->auditRedact()], array_keys($attributes));
         $plain = array_diff_key($attributes, array_flip($redacted));
 
         // A bare instance of the same model: its casts and date format, none of this record's state.

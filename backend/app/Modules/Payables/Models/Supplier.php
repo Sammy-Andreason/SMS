@@ -57,16 +57,6 @@ class Supplier extends Model
     }
 
     /**
-     * Auditable passes every other value through the casts, which would decrypt the account number into the log.
-     *
-     * @return list<string>
-     */
-    protected function auditRedact(): array
-    {
-        return ['bank_account_no'];
-    }
-
-    /**
      * @return array<string, string>
      */
     protected function casts(): array

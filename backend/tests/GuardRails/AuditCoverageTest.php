@@ -89,3 +89,50 @@ it('uses a morph-map alias, never a class name, in subject_type', function (): v
 it('refuses to resolve a class name for a model with no alias (requireMorphMap)', function (): void {
     expect(fn () => (new FixtureParent)->getMorphClass())->toThrow(ClassMorphViolationException::class);
 });
+
+/**
+ * What Auditable would write to the log for $attributes (raw, as stored) of $model (its private auditValues()).
+ *
+ * @param  array<string, mixed>  $attributes
+ * @return array<array-key, mixed>
+ */
+function auditedValuesOf(Model $model, array $attributes): array
+{
+    $values = (new ReflectionMethod($model, 'auditValues'))->invoke($model, $attributes);
+
+    return is_array($values) ? $values : [];
+}
+
+it('never writes an encrypted column to the audit log in clear, whether or not its model asks (E1 review M1)', function (): void {
+    // Every Auditable model of the app: each attribute it casts as encrypted is redacted.
+    $problems = [];
+    foreach (ModelWalker::models() as $class) {
+        if (! in_array(Auditable::class, class_uses_recursive($class), true)) {
+            continue;
+        }
+        $model = new $class;
+        foreach ($model->getCasts() as $attribute => $cast) {
+            if (str_starts_with($cast, 'encrypted')) {
+                $stored = $cast === 'encrypted' ? encrypt('clear text', false) : encrypt(json_encode(['clear text']), false);
+                if (auditedValuesOf($model, [$attribute => $stored])[$attribute] !== '[redacted]') {
+                    $problems[] = "{$class}::{$attribute}";
+                }
+            }
+        }
+    }
+
+    // And a model that names none in auditRedact() (canary).
+    $bare = new class extends Model
+    {
+        use Auditable;
+
+        protected function casts(): array
+        {
+            return ['secret' => 'encrypted', 'answers' => 'encrypted:array', 'plain' => 'string'];
+        }
+    };
+    $values = auditedValuesOf($bare, ['secret' => encrypt('the secret', false), 'answers' => encrypt('["a"]', false), 'plain' => 'shown']);
+
+    expect($problems)->toBe([])
+        ->and($values)->toBe(['secret' => '[redacted]', 'answers' => '[redacted]', 'plain' => 'shown']);
+});
