@@ -461,7 +461,8 @@ final class BlueprintMacros
         // runs `set constraints {lines}_sum immediate`. It sits on both tables under the one name (SET CONSTRAINTS
         // takes every trigger of that name), so a parent written with no line at all is refused too: a trigger on
         // the lines alone never fires for it. Both run the one function, told by their argument which column of
-        // the row names the parent. It reads, never locks (an insert-only table cannot be locked by the app role),
+        // the row names the parent. $total may name several columns of the parent: the lines then add up to their sum
+        // (a bill payment's allocations settle its amount and the tax deducted, plan E3). It reads, never locks (an insert-only table cannot be locked by the app role),
         // and runs once per row written: a parent of n lines is summed n + 1 times at commit (about 0.2 ms a line).
         // Meant for insert-only lines and a parent whose total never changes, so it fires on INSERT only. The two
         // refusals are named apart: {lines}_sum_count (too few lines) and {lines}_sum (the sums).
@@ -472,10 +473,12 @@ final class BlueprintMacros
             $function = $this->wrap($name);
             $parentTable = $command->string('parentTable')->toString();
             $foreignKey = $command->string('foreignKey')->toString();
-            $total = $command->string('total')->toString();
+            $totals = BlueprintMacros::columnNames((array) $command->get('total'));
+            $total = implode(' + ', $totals);
+            $parentTotal = implode(' + ', array_map(fn (string $column): string => "p.{$this->wrap($column)}", $totals));
             $sums = BlueprintMacros::columnNames($command->get('sums'));
             $minLines = $command->integer('minLines');
-            $addsUp = implode(' and ', array_map(fn (string $column): string => "sum(l.{$this->wrap($column)}) = p.{$this->wrap($total)}", $sums));
+            $addsUp = implode(' and ', array_map(fn (string $column): string => "sum(l.{$this->wrap($column)}) = {$parentTotal}", $sums));
             $tooFew = BlueprintMacros::raiseFor("{$name}_count: a row of {$parentTable} needs at least {$minLines} {$lines}", 'check_violation');
             $wrong = BlueprintMacros::raiseFor("{$name}: the ".implode(', ', $sums)." of the {$lines} of a row of {$parentTable} do not each add up to its {$total}", 'check_violation');
 
@@ -723,7 +726,8 @@ final class BlueprintMacros
         });
 
         // This table's rows of one parent add up to it, and are at least $minLines (compileLinesSumTo).
-        Blueprint::macro('linesSumTo', function (string $foreignKey, string $parentTable, string $total, array $sums, int $minLines = 1): void {
+        // $total is the parent's column, or a list of its columns whose sum the lines make up.
+        Blueprint::macro('linesSumTo', function (string $foreignKey, string $parentTable, string|array $total, array $sums, int $minLines = 1): void {
             /** @var Blueprint $this */
             if ($minLines < 1) {
                 throw new InvalidArgumentException('A parent needs at least one line.');
