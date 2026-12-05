@@ -1,0 +1,35 @@
+{{-- The money settings ($groups: each module's name and fields, each with its name, type and label), saved together. --}}
+<div class="flex flex-col gap-5">
+    <x-ui::page-header :eyebrow="__('settings.eyebrow')" :title="__('settings.money.title')" :subtitle="__('settings.money.subtitle')" />
+
+    <x-ui::tabs :tabs="$tabs['tabs']" :labels="$tabs['labels']" :urls="$tabs['urls']" current="money" :label="__('settings.tabs.label')" />
+
+    <x-ui::flash />
+
+    @if ($groups === [])
+        <x-ui::empty-state :title="__('settings.money.none_title')" :body="__('settings.money.none_body')" />
+    @else
+        <div class="ui-panel">
+            <x-ui::form submit="save" :submit-label="__('settings.money.save')">
+                @foreach ($groups as $group)
+                    <h2 class="col-span-full mt-2 mb-0 text-[18px]">{{ $group['name'] }}</h2>
+                    @foreach ($group['fields'] as $field)
+                        @switch($field['type'])
+                            @case('money')
+                                <x-ui::field.money :name="$field['name']" :label="$field['label']" required />
+                                @break
+                            @case('bool')
+                                <x-ui::field.toggle :name="$field['name']" :label="$field['label']" />
+                                @break
+                            @case('date')
+                                <x-ui::field.date :name="$field['name']" :label="$field['label']" />
+                                @break
+                            @default
+                                <x-ui::field.text :name="$field['name']" :label="$field['label']" required />
+                        @endswitch
+                    @endforeach
+                @endforeach
+            </x-ui::form>
+        </div>
+    @endif
+</div>

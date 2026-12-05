@@ -22,6 +22,7 @@ use App\Modules\Ledger\Livewire\JournalDrafts\Form as JournalDraftForm;
 use App\Modules\Ledger\Livewire\Mappings as AccountMappings;
 use App\Modules\Ledger\Livewire\OpeningBalances as LedgerOpeningBalances;
 use App\Modules\Ledger\Models\LedgerAccount;
+use App\Modules\Payables\Livewire\Suppliers\Form as SupplierForm;
 use App\Modules\People\Livewire\Staff\Form as StaffForm;
 use App\Modules\People\Livewire\Staff\Index as StaffIndex;
 use App\Modules\People\Livewire\Students\ChangeSection as ChangeSectionForm;
@@ -47,6 +48,7 @@ use App\Platform\Authorization\Role;
 use App\Platform\Identity\Models\User;
 use App\Platform\Owner\Http\EnsurePlatformOwner;
 use App\Platform\Settings\Livewire\Modules;
+use App\Platform\Settings\Livewire\MoneySettings;
 use App\Platform\Settings\Livewire\SchoolProfile;
 use App\Platform\Settings\SchoolModules;
 use App\Platform\Tenancy\Models\School;
@@ -211,6 +213,8 @@ it('refuses every row action of every kit table to a role that may only view the
             'Staff.restore' => 'people.staff.manage',
             'Subjects.archive' => 'school.subject.manage',
             'Subjects.restore' => 'school.subject.manage',
+            'Suppliers.archive' => 'payables.supplier.manage',
+            'Suppliers.restore' => 'payables.supplier.manage',
         ]);
 });
 
@@ -275,6 +279,7 @@ it('refuses mount and save on every form screen without its permission', functio
         JournalDraftForm::class => 'ledger.journal.post',
         AccountMappings::class => 'ledger.setup.manage',
         LedgerOpeningBalances::class => 'ledger.journal.post',
+        SupplierForm::class => 'payables.supplier.manage',
         StaffForm::class => 'people.staff.manage',
         ChangeSectionForm::class => 'people.student.manage',
         StudentCreate::class => 'people.student.manage',
@@ -288,6 +293,7 @@ it('refuses mount and save on every form screen without its permission', functio
         SectionForm::class => 'school.class.manage',
         ClassSubjects::class => 'school.subject.manage',
         SubjectForm::class => 'school.subject.manage',
+        MoneySettings::class => 'settings.money.manage',
         SchoolProfile::class => 'settings.school.manage',
     ]);
 });

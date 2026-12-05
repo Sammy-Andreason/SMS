@@ -1111,6 +1111,38 @@ final class ArchitectureRules
     }
 
     /**
+     * The accounting feature modules (Payables, and Banking after it) reach the rest of the system only through
+     * Platform\ and Ledger\Contracts\ (accounting plan, Global Constraints: they never import each other, Fees, People
+     * or School, and meet only in the ledger). Every reference from $files (the module's own, under $module) into
+     * another module's namespace that is not Ledger\Contracts\, string literals included.
+     *
+     * @param  list<SourceFile>  $files
+     * @return list<string>
+     */
+    public static function reachesOnlyLedgerContracts(array $files, string $module): array
+    {
+        $own = 'App\\Modules\\'.$module.'\\';
+        $outside = fn (string $name): bool => str_starts_with($name, 'App\\Modules\\') && ! str_starts_with($name.'\\', $own)
+            && ! str_starts_with($name, 'App\\Modules\\Ledger\\Contracts\\');
+        $problems = [];
+
+        foreach ($files as $file) {
+            foreach ($file->references() as $reference) {
+                if ($outside($reference['name'])) {
+                    $problems[] = "{$file->path}:{$reference['line']} uses [{$reference['name']}]";
+                }
+            }
+            foreach ($file->strings() as $string) {
+                if ($outside(ltrim($string, '\\'))) {
+                    $problems[] = "{$file->path} names [{$string}]";
+                }
+            }
+        }
+
+        return $problems;
+    }
+
+    /**
      * @param  list<SourceFile>  $files  files under app/Platform
      * @return list<string>
      */

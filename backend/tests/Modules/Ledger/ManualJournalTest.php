@@ -287,7 +287,7 @@ it('keeps the makers of a rejected draft on its copy (fix round 4)', function ()
         ->and(refusedWith(fn () => app(CopyJournalDraft::class)->handle($copy)))->toBe('form|ledger.manual.copy_rejected_only');
 });
 
-it('takes a staff member on salaries payable, and says a supplier needs the Payables module (re-review m1)', function (): void {
+it('takes a staff member on salaries payable, and refuses a party no module of the school names (re-review m1)', function (): void {
     [$school, , $principal] = manualBooks();
     $karma = Staff::factory()->create(['name' => 'Karma Wangdi', 'staff_no' => 'ST-07']);
 
@@ -296,9 +296,9 @@ it('takes a staff member on salaries payable, and says a supplier needs the Paya
     app(SubmitJournalDraft::class)->handle($draft);
     expect($draft->status)->toBe(JournalDraftStatus::Submitted)
         ->and(refusedWith(fn () => ManualJournals::draft([ManualJournals::line('5010', Side::Debit, 1), ManualJournals::line('2300', Side::Credit, 1, new PartyRef(PartyKind::Staff, (string) Str::uuid7()))], override: 'x')))->toBe('lines|ledger.manual.party_unknown')
-        // No module names suppliers before Payables (E1): the refusal says so.
-        ->and(refusedWith(fn () => ManualJournals::draft([ManualJournals::line('5120', Side::Debit, 1), ManualJournals::line('2000', Side::Credit, 1, new PartyRef(PartyKind::Supplier, (string) Str::uuid7()))], override: 'x')))->toBe('lines|ledger.manual.party_supplier_unknown')
-        ->and(__('ledger.manual.party_supplier_unknown'))->toContain('Payables module');
+        // A supplier no module names (Payables is off here, so none is): the same refusal; Payables' own tests show
+        // a supplier it holds is taken (tests/Modules/Payables/SuppliersTest.php).
+        ->and(refusedWith(fn () => ManualJournals::draft([ManualJournals::line('5120', Side::Debit, 1), ManualJournals::line('2000', Side::Credit, 1, new PartyRef(PartyKind::Supplier, (string) Str::uuid7()))], override: 'x')))->toBe('lines|ledger.manual.party_unknown');
 });
 
 it('reversing twice is refused', function (): void {

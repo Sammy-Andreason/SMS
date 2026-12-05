@@ -18,6 +18,7 @@ final class SettingsPages
     public const array PAGES = [
         'school' => ['route' => 'platform.settings.school', 'label' => 'settings.tabs.school', 'permission' => PermissionRegistry::SETTINGS_SCHOOL],
         'modules' => ['route' => 'platform.settings.modules', 'label' => 'settings.tabs.modules', 'permission' => PermissionRegistry::SETTINGS_MODULES],
+        'money' => ['route' => 'platform.settings.money', 'label' => 'settings.tabs.money', 'permission' => PermissionRegistry::SETTINGS_MONEY],
     ];
 
     /**

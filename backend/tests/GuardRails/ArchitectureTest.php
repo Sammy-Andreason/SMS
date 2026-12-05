@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Platform\Modules\ModuleManifest;
 use App\Platform\Modules\ModuleRegistry;
 use Tests\Fixtures\Jobs\BadQueuedJob;
 use Tests\Fixtures\Jobs\BadQueuedMailable;
@@ -836,6 +837,23 @@ it('catches People reaching into Fees, by import or by a class name in a string 
     ], 'Fees'))->toBe([
         'app/Modules/People/Actions/X.php:1 imports [App\Modules\Fees\Models\FeeCharge]',
         'app/Modules/People/Actions/X.php names [App\Modules\Fees\People\FeesEnrolmentChangeGate]',
+    ]);
+});
+
+it('Payables reaches only Platform and the ledger\'s contracts', function (): void {
+    // Its manifest declares the ledger alone, and nothing in it names another module but Ledger\Contracts.
+    $payables = collect(ModuleRegistry::all())->firstOrFail(fn (ModuleManifest $manifest): bool => $manifest->key === 'payables');
+
+    expect($payables->dependsOn)->toBe(['ledger'])
+        ->and(ArchitectureRules::reachesOnlyLedgerContracts(SourceFile::cached(['app/Modules/Payables']), 'Payables'))->toBe([]);
+});
+
+it('catches Payables reaching past the ledger\'s contracts (canary)', function (): void {
+    expect(ArchitectureRules::reachesOnlyLedgerContracts([
+        SourceFile::snippet('app/Modules/Payables/Actions/X.php', 'namespace App\Modules\Payables\Actions; use App\Modules\Ledger\Models\LedgerAccount; use App\Modules\Ledger\Contracts\Poster; use App\Modules\Payables\Models\Supplier; class X { function f() { return app(\'App\\Modules\\Fees\\Models\\FeeHead\'); } }'),
+    ], 'Payables'))->toBe([
+        'app/Modules/Payables/Actions/X.php:1 uses [App\Modules\Ledger\Models\LedgerAccount]',
+        'app/Modules/Payables/Actions/X.php names [App\Modules\Fees\Models\FeeHead]',
     ]);
 });
 

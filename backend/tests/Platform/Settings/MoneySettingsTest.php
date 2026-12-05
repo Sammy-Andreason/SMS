@@ -1,0 +1,115 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Payables\Actions\SwitchPayablesOn;
+use App\Platform\Authorization\Role;
+use App\Platform\Money\Money;
+use App\Platform\Settings\Actions\SaveSetting;
+use App\Platform\Settings\Actions\SwitchModule;
+use App\Platform\Settings\Livewire\MoneySettings;
+use App\Platform\Settings\Settings;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Support\Carbon;
+use Livewire\Livewire;
+use Tests\Support\ActsInSchool;
+
+beforeEach(function (): void {
+    Carbon::setTestNow('2026-11-15 10:00:00');
+});
+
+afterEach(function (): void {
+    Carbon::setTestNow();
+    ActsInSchool::none();
+});
+
+it('registers the payables money settings with their defaults (D40, D41)', function (): void {
+    [$a] = twoSchools();
+    ActsInSchool::as($a);
+    $settings = app(Settings::class);
+
+    expect($settings->money('payables.bill.approval_limit')->equals(Money::ngultrum(10_000)))->toBeTrue()
+        ->and($settings->bool('payables.bill.photo_required'))->toBeTrue()
+        ->and($settings->money('payables.petty_cash.float')->equals(Money::ngultrum(10_000)))->toBeTrue()
+        ->and($settings->money('payables.petty_cash.voucher_limit')->equals(Money::ngultrum(2_000)))->toBeTrue()
+        ->and($settings->string('payables.voucher.format'))->toBe('PV-{FY}-{000000}')
+        ->and($settings->string('payables.petty_cash.format'))->toBe('PC-{FY}-{000000}');
+
+    foreach (['payables.bill.approval_limit', 'payables.bill.photo_required', 'payables.petty_cash.float', 'payables.petty_cash.voucher_limit', 'payables.voucher.format', 'payables.petty_cash.format'] as $key) {
+        expect($settings->definition($key)->permissions)->toBe(['settings.money.manage']);
+    }
+});
+
+it('the accountant cannot change the approval limit; the principal can', function (): void {
+    [$a] = twoSchools();
+    $accountant = feesBooksOf($a);
+    app(SwitchPayablesOn::class)->handle();
+    $slug = $a->slug;
+    $principal = ActsInSchool::userWithRole($a, Role::Principal);
+    ActsInSchool::none();
+
+    http()->actingAs($accountant)->get("/s/{$slug}/settings/money")->assertForbidden();
+    http()->actingAs($principal)->get("/s/{$slug}/settings/money")->assertOk()->assertSee(__('settings.money.title'));
+
+    // Nor round the page: SaveSetting itself asks for settings.money.manage.
+    ActsInSchool::signedIn($a, $accountant);
+    expect(fn () => app(SaveSetting::class)->handle('payables.bill.approval_limit', 5_000_00))->toThrow(AuthorizationException::class)
+        ->and(app(Settings::class)->money('payables.bill.approval_limit')->equals(Money::ngultrum(10_000)))->toBeTrue();
+    Livewire::test(MoneySettings::class)->assertForbidden();
+
+    ActsInSchool::signedIn($a, $principal);
+    Livewire::test(MoneySettings::class)
+        ->assertSet('values.payables_bill_approval_limit', '10,000')
+        ->set('values.payables_bill_approval_limit', '25,000')
+        ->set('values.payables_bill_photo_required', false)
+        ->call('save')
+        ->assertHasNoErrors();
+
+    $settings = app(Settings::class);
+    $settings->forget();
+    expect($settings->money('payables.bill.approval_limit')->equals(Money::ngultrum(25_000)))->toBeTrue()
+        ->and($settings->bool('payables.bill.photo_required'))->toBeFalse()
+        // Audited under the principal's name, so the bill's second guard (M9) can read who changed it.
+        ->and(dbStrings("select actor_user_id::text from audit_events where action like 'platform.school_setting.%' and after::text like '%approval_limit%'"))->toBe([$principal->id]);
+
+    // Mounted by the principal, saved by the accountant: refused (access is resolved per request).
+    $mounted = Livewire::test(MoneySettings::class);
+    ActsInSchool::signedIn($a, $accountant);
+    $mounted->set('values.payables_bill_approval_limit', '1')->call('save')->assertForbidden();
+    expect(app(Settings::class)->fresh('payables.bill.approval_limit')->money('payables.bill.approval_limit')->equals(Money::ngultrum(25_000)))->toBeTrue();
+});
+
+it('lists the money settings of the modules that are on, by module, and checks what is typed', function (): void {
+    [$a] = twoSchools();
+    feesBooksOf($a);
+    $principal = ActsInSchool::userWithRole($a, Role::Principal);
+    ActsInSchool::signedIn($a, $principal);
+
+    // Payables off: its settings are not shown; the ledger's (on since Books setup) are.
+    Livewire::test(MoneySettings::class)
+        ->assertSee(__('modules.ledger.name'))
+        ->assertSee(__('settings.money.label.ledger.manual_journal.needs_approval'))
+        ->assertDontSee(__('modules.payables.name'))
+        ->assertDontSee(__('settings.money.label.payables.bill.approval_limit'))
+        // The reminder settings are the Reminders screen's, whose Action checks more than the settings' rules.
+        ->assertDontSee('fees_reminders_template');
+
+    ActsInSchool::setupAdmin($a);
+    app(SwitchModule::class)->handle('payables', true);
+    ActsInSchool::signedIn($a, $principal);
+
+    Livewire::test(MoneySettings::class)
+        ->assertSee(__('modules.payables.name'))
+        ->assertSee(__('settings.money.label.payables.petty_cash.voucher_limit'))
+        ->set('values.payables_petty_cash_voucher_limit', 'two thousand')
+        ->call('save')
+        ->assertHasErrors(['values.payables_petty_cash_voucher_limit']);
+
+    Livewire::test(MoneySettings::class)
+        ->set('values.payables_voucher_format', 'PV-{FY}')
+        ->call('save')
+        ->assertHasErrors(['values.payables_voucher_format']);
+
+    expect(app(Settings::class)->fresh('payables.voucher.format')->string('payables.voucher.format'))->toBe('PV-{FY}-{000000}')
+        ->and(app(Settings::class)->money('payables.petty_cash.voucher_limit')->equals(Money::ngultrum(2_000)))->toBeTrue();
+});

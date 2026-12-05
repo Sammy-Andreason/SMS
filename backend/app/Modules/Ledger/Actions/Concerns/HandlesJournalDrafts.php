@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Modules\Ledger\Actions\Concerns;
 
 use App\Modules\Ledger\Contracts\ChartAccounts;
-use App\Modules\Ledger\Contracts\PartyKind;
 use App\Modules\Ledger\Contracts\PartyRef;
 use App\Modules\Ledger\JournalDraftStatus;
 use App\Modules\Ledger\Models\JournalDraft;
@@ -77,8 +76,8 @@ trait HandlesJournalDrafts
     }
 
     /**
-     * Refuses a party no module of the school names (`lines|ledger.manual.party_unknown`; a supplier's
-     * `lines|ledger.manual.party_supplier_unknown`): a random id, or another school's (L3 review I2).
+     * Refuses a party no module of the school names (`lines|ledger.manual.party_unknown`): a random id, another
+     * school's, or one of a kind whose module is off (L3 review I2).
      *
      * @param  array<array-key, PartyRef|null>  $parties
      */
@@ -92,12 +91,6 @@ trait HandlesJournalDrafts
         }
         foreach ($byKind as $kind => $ids) {
             if (array_diff($ids, app(PartyLabels::class)->known($kind, $ids)) !== []) {
-                // Suppliers are named by the Payables module (E1): until it is here and on, none is known, and the
-                // refusal says why (re-review m1).
-                if ($kind === PartyKind::Supplier->value) {
-                    throw new FieldError('lines', 'ledger.manual.party_supplier_unknown');
-                }
-
                 throw new FieldError('lines', 'ledger.manual.party_unknown');
             }
         }

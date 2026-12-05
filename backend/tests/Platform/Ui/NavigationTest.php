@@ -47,7 +47,8 @@ it('builds navigation only from items the user may see', function (): void {
         ->and(navRoutes([Role::Support]))->not->toContain('platform.settings.school')
         ->and(navRoutes([Role::Support]))->not->toContain('platform.support')
         ->and(navRoutes([Role::Facilitator]))->toBe(['school.home', 'people.students', 'school.setup.years', 'fixture.things'])
-        ->and(navRoutes([Role::Principal]))->toBe(['school.home', 'people.students', 'people.staff', 'school.setup.years', 'fixture.things'])
+        // The principal's one settings page is the money settings (settings.money.manage).
+        ->and(navRoutes([Role::Principal]))->toBe(['school.home', 'people.students', 'people.staff', 'school.setup.years', 'fixture.things', 'platform.settings.money'])
         // A parent may sign in to the school but holds none of these permissions.
         ->and(navRoutes([Role::Parent]))->toBe([])
         ->and(navRoutes([]))->toBe([]);
@@ -92,9 +93,9 @@ it('shows Settings to whoever may open any settings page, linking to the first t
         // profile's permission, so they had no Settings link at all).
         ->and([$settings(Role::Librarian, ['settings.modules.manage'])?->route, $settings(Role::Librarian, ['settings.modules.manage'])?->permission])
         ->toBe(['platform.settings.modules', 'settings.modules.manage'])
-        // A permission no settings page uses yet (the principal's settings.money.manage) gives no entry.
-        ->and($settings(Role::Principal))->toBeNull()
-        ->and($settings(Role::Librarian, ['settings.money.manage']))->toBeNull()
+        // The principal's settings.money.manage opens the money settings (E1), linked straight.
+        ->and([$settings(Role::Principal)?->route, $settings(Role::Principal)?->permission])->toBe(['platform.settings.money', 'settings.money.manage'])
+        ->and($settings(Role::Librarian, ['settings.money.manage'])?->route)->toBe('platform.settings.money')
         ->and($settings(Role::Facilitator))->toBeNull();
 });
 

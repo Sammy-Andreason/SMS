@@ -1,0 +1,61 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Payables\PayablesServiceProvider;
+use App\Modules\Payables\Support\PayablesPartyLabels;
+use App\Modules\Payables\Support\PayablesReady;
+use App\Platform\Authorization\PermissionRegistry;
+use App\Platform\Numbering\NumberFormat;
+
+// Payables (design 3.9; permissions and grants design 6.1, D33): suppliers, their bills and payments, and petty cash.
+// Reaches the ledger only through Ledger\Contracts and imports no other module. Switched on by its start page
+// (/payables/start) once Books setup is complete and the payable and tax deducted mappings resolve.
+$numbered = ['required', NumberFormat::rule('FY')];
+
+return [
+    'key' => 'payables',
+    'tier' => 'feature',
+    'dependsOn' => ['ledger'],
+    'permissions' => [
+        'payables.supplier.manage' => 'permission.payables.supplier.manage',
+        'payables.bill.manage' => 'permission.payables.bill.manage',
+        'payables.bill.approve' => 'permission.payables.bill.approve',
+        'payables.bill.pay' => 'permission.payables.bill.pay',
+        'payables.pettycash.spend' => 'permission.payables.pettycash.spend',
+        'payables.report.view' => 'permission.payables.report.view',
+    ],
+    'roleGrants' => [
+        'accountant' => ['payables.supplier.manage', 'payables.bill.manage', 'payables.bill.pay', 'payables.pettycash.spend', 'payables.report.view'],
+        'principal' => ['payables.bill.approve', 'payables.report.view'],
+        'school_admin' => ['payables.report.view'],
+        'support' => ['payables.report.view'],
+        // Facilitator, librarian, parent and student: nothing (D33).
+    ],
+    'nav' => [
+        // The start page (switch.startRoute, so it shows while Payables is off too), and the suppliers once it is on.
+        ['route' => 'payables.start', 'labelKey' => 'payables.nav.payables', 'icon' => 'list', 'permission' => 'payables.supplier.manage'],
+        ['route' => 'payables.suppliers', 'labelKey' => 'payables.nav.suppliers', 'icon' => 'list', 'permission' => 'payables.supplier.manage', 'active' => ['payables.suppliers', 'payables.suppliers.*']],
+    ],
+    'settings' => [
+        // D40: a bill above this waits for the principal (SubmitBill, E2a); a bill needs its photo.
+        'payables.bill.approval_limit' => ['type' => 'money', 'default' => 10_000_00, 'permission' => PermissionRegistry::SETTINGS_MONEY],
+        'payables.bill.photo_required' => ['type' => 'bool', 'default' => true, 'permission' => PermissionRegistry::SETTINGS_MONEY],
+        // D41: the petty cash float, and the most one voucher may spend (E4).
+        'payables.petty_cash.float' => ['type' => 'money', 'default' => 10_000_00, 'permission' => PermissionRegistry::SETTINGS_MONEY],
+        'payables.petty_cash.voucher_limit' => ['type' => 'money', 'default' => 2_000_00, 'permission' => PermissionRegistry::SETTINGS_MONEY],
+        // D28: payment and petty cash voucher numbers, gapless per financial year.
+        'payables.voucher.format' => ['type' => 'string', 'default' => 'PV-{FY}-{000000}', 'rules' => $numbered, 'permission' => PermissionRegistry::SETTINGS_MONEY],
+        'payables.petty_cash.format' => ['type' => 'string', 'default' => 'PC-{FY}-{000000}', 'rules' => $numbered, 'permission' => PermissionRegistry::SETTINGS_MONEY],
+    ],
+    'switch' => [
+        'requires' => ['ledger'],
+        // Switches Payables on the first time only (R2); after the school admin switches it off, only they switch back.
+        'setupPermission' => 'payables.supplier.manage',
+        'readiness' => PayablesReady::class,
+        'startRoute' => 'payables.start',
+    ],
+    // The ledger's screens name the suppliers on accounts payable (Ui\PartyLabels).
+    'partyLabels' => [PayablesPartyLabels::class],
+    'provider' => PayablesServiceProvider::class,
+];
