@@ -30,17 +30,18 @@ use App\Platform\Tenancy\CurrentSchool;
  * opening journal may carry 3100 Accumulated surplus). One line per figure on an account that is not a control
  * account (receivable, advance and payable come in through their own modules' opening documents and are compared by
  * the check), in account code order, and one line on Opening balance equity (`ledger.opening_equity`) for what they
- * differ by, when they do. A figure typed on 3900 itself posts as typed. Refused: while an opening journal is in
+ * differ by, when they do. Refused: while an opening journal is in
  * force (`form|ledger.opening.already_posted`: reverse it first), once the switch-over month is closed
  * (`form|ledger.opening.month_closed`), with no figure on an account that is not a control account
- * (`form|ledger.opening.no_figures`), and a figure on an account no longer postable
- * (`form|ledger.opening.account_not_postable`). Writes an opening entry (who, when) and audits
+ * (`form|ledger.opening.no_figures`), a figure saved on Opening balance equity itself, which only data from before
+ * SaveOpeningFigures refused one can hold (`form|ledger.opening.opening_equity_typed`), and a figure on an account no
+ * longer postable (`form|ledger.opening.account_not_postable`, naming it as `:account`). Writes an opening entry (who, when) and audits
  * `ledger.journal.posted` on it. ledger.journal.post. Locks: the opening lock, the switch-over month FOR SHARE, then
  * the Poster's.
  */
 final readonly class PostOpeningJournal
 {
-    public function __construct(private CurrentSchool $current, private OpeningMonth $month, private Poster $poster, private AuditWriter $audit) {}
+    public function __construct(private CurrentSchool $current, private OpeningMonth $month, private Poster $poster, private ChartAccounts $chart, private AuditWriter $audit) {}
 
     public function handle(): JournalRef
     {
@@ -62,7 +63,13 @@ final readonly class PostOpeningJournal
 
             $lines = [];
             $net = Money::zero();
+            $openingEquity = $this->chart->idForMapping(ChartAccounts::OPENING_EQUITY);
             foreach ($figures as $figure) {
+                // Only a figure saved before SaveOpeningFigures refused one (L4 fix round): it would put a second line
+                // on 3900, and the check could never agree (phase L review m2).
+                if ($figure->account_id === $openingEquity) {
+                    throw new FieldError('form', 'ledger.opening.opening_equity_typed');
+                }
                 if (! $figure->account->takesPostings()) {
                     throw new FieldError('form', 'ledger.opening.account_not_postable', ['account' => $figure->account->label()]);
                 }

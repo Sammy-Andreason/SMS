@@ -372,3 +372,31 @@ it('shows salaries payable entered by a manual journal against opening equity on
     expect(openingCheck())->toBe([[], '0'])
         ->and(openingSettled())->toBeTrue();
 });
+
+it('refuses to post a figure saved on opening equity before the screen refused one (phase L review m2)', function (): void {
+    openingBooks();
+    openingFigures(['1100' => [Side::Debit, 100_000], '3100' => [Side::Credit, 100_000]]);
+    // Only data from before L4's fix round can hold one: written here as it was then.
+    OpeningFigure::query()->create(['account_id' => LedgerChart::account('3900')->id, 'debit_amount' => Money::zero(), 'credit_amount' => Money::ngultrum(5_000)]);
+
+    expect(refusedWith(fn () => app(PostOpeningJournal::class)->handle()))->toBe('form|ledger.opening.opening_equity_typed')
+        ->and(OpeningReads::inForce())->toBeNull();
+});
+
+it('answers whether the opening is settled in one read, as the screen and the close use it (phase L review m3)', function (): void {
+    openingBooks();
+    expect(OpeningReads::settled())->toBeTrue();
+
+    // Typed and not posted; then a figure on receivable that no student's opening balance makes yet.
+    openingFigures(['1100' => [Side::Debit, 100_000], '3100' => [Side::Credit, 100_000]]);
+    expect(OpeningReads::settled())->toBeFalse();
+    openingFigures(['1100' => [Side::Debit, 100_000], '1200' => [Side::Debit, 5_000], '3100' => [Side::Credit, 105_000]]);
+    app(PostOpeningJournal::class)->handle();
+    expect(OpeningReads::settled())->toBeFalse()->toBe(openingSettled());
+
+    // Reversed, retyped without it and posted again: settled.
+    app(ReverseJournal::class)->handle(OpeningReads::inForce()['journal_id'] ?? '', 'Receivable comes from the students');
+    openingFigures(['1100' => [Side::Debit, 100_000], '3100' => [Side::Credit, 100_000]]);
+    app(PostOpeningJournal::class)->handle();
+    expect(OpeningReads::settled())->toBeTrue()->toBe(openingSettled());
+});
