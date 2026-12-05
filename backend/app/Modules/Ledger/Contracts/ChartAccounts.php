@@ -14,6 +14,9 @@ interface ChartAccounts
     /** The tag AccountUsage implementations carry. */
     public const string USAGE_TAG = 'ledger.account_usage';
 
+    /** The mapping key of Opening balance equity (3900), which opening balances post against (design 3.16). */
+    public const string OPENING_EQUITY = 'ledger.opening_equity';
+
     /** The live account with this system key (`fees.income.tuition`), if any. */
     public function idForSystemKey(string $key): ?string;
 

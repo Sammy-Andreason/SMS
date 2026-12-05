@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Ledger\Actions;
 
+use App\Modules\Ledger\Contracts\ChartAccounts;
 use App\Modules\Ledger\Contracts\Side;
 use App\Modules\Ledger\LedgerPermission;
 use App\Modules\Ledger\Models\LedgerAccount;
@@ -21,15 +22,17 @@ use Illuminate\Support\Str;
  * Saves the old books' closing trial balance as the accountant typed it (design 3.16; plan L4, M11): the figures
  * given replace the ones saved, one per account, on one side; an account given nothing, or left out, has none.
  * Any postable live account, control accounts too (compared by the check, never posted). Refused: an account that is
- * not a postable live account of the school (`figures|ledger.opening.account_invalid`), one given twice
- * (`figures|ledger.opening.account_twice`), and once the switch-over month is closed
- * (`form|ledger.opening.month_closed`). Each figure written, changed or removed is audited (Auditable). Saving while
- * the opening journal is in force is allowed: the check then shows how the figures differ from it.
+ * not one of the school's (`figures|ledger.opening.account_invalid`), one that takes no postings, archived or a group
+ * (`figures|ledger.opening.account_not_postable`, naming it: clear it and save again), Opening balance equity itself,
+ * which the system works out (`figures|ledger.opening.opening_equity_typed`), one given twice
+ * (`figures|ledger.opening.account_twice`); once the switch-over month is closed (`form|ledger.opening.month_closed`),
+ * and while the opening journal is in force (`form|ledger.opening.posted_locked`: reverse it, correct the figures,
+ * post again; review 5a). Each figure written, changed or removed is audited (Auditable).
  * ledger.journal.post. Locks: the opening lock, then the switch-over month FOR SHARE.
  */
 final readonly class SaveOpeningFigures
 {
-    public function __construct(private CurrentSchool $current, private OpeningMonth $month) {}
+    public function __construct(private CurrentSchool $current, private OpeningMonth $month, private ChartAccounts $chart) {}
 
     /**
      * @param  list<array{account_id: string, side: Side, amount: Money}>  $figures
@@ -45,6 +48,10 @@ final readonly class SaveOpeningFigures
                 throw new FieldError('form', 'ledger.opening.month_closed');
             }
 
+            if (OpeningReads::inForce() !== null) {
+                throw new FieldError('form', 'ledger.opening.posted_locked');
+            }
+
             $wanted = [];
             foreach ($figures as $figure) {
                 if (! Str::isUuid($figure['account_id'])) {
@@ -55,13 +62,17 @@ final readonly class SaveOpeningFigures
                 }
                 $wanted[$figure['account_id']] = $figure;
             }
-            $postable = [];
-            foreach (LedgerAccount::query()->postable()->whereKey(array_keys($wanted))->get(['id']) as $account) {
-                $postable[$account->id] = true;
+            $accounts = LedgerAccount::query()->whereKey(array_keys($wanted))->get()->keyBy('id');
+            if ($accounts->count() !== count($wanted)) {
+                throw new FieldError('figures', 'ledger.opening.account_invalid');
             }
-            foreach (array_keys($wanted) as $accountId) {
-                if (! isset($postable[$accountId])) {
-                    throw new FieldError('figures', 'ledger.opening.account_invalid');
+            $openingEquity = $this->chart->idForMapping(ChartAccounts::OPENING_EQUITY);
+            foreach ($accounts as $account) {
+                if ($account->id === $openingEquity) {
+                    throw new FieldError('figures', 'ledger.opening.opening_equity_typed');
+                }
+                if (! $account->is_postable || $account->archived_at !== null) {
+                    throw new FieldError('figures', 'ledger.opening.account_not_postable', ['account' => $account->label()]);
                 }
             }
 

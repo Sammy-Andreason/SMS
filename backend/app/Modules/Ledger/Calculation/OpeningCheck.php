@@ -54,6 +54,28 @@ final class OpeningCheck
             : Money::zero()->minusAllowingNegative($openingEquityBalance);
     }
 
+    /**
+     * How many of $rows differ: accounts whose typed figure the system does not hold yet.
+     *
+     * @param  list<array{account_id: string, typed: Money, system: Money, difference: Money, is_control: bool}>  $rows
+     */
+    public static function differing(array $rows): int
+    {
+        return count(array_filter($rows, fn (array $row): bool => ! $row['difference']->isZero()));
+    }
+
+    /**
+     * Whether the opening balances are settled (review I-1, for G4's close check): every row agrees AND nothing is
+     * left on Opening balance equity. 3900 at nothing alone does not prove it, as two errors can cancel there (a
+     * typed trial balance out by an amount and a control account short by the same).
+     *
+     * @param  list<array{account_id: string, typed: Money, system: Money, difference: Money, is_control: bool}>  $rows
+     */
+    public static function settled(array $rows, Money $openingEquityBalance): bool
+    {
+        return self::differing($rows) === 0 && $openingEquityBalance->isZero();
+    }
+
     /** @param  array{debit: Money, credit: Money}  $sides */
     private static function balance(array $sides): Money
     {

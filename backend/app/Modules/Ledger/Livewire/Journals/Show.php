@@ -12,6 +12,7 @@ use App\Modules\Ledger\LedgerPermission;
 use App\Modules\Ledger\Models\Journal;
 use App\Modules\Ledger\Models\JournalLine;
 use App\Modules\Ledger\Support\LedgerText;
+use App\Modules\Ledger\Support\OpeningMonth;
 use App\Platform\Identity\Models\User;
 use App\Platform\Money\Money;
 use App\Platform\Tenancy\CurrentSchool;
@@ -116,6 +117,10 @@ class Show extends Component
     private function mayReverse(Journal $journal): bool
     {
         if ($journal->kind !== JournalKind::Manual && ! ReverseJournal::isOpening($journal)) {
+            return false;
+        }
+        // The opening journal only while the switch-over month is open (review 5c).
+        if (ReverseJournal::isOpening($journal) && app(OpeningMonth::class)->isLocked()) {
             return false;
         }
 

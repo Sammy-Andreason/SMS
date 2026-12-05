@@ -69,9 +69,9 @@ use App\Modules\Ledger\Actions\SaveJournalDraft;
 use App\Modules\Ledger\Actions\SaveOpeningFigures;
 use App\Modules\Ledger\Contracts\Side;
 use App\Modules\Ledger\Models\FiscalPeriod;
+use App\Modules\Ledger\Models\Journal;
 use App\Modules\Ledger\Models\JournalDraft;
 use App\Modules\Ledger\Models\LedgerAccount;
-use App\Modules\Ledger\Models\OpeningEntry;
 use App\Modules\Ledger\PeriodStatus;
 use App\Modules\People\Actions\ReadmitStudent;
 use App\Modules\People\Actions\SaveStudent;
@@ -1022,7 +1022,7 @@ final class Operations
      * The opening journal by the accountant (L4, P19): the old books' figures typed (the bank, equipment, a loan and
      * accumulated surplus, each up to Nu. 50,000, so they rarely balance; and a receivable figure, compared only), then
      * posted, dated 1 January 2027 with what they differ by on opening equity. Valid only while January is open, and
-     * while no opening journal is in force; a replay saves the same figures and is refused as posted already.
+     * while no opening journal is in force (the figures are then refused, review 5a); so is a replay.
      */
     private static function openingJournal(MoneyProperty $run): Step
     {
@@ -1034,10 +1034,10 @@ final class Operations
             $run->signInAccountant();
             app(SaveOpeningFigures::class)->handle($figures);
             $ref = app(PostOpeningJournal::class)->handle();
-            $entryId = OpeningEntry::query()->orderByDesc('posted_at')->orderByDesc('id')->firstOrFail()->id;
+            $entryId = Journal::query()->findOrFail($ref->id)->source_id;
             $run->expectedJournals[PostOpeningJournal::SOURCE_TYPE." {$entryId} ".PostOpeningJournal::EVENT] = 1;
             $run->openingJournals[$ref->id] = $entryId;
-        }, ['form|ledger.opening.month_closed', 'form|ledger.opening.already_posted'], $run->monthOf(CarbonImmutable::parse('2027-01-01')));
+        }, ['form|ledger.opening.month_closed', 'form|ledger.opening.posted_locked', 'form|ledger.opening.already_posted'], $run->monthOf(CarbonImmutable::parse('2027-01-01')));
     }
 
     /**

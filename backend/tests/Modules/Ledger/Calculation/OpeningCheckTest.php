@@ -50,3 +50,16 @@ it('leaves nothing on opening equity only when its balance is nothing, either wa
         ->and(OpeningCheck::left(Money::ngultrum(8_000))->formatShort())->toBe('8,000')
         ->and(OpeningCheck::left(Money::zero()->minusAllowingNegative(Money::ngultrum(8_000)))->formatShort())->toBe('8,000');
 });
+
+it('is settled only when every row agrees and nothing is left on opening equity', function (): void {
+    $agrees = OpeningCheck::rows(['bank' => [...checkSides(100, 0), 'is_control' => false]], ['bank' => checkSides(100, 0)]);
+    $differs = OpeningCheck::rows(['receivable' => [...checkSides(5, 0), 'is_control' => true]], []);
+
+    expect(OpeningCheck::settled($agrees, Money::zero()))->toBeTrue()
+        ->and(OpeningCheck::settled([], Money::zero()))->toBeTrue()
+        // Two errors that cancel on 3900 still leave a row that differs (review I-1).
+        ->and(OpeningCheck::settled($differs, Money::zero()))->toBeFalse()
+        ->and(OpeningCheck::settled($agrees, Money::ngultrum(1)))->toBeFalse()
+        ->and(OpeningCheck::differing($differs))->toBe(1)
+        ->and(OpeningCheck::differing($agrees))->toBe(0);
+});

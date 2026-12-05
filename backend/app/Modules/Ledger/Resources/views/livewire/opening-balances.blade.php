@@ -2,8 +2,10 @@
     The opening balances (OpeningBalances). The old books' closing trial balance: a grid of every postable account
     (code, account, debit, credit) with its totals and what they differ by; Save, Post and, while one is in force,
     Reverse the opening journal (with its confirm dialog and reason). Read only once the switch-over month is closed
-    ($locked). Below it the check: typed against the system per account, control accounts marked by where their
-    figures come from, and what is left on Opening balance equity.
+    ($locked), and while the opening journal is in force ($readOnly: reverse, fix, post again). A row whose account no
+    longer takes postings is marked. Below it the check: typed against the system per account, control accounts
+    marked by where their figures come from, how many accounts differ, and what is left on Opening balance equity and
+    which way.
 --}}
 <div class="flex flex-col gap-5">
     <x-ui::page-header :eyebrow="__('ledger.books.eyebrow')" :title="__('ledger.opening.title')" />
@@ -13,6 +15,8 @@
 
     @if ($locked)
         <p class="ui-note ui-note-warn m-0" role="status">{{ __('ledger.opening.locked') }}</p>
+    @elseif ($inForce !== null)
+        <p class="ui-note m-0" role="status">{{ __('ledger.opening.posted_note') }}</p>
     @endif
 
     @if ($inForce !== null)
@@ -49,10 +53,13 @@
                                     @if ($account->is_control)
                                         <span class="ui-pill">{{ __('ledger.opening.control') }}</span>
                                     @endif
+                                    @if (! $account->is_postable || $account->archived_at !== null)
+                                        <span class="ui-pill ui-pill-bad">{{ __('ledger.opening.not_postable') }}</span>
+                                    @endif
                                 </td>
                                 @foreach (['debit', 'credit'] as $side)
                                     <td>
-                                        @if ($locked)
+                                        @if ($readOnly)
                                             <span class="block text-right tabular-nums">{{ $figures[$account->id][$side] ?? '' }}</span>
                                         @else
                                             <input type="text" class="ui-input text-right tabular-nums" inputmode="decimal" autocomplete="off"
@@ -95,8 +102,8 @@
                         <button type="button" class="ui-btn ui-btn-danger" wire:click="askReverse">{{ __('ledger.opening.reverse') }}</button>
                     @else
                         <button type="button" class="ui-btn" wire:click="post">{{ __('ledger.opening.post') }}</button>
+                        <button type="submit" class="ui-btn ui-btn-primary" wire:loading.attr="disabled" wire:target="save">{{ __('ledger.opening.save') }}</button>
                     @endif
-                    <button type="submit" class="ui-btn ui-btn-primary" wire:loading.attr="disabled" wire:target="save">{{ __('ledger.opening.save') }}</button>
                 </div>
             @endunless
         </form>
@@ -147,6 +154,19 @@
                 </tbody>
             </table>
         </div>
-        <p @class(['ui-note m-0', 'ui-note-good' => $left->isZero(), 'ui-note-warn' => ! $left->isZero()]) role="status">{{ __('ledger.opening.left', ['amount' => $left->format()]) }}</p>
+        <div class="flex flex-col gap-2" role="status">
+            <p @class(['ui-note m-0', 'ui-note-good' => $differing === 0, 'ui-note-warn' => $differing > 0])>
+                {{ $differing === 0 ? __('ledger.opening.all_agree') : trans_choice('ledger.opening.accounts_differ', $differing, ['count' => $differing]) }}
+            </p>
+            <p @class(['ui-note m-0', 'ui-note-good' => $leftSide === null, 'ui-note-warn' => $leftSide !== null])>
+                @if ($leftSide === 'debit')
+                    {{ __('ledger.opening.left_debit', ['amount' => $left->format()]) }}
+                @elseif ($leftSide === 'credit')
+                    {{ __('ledger.opening.left_credit', ['amount' => $left->format()]) }}
+                @else
+                    {{ __('ledger.opening.left', ['amount' => $left->format()]) }}
+                @endif
+            </p>
+        </div>
     </section>
 </div>

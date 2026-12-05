@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\Fees\Posting\OpeningArrears;
+use App\Modules\Ledger\Actions\ArchiveAccount;
 use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Actions\PostOpeningJournal;
 use App\Modules\Ledger\Contracts\PostingKind;
@@ -90,10 +91,11 @@ it('takes the figures on the grid with their totals, posts the opening journal a
     expect($journal->kind)->toBe(JournalKind::Opening)->and($journal->entry_date->toDateString())->toBe('2026-11-01');
     $screen->assertSee($journal->journal_no)
         ->assertSee(__('ledger.opening.from_students'))
-        ->assertSee(__('ledger.opening.left', ['amount' => 'Nu. 50,000.00']));
+        ->assertSee(__('ledger.opening.left_debit', ['amount' => 'Nu. 50,000.00']))
+        ->assertSee(trans_choice('ledger.opening.accounts_differ', 1, ['count' => 1]));
 
     Postings::post(OpeningArrears::request((string) Str::uuid7(), Student::factory()->create()->id, Money::ngultrum(50_000), CarbonImmutable::parse('2026-11-01'), 'Owed'));
-    Livewire::test(OpeningBalances::class)->assertSee(__('ledger.opening.left', ['amount' => 'Nu. 0.00']));
+    Livewire::test(OpeningBalances::class)->assertSee(__('ledger.opening.left', ['amount' => 'Nu. 0.00']))->assertSee(__('ledger.opening.all_agree'));
 
     // Reverse, with a reason, from the same page.
     $screen->call('askReverse')->set('reason', '')->call('confirmReverse')->assertHasErrors(['reason']);
@@ -139,4 +141,44 @@ it('links the opening journal to this page and offers its reverse on the journal
     // Another module's opening document (kind opening too) is corrected through its own document.
     $theirs = Postings::post(Postings::request([Postings::line('1510', Side::Debit, 100), Postings::line('3900', Side::Credit, 100)], '2026-11-01', kind: PostingKind::Opening));
     Livewire::test(JournalShow::class, ['journal' => Journal::query()->findOrFail($theirs->id)])->assertDontSee(__('ledger.reverse.button'))->call('askReverse')->assertForbidden();
+});
+
+it('shows the grid read only while the opening journal is in force: reverse, fix, post again', function (): void {
+    [$a] = twoSchools();
+    feesBooksOf($a);
+    $bank = LedgerChart::account('1100')->id;
+    $screen = Livewire::test(OpeningBalances::class);
+    $screen->set("figures.{$bank}.debit", '100')->call('post')->assertHasNoErrors();
+
+    $screen->assertSee(__('ledger.opening.posted_note'))->assertDontSee(__('ledger.opening.save'))->assertSee(__('ledger.opening.reverse'));
+    $screen->set("figures.{$bank}.debit", '200')->call('save')->assertHasErrors(['formError']);
+    expect(OpeningFigure::query()->sole()->debit_amount->formatShort())->toBe('100');
+});
+
+it('marks a row whose account no longer takes postings, and leaves opening equity off the grid', function (): void {
+    [$a] = twoSchools();
+    feesBooksOf($a);
+    $equipment = LedgerChart::account('1510');
+    Livewire::test(OpeningBalances::class)->set("figures.{$equipment->id}.debit", '100')->call('save')->assertHasNoErrors();
+    app(ArchiveAccount::class)->handle($equipment);
+
+    $screen = Livewire::test(OpeningBalances::class);
+    $screen->assertSee(__('ledger.opening.not_postable'))
+        ->assertDontSee(__('ledger.opening.figure_debit', ['account' => LedgerChart::account('3900')->label()]));
+    $screen->call('post')->assertHasErrors(['formError']);
+    $screen->assertSee(__('ledger.opening.account_not_postable', ['account' => $equipment->label()]));
+
+    // Cleared, it saves.
+    $screen->set("figures.{$equipment->id}.debit", '')->call('save')->assertHasNoErrors();
+    expect(OpeningFigure::query()->count())->toBe(0);
+});
+
+it('hides Reverse on the opening journal\'s page once the switch-over month is closed', function (): void {
+    [$a] = twoSchools();
+    feesBooksOf($a);
+    Livewire::test(OpeningBalances::class)->set('figures.'.LedgerChart::account('1100')->id.'.debit', '100')->call('post')->assertHasNoErrors();
+    $journal = Journal::query()->where('source_type', PostOpeningJournal::SOURCE_TYPE)->sole();
+    app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole());
+
+    Livewire::test(JournalShow::class, ['journal' => $journal])->assertDontSee(__('ledger.reverse.button'))->call('askReverse')->assertForbidden();
 });

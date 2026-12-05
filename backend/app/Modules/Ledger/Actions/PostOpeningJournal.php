@@ -58,9 +58,8 @@ final readonly class PostOpeningJournal
                 throw new FieldError('form', 'ledger.opening.already_posted');
             }
 
-            $figures = OpeningFigure::query()->join('ledger_accounts as a', 'a.id', '=', 'ledger_opening_figures.account_id')
-                ->where('a.is_control', false)->orderBy('a.code')
-                ->get(['ledger_opening_figures.*', 'a.is_postable', 'a.archived_at']);
+            $figures = OpeningFigure::query()->whereHas('account', fn ($account) => $account->where('is_control', false))->with('account')->get()
+                ->sortBy(fn (OpeningFigure $figure): string => $figure->account->code);
             if ($figures->isEmpty()) {
                 throw new FieldError('form', 'ledger.opening.no_figures');
             }
@@ -68,8 +67,8 @@ final readonly class PostOpeningJournal
             $lines = [];
             $net = Money::zero();
             foreach ($figures as $figure) {
-                if ($figure->getAttribute('is_postable') !== true || $figure->getAttribute('archived_at') !== null) {
-                    throw new FieldError('form', 'ledger.opening.account_not_postable');
+                if (! $figure->account->is_postable || $figure->account->archived_at !== null) {
+                    throw new FieldError('form', 'ledger.opening.account_not_postable', ['account' => $figure->account->label()]);
                 }
                 $debit = $figure->debit_amount->isPositive();
                 $lines[] = new PostingLine(AccountRef::id($figure->account_id), $debit ? Side::Debit : Side::Credit, $debit ? $figure->debit_amount : $figure->credit_amount);

@@ -5,12 +5,17 @@ declare(strict_types=1);
 use App\Modules\Fees\Posting\ChargeCancelled;
 use App\Modules\Fees\Posting\OpeningArrears;
 use App\Modules\Fees\Posting\OpeningCredit;
+use App\Modules\Ledger\Actions\ApproveJournalDraft;
+use App\Modules\Ledger\Actions\ArchiveAccount;
 use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Actions\PostManualJournal;
 use App\Modules\Ledger\Actions\PostOpeningJournal;
 use App\Modules\Ledger\Actions\ReverseJournal;
 use App\Modules\Ledger\Actions\SaveOpeningFigures;
+use App\Modules\Ledger\Actions\SubmitJournalDraft;
 use App\Modules\Ledger\Calculation\OpeningCheck;
+use App\Modules\Ledger\Contracts\PartyKind;
+use App\Modules\Ledger\Contracts\PartyRef;
 use App\Modules\Ledger\Contracts\PostingKind;
 use App\Modules\Ledger\Contracts\Side;
 use App\Modules\Ledger\JournalKind;
@@ -21,6 +26,7 @@ use App\Modules\Ledger\Models\LedgerAccount;
 use App\Modules\Ledger\Models\OpeningEntry;
 use App\Modules\Ledger\Models\OpeningFigure;
 use App\Modules\Ledger\Queries\OpeningReads;
+use App\Modules\People\Models\Staff;
 use App\Modules\People\Models\Student;
 use App\Platform\Authorization\Role;
 use App\Platform\Identity\Models\User;
@@ -99,15 +105,32 @@ function openingJournalLines(string $journalId): array
  */
 function openingCheck(): array
 {
-    $system = OpeningReads::system();
     $differs = [];
-    foreach (OpeningCheck::rows(OpeningReads::typed($system), $system) as $row) {
+    foreach (openingRows() as $row) {
         if (! $row['difference']->isZero()) {
             $differs[LedgerAccount::query()->whereKey($row['account_id'])->sole()->code] = $row['difference']->formatShort();
         }
     }
 
     return [$differs, OpeningCheck::left(OpeningReads::openingEquity())->formatShort()];
+}
+
+/**
+ * The check's rows as the screen reads them.
+ *
+ * @return list<array{account_id: string, typed: Money, system: Money, difference: Money, is_control: bool}>
+ */
+function openingRows(): array
+{
+    $system = OpeningReads::system();
+
+    return OpeningCheck::rows(OpeningReads::typed($system), $system);
+}
+
+/** Whether the opening is settled: every account agrees and nothing is left on opening equity (review I-1). */
+function openingSettled(): bool
+{
+    return OpeningCheck::settled(openingRows(), OpeningReads::openingEquity());
 }
 
 it('the opening journal excludes control accounts', function (): void {
@@ -152,8 +175,7 @@ it('takes figures for postable live accounts only, once each, and replaces them'
     $bank = LedgerChart::account('1100')->id;
     $figure = fn (string $accountId, int $ngultrum = 1): array => ['account_id' => $accountId, 'side' => Side::Debit, 'amount' => Money::ngultrum($ngultrum)];
 
-    expect(refusedWith(fn () => app(SaveOpeningFigures::class)->handle([$figure(LedgerChart::account('1000')->id)])))->toBe('figures|ledger.opening.account_invalid')
-        ->and(refusedWith(fn () => app(SaveOpeningFigures::class)->handle([$figure((string) Str::uuid7())])))->toBe('figures|ledger.opening.account_invalid')
+    expect(refusedWith(fn () => app(SaveOpeningFigures::class)->handle([$figure((string) Str::uuid7())])))->toBe('figures|ledger.opening.account_invalid')
         ->and(refusedWith(fn () => app(SaveOpeningFigures::class)->handle([$figure($bank), $figure($bank, 2)])))->toBe('figures|ledger.opening.account_twice');
 
     // A figure of nothing is no figure; a second save replaces the first: changed, added, and dropped.
@@ -273,4 +295,80 @@ it('refuses to post once the switch-over month is closed', function (): void {
     expect(refusedWith(fn () => app(PostOpeningJournal::class)->handle()))->toBe('form|ledger.opening.month_closed')
         ->and(Journal::query()->count())->toBe(0)
         ->and(OpeningEntry::query()->count())->toBe(0);
+});
+
+it('is settled only when every account agrees and nothing is left on opening equity, though two errors cancel', function (): void {
+    openingBooks();
+    $pema = Student::factory()->create()->id;
+
+    // The old trial balance typed out by Nu. 5,000 and the receivable not yet entered: 3900 reads nothing, but two
+    // accounts' worth of error cancel (review I-1).
+    openingFigures(['1100' => [Side::Debit, 100_000], '1200' => [Side::Debit, 5_000], '3100' => [Side::Credit, 100_000]]);
+    $first = app(PostOpeningJournal::class)->handle();
+    expect(openingCheck())->toBe([['1200' => '5,000'], '0'])
+        ->and(openingSettled())->toBeFalse();
+
+    // The receivable entered: it agrees, and the trial balance's own error now shows on 3900.
+    Postings::post(OpeningArrears::request((string) Str::uuid7(), $pema, Money::ngultrum(5_000), CarbonImmutable::parse('2027-01-01'), 'Owed in the old books'));
+    expect(openingCheck())->toBe([[], '5,000'])
+        ->and(openingSettled())->toBeFalse();
+
+    // Reverse, fix the figures, post again: settled.
+    app(ReverseJournal::class)->handle($first->id, 'Surplus typed wrong');
+    openingFigures(['1100' => [Side::Debit, 100_000], '1200' => [Side::Debit, 5_000], '3100' => [Side::Credit, 105_000]]);
+    app(PostOpeningJournal::class)->handle();
+    expect(openingCheck())->toBe([[], '0'])
+        ->and(openingSettled())->toBeTrue();
+});
+
+it('refuses to change the figures while the opening journal is in force', function (): void {
+    openingBooks();
+    openingFigures(['1100' => [Side::Debit, 100_000], '3100' => [Side::Credit, 100_000]]);
+    $ref = app(PostOpeningJournal::class)->handle();
+
+    expect(refusedWith(fn () => openingFigures(['1100' => [Side::Debit, 90_000], '3100' => [Side::Credit, 90_000]])))->toBe('form|ledger.opening.posted_locked')
+        ->and(OpeningReads::figures()[LedgerChart::account('1100')->id]['debit']->formatShort())->toBe('100,000');
+
+    app(ReverseJournal::class)->handle($ref->id, 'The bank was typed wrong');
+    openingFigures(['1100' => [Side::Debit, 90_000], '3100' => [Side::Credit, 90_000]]);
+    expect(OpeningReads::figures()[LedgerChart::account('1100')->id]['debit']->formatShort())->toBe('90,000');
+});
+
+it('refuses a figure on an account that no longer takes postings, saying to clear it, and on opening equity itself', function (): void {
+    openingBooks();
+    openingFigures(['1100' => [Side::Debit, 100_000], '1510' => [Side::Debit, 20_000], '3100' => [Side::Credit, 120_000]]);
+    app(ArchiveAccount::class)->handle(LedgerChart::account('1510'));
+
+    // The figure saved before is refused when the journal is posted, and when the figures are saved again with it.
+    expect(refusedWith(fn () => app(PostOpeningJournal::class)->handle()))->toBe('form|ledger.opening.account_not_postable')
+        ->and(refusedWith(fn () => openingFigures(['1100' => [Side::Debit, 100_000], '1510' => [Side::Debit, 20_000], '3100' => [Side::Credit, 120_000]])))->toBe('figures|ledger.opening.account_not_postable')
+        // A group never takes postings either.
+        ->and(refusedWith(fn () => openingFigures(['1000' => [Side::Debit, 1]])))->toBe('figures|ledger.opening.account_not_postable')
+        // 3900 is what the system works out; the old books have no such account.
+        ->and(refusedWith(fn () => openingFigures(['3900' => [Side::Credit, 1]])))->toBe('figures|ledger.opening.opening_equity_typed');
+
+    // Cleared, it saves and posts.
+    openingFigures(['1100' => [Side::Debit, 100_000], '3100' => [Side::Credit, 100_000]]);
+    expect(openingJournalLines(app(PostOpeningJournal::class)->handle()->id))->toBe([['1100', '100,000', '0'], ['3100', '0', '100,000']]);
+});
+
+it('shows salaries payable entered by a manual journal against opening equity on its check row', function (): void {
+    [$school, $accountant] = openingBooks();
+    $principal = ActsInSchool::userWithRole($school, Role::Principal);
+    ActsInSchool::signedIn($school, $accountant);
+    $karma = Staff::factory()->create(['name' => 'Karma Wangdi', 'staff_no' => 'ST-07']);
+    openingFigures(['1100' => [Side::Debit, 100_000], '2300' => [Side::Credit, 10_000], '3100' => [Side::Credit, 90_000]]);
+    app(PostOpeningJournal::class)->handle();
+    expect(openingCheck())->toBe([['2300' => '-10,000'], '10,000']);
+
+    // Staff have no opening document: a manual journal on the switch-over date, approved by the principal.
+    $draft = ManualJournals::draft([ManualJournals::line('3900', Side::Debit, 1_000_000), ManualJournals::line('2300', Side::Credit, 1_000_000, new PartyRef(PartyKind::Staff, $karma->id))], date: '2027-01-01', override: 'December salary owed in the old books');
+    app(SubmitJournalDraft::class)->handle($draft);
+    ActsInSchool::signedIn($school, $principal);
+    app(ApproveJournalDraft::class)->handle($draft);
+    ActsInSchool::signedIn($school, $accountant);
+    app(PostManualJournal::class)->handle($draft);
+
+    expect(openingCheck())->toBe([[], '0'])
+        ->and(openingSettled())->toBeTrue();
 });

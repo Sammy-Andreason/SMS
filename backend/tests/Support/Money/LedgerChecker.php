@@ -10,6 +10,7 @@ use App\Modules\Fees\Models\FeeHead;
 use App\Modules\Fees\Models\FeeScheduleLine;
 use App\Modules\Fees\Models\FeeScheduleVersion;
 use App\Modules\Fees\ScheduleStatus;
+use App\Modules\Ledger\Contracts\BooksSetup;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\Verify\LedgerVerifier;
 use App\Platform\Database\ConstraintMode;
@@ -55,7 +56,35 @@ final class LedgerChecker
             $problems[] = 'The journals per document and event are '.json_encode($posted).', not '.json_encode($expected).'.';
         }
 
-        return [...$problems, ...FeeDocumentChecks::problems(), ...self::chargeProblems()];
+        return [...$problems, ...FeeDocumentChecks::problems(), ...self::chargeProblems(), ...self::openingProblems()];
+    }
+
+    /**
+     * The ledger's opening journal (L4, review minor): at most one in force (posted and not reversed), each it and its
+     * reversal dated the switch-over date, and none with a line on a control account.
+     *
+     * @return list<string>
+     */
+    private static function openingProblems(): array
+    {
+        $problems = [];
+        $inForce = DB::scalar("select count(*) from journals j where j.source_type = 'ledger.opening' and j.kind = 'opening'
+            and not exists (select 1 from journals r where r.reverses_journal_id = j.id)");
+        if (! is_int($inForce) || $inForce > 1) {
+            $problems[] = 'More than one opening journal is in force.';
+        }
+        $switchOver = app(BooksSetup::class)->switchOverDate()?->toDateString();
+        foreach (DB::select("select journal_no, entry_date::text as entry_date from journals where source_type = 'ledger.opening' and entry_date <> ?::date", [$switchOver]) as $row) {
+            /** @var object{journal_no: string, entry_date: string} $row */
+            $problems[] = "Opening journal {$row->journal_no} is dated {$row->entry_date}, not the switch-over date.";
+        }
+        foreach (DB::select("select distinct j.journal_no from journals j join journal_lines l on l.journal_id = j.id join ledger_accounts a on a.id = l.account_id
+            where j.source_type = 'ledger.opening' and a.is_control") as $row) {
+            /** @var object{journal_no: string} $row */
+            $problems[] = "Opening journal {$row->journal_no} has a line on a control account.";
+        }
+
+        return $problems;
     }
 
     /**

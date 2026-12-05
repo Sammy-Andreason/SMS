@@ -2378,7 +2378,7 @@
     "ledger.source_type.ledger.opening": "Opening balances",
     "ledger.source_link.opening": "Open the opening balances",
     "ledger.opening.title": "Opening balances",
-    "ledger.opening.intro": "Type each account's closing balance from the old books' trial balance as of :date. Receivable, advance and payable are only compared here: each student's and supplier's balance comes in through its own opening entry.",
+    "ledger.opening.intro": "Type each account's closing balance from the old books' trial balance as of :date. Fees receivable, fees received in advance, accounts payable and salaries payable are only compared here: each student's, supplier's and staff member's balance comes in through its own entry. Opening balance equity is worked out by the system.",
     "ledger.opening.locked": "The switch-over month is closed. The opening balances can no longer be changed.",
     "ledger.opening.in_force": "Posted as :journal.",
     "ledger.opening.figures": "The old books' trial balance",
@@ -2410,8 +2410,16 @@
     "ledger.opening.month_closed": "The switch-over month is closed. The opening balances can no longer be changed.",
     "ledger.opening.already_posted": "The opening journal is already posted. Reverse it first, then post it again.",
     "ledger.opening.no_figures": "Type at least one figure on an account other than receivable, advance or payable first.",
-    "ledger.opening.account_not_postable": "A figure is on an account that no longer takes postings. Clear it and save again.",
+    "ledger.opening.account_not_postable": ":account no longer takes postings. Clear its figure and save again.",
     "ledger.opening.account_invalid": "A figure is on an account that cannot take one. Reload the page.",
     "ledger.opening.account_twice": "An account has two figures. Reload the page.",
-    "ledger.opening.one_side": "Type a debit or a credit, not both."
+    "ledger.opening.one_side": "Type a debit or a credit, not both.",
+    "ledger.opening.posted_locked": "The opening journal is posted. To change a figure, reverse it, correct the figures and post it again.",
+    "ledger.opening.posted_note": "The opening journal is posted, so the figures are read only. To change one, reverse it, correct the figures and post it again.",
+    "ledger.opening.opening_equity_typed": "Opening balance equity takes no figure: the system works it out from the others.",
+    "ledger.opening.not_postable": "No longer takes postings",
+    "ledger.opening.all_agree": "Every account agrees.",
+    "ledger.opening.accounts_differ": "One account differs.|:count accounts differ.",
+    "ledger.opening.left_debit": "Left on Opening balance equity: :amount debit. It must be nothing before the first month is closed.",
+    "ledger.opening.left_credit": "Left on Opening balance equity: :amount credit. It must be nothing before the first month is closed."
 }

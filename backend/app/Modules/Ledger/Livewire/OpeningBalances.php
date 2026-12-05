@@ -8,10 +8,12 @@ use App\Modules\Ledger\Actions\PostOpeningJournal;
 use App\Modules\Ledger\Actions\ReverseJournal;
 use App\Modules\Ledger\Actions\SaveOpeningFigures;
 use App\Modules\Ledger\Calculation\OpeningCheck;
+use App\Modules\Ledger\Contracts\ChartAccounts;
 use App\Modules\Ledger\Contracts\JournalRef;
 use App\Modules\Ledger\Contracts\PartyKind;
 use App\Modules\Ledger\Contracts\Side;
 use App\Modules\Ledger\LedgerPermission;
+use App\Modules\Ledger\Models\AccountMapping;
 use App\Modules\Ledger\Models\LedgerAccount;
 use App\Modules\Ledger\Queries\OpeningReads;
 use App\Modules\Ledger\Support\LedgerText;
@@ -129,13 +131,20 @@ class OpeningBalances extends Component
             $accounts[$account->id] = $account;
         }
 
+        $rows = OpeningCheck::rows(OpeningReads::typed($system), $system);
+        $openingEquity = OpeningReads::openingEquity();
+        $inForce = OpeningReads::inForce();
+        $locked = $month->isLocked();
+
         return view('ledger::livewire.opening-balances', [
             'school' => $school,
             'switchOver' => $switchOver === null ? null : LedgerText::day($switchOver),
-            'locked' => $month->isLocked(),
+            'locked' => $locked,
+            // The figures are read only while the journal is in force too: reverse, fix, post again (review 5a).
+            'readOnly' => $locked || $inForce !== null,
             'accounts' => $this->accounts(),
             'totals' => $this->totals(),
-            'inForce' => OpeningReads::inForce(),
+            'inForce' => $inForce,
             'check' => array_map(fn (array $row): array => [
                 'account' => $accounts[$row['account_id']] ?? null,
                 'typed' => LedgerText::balance($row['typed']),
@@ -143,8 +152,11 @@ class OpeningBalances extends Component
                 'difference' => LedgerText::balance($row['difference']),
                 'agrees' => $row['difference']->isZero(),
                 'from' => $row['is_control'] ? $this->from($accounts[$row['account_id']] ?? null) : null,
-            ], OpeningCheck::rows(OpeningReads::typed($system), $system)),
-            'left' => OpeningCheck::left(OpeningReads::openingEquity()),
+            ], $rows),
+            'differing' => OpeningCheck::differing($rows),
+            'left' => OpeningCheck::left($openingEquity),
+            // Which way 3900 is out (review M-3): its balance is credit less debit.
+            'leftSide' => $openingEquity->isZero() ? null : ($openingEquity->isPositive() ? 'credit' : 'debit'),
         ])->title(__('ledger.opening.title'));
     }
 
@@ -240,15 +252,16 @@ class OpeningBalances extends Component
     }
 
     /**
-     * The grid's accounts, read once a request: every postable live account, with any that holds a saved figure, by
-     * code.
+     * The grid's accounts, read once a request: every postable live account but Opening balance equity (the system
+     * works it out), with any that holds a saved figure (marked when it no longer takes postings), by code.
      *
      * @return list<LedgerAccount>
      */
     private function accounts(): array
     {
         return $this->accounts ??= array_values(LedgerAccount::query()
-            ->where(fn ($query) => $query->postable()->orWhereIn('id', array_keys(OpeningReads::figures())))
+            ->where(fn ($query) => $query->postable()->whereNotIn('id', AccountMapping::query()->where('mapping_key', ChartAccounts::OPENING_EQUITY)->select('account_id'))
+                ->orWhereIn('id', array_keys(OpeningReads::figures())))
             ->orderBy('code')->get()->all());
     }
 }
