@@ -41,7 +41,8 @@ use Livewire\Component;
 
 /**
  * `/books/manual-journals/new` and `/books/manual-journals/{draft}/edit` (design 3.11, 7.2; D42): a manual journal's
- * date, description and line grid (account, side, amount, the party a control account needs, a note), with the
+ * date, description and line grid (account, side, amount, the party a control account needs, found by name or number
+ * in its find box, a note), with the
  * running debit and credit totals and their difference; Post is disabled until they agree. Save keeps the draft as it
  * is (SaveJournalDraft); Post saves it, then posts it (PostManualJournal) and opens its journal. While the school
  * wants approval, or when a line is on a control account (ruling R1: with the reason for it), the draft is sent to the
@@ -64,11 +65,15 @@ class Form extends Component
 
     public string $overrideReason = '';
 
+    /** At most this many parties a control line's find box offers. */
+    public const int PARTY_FIND_LIMIT = 20;
+
     /**
      * The grid: each line's own key (stable across removals, for wire:key), account id, side (`debit` or `credit`),
-     * amount as typed, party id (a control line's) and note. Named without `Id`: picked, not a bound record.
+     * amount as typed, party id (a control line's), what is typed in its party find box, and note. Named without
+     * `Id`: picked, not a bound record.
      *
-     * @var list<array{key: string, account: string, side: string, amount: string, party: string, memo: string}>
+     * @var list<array{key: string, account: string, side: string, amount: string, party: string, find: string, memo: string}>
      */
     public array $lines = [];
 
@@ -121,7 +126,10 @@ class Form extends Component
     public function updatedLines(mixed $value, ?string $key = null): void
     {
         if ($key !== null && str_ends_with($key, '.account')) {
-            $this->lines[(int) explode('.', $key)[0]]['party'] = '';
+            $index = (int) explode('.', $key)[0];
+            if (isset($this->lines[$index])) {
+                $this->lines[$index] = [...$this->lines[$index], 'party' => '', 'find' => ''];
+            }
         }
     }
 
@@ -343,14 +351,17 @@ class Form extends Component
     }
 
     /**
-     * Each control line's party choices, by line: the parties its account holds a balance for today (read once per
-     * account), by name, with the one already chosen.
+     * Each control line's party choices, by line: with nothing typed in its find box, the parties its account holds a
+     * balance for today (read once per account); with a name or number typed, the parties of the account's kind the
+     * modules find by it (PartyLabels::search, at most PARTY_FIND_LIMIT), so one with no balance yet can be picked
+     * (phase L review I1: staff on salaries payable at the switch-over); by name, with the one already chosen.
      *
      * @return array<int, array<string, string>>
      */
     private function partyOptions(): array
     {
         $today = app(SchoolClock::class)->today();
+        $labels = app(PartyLabels::class);
         $held = [];
         $options = [];
         foreach ($this->lines as $index => $line) {
@@ -358,11 +369,13 @@ class Form extends Component
             if ($account?->party_kind === null) {
                 continue;
             }
-            $ids = $held[$account->id] ??= array_keys(BalanceReads::parties($account, $today));
-            if ($line['party'] !== '' && ! in_array($line['party'], $ids, true)) {
-                $ids[] = $line['party'];
+            $kind = $account->party_kind->value;
+            $find = trim($line['find']);
+            $found = $find === '' ? $labels->for($kind, $held[$account->id] ??= array_keys(BalanceReads::parties($account, $today))) : $labels->search($kind, $find, self::PARTY_FIND_LIMIT);
+            if ($line['party'] !== '' && ! isset($found[$line['party']])) {
+                $found += $labels->for($kind, [$line['party']]);
             }
-            $options[$index] = app(PartyLabels::class)->for($account->party_kind->value, $ids);
+            $options[$index] = $found;
         }
 
         return $options;
@@ -390,7 +403,7 @@ class Form extends Component
     /**
      * The account ids the grid's lines name (a picked value that is no id is left out).
      *
-     * @param  list<array{key: string, account: string, side: string, amount: string, party: string, memo: string}>  $lines
+     * @param  list<array{key: string, account: string, side: string, amount: string, party: string, find: string, memo: string}>  $lines
      * @return list<string>
      */
     private static function accountIds(array $lines): array
@@ -398,9 +411,9 @@ class Form extends Component
         return array_values(array_filter(array_column($lines, 'account'), Str::isUuid(...)));
     }
 
-    /** @return array{key: string, account: string, side: string, amount: string, party: string, memo: string} */
+    /** @return array{key: string, account: string, side: string, amount: string, party: string, find: string, memo: string} */
     private static function blankLine(string $side): array
     {
-        return ['key' => (string) Str::uuid7(), 'account' => '', 'side' => $side, 'amount' => '', 'party' => '', 'memo' => ''];
+        return ['key' => (string) Str::uuid7(), 'account' => '', 'side' => $side, 'amount' => '', 'party' => '', 'find' => '', 'memo' => ''];
     }
 }

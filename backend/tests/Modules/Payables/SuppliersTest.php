@@ -222,3 +222,23 @@ it('lists, adds and edits suppliers on their screens', function (): void {
     // The record id is locked: a tampered one is refused before anything is saved.
     expect(fn () => Livewire::test(SupplierForm::class, ['supplier' => $tashi])->set('recordId', $druk->id))->toThrow(CannotUpdateLockedPropertyException::class);
 });
+
+it('finds suppliers by name for the party picker: live ones of this school, and none while Payables is off (phase L review I1)', function (): void {
+    [$school, $accountant] = payablesBooks();
+    $druk = supplier();
+    $tashi = supplier(['name' => 'Tashi Hardware']);
+    $gone = supplier(['name' => 'Druk Old Stationers']);
+    app(ArchiveSupplier::class)->handle($gone);
+    payablesBooks();
+    supplier(['name' => 'Druk Their Stationers']);
+    ActsInSchool::signedIn($school, $accountant);
+
+    expect(app(PartyLabels::class)->search('supplier', 'druk', 10))->toBe([$druk->id => 'Druk Stationers'])
+        ->and(app(PartyLabels::class)->search('supplier', 'hard', 10))->toBe([$tashi->id => 'Tashi Hardware'])
+        ->and(app(PartyLabels::class)->search('student', 'druk', 10))->toBe([]);
+
+    ActsInSchool::setupAdmin($school);
+    app(SwitchModule::class)->handle('payables', false);
+    ActsInSchool::signedIn($school, $accountant);
+    expect(app(PartyLabels::class)->search('supplier', 'druk', 10))->toBe([]);
+});

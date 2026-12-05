@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace App\Modules\Payables\Support;
 
 use App\Modules\Payables\Models\Supplier;
+use App\Platform\Database\Like;
 use App\Platform\Ui\Contracts\PartyLabel;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Str;
 
 /**
@@ -26,8 +28,36 @@ final class PayablesPartyLabels implements PartyLabel
             return [];
         }
 
+        return self::names(Supplier::query()->whereKey($ids));
+    }
+
+    /**
+     * The suppliers not archived whose name holds every word of $term, by name, at most $limit (the party picker:
+     * phase L review I1; an archived supplier is still named, but no longer offered).
+     */
+    public function search(string $kind, string $term, int $limit): array
+    {
+        if ($kind !== self::SUPPLIER || Like::term($term) === '' || $limit < 1) {
+            return [];
+        }
+
+        return self::names(Supplier::query()->live()->where(function (Builder $query) use ($term): void {
+            foreach (Like::words($term) as $word) {
+                $query->where('name', 'ilike', Like::containing($word));
+            }
+        })->orderBy('name')->orderBy('id')->limit($limit));
+    }
+
+    /**
+     * The suppliers $query finds, by id, with their names.
+     *
+     * @param  Builder<Supplier>  $query
+     * @return array<string, string>
+     */
+    private static function names(Builder $query): array
+    {
         $labels = [];
-        foreach (Supplier::query()->whereKey($ids)->get(['id', 'name']) as $supplier) {
+        foreach ($query->get(['id', 'name']) as $supplier) {
             $labels[$supplier->id] = $supplier->name;
         }
 

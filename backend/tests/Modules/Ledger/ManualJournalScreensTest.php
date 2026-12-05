@@ -15,6 +15,7 @@ use App\Modules\Ledger\Livewire\JournalDrafts\Index as DraftIndex;
 use App\Modules\Ledger\Livewire\Journals\Show as JournalShow;
 use App\Modules\Ledger\Models\Journal;
 use App\Modules\Ledger\Models\JournalDraft;
+use App\Modules\People\Models\Staff;
 use App\Modules\People\Models\Student;
 use App\Platform\Authorization\Role;
 use App\Platform\Authorization\SchoolAccess;
@@ -346,4 +347,32 @@ it('shows the approver whose balance each line moves, its note, and everyone who
         ->assertSee('Old books arrears')
         ->assertSee('Tashi Accountant')
         ->assertSee('Dorji Colleague');
+});
+
+it('finds a staff member with no balance on salaries payable by name, from the options the page shows (phase L review I1)', function (): void {
+    [$a] = twoSchools();
+    $accountant = feesBooksOf($a);
+    $karma = Staff::factory()->create(['name' => 'Karma Wangdi', 'staff_no' => 'ST-07']);
+    Staff::factory()->create(['name' => 'Dechen Lhamo']);
+    ActsInSchool::signedIn($a, $accountant);
+
+    // Nobody holds a balance on 2300 yet, so the picker offers no one until a name is typed.
+    $form = Livewire::test(DraftForm::class)
+        ->set('entryDate', '2026-11-01')->set('description', 'Salaries owed at the switch-over')
+        ->set('lines.0.account', LedgerChart::account('3900')->id)->set('lines.0.amount', '12000')
+        ->set('lines.1.account', LedgerChart::account('2300')->id)->set('lines.1.amount', '12000')
+        ->assertSeeHtml('wire:model.live.debounce.300ms="lines.1.find"')
+        ->assertDontSeeHtml('<option value="'.$karma->id.'"');
+    $form->set('lines.1.find', 'karma')
+        ->assertSeeHtml('<option value="'.$karma->id.'">Karma Wangdi (ST-07)</option>')
+        ->assertDontSee('Dechen Lhamo');
+
+    // Picked from what the page offered, the draft goes to the principal with the staff member as its party.
+    $form->set('lines.1.party', $karma->id)->set('overrideReason', 'Owed at the switch-over')->call('submit')->assertHasNoErrors();
+    $draft = JournalDraft::query()->sole();
+    expect($draft->status)->toBe(JournalDraftStatus::Submitted)
+        ->and($draft->lines()->where('party_id', $karma->id)->exists())->toBeTrue();
+
+    // The chosen party stays offered when the draft opens again.
+    Livewire::test(DraftForm::class, ['draft' => $draft])->assertSee('Karma Wangdi (ST-07)');
 });

@@ -49,12 +49,17 @@
                                             <span class="ui-error" role="alert">{{ $message }}</span>
                                         @enderror
                                         @isset($partyOptions[$index])
+                                            <input type="search" class="ui-input mt-1" autocomplete="off" placeholder="{{ __('ledger.manual.find_party') }}"
+                                                aria-label="{{ __('ledger.manual.line_find', ['line' => $index + 1]) }}" wire:model.live.debounce.300ms="lines.{{ $index }}.find">
                                             <select class="ui-input mt-1" aria-label="{{ __('ledger.manual.line_party', ['line' => $index + 1]) }}" wire:model="lines.{{ $index }}.party">
                                                 <option value="">{{ __('ledger.manual.choose_party') }}</option>
                                                 @foreach ($partyOptions[$index] as $id => $label)
                                                     <option value="{{ $id }}">{{ $label }}</option>
                                                 @endforeach
                                             </select>
+                                            @if ($partyOptions[$index] === [] && trim($line['find']) !== '')
+                                                <span class="ui-hint">{{ __('ledger.manual.party_none_found') }}</span>
+                                            @endif
                                         @endisset
                                     </td>
                                     <td>

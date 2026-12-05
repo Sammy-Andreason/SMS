@@ -89,3 +89,41 @@ it('names staff by name and staff number, one read for the batch, never another 
         ->and($reads)->toHaveCount(1)
         ->and(app(PartyLabels::class)->known('staff', [$karma->id, $theirs->id]))->toBe([$karma->id]);
 });
+
+it('finds students and staff by name or number for the party picker, never another school\'s (phase L review I1)', function (): void {
+    [$a, $b] = twoSchools();
+    inSchool($b, function (): void {
+        Student::factory()->create(['first_name' => 'Pema', 'last_name' => 'Wangmo', 'admission_no' => '2026-099']);
+        Staff::factory()->create(['name' => 'Karma Tshering']);
+    });
+    ActsInSchool::as($a);
+    $pema = Student::factory()->create(['first_name' => 'Pema', 'last_name' => 'Dorji', 'admission_no' => '2026-014']);
+    $sonam = Student::factory()->create(['first_name' => 'Sonam', 'last_name' => 'Pema', 'admission_no' => '2026-015']);
+    Student::factory()->create(['first_name' => 'Tandin', 'last_name' => 'Zangmo', 'admission_no' => '2026-016']);
+    $karma = Staff::factory()->create(['name' => 'Karma Wangdi', 'staff_no' => 'ST-07']);
+    Staff::factory()->create(['name' => 'Karma Archived', 'archived_at' => now()]);
+    $labels = app(PartyLabels::class);
+
+    // By any word of the name, or the number from its start; each word must match; in the current school only.
+    expect($labels->search('student', 'pema', 10))->toBe([$pema->id => 'Pema Dorji (2026-014)', $sonam->id => 'Sonam Pema (2026-015)'])
+        ->and($labels->search('student', 'pema dor', 10))->toBe([$pema->id => 'Pema Dorji (2026-014)'])
+        ->and($labels->search('student', '2026-015', 10))->toBe([$sonam->id => 'Sonam Pema (2026-015)'])
+        ->and($labels->search('student', 'pema', 1))->toHaveCount(1)
+        // Staff by name or staff number; an archived member is not offered.
+        ->and($labels->search('staff', 'karma', 10))->toBe([$karma->id => 'Karma Wangdi (ST-07)'])
+        ->and($labels->search('staff', 'st-0', 10))->toBe([$karma->id => 'Karma Wangdi (ST-07)'])
+        // A wildcard is taken literally; nothing typed finds nothing; a kind no module names finds nothing.
+        ->and($labels->search('student', '%', 10))->toBe([])
+        ->and($labels->search('student', '  ', 10))->toBe([])
+        ->and($labels->search('supplier', 'pema', 10))->toBe([]);
+});
+
+it('searches a module only while it is on (phase L review I1)', function (): void {
+    Fixtures::enableSwitchableModules();
+    [$a] = twoSchools();
+    ActsInSchool::signedIn($a, ActsInSchool::userWithRole($a, Role::SchoolAdmin));
+
+    expect(app(PartyLabels::class)->search('supplier', 'stationers', 10))->toBe([]);
+    app(SwitchModule::class)->handle('anchor', true);
+    expect(app(PartyLabels::class)->search('supplier', 'stationers', 10))->toBe(['fixture-stationers' => 'Fixture supplier stationers']);
+});
