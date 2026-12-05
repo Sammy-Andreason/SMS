@@ -33,9 +33,9 @@ return [
         // Facilitator, librarian, parent and student: nothing (D33).
     ],
     'nav' => [
-        // The start page (switch.startRoute, so it shows while Payables is off too), and the suppliers once it is on.
-        ['route' => 'payables.start', 'labelKey' => 'payables.nav.payables', 'icon' => 'list', 'permission' => 'payables.supplier.manage'],
-        ['route' => 'payables.suppliers', 'labelKey' => 'payables.nav.suppliers', 'icon' => 'list', 'permission' => 'payables.supplier.manage', 'active' => ['payables.suppliers', 'payables.suppliers.*']],
+        // The Payables group, as Fees': the start page (switch.startRoute, so it shows while Payables is off too),
+        // current on the supplier pages too; the start page links the suppliers once Payables is on.
+        ['route' => 'payables.start', 'labelKey' => 'payables.nav.payables', 'icon' => 'list', 'permission' => 'payables.supplier.manage', 'active' => ['payables.start', 'payables.suppliers', 'payables.suppliers.*']],
     ],
     'settings' => [
         // D40: a bill above this waits for the principal (SubmitBill, E2a); a bill needs its photo.

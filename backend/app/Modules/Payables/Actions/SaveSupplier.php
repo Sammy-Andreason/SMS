@@ -104,14 +104,17 @@ final readonly class SaveSupplier
             }
             $attributes['default_expense_account_id'] = $account;
         }
-        if (array_key_exists('archived', $input)) {
-            $archived = FieldInput::bool($input['archived'], new FieldError('archived', 'payables.supplier.archived_invalid'));
-            $attributes['archived_at'] = $archived ? ($supplier->archived_at ?? now()) : null;
-        }
+        $archived = array_key_exists('archived', $input)
+            ? FieldInput::bool($input['archived'], new FieldError('archived', 'payables.supplier.archived_invalid'))
+            : null;
 
         try {
-            return Transactions::run(function () use ($supplier, $attributes, $account, $reason): Supplier {
+            return Transactions::run(function () use ($supplier, $attributes, $account, $archived, $reason): Supplier {
                 $supplier = $supplier === null ? new Supplier : Supplier::query()->whereKey($supplier->id)->lockForUpdate()->firstOrFail();
+                // The first archive date, read from the locked row: a copy the caller read earlier may not have it.
+                if ($archived !== null) {
+                    $attributes['archived_at'] = $archived ? ($supplier->archived_at ?? now()) : null;
+                }
                 if (is_string($account) && $account !== $supplier->default_expense_account_id && ! $this->accounts->lockPostable($account, AccountType::Expense)) {
                     throw self::accountInvalid();
                 }

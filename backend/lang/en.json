@@ -2466,7 +2466,6 @@
     "permission.payables.report.view": "See the payables reports",
     "payables.eyebrow": "Payables",
     "payables.nav.payables": "Payables",
-    "payables.nav.suppliers": "Suppliers",
     "payables.start.title": "Payables",
     "payables.start.subtitle": "Suppliers, their bills and payments, and petty cash.",
     "payables.start.books_first": "Payables can be switched on once Books setup is complete.",

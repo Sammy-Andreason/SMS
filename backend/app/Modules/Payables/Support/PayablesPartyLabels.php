@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Payables\Support;
 
+use App\Modules\Ledger\Contracts\PartyKind;
 use App\Modules\Payables\Models\Supplier;
 use App\Platform\Database\Like;
 use App\Platform\Ui\Contracts\PartyLabel;
@@ -18,13 +19,10 @@ use Illuminate\Support\Str;
  */
 final class PayablesPartyLabels implements PartyLabel
 {
-    /** Ledger's PartyKind value for a supplier. */
-    public const string SUPPLIER = 'supplier';
-
     public function labels(string $kind, array $ids): array
     {
         $ids = array_values(array_filter($ids, Str::isUuid(...)));
-        if ($kind !== self::SUPPLIER || $ids === []) {
+        if ($kind !== PartyKind::Supplier->value || $ids === []) {
             return [];
         }
 
@@ -37,7 +35,7 @@ final class PayablesPartyLabels implements PartyLabel
      */
     public function search(string $kind, string $term, int $limit): array
     {
-        if ($kind !== self::SUPPLIER || Like::term($term) === '' || $limit < 1) {
+        if ($kind !== PartyKind::Supplier->value || Like::term($term) === '' || $limit < 1) {
             return [];
         }
 

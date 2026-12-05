@@ -97,6 +97,14 @@ it('an archived supplier is not offered', function (): void {
         ->and(Supplier::query()->live()->pluck('id')->all())->toBe([$tashi->id])
         ->and($druk->fresh()?->archived_at)->not->toBeNull();
 
+    // Archived again from a copy read before the first archive (two clicks at once): the first date stays (review M4).
+    $stale = Supplier::query()->whereKey($tashi->id)->sole();
+    $first = app(ArchiveSupplier::class)->handle($tashi)->archived_at?->toIso8601String();
+    Carbon::setTestNow('2026-11-15 11:00:00');
+    app(ArchiveSupplier::class)->handle($stale);
+    expect($tashi->fresh()?->archived_at?->toIso8601String())->toBe($first);
+    app(RestoreSupplier::class)->handle($tashi);
+
     app(RestoreSupplier::class)->handle($druk);
     expect(app(SupplierOptions::class)->live())->toBe([$druk->id => 'Druk Stationers', $tashi->id => 'Tashi Hardware']);
 });
