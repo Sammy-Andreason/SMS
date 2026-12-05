@@ -241,7 +241,7 @@ it('lists, adds and edits suppliers on their screens', function (): void {
     // The number never reaches the browser: the field starts blank, the form and the list show only its end.
     $edit = Livewire::test(SupplierForm::class, ['supplier' => $tashi])->assertSet('bankAccountNo', '')->assertSee(__('payables.suppliers.ending', ['last4' => '2333']));
     expect($edit->html())->not->toContain('200111222333')
-        ->and(json_encode($edit->snapshot))->not->toContain('200111222333');
+        ->and(json_encode($edit->instance()->all()))->not->toContain('200111222333');
     Livewire::test(SupplierIndex::class)->assertSee(__('payables.suppliers.ending', ['last4' => '2333']))->assertDontSee('200111222333');
 
     // Saved with the field blank, the number stays; ticked "remove", it goes.

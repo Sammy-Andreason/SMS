@@ -12,4 +12,10 @@ final readonly class AccountOption
         public string $code,
         public string $name,
     ) {}
+
+    /** "code name", as LedgerAccount::label() shows an account. */
+    public function label(): string
+    {
+        return $this->code.' '.$this->name;
+    }
 }

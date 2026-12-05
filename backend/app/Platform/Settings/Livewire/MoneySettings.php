@@ -5,10 +5,7 @@ declare(strict_types=1);
 namespace App\Platform\Settings\Livewire;
 
 use App\Platform\Authorization\PermissionRegistry;
-use App\Platform\Http\FieldError;
 use App\Platform\Modules\ModuleList;
-use App\Platform\Money\InvalidAmount;
-use App\Platform\Money\Money;
 use App\Platform\Settings\Actions\SaveSetting;
 use App\Platform\Settings\SchoolModules;
 use App\Platform\Settings\SettingDefinition;
@@ -30,7 +27,7 @@ use Livewire\Component;
  * also fees.reminder.manage's) belongs to that module's own screen, whose Action checks more than the setting's
  * rules, and is not shown here: the page links it instead (SettingsLinks, manifest `settingsLinks`). Saved together through SaveSetting::many, so each change is checked, audited under
  * the signed-in user, and all or nothing; only the settings the person changed from what the page loaded are sent. A
- * list setting has no field here.
+ * list or a date setting has no field here (none is settings.money.manage's alone).
  *
  * Each field is `values.<key with dots as underscores>`; a money one is typed in ngultrum, an int as digits.
  */
@@ -74,7 +71,10 @@ class MoneySettings extends Component
         $definitions = $this->definitions();
         $fields = [];
         foreach ($definitions as $definition) {
-            $fields[$definition->key] = 'values.'.self::field($definition->key);
+            // A setting's refusal (SaveSetting) names its key; a money field's own (moneyOrNull) names the field.
+            $field = 'values.'.self::field($definition->key);
+            $fields[$definition->key] = $field;
+            $fields[$field] = $field;
         }
 
         $changed = [];
@@ -118,13 +118,22 @@ class MoneySettings extends Component
         return view('settings::livewire.money-settings', ['groups' => $groups, 'links' => app(SettingsLinks::class)->all(), 'tabs' => $this->settingsTabs()])->title(__('settings.money.title'));
     }
 
+    /** @var array<string, list<SettingDefinition>>|null byModule(), once per request */
+    private ?array $byModule = null;
+
     /**
-     * The settings shown, by module key, in module order: settings.money.manage's alone, of a type with a field, of a
-     * module that is on.
+     * The settings shown, by module key, in module order: settings.money.manage's alone, of a type with a field (not a
+     * list nor a date), of a module that is on. Read once per request.
      *
      * @return array<string, list<SettingDefinition>>
      */
     private function byModule(): array
+    {
+        return $this->byModule ??= $this->readByModule();
+    }
+
+    /** @return array<string, list<SettingDefinition>> */
+    private function readByModule(): array
     {
         $modules = app(SchoolModules::class);
         $groups = [];
@@ -133,7 +142,7 @@ class MoneySettings extends Component
                 continue;
             }
             foreach ($manifest->settings as $definition) {
-                if ($definition->permissions === [PermissionRegistry::SETTINGS_MONEY] && $definition->type !== SettingType::List) {
+                if ($definition->permissions === [PermissionRegistry::SETTINGS_MONEY] && ! in_array($definition->type, [SettingType::List, SettingType::Date], true)) {
                     $groups[$manifest->key][] = $definition;
                 }
             }
@@ -155,20 +164,10 @@ class MoneySettings extends Component
 
         return match ($definition->type) {
             SettingType::Bool => $value === true,
-            SettingType::Money => self::money($definition->key, $value),
+            SettingType::Money => $this->moneyOrNull('values.'.self::field($definition->key))?->chhetrum,
             SettingType::Int => is_string($value) && preg_match('/^\d{1,9}$/', trim($value)) === 1 ? (int) trim($value) : $value,
             default => is_string($value) ? trim($value) : $value,
         };
-    }
-
-    /** Chhetrum from ngultrum as typed, or the setting's refusal (`ui.money.invalid`). */
-    private static function money(string $key, mixed $typed): int
-    {
-        try {
-            return Money::parse(is_string($typed) ? trim($typed) : '')->chhetrum;
-        } catch (InvalidAmount) {
-            throw new FieldError($key, 'ui.money.invalid');
-        }
     }
 
     /** The form field of a setting: its key with the dots as underscores (a dot would nest the array). */

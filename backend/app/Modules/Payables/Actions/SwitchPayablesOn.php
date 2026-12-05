@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Payables\Actions;
 
-use App\Modules\Ledger\Contracts\BooksSetup;
 use App\Modules\Payables\PayablesPermission;
+use App\Modules\Payables\Support\PayablesReady;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Http\FieldError;
 use App\Platform\Settings\Actions\SwitchModule;
@@ -20,14 +20,14 @@ use App\Platform\Tenancy\CurrentSchool;
  */
 final readonly class SwitchPayablesOn
 {
-    public function __construct(private CurrentSchool $current, private BooksSetup $books, private SwitchModule $switchModule) {}
+    public function __construct(private CurrentSchool $current, private PayablesReady $ready, private SwitchModule $switchModule) {}
 
     public function handle(): void
     {
         $this->current->require();
         AccessContext::require(PayablesPermission::SUPPLIER);
 
-        if (! $this->books->isComplete()) {
+        if (! $this->ready->booksComplete()) {
             throw new FieldError('form', 'payables.start.books_not_set_up');
         }
 

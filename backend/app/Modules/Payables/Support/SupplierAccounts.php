@@ -19,7 +19,7 @@ final readonly class SupplierAccounts
     {
         $options = [];
         foreach ($this->accounts->postable(AccountType::Expense) as $account) {
-            $options[$account->id] = $account->code.' '.$account->name;
+            $options[$account->id] = $account->label();
         }
 
         return $options;

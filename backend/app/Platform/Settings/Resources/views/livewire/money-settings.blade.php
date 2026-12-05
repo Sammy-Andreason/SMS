@@ -35,9 +35,6 @@
                             @case('bool')
                                 <x-ui::field.toggle :name="$field['name']" :label="$field['label']" />
                                 @break
-                            @case('date')
-                                <x-ui::field.date :name="$field['name']" :label="$field['label']" />
-                                @break
                             @default
                                 <x-ui::field.text :name="$field['name']" :label="$field['label']" required />
                         @endswitch

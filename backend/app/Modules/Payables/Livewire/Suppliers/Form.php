@@ -104,13 +104,22 @@ class Form extends Component
         }
     }
 
+    /** @var array<string, string>|null the expense accounts offered, read once per request */
+    private ?array $accounts = null;
+
+    /** @return array<string, string> */
+    private function accounts(): array
+    {
+        return $this->accounts ??= app(SupplierAccounts::class)->expenseOptions();
+    }
+
     public function render(): View
     {
         $title = $this->recordId === null ? __('payables.suppliers.add') : __('payables.suppliers.edit', ['name' => $this->name]);
 
         return view('payables::livewire.suppliers.form', [
             'title' => $title,
-            'accounts' => app(SupplierAccounts::class)->expenseOptions(),
+            'accounts' => $this->accounts(),
             'backUrl' => route('payables.suppliers', ['school' => app(CurrentSchool::class)->require()]),
         ])->title($title);
     }
