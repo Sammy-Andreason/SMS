@@ -22,12 +22,14 @@ use Illuminate\Contracts\View\View;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
 use Livewire\Component;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
  * `/payables/payments/{payment}` (design 3.9, 7.2; plan E3): one payment as its voucher shows it (Documents\VoucherPdf's
  * contents): its number and dates, the supplier and their bank by the account's last four characters only, each bill
  * paid (opening the bill), what it settles, the tax deducted and the amount, the method and reference, who recorded it,
- * and its journal. Open voucher gives the stored PDF (stored now if the render after the commit failed). Void (with a
+ * and its journal. Open voucher gives the stored PDF (stored now, by a holder of payables.bill.pay or .approve, if the
+ * render after the commit failed), or a voided payment's VOID copy; just after Save and print it opens once. Void (with a
  * reason, after a confirm) to whoever VoidBillPayment::allows() (D20: the accountant on the school day it was recorded,
  * the principal after); a voided payment says when, by whom and why. Read by whoever holds payables.report.view (its
  * route), as a bill's page.
@@ -36,6 +38,9 @@ use Livewire\Component;
 class Show extends Component
 {
     use AsksToConfirm, HandlesFieldErrors, RequiresPermission;
+
+    /** The session key naming the payment just recorded on the pay screen, whose voucher the page opens once to print. */
+    public const string JUST_PAID = 'payables.payment.just_paid';
 
     #[Locked]
     public string $paymentId = '';
@@ -46,13 +51,33 @@ class Show extends Component
         $this->paymentId = $payment->id;
     }
 
-    /** Opens the voucher PDF: a link signed now, for a few minutes; stored first if it was not. */
-    public function openVoucher(): void
+    /**
+     * Opens the voucher PDF. A payment that stands: its stored voucher, by a link signed now for a few minutes; stored
+     * first when the render after its commit failed, but only by one who records or decides payments (a reader of the
+     * books writes nothing; for them there is nothing to open yet). A voided payment: its VOID copy, rendered now and
+     * never stored.
+     */
+    public function openVoucher(): ?StreamedResponse
     {
         $this->requirePermission(PayablesPermission::REPORT_VIEW);
-        $file = app(StoreVoucher::class)->store($this->payment()) ?? abort(404);
+        $payment = $this->payment();
+        if ($payment->voided_at !== null) {
+            $bytes = app(VoucherPdf::class)->render($payment);
 
-        $this->redirect(app(FileStore::class)->temporaryUrl($file));
+            return response()->streamDownload(function () use ($bytes): void {
+                echo $bytes;
+            }, VoucherPdf::fileName($payment), ['Content-Type' => 'application/pdf']);
+        }
+        $file = $payment->voucher_file_id !== null || $this->maysStore() ? app(StoreVoucher::class)->store($payment) : null;
+        $this->redirect(app(FileStore::class)->temporaryUrl($file ?? abort(404)));
+
+        return null;
+    }
+
+    /** Whether the signed-in user may store a voucher not stored yet: one who records payments or decides them. */
+    private function maysStore(): bool
+    {
+        return $this->may(PayablesPermission::BILL_PAY) || $this->may(PayablesPermission::BILL_APPROVE);
     }
 
     /** Opens the Void dialog, for one who may void the payment now. */
@@ -97,6 +122,9 @@ class Show extends Component
             'journalUrl' => $journal !== null && app(RouteAccess::class)->mayOpen('ledger.journals.show') ? route('ledger.journals.show', ['school' => $school, 'journal' => $journal['id']]) : null,
             'voidedNote' => $payment->voidedNote(app(SchoolClock::class)),
             'canVoid' => app(VoidBillPayment::class)->allows($payment),
+            'canOpen' => $payment->voided_at !== null || $payment->voucher_file_id !== null || $this->maysStore(),
+            // Just recorded on the pay screen ("Save and print"): the voucher is opened once, to print.
+            'printNow' => session(self::JUST_PAID) === $payment->id,
             'voidConfirm' => __('payables.payments.void_confirm', ['voucher' => $payment->voucher_no, 'amount' => $payment->amount->format()]),
             'backUrl' => $pays ? route('payables.payments', ['school' => $school]) : route('school.home', ['school' => $school]),
             'backLabel' => $pays ? __('payables.payments.back') : __('payables.bills.back_home'),

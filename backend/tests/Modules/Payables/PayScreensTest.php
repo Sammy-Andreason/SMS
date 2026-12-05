@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\Payables\Actions\SaveSupplier;
+use App\Modules\Payables\Actions\VoidBillPayment;
 use App\Modules\Payables\Livewire\Bills\Show as BillShow;
 use App\Modules\Payables\Livewire\Payments\Index as PaymentIndex;
 use App\Modules\Payables\Livewire\Payments\Pay;
@@ -13,6 +14,7 @@ use App\Platform\Authorization\Role;
 use App\Platform\Money\Money;
 use App\Platform\Ui\SourceLinks;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Queue;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
@@ -141,4 +143,58 @@ it('voids a payment from its page, and opens its voucher', function (): void {
     Livewire::test(PaymentShow::class, ['payment' => $again])->call('askVoid')->assertForbidden();
     Bills::principal($a);
     Livewire::test(PaymentShow::class, ['payment' => $again])->assertSee(__('payables.payments.void'));
+});
+
+it('opens the voucher to print after Save and print, a VOID copy once voided, and stores none for a reader', function (): void {
+    [$a] = twoSchools();
+    Bills::books($a);
+    $druk = Bills::supplier();
+    $paper = Bills::submitted($druk, 4_500, 'INV-1');
+    $ink = Bills::submitted($druk, 3_000, 'INV-2');
+
+    // Save and print: the payment's page opens its voucher once.
+    Livewire::test(Pay::class)->set('supplier', $druk->id)->set("bills.{$paper->id}.pay", true)
+        ->set('method', 'bank_transfer')->set('account', LedgerChart::account('1100')->id)->set('reference', 'FT-1')
+        ->call('save')->assertHasNoErrors();
+    $payment = BillPayment::query()->sole();
+    expect(session(PaymentShow::JUST_PAID))->toBe($payment->id);
+    Livewire::test(PaymentShow::class, ['payment' => $payment])->assertViewHas('printNow', true);
+    session()->forget(PaymentShow::JUST_PAID);
+    Livewire::test(PaymentShow::class, ['payment' => $payment])->assertViewHas('printNow', false);
+
+    // The principal opens the stored voucher; the page id cannot be swapped.
+    Bills::principal($a);
+    Livewire::test(PaymentShow::class, ['payment' => $payment])->call('openVoucher')->assertRedirect();
+    expect(fn () => Livewire::test(PaymentShow::class, ['payment' => $payment])->set('paymentId', $ink->id))->toThrow(CannotUpdateLockedPropertyException::class);
+
+    // Voided, it opens as a VOID copy, rendered now and never stored.
+    app(VoidBillPayment::class)->handle($payment, 'Paid twice');
+    Livewire::test(PaymentShow::class, ['payment' => $payment])->call('openVoucher')->assertFileDownloaded($payment->voucher_no.'.pdf');
+
+    // A voucher not stored yet (its render failed) is stored by the accountant or the principal, never by a reader.
+    ActsInSchool::signedIn($a, ActsInSchool::accountant($a));
+    $disk = config('files.disk');
+    Queue::fake();
+    config(['filesystems.disks.broken' => ['driver' => 'local', 'root' => '/dev/null/nowhere', 'throw' => false], 'files.disk' => 'broken']);
+    $unstored = Bills::pay($druk, [$ink->id => 3_000]);
+    config(['files.disk' => $disk]);
+    expect($unstored->fresh()?->voucher_file_id)->toBeNull();
+    ActsInSchool::signedIn($a, ActsInSchool::userWithRole($a, Role::SchoolAdmin));
+    Livewire::test(PaymentShow::class, ['payment' => $unstored])->assertDontSee(__('payables.payments.open_voucher'))->call('openVoucher')->assertNotFound();
+    expect($unstored->fresh()?->voucher_file_id)->toBeNull();
+    Bills::principal($a);
+    Livewire::test(PaymentShow::class, ['payment' => $unstored])->call('openVoucher')->assertRedirect();
+    expect($unstored->fresh()?->voucher_file_id)->not->toBeNull();
+});
+
+it('refuses a bill the pay screen never offered, in words', function (): void {
+    [$a] = twoSchools();
+    Bills::books($a);
+    $druk = Bills::supplier();
+    Bills::submitted($druk, 4_500, 'INV-1');
+
+    Livewire::test(Pay::class)->set('supplier', $druk->id)->set('bills.made-up', ['pay' => true, 'amount' => '100'])
+        ->set('method', 'bank_transfer')->set('account', LedgerChart::account('1100')->id)->set('reference', 'FT-1')
+        ->call('save')->assertHasErrors(['bills']);
+    expect(BillPayment::query()->count())->toBe(0);
 });

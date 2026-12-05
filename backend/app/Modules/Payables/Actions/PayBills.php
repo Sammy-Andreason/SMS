@@ -35,6 +35,7 @@ use Closure;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 /**
  * Pays a supplier's bills (design 3.9, 4.4 P13, 5.2 to 5.5; D39, D28; plan E3; Review Focus 1): one payment of one
@@ -119,7 +120,11 @@ final readonly class PayBills
         if ($billAmounts === []) {
             throw new FieldError('bills', 'payables.payment.no_bills');
         }
-        foreach ($billAmounts as $amount) {
+        foreach ($billAmounts as $billId => $amount) {
+            // A bill the form cannot have offered (no id at all) is no bill of the supplier's.
+            if (! Str::isUuid((string) $billId)) {
+                throw new FieldError('bills', 'payables.payment.bill_not_payable');
+            }
             if (! $amount->isPositive()) {
                 throw new FieldError('bills', 'payables.payment.amount_required');
             }
@@ -142,7 +147,7 @@ final readonly class PayBills
      */
     private function record(string $id, string $hash, string $userId, string $supplierId, array $billAmounts, PayMethod $method, string $paidFromAccountId, ?string $reference, ?string $referenceKey, CarbonImmutable $paidOn, Money $withheld, bool $postToday): BillPayment
     {
-        $bills = self::lockSupplierBills($supplierId, array_keys($billAmounts)) ?? throw new FieldError('supplier', 'payables.payment.supplier_unknown');
+        $bills = self::lockSupplierBills($supplierId, array_map(strval(...), array_keys($billAmounts))) ?? throw new FieldError('supplier', 'payables.payment.supplier_unknown');
         $existing = self::same($id, $hash);
         if ($existing !== null) {
             return $existing;

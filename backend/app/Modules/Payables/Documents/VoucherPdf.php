@@ -19,9 +19,8 @@ use App\Platform\Ui\Table\Column;
  * and bank, the account shown by its last four characters only ("ending 6789", never the whole number); each bill paid
  * (the supplier's number, its date, what it was for, how much of it); the method and the transfer or cheque number;
  * what it settles, the tax deducted and the amount paid, in figures and words; and who recorded it, also named as who
- * printed it, so a copy the retry job renders reads the same. A voided payment's view carries the void line.
- *
- * printHtml() is the same voucher as a web page, from the same rows (the payment's page while no PDF is stored).
+ * printed it, so a copy the retry job renders reads the same. A voided payment's copy (rendered on demand from the
+ * payment's page, never stored) carries the void line and VOID across the page; the payment's page shows contents().
  */
 final readonly class VoucherPdf
 {

@@ -33,7 +33,7 @@ use Livewire\Component;
  * are listed, oldest due first, with what each owes and when it is due, a tick and an amount each (ticking fills what it
  * owes; a part may be typed). Then the method, the money account it leaves (of the method's kind), the transfer or cheque
  * number, tax deducted (D39: an amount typed) and the day it was paid. Save and print records it (PayBills, its voucher
- * stored after the commit) and opens the payment's page, whose Open voucher gives the PDF. A paid day in a closed month
+ * stored after the commit) and opens the payment's page, which downloads the voucher PDF once, to print. A paid day in a closed month
  * is refused, then "Post on today's date instead" is offered (design 5.4). The supplier's bank is shown by its account's
  * last four characters only. The form's id is made when it opens (design 5.3), so a double submit records one payment.
  * payables.bill.pay: the accountant's.
@@ -162,6 +162,8 @@ class Pay extends Component
             return;
         }
 
+        // The payment's page opens its voucher once, to print (Show::JUST_PAID).
+        session()->flash(Show::JUST_PAID, $payment->id);
         $this->finishSave(__('payables.pay.saved', ['voucher' => $payment->voucher_no]), 'payables.payments.show', ['payment' => $payment->id]);
     }
 

@@ -1,10 +1,11 @@
 {{--
     One payment (Payments\Show), as its voucher shows it ($voucher: VoucherPdf's contents; each bill opens the bill's
     page), the account it left ($account), its journal ($journal, linked by $journalUrl for whoever may open it), a
-    voided one's note ($voidedNote); Open voucher; Void with its confirm dialog and reason ($canVoid, $voidConfirm).
+    voided one's note ($voidedNote); Open voucher ($canOpen; opened once at once after Save and print, $printNow); Void with
+    its confirm dialog and reason ($canVoid, $voidConfirm).
 --}}
 <x-ui::form-page :eyebrow="__('payables.eyebrow')" :title="__('payables.payments.page_title', ['voucher' => $voucher['voucherNo']])" :back-url="$backUrl" :back-label="$backLabel">
-    <div class="flex flex-col gap-4">
+    <div class="flex flex-col gap-4" @if ($printNow) x-init="$wire.openVoucher()" @endif>
         <x-ui::flash />
 
         @if ($voidedNote !== null)
@@ -68,7 +69,7 @@
         @enderror
 
         <div class="flex flex-wrap justify-end gap-2">
-            @if ($payment->voucher_file_id !== null || $payment->voided_at === null)
+            @if ($canOpen)
                 <button type="button" class="ui-btn" wire:click="openVoucher">{{ __('payables.payments.open_voucher') }}</button>
             @endif
             @if ($canVoid)

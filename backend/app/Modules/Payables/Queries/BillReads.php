@@ -38,7 +38,7 @@ final class BillReads
     public static function withPaid(Builder $bills): Builder
     {
         return $bills->withSum([
-            'allocations as '.self::PAID => fn (Builder|HasMany $allocations) => $allocations->whereHas('payment', fn (Builder $payment) => $payment->whereNull('bill_payments.voided_at')),
+            'allocations as '.self::PAID => fn (Builder|HasMany $allocations) => $allocations->whereIn('bill_payment_id', BillPayment::query()->standing()->select('id')),
         ], 'amount');
     }
 
@@ -152,7 +152,7 @@ final class BillReads
      */
     public static function paymentsOf(string $billId): array
     {
-        return array_values(BillPaymentAllocation::query()->where('bill_id', $billId)->whereHas('payment', fn (Builder $payment) => $payment->whereNull('bill_payments.voided_at'))
+        return array_values(BillPaymentAllocation::query()->where('bill_id', $billId)->whereIn('bill_payment_id', BillPayment::query()->standing()->select('id'))
             ->with('payment')->get()->sortBy(fn (BillPaymentAllocation $allocation): string => $allocation->payment->paid_on->toDateString().' '.$allocation->payment->voucher_no)
             ->map(fn (BillPaymentAllocation $allocation): array => [
                 'id' => $allocation->bill_payment_id,

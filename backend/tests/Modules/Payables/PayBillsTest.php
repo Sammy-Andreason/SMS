@@ -7,9 +7,15 @@ use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\Models\Journal;
 use App\Modules\Ledger\Models\JournalLine;
 use App\Modules\Ledger\Models\LedgerAccount;
+use App\Modules\Payables\Actions\PayBills;
+use App\Modules\Payables\Actions\RecordOpeningBill;
+use App\Modules\Payables\Actions\SaveSupplier;
+use App\Modules\Payables\Actions\StoreVoucher;
 use App\Modules\Payables\Actions\VoidBill;
 use App\Modules\Payables\Actions\VoidBillPayment;
 use App\Modules\Payables\BillStatus;
+use App\Modules\Payables\Documents\VoucherPdf;
+use App\Modules\Payables\Jobs\RenderVoucherJob;
 use App\Modules\Payables\Models\BillPayment;
 use App\Modules\Payables\Models\BillPaymentAllocation;
 use App\Modules\Payables\PayMethod;
@@ -17,11 +23,15 @@ use App\Modules\Payables\Queries\BillReads;
 use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Files\Models\StoredFile;
 use App\Platform\Money\Money;
+use App\Platform\Reporting\PdfRenderer;
+use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Tests\Support\ActsInSchool;
 use Tests\Support\Bills;
+use Tests\Support\LedgerChart;
 
 /*
  * Paying supplier bills (design 3.9, 4.4 P13; plan E3; D39, D28, D20): one payment of one supplier settles one or
@@ -295,4 +305,95 @@ it('the accountant cannot void yesterday\'s payment', function (): void {
         // The month is open: the reversal is dated the payment's own day.
         ->and(Journal::query()->where('source_id', $payment->id)->where('source_event', 'voided')->sole()->entry_date->toDateString())->toBe('2026-11-15');
     unset($accountant);
+});
+
+it('an opening bill is paid like any approved bill', function (): void {
+    Bills::books();
+    $druk = Bills::supplier();
+    $opening = app(RecordOpeningBill::class)->handle($druk->id, 'OLD-7', CarbonImmutable::parse('2026-10-20'), CarbonImmutable::parse('2026-11-20'), Money::ngultrum(30_000), 'Owed in the old books');
+
+    // Paid in part, on or after the switch-over date its journal is dated.
+    $payment = Bills::pay($druk, [$opening->id => 10_000], paidOn: '2026-11-01');
+
+    expect($payment->voucher_no)->toBe('PV-2026-000001')
+        ->and(BillReads::owed([$opening->id]))->toEqual([$opening->id => Money::ngultrum(20_000)])
+        ->and(BillReads::owedBySupplier())->toEqual([$druk->id => Money::ngultrum(20_000)]);
+});
+
+/**
+ * PayBills called straight, by transfer with a number, nothing deducted.
+ *
+ * @param  array<string, Money>  $amounts
+ */
+function payWith(array $amounts, string $supplierId, string $accountId, string $paidOn = '2026-11-15'): BillPayment
+{
+    return app(PayBills::class)->handle((string) Str::uuid7(), $supplierId, $amounts, PayMethod::BankTransfer, $accountId, 'FT-1', CarbonImmutable::parse($paidOn), Money::zero());
+}
+
+it('refuses a payment with no supplier, no amount, no account, or a day before the books', function (): void {
+    Bills::books();
+    $druk = Bills::supplier();
+    $paper = Bills::submitted($druk, 4_500, 'INV-1');
+    $bank = LedgerChart::account('1100')->id;
+
+    expect(refusedWith(fn () => payWith([$paper->id => Money::ngultrum(100)], (string) Str::uuid7(), $bank)))->toBe('supplier|payables.payment.supplier_unknown')
+        ->and(refusedWith(fn () => payWith([$paper->id => Money::zero()], $druk->id, $bank)))->toBe('bills|payables.payment.amount_required')
+        ->and(refusedWith(fn () => payWith(['not-a-bill' => Money::ngultrum(100)], $druk->id, $bank)))->toBe('bills|payables.payment.bill_not_payable')
+        ->and(refusedWith(fn () => payWith([$paper->id => Money::ngultrum(100)], $druk->id, (string) Str::uuid7())))->toBe('paid_from_account_id|payables.payment.account_invalid')
+        // Expenses are no money account.
+        ->and(refusedWith(fn () => payWith([$paper->id => Money::ngultrum(100)], $druk->id, LedgerChart::account('5120')->id)))->toBe('paid_from_account_id|payables.payment.account_invalid')
+        ->and(refusedWith(fn () => payWith([$paper->id => Money::ngultrum(100)], $druk->id, $bank, '2026-10-31')))->toBe('paid_on|payables.payment.before_switch_over')
+        ->and(BillPayment::query()->count())->toBe(0);
+});
+
+it('a failed voucher render leaves the payment and queues a retry, which stores it once', function (): void {
+    [$school] = Bills::books();
+    $druk = Bills::supplier();
+    $paper = Bills::submitted($druk, 4_500, 'INV-1');
+    $ink = Bills::submitted($druk, 3_000, 'INV-2');
+    $disk = config('files.disk');
+    // The files disk refuses every write (a full or unreachable disk).
+    config(['filesystems.disks.broken' => ['driver' => 'local', 'root' => '/dev/null/nowhere', 'throw' => false], 'files.disk' => 'broken']);
+    Queue::fake();
+
+    $payment = Bills::pay($druk, [$paper->id => 4_500]);
+    $voided = Bills::pay($druk, [$ink->id => 3_000]);
+
+    expect($payment->fresh()?->voucher_file_id)->toBeNull()
+        ->and(Journal::query()->where('source_id', $payment->id)->count())->toBe(1);
+    Queue::assertPushed(RenderVoucherJob::class, fn (RenderVoucherJob $job): bool => $job->paymentId === $payment->id && $job->schoolId === $school->id);
+    app(VoidBillPayment::class)->handle($voided, 'Paid twice');
+
+    // The disk is back: the job stores the voucher, once; a voided payment gets no original.
+    config(['files.disk' => $disk]);
+    ActsInSchool::none();
+    foreach ([$payment, $payment, $voided] as $each) {
+        inSchool($school, fn () => (new RenderVoucherJob($each->id))->handle(app(StoreVoucher::class)));
+    }
+
+    expect(inSchool($school, fn (): ?string => BillPayment::query()->whereKey($payment->id)->sole()->voucher_file_id))->not->toBeNull()
+        ->and(inSchool($school, fn (): ?string => BillPayment::query()->whereKey($voided->id)->sole()->voucher_file_id))->toBeNull()
+        ->and(inSchool($school, fn (): int => StoredFile::query()->where('original_name', 'like', 'PV-%')->count()))->toBe(1);
+});
+
+it('the voucher names the bills, the tax deducted and the amount in words, and the supplier\'s account by its ending only', function (): void {
+    Bills::books();
+    $druk = app(SaveSupplier::class)->handle(null, ['name' => 'Druk Stationers', 'tax_no' => 'TPN-555', 'payment_terms_days' => 0, 'bank_name' => 'Bank of Bhutan', 'bank_account_no' => '200123456789']);
+    $paper = Bills::submitted($druk, 9_000, 'INV-1');
+    $ink = Bills::submitted($druk, 3_500, 'INV-2');
+    $payment = Bills::pay($druk, [$paper->id => 9_000, $ink->id => 3_500], withheld: 250, reference: 'FT-777');
+
+    $html = app(PdfRenderer::class)->html(VoucherPdf::VIEW, app(VoucherPdf::class)->contents($payment));
+    expect($html)->toContain('PV-2026-000001')->toContain('Druk Stationers')->toContain('TPN-555')
+        ->toContain('INV-1')->toContain('INV-2')->toContain('Nu. 9,000.00')->toContain('Nu. 3,500.00')
+        ->toContain('Nu. 12,500.00')->toContain('Nu. 250.00')->toContain('Nu. 12,250.00')
+        ->toContain('Ngultrum twelve thousand two hundred fifty only')->toContain('FT-777')
+        ->toContain('Bank of Bhutan, ending 6789');
+    expect(str_contains($html, '200123456789'))->toBeFalse()
+        ->and(str_contains($html, __('payables.voucher.void_mark')))->toBeFalse();
+
+    // A voided payment's copy is marked VOID, with when, by whom and why.
+    app(VoidBillPayment::class)->handle($payment, 'Sent to the wrong account');
+    $void = app(PdfRenderer::class)->html(VoucherPdf::VIEW, app(VoucherPdf::class)->contents($payment->fresh() ?? $payment));
+    expect($void)->toContain(__('payables.voucher.void_mark'))->toContain('Sent to the wrong account');
 });
