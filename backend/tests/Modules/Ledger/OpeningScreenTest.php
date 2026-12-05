@@ -181,3 +181,18 @@ it('hides Reverse on the opening journal\'s page once the switch-over month is c
 
     Livewire::test(JournalShow::class, ['journal' => $journal])->assertDontSee(__('ledger.reverse.button'))->call('askReverse')->assertForbidden();
 });
+
+it('says the opening is settled only when every account agrees and nothing is left on opening equity (phase L review m3)', function (): void {
+    [$a] = twoSchools();
+    feesBooksOf($a);
+    $bank = LedgerChart::account('1100')->id;
+    $receivable = LedgerChart::account('1200')->id;
+    $surplus = LedgerChart::account('3100')->id;
+
+    $screen = Livewire::test(OpeningBalances::class)->set("figures.{$bank}.debit", '100,000')->set("figures.{$receivable}.debit", '50,000')
+        ->set("figures.{$surplus}.credit", '150,000')->call('save')->call('post')->assertHasNoErrors()
+        ->assertDontSee(__('ledger.opening.settled'));
+
+    Postings::post(OpeningArrears::request((string) Str::uuid7(), Student::factory()->create()->id, Money::ngultrum(50_000), CarbonImmutable::parse('2026-11-01'), 'Owed'));
+    Livewire::test(OpeningBalances::class)->assertSee(__('ledger.opening.settled'));
+});

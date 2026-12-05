@@ -155,6 +155,9 @@
             </table>
         </div>
         <div class="flex flex-col gap-2" role="status">
+            @if ($settled)
+                <p class="ui-note ui-note-good m-0">{{ __('ledger.opening.settled') }}</p>
+            @endif
             <p @class(['ui-note m-0', 'ui-note-good' => $differing === 0, 'ui-note-warn' => $differing > 0])>
                 {{ $differing === 0 ? __('ledger.opening.all_agree') : trans_choice('ledger.opening.accounts_differ', $differing, ['count' => $differing]) }}
             </p>

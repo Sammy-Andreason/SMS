@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Ledger\Queries;
 
 use App\Modules\Ledger\Calculation\NormalSide;
+use App\Modules\Ledger\Calculation\OpeningCheck;
 use App\Modules\Ledger\Contracts\AccountType;
 use App\Modules\Ledger\Contracts\ChartAccounts;
 use App\Modules\Ledger\Models\LedgerAccount;
@@ -116,6 +117,18 @@ final class OpeningReads
             SQL, [ChartAccounts::OPENING_EQUITY]);
 
         return NormalSide::net(AccountType::Equity, self::money($row, 'debit'), self::money($row, 'credit'));
+    }
+
+    /**
+     * Whether the opening balances are settled (OpeningCheck::settled(): every account's typed figure agrees with what
+     * the system holds, and nothing is left on Opening balance equity), read whole: the opening check's summary and
+     * G4's close check ask this, never the four reads in their own order (phase L review m3).
+     */
+    public static function settled(): bool
+    {
+        $system = self::system();
+
+        return OpeningCheck::settled(OpeningCheck::rows(self::typed(self::figures(), $system)['typed'], $system), self::openingEquity());
     }
 
     /**

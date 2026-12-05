@@ -150,6 +150,8 @@ class OpeningBalances extends Component
                 'from' => $row['is_control'] ? $this->from($accounts[$row['account_id']] ?? null) : null,
             ], $rows),
             'differing' => OpeningCheck::differing($rows),
+            // The one answer G4's close asks too (phase L review m3); said only once there is something to settle.
+            'settled' => $rows !== [] && OpeningReads::settled(),
             'left' => OpeningCheck::left($openingEquity),
             // Which way 3900 is out (review M-3): its balance is credit less debit.
             'leftSide' => $openingEquity->isZero() ? null : ($openingEquity->isPositive() ? 'credit' : 'debit'),

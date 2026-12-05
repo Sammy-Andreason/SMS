@@ -2448,6 +2448,7 @@
     "ledger.opening.opening_equity_typed": "Opening balance equity takes no figure: the system works it out from the others.",
     "ledger.opening.not_postable": "No longer takes postings",
     "ledger.opening.all_agree": "Every account agrees.",
+    "ledger.opening.settled": "The opening balances are settled: every account agrees and nothing is left on Opening balance equity.",
     "ledger.opening.accounts_differ": "One account differs.|:count accounts differ.",
     "ledger.opening.left_debit": "Left on Opening balance equity: :amount debit. It must be nothing before the first month is closed.",
     "ledger.opening.left_credit": "Left on Opening balance equity: :amount credit. It must be nothing before the first month is closed.",
