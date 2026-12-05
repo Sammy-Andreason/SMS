@@ -133,6 +133,9 @@ class Show extends Component
             'editUrl' => $manages && $bill->status->isEditable() ? route('payables.bills.edit', ['school' => $school, 'bill' => $bill]) : null,
             'canCopy' => $manages && $bill->status === BillStatus::Rejected,
             'canVoid' => app(VoidBill::class)->allows($bill),
+            // An approved bill is voided (its journal reversed); a draft or one waiting is withdrawn.
+            'voidLabel' => $bill->status === BillStatus::Approved ? __('payables.bills.void') : __('payables.bills.withdraw'),
+            'voidConfirm' => __($bill->status === BillStatus::Approved ? 'payables.bills.void_confirm' : 'payables.bills.withdraw_confirm', ['amount' => $bill->total_amount->format()]),
             'canPhoto' => $manages || $this->may(PayablesPermission::BILL_APPROVE),
             // The accountant goes back to the bills list, which is theirs; anyone else to the school's home.
             'backUrl' => $manages ? route('payables.bills', ['school' => $school]) : route('school.home', ['school' => $school]),

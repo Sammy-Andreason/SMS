@@ -81,31 +81,25 @@ trait DecidesBills
             $periods->lockOpen($entryDate);
         }
 
-        $locked->forceFill([
-            'status' => BillStatus::Approved,
-            'decided_by_user_id' => $deciderId,
-            'decided_at' => now(),
-            'decision' => ApprovalDecision::Approved,
-            'entry_date' => $entryDate->toDateString(),
-        ])->save();
+        self::markApproved($locked, $deciderId, $entryDate);
 
         return $entryDate;
     }
 
     /**
-     * Approves $draft, an opening bill just written (plan E2b, P12), at once and under $recorderId: nobody decides it
-     * (what was owed at the switch-over is recorded, not asked for), so no maker rule is asked; the recorder stands as
-     * its decider, as the CHECK `decision_complete` needs one, and is its author too. It never waits for approval.
-     * Posted on $switchOver, its month already held open by the caller. Auditable writes `payables.bill.approved`.
+     * $bill approved under $deciderId, to post on $entryDate (its month held open by the caller): every bill's approval,
+     * a decision on a submitted bill (approve()) or an opening bill just written (RecordOpeningBill, plan E2b, P12: nobody
+     * decides it, so no maker rule is asked; the recorder stands as its decider, as the CHECK `decision_complete` needs
+     * one). Auditable writes `payables.bill.approved`.
      */
-    private static function approveOpening(Bill $draft, string $recorderId, CarbonImmutable $switchOver): void
+    private static function markApproved(Bill $bill, string $deciderId, CarbonImmutable $entryDate): void
     {
-        $draft->forceFill([
+        $bill->forceFill([
             'status' => BillStatus::Approved,
-            'decided_by_user_id' => $recorderId,
+            'decided_by_user_id' => $deciderId,
             'decided_at' => now(),
             'decision' => ApprovalDecision::Approved,
-            'entry_date' => $switchOver->toDateString(),
+            'entry_date' => $entryDate->toDateString(),
         ])->save();
     }
 }

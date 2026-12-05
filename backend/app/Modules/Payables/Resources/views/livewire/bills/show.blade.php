@@ -1,7 +1,7 @@
 {{--
     One bill (Bills\Show): its state, details, lines and photo; its journal once approved ($journal, linked by
     $journalUrl for whoever may open it); Edit and Submit while a draft ($editUrl); Copy to a new draft when rejected
-    ($canCopy); Void, or Withdraw for a bill not yet approved, with its confirm dialog and reason ($canVoid); the photo
+    ($canCopy); Void, or Withdraw for a bill not yet approved, with its confirm dialog and reason ($canVoid, $voidLabel and $voidConfirm: Void for an approved bill, Withdraw otherwise); the photo
     for the accountant and the approver ($canPhoto).
 --}}
 @php($status = $bill->status)
@@ -98,7 +98,7 @@
                 <button type="button" class="ui-btn ui-btn-primary" wire:click="submit">{{ __('payables.bills.submit') }}</button>
             @endif
             @if ($canVoid)
-                <button type="button" class="ui-btn ui-btn-danger" wire:click="askVoid">{{ $status === \App\Modules\Payables\BillStatus::Approved ? __('payables.bills.void') : __('payables.bills.withdraw') }}</button>
+                <button type="button" class="ui-btn ui-btn-danger" wire:click="askVoid">{{ $voidLabel }}</button>
             @endif
             @if ($canCopy)
                 <button type="button" class="ui-btn ui-btn-primary" wire:click="copy">{{ __('payables.bills.copy') }}</button>
@@ -106,8 +106,7 @@
         </div>
 
         @if ($asking === 'void')
-            <x-ui::confirm-dialog :message="$status === \App\Modules\Payables\BillStatus::Approved ? __('payables.bills.void_confirm', ['amount' => $bill->total_amount->format()]) : __('payables.bills.withdraw_confirm', ['amount' => $bill->total_amount->format()])"
-                :reason="true" :danger="true" confirm="void" cancel="stopAsking" :confirm-label="$status === \App\Modules\Payables\BillStatus::Approved ? __('payables.bills.void') : __('payables.bills.withdraw')" />
+            <x-ui::confirm-dialog :message="$voidConfirm" :reason="true" :danger="true" confirm="void" cancel="stopAsking" :confirm-label="$voidLabel" />
         @endif
     </div>
 </x-ui::form-page>

@@ -28,7 +28,7 @@ use InvalidArgumentException;
  * switch-over date, as a bill marked `is_opening` with exactly one line, on Opening balance equity (the
  * `ledger.opening_equity` mapping; BillTriggers keeps that account to opening bills), so `bill_lines_sum` holds as for
  * any bill. No photo is needed and nobody approves it: it is approved at once under the recorder's name
- * (DecidesBills::approveOpening), dated as the supplier's bill (before the switch-over) and posted P12 on the
+ * (DecidesBills::markApproved), dated as the supplier's bill (before the switch-over) and posted P12 on the
  * switch-over date (an opening journal). It ages from its own due date and is paid as any bill (E3).
  *
  * Refused: no description (`description|payables.bill.description_required`), a number above 50 characters
@@ -73,8 +73,17 @@ final readonly class RecordOpeningBill
         $dueOn = CarbonImmutable::parse($dueOn->toDateString());
 
         return Transactions::run(function () use ($supplierId, $number, $billDate, $dueOn, $amount, $description, $id, $userId): Bill {
-            self::lockSuppliers(Str::isUuid($supplierId) ? [$supplierId] : []);
-            $supplier = (Str::isUuid($supplierId) ? Supplier::query()->find($supplierId) : null) ?? throw new FieldError('supplier_id', 'payables.bill.supplier_invalid');
+            $known = Str::isUuid($supplierId);
+            self::lockSuppliers($known ? [$supplierId] : []);
+            $supplier = ($known ? Supplier::query()->find($supplierId) : null) ?? throw new FieldError('supplier_id', 'payables.bill.supplier_invalid');
+            $fields = [
+                'supplier_id' => $supplier->id,
+                'supplier_bill_no' => $number,
+                'bill_date' => $billDate->toDateString(),
+                'due_on' => $dueOn->toDateString(),
+                'description' => $description,
+                'total_amount' => $amount,
+            ];
 
             $sent = $id === null ? null : Bill::query()->find($id);
             if ($sent !== null) {
@@ -82,7 +91,7 @@ final readonly class RecordOpeningBill
                     throw new FieldError('form', 'payables.opening.id_voided');
                 }
 
-                return self::sameAs($sent, $supplier->id, $number, $billDate, $dueOn, $amount, $description) ? $sent : throw new FieldError('form', 'payables.opening.id_taken');
+                return $sent->is_opening && self::shown($sent, $fields) === self::shown(new Bill($fields), $fields) ? $sent : throw new FieldError('form', 'payables.opening.id_taken');
             }
 
             $switchOver = $this->lock->lockOpen();
@@ -98,15 +107,7 @@ final readonly class RecordOpeningBill
             self::assertNumberFree($supplier->id, $number, null);
             $equity = $this->chart->idForMapping(ChartAccounts::OPENING_EQUITY) ?? throw new FieldError('form', 'payables.opening.no_equity');
 
-            $bill = new Bill([
-                'supplier_id' => $supplier->id,
-                'supplier_bill_no' => $number,
-                'bill_date' => $billDate->toDateString(),
-                'due_on' => $dueOn->toDateString(),
-                'description' => $description,
-                'total_amount' => $amount,
-                'status' => BillStatus::Draft,
-            ]);
+            $bill = new Bill([...$fields, 'status' => BillStatus::Draft]);
             $bill->forceFill([
                 ...($id === null ? [] : ['id' => $id]),
                 'is_opening' => true,
@@ -115,7 +116,7 @@ final readonly class RecordOpeningBill
                 'editor_user_ids' => [$userId],
             ])->save();
             self::writeLines($bill, [['expense_account_id' => $equity, 'description' => $description, 'amount' => $amount]]);
-            self::approveOpening($bill, $userId, $switchOver);
+            self::markApproved($bill, $userId, $switchOver);
 
             $text = $number === null
                 ? (string) __('payables.opening.journal', ['supplier' => $supplier->name, 'description' => $description])
@@ -126,15 +127,19 @@ final readonly class RecordOpeningBill
         });
     }
 
-    /** Whether $sent, the bill already under the form's id, is the one these details would record. */
-    private static function sameAs(Bill $sent, string $supplierId, ?string $number, CarbonImmutable $billDate, CarbonImmutable $dueOn, Money $amount, string $description): bool
+    /**
+     * $bill's values of $fields as they read once cast (a date as its day, money in chhetrum), so a bill sent before
+     * and one these details would make compare as equals.
+     *
+     * @param  array<string, mixed>  $fields
+     * @return array<string, mixed>
+     */
+    private static function shown(Bill $bill, array $fields): array
     {
-        return $sent->is_opening
-            && $sent->supplier_id === $supplierId
-            && $sent->supplier_bill_no === $number
-            && $sent->bill_date->toDateString() === $billDate->toDateString()
-            && $sent->due_on->toDateString() === $dueOn->toDateString()
-            && $sent->total_amount->equals($amount)
-            && $sent->description === $description;
+        return array_map(fn (mixed $value): mixed => match (true) {
+            $value instanceof CarbonImmutable => $value->toDateString(),
+            $value instanceof Money => $value->format(),
+            default => $value,
+        }, $bill->only(array_keys($fields)));
     }
 }

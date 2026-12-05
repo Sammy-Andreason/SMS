@@ -131,7 +131,7 @@ final class LedgerChecker
             }
         }
 
-        $opening = array_values($bills->filter(fn (Bill $bill): bool => $bill->is_opening)->map(fn (Bill $bill): string => $bill->id)->all());
+        $opening = array_values(array_map(strval(...), $bills->where('is_opening', true)->modelKeys()));
         $switchOver = app(BooksSetup::class)->switchOverDate()?->toDateString();
         foreach ($opening === [] ? [] : $journals->entryDates(BillApproved::SOURCE_TYPE, $opening, BillApproved::EVENT) as $id => $day) {
             if ($day->toDateString() !== $switchOver) {

@@ -1180,7 +1180,7 @@ final class Operations
      */
     private static function voidBill(MoneyProperty $run): ?Step
     {
-        $open = array_values(Bill::query()->whereKey(array_keys($run->bills))->whereIn('status', [BillStatus::Approved, BillStatus::Submitted, BillStatus::Draft])->orderBy('id')->get(['id'])->map(fn (Bill $bill): string => $bill->id)->all());
+        $open = self::billIds($run, BillStatus::Approved, BillStatus::Submitted, BillStatus::Draft);
         if ($open === []) {
             return null;
         }
@@ -1233,9 +1233,20 @@ final class Operations
     /** One of the run's bills waiting for the principal, or null when none waits. */
     private static function billWaiting(MoneyProperty $run): ?string
     {
-        $waiting = array_values(Bill::query()->whereKey(array_keys($run->bills))->where('status', BillStatus::Submitted)->orderBy('id')->get(['id'])->map(fn (Bill $bill): string => $bill->id)->all());
+        $waiting = self::billIds($run, BillStatus::Submitted);
 
         return $waiting === [] ? null : $run->pick($waiting);
+    }
+
+    /**
+     * The run's bills now in one of $statuses, by id.
+     *
+     * @return list<string>
+     */
+    private static function billIds(MoneyProperty $run, BillStatus ...$statuses): array
+    {
+        // Typed through the model: modelKeys() and pluck() give mixed ids under PHPStan max.
+        return array_values(Bill::query()->whereKey(array_keys($run->bills))->whereIn('status', $statuses)->orderBy('id')->get(['id'])->map(fn (Bill $bill): string => $bill->id)->all());
     }
 
     /** $bill was approved: its P11 journal is expected; one posted on another day than its bill date is counted. */
