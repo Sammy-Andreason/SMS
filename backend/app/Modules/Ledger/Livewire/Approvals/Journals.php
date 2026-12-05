@@ -111,7 +111,10 @@ class Journals extends Component
      */
     private static function makerNames(JournalDraft $row): array
     {
-        $names = User::query()->whereKey($row->makers())->pluck('display_name', 'id')->all();
+        $names = [];
+        foreach (User::query()->whereKey($row->makers())->get(['id', 'display_name']) as $user) {
+            $names[$user->id] = $user->display_name;
+        }
 
         return array_values(array_filter(array_map(fn (string $id): ?string => $names[$id] ?? null, $row->makers()), is_string(...)));
     }
