@@ -22,6 +22,7 @@ use App\Modules\Ledger\Livewire\JournalDrafts\Form as JournalDraftForm;
 use App\Modules\Ledger\Livewire\Mappings as AccountMappings;
 use App\Modules\Ledger\Livewire\OpeningBalances as LedgerOpeningBalances;
 use App\Modules\Ledger\Models\LedgerAccount;
+use App\Modules\Payables\Livewire\Bills\Form as BillForm;
 use App\Modules\Payables\Livewire\Start as PayablesStart;
 use App\Modules\Payables\Livewire\Suppliers\Form as SupplierForm;
 use App\Modules\People\Livewire\Staff\Form as StaffForm;
@@ -185,11 +186,15 @@ it('refuses every row action of every kit table to a role that may only view the
             'AcademicYears.make_current' => 'school.year.manage',
             'AcademicYears.reopen' => 'school.year.reopen',
             'Approvals.approve' => 'fees.concession.approve',
+            // The bills waiting above the approval limit (E2a, D40); the route is payables.bill.approve's too.
+            'Approvals.approve_bill' => 'payables.bill.approve',
             // The manual journals waiting for the principal (L3, D42); the route is ledger.control.override's too.
             'Approvals.approve_journal' => 'ledger.control.override',
             'Approvals.approve_refund' => 'fees.refund.approve',
             'Approvals.approve_request' => 'fees.cancellation.approve',
+            'Approvals.photo_bill' => 'payables.bill.approve',
             'Approvals.reject' => 'fees.concession.approve',
+            'Approvals.reject_bill' => 'payables.bill.approve',
             'Approvals.reject_journal' => 'ledger.control.override',
             'Approvals.reject_refund' => 'fees.refund.approve',
             'Approvals.reject_request' => 'fees.cancellation.approve',
@@ -280,6 +285,7 @@ it('refuses mount and save on every form screen without its permission', functio
         JournalDraftForm::class => 'ledger.journal.post',
         AccountMappings::class => 'ledger.setup.manage',
         LedgerOpeningBalances::class => 'ledger.journal.post',
+        BillForm::class => 'payables.bill.manage',
         PayablesStart::class => 'payables.supplier.manage',
         SupplierForm::class => 'payables.supplier.manage',
         StaffForm::class => 'people.staff.manage',

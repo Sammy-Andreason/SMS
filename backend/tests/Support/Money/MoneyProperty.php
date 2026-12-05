@@ -31,6 +31,7 @@ use App\Modules\Ledger\Actions\CreateFiscalYear;
 use App\Modules\Ledger\Contracts\MoneyAccounts;
 use App\Modules\Ledger\Contracts\MoneyKind;
 use App\Modules\Ledger\Models\FiscalPeriod;
+use App\Modules\Payables\Actions\SaveSupplier;
 use App\Modules\People\Actions\EnrolStudent;
 use App\Modules\People\Models\Enrolment;
 use App\Modules\People\Models\Student;
@@ -114,6 +115,12 @@ final class MoneyProperty
     /** @var array<string, string> the opening journals posted and not yet reversed (L4): journal id => its opening entry's id */
     public array $openingJournals = [];
 
+    /** @var list<string> the suppliers the payables operations write bills for (E2a) */
+    public array $suppliers = [];
+
+    /** @var array<string, true> the bills the run has added, by id */
+    public array $bills = [];
+
     /** @var array<string, true> the charge adjustments the run has seen (concessions, cancellations, write-offs, reversals), by id */
     public array $adjustments = [];
 
@@ -154,6 +161,10 @@ final class MoneyProperty
         'plans set' => 0,
         'plans set for two' => 0,
         'split instalments issued' => 0,
+        'bills at the limit' => 0,
+        'bills approved on submit' => 0,
+        'bills sent to the principal' => 0,
+        'bills posted on today' => 0,
     ];
 
     /** @var array<string, array<string, true>> schedule lines seen per enrolment, instalment and head (the split count) */
@@ -208,6 +219,7 @@ final class MoneyProperty
         $this->subledger = RunSubledger::install();
 
         $this->setUpFees();
+        $this->setUpPayables();
 
         // Mid-July in Thimphu: today is in the last month the operations use.
         Carbon::setTestNow(CarbonImmutable::parse('2027-07-15 09:00', 'Asia/Thimphu'));
@@ -252,6 +264,16 @@ final class MoneyProperty
         app(SetFeePlan::class)->handle($dawa, FeePlan::HalfYearly, CarbonImmutable::parse('2027-02-01'));
         $this->generated($dawa);
         $this->duesDate = CarbonImmutable::parse('2027-02-01');
+    }
+
+    /** Payables switched on (E2a), with two suppliers the bill operations pick from; worked in February, as the fees. */
+    private function setUpPayables(): void
+    {
+        $this->signInAccountant();
+        app(SwitchModule::class)->switchOnAtSetup('payables');
+        foreach (['Druk Stationers' => 0, 'Tashi Hardware' => 30] as $name => $terms) {
+            $this->suppliers[] = app(SaveSupplier::class)->handle(null, ['name' => $name, 'payment_terms_days' => $terms])->id;
+        }
     }
 
     /** @return array{taken: int, done: int, refused: int, doneBy: array<string, int>, charges: int, counts: array<string, int>} */
@@ -368,6 +390,9 @@ final class MoneyProperty
             // The opening figures and entries (L4): a replayed post saves the same figures and makes no second entry.
             DB::select('select id, account_id, debit_amount, credit_amount from ledger_opening_figures order by id'),
             DB::select('select id from ledger_opening_entries order by id'),
+            // The bills (E2a): a replayed add makes no second bill, and a replayed decision decides nothing again.
+            DB::select('select id, status, entry_date from bills order by id'),
+            DB::select('select id, amount from bill_lines order by id'),
         ]));
     }
 

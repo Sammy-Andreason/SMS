@@ -29,6 +29,8 @@ final class MutationScope
         'App\Modules\Ledger\Calculation',
         'App\Modules\Ledger\Posting',
         'App\Modules\Ledger\Verify',
+        'App\Modules\Payables\Calculation',
+        'App\Modules\Payables\Posting',
     ];
 
     /**

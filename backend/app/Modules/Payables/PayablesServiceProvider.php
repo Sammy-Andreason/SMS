@@ -6,6 +6,7 @@ namespace App\Modules\Payables;
 
 use App\Modules\Ledger\Contracts\ChartAccounts;
 use App\Modules\Payables\Ledger\PayablesAccountUsage;
+use App\Modules\Payables\Models\Bill;
 use App\Modules\Payables\Models\Supplier;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\ServiceProvider;
@@ -15,7 +16,7 @@ class PayablesServiceProvider extends ServiceProvider
 {
     public function register(): void
     {
-        // A supplier's default expense account is in use: the ledger never archives it (ArchiveAccount).
+        // An account a supplier or a bill names is in use: the ledger never archives it (ArchiveAccount).
         $this->app->tag([PayablesAccountUsage::class], ChartAccounts::USAGE_TAG);
     }
 
@@ -28,6 +29,7 @@ class PayablesServiceProvider extends ServiceProvider
         // Stable audit subject names (merged into the map; never class names).
         Relation::morphMap([
             'payables.supplier' => Supplier::class,
+            'payables.bill' => Bill::class,
         ]);
     }
 }

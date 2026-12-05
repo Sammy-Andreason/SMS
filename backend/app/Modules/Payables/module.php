@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Payables\PayablesServiceProvider;
 use App\Modules\Payables\Support\PayablesPartyLabels;
 use App\Modules\Payables\Support\PayablesReady;
+use App\Modules\Payables\Support\PayablesSourceLink;
 use App\Platform\Authorization\PermissionRegistry;
 use App\Platform\Numbering\NumberFormat;
 
@@ -35,7 +36,9 @@ return [
     'nav' => [
         // The Payables group, as Fees': the start page (switch.startRoute, so it shows while Payables is off too),
         // current on the supplier pages too; the start page links the suppliers once Payables is on.
-        ['route' => 'payables.start', 'labelKey' => 'payables.nav.payables', 'icon' => 'list', 'permission' => 'payables.supplier.manage', 'active' => ['payables.start', 'payables.suppliers', 'payables.suppliers.*']],
+        ['route' => 'payables.start', 'labelKey' => 'payables.nav.payables', 'icon' => 'list', 'permission' => 'payables.supplier.manage', 'active' => ['payables.start', 'payables.suppliers', 'payables.suppliers.*', 'payables.bills', 'payables.bills.*']],
+        // The principal's: the bills above the approval limit waiting for them (D40). E5's approvals inbox lists it too.
+        ['route' => 'payables.approvals', 'labelKey' => 'payables.nav.approvals', 'icon' => 'list', 'permission' => 'payables.bill.approve'],
     ],
     'settings' => [
         // D40: a bill above this waits for the principal (SubmitBill, E2a); a bill needs its photo.
@@ -57,5 +60,7 @@ return [
     ],
     // The ledger's screens name the suppliers on accounts payable (Ui\PartyLabels).
     'partyLabels' => [PayablesPartyLabels::class],
+    // A bill's journal links to the bill (Ui\SourceLinks).
+    'sourceLinks' => [PayablesSourceLink::class],
     'provider' => PayablesServiceProvider::class,
 ];

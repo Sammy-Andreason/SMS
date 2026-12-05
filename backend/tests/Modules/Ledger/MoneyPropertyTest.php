@@ -60,6 +60,12 @@ const MONEY_REQUIRED_COUNTS = [
     'plans set for two' => 'plan set for two students at once',
     // An instalment a published price change falls inside, issued as two charges (phase C review I2, re-review R3).
     'split instalments issued' => 'split instalment issued',
+    // A bill at the limit, one approved when it was submitted, one sent to the principal, and one dated in a month
+    // closed by the time it was approved, posted on today (E2a, ruling 5).
+    'bills at the limit' => 'bill at the approval limit',
+    'bills approved on submit' => 'bill approved when it was submitted',
+    'bills sent to the principal' => 'bill sent to the principal',
+    'bills posted on today' => 'bill posted on today\'s date',
 ];
 
 /**
@@ -71,10 +77,11 @@ const MONEY_REQUIRED_COUNTS = [
 function moneySeeds(): array
 {
     // L4 added the opening journal operations: 4 and 29. Seed 24 met a second re-issue refused as "not the return"
-    // instead of "nothing to re-issue", fixed in Fees (L3 fix round 3), and is kept here. All of seeds 1 to 60 pass.
-    // Phase L fix wave (a manual journal dated after today is refused): checked again, the three still do every
-    // operation between them and seeds 1 to 60 (160 steps) all pass, so they stay.
-    return ['seed 4' => [4, 160], 'seed 24' => [24, 160], 'seed 29' => [29, 160]];
+    // instead of "nothing to re-issue", fixed in Fees (L3 fix round 3). All of seeds 1 to 60 pass.
+    // E2a added the bill operations (add, approve, reject), which changes what every seed does: seeds 1 to 60 (160
+    // steps, each run on its own) all pass, and 4, 29 and 37 between them do every operation and count; 24 no longer
+    // adds anything they do not, so 37 takes its place.
+    return ['seed 4' => [4, 160], 'seed 29' => [29, 160], 'seed 37' => [37, 160]];
 }
 
 /**

@@ -8,6 +8,8 @@ use App\Modules\Payables\Actions\ArchiveSupplier;
 use App\Modules\Payables\Actions\RestoreSupplier;
 use App\Modules\Payables\Models\Supplier;
 use App\Modules\Payables\PayablesPermission;
+use App\Modules\Payables\Queries\BillReads;
+use App\Platform\Money\Money;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Ui\Forms\RequiresPermission;
 use App\Platform\Ui\Table\Column;
@@ -20,13 +22,16 @@ use Livewire\Attributes\Layout;
 use Livewire\Component;
 
 /**
- * `/payables/suppliers`: the school's suppliers (design 3.9), with Archive and Restore (payables.supplier.manage).
- * What each is owed arrives with bills (E2a).
+ * `/payables/suppliers`: the school's suppliers (design 3.9, 7.2), with what the school owes each on its approved bills
+ * (E2a), and Archive and Restore (payables.supplier.manage).
  */
 #[Layout('ui::layouts.school')]
 class Index extends Component
 {
     use RequiresPermission, WithDataTable;
+
+    /** @var array<string, Money>|null what each supplier is owed, read once a request */
+    private ?array $owed = null;
 
     /** @return Builder<Supplier> */
     protected function query(): Builder
@@ -48,6 +53,7 @@ class Index extends Component
                 ->format(fn (Supplier $row): string => $row->account_no_last4 === null ? '' : trim(($row->bank_name ?? '').' '.__('payables.suppliers.ending', ['last4' => $row->account_no_last4]))),
             Column::make('payment_terms_days', 'payables.suppliers.terms_column')->sortable()
                 ->format(fn (Supplier $row): string => (string) trans_choice('payables.suppliers.terms_days', $row->payment_terms_days, ['days' => $row->payment_terms_days])),
+            Column::make('owed', 'payables.suppliers.owed')->format(fn (Supplier $row): string => (($this->owed ??= BillReads::owedBySupplier())[$row->id] ?? null)?->format() ?? ''),
             Column::archivedStatus('payables.suppliers.status.label', 'payables.suppliers.status.active', 'payables.suppliers.status.archived'),
         ];
     }

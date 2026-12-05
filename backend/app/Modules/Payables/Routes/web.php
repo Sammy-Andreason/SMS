@@ -2,12 +2,15 @@
 
 declare(strict_types=1);
 
+use App\Modules\Payables\Livewire\Approvals;
+use App\Modules\Payables\Livewire\Bills;
 use App\Modules\Payables\Livewire\Start;
 use App\Modules\Payables\Livewire\Suppliers;
 use Illuminate\Support\Facades\Route;
 
-// Payables screens, inside the /s/{school:slug} group (auth, school.web). Suppliers are the accountant's
-// (payables.supplier.manage, design 6.1).
+// Payables screens, inside the /s/{school:slug} group (auth, school.web). Suppliers and bills are the accountant's
+// (payables.supplier.manage, payables.bill.manage); the bills waiting above the approval limit the principal's
+// (payables.bill.approve, design 6.1).
 
 // The start route (switch.startRoute): it is how Payables gets switched on, so it has no `module:payables`.
 Route::livewire('/payables/start', Start::class)->middleware('can:payables.supplier.manage')->name('payables.start');
@@ -17,3 +20,12 @@ Route::prefix('payables')->name('payables.')->middleware(['can:payables.supplier
     Route::livewire('/suppliers/new', Suppliers\Form::class)->name('suppliers.create');
     Route::livewire('/suppliers/{supplier}/edit', Suppliers\Form::class)->name('suppliers.edit');
 });
+
+Route::prefix('payables')->name('payables.')->middleware(['can:payables.bill.manage', 'module:payables'])->group(function (): void {
+    Route::livewire('/bills', Bills\Index::class)->name('bills');
+    Route::livewire('/bills/new', Bills\Form::class)->name('bills.create');
+    Route::livewire('/bills/{bill}/edit', Bills\Form::class)->name('bills.edit');
+    Route::livewire('/bills/{bill}', Bills\Show::class)->name('bills.show');
+});
+
+Route::livewire('/payables/approvals', Approvals\Bills::class)->middleware(['can:payables.bill.approve', 'module:payables'])->name('payables.approvals');

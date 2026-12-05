@@ -74,6 +74,13 @@ use App\Modules\Ledger\Models\JournalDraft;
 use App\Modules\Ledger\Models\LedgerAccount;
 use App\Modules\Ledger\Models\OpeningEntry;
 use App\Modules\Ledger\PeriodStatus;
+use App\Modules\Payables\Actions\ApproveBill;
+use App\Modules\Payables\Actions\RejectBill;
+use App\Modules\Payables\Actions\SaveBill;
+use App\Modules\Payables\Actions\SubmitBill;
+use App\Modules\Payables\BillStatus;
+use App\Modules\Payables\Models\Bill;
+use App\Modules\Payables\Posting\BillApproved;
 use App\Modules\People\Actions\ReadmitStudent;
 use App\Modules\People\Actions\SaveStudent;
 use App\Modules\People\EnrolmentStatus;
@@ -87,7 +94,9 @@ use App\Platform\Database\Transactions;
 use App\Platform\Money\Money;
 use App\Platform\Tenancy\SchoolClock;
 use Carbon\CarbonImmutable;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Str;
+use Tests\Support\Pdf;
 
 /**
  * The registry of the money property generator (design 10.2, ARCHITECTURE 1.5 step 6): every operation the harness
@@ -103,7 +112,8 @@ use Illuminate\Support\Str;
  * C15 a student's opening arrears and opening credit, valid only while the switch-over month (January 2027) is open;
  * C16 a schedule published from a later fee month, a plan set (for one student or two), an opening charge cancelled,
  * and returns in the month left, the month after or later; L3 a manual journal posted and reversed; L4 the opening
- * journal posted from typed figures and reversed, valid only while the switch-over month is open.
+ * journal posted from typed figures and reversed, valid only while the switch-over month is open; E2a a supplier's bill
+ * added (saved and submitted: at, below or above the approval limit), approved by the principal or rejected.
  */
 final class Operations
 {
@@ -118,6 +128,12 @@ final class Operations
      * in some (the bank, cash on hand), none in others (equipment bought on a loan, depreciation).
      */
     private const array MANUAL_PAIRS = [['5120', '1100'], ['5110', '1010'], ['1510', '2500'], ['5130', '1590']];
+
+    /** The accounts a bill's lines are charged to (E2a): expenses, and equipment (an asset, ruling 6). */
+    private const array BILL_ACCOUNTS = ['5120', '5230', '5410', '1510'];
+
+    /** D40, the approval limit the property school keeps (the setting's default), in chhetrum. */
+    private const int BILL_LIMIT = 1_000_000;
 
     /** The tuition prices a schedule published later may set: cheaper or dearer than the template's (review M8). */
     private const array TUITION = [12_000, 14_000, 16_000];
@@ -158,6 +174,9 @@ final class Operations
             new Operation('reverse a manual journal', ReverseJournal::class, 1, self::reverseManual(...)),
             new Operation('post the opening journal', PostOpeningJournal::class, 1, self::openingJournal(...)),
             new Operation('reverse the opening journal', ReverseJournal::class, 1, self::reverseOpening(...)),
+            new Operation('add a bill', SubmitBill::class, 3, self::addBill(...)),
+            new Operation('approve a bill', ApproveBill::class, 2, self::approveBill(...)),
+            new Operation('reject a bill', RejectBill::class, 1, self::rejectBill(...)),
             new Operation('close a month', ClosePeriod::class, 1, self::close(...)),
             new Operation('reopen a month', ReopenPeriod::class, 1, self::reopen(...)),
             new Operation('replay the previous operation', null, 2, fn (MoneyProperty $run): ?Step => $run->last === null ? null
@@ -1060,6 +1079,99 @@ final class Operations
             $run->expectedJournals[OpeningEntry::SOURCE_TYPE." {$entryId} ".ReverseJournal::EVENT] = 1;
             unset($run->openingJournals[$journalId]);
         }, ['journal|ledger.opening.month_closed', 'journal|ledger.reverse.already_reversed'], $run->monthOf(CarbonImmutable::parse('2027-01-01')));
+    }
+
+    /**
+     * A supplier's bill by the accountant (E2a): one or two lines on BILL_ACCOUNTS, at the approval limit, below it or
+     * above it (each a third of the time), dated in one of the run's months, with its photo; saved, then submitted. At
+     * or below the limit it is approved at once (P11, on its bill date while that month is open, else today); above it,
+     * it waits for the principal. The bill is made once: a replay submits it again, refused as no longer a draft. A date
+     * after today is a valid refusal (it then stays a draft), and so is a closed month for today too.
+     */
+    private static function addBill(MoneyProperty $run): Step
+    {
+        $kind = $run->rng->getInt(1, 3);
+        $total = match ($kind) {
+            1 => Money::chhetrum(self::BILL_LIMIT),
+            2 => Money::chhetrum($run->rng->getInt(100, self::BILL_LIMIT - 1)),
+            default => Money::chhetrum($run->rng->getInt(self::BILL_LIMIT + 1, 4 * self::BILL_LIMIT)),
+        };
+        $split = $total->chhetrum > 1 && $run->rng->getInt(0, 1) === 1 ? $run->rng->getInt(1, $total->chhetrum - 1) : null;
+        $amounts = $split === null ? [$total] : [Money::chhetrum($split), $total->minus(Money::chhetrum($split))];
+        $parts = array_map(fn (Money $amount): array => [$run->pick(self::BILL_ACCOUNTS), $amount], $amounts);
+        $supplierId = $run->pick($run->suppliers);
+        $date = $run->date();
+        $billId = null;
+
+        return new Step('add a bill', "bill of {$total->format()} dated {$date->toDateString()}", function () use ($run, $parts, $supplierId, $date, $kind, &$billId): void {
+            $run->signInAccountant();
+            $bill = $billId === null ? null : Bill::query()->findOrFail($billId);
+            if ($bill === null) {
+                $lines = [];
+                foreach ($parts as [$code, $amount]) {
+                    $lines[] = ['expense_account_id' => LedgerAccount::query()->where('code', $code)->sole()->id, 'description' => 'Supplies', 'amount' => $amount];
+                }
+                $bill = app(SaveBill::class)->handle(null, $supplierId, null, $date, null, 'Supplies for the school', $lines, UploadedFile::fake()->createWithContent('bill.pdf', Pdf::bytes('bill')));
+                $billId = $bill->id;
+                $run->bills[$bill->id] = true;
+            }
+            app(SubmitBill::class)->handle($bill);
+            $run->counts['bills at the limit'] += $kind === 1 ? 1 : 0;
+            if ($bill->status === BillStatus::Approved) {
+                $run->counts['bills approved on submit']++;
+                self::billApproved($run, $bill);
+            } else {
+                $run->counts['bills sent to the principal']++;
+            }
+        }, [self::PERIOD_CLOSED, 'form|payables.bill.not_a_draft', 'bill_date|payables.bill.date_future'], null);
+    }
+
+    /**
+     * One of the run's bills waiting for the principal, approved by them (E2a): P11, on its bill date while that month
+     * is open, else today. None while none waits. Decided already (a replay) is a valid refusal; so is a closed month
+     * for today too.
+     */
+    private static function approveBill(MoneyProperty $run): ?Step
+    {
+        $billId = self::billWaiting($run);
+        if ($billId === null) {
+            return null;
+        }
+
+        return new Step('approve a bill', "approve bill {$billId}", function () use ($run, $billId): void {
+            $run->signInPrincipal();
+            self::billApproved($run, app(ApproveBill::class)->handle(Bill::query()->findOrFail($billId)));
+        }, [self::PERIOD_CLOSED, 'decision|payables.bill.not_submitted'], null);
+    }
+
+    /** One of the run's bills waiting for the principal, rejected by them with a reason (E2a). Nothing posts. */
+    private static function rejectBill(MoneyProperty $run): ?Step
+    {
+        $billId = self::billWaiting($run);
+        if ($billId === null) {
+            return null;
+        }
+        $month = $run->monthOf(Bill::query()->findOrFail($billId)->bill_date);
+
+        return new Step('reject a bill', "reject bill {$billId}", function () use ($run, $billId): void {
+            $run->signInPrincipal();
+            app(RejectBill::class)->handle(Bill::query()->findOrFail($billId), 'Not what was ordered');
+        }, ['decision|payables.bill.not_submitted'], $month);
+    }
+
+    /** One of the run's bills waiting for the principal, or null when none waits. */
+    private static function billWaiting(MoneyProperty $run): ?string
+    {
+        $waiting = array_values(Bill::query()->whereKey(array_keys($run->bills))->where('status', BillStatus::Submitted)->orderBy('id')->get(['id'])->map(fn (Bill $bill): string => $bill->id)->all());
+
+        return $waiting === [] ? null : $run->pick($waiting);
+    }
+
+    /** $bill was approved: its P11 journal is expected; one posted on another day than its bill date is counted. */
+    private static function billApproved(MoneyProperty $run, Bill $bill): void
+    {
+        $run->expectedJournals[BillApproved::SOURCE_TYPE." {$bill->id} ".BillApproved::EVENT] = 1;
+        $run->counts['bills posted on today'] += $bill->entry_date?->equalTo($bill->bill_date) === false ? 1 : 0;
     }
 
     /** A closed month reopened by the principal, mostly; now and then an open one, which is refused. */

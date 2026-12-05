@@ -18,7 +18,7 @@ use Livewire\Component;
 /**
  * `/payables/start`: the page that switches Payables on (switch.startRoute), linked from Books setup's done page.
  * Until Books setup is complete it says so and links there. Then one button switches Payables on (SwitchPayablesOn);
- * once on, it links the suppliers. Switched off by the school admin, it says only they switch it back on.
+ * once on, it links the suppliers and the bills. Switched off by the school admin, it says only they switch it back on.
  * payables.supplier.manage, re-checked on every write.
  */
 #[Layout('ui::layouts.school')]
@@ -53,6 +53,7 @@ class Start extends Component
             'switchedOff' => $modules->row('payables') !== null && ! $modules->isOn('payables'),
             'ledgerOn' => $modules->isOn('ledger'),
             'suppliersUrl' => route('payables.suppliers', ['school' => $school]),
+            'billsUrl' => $this->may('payables.bill.manage') ? route('payables.bills', ['school' => $school]) : null,
         ])->title(__('payables.start.title'));
     }
 }

@@ -1,6 +1,6 @@
 {{--
     The Payables start page. Before Books setup ($booksReady false): a note, and the link to Books setup for whoever
-    may run it. Then: on ($on), the link to the suppliers; switched off by the school admin ($switchedOff), a note;
+    may run it. Then: on ($on), the links to the suppliers and the bills ($billsUrl, for whoever enters bills); switched off by the school admin ($switchedOff), a note;
     never switched, the button that switches it on.
 --}}
 <div class="flex flex-col gap-5">
@@ -20,7 +20,12 @@
                 <span class="ui-pill ui-pill-good">{{ __('payables.start.on') }}</span>
             </div>
             <p class="m-0 text-muted">{{ __('payables.start.on_intro') }}</p>
-            <div><a href="{{ $suppliersUrl }}" class="ui-btn ui-btn-primary">{{ __('payables.start.open_suppliers') }}</a></div>
+            <div class="flex flex-wrap gap-2">
+                <a href="{{ $suppliersUrl }}" class="ui-btn ui-btn-primary">{{ __('payables.start.open_suppliers') }}</a>
+                @if ($billsUrl !== null)
+                    <a href="{{ $billsUrl }}" class="ui-btn">{{ __('payables.start.open_bills') }}</a>
+                @endif
+            </div>
         @elseif ($switchedOff)
             <p class="ui-note ui-note-warn m-0">{{ __($ledgerOn ? 'payables.start.off_hint' : 'payables.start.ledger_off_hint') }}</p>
         @else
