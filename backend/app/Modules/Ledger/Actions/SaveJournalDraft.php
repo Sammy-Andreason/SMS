@@ -63,10 +63,11 @@ final readonly class SaveJournalDraft
                 }
             }
 
-            // Every editor counts as its maker for the approval, as its author does (re-review I1b): kept, each once.
+            // Every editor counts as its maker for the approval, as its author does (re-review I1b): kept, each once,
+            // with whoever was its last editor before its editors were kept (fix round 4).
             $locked->forceFill([
                 'updated_by_user_id' => $userId,
-                'editor_user_ids' => array_values(array_unique([...($locked->editor_user_ids ?? []), $userId])),
+                'editor_user_ids' => array_values(array_unique([...$locked->makers(), $userId])),
             ])->fill([
                 'entry_date' => $entryDate->toDateString(),
                 'description' => $description,

@@ -44,9 +44,11 @@ class Journals extends Component
             return $query->whereKey([]);
         }
 
-        // Never one this user made: as its submitter, its author or any of its editors (D34; review m2, re-review I1b).
+        // Never one this user made, as JournalDraft::makers(): its submitter, its author, its last editor or any of
+        // its editors (D34; review m2, re-review I1b, fix round 4).
         return $query->where('journal_drafts.submitted_by_user_id', '!=', $access->userId)
             ->where(fn (Builder $mine) => $mine->whereNull('journal_drafts.created_by_user_id')->orWhere('journal_drafts.created_by_user_id', '!=', $access->userId))
+            ->where(fn (Builder $mine) => $mine->whereNull('journal_drafts.updated_by_user_id')->orWhere('journal_drafts.updated_by_user_id', '!=', $access->userId))
             ->whereJsonDoesntContain('journal_drafts.editor_user_ids', $access->userId);
     }
 

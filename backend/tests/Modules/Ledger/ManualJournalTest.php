@@ -204,6 +204,89 @@ it('never lets anyone who ever edited a draft approve it (re-review I1, I1b)', f
     expect(app(ApproveJournalDraft::class)->handle($draft)->status)->toBe(JournalDraftStatus::Approved);
 });
 
+it('counts the last editor of a draft written before its editors were kept (fix round 4)', function (): void {
+    [$school, $accountant, $principal] = manualBooks();
+    $pema = new PartyRef(PartyKind::Student, Student::factory()->create()->id);
+    $both = FeeConcessions::userWith($school, Role::Accountant, Role::Principal);
+    ActsInSchool::signedIn($school, $accountant);
+    $lines = [ManualJournals::line('1200', Side::Debit, 50_000, $pema), ManualJournals::line('4290', Side::Credit, 50_000)];
+
+    // A draft as the editors migration left it (its backfill reached no row): the accountant's, a colleague holding
+    // both permissions its last editor, its editors empty.
+    $old = function (string $description) use ($accountant, $both, $pema): JournalDraft {
+        $draft = JournalDraft::factory()->create(['description' => $description, 'override_reason' => 'A correction', 'created_by_user_id' => $accountant->id, 'updated_by_user_id' => $both->id]);
+        foreach ([['1200', 50_000, 0, $pema], ['4290', 0, 50_000, null]] as $at => [$code, $debit, $credit, $party]) {
+            JournalDraftLine::query()->create([
+                'journal_draft_id' => $draft->id, 'line_no' => $at + 1, 'account_id' => ManualJournals::line($code, Side::Debit, 1)['account_id'],
+                'debit_amount' => Money::chhetrum($debit), 'credit_amount' => Money::chhetrum($credit), 'party_kind' => $party?->kind, 'party_id' => $party?->id,
+            ]);
+        }
+
+        return $draft->refresh();
+    };
+
+    // Submitted as it is: the last editor is a maker, so it is not theirs to decide, nor listed for them.
+    $draft = $old('An old correction');
+    app(SubmitJournalDraft::class)->handle($draft);
+    ActsInSchool::signedIn($school, $both);
+    expect($draft->editor_user_ids)->toBe([])
+        ->and(refusedWith(fn () => app(ApproveJournalDraft::class)->handle($draft)))->toBe('decision|'.ApprovalRefused::MAKER)
+        ->and(refusedWith(fn () => app(RejectJournalDraft::class)->handle($draft, 'No')))->toBe('decision|'.ApprovalRefused::MAKER);
+    Livewire::test(JournalApprovals::class)->assertDontSee('An old correction');
+
+    // Saved again by the accountant first: the colleague is no longer its last editor, and is kept among its editors.
+    ActsInSchool::signedIn($school, $accountant);
+    $saved = ManualJournals::draft($lines, override: 'A correction', draft: $old('Another old correction'), description: 'Another old correction');
+    app(SubmitJournalDraft::class)->handle($saved);
+    ActsInSchool::signedIn($school, $both);
+    expect([$saved->updated_by_user_id, $saved->editor_user_ids])->toBe([$accountant->id, [$accountant->id, $both->id]])
+        ->and(refusedWith(fn () => app(ApproveJournalDraft::class)->handle($saved)))->toBe('decision|'.ApprovalRefused::MAKER);
+    Livewire::test(JournalApprovals::class)->assertDontSee('Another old correction');
+
+    // The principal, who wrote none of either, sees both and may decide them.
+    ActsInSchool::signedIn($school, $principal);
+    Livewire::test(JournalApprovals::class)->assertSee('An old correction')->assertSee('Another old correction');
+    expect(app(ApproveJournalDraft::class)->handle($draft)->status)->toBe(JournalDraftStatus::Approved);
+});
+
+it('keeps the makers of a rejected draft on its copy (fix round 4)', function (): void {
+    [$school, $accountant, $principal] = manualBooks();
+    $pema = new PartyRef(PartyKind::Student, Student::factory()->create()->id);
+    $both = FeeConcessions::userWith($school, Role::Accountant, Role::Principal);
+
+    // The accountant writes a draft, a colleague holding both permissions writes its control lines, the accountant
+    // submits it and the principal rejects it.
+    ActsInSchool::signedIn($school, $accountant);
+    $draft = ManualJournals::stationery();
+    ActsInSchool::signedIn($school, $both);
+    $draft = ManualJournals::draft([ManualJournals::line('1200', Side::Debit, 50_000, $pema), ManualJournals::line('4290', Side::Credit, 50_000)], override: 'A correction', draft: $draft);
+    ActsInSchool::signedIn($school, $accountant);
+    app(SubmitJournalDraft::class)->handle($draft);
+    ActsInSchool::signedIn($school, $principal);
+    app(RejectJournalDraft::class)->handle($draft, 'Explain it');
+
+    // The accountant copies it unchanged and submits the copy: the colleague's lines are still the colleague's.
+    ActsInSchool::signedIn($school, $accountant);
+    $copy = app(CopyJournalDraft::class)->handle($draft);
+    app(SubmitJournalDraft::class)->handle($copy);
+    ActsInSchool::signedIn($school, $both);
+    expect([$copy->created_by_user_id, $copy->editor_user_ids])->toBe([$accountant->id, [$accountant->id, $both->id]])
+        ->and(refusedWith(fn () => app(ApproveJournalDraft::class)->handle($copy)))->toBe('decision|'.ApprovalRefused::MAKER)
+        ->and(refusedWith(fn () => app(RejectJournalDraft::class)->handle($copy, 'No')))->toBe('decision|'.ApprovalRefused::MAKER);
+    Livewire::test(JournalApprovals::class)->assertDontSee('Depreciation for January');
+
+    // The principal approves the copy. An approved draft, and a posted one, is never copied: no copy starts without
+    // the makers of its lines.
+    ActsInSchool::signedIn($school, $principal);
+    Livewire::test(JournalApprovals::class)->assertSee('Depreciation for January');
+    app(ApproveJournalDraft::class)->handle($copy);
+    ActsInSchool::signedIn($school, $both);
+    expect(refusedWith(fn () => app(CopyJournalDraft::class)->handle($copy)))->toBe('form|ledger.manual.copy_rejected_only');
+    app(PostManualJournal::class)->handle($copy);
+    expect($copy->status)->toBe(JournalDraftStatus::Posted)
+        ->and(refusedWith(fn () => app(CopyJournalDraft::class)->handle($copy)))->toBe('form|ledger.manual.copy_rejected_only');
+});
+
 it('takes a staff member on salaries payable, and says a supplier needs the Payables module (re-review m1)', function (): void {
     [$school, , $principal] = manualBooks();
     $karma = Staff::factory()->create(['name' => 'Karma Wangdi', 'staff_no' => 'ST-07']);

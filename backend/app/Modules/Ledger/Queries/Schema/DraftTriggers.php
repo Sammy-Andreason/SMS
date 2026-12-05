@@ -7,7 +7,6 @@ namespace App\Modules\Ledger\Queries\Schema;
 use App\Modules\Ledger\JournalDraftStatus;
 use App\Platform\Database\BlueprintMacros;
 use App\Platform\Database\Triggers;
-use Illuminate\Support\Facades\DB;
 
 /**
  * The triggers of the manual journal drafts (plan M8), installed by their migration through Platform\Database\Triggers.
@@ -56,6 +55,8 @@ final class DraftTriggers
     /**
      * Before a draft changes: its editors (`editor_user_ids`, every user who saved it: re-review I1b) only grow, and
      * not at all once it is no longer a draft (submitted, decided or posted), so nobody drops out of its makers.
+     * UPDATE only: a new row's makers do not rest on the list (JournalDraft::makers() reads its author and last editor
+     * from their own columns).
      */
     public static function createEditorsGuard(): void
     {
@@ -74,16 +75,5 @@ final class DraftTriggers
     public static function dropEditorsGuard(): void
     {
         Triggers::drop('journal_drafts', self::EDITORS);
-    }
-
-    /**
-     * Fills the editors of the drafts written before they were kept from their author and last editor, as the owner
-     * (the migration's connection), past the freeze of a posted or rejected draft: the one change it lets through.
-     */
-    public static function backfillEditors(): void
-    {
-        DB::statement('alter table journal_drafts disable trigger journal_drafts_freeze');
-        DB::statement("update journal_drafts set editor_user_ids = coalesce((select jsonb_agg(distinct e) from unnest(array[created_by_user_id, updated_by_user_id]) as e where e is not null), '[]'::jsonb)");
-        DB::statement('alter table journal_drafts enable trigger journal_drafts_freeze');
     }
 }

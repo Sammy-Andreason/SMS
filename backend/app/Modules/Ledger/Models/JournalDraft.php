@@ -68,6 +68,9 @@ class JournalDraft extends Model implements Approvable
 
     protected $table = 'journal_drafts';
 
+    /** A new draft has no editors yet, as the column's default says. */
+    protected $attributes = ['editor_user_ids' => '[]'];
+
     /** Decided by a holder of ledger.control.override, never by its maker (design 6.3, D34); no threshold. */
     public function approvalRule(): ApprovalRule
     {
@@ -76,13 +79,14 @@ class JournalDraft extends Model implements Approvable
 
     /**
      * Who counts as its maker, so never decides it (D34; review m2, re-review I1b): its author, every user who ever
-     * saved it, and its submitter, as far as known.
+     * saved it, its last editor (all that is known of a draft written before its editors were kept: fix round 4) and
+     * its submitter, as far as known. A copy starts with those of the draft it copies (CopyJournalDraft).
      *
      * @return list<string>
      */
     public function makers(): array
     {
-        return array_values(array_unique(array_filter([$this->created_by_user_id, ...$this->editor_user_ids, $this->submitted_by_user_id], is_string(...))));
+        return array_values(array_unique(array_filter([$this->created_by_user_id, ...$this->editor_user_ids, $this->updated_by_user_id, $this->submitted_by_user_id], is_string(...))));
     }
 
     /** Whether a line is on a control account (receivable, advance, payable). */
