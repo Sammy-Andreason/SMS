@@ -182,7 +182,7 @@ it('a void of a bill whose month is closed is reversed on today, and refused whe
         ->and($other->fresh()?->status)->toBe(BillStatus::Approved);
 });
 
-it('the database lets a bill be voided only from waiting or approved, with its void details, and then holds it', function (): void {
+it('the database lets a waiting or approved bill be voided with its void details, and then holds it', function (): void {
     ChecksBooksAfterEach::leaveUnchecked('the bills are voided past the Actions, so their journals stand');
     Bills::books();
     $druk = Bills::supplier();
