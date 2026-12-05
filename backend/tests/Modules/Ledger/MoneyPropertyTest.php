@@ -72,6 +72,8 @@ function moneySeeds(): array
 {
     // L4 added the opening journal operations: 4 and 29. Seed 24 met a second re-issue refused as "not the return"
     // instead of "nothing to re-issue", fixed in Fees (L3 fix round 3), and is kept here. All of seeds 1 to 60 pass.
+    // Phase L fix wave (a manual journal dated after today is refused): checked again, the three still do every
+    // operation between them and seeds 1 to 60 (160 steps) all pass, so they stay.
     return ['seed 4' => [4, 160], 'seed 24' => [24, 160], 'seed 29' => [29, 160]];
 }
 
