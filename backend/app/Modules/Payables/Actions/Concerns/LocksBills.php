@@ -37,7 +37,7 @@ trait LocksBills
 {
     /**
      * The suppliers $supplierIds FOR UPDATE in id order (lock order step 2: all payables work for one supplier is
-     * serialised), then $bill FOR UPDATE with its lines and supplier (step 4). Its supplier is among those locked, or
+     * serialised), then $bill FOR UPDATE with its lines and supplier (step 3). Its supplier is among those locked, or
      * locked after when a draft was moved to another supplier meanwhile (a draft's work only).
      *
      * @param  list<string>  $supplierIds  others to lock with the bill's own (a draft moved to another supplier)

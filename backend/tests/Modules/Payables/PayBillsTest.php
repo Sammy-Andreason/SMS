@@ -7,8 +7,10 @@ use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\Models\Journal;
 use App\Modules\Ledger\Models\JournalLine;
 use App\Modules\Ledger\Models\LedgerAccount;
+use App\Modules\Payables\Actions\ArchiveSupplier;
 use App\Modules\Payables\Actions\PayBills;
 use App\Modules\Payables\Actions\RecordOpeningBill;
+use App\Modules\Payables\Actions\RestoreSupplier;
 use App\Modules\Payables\Actions\SaveSupplier;
 use App\Modules\Payables\Actions\StoreVoucher;
 use App\Modules\Payables\Actions\VoidBill;
@@ -27,6 +29,7 @@ use App\Platform\Reporting\PdfRenderer;
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Tests\Support\ActsInSchool;
@@ -396,4 +399,64 @@ it('the voucher names the bills, the tax deducted and the amount in words, and t
     app(VoidBillPayment::class)->handle($payment, 'Sent to the wrong account');
     $void = app(PdfRenderer::class)->html(VoucherPdf::VIEW, app(VoucherPdf::class)->contents($payment->fresh() ?? $payment));
     expect($void)->toContain(__('payables.voucher.void_mark'))->toContain('Sent to the wrong account');
+});
+
+it('a payment is not voided while its supplier is archived, so an archived supplier is never owed', function (): void {
+    [$school, $accountant] = Bills::books();
+    $druk = Bills::supplier();
+    $paper = Bills::submitted($druk, 4_500, 'INV-1');
+    $payment = Bills::pay($druk, [$paper->id => 4_500]);
+
+    // Paid in full, so the supplier may be archived; then the payment's void is refused, and not offered.
+    app(ArchiveSupplier::class)->handle($druk);
+    expect(refusedWith(fn () => app(VoidBillPayment::class)->handle($payment, 'Paid twice')))->toBe('payment|payables.payment.void.supplier_archived')
+        ->and(app(VoidBillPayment::class)->allows($payment))->toBeFalse()
+        ->and($payment->fresh()?->voided_at)->toBeNull()
+        ->and(BillReads::owedBySupplier())->toBe([]);
+
+    // Restored, the void goes through and the bill is owed again.
+    app(RestoreSupplier::class)->handle($druk->fresh() ?? $druk);
+    expect(app(VoidBillPayment::class)->allows($payment))->toBeTrue();
+    app(VoidBillPayment::class)->handle($payment, 'Paid twice');
+    expect(BillReads::owedBySupplier())->toEqual([$druk->id => Money::ngultrum(4_500)]);
+    unset($school, $accountant);
+});
+
+it('refuses tax deducted below nothing, an overlong reference, and the form of a voided payment sent again', function (): void {
+    Bills::books();
+    $druk = Bills::supplier();
+    $paper = Bills::submitted($druk, 4_500, 'INV-1');
+    $pay = fn (Money $withheld, ?string $reference = 'FT-1', ?string $id = null): BillPayment => app(PayBills::class)->handle(
+        $id ?? (string) Str::uuid7(), $druk->id, [$paper->id => Money::ngultrum(100)], PayMethod::BankTransfer, LedgerChart::account('1100')->id, $reference, CarbonImmutable::parse('2026-11-15'), $withheld,
+    );
+
+    expect(refusedWith(fn () => $pay(Money::zero()->minusAllowingNegative(Money::chhetrum(1)))))->toBe('withheld|payables.payment.withheld_negative')
+        ->and(refusedWith(fn () => $pay(Money::zero(), str_repeat('9', 51))))->toBe('reference|payables.payment.reference_too_long')
+        ->and(BillPayment::query()->count())->toBe(0);
+
+    // A form whose payment was voided since is not that payment recorded again (as E2b rules for an opening bill).
+    $id = (string) Str::uuid7();
+    $payment = $pay(Money::zero(), 'FT-1', $id);
+    app(VoidBillPayment::class)->handle($payment, 'Wrong bill');
+    expect(refusedWith(fn () => $pay(Money::zero(), 'FT-1', $id)))->toBe('form|payables.payment.id_voided')
+        ->and(BillPayment::query()->count())->toBe(1);
+});
+
+it('a voucher number taken by a payment rolled back is given again', function (): void {
+    Bills::books();
+    $druk = Bills::supplier();
+    $paper = Bills::submitted($druk, 4_500, 'INV-1');
+
+    // The payment is written, numbered and posted, then its caller's transaction rolls back.
+    try {
+        DB::transaction(function () use ($druk, $paper): void {
+            expect(Bills::pay($druk, [$paper->id => 1_000])->voucher_no)->toBe('PV-2026-000001');
+
+            throw new RuntimeException('rolled back');
+        });
+    } catch (RuntimeException) {
+    }
+
+    expect(BillPayment::query()->count())->toBe(0)
+        ->and(Bills::pay($druk, [$paper->id => 1_000])->voucher_no)->toBe('PV-2026-000001');
 });

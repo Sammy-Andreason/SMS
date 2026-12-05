@@ -9,6 +9,7 @@ use App\Modules\Ledger\Contracts\Poster;
 use App\Modules\Payables\Actions\Concerns\LocksBills;
 use App\Modules\Payables\Models\BillPayment;
 use App\Modules\Payables\Models\BillPaymentAllocation;
+use App\Modules\Payables\Models\Supplier;
 use App\Modules\Payables\PayablesPermission;
 use App\Modules\Payables\Posting\BillPaymentRecorded;
 use App\Platform\Audit\AuditWriter;
@@ -32,7 +33,9 @@ use LogicException;
  * (`recorded_at` in the school's time zone), payables.bill.pay (the accountant who noticed a mistake at once);
  * otherwise, or for anyone without that, payables.bill.approve (the principal). The reason is required
  * (`reason|payables.payment.void.reason_required`), and a payment is voided once
- * (`payment|payables.payment.void.already_voided`, found under the lock).
+ * (`payment|payables.payment.void.already_voided`, found under the lock), and not while its supplier is archived
+ * (`payment|payables.payment.void.supplier_archived`: the bills would be owed again to a supplier the pay screen no
+ * longer offers, and E2a keeps an archived supplier owed nothing; restore them first). allows() asks both.
  *
  * The reversal is dated by the rule (design 3.14, as VoidPayment): the original's entry date while its month is open,
  * else today; today's month closed too is `entry_date|ledger.period_closed`. Locks (Concerns\LocksBills, the payables
@@ -56,7 +59,7 @@ final readonly class VoidBillPayment
      */
     public function allows(BillPayment $payment): bool
     {
-        return $payment->voided_at === null && AccessContext::currentCan($this->permissionFor($payment));
+        return $payment->voided_at === null && ! self::supplierArchived($payment) && AccessContext::currentCan($this->permissionFor($payment));
     }
 
     public function handle(BillPayment $payment, ?string $reason): BillPayment
@@ -74,6 +77,10 @@ final readonly class VoidBillPayment
             if ($locked->voided_at !== null) {
                 throw new FieldError('payment', 'payables.payment.void.already_voided');
             }
+            // An archived supplier is never owed (E2a): the void would leave them owed, out of the pay screen's reach.
+            if (self::supplierArchived($locked)) {
+                throw new FieldError('payment', 'payables.payment.void.supplier_archived');
+            }
 
             $journal = $this->poster->posted(BillPaymentRecorded::SOURCE_TYPE, $locked->id, BillPaymentRecorded::EVENT)
                 ?? throw new LogicException("The journal of payables.bill_payment {$locked->id} recorded is missing.");
@@ -90,6 +97,12 @@ final readonly class VoidBillPayment
 
             return $locked;
         });
+    }
+
+    /** Whether $payment's supplier is archived now (read under the supplier's lock inside handle()). */
+    private static function supplierArchived(BillPayment $payment): bool
+    {
+        return Supplier::query()->whereKey($payment->supplier_id)->whereNotNull('archived_at')->exists();
     }
 
     /** payables.bill.pay on the school day $payment was recorded, for one who has it; payables.bill.approve otherwise. */

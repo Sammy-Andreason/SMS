@@ -128,7 +128,7 @@ final readonly class RecordOpeningBill
     }
 
     /**
-     * $bill's values of $fields as they read once cast (a date as its day, money in chhetrum), so a bill sent before
+     * $bill's values of $fields as they read once cast (a date as its day, money as Money::format() shows it), so a bill sent before
      * and one these details would make compare as equals.
      *
      * @param  array<string, mixed>  $fields

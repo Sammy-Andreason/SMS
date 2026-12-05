@@ -90,6 +90,12 @@ class Pay extends Component
     public function updatedBills(mixed $value, string $key): void
     {
         [$billId, $field] = array_pad(explode('.', $key, 2), 2, '');
+        // A key the screen never offered (sent by hand) is dropped.
+        if (! Str::isUuid($billId)) {
+            unset($this->bills[$billId]);
+
+            return;
+        }
         if ($field !== 'pay' || ! isset($this->bills[$billId])) {
             return;
         }

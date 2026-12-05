@@ -2734,5 +2734,10 @@
     "payables.payments.open_voucher": "Open voucher",
     "payables.payments.void": "Void payment",
     "payables.payments.void_confirm": "Void payment :voucher of :amount? Its journal is reversed and the bills it paid are owed again.",
-    "payables.payments.voided": "Payment :voucher voided."
+    "payables.payments.voided": "Payment :voucher voided.",
+    "payables.payment.void.supplier_archived": "This supplier is archived. Restore the supplier first, then void the payment.",
+    "payables.payment.withheld_negative": "The tax deducted cannot be below nothing.",
+    "payables.payment.reference_too_long": "The transfer or cheque number can be at most 50 characters.",
+    "payables.payment.id_voided": "The payment this form recorded has since been voided. Reload the page to enter it again.",
+    "payables.payments.voucher_preparing": "The payment is recorded. Its voucher is being prepared; open it again in a minute."
 }

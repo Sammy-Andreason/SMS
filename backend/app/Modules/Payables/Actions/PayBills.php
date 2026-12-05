@@ -25,6 +25,7 @@ use App\Platform\Database\ConstraintMode;
 use App\Platform\Database\FormId;
 use App\Platform\Database\Transactions;
 use App\Platform\Http\FieldError;
+use App\Platform\Http\FieldInput;
 use App\Platform\Money\Money;
 use App\Platform\Numbering\Numbering;
 use App\Platform\Support\ReferenceKey;
@@ -51,7 +52,9 @@ use Illuminate\Support\Str;
  * The form's id first (design 5.3, FormId): a double submit returns the payment it recorded, read before any lock and
  * again under the supplier's lock (the first submit may have committed while this one waited), so a payment of a
  * whole bill sent twice is the one payment, not refused as paid already; the same id with other details is refused
- * (`form|payables.payment.changed`). Then the locks (Concerns\LocksBills: the supplier, its bills in id order, the entry
+ * (`form|payables.payment.changed`), and so is the id of a payment voided since (`form|payables.payment.id_voided`).
+ * Tax deducted below nothing (`withheld|payables.payment.withheld_negative`) and a reference over REFERENCE_MAX
+ * characters (`reference|payables.payment.reference_too_long`) are refused as given. Then the locks (Concerns\LocksBills: the supplier, its bills in id order, the entry
  * month, the voucher counter, the Poster's), and what each bill owes read again under them (BillReads, the one rule of
  * what is owed), so two payments of a bill at once never pay it twice (the second reads what the first committed). A
  * fact date after today, before the switch-over date or before the latest day any of its bills was entered in the books
@@ -76,6 +79,9 @@ final readonly class PayBills
     /** A date in no month of the books yet: its financial year is not made. */
     public const string PERIOD_MISSING = 'payables.payment.period_missing';
 
+    /** The longest transfer or cheque number taken, as the pay screen limits it. */
+    public const int REFERENCE_MAX = 50;
+
     public function __construct(
         private CurrentSchool $current,
         private SchoolClock $clock,
@@ -97,9 +103,10 @@ final readonly class PayBills
         $userId = AccessContext::require(PayablesPermission::BILL_PAY)->userId;
         $id = FormId::newOrValid($id, new FieldError('form', 'payables.payment.id_invalid'));
         ksort($billAmounts);
+        $reference = FieldInput::text($reference, new FieldError('reference', 'payables.payment.reference_too_long'), self::REFERENCE_MAX);
         $referenceKey = ReferenceKey::of($reference);
         // Only spaces and dashes typed is no reference.
-        $reference = $referenceKey === null ? null : trim((string) $reference);
+        $reference = $referenceKey === null ? null : $reference;
         $paidOn = CarbonImmutable::parse($paidOn->toDateString());
         $hash = self::hash($supplierId, $billAmounts, $method, $paidFromAccountId, $reference, $paidOn, $withheld, $postToday);
 
@@ -128,6 +135,9 @@ final readonly class PayBills
             if (! $amount->isPositive()) {
                 throw new FieldError('bills', 'payables.payment.amount_required');
             }
+        }
+        if ($withheld->compare(Money::zero()) < 0) {
+            throw new FieldError('withheld', 'payables.payment.withheld_negative');
         }
         $settled = Money::sum($billAmounts);
         if ($withheld->compare($settled) >= 0) {
@@ -314,9 +324,15 @@ final readonly class PayBills
         return FormId::find(BillPayment::query(), $id, self::sameAs($hash), new FieldError('form', 'payables.payment.changed'));
     }
 
-    /** @return Closure(BillPayment): bool whether a payment saved under the id is this submission */
+    /**
+     * @return Closure(BillPayment): bool whether a payment saved under the id is this submission; one voided since is
+     *                                    refused (`form|payables.payment.id_voided`), never "recorded" again (as E2b rules
+     *                                    for an opening bill, review m7)
+     */
     private static function sameAs(string $hash): Closure
     {
-        return fn (BillPayment $existing): bool => $existing->payload_hash === $hash;
+        return fn (BillPayment $existing): bool => $existing->voided_at !== null
+            ? throw new FieldError('form', 'payables.payment.id_voided')
+            : $existing->payload_hash === $hash;
     }
 }

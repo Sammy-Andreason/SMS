@@ -2,8 +2,13 @@
 
 declare(strict_types=1);
 
+use App\Modules\Ledger\Actions\ClosePeriod;
+use App\Modules\Ledger\Models\FiscalPeriod;
+use App\Modules\Payables\Actions\ArchiveSupplier;
 use App\Modules\Payables\Actions\SaveSupplier;
+use App\Modules\Payables\Actions\StoreVoucher;
 use App\Modules\Payables\Actions\VoidBillPayment;
+use App\Modules\Payables\Jobs\RenderVoucherJob;
 use App\Modules\Payables\Livewire\Bills\Show as BillShow;
 use App\Modules\Payables\Livewire\Payments\Index as PaymentIndex;
 use App\Modules\Payables\Livewire\Payments\Pay;
@@ -197,4 +202,81 @@ it('refuses a bill the pay screen never offered, in words', function (): void {
         ->set('method', 'bank_transfer')->set('account', LedgerChart::account('1100')->id)->set('reference', 'FT-1')
         ->call('save')->assertHasErrors(['bills']);
     expect(BillPayment::query()->count())->toBe(0);
+});
+
+it('after Save and print with the voucher not storable, says it is being prepared and opens it once ready', function (): void {
+    [$a] = twoSchools();
+    Bills::books($a);
+    $druk = Bills::supplier();
+    $paper = Bills::submitted($druk, 4_500, 'INV-1');
+    $disk = config('files.disk');
+    Queue::fake();
+    config(['filesystems.disks.broken' => ['driver' => 'local', 'root' => '/dev/null/nowhere', 'throw' => false], 'files.disk' => 'broken']);
+
+    Livewire::test(Pay::class)->set('supplier', $druk->id)->set("bills.{$paper->id}.pay", true)
+        ->set('method', 'bank_transfer')->set('account', LedgerChart::account('1100')->id)->set('reference', 'FT-1')
+        ->call('save')->assertHasNoErrors();
+    $payment = BillPayment::query()->sole();
+    expect($payment->voucher_file_id)->toBeNull();
+
+    // The page opens the voucher at once; the disk still fails: no error page, the payment stands, a retry is queued.
+    $page = Livewire::test(PaymentShow::class, ['payment' => $payment]);
+    $page->assertViewHas('printNow', true);
+    $page->call('openVoucher');
+    $page->assertOk();
+    $page->assertNoRedirect();
+    $page->assertSee(__('payables.payments.voucher_preparing'));
+    Queue::assertPushed(RenderVoucherJob::class, fn (RenderVoucherJob $job): bool => $job->paymentId === $payment->id);
+
+    // The disk is back: the retry stores it, and Open voucher gives it.
+    config(['files.disk' => $disk]);
+    (new RenderVoucherJob($payment->id))->handle(app(StoreVoucher::class));
+    $page->call('openVoucher')->assertRedirect();
+    expect($payment->fresh()?->voucher_file_id)->not->toBeNull();
+});
+
+it('offers "post on today\'s date instead" after a closed month, and posts on today', function (): void {
+    [$a] = twoSchools();
+    Bills::books($a);
+    $druk = Bills::supplier();
+    $paper = Bills::submitted($druk, 4_500, 'INV-1');
+    Carbon::setTestNow('2026-12-10 10:00:00');
+    app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole());
+
+    $pay = Livewire::test(Pay::class);
+    $pay->set('supplier', $druk->id)->set("bills.{$paper->id}.pay", true)
+        ->set('method', 'bank_transfer')->set('account', LedgerChart::account('1100')->id)->set('reference', 'FT-1')->set('paidOn', '2026-11-28');
+    $pay->assertDontSee(__('payables.pay.post_on_today'));
+    $pay->call('save');
+    $pay->assertHasErrors(['paidOn']);
+    $pay->assertSet('offerPostOnToday', true);
+    $pay->assertSee(__('payables.pay.post_on_today'));
+    $pay->set('postOnToday', true);
+    $pay->call('save');
+    $pay->assertHasNoErrors();
+
+    $payment = BillPayment::query()->sole();
+    expect([$payment->paid_on->toDateString(), $payment->entry_date->toDateString()])->toBe(['2026-11-28', '2026-12-10']);
+});
+
+it('keeps a payment\'s page from another school, a made-up bill tick from failing, and Void from an archived supplier\'s payment', function (): void {
+    [$a, $b] = twoSchools();
+    [, $accountant] = Bills::books($a);
+    $druk = Bills::supplier();
+    $paper = Bills::submitted($druk, 4_500, 'INV-1');
+    $payment = Bills::pay($druk, [$paper->id => 4_500]);
+
+    // A made-up bill ticked on the pay screen changes nothing and fails nothing.
+    Livewire::test(Pay::class)->set('supplier', $druk->id)->set('bills.made-up.pay', true)->assertOk()->assertSet('bills.made-up', null);
+
+    // Archived (paid in full), its payment's page offers no Void.
+    app(ArchiveSupplier::class)->handle($druk);
+    Livewire::test(PaymentShow::class, ['payment' => $payment])->assertDontSee(__('payables.payments.void'));
+
+    // Another school's accountant: no such payment.
+    ActsInSchool::none();
+    [, $other] = Bills::books($b);
+    ActsInSchool::none();
+    http()->actingAs($other)->get("/s/{$b->slug}/payables/payments/{$payment->id}")->assertNotFound();
+    http()->actingAs($accountant)->get("/s/{$a->slug}/payables/payments/{$payment->id}")->assertOk();
 });

@@ -7,10 +7,13 @@ namespace App\Modules\Payables\Actions;
 use App\Modules\Payables\Documents\VoucherPdf;
 use App\Modules\Payables\Jobs\RenderVoucherJob;
 use App\Modules\Payables\Models\BillPayment;
+use App\Modules\Payables\PayablesPermission;
+use App\Platform\Authorization\AccessContext;
 use App\Platform\Database\ScrubbedFailure;
 use App\Platform\Database\Transactions;
 use App\Platform\Files\FileStore;
 use App\Platform\Files\Models\StoredFile;
+use Illuminate\Auth\Access\AuthorizationException;
 use Throwable;
 
 /**
@@ -42,6 +45,15 @@ final readonly class StoreVoucher
     }
 
     /**
+     * Whether the signed-in user may store a voucher not stored yet (store()): one who records payments
+     * (payables.bill.pay) or decides them (payables.bill.approve). The payment's page asks it before it offers to.
+     */
+    public static function mayStore(): bool
+    {
+        return AccessContext::currentCan(PayablesPermission::BILL_PAY) || AccessContext::currentCan(PayablesPermission::BILL_APPROVE);
+    }
+
+    /**
      * The payment's stored voucher, rendered and stored now when it has none. $payment is told its file, so a second
      * call on the same model renders nothing. A voided payment with none stays without one (null): a voucher rendered
      * after its void would be no original.
@@ -55,6 +67,11 @@ final readonly class StoreVoucher
             return null;
         }
 
+        // A reader of the books writes nothing: only one who records or decides payments stores a voucher (a job, with
+        // nobody signed in, stores what its payment's recorder could not).
+        if (AccessContext::current() !== null && ! self::mayStore()) {
+            throw new AuthorizationException;
+        }
         $bytes = $this->pdf->render($payment);
         $file = Transactions::run(function () use ($payment, $bytes): ?StoredFile {
             $row = BillPayment::query()->whereKey($payment->id)->lockForUpdate()->firstOrFail();

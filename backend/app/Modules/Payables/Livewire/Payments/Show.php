@@ -7,10 +7,12 @@ namespace App\Modules\Payables\Livewire\Payments;
 use App\Modules\Payables\Actions\StoreVoucher;
 use App\Modules\Payables\Actions\VoidBillPayment;
 use App\Modules\Payables\Documents\VoucherPdf;
+use App\Modules\Payables\Jobs\RenderVoucherJob;
 use App\Modules\Payables\Models\BillPayment;
 use App\Modules\Payables\PayablesPermission;
 use App\Modules\Payables\Queries\BillReads;
 use App\Modules\Payables\Support\PaymentAccounts;
+use App\Platform\Database\ScrubbedFailure;
 use App\Platform\Files\FileStore;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
@@ -18,11 +20,13 @@ use App\Platform\Ui\Forms\AsksToConfirm;
 use App\Platform\Ui\Forms\HandlesFieldErrors;
 use App\Platform\Ui\Forms\RequiresPermission;
 use App\Platform\Ui\RouteAccess;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Contracts\View\View;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
 use Livewire\Component;
 use Symfony\Component\HttpFoundation\StreamedResponse;
+use Throwable;
 
 /**
  * `/payables/payments/{payment}` (design 3.9, 7.2; plan E3): one payment as its voucher shows it (Documents\VoucherPdf's
@@ -53,9 +57,11 @@ class Show extends Component
 
     /**
      * Opens the voucher PDF. A payment that stands: its stored voucher, by a link signed now for a few minutes; stored
-     * first when the render after its commit failed, but only by one who records or decides payments (a reader of the
-     * books writes nothing; for them there is nothing to open yet). A voided payment: its VOID copy, rendered now and
-     * never stored.
+     * first when the render after its commit failed, but only by one who records or decides payments
+     * (StoreVoucher::mayStore(); a reader of the books writes nothing, and for them there is nothing to open yet). When
+     * it cannot be stored now, the page says the voucher is being prepared and RenderVoucherJob stores it: the payment
+     * stands, never an error page right after Save and print. A voided payment: its VOID copy, rendered now, never
+     * stored.
      */
     public function openVoucher(): ?StreamedResponse
     {
@@ -68,16 +74,25 @@ class Show extends Component
                 echo $bytes;
             }, VoucherPdf::fileName($payment), ['Content-Type' => 'application/pdf']);
         }
-        $file = $payment->voucher_file_id !== null || $this->maysStore() ? app(StoreVoucher::class)->store($payment) : null;
-        $this->redirect(app(FileStore::class)->temporaryUrl($file ?? abort(404)));
+        if ($payment->voucher_file_id === null && ! StoreVoucher::mayStore()) {
+            abort(404);
+        }
+        try {
+            $file = app(StoreVoucher::class)->store($payment) ?? abort(404);
+        } catch (AuthorizationException $refused) {
+            throw $refused;
+        } catch (Throwable $e) {
+            // The voucher cannot be stored now (the files disk or the PDF renderer down): the payment stands, the
+            // page says so, and the retry job stores it; Open voucher gives it once it is.
+            report(ScrubbedFailure::of("Voucher of bill payment [{$payment->id}]", $e));
+            RenderVoucherJob::dispatch($payment->id);
+            session()->now('status', __('payables.payments.voucher_preparing'));
+
+            return null;
+        }
+        $this->redirect(app(FileStore::class)->temporaryUrl($file));
 
         return null;
-    }
-
-    /** Whether the signed-in user may store a voucher not stored yet: one who records payments or decides them. */
-    private function maysStore(): bool
-    {
-        return $this->may(PayablesPermission::BILL_PAY) || $this->may(PayablesPermission::BILL_APPROVE);
     }
 
     /** Opens the Void dialog, for one who may void the payment now. */
@@ -122,7 +137,7 @@ class Show extends Component
             'journalUrl' => $journal !== null && app(RouteAccess::class)->mayOpen('ledger.journals.show') ? route('ledger.journals.show', ['school' => $school, 'journal' => $journal['id']]) : null,
             'voidedNote' => $payment->voidedNote(app(SchoolClock::class)),
             'canVoid' => app(VoidBillPayment::class)->allows($payment),
-            'canOpen' => $payment->voided_at !== null || $payment->voucher_file_id !== null || $this->maysStore(),
+            'canOpen' => $payment->voided_at !== null || $payment->voucher_file_id !== null || StoreVoucher::mayStore(),
             // Just recorded on the pay screen ("Save and print"): the voucher is opened once, to print.
             'printNow' => session(self::JUST_PAID) === $payment->id,
             'voidConfirm' => __('payables.payments.void_confirm', ['voucher' => $payment->voucher_no, 'amount' => $payment->amount->format()]),

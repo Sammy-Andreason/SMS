@@ -1215,7 +1215,7 @@ final class Operations
             } else {
                 $run->counts['bills withdrawn']++;
             }
-        }, [self::PERIOD_CLOSED, 'form|payables.bill.not_voidable', 'form|payables.opening.locked', 'bill|payables.bill.void.paid'], null);
+        }, [self::PERIOD_CLOSED, 'form|payables.bill.not_voidable', 'bill|payables.bill.void.paid'], null);
     }
 
     /**
