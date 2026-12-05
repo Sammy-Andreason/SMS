@@ -25,7 +25,7 @@
             <p class="ui-note ui-note-warn m-0">{{ __($ledgerOn ? 'payables.start.off_hint' : 'payables.start.ledger_off_hint') }}</p>
         @else
             <p class="m-0">{{ __('payables.start.intro') }}</p>
-            <div><button type="button" class="ui-btn ui-btn-primary" wire:click="switchOn">{{ __('payables.start.switch_on') }}</button></div>
+            <div><button type="button" class="ui-btn ui-btn-primary" wire:click="save">{{ __('payables.start.switch_on') }}</button></div>
         @endif
         @error('formError')
             <p class="ui-note ui-note-warn m-0" role="alert">{{ $message }}</p>

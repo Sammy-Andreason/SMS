@@ -27,7 +27,8 @@ use Livewire\Component;
  * whether manual journals need approval). A setting that another permission may also save (the overdue reminders,
  * also fees.reminder.manage's) belongs to that module's own screen, whose Action checks more than the setting's
  * rules, and is not shown here. Saved together through SaveSetting::many, so each change is checked, audited under
- * the signed-in user, and all or nothing. A list setting has no field here.
+ * the signed-in user, and all or nothing; only the settings whose value changed are sent. A list setting has no field
+ * here.
  *
  * Each field is `values.<key with dots as underscores>`; a money one is typed in ngultrum, an int as digits.
  */
@@ -65,11 +66,20 @@ class MoneySettings extends Component
         }
 
         $saved = $this->attempt(function () use ($definitions): void {
-            $typed = [];
+            // Only what differs from the value in force: a first save of an untouched field would otherwise store
+            // its default under this user's name, and the bills' second guard (plan M9) reads who last changed the
+            // approval limit from that trail.
+            $settings = app(Settings::class);
+            $changed = [];
             foreach ($definitions as $definition) {
-                $typed[$definition->key] = $this->typed($definition);
+                $value = $this->typed($definition);
+                if ($value !== $settings->fresh($definition->key)->get($definition->key)) {
+                    $changed[$definition->key] = $value;
+                }
             }
-            app(SaveSetting::class)->many($typed);
+            if ($changed !== []) {
+                app(SaveSetting::class)->many($changed);
+            }
         }, fields: $fields);
 
         if ($saved) {

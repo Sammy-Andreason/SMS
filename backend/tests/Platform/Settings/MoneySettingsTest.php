@@ -72,6 +72,12 @@ it('the accountant cannot change the approval limit; the principal can', functio
         // Audited under the principal's name, so the bill's second guard (M9) can read who changed it.
         ->and(dbStrings("select actor_user_id::text from audit_events where action like 'platform.school_setting.%' and after::text like '%approval_limit%'"))->toBe([$principal->id]);
 
+    // A save that changes one setting records only that one: the approval limit's trail still names one change.
+    Livewire::test(MoneySettings::class)->set('values.payables_petty_cash_float', '12,000')->call('save')->assertHasNoErrors();
+    expect(dbStrings("select action from audit_events where action like 'platform.school_setting.%' and after::text like '%approval_limit%'"))->toHaveCount(1)
+        ->and(dbStrings("select action from audit_events where action like 'platform.school_setting.%' and after::text like '%voucher.format%'"))->toBe([])
+        ->and(app(Settings::class)->fresh('payables.petty_cash.float')->money('payables.petty_cash.float')->equals(Money::ngultrum(12_000)))->toBeTrue();
+
     // Mounted by the principal, saved by the accountant: refused (access is resolved per request).
     $mounted = Livewire::test(MoneySettings::class);
     ActsInSchool::signedIn($a, $accountant);

@@ -103,7 +103,7 @@ it('switches payables on from its start page, once, for whoever keeps suppliers'
     [$a] = twoSchools();
     $accountant = feesBooksOf($a);
 
-    $started = Livewire::test(Start::class)->assertSee(__('payables.start.switch_on'))->call('switchOn');
+    $started = Livewire::test(Start::class)->assertSee(__('payables.start.switch_on'))->call('save');
     $started->assertHasNoErrors();
     $started->assertRedirect();
     expect(payablesAreOn())->toBeTrue();
@@ -132,6 +132,10 @@ it('a route of payables is not found while it is off', function (): void {
     http()->actingAs($accountant)->get("/s/{$slug}/payables/start")->assertOk()->assertSee(__('payables.start.title'));
     http()->actingAs($accountant)->get("/s/{$slug}/payables/suppliers")->assertNotFound();
     http()->actingAs($accountant)->get("/s/{$slug}/payables/suppliers/new")->assertNotFound();
+    // The start page is the accountant's alone (payables.supplier.manage).
+    foreach ([Role::Principal, Role::SchoolAdmin, Role::Facilitator, Role::Support] as $role) {
+        http()->actingAs(ActsInSchool::userWithRole($a, $role))->get("/s/{$slug}/payables/start")->assertForbidden();
+    }
 
     // Books setup's done page links the start page; the navigation shows only the start entry.
     ActsInSchool::signedIn($a, $accountant);

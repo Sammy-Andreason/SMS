@@ -31,7 +31,7 @@ class Start extends Component
         $this->requirePermission(PayablesPermission::SUPPLIER);
     }
 
-    public function switchOn(): void
+    public function save(): void
     {
         $this->requirePermission(PayablesPermission::SUPPLIER);
 
