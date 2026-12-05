@@ -41,10 +41,11 @@ use Carbon\CarbonImmutable;
  * already met. `fees.leaver.reissued` (subject the fee enrolment). Returns how many cancellations were reversed.
  *
  * Refused: a blank reason (`reason`, `fees.reissue.reason_required`); $back not a first of month
- * (`from_month`, `fees.reissue.month_invalid`); $back not the month the student came back, as worked out under the
- * locks (LeaverCharges::returnMonth(), re-review N6: `from_month`, `fees.reissue.not_the_return`); the enrolment not active (`enrolment`, `fees.reissue.not_active`: the
+ * (`from_month`, `fees.reissue.month_invalid`); the enrolment not active (`enrolment`, `fees.reissue.not_active`: the
  * student is not back), read under the locks (review M3); nothing to re-issue from that month, found under the locks,
- * so a second click re-issues nothing twice (`from_month`, `fees.reissue.nothing`).
+ * so a second click re-issues nothing twice (`from_month`, `fees.reissue.nothing`; asked before the return month,
+ * which is worked out from the marks a re-issue reverses: L3 fix round 3); $back not the month the student came back,
+ * as worked out under the locks (LeaverCharges::returnMonth(), re-review N6: `from_month`, `fees.reissue.not_the_return`).
  *
  * Lock order (design 5.5): CancelCharge::lockForSettlement() (the student FOR KEY SHARE, the People enrolment FOR
  * SHARE, every fee enrolment FOR UPDATE), today's month, then the journal numbers. Nothing paid is released, so no
@@ -78,15 +79,18 @@ final readonly class ReissueCancelledMonths
             if ($enrolment->status !== EnrolmentStatus::Active) {
                 throw new FieldError('enrolment', 'fees.reissue.not_active');
             }
+            // Nothing left to re-issue first: the return month below is worked out from the settlement's marks in force,
+            // which a re-issue reverses, so a second click would otherwise be told the month is not the return (L3 fix
+            // round 3, seed 24). With nothing to reverse, nothing is cancelled either, so no month is checked.
+            $marks = LeaverCharges::reissuable($enrolment->id, $back)->orderBy('fee_charge_adjustments.id')->get();
+            if ($marks->isEmpty()) {
+                throw new FieldError('from_month', 'fees.reissue.nothing');
+            }
             // The month of return is worked out here, under the locks (re-review N6): a wrong month from the caller
             // would cancel months away the student did not have.
             $returned = LeaverCharges::returnMonth($enrolment->placements()->get(), LeaverCharges::leftOn($enrolment->id));
             if ($returned === null || ! $returned->equalTo($back)) {
                 throw new FieldError('from_month', 'fees.reissue.not_the_return');
-            }
-            $marks = LeaverCharges::reissuable($enrolment->id, $back)->orderBy('fee_charge_adjustments.id')->get();
-            if ($marks->isEmpty()) {
-                throw new FieldError('from_month', 'fees.reissue.nothing');
             }
 
             $today = CalendarDay::of($this->clock->today());

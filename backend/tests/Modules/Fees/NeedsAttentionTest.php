@@ -411,6 +411,22 @@ it('re-issues no more than it reversed when the month at the settlement\'s mark 
         ->and(Outstanding::ofCharge($half)->format())->toBe('Nu. 0.00');
 });
 
+it('answers a second re-issue with nothing to re-issue after the student left and came back twice (L3 fix round 3, money property seed 24)', function (): void {
+    ['school' => $school, 'accountant' => $accountant, 'principal' => $principal, 'pema' => $pema] = FeeCancellations::school();
+    FeeDues::generate($pema, '2026-11-01');
+    // Left on 10 April (May on cancelled), back on 12 April; left again on 10 June (nothing more to cancel: the
+    // second settlement leaves no mark), back on 15 June. The return to re-issue from is April, the first one's.
+    $fe = naLeaveAndReturn($pema, '2026-04-10', '2026-04-12', $school, $principal, $accountant);
+    naLeaveAndReturn(Enrolment::query()->findOrFail($pema->id), '2026-06-10', '2026-06-15', $school, $principal, $accountant);
+    expect(naReadmitted())->toBe([$fe->id => ['2026-04-01', null]]);
+
+    app(ReissueCancelledMonths::class)->handle($fe, CarbonImmutable::parse('2026-04-01'), 'Back from 12 April');
+    // The marks it worked the return out from are reversed now: a second click is told there is nothing to re-issue,
+    // not that April is not the return.
+    expect(refusedWith(fn () => app(ReissueCancelledMonths::class)->handle($fe, CarbonImmutable::parse('2026-04-01'), 'Again')))->toBe('from_month|fees.reissue.nothing')
+        ->and(naReadmitted())->toBe([]);
+});
+
 it('refuses each tab\'s row action to a facilitator', function (string $tab, string $action): void {
     ['school' => $school] = FeeCancellations::school();
     ActsInSchool::signedIn($school, ActsInSchool::userWithRole($school, Role::Facilitator));
