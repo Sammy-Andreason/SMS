@@ -74,6 +74,16 @@ it('supplier bank details are encrypted', function (): void {
         ->and($audit)->not->toContain('200987654321')
         ->and(substr_count($audit, '[redacted]'))->toBe(3)
         ->and($audit)->toContain('Bank of Bhutan');
+
+    // Beside it, the last four digits for display (plan: account_no_last4), in clear; the audit may show them.
+    expect($druk->fresh()?->account_no_last4)->toBe('4321');
+
+    // Left out or blank, the number is kept; only the explicit clear removes it (and its last four).
+    supplier(['bank_account_no' => '  ', 'bank_name' => 'BNB'], $druk);
+    expect([$druk->fresh()?->bank_account_no, $druk->fresh()?->account_no_last4])->toBe(['200987654321', '4321']);
+    supplier(['bank_account_no_clear' => true], $druk);
+    expect([$druk->fresh()?->bank_account_no, $druk->fresh()?->account_no_last4])->toBe([null, null])
+        ->and(refusedWith(fn () => supplier(['bank_account_no_clear' => 'yes'], $druk)))->toBe('bank_account_no_clear|payables.supplier.clear_invalid');
 });
 
 it('an archived supplier is not offered', function (): void {
@@ -210,10 +220,21 @@ it('lists, adds and edits suppliers on their screens', function (): void {
     $saved->assertHasNoErrors();
     $saved->assertRedirect();
     $tashi = Supplier::query()->where('name', 'Tashi Hardware')->sole();
-    expect([$tashi->payment_terms_days, $tashi->bank_account_no])->toBe([15, '200111222333']);
+    expect([$tashi->payment_terms_days, $tashi->bank_account_no, $tashi->account_no_last4])->toBe([15, '200111222333', '2333']);
+
+    // The number never reaches the browser: the field starts blank, the form and the list show only its end.
+    $edit = Livewire::test(SupplierForm::class, ['supplier' => $tashi])->assertSet('bankAccountNo', '')->assertSee(__('payables.suppliers.ending', ['last4' => '2333']));
+    expect($edit->html())->not->toContain('200111222333')
+        ->and(json_encode($edit->snapshot))->not->toContain('200111222333');
+    Livewire::test(SupplierIndex::class)->assertSee(__('payables.suppliers.ending', ['last4' => '2333']))->assertDontSee('200111222333');
+
+    // Saved with the field blank, the number stays; ticked "remove", it goes.
+    Livewire::test(SupplierForm::class, ['supplier' => $tashi])->set('name', 'Tashi Hardware Ltd')->call('save')->assertHasNoErrors();
+    expect($tashi->fresh()?->bank_account_no)->toBe('200111222333');
+    Livewire::test(SupplierForm::class, ['supplier' => $tashi])->set('clearBankAccountNo', true)->call('save')->assertHasNoErrors();
+    expect([$tashi->fresh()?->bank_account_no, $tashi->fresh()?->account_no_last4])->toBe([null, null]);
 
     Livewire::test(SupplierForm::class, ['supplier' => $tashi])
-        ->assertSet('bankAccountNo', '200111222333')
         ->set('name', 'Druk Stationers')
         ->call('save')
         ->assertHasErrors(['name']);

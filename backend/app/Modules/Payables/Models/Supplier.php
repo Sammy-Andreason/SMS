@@ -19,8 +19,8 @@ use Illuminate\Support\Carbon;
 
 /**
  * A supplier the school buys from (design 3.9), the party on accounts payable's lines. Archived, never deleted.
- * Written by SaveSupplier, ArchiveSupplier and RestoreSupplier. The bank account number is encrypted at rest and
- * redacted in the audit log.
+ * Written by SaveSupplier, ArchiveSupplier and RestoreSupplier. The bank account number is encrypted at rest,
+ * redacted in the audit log and never shown: screens show its last four characters (`account_no_last4`).
  *
  * @property string $id
  * @property string $school_id
@@ -30,11 +30,12 @@ use Illuminate\Support\Carbon;
  * @property string|null $email
  * @property string|null $bank_name
  * @property string|null $bank_account_no
+ * @property string|null $account_no_last4 the number's last four characters, in clear, for display
  * @property string|null $default_expense_account_id
  * @property int $payment_terms_days
  * @property Carbon|null $archived_at
  */
-#[Fillable(['name', 'tax_no', 'phone', 'email', 'bank_name', 'bank_account_no', 'default_expense_account_id', 'payment_terms_days', 'archived_at'])]
+#[Fillable(['name', 'tax_no', 'phone', 'email', 'bank_name', 'bank_account_no', 'account_no_last4', 'default_expense_account_id', 'payment_terms_days', 'archived_at'])]
 #[Classified(DataClass::Master)]
 #[UseFactory(SupplierFactory::class)]
 class Supplier extends Model

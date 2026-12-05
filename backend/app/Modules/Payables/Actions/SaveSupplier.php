@@ -19,7 +19,12 @@ use Illuminate\Database\UniqueConstraintViolationException;
  * Creates ($supplier null) or changes a supplier of the current school (design 3.9). Keys of $input, each optional on
  * a change (a key left out is left as it is):
  *  - `name`, required, trimmed, unique in the school (`name`, `payables.supplier.name_required` / `name_taken`);
- *  - `tax_no`, `bank_name`, `bank_account_no`: free text, trimmed, blank for none (`<key>`, `payables.supplier.too_long`);
+ *  - `tax_no`, `bank_name`: free text, trimmed, blank for none (`<key>`, `payables.supplier.too_long`);
+ *  - `bank_account_no`: free text, trimmed (`bank_account_no`, `payables.supplier.too_long`), stored encrypted with its
+ *    last four characters beside it in clear (`account_no_last4`, for display). Blank or left out keeps the number
+ *    already held: the form never shows it, so an empty field means "unchanged";
+ *  - `bank_account_no_clear`: true removes the number and its last four (`bank_account_no_clear`,
+ *    `payables.supplier.clear_invalid` when not a yes or no);
  *  - `phone`: a Bhutan mobile number, stored +975XXXXXXXX (`phone`, `payables.supplier.phone_invalid`);
  *  - `email`: stored lowercase (`email`, `payables.supplier.email_invalid`);
  *  - `default_expense_account_id`: null for none, or a live postable expense account of the school's chart
@@ -35,7 +40,12 @@ use Illuminate\Database\UniqueConstraintViolationException;
 final readonly class SaveSupplier
 {
     /** The free text fields, each with its longest length. */
-    private const array TEXT = ['tax_no' => 50, 'bank_name' => 100, 'bank_account_no' => 50];
+    private const array TEXT = ['tax_no' => 50, 'bank_name' => 100];
+
+    /** The longest bank account number, and how many of its last characters are kept in clear. */
+    private const int ACCOUNT_NO_MAX = 50;
+
+    private const int LAST = 4;
 
     public function __construct(private CurrentSchool $current, private ChartAccounts $accounts) {}
 
@@ -58,6 +68,16 @@ final readonly class SaveSupplier
             if ($has($key)) {
                 $attributes[$key] = FieldInput::text($input[$key] ?? null, new FieldError($key, 'payables.supplier.too_long', ['max' => (string) $max]), $max);
             }
+        }
+        $clear = array_key_exists('bank_account_no_clear', $input)
+            && FieldInput::bool($input['bank_account_no_clear'], new FieldError('bank_account_no_clear', 'payables.supplier.clear_invalid'));
+        $number = FieldInput::text($input['bank_account_no'] ?? null, new FieldError('bank_account_no', 'payables.supplier.too_long', ['max' => (string) self::ACCOUNT_NO_MAX]), self::ACCOUNT_NO_MAX);
+        if ($clear) {
+            $attributes['bank_account_no'] = null;
+            $attributes['account_no_last4'] = null;
+        } elseif ($number !== null) {
+            $attributes['bank_account_no'] = $number;
+            $attributes['account_no_last4'] = mb_substr($number, -self::LAST);
         }
         if ($has('phone')) {
             $attributes['phone'] = FieldInput::phone($input['phone'] ?? null, new FieldError('phone', 'payables.supplier.phone_invalid'));

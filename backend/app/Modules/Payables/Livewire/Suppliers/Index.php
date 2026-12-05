@@ -43,6 +43,9 @@ class Index extends Component
             Column::make('name', 'payables.suppliers.name')->sortable()->searchable('tax_no')
                 ->link(fn (Supplier $row): string => route('payables.suppliers.edit', ['school' => $school, 'supplier' => $row])),
             Column::make('phone', 'payables.suppliers.phone')->format(fn (Supplier $row): string => $row->phone ?? ''),
+            // Only the end of the bank account number: the number itself is never shown.
+            Column::make('account_no_last4', 'payables.suppliers.bank_account')
+                ->format(fn (Supplier $row): string => $row->account_no_last4 === null ? '' : trim(($row->bank_name ?? '').' '.__('payables.suppliers.ending', ['last4' => $row->account_no_last4]))),
             Column::make('payment_terms_days', 'payables.suppliers.terms_column')->sortable()
                 ->format(fn (Supplier $row): string => (string) trans_choice('payables.suppliers.terms_days', $row->payment_terms_days, ['days' => $row->payment_terms_days])),
             Column::archivedStatus('payables.suppliers.status.label', 'payables.suppliers.status.active', 'payables.suppliers.status.archived'),

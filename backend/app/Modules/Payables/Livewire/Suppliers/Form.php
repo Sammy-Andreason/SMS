@@ -19,7 +19,8 @@ use Livewire\Component;
 /**
  * `/payables/suppliers/new` and `/payables/suppliers/{supplier}/edit`: a supplier's name, tax number, contacts, bank
  * details, default expense account and payment terms, saved through SaveSupplier (payables.supplier.manage,
- * re-checked on save).
+ * re-checked on save). The bank account number held is never sent to the browser: the form shows its last four
+ * characters, a blank field keeps it, and a tick removes it.
  */
 #[Layout('ui::layouts.school')]
 class Form extends Component
@@ -42,7 +43,15 @@ class Form extends Component
 
     public string $bankName = '';
 
+    /** A new number as typed; never filled from the record (the number stays out of the browser), blank keeps it. */
     public string $bankAccountNo = '';
+
+    /** Ticked: the number held is removed. */
+    public bool $clearBankAccountNo = false;
+
+    /** The last four characters of the number held, for "ending 6789"; null when none. */
+    #[Locked]
+    public ?string $accountNoLast4 = null;
 
     /** An expense account id, or '' for none. */
     public string $defaultExpenseAccount = '';
@@ -61,7 +70,7 @@ class Form extends Component
             $this->phone = $supplier->phone ?? '';
             $this->email = $supplier->email ?? '';
             $this->bankName = $supplier->bank_name ?? '';
-            $this->bankAccountNo = $supplier->bank_account_no ?? '';
+            $this->accountNoLast4 = $supplier->account_no_last4;
             $this->defaultExpenseAccount = $supplier->default_expense_account_id ?? '';
             $this->paymentTermsDays = (string) $supplier->payment_terms_days;
         }
@@ -80,6 +89,7 @@ class Form extends Component
             'email' => $this->email,
             'bank_name' => $this->bankName,
             'bank_account_no' => $this->bankAccountNo,
+            'bank_account_no_clear' => $this->clearBankAccountNo,
             'default_expense_account_id' => $this->defaultExpenseAccount === '' ? null : $this->defaultExpenseAccount,
             // A whole number as typed; anything else goes to the Action as typed, which refuses it.
             'payment_terms_days' => match (true) {
