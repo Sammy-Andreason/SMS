@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 use App\Modules\Ledger\Actions\PostManualJournal;
 use App\Modules\Ledger\Actions\SubmitJournalDraft;
+use App\Modules\Ledger\Contracts\PartyKind;
+use App\Modules\Ledger\Contracts\PartyRef;
 use App\Modules\Ledger\Contracts\Side;
 use App\Modules\Ledger\JournalDraftStatus;
 use App\Modules\Ledger\JournalKind;
@@ -321,4 +323,27 @@ it('discards a draft from its page with a reason, and offers it only while it ma
     $posted = screenDraft('Posted stationery');
     app(PostManualJournal::class)->handle($posted);
     Livewire::test(DraftForm::class, ['draft' => $posted])->assertDontSeeHtml('wire:click="askDiscard"');
+});
+
+it('shows the approver whose balance each line moves, its note, and everyone who made the draft (phase L review I3)', function (): void {
+    [$a] = twoSchools();
+    $accountant = feesBooksOf($a);
+    $colleague = ActsInSchool::userWithRole($a, Role::Accountant);
+    $principal = ActsInSchool::userWithRole($a, Role::Principal);
+    User::query()->whereKey($accountant->id)->update(['display_name' => 'Tashi Accountant']);
+    User::query()->whereKey($colleague->id)->update(['display_name' => 'Dorji Colleague']);
+    ActsInSchool::signedIn($a, $colleague);
+    $pema = Student::factory()->create(['first_name' => 'Pema', 'last_name' => 'Dorji', 'admission_no' => '2026-014']);
+    $lines = [ManualJournals::line('1200', Side::Debit, 50_000, new PartyRef(PartyKind::Student, $pema->id), 'Old books arrears'), ManualJournals::line('4290', Side::Credit, 50_000)];
+    $draft = ManualJournals::draft($lines, '2026-12-10', override: 'The old books carried it');
+    ActsInSchool::signedIn($a, $accountant->refresh());
+    $draft = ManualJournals::draft($lines, '2026-12-10', override: 'The old books carried it', draft: $draft);
+    app(SubmitJournalDraft::class)->handle($draft);
+
+    ActsInSchool::signedIn($a, $principal);
+    Livewire::test(JournalApprovals::class)
+        ->assertSee('Pema Dorji (2026-014)')
+        ->assertSee('Old books arrears')
+        ->assertSee('Tashi Accountant')
+        ->assertSee('Dorji Colleague');
 });
