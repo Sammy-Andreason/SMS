@@ -27,8 +27,9 @@ use App\Platform\Tenancy\CurrentSchool;
  * kind manual, `('ledger.manual', draft id, 'posted')`, on its entry date, through LedgerPoster::postManual (which no
  * other module can reach). Refused: a posted draft (`form|ledger.manual.not_a_draft`); one that may not post yet
  * (JournalDraft::mayPost(): while the school wants approval, or for a line on a control account, only an approved
- * one; never a submitted or rejected one: `form|ledger.manual.not_approved`); then assertPostable()'s checks; and the
- * Poster's (a closed month, `entry_date|ledger.period_closed`; accumulated surplus). A control line posts only once
+ * one; never a submitted or rejected one: `form|ledger.manual.not_approved`); then assertPostable()'s checks (a date
+ * after today, `entry_date|ledger.manual.date_future`; before the switch-over, in a month not open, a line on
+ * accumulated surplus); and the Poster's again (a closed month, `entry_date|ledger.period_closed`, under its lock). A control line posts only once
  * approved by a holder of ledger.control.override who is not its maker (ruling R1: the approval is the override).
  * Money accounts are allowed (design 3.11). The draft becomes posted, by whom and when. Audits `ledger.journal.posted`,
  * and for a control line `ledger.control.overridden` with the approver and the override reason.

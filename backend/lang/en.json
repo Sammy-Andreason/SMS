@@ -2365,6 +2365,7 @@
     "ledger.manual.description_required": "Enter a description.",
     "ledger.manual.override_reason_long": "The reason is too long.",
     "ledger.manual.date_invalid": "Enter a date.",
+    "ledger.manual.date_future": "A manual journal cannot be dated after today.",
     "ledger.manual.account_not_postable": "A line is on an account that is archived or is a group. Choose another account.",
     "ledger.manual.control_account": "A line is on a control account (fees receivable, fees received in advance, accounts payable or salaries payable). It posts only once the principal has approved it.",
     "ledger.manual.party_required": "A line on a control account (fees receivable, fees received in advance, accounts payable or salaries payable) needs who it is for.",

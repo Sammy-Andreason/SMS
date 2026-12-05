@@ -4,17 +4,21 @@ declare(strict_types=1);
 
 namespace App\Modules\Ledger\Actions\Concerns;
 
+use App\Modules\Ledger\Contracts\BooksSetup;
 use App\Modules\Ledger\Contracts\ChartAccounts;
 use App\Modules\Ledger\Contracts\PartyRef;
+use App\Modules\Ledger\Contracts\Periods;
 use App\Modules\Ledger\JournalDraftStatus;
 use App\Modules\Ledger\Models\JournalDraft;
 use App\Modules\Ledger\Models\JournalDraftLine;
+use App\Modules\Ledger\Queries\Schema\JournalTriggers;
 use App\Platform\Approvals\ApprovalDecision;
 use App\Platform\Approvals\ApprovalGuard;
 use App\Platform\Approvals\ApprovalRefused;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Http\FieldError;
 use App\Platform\Money\Money;
+use App\Platform\Tenancy\SchoolClock;
 use App\Platform\Ui\PartyLabels;
 
 /**
@@ -42,7 +46,8 @@ trait HandlesJournalDrafts
      * held FOR SHARE (`ledger.manual.account_not_postable`); a line on a control account only with an override reason
      * (`ledger.manual.control_reason`); a party on exactly the lines of a control account, of its kind
      * (`ledger.manual.party_required`, `ledger.manual.party_not_allowed`), and one the school knows
-     * (`lines|ledger.manual.party_unknown`). Who may post or approve it is the Actions' own check.
+     * (`lines|ledger.manual.party_unknown`); then its date and the surplus line, as the Poster would
+     * (assertDatePostable()). Who may post or approve it is the Actions' own check.
      */
     private static function assertPostable(JournalDraft $locked, ChartAccounts $chart): void
     {
@@ -73,6 +78,37 @@ trait HandlesJournalDrafts
             }
         }
         self::assertKnownParties($lines->map(fn (JournalDraftLine $line): ?PartyRef => $line->party())->all());
+        self::assertDatePostable($locked, $chart);
+    }
+
+    /**
+     * Refuses what the Poster would refuse of the draft's date and lines (phase L review I2a), so a draft is never
+     * submitted, so never approved, that cannot post: dated after the school's today (`entry_date|ledger.manual.date_future`,
+     * ruling m1: a journal is never posted ahead), before the switch-over (`entry_date|ledger.before_switch_over`;
+     * Books setup not complete: `form|ledger.books.not_set_up`), in a month that is not open or in no month of the books
+     * (`entry_date|ledger.period_closed`; no lock: the Poster takes the month's at post), or with a line on accumulated
+     * surplus, the opening journal's only (`form|ledger.surplus_opening_only`).
+     */
+    private static function assertDatePostable(JournalDraft $locked, ChartAccounts $chart): void
+    {
+        $date = $locked->entry_date->toDateString();
+        if ($date > app(SchoolClock::class)->today()->toDateString()) {
+            throw new FieldError('entry_date', 'ledger.manual.date_future');
+        }
+        $switchOver = app(BooksSetup::class)->switchOverDate();
+        if ($switchOver === null) {
+            throw new FieldError('form', 'ledger.books.not_set_up');
+        }
+        if ($date < $switchOver->toDateString()) {
+            throw new FieldError('entry_date', 'ledger.before_switch_over');
+        }
+        if (! app(Periods::class)->isOpen($locked->entry_date)) {
+            throw new FieldError('entry_date', 'ledger.period_closed');
+        }
+        $surplus = $chart->idForSystemKey(JournalTriggers::ACCUMULATED_SURPLUS);
+        if ($surplus !== null && $locked->lines->contains(fn (JournalDraftLine $line): bool => $line->account_id === $surplus)) {
+            throw new FieldError('form', 'ledger.surplus_opening_only');
+        }
     }
 
     /**

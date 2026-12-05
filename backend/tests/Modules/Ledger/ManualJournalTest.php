@@ -508,3 +508,42 @@ it('hands the Poster the override only for an approved draft, so its control gua
     expect(refusedWith(fn () => app(PostManualJournal::class)->handle($draft)))->toBe('form|ledger.manual.control_account')
         ->and(Journal::query()->count())->toBe(0);
 });
+
+it('refuses at submit what the Poster would refuse at post, so an approved draft can post (phase L review I2a)', function (): void {
+    [$school, $accountant, $principal] = manualBooks();
+    $pema = new PartyRef(PartyKind::Student, Student::factory()->create()->id);
+    $control = fn (string $date, ?JournalDraft $draft = null): JournalDraft => ManualJournals::draft([ManualJournals::line('1200', Side::Debit, 50_000, $pema), ManualJournals::line('4290', Side::Credit, 50_000)], $date, override: 'A correction', draft: $draft);
+
+    // Dated before the switch-over (2026 for 2027).
+    $draft = $control('2026-12-20');
+    expect(refusedWith(fn () => app(SubmitJournalDraft::class)->handle($draft)))->toBe('entry_date|ledger.before_switch_over');
+
+    // Dated in a closed month.
+    app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2027-01-01')->sole());
+    $draft = $control('2027-01-20', $draft);
+    expect(refusedWith(fn () => app(SubmitJournalDraft::class)->handle($draft)))->toBe('entry_date|ledger.period_closed');
+
+    // With a line on accumulated surplus, which only the opening journal carries.
+    $draft = ManualJournals::draft([ManualJournals::line('1200', Side::Debit, 50_000, $pema), ManualJournals::line('3100', Side::Credit, 50_000)], '2027-02-03', override: 'A correction', draft: $draft);
+    expect(refusedWith(fn () => app(SubmitJournalDraft::class)->handle($draft)))->toBe('form|ledger.surplus_opening_only')
+        ->and($draft->refresh()->status)->toBe(JournalDraftStatus::Draft);
+
+    // In an open month, it goes.
+    $draft = $control('2027-02-03', $draft);
+    expect(app(SubmitJournalDraft::class)->handle($draft)->status)->toBe(JournalDraftStatus::Submitted);
+});
+
+it('refuses a manual journal dated after today, at submit and at post (phase L ruling m1)', function (): void {
+    [$school, $accountant, $principal] = manualBooks();
+    $pema = new PartyRef(PartyKind::Student, Student::factory()->create()->id);
+
+    // Today is 10 February: the 11th is refused, at post and at submit; the 10th posts.
+    $plain = ManualJournals::stationery('2027-02-11');
+    $control = ManualJournals::draft([ManualJournals::line('1200', Side::Debit, 50_000, $pema), ManualJournals::line('4290', Side::Credit, 50_000)], '2027-02-11', override: 'A correction');
+    expect(refusedWith(fn () => app(PostManualJournal::class)->handle($plain)))->toBe('entry_date|ledger.manual.date_future')
+        ->and(refusedWith(fn () => app(SubmitJournalDraft::class)->handle($control)))->toBe('entry_date|ledger.manual.date_future')
+        ->and(Journal::query()->count())->toBe(0);
+
+    $plain = ManualJournals::stationery('2027-02-10');
+    expect(app(PostManualJournal::class)->handle($plain)->entryDate->toDateString())->toBe('2027-02-10');
+});

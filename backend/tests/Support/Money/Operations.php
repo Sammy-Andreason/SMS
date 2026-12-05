@@ -974,7 +974,8 @@ final class Operations
     /**
      * A manual journal by the accountant (L3, P18): a draft of up to Nu. 20,000 between two of MANUAL_PAIRS' accounts,
      * dated in one of the run's months, saved and posted. The draft is made once: a replay posts the same one again,
-     * which is refused as posted already. A closed month is a valid refusal (the draft then stays a draft).
+     * which is refused as posted already. A closed month is a valid refusal (the draft then stays a draft), and so is a
+     * date after today (late in the run's last month: phase L ruling m1).
      */
     private static function manualJournal(MoneyProperty $run): Step
     {
@@ -995,7 +996,7 @@ final class Operations
             $ref = app(PostManualJournal::class)->handle($draft);
             $run->expectedJournals[PostManualJournal::SOURCE_TYPE." {$draft->id} ".PostManualJournal::EVENT] = 1;
             $run->manualJournals[$ref->id] = $draft->id;
-        }, [self::PERIOD_CLOSED, 'form|ledger.manual.not_a_draft'], $run->monthOf($date));
+        }, [self::PERIOD_CLOSED, 'form|ledger.manual.not_a_draft', 'entry_date|ledger.manual.date_future'], $run->monthOf($date));
     }
 
     /**

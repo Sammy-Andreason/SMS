@@ -20,7 +20,8 @@ use App\Platform\Tenancy\CurrentSchool;
  * always for a line on a control account (ruling R1); otherwise refused (`form|ledger.manual.approval_off`: the draft
  * simply posts). Refused unless it is still a draft (`form|ledger.manual.not_a_draft`) and passes the post-time checks
  * (HandlesJournalDrafts::assertPostable(): for a control line its override reason and its party, not that the maker
- * holds the override), so the principal never approves one that cannot post. Its submitter is the signed-in user.
+ * holds the override; its date not after today, not before the switch-over and in an open month; no line on
+ * accumulated surplus), so the principal never approves one that cannot post. Its submitter is the signed-in user.
  * Auditable writes `ledger.journal_draft.submitted`. ledger.journal.post. Locks: the draft FOR UPDATE, each account
  * FOR SHARE.
  */
