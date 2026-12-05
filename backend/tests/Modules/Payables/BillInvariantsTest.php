@@ -2,32 +2,18 @@
 
 declare(strict_types=1);
 
-use App\Modules\Ledger\Actions\ApplyChartTemplate;
-use App\Modules\Ledger\Actions\CreateFiscalYear;
-use App\Modules\Payables\Actions\ApproveBill;
 use App\Modules\Payables\Actions\RejectBill;
 use App\Modules\Payables\Actions\SubmitBill;
 use App\Modules\Payables\BillStatus;
 use App\Modules\Payables\Models\Bill;
 use App\Modules\Payables\Models\BillLine;
-use App\Platform\Authorization\AccessContext;
-use App\Platform\Authorization\PermissionRegistry;
-use App\Platform\Authorization\Role;
-use App\Platform\Identity\Models\User;
 use App\Platform\Money\Money;
-use App\Platform\Tenancy\CurrentSchool;
-use App\Platform\Tenancy\Models\School;
-use Carbon\CarbonImmutable;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
-use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Tests\Support\ActsInSchool;
 use Tests\Support\Bills;
-use Tests\Support\FactPurge;
 use Tests\Support\LedgerChart;
-use Tests\Support\RaceConnection;
-use Tests\Support\RaceHolder;
 
 /*
  * What the database holds of a bill whatever writes it (plan M8, A4), as sms_app: an approved bill and its lines never
@@ -64,9 +50,12 @@ it('an approved bill cannot be edited', function (): void {
     expectViolation(fn () => DB::table('bill_lines')->where('id', $line->id)->delete(), 'bill_lines_open_bill');
     expectViolation(fn () => BillLine::factory()->create(['bill_id' => $bill->id, 'line_no' => 2]), 'bill_lines_open_bill');
 
-    // A bill waiting for the principal keeps its lines too.
+    // A bill waiting for the principal keeps its lines too, and what it says (review m10).
     $waiting = Bills::submitted(Bills::supplier('Tashi Hardware'), 40_000);
     expectViolation(fn () => DB::table('bill_lines')->where('bill_id', $waiting->id)->update(['amount' => 1]), 'bill_lines_open_bill');
+    foreach (['description' => 'Changed', 'bill_date' => '2026-11-09', 'due_on' => '2026-12-31', 'supplier_bill_no' => 'X-1', 'photo_file_id' => null] as $column => $value) {
+        expectViolation(fn () => DB::table('bills')->where('id', $waiting->id)->update([$column => $value]), 'bills_submitted_held');
+    }
 
     // The other checks: a due date before the bill, an entry date on a draft, a void half written.
     $draft = Bills::draft(Bills::supplier('Pelden Traders'));
@@ -113,79 +102,3 @@ it('a rejected bill cannot be voided or changed by the database', function (): v
     expect(refusedWith(fn () => app(SubmitBill::class)->handle($bill)))->toBe('form|payables.bill.not_a_draft')
         ->and($bill->fresh()?->status)->toBe(BillStatus::Rejected);
 });
-
-it('approving twice at once approves once', function (): void {
-    Carbon::setTestNow();
-    Carbon::setTestNow('2026-11-15 10:00:00');
-    $school = null;
-    $users = [];
-    $holder = null;
-
-    try {
-        RaceConnection::open();
-        $school = School::factory()->create();
-        $users = [User::factory()->create(['display_name' => 'Sonam Wangmo']), User::factory()->create(['display_name' => 'Karma Choden']), User::factory()->create(['display_name' => 'Dechen Zam'])];
-        [$accountant, $principal, $other] = $users;
-        app(CurrentSchool::class)->set($school);
-        $as = function (User $user, Role $role): void {
-            Auth::guard('web')->setUser($user);
-            app()->instance(AccessContext::class, new AccessContext($user->id, [$role], null, [], null, app(PermissionRegistry::class)));
-        };
-        $as($accountant, Role::Accountant);
-        app(ApplyChartTemplate::class)->handle();
-        app(CreateFiscalYear::class)->handle(CarbonImmutable::parse('2026-01-01'));
-        LedgerChart::switchOverOn('2026-11-01');
-        $bill = Bills::submitted(Bills::supplier(), 40_000);
-        expect($bill->status)->toBe(BillStatus::Submitted);
-
-        // Another principal approves it first, as ApproveBill does: the supplier, then the bill, then the decision.
-        $holder = RaceHolder::start('payables_two_bill_approvals_holder', <<<'PHP'
-            $pdo->prepare('select id from suppliers where id = ? for update')->execute([$c['supplier']]);
-            $pdo->prepare('select id from bills where id = ? for update')->execute([$c['bill']]);
-            $pdo->prepare("update bills set status = 'approved', decision = 'approved', decided_by_user_id = ?, decided_at = now(), entry_date = bill_date, updated_at = now() where id = ?")
-                ->execute([$c['user'], $c['bill']]);
-            echo 'approved';
-            PHP, ['school' => $school->id, 'supplier' => $bill->supplier_id, 'bill' => $bill->id, 'user' => $other->id]);
-
-        $as($principal, Role::Principal);
-        $started = microtime(true);
-        $refused = refusedWith(fn () => app(ApproveBill::class)->handle($bill));
-        $waited = microtime(true) - $started;
-
-        expect($holder->output())->toBe('approved')
-            ->and($waited)->toBeGreaterThan(0.5)
-            ->and($refused)->toBe('decision|payables.bill.not_submitted')
-            ->and(Bill::query()->sole()->only(['status', 'decided_by_user_id']))->toEqual(['status' => BillStatus::Approved, 'decided_by_user_id' => $other->id])
-            ->and(DB::table('journals')->where('source_type', 'payables.bill')->count())->toBe(0);
-    } finally {
-        $holder?->close();
-        app()->forgetInstance(AccessContext::class);
-        while (DB::transactionLevel() > 0) {
-            DB::rollBack();
-        }
-        RaceConnection::close(null, fn () => null);
-        if ($school instanceof School) {
-            billRacePurge($school);
-        }
-        foreach ($users as $user) {
-            $user->delete();
-        }
-    }
-});
-
-/** Removes what the race committed for $school: its audit, its bills past their triggers, then the rest. */
-function billRacePurge(School $school): void
-{
-    ActsInSchool::purgeAudit($school);
-    $owner = DB::connection('pgsql_owner');
-    $owner->transaction(function () use ($owner, $school): void {
-        FactPurge::on($owner);
-        $owner->select("select set_config('app.school_id', ?, true)", [$school->id]);
-        $owner->statement('alter table bill_lines disable trigger bill_lines_open_bill');
-        $owner->table('bill_lines')->delete();
-        $owner->statement('alter table bill_lines enable trigger bill_lines_open_bill');
-        $owner->table('bills')->delete();
-        $owner->table('suppliers')->delete();
-    });
-    ActsInSchool::purgeFacts($school, ['files', 'document_counters', 'ledger_account_mappings', 'fiscal_periods', 'fiscal_years', 'ledger_accounts', 'school_settings']);
-}

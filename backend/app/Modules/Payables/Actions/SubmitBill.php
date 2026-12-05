@@ -31,7 +31,8 @@ use Carbon\CarbonImmutable;
  *
  * Its submitter is the signed-in user (Auditable writes `payables.bill.submitted`). Then ApprovalGuard::needsApproval():
  * above the school's approval limit it waits for the principal; and, as M9's second guard, it waits whatever its
- * amount when the submitter is the user who last changed the limit. Otherwise it is approved at once under the
+ * amount when any of its makers (its author, an editor or its submitter: review I1) is the user who last changed the
+ * limit. Otherwise it is approved at once under the
  * submitter's name, as ApproveBill approves (DecidesBills::approve(): `payables.bill.approved` and P11).
  * payables.bill.manage. Locks (plan lock order): the school's setting writes (the limit read under it), the supplier
  * FOR UPDATE, the bill FOR UPDATE, each account FOR SHARE; approving, the month and the Poster's.
@@ -65,7 +66,7 @@ final readonly class SubmitBill
             $locked->forceFill(['status' => BillStatus::Submitted, 'submitted_by_user_id' => $userId, 'submitted_at' => now()])->save();
 
             $this->settings->fresh(Bill::APPROVAL_LIMIT_SETTING);
-            $waits = $this->guard->needsApproval($locked) || $this->settings->lastChangedBy(Bill::APPROVAL_LIMIT_SETTING) === $userId;
+            $waits = $this->guard->needsApproval($locked) || in_array($this->settings->lastChangedBy(Bill::APPROVAL_LIMIT_SETTING), $locked->makers(), true);
             if (! $waits) {
                 self::approve($locked, $userId, fn (Bill $approved, CarbonImmutable $entryDate) => $this->poster->post(
                     BillApproved::request($approved->id, $approved->supplier_id, self::postingLines($approved), $entryDate, self::journalText($approved)),

@@ -6,18 +6,21 @@ namespace App\Modules\Payables\Actions\Concerns;
 
 use App\Modules\Ledger\Contracts\ChartAccounts;
 use App\Modules\Ledger\Contracts\Periods;
+use App\Modules\Ledger\Contracts\PostingRefused;
 use App\Modules\Payables\BillStatus;
 use App\Modules\Payables\Models\Bill;
 use App\Modules\Payables\Models\BillLine;
 use App\Modules\Payables\Models\Supplier;
 use App\Platform\Approvals\ApprovalDecision;
 use App\Platform\Approvals\ApprovalGuard;
+use App\Platform\Approvals\ApprovalRefused;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Http\FieldError;
 use App\Platform\Money\Money;
 use App\Platform\Tenancy\SchoolClock;
 use Carbon\CarbonImmutable;
 use Closure;
+use LogicException;
 
 /**
  * What the bill Actions share (design 3.9, 6.3; plan E2a, M8, M9): the supplier and the bill locked in the plan's
@@ -85,8 +88,9 @@ trait DecidesBills
     /**
      * A submitted bill decided by the signed-in user (design 6.3): locked, refused unless it still waits
      * (`decision|payables.bill.not_submitted`: a second click, or another approver first), asked of the guard (the
-     * permission, never its maker, D34), then approved (approve(), posting through $post) or rejected with the reason
-     * on its row and its audit event.
+     * permission, never its submitter, D34) and never by any other of its makers either (its author or any editor:
+     * the ruling on makers), then approved (approve(), posting through $post) or rejected with the reason on its row
+     * and its audit event. An approval always comes with its posting.
      *
      * @param  (Closure(Bill, CarbonImmutable): mixed)|null  $post
      */
@@ -98,9 +102,12 @@ trait DecidesBills
             throw new FieldError('decision', 'payables.bill.not_submitted');
         }
         $guard->assertMayDecide($locked);
+        if (in_array($userId, $locked->makers(), true)) {
+            throw new ApprovalRefused(ApprovalRefused::MAKER);
+        }
 
-        if ($decision === ApprovalDecision::Approved && $post !== null) {
-            self::approve($locked, $userId, $post);
+        if ($decision === ApprovalDecision::Approved) {
+            self::approve($locked, $userId, $post ?? throw new LogicException('An approval posts its bill: give it the posting.'));
         } else {
             $locked->forceFill([
                 'status' => BillStatus::Rejected,
@@ -116,10 +123,12 @@ trait DecidesBills
     }
 
     /**
-     * Approves $locked, a submitted bill, under $deciderId (ruling 5): posted on its bill date while that month is
-     * open, else on the school's today, the bill date kept for ageing; its accounts held postable, then that month
-     * held open (step 6), the bill approved (Auditable writes `payables.bill.approved`), then $post posts P11 on
-     * the entry date (step 8). A month that is closed for today too is `entry_date|ledger.period_closed`.
+     * Approves $locked, a submitted bill, under $deciderId (ruling 5): its accounts held postable, then the month of its
+     * bill date held open (step 6) and the bill posted on that date; that month closed (also when a close got to it
+     * first, the lock waiting for it: review m13), or in no month of the books, the school's today's month held open
+     * instead and the bill posted today, the bill date kept for ageing. The bill approved (Auditable writes
+     * `payables.bill.approved`), then $post posts P11 on the entry date (step 8). Today's month closed too is
+     * `entry_date|ledger.period_closed`.
      *
      * @param  Closure(Bill, CarbonImmutable): mixed  $post
      */
@@ -127,8 +136,13 @@ trait DecidesBills
     {
         self::assertAccountsPostable($locked);
         $periods = app(Periods::class);
-        $entryDate = $periods->isOpen($locked->bill_date) ? $locked->bill_date : app(SchoolClock::class)->today();
-        $periods->lockOpen($entryDate);
+        $entryDate = $locked->bill_date;
+        try {
+            $periods->lockOpen($entryDate);
+        } catch (PostingRefused) {
+            $entryDate = app(SchoolClock::class)->today();
+            $periods->lockOpen($entryDate);
+        }
 
         $locked->forceFill([
             'status' => BillStatus::Approved,

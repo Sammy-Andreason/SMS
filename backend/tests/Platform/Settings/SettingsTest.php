@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Authorization\Role;
+use App\Platform\Database\Transactions;
 use App\Platform\Identity\Models\User;
 use App\Platform\Modules\ModuleList;
 use App\Platform\Modules\ModuleManifest;
@@ -342,6 +343,8 @@ it('updates the row another request inserted first, when the two first saves rac
 
     try {
         DB::setDefaultConnection('race_a');
+        // No wrapping transaction on race_a (as RaceConnection): SaveSetting's own transaction is one of its own.
+        Transactions::useTestBaseline(0);
         $school = School::factory()->create();
 
         $script = <<<'PHP'
@@ -392,6 +395,7 @@ it('updates the row another request inserted first, when the two first saves rac
             $school->delete();
         }
         DB::setDefaultConnection($original);
+        Transactions::useTestBaseline(DB::transactionLevel());
         DB::purge('race_a');
     }
 });

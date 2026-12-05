@@ -72,4 +72,18 @@ final class BillReads
 
         return $ref === null ? null : ['id' => $ref->id, 'journal_no' => $ref->journalNo];
     }
+
+    /**
+     * Whether $supplierId has a bill still open (a draft, or one waiting for the principal) or owing something on an
+     * approved one (ruling m2: such a supplier is not archived). Read under the supplier's lock, which every bill of
+     * theirs is written under.
+     */
+    public static function holdsSupplier(string $supplierId): bool
+    {
+        if (Bill::query()->where('supplier_id', $supplierId)->whereIn('status', [BillStatus::Draft, BillStatus::Submitted])->exists()) {
+            return true;
+        }
+
+        return self::owed(array_values(Bill::query()->where('supplier_id', $supplierId)->where('status', BillStatus::Approved)->get(['id'])->map(fn (Bill $bill): string => $bill->id)->all())) !== [];
+    }
 }

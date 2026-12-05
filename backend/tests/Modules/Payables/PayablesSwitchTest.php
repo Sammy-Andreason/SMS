@@ -103,6 +103,11 @@ it('payables need the payable and tax mappings to switch on', function (): void 
         {
             return $this->real->lockPurchaseAccount($accountId);
         }
+
+        public function labels(array $accountIds): array
+        {
+            return $this->real->labels($accountIds);
+        }
     });
 
     expect(refusedWith(fn () => app(SwitchModule::class)->handle('payables', true)))->toBe('module|payables.start.mapping_missing')

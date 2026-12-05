@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Ledger\Actions\ArchiveAccount;
 use App\Modules\Ledger\Models\Journal;
 use App\Modules\Payables\Actions\RejectBill;
 use App\Modules\Payables\Actions\SubmitBill;
@@ -163,8 +164,13 @@ it('shows a bill with its photo and its journal, and copies a rejected one', fun
     app(RejectBill::class)->handle($rejected, 'Wrong supplier');
     ActsInSchool::signedIn($a, $accountant);
     $copy = Livewire::test(BillShow::class, ['bill' => $rejected])->assertSee('Wrong supplier');
+
+    // An account archived since keeps its name on the bills that used it (review m6).
+    $draft = Bills::draft($druk, [Bills::line('5130', 300, 'Sports day')], number: 'INV-4');
+    app(ArchiveAccount::class)->handle(LedgerChart::account('5130'));
+    Livewire::test(BillShow::class, ['bill' => $draft])->assertSee('5130 Activities and events');
     $copy->call('copy')->assertHasNoErrors();
-    $new = Bill::query()->where('status', BillStatus::Draft)->sole();
+    $new = Bill::query()->where('status', BillStatus::Draft)->where('supplier_bill_no', 'INV-3')->sole();
     $copy->assertRedirect(route('payables.bills.edit', ['school' => $a, 'bill' => $new]));
 });
 

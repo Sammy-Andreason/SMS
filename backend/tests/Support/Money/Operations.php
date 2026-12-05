@@ -92,10 +92,12 @@ use App\Modules\School\Models\AcademicYear;
 use App\Modules\School\Models\Section;
 use App\Platform\Database\Transactions;
 use App\Platform\Money\Money;
+use App\Platform\Settings\Settings;
 use App\Platform\Tenancy\SchoolClock;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Str;
+use LogicException;
 use Tests\Support\Pdf;
 
 /**
@@ -131,9 +133,6 @@ final class Operations
 
     /** The accounts a bill's lines are charged to (E2a): expenses, and equipment (an asset, ruling 6). */
     private const array BILL_ACCOUNTS = ['5120', '5230', '5410', '1510'];
-
-    /** D40, the approval limit the property school keeps (the setting's default), in chhetrum. */
-    private const int BILL_LIMIT = 1_000_000;
 
     /** The tuition prices a schedule published later may set: cheaper or dearer than the template's (review M8). */
     private const array TUITION = [12_000, 14_000, 16_000];
@@ -1090,11 +1089,13 @@ final class Operations
      */
     private static function addBill(MoneyProperty $run): Step
     {
+        // D40: the school's approval limit, as the property school keeps it (the setting's default).
+        $limit = app(Settings::class)->money(Bill::APPROVAL_LIMIT_SETTING)->chhetrum;
         $kind = $run->rng->getInt(1, 3);
         $total = match ($kind) {
-            1 => Money::chhetrum(self::BILL_LIMIT),
-            2 => Money::chhetrum($run->rng->getInt(100, self::BILL_LIMIT - 1)),
-            default => Money::chhetrum($run->rng->getInt(self::BILL_LIMIT + 1, 4 * self::BILL_LIMIT)),
+            1 => Money::chhetrum($limit),
+            2 => Money::chhetrum($run->rng->getInt(100, $limit - 1)),
+            default => Money::chhetrum($run->rng->getInt($limit + 1, 4 * $limit)),
         };
         $split = $total->chhetrum > 1 && $run->rng->getInt(0, 1) === 1 ? $run->rng->getInt(1, $total->chhetrum - 1) : null;
         $amounts = $split === null ? [$total] : [Money::chhetrum($split), $total->minus(Money::chhetrum($split))];
@@ -1116,6 +1117,10 @@ final class Operations
                 $run->bills[$bill->id] = true;
             }
             app(SubmitBill::class)->handle($bill);
+            // At or below the limit, submitting approves it (D40): a bill at the limit that waits is a failure.
+            if ($kind !== 3 && $bill->status !== BillStatus::Approved) {
+                throw new LogicException("A bill of {$bill->total_amount->format()}, not above the limit, was not approved when it was submitted.");
+            }
             $run->counts['bills at the limit'] += $kind === 1 ? 1 : 0;
             if ($bill->status === BillStatus::Approved) {
                 $run->counts['bills approved on submit']++;

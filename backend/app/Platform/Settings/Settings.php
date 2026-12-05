@@ -142,13 +142,7 @@ final class Settings implements RequestMemo
     public function lockWrites(): void
     {
         Transactions::requireTransaction('Settings::lockWrites()');
-        DB::select('select pg_advisory_xact_lock(hashtext(?))', [self::writeLockKey($this->current->require()->id)]);
-    }
-
-    /** The advisory lock key of school $schoolId's setting writes (lockWrites(), SaveSetting). */
-    public static function writeLockKey(string $schoolId): string
-    {
-        return 'school_settings:'.$schoolId;
+        DB::select('select pg_advisory_xact_lock(hashtext(?))', ['school_settings:'.$this->current->require()->id]);
     }
 
     /**

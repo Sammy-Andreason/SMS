@@ -2609,5 +2609,7 @@
     "payables.approvals.approve_confirm": "Approve this bill? It is posted to the books and the school then owes the supplier.",
     "payables.approvals.reject": "Reject",
     "payables.approvals.reject_confirm": "Reject this bill? Give the reason. The accountant can copy it to a new draft.",
-    "payables.approvals.line": ":account: :amount (:description)"
+    "payables.approvals.line": ":account: :amount (:description)",
+    "payables.supplier.has_open_bills": "This supplier has a bill still in draft, waiting for approval or not yet paid. Settle it before archiving the supplier.",
+    "payables.bill.copy_account_invalid": "A line of this bill is on an account that is no longer in use, so it cannot be copied. Enter it as a new bill."
 }

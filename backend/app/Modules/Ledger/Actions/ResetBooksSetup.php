@@ -20,6 +20,7 @@ use App\Platform\Database\Transactions;
 use App\Platform\Http\FieldError;
 use App\Platform\Settings\Actions\SaveSetting;
 use App\Platform\Settings\Actions\SwitchModule;
+use App\Platform\Settings\Settings;
 use App\Platform\Tenancy\CurrentSchool;
 use Illuminate\Contracts\Container\Container;
 
@@ -71,7 +72,10 @@ final readonly class ResetBooksSetup
         }
 
         Transactions::run(function () use ($school, $reason): void {
-            // The years' lock first, as every create of a year takes it: a year the nightly job is making is
+            // The school's setting writes first, as SubmitBill takes them before the month it posts in (plan lock
+            // order step 1; E2a review m7): the switch-over date is cleared under the same lock at the end.
+            app(Settings::class)->lockWrites();
+            // Then the years' lock, as every create of a year takes it: a year the nightly job is making is
             // committed and seen, or waits for this. Then the months, which a posting holds FOR SHARE.
             SetupQueries::lockFiscalYears($school->id);
             $periods = FiscalPeriod::query()->lockForUpdate()->get();

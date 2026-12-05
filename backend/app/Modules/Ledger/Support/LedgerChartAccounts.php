@@ -61,6 +61,16 @@ final readonly class LedgerChartAccounts implements ChartAccounts
         return self::postableRow($accountId, $type)?->sharedLock()->first() !== null;
     }
 
+    public function labels(array $accountIds): array
+    {
+        $labels = [];
+        foreach (LedgerAccount::query()->whereKey(array_values(array_filter($accountIds, Str::isUuid(...))))->orderBy('code')->get() as $account) {
+            $labels[$account->id] = $account->label();
+        }
+
+        return $labels;
+    }
+
     public function purchaseAccounts(): array
     {
         return array_values(self::purchasable()->orderBy('code')->get()

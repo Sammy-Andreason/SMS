@@ -8,6 +8,7 @@ use App\Modules\Ledger\Contracts\AccountType;
 use App\Modules\Ledger\Contracts\ChartAccounts;
 use App\Modules\Payables\Models\Supplier;
 use App\Modules\Payables\PayablesPermission;
+use App\Modules\Payables\Queries\BillReads;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Database\Transactions;
 use App\Platform\Http\FieldError;
@@ -33,7 +34,9 @@ use Illuminate\Database\UniqueConstraintViolationException;
  *    inside the transaction, so the row is held FOR SHARE until the supplier commits and ArchiveAccount (which locks
  *    it FOR UPDATE, then asks PayablesAccountUsage) cannot archive it in between;
  *  - `payment_terms_days`: a whole number of days, 0 to 365 (`payment_terms_days`, `payables.supplier.terms_invalid`);
- *  - `archived` (ArchiveSupplier, RestoreSupplier): true archives (keeping the first date), false restores.
+ *  - `archived` (ArchiveSupplier, RestoreSupplier): true archives (keeping the first date; refused as
+ *    `archived|payables.supplier.has_open_bills` while a bill of theirs is a draft, waits or is owed: ruling m2),
+ *    false restores.
  *
  * Needs payables.supplier.manage. An existing supplier is locked FOR UPDATE first (the plan's lock order: the supplier
  * row before anything else of its). Audited by Auditable, with $reason; the bank account number is redacted there.
@@ -112,6 +115,10 @@ final readonly class SaveSupplier
             return Transactions::run(function () use ($supplier, $attributes, $account, $archived, $reason): Supplier {
                 $supplier = $supplier === null ? new Supplier : Supplier::query()->whereKey($supplier->id)->lockForUpdate()->firstOrFail();
                 // The first archive date, read from the locked row: a copy the caller read earlier may not have it.
+                // A supplier with a bill open or owed stays (ruling m2): their bill's approval never meets an archived one.
+                if ($archived === true && $supplier->archived_at === null && BillReads::holdsSupplier($supplier->id)) {
+                    throw new FieldError('archived', 'payables.supplier.has_open_bills');
+                }
                 if ($archived !== null) {
                     $attributes['archived_at'] = $archived ? ($supplier->archived_at ?? now()) : null;
                 }

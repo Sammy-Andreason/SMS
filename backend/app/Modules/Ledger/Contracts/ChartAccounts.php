@@ -64,4 +64,13 @@ interface ChartAccounts
      * Platform\Database\NotInTransaction outside a transaction.
      */
     public function lockPurchaseAccount(string $accountId): bool;
+
+    /**
+     * "code name" of each of $accountIds the school has, archived or not, by id (a bill's page names the account of
+     * an old line though it was archived since: E2a review m6). An id the school does not have is left out.
+     *
+     * @param  list<string>  $accountIds
+     * @return array<string, string>
+     */
+    public function labels(array $accountIds): array;
 }

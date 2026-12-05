@@ -47,6 +47,9 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property BillStatus $status
  * @property CarbonImmutable|null $entry_date the day it posted, once approved
  * @property bool $is_opening owed at the switch-over (E2b)
+ * @property string|null $created_by_user_id its author (null only for a bill written before it was kept)
+ * @property string|null $updated_by_user_id its last editor (null only for a bill written before it was kept)
+ * @property list<string> $editor_user_ids every user who saved it, in the order they first did
  * @property string|null $submitted_by_user_id
  * @property CarbonImmutable|null $submitted_at
  * @property string|null $decided_by_user_id
@@ -77,10 +80,25 @@ class Bill extends Model implements Approvable
 
     protected $table = 'bills';
 
+    /** A new bill has no editors yet, as the column's default says. */
+    protected $attributes = ['editor_user_ids' => '[]'];
+
     /** Decided by a holder of payables.bill.approve above the limit, never by its maker (design 6.3, D34, D40). */
     public function approvalRule(): ApprovalRule
     {
         return new ApprovalRule(PayablesPermission::BILL_APPROVE, self::APPROVAL_LIMIT_SETTING);
+    }
+
+    /**
+     * Who counts as its maker, so never decides it (D34; the ruling on makers, as journal drafts): its author, every
+     * user who ever saved it, its last editor and its submitter, as far as known. A copy starts with those of the
+     * rejected bill it copies (CopyBill).
+     *
+     * @return list<string>
+     */
+    public function makers(): array
+    {
+        return array_values(array_unique(array_filter([$this->created_by_user_id, ...$this->editor_user_ids, $this->updated_by_user_id, $this->submitted_by_user_id], is_string(...))));
     }
 
     public function makerUserId(): ?string
@@ -94,16 +112,20 @@ class Bill extends Model implements Approvable
     }
 
     /**
-     * The bills waiting for $userId's decision: submitted, and never one they submitted (D34). The one query for the
-     * approvals screen and E5's approvals count. Whether $userId may decide at all (payables.bill.approve) is the
-     * caller's to ask.
+     * The bills waiting for $userId's decision: submitted, and never one they made, as makers() counts them (its
+     * submitter, author, last editor or any editor; D34). The one query for the approvals screen and E5's approvals
+     * count. Whether $userId may decide at all (payables.bill.approve) is the caller's to ask.
      *
      * @param  Builder<self>  $query
      */
     #[Scope]
     protected function awaitingDecisionBy(Builder $query, string $userId): void
     {
-        $query->where('bills.status', BillStatus::Submitted)->where('bills.submitted_by_user_id', '!=', $userId);
+        $query->where('bills.status', BillStatus::Submitted)
+            ->where('bills.submitted_by_user_id', '!=', $userId)
+            ->where(fn (Builder $mine) => $mine->whereNull('bills.created_by_user_id')->orWhere('bills.created_by_user_id', '!=', $userId))
+            ->where(fn (Builder $mine) => $mine->whereNull('bills.updated_by_user_id')->orWhere('bills.updated_by_user_id', '!=', $userId))
+            ->whereJsonDoesntContain('bills.editor_user_ids', $userId);
     }
 
     /** @return HasMany<BillLine, $this> */
@@ -153,6 +175,7 @@ class Bill extends Model implements Approvable
             'status' => BillStatus::class,
             'entry_date' => 'immutable_date',
             'is_opening' => 'boolean',
+            'editor_user_ids' => 'array',
             'submitted_at' => 'immutable_datetime',
             'decided_at' => 'immutable_datetime',
             'decision' => ApprovalDecision::class,

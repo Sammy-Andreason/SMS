@@ -40,4 +40,15 @@ final readonly class SupplierAccounts
 
         return $options;
     }
+
+    /**
+     * "code name" of each account $accountIds names, archived ones too (an old bill's lines).
+     *
+     * @param  list<string>  $accountIds
+     * @return array<string, string>
+     */
+    public function labels(array $accountIds): array
+    {
+        return $this->accounts->labels($accountIds);
+    }
 }

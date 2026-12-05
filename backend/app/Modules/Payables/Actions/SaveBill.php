@@ -37,7 +37,9 @@ use Illuminate\Support\Str;
  * and the supplier's bill number on another of that supplier's bills that stands (DuplicateBillNumber, with the first
  * bill). The photo, when one is given, is stored (FileStore, refused as `file|files.*`); none given keeps the one it has.
  * payables.bill.manage. Locks: the suppliers (the bill's and the one it moves to) FOR UPDATE, then the bill FOR UPDATE
- * (an edit), and each account FOR SHARE. The lines are checked against the total at once (`bill_lines_sum`).
+ * (an edit), and each account FOR SHARE. The lines are checked against the total at once (`bill_lines_sum`). Every
+ * save records the signed-in user as its last editor and among its editors (its makers: the ruling on makers); a new
+ * bill's author is the signed-in user.
  */
 final readonly class SaveBill
 {
@@ -53,18 +55,19 @@ final readonly class SaveBill
      */
     public function handle(?Bill $bill, string $supplierId, ?string $supplierBillNo, CarbonImmutable $billDate, ?CarbonImmutable $dueOn, string $description, array $lines, ?UploadedFile $photo): Bill
     {
-        AccessContext::require(PayablesPermission::BILL_MANAGE);
+        $userId = AccessContext::require(PayablesPermission::BILL_MANAGE)->userId;
         $this->current->require();
 
         $description = FieldInput::requiredText($description, new FieldError('description', 'payables.bill.description_required'));
         $number = FieldInput::text($supplierBillNo, new FieldError('supplier_bill_no', 'payables.bill.number_long'), self::NUMBER_MAX);
         $rows = self::rows($lines);
 
-        return Transactions::run(function () use ($bill, $supplierId, $number, $billDate, $dueOn, $description, $rows, $photo): Bill {
+        return Transactions::run(function () use ($bill, $supplierId, $number, $billDate, $dueOn, $description, $rows, $photo, $userId): Bill {
             $wanted = Str::isUuid($supplierId) ? [$supplierId] : [];
             if ($bill === null) {
                 self::lockSuppliers($wanted);
                 $locked = new Bill(['status' => BillStatus::Draft]);
+                $locked->forceFill(['created_by_user_id' => $userId]);
             } else {
                 $locked = self::lockBill($bill, $wanted);
                 if (! $locked->status->isEditable()) {
@@ -83,7 +86,11 @@ final readonly class SaveBill
             }
             self::assertNumberFree($supplier->id, $number, $locked->exists ? $locked->id : null);
 
-            $locked->fill([
+            // Every editor counts as its maker for the approval, as its author does (the ruling on makers).
+            $locked->forceFill([
+                'updated_by_user_id' => $userId,
+                'editor_user_ids' => array_values(array_unique([...$locked->makers(), $userId])),
+            ])->fill([
                 'supplier_id' => $supplier->id,
                 'supplier_bill_no' => $number,
                 'bill_date' => $billDate->toDateString(),

@@ -35,7 +35,7 @@ class Bills extends Component
 {
     use RequiresPermission, WithDataTable;
 
-    /** @var array<string, string>|null the accounts a line may name, by id, read once a request */
+    /** @var array<string, string>|null the accounts the lines shown name, archived ones too, by id, read as rows need them */
     private ?array $accounts = null;
 
     /** @return Builder<Bill> */
@@ -87,7 +87,9 @@ class Bills extends Component
      */
     private function lines(Bill $row): array
     {
-        $this->accounts ??= app(SupplierAccounts::class)->billOptions();
+        $ids = array_values($row->lines->map(fn (BillLine $line): string => $line->expense_account_id)->all());
+        $missing = array_values(array_diff($ids, array_keys($this->accounts ?? [])));
+        $this->accounts = ($this->accounts ?? []) + ($missing === [] ? [] : app(SupplierAccounts::class)->labels($missing));
 
         return array_values($row->lines->map(fn (BillLine $line): string => (string) __('payables.approvals.line', [
             'account' => $this->accounts[$line->expense_account_id] ?? '',

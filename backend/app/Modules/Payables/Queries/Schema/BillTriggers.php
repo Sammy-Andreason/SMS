@@ -59,6 +59,50 @@ final class BillTriggers
             end');
     }
 
+    /** The guard of a bill's editors, and the name its refusal carries. */
+    public const string EDITORS = 'bills_editors';
+
+    /**
+     * Before a bill changes: its editors (`editor_user_ids`, every user who saved it) only grow, and not at all once it
+     * is no longer a draft, so nobody drops out of its makers (Bill::makers(), the ruling on makers; as journal drafts'
+     * editors). UPDATE only: a new row's makers do not rest on the list.
+     */
+    public static function editorsGuard(): void
+    {
+        $draft = BillStatus::Draft->value;
+
+        Triggers::install('bills', self::EDITORS, 'before update', 'begin
+                '.Triggers::checks([[
+            "not (new.editor_user_ids @> old.editor_user_ids) or (old.status is distinct from '{$draft}' and new.editor_user_ids is distinct from old.editor_user_ids)",
+            self::EDITORS.': a bill keeps every editor, and gains none once it is no longer a draft',
+        ]]).'
+                return new;
+            end');
+    }
+
+    /** The guard of a submitted bill, and the name its refusal carries. */
+    public const string SUBMITTED = 'bills_submitted_held';
+
+    /**
+     * Before a bill waiting for the principal changes: what it says stays as submitted (review m10), so the principal
+     * decides what was sent: its supplier, number, dates, description, total, photo and author. Its status, decision and
+     * void columns move on as the approval and freeze triggers allow.
+     */
+    public static function submittedHeld(): void
+    {
+        $submitted = BillStatus::Submitted->value;
+        $held = ['supplier_id', 'supplier_bill_no', 'bill_date', 'due_on', 'description', 'total_amount', 'photo_file_id', 'is_opening', 'created_by_user_id', 'updated_by_user_id'];
+        $row = fn (string $side): string => '('.implode(', ', array_map(fn (string $column): string => "{$side}.{$column}", $held)).')';
+
+        Triggers::install('bills', self::SUBMITTED, 'before update', 'begin
+                '.Triggers::checks([[
+            "old.status = '{$submitted}' and {$row('new')} is distinct from {$row('old')}",
+            self::SUBMITTED.': a bill waiting for a decision keeps what it says',
+        ]]).'
+                return new;
+            end');
+    }
+
     /** The check of one line row ($row: `old` or `new`): its bill, if this school's, is still a draft. */
     private static function openCheck(string $row): string
     {

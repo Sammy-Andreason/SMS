@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Ledger\Actions\ArchiveAccount;
 use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\Models\Journal;
@@ -28,6 +29,7 @@ use App\Platform\Settings\Actions\SaveSetting;
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Tests\Support\ActsInSchool;
 use Tests\Support\Bills;
@@ -199,6 +201,89 @@ it('a submitter who changed the limit does not get an automatic approval', funct
     expect(Bills::submitted($druk, 20_000, 'INV-103')->status)->toBe(BillStatus::Approved);
 });
 
+it('a maker who changed the limit gets no automatic approval when a colleague submits (review I1)', function (): void {
+    [$school, $accountant] = Bills::books();
+    $druk = Bills::supplier();
+    $both = FeeConcessions::userWith($school, Role::Accountant, Role::Principal);
+
+    // A (both roles) raises the limit and writes a bill under it; B, the accountant, submits it: it waits.
+    ActsInSchool::signedIn($school, $both);
+    app(SaveSetting::class)->handle('payables.bill.approval_limit', Money::ngultrum(5_00_000)->chhetrum);
+    $bill = Bills::draft($druk, [Bills::line('5120', 4_00_000)]);
+    ActsInSchool::signedIn($school, $accountant);
+    expect(app(SubmitBill::class)->handle($bill)->status)->toBe(BillStatus::Submitted);
+});
+
+it('never lets anyone who ever saved a bill decide it, nor lists it for them (ruling: makers)', function (): void {
+    [$school, $accountant] = Bills::books();
+    $druk = Bills::supplier();
+    $both = FeeConcessions::userWith($school, Role::Accountant, Role::Principal);
+
+    // B (both roles) writes the lines; A, the accountant, saves it again and submits it: B is still one of its makers.
+    ActsInSchool::signedIn($school, $both);
+    $bill = Bills::draft($druk, [Bills::line('5230', 40_000, 'Roof repair')]);
+    ActsInSchool::signedIn($school, $accountant);
+    $bill = app(SubmitBill::class)->handle(Bills::draft($druk, [Bills::line('5230', 40_000, 'Roof repair')], bill: $bill));
+    expect($bill->status)->toBe(BillStatus::Submitted)
+        ->and($bill->makers())->toBe([$both->id, $accountant->id]);
+
+    ActsInSchool::signedIn($school, $both);
+    expect(refusedWith(fn () => app(ApproveBill::class)->handle($bill)))->toBe('decision|'.ApprovalRefused::MAKER)
+        ->and(refusedWith(fn () => app(RejectBill::class)->handle($bill, 'No')))->toBe('decision|'.ApprovalRefused::MAKER)
+        ->and(BillApprovals::waitingFor($both->id))->toBe([]);
+
+    // Rejected by another principal, copied and submitted again by A: B is still a maker of the copy.
+    $principal = Bills::principal($school);
+    expect(BillApprovals::waitingFor($principal->id))->toBe([$bill->id]);
+    app(RejectBill::class)->handle($bill, 'Wrong amount');
+    ActsInSchool::signedIn($school, $accountant);
+    $copy = app(SubmitBill::class)->handle(app(CopyBill::class)->handle($bill));
+    expect($copy->status)->toBe(BillStatus::Submitted)
+        ->and($copy->makers())->toBe([$accountant->id, $both->id]);
+    ActsInSchool::signedIn($school, $both);
+    expect(refusedWith(fn () => app(ApproveBill::class)->handle($copy)))->toBe('decision|'.ApprovalRefused::MAKER)
+        ->and(BillApprovals::waitingFor($both->id))->toBe([]);
+
+    // As sms_app: once submitted, its editors are fixed; and no editor is ever dropped from a draft.
+    expectViolation(fn () => DB::table('bills')->where('id', $copy->id)->update(['editor_user_ids' => json_encode([$accountant->id])]), 'bills_editors');
+    ActsInSchool::signedIn($school, $accountant);
+    $open = Bills::draft($druk, number: 'INV-9');
+    expectViolation(fn () => DB::table('bills')->where('id', $open->id)->update(['editor_user_ids' => '[]']), 'bills_editors');
+});
+
+it('archives a supplier only while none of their bills is open or owed (ruling m2)', function (): void {
+    [$school, $accountant] = Bills::books();
+    $druk = Bills::supplier();
+
+    // A draft holds the supplier, and so does a bill approved and not yet paid.
+    $draft = Bills::draft($druk);
+    expect(refusedWith(fn () => app(ArchiveSupplier::class)->handle($druk)))->toBe('archived|payables.supplier.has_open_bills');
+    app(SubmitBill::class)->handle($draft);
+    expect($draft->status)->toBe(BillStatus::Approved)
+        ->and(refusedWith(fn () => app(ArchiveSupplier::class)->handle($druk)))->toBe('archived|payables.supplier.has_open_bills');
+
+    // A supplier whose only bill was rejected may go.
+    $tashi = Bills::supplier('Tashi Hardware');
+    $rejected = Bills::submitted($tashi, 40_000);
+    Bills::principal($school);
+    app(RejectBill::class)->handle($rejected, 'Not ours');
+    ActsInSchool::signedIn($school, $accountant);
+    expect(app(ArchiveSupplier::class)->handle($tashi)->archived_at)->not->toBeNull();
+});
+
+it('copies a rejected bill only while its accounts can still take a bill (review m3)', function (): void {
+    [$school, $accountant] = Bills::books();
+    $druk = Bills::supplier();
+    $bill = Bills::submitted($druk, 40_000);
+    Bills::principal($school);
+    app(RejectBill::class)->handle($bill, 'Wrong account');
+    ActsInSchool::signedIn($school, $accountant);
+    app(ArchiveAccount::class)->handle(LedgerChart::account('5120'));
+
+    expect(refusedWith(fn () => app(CopyBill::class)->handle($bill)))->toBe('form|payables.bill.copy_account_invalid')
+        ->and(Bill::query()->count())->toBe(1);
+});
+
 it('the same supplier bill number twice is refused with the first bill', function (): void {
     [$school, $accountant] = Bills::books();
     $druk = Bills::supplier();
@@ -325,7 +410,8 @@ it('checks what is typed for a bill', function (): void {
         ->and(BillLine::query()->where('bill_id', $bill->id)->get()->map(fn (BillLine $line): string => $line->amount->format())->all())->toBe(['Nu. 700.00']);
 
     // Submitting: an archived supplier, a date after today, a date before the switch-over.
-    app(ArchiveSupplier::class)->handle($druk);
+    // Archived past ArchiveSupplier, which refuses a supplier with a bill open (ruling m2): SubmitBill still refuses it.
+    $druk->forceFill(['archived_at' => now()])->save();
     expect(refusedWith(fn () => app(SubmitBill::class)->handle($bill)))->toBe('supplier_id|payables.bill.supplier_archived');
     $tashi = Bills::supplier('Tashi Hardware');
     expect(refusedWith(fn () => app(SubmitBill::class)->handle(Bills::draft($tashi, billDate: '2026-11-16'))))->toBe('bill_date|payables.bill.date_future')

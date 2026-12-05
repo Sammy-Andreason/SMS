@@ -82,12 +82,13 @@ class Show extends Component
         $school = app(CurrentSchool::class)->require();
         $bill = $this->bill();
         $journal = BillReads::journal($bill->id);
-        $accounts = app(SupplierAccounts::class)->billOptions();
+        $lines = $bill->lines()->get();
+        $accounts = app(SupplierAccounts::class)->labels(array_values($lines->map(fn (BillLine $line): string => $line->expense_account_id)->all()));
         $people = User::query()->whereKey(array_values(array_filter([$bill->submitted_by_user_id, $bill->decided_by_user_id], is_string(...))))->pluck('display_name', 'id')->all();
 
         return view('payables::livewire.bills.show', [
             'bill' => $bill,
-            'lines' => array_values($bill->lines()->get()->map(fn (BillLine $line): array => [
+            'lines' => array_values($lines->map(fn (BillLine $line): array => [
                 'account' => $accounts[$line->expense_account_id] ?? '',
                 'description' => $line->description,
                 'amount' => $line->amount->format(),

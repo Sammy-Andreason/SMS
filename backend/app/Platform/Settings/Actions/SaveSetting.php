@@ -19,9 +19,8 @@ use Illuminate\Support\Facades\DB;
  * FieldError($key, 'settings.invalid'), and nothing is saved; an unregistered key throws UnregisteredSetting.
  * Written through the model, so each change is audited (with $reason); a value already stored writes nothing. A
  * write-once setting that holds a value refuses any other (FieldError($key, 'settings.write_once')).
- * The school's setting writes are serialised (a transaction-scoped advisory lock, Settings::writeLockKey(), which
- * Settings::lockWrites() also takes), so two first saves of a key cannot both insert, and an Action holding it reads a
- * limit no save changes under it.
+ * The school's setting writes are serialised (Settings::lockWrites(), a transaction-scoped advisory lock), so two
+ * first saves of a key cannot both insert, and an Action holding it reads a limit no save changes under it.
  *
  * $key is always the caller's own constant, never one taken from user input: a setting without a permission is
  * guarded only by the screen that edits it.
@@ -42,7 +41,7 @@ final readonly class SaveSetting
      */
     public function many(array $values, ?string $reason = null): void
     {
-        $school = $this->current->require();
+        $this->current->require();
 
         $this->authorize(array_keys($values));
 
@@ -54,8 +53,8 @@ final readonly class SaveSetting
             }
         }
 
-        DB::transaction(function () use ($school, $values, $reason): void {
-            DB::select('select pg_advisory_xact_lock(hashtext(?))', [Settings::writeLockKey($school->id)]);
+        DB::transaction(function () use ($values, $reason): void {
+            $this->settings->lockWrites();
 
             // Read under the lock, so a write-once value another save stored first is seen.
             $stored = SchoolSetting::query()->whereIn('key', array_keys($values))->pluck('value', 'key')->all();
@@ -98,11 +97,11 @@ final readonly class SaveSetting
      */
     public function clearForReset(string $key, ?string $reason = null): void
     {
-        $school = $this->current->require();
+        $this->current->require();
         $this->settings->definition($key);
 
-        DB::transaction(function () use ($school, $key, $reason): void {
-            DB::select('select pg_advisory_xact_lock(hashtext(?))', [Settings::writeLockKey($school->id)]);
+        DB::transaction(function () use ($key, $reason): void {
+            $this->settings->lockWrites();
             SchoolSetting::query()->where('key', $key)->first()?->withAuditReason($reason)->delete();
         });
     }
