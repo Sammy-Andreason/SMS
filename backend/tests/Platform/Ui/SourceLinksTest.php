@@ -4,10 +4,18 @@ declare(strict_types=1);
 
 use App\Modules\Fees\Models\FeeCharge;
 use App\Platform\Authorization\Role;
+use App\Platform\Modules\ModuleList;
+use App\Platform\Modules\ModuleManifest;
+use App\Platform\Modules\ModuleRegistry;
 use App\Platform\Settings\Actions\SwitchModule;
+use App\Platform\Settings\SchoolModules;
+use App\Platform\Tenancy\Models\School;
 use App\Platform\Ui\SourceLinks;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
+use Tests\Fixtures\Modules\Anchor\AnchorServiceProvider;
+use Tests\Fixtures\Ui\FixtureSourceLink;
 use Tests\Support\ActsInSchool;
 use Tests\Support\FeePayments;
 
@@ -58,4 +66,47 @@ it('links a fee document to its page, while fees are on and for someone who may 
     ActsInSchool::signedIn($school, ActsInSchool::setupAdmin($school));
     app(SwitchModule::class)->handle('fees', false);
     expect($links->for('fees.payment', $payment->id))->toBeNull();
+});
+
+/**
+ * A core probe module (always on) whose source links are FixtureSourceLink's, asked first, with its two routes: one
+ * guarded by ledger.report.view, one with no `can:` at all.
+ */
+function sourceLinkProbe(): void
+{
+    $probe = ModuleManifest::fromArray(['key' => 'probe', 'tier' => ModuleManifest::TIER_CORE, 'provider' => AnchorServiceProvider::class, 'sourceLinks' => [FixtureSourceLink::class]], base_path('tests/Fixtures/Ui'));
+    app()->instance(ModuleList::class, new ModuleList([$probe, ...ModuleRegistry::all()]));
+    app()->forgetInstance(SchoolModules::class);
+    Route::middleware(['web'])->prefix('s/{school:slug}/probe')->group(function (): void {
+        Route::get('guarded/{thing}', fn (): string => 'guarded')->middleware('can:ledger.report.view')->name('probe.guarded');
+        Route::get('unguarded', fn (): string => 'unguarded')->name('probe.unguarded');
+    });
+    Route::getRoutes()->refreshNameLookups();
+}
+
+it('gives no link to a route that carries no permission (phase L review I6)', function (): void {
+    $school = School::factory()->create();
+    ActsInSchool::signedIn($school, ActsInSchool::userWithRole($school, Role::Accountant));
+    sourceLinkProbe();
+
+    expect(app(SourceLinks::class)->for('probe.unguarded', (string) Str::uuid7()))->toBeNull()
+        ->and(app(SourceLinks::class)->for('probe.own', 'x1'))->toBe(['url' => route('probe.guarded', ['school' => $school, 'thing' => 'x1']), 'label' => 'Guarded']);
+});
+
+it('always links into the current school, whatever school the target names (phase L review I6)', function (): void {
+    $school = School::factory()->create();
+    ActsInSchool::signedIn($school, ActsInSchool::userWithRole($school, Role::Accountant));
+    sourceLinkProbe();
+
+    expect(app(SourceLinks::class)->for('probe.school', 'x1'))->toBe(['url' => route('probe.guarded', ['school' => $school, 'thing' => 'x1']), 'label' => 'Guarded']);
+});
+
+it('gives no link to a route of another module than the one that answered (phase L review I6)', function (): void {
+    ['school' => $school, 'pema' => $pema] = FeePayments::school();
+    $payment = FeePayments::record([[$pema->student_id, 14000]]);
+    sourceLinkProbe();
+
+    // The accountant may open the receipt, but the probe module may not link to Fees' page.
+    expect(app(SourceLinks::class)->for('probe.foreign', $payment->id))->toBeNull()
+        ->and(app(SourceLinks::class)->for('fees.payment', $payment->id))->not->toBeNull();
 });
