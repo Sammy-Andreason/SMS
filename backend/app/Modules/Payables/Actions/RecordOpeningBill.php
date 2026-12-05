@@ -1,0 +1,140 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Payables\Actions;
+
+use App\Modules\Ledger\Contracts\BooksSetup;
+use App\Modules\Ledger\Contracts\ChartAccounts;
+use App\Modules\Ledger\Contracts\Periods;
+use App\Modules\Ledger\Contracts\Poster;
+use App\Modules\Payables\Actions\Concerns\DecidesBills;
+use App\Modules\Payables\BillStatus;
+use App\Modules\Payables\Models\Bill;
+use App\Modules\Payables\Models\Supplier;
+use App\Modules\Payables\PayablesPermission;
+use App\Modules\Payables\Posting\OpeningBill;
+use App\Platform\Authorization\AccessContext;
+use App\Platform\Database\Transactions;
+use App\Platform\Http\FieldError;
+use App\Platform\Http\FieldInput;
+use App\Platform\Money\Money;
+use App\Platform\Tenancy\CurrentSchool;
+use Carbon\CarbonImmutable;
+use Illuminate\Support\Str;
+use InvalidArgumentException;
+
+/**
+ * A supplier's opening bill (design 3.16, 4.4 P12; D46; plan E2b): what the school owed them in the old books on the
+ * switch-over date, as a bill marked `is_opening` with exactly one line, on Opening balance equity (the
+ * `ledger.opening_equity` mapping; BillTriggers keeps that account to opening bills), so `bill_lines_sum` holds as for
+ * any bill. No photo is needed and nobody approves it: it is approved at once under the recorder's name
+ * (DecidesBills::approveOpening), dated as the supplier's bill (before the switch-over) and posted P12 on the
+ * switch-over date (an opening journal). It ages from its own due date and is paid as any bill (E3).
+ *
+ * Refused: no description (`description|payables.bill.description_required`), a number above 50 characters
+ * (`supplier_bill_no|payables.bill.number_long`), nothing owed (`amount|payables.opening.amount_positive`), a supplier
+ * the school does not have or has archived (`supplier_id|payables.bill.supplier_invalid`, `.supplier_archived`), before
+ * Books setup (`form|ledger.books.not_set_up`), once the switch-over month is closed (`form|payables.opening.locked`), a
+ * bill date on or after the switch-over date (`bill_date|payables.opening.date_not_before`), a due date before it
+ * (`due_on|payables.bill.due_before_bill`), the supplier's number on another bill of theirs that stands
+ * (DuplicateBillNumber), and no Opening balance equity mapped (`form|payables.opening.no_equity`). $id is the form's
+ * own id: sent again with the same details it returns the bill recorded; with others, `form|payables.opening.id_taken`.
+ * payables.bill.manage. Auditable writes `payables.bill.created` and `payables.bill.approved`, by the recorder.
+ *
+ * Locks (plan lock order): the supplier FOR UPDATE, the switch-over month, then the Poster's.
+ */
+final readonly class RecordOpeningBill
+{
+    use DecidesBills;
+
+    public function __construct(
+        private CurrentSchool $current,
+        private BooksSetup $books,
+        private Periods $periods,
+        private ChartAccounts $chart,
+        private Poster $poster,
+    ) {}
+
+    public function handle(string $supplierId, ?string $supplierBillNo, CarbonImmutable $billDate, CarbonImmutable $dueOn, Money $amount, string $description, ?string $id = null): Bill
+    {
+        $userId = AccessContext::require(PayablesPermission::BILL_MANAGE)->userId;
+        $this->current->require();
+        if ($id !== null && ! Str::isUuid($id)) {
+            throw new InvalidArgumentException('An opening bill\'s id is a uuid.');
+        }
+
+        $description = FieldInput::requiredText($description, new FieldError('description', 'payables.bill.description_required'));
+        $number = FieldInput::text($supplierBillNo, new FieldError('supplier_bill_no', 'payables.bill.number_long'), SaveBill::NUMBER_MAX);
+        if (! $amount->isPositive()) {
+            throw new FieldError('amount', 'payables.opening.amount_positive');
+        }
+        $billDate = CarbonImmutable::parse($billDate->toDateString());
+        $dueOn = CarbonImmutable::parse($dueOn->toDateString());
+
+        return Transactions::run(function () use ($supplierId, $number, $billDate, $dueOn, $amount, $description, $id, $userId): Bill {
+            self::lockSuppliers(Str::isUuid($supplierId) ? [$supplierId] : []);
+            $supplier = (Str::isUuid($supplierId) ? Supplier::query()->find($supplierId) : null) ?? throw new FieldError('supplier_id', 'payables.bill.supplier_invalid');
+
+            $sent = $id === null ? null : Bill::query()->find($id);
+            if ($sent !== null) {
+                return self::sameAs($sent, $supplier->id, $number, $billDate, $dueOn, $amount, $description) ? $sent : throw new FieldError('form', 'payables.opening.id_taken');
+            }
+
+            $switchOver = $this->books->switchOverDate() ?? throw new FieldError('form', 'ledger.books.not_set_up');
+            if (! $this->periods->isOpen($switchOver)) {
+                throw new FieldError('form', 'payables.opening.locked');
+            }
+            if ($billDate->toDateString() >= $switchOver->toDateString()) {
+                throw new FieldError('bill_date', 'payables.opening.date_not_before');
+            }
+            if ($dueOn->toDateString() < $billDate->toDateString()) {
+                throw new FieldError('due_on', 'payables.bill.due_before_bill');
+            }
+            if ($supplier->archived_at !== null) {
+                throw new FieldError('supplier_id', 'payables.bill.supplier_archived');
+            }
+            self::assertNumberFree($supplier->id, $number, null);
+            $equity = $this->chart->idForMapping(ChartAccounts::OPENING_EQUITY) ?? throw new FieldError('form', 'payables.opening.no_equity');
+            $this->periods->lockOpen($switchOver);
+
+            $bill = new Bill([
+                'supplier_id' => $supplier->id,
+                'supplier_bill_no' => $number,
+                'bill_date' => $billDate->toDateString(),
+                'due_on' => $dueOn->toDateString(),
+                'description' => $description,
+                'total_amount' => $amount,
+                'status' => BillStatus::Draft,
+            ]);
+            $bill->forceFill([
+                ...($id === null ? [] : ['id' => $id]),
+                'is_opening' => true,
+                'created_by_user_id' => $userId,
+                'updated_by_user_id' => $userId,
+                'editor_user_ids' => [$userId],
+            ])->save();
+            self::writeLines($bill, [['expense_account_id' => $equity, 'description' => $description, 'amount' => $amount]]);
+            self::approveOpening($bill, $userId, $switchOver);
+
+            $text = $number === null
+                ? (string) __('payables.opening.journal', ['supplier' => $supplier->name, 'description' => $description])
+                : (string) __('payables.opening.journal_numbered', ['supplier' => $supplier->name, 'number' => $number, 'description' => $description]);
+            $this->poster->post(OpeningBill::request($bill->id, $supplier->id, $amount, $switchOver, $text));
+
+            return $bill->setRelation('supplier', $supplier);
+        });
+    }
+
+    /** Whether $sent, the bill already under the form's id, is the one these details would record. */
+    private static function sameAs(Bill $sent, string $supplierId, ?string $number, CarbonImmutable $billDate, CarbonImmutable $dueOn, Money $amount, string $description): bool
+    {
+        return $sent->is_opening
+            && $sent->supplier_id === $supplierId
+            && $sent->supplier_bill_no === $number
+            && $sent->bill_date->toDateString() === $billDate->toDateString()
+            && $sent->due_on->toDateString() === $dueOn->toDateString()
+            && $sent->total_amount->equals($amount)
+            && $sent->description === $description;
+    }
+}

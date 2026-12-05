@@ -23,6 +23,7 @@ use App\Modules\Ledger\Livewire\Mappings as AccountMappings;
 use App\Modules\Ledger\Livewire\OpeningBalances as LedgerOpeningBalances;
 use App\Modules\Ledger\Models\LedgerAccount;
 use App\Modules\Payables\Livewire\Bills\Form as BillForm;
+use App\Modules\Payables\Livewire\OpeningBills;
 use App\Modules\Payables\Livewire\Start as PayablesStart;
 use App\Modules\Payables\Livewire\Suppliers\Form as SupplierForm;
 use App\Modules\People\Livewire\Staff\Form as StaffForm;
@@ -286,6 +287,7 @@ it('refuses mount and save on every form screen without its permission', functio
         AccountMappings::class => 'ledger.setup.manage',
         LedgerOpeningBalances::class => 'ledger.journal.post',
         BillForm::class => 'payables.bill.manage',
+        OpeningBills::class => 'payables.bill.manage',
         PayablesStart::class => 'payables.supplier.manage',
         SupplierForm::class => 'payables.supplier.manage',
         StaffForm::class => 'people.staff.manage',

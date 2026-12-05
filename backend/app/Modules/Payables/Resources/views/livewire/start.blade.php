@@ -1,6 +1,6 @@
 {{--
     The Payables start page. Before Books setup ($booksReady false): a note, and the link to Books setup for whoever
-    may run it. Then: on ($on), the links to the suppliers and the bills ($billsUrl, for whoever enters bills); switched off by the school admin ($switchedOff), a note;
+    may run it. Then: on ($on), the links to the suppliers, the bills and the opening bills ($billsUrl, $openingUrl, for whoever enters bills); switched off by the school admin ($switchedOff), a note;
     never switched, the button that switches it on.
 --}}
 <div class="flex flex-col gap-5">
@@ -24,6 +24,9 @@
                 <a href="{{ $suppliersUrl }}" class="ui-btn ui-btn-primary">{{ __('payables.start.open_suppliers') }}</a>
                 @if ($billsUrl !== null)
                     <a href="{{ $billsUrl }}" class="ui-btn">{{ __('payables.start.open_bills') }}</a>
+                @endif
+                @if ($openingUrl !== null)
+                    <a href="{{ $openingUrl }}" class="ui-btn">{{ __('payables.opening.title') }}</a>
                 @endif
             </div>
         @elseif ($switchedOff)

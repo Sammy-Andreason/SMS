@@ -11,8 +11,13 @@ use App\Modules\Fees\Models\FeeScheduleLine;
 use App\Modules\Fees\Models\FeeScheduleVersion;
 use App\Modules\Fees\ScheduleStatus;
 use App\Modules\Ledger\Contracts\BooksSetup;
+use App\Modules\Ledger\Contracts\SourceJournals;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\Verify\LedgerVerifier;
+use App\Modules\Payables\Actions\VoidBill;
+use App\Modules\Payables\BillStatus;
+use App\Modules\Payables\Models\Bill;
+use App\Modules\Payables\Posting\BillApproved;
 use App\Platform\Database\ConstraintMode;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -27,7 +32,8 @@ use Illuminate\Support\Facades\DB;
  * from the fee rows through SourceJournals::counts(): FeeDocumentChecks; and the journals per source type, document
  * and event are the run's expected ones, and no other); 6 (no gap in journal numbers, the verifier's; nor in receipt,
  * opening credit and refund voucher numbers, FeeDocumentChecks); 7 (no journal posted into a month closed at the
- * time); 8 (a replay changes nothing) is MoneyProperty's. 4 (payables) arrives with the Actions that post it.
+ * time); 8 (a replay changes nothing) is MoneyProperty's. 4 (accounts payable per supplier equals what its bills owe:
+ * Payables' own check, run by the verifier, E2b), and 5 for the bills (payablesProblems).
  */
 final class LedgerChecker
 {
@@ -56,7 +62,7 @@ final class LedgerChecker
             $problems[] = 'The journals per document and event are '.json_encode($posted).', not '.json_encode($expected).'.';
         }
 
-        return [...$problems, ...FeeDocumentChecks::problems(), ...self::chargeProblems(), ...self::openingProblems()];
+        return [...$problems, ...FeeDocumentChecks::problems(), ...self::chargeProblems(), ...self::openingProblems(), ...self::payablesProblems()];
     }
 
     /**
@@ -82,6 +88,52 @@ final class LedgerChecker
             where j.source_type = 'ledger.opening' and a.is_control") as $row) {
             /** @var object{journal_no: string} $row */
             $problems[] = "Opening journal {$row->journal_no} has a line on a control account.";
+        }
+
+        return $problems;
+    }
+
+    /**
+     * The bills against their journals (E2b), read from the bill rows through SourceJournals::counts(): an approved
+     * bill has exactly one `approved` journal; a voided one that was approved (it keeps its entry date) that and its
+     * `voided` reversal; any other bill (a draft, one waiting, rejected, or withdrawn before approval) none; and every
+     * `payables.bill` journal has its bill. An opening bill's journal is dated the switch-over date.
+     *
+     * @return list<string>
+     */
+    private static function payablesProblems(): array
+    {
+        $problems = [];
+        $journals = app(SourceJournals::class);
+        $posted = $journals->counts(BillApproved::SOURCE_TYPE);
+        $bills = Bill::query()->orderBy('id')->get(['id', 'status', 'entry_date', 'is_opening']);
+        $known = [];
+        foreach ($bills as $bill) {
+            $known[$bill->id] = true;
+            $expected = match (true) {
+                $bill->status === BillStatus::Approved => [BillApproved::EVENT => 1],
+                $bill->status === BillStatus::Void && $bill->entry_date !== null => [BillApproved::EVENT => 1, VoidBill::EVENT => 1],
+                default => [],
+            };
+            $events = $posted[$bill->id] ?? [];
+            ksort($events);
+            ksort($expected);
+            if ($events !== $expected) {
+                $problems[] = "Bill {$bill->id} ({$bill->status->value}) has the journals ".json_encode($events).', not '.json_encode($expected).'.';
+            }
+        }
+        foreach (array_keys($posted) as $id) {
+            if (! isset($known[$id])) {
+                $problems[] = "A journal of payables.bill {$id} has no bill.";
+            }
+        }
+
+        $opening = array_values($bills->filter(fn (Bill $bill): bool => $bill->is_opening)->map(fn (Bill $bill): string => $bill->id)->all());
+        $switchOver = app(BooksSetup::class)->switchOverDate()?->toDateString();
+        foreach ($opening === [] ? [] : $journals->entryDates(BillApproved::SOURCE_TYPE, $opening, BillApproved::EVENT) as $id => $day) {
+            if ($day->toDateString() !== $switchOver) {
+                $problems[] = "Opening bill {$id} is posted on {$day->toDateString()}, not the switch-over date.";
+            }
         }
 
         return $problems;

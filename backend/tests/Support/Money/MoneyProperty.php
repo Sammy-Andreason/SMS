@@ -165,6 +165,10 @@ final class MoneyProperty
         'bills approved on submit' => 0,
         'bills sent to the principal' => 0,
         'bills posted on today' => 0,
+        'approved bills voided' => 0,
+        'opening bills voided' => 0,
+        'bills withdrawn' => 0,
+        'opening bills' => 0,
     ];
 
     /** @var array<string, array<string, true>> schedule lines seen per enrolment, instalment and head (the split count) */

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Payables\Livewire\Approvals;
 use App\Modules\Payables\Livewire\Bills;
+use App\Modules\Payables\Livewire\OpeningBills;
 use App\Modules\Payables\Livewire\Start;
 use App\Modules\Payables\Livewire\Suppliers;
 use Illuminate\Support\Facades\Route;
@@ -25,7 +26,15 @@ Route::prefix('payables')->name('payables.')->middleware(['can:payables.bill.man
     Route::livewire('/bills', Bills\Index::class)->name('bills');
     Route::livewire('/bills/new', Bills\Form::class)->name('bills.create');
     Route::livewire('/bills/{bill}/edit', Bills\Form::class)->name('bills.edit');
-    Route::livewire('/bills/{bill}', Bills\Show::class)->name('bills.show');
+
+    // Suppliers' opening bills (design 3.16, D46; plan E2b): the list and the form, read only once the switch-over
+    // month is closed. The Ledger's opening check links here.
+    Route::livewire('/opening-bills', OpeningBills::class)->name('opening');
 });
+
+// One bill's page (plan E2b): read by whoever sees the payables books (payables.report.view: the accountant, the
+// principal, the school admin and support), as a fee receipt is; what it offers is each Action's own permission (Edit
+// and Submit the accountant's, Void an approved bill the principal's, withdrawing a waiting one its maker's).
+Route::livewire('/payables/bills/{bill}', Bills\Show::class)->middleware(['can:payables.report.view', 'module:payables'])->name('payables.bills.show');
 
 Route::livewire('/payables/approvals', Approvals\Bills::class)->middleware(['can:payables.bill.approve', 'module:payables'])->name('payables.approvals');

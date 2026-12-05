@@ -6,6 +6,8 @@ namespace App\Modules\Payables\Livewire\Bills;
 
 use App\Modules\Payables\Actions\CopyBill;
 use App\Modules\Payables\Actions\SubmitBill;
+use App\Modules\Payables\Actions\VoidBill;
+use App\Modules\Payables\BillStatus;
 use App\Modules\Payables\Models\Bill;
 use App\Modules\Payables\Models\BillLine;
 use App\Modules\Payables\PayablesPermission;
@@ -14,6 +16,7 @@ use App\Modules\Payables\Support\SupplierAccounts;
 use App\Platform\Files\FileStore;
 use App\Platform\Identity\Models\User;
 use App\Platform\Tenancy\CurrentSchool;
+use App\Platform\Ui\Forms\AsksToConfirm;
 use App\Platform\Ui\Forms\HandlesFieldErrors;
 use App\Platform\Ui\Forms\RequiresPermission;
 use App\Platform\Ui\RouteAccess;
@@ -26,26 +29,29 @@ use Livewire\Component;
  * `/payables/bills/{bill}` (design 3.9, 7.2; plan E2a): one bill as it stands: its supplier, number, dates, what it
  * still owes, its lines, who submitted and decided it (a rejection with its reason), the photo of the paper bill (a
  * fresh signed link each time it is opened) and, once approved, its journal. A draft offers Edit and Submit; a rejected
- * one Copy to a new draft (plan M8). payables.bill.manage.
+ * one Copy to a new draft (plan M8); Void (plan E2b, with a reason, after a confirm) to whoever VoidBill lets void it as it
+ * stands: an approved bill the principal (none of its makers), a waiting bill or a draft its own maker ("Withdraw").
+ * Read by whoever holds payables.report.view (its route); each action asks its own permission, and the photo is the
+ * accountant's and the approver's.
  */
 #[Layout('ui::layouts.school')]
 class Show extends Component
 {
-    use HandlesFieldErrors, RequiresPermission;
+    use AsksToConfirm, HandlesFieldErrors, RequiresPermission;
 
     #[Locked]
     public string $billId = '';
 
     public function mount(Bill $bill): void
     {
-        $this->requirePermission(PayablesPermission::BILL_MANAGE);
+        $this->requirePermission(PayablesPermission::REPORT_VIEW);
         $this->billId = $bill->id;
     }
 
     /** Opens the photo of the bill: a link signed now, for a few minutes. */
     public function openPhoto(): void
     {
-        $this->requirePermission(PayablesPermission::BILL_MANAGE);
+        abort_unless($this->may(PayablesPermission::BILL_MANAGE) || $this->may(PayablesPermission::BILL_APPROVE), 403);
         $photo = $this->bill()->photo ?? abort(404);
 
         $this->redirect(app(FileStore::class)->temporaryUrl($photo));
@@ -75,15 +81,41 @@ class Show extends Component
         }
     }
 
+    /** Opens the Void dialog, for one who may void the bill as it stands. */
+    public function askVoid(): void
+    {
+        $this->requirePermission(PayablesPermission::REPORT_VIEW);
+        abort_unless(app(VoidBill::class)->allows($this->bill()), 403);
+        $this->ask('void');
+    }
+
+    /** The dialog's confirm: voids the bill (VoidBill, which checks who may again) with the reason typed. */
+    public function void(): void
+    {
+        $this->requirePermission(PayablesPermission::REPORT_VIEW);
+        if ($this->asked('void') === null) {
+            return;
+        }
+
+        $voided = $this->handleFieldErrors(fn (): Bill => app(VoidBill::class)->handle($this->bill(), $this->reason));
+        if ($voided !== null) {
+            $this->stopAsking();
+            session()->flash('status', __('payables.bills.voided'));
+        } elseif ($this->refusedField !== 'reason') {
+            $this->closeKeepingErrors();
+        }
+    }
+
     public function render(): View
     {
-        $this->requirePermission(PayablesPermission::BILL_MANAGE);
+        $this->requirePermission(PayablesPermission::REPORT_VIEW);
         $school = app(CurrentSchool::class)->require();
         $bill = $this->bill();
         $journal = BillReads::journal($bill->id);
         $lines = $bill->lines;
         $accounts = app(SupplierAccounts::class)->labels(array_values($lines->map(fn (BillLine $line): string => $line->expense_account_id)->all()));
-        $people = User::query()->whereKey(array_values(array_filter([$bill->submitted_by_user_id, $bill->decided_by_user_id], is_string(...))))->pluck('display_name', 'id')->all();
+        $people = User::query()->whereKey(array_values(array_filter([$bill->submitted_by_user_id, $bill->decided_by_user_id, $bill->voided_by_user_id], is_string(...))))->pluck('display_name', 'id')->all();
+        $manages = $this->may(PayablesPermission::BILL_MANAGE);
 
         return view('payables::livewire.bills.show', [
             'bill' => $bill,
@@ -95,10 +127,16 @@ class Show extends Component
             'owed' => BillReads::owedOn($bill)?->format(),
             'submittedBy' => $bill->submitted_by_user_id === null ? null : ($people[$bill->submitted_by_user_id] ?? null),
             'decidedBy' => $bill->decided_by_user_id === null ? null : ($people[$bill->decided_by_user_id] ?? null),
+            'voidedBy' => $bill->voided_by_user_id === null ? null : ($people[$bill->voided_by_user_id] ?? null),
             'journal' => $journal,
             'journalUrl' => $journal !== null && app(RouteAccess::class)->mayOpen('ledger.journals.show') ? route('ledger.journals.show', ['school' => $school, 'journal' => $journal['id']]) : null,
-            'editUrl' => $bill->status->isEditable() ? route('payables.bills.edit', ['school' => $school, 'bill' => $bill]) : null,
-            'backUrl' => route('payables.bills', ['school' => $school]),
+            'editUrl' => $manages && $bill->status->isEditable() ? route('payables.bills.edit', ['school' => $school, 'bill' => $bill]) : null,
+            'canCopy' => $manages && $bill->status === BillStatus::Rejected,
+            'canVoid' => app(VoidBill::class)->allows($bill),
+            'canPhoto' => $manages || $this->may(PayablesPermission::BILL_APPROVE),
+            // The accountant goes back to the bills list, which is theirs; anyone else to the school's home.
+            'backUrl' => $manages ? route('payables.bills', ['school' => $school]) : route('school.home', ['school' => $school]),
+            'backLabel' => $manages ? __('payables.bills.back') : __('payables.bills.back_home'),
         ])->title($bill->description);
     }
 

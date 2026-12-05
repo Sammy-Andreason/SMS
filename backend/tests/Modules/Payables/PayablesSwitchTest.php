@@ -167,10 +167,10 @@ it('a route of payables is not found while it is off', function (): void {
     http()->actingAs($accountant)->get("/s/{$slug}/payables/suppliers")->assertOk();
 
     // On, Payables is still one entry for the accountant (as Fees is, review M6): the start page, current on the
-    // supplier and bill pages too (E2a).
+    // supplier, bill and opening bill pages too (E2a, E2b).
     $entry = inSchool($a, fn (): ?NavItem => collect(app(Navigation::class)->for(app(SchoolAccess::class)->resolve($accountant, $a)))
         ->first(fn (NavItem $item): bool => str_starts_with($item->route, 'payables.')));
     expect($routes())->not->toContain('payables.suppliers')
         ->and($entry?->route)->toBe('payables.start')
-        ->and($entry?->active)->toBe(['payables.start', 'payables.suppliers', 'payables.suppliers.*', 'payables.bills', 'payables.bills.*']);
+        ->and($entry?->active)->toBe(['payables.start', 'payables.suppliers', 'payables.suppliers.*', 'payables.bills', 'payables.bills.*', 'payables.opening']);
 });

@@ -57,10 +57,13 @@ it('shows the bills to the accountant and their approvals to the principal, and 
 
     $principal = ActsInSchool::userWithRole($a, Role::Principal);
     http()->actingAs($principal)->get("/s/{$a->slug}/payables/approvals")->assertOk();
+    // A bill's own page is read by whoever sees the payables books (E2b: the principal voids an approved bill there);
+    // the list and the form stay the accountant's.
     foreach ([Role::Principal, Role::SchoolAdmin, Role::Support, Role::Facilitator] as $role) {
         $user = ActsInSchool::userWithRole($a, $role);
         foreach ($bills as $path) {
-            http()->actingAs($user)->get("/s/{$a->slug}/{$path}")->assertForbidden();
+            $response = http()->actingAs($user)->get("/s/{$a->slug}/{$path}");
+            $path === "payables/bills/{$bill->id}" && $role !== Role::Facilitator ? $response->assertOk() : $response->assertForbidden();
         }
     }
     foreach ([Role::SchoolAdmin, Role::Facilitator, Role::Support] as $role) {

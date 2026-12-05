@@ -26,6 +26,7 @@ use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Ui\Forms\AsksToConfirm;
 use App\Platform\Ui\Forms\HandlesFieldErrors;
 use App\Platform\Ui\Forms\RequiresPermission;
+use App\Platform\Ui\RouteAccess;
 use Illuminate\Contracts\View\View;
 use Illuminate\Support\Facades\Route;
 use Livewire\Attributes\Layout;
@@ -160,8 +161,9 @@ class OpeningBalances extends Component
 
     /**
      * Where a control account's opening figures come from, and the page that enters them when there is one the viewer
-     * may open: students' opening balances (Fees), suppliers' opening bills (Payables, once it is built), staff by a
-     * manual journal the principal approves.
+     * may open: students' opening balances (Fees), suppliers' opening bills (Payables, plan E2b: the route
+     * `payables.opening` by name, opened only by one RouteAccess lets in, while Payables is on; off, the row says it must
+     * be switched on), staff by a manual journal the principal approves. The Ledger imports neither module.
      *
      * @return array{label: string, url: string|null}|null
      */
@@ -173,7 +175,12 @@ class OpeningBalances extends Component
                 'url' => Route::has('fees.opening') && app(SchoolModules::class)->isOn('fees') && $this->may('fees.setup.manage')
                     ? route('fees.opening', ['school' => app(CurrentSchool::class)->require()]) : null,
             ],
-            PartyKind::Supplier => ['label' => (string) __('ledger.opening.from_suppliers'), 'url' => null],
+            PartyKind::Supplier => app(SchoolModules::class)->isOn('payables')
+                ? [
+                    'label' => (string) __('ledger.opening.from_suppliers'),
+                    'url' => app(RouteAccess::class)->mayOpen('payables.opening') ? route('payables.opening', ['school' => app(CurrentSchool::class)->require()]) : null,
+                ]
+                : ['label' => (string) __('ledger.opening.from_suppliers_off'), 'url' => null],
             PartyKind::Staff => ['label' => (string) __('ledger.opening.from_staff'), 'url' => null],
             null => null,
         };

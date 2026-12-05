@@ -1,9 +1,11 @@
 {{--
     One bill (Bills\Show): its state, details, lines and photo; its journal once approved ($journal, linked by
-    $journalUrl for whoever may open it); Edit and Submit while a draft ($editUrl); Copy to a new draft when rejected.
+    $journalUrl for whoever may open it); Edit and Submit while a draft ($editUrl); Copy to a new draft when rejected
+    ($canCopy); Void, or Withdraw for a bill not yet approved, with its confirm dialog and reason ($canVoid); the photo
+    for the accountant and the approver ($canPhoto).
 --}}
 @php($status = $bill->status)
-<x-ui::form-page :eyebrow="__('payables.eyebrow')" :title="$bill->description" :back-url="$backUrl" :back-label="__('payables.bills.back')">
+<x-ui::form-page :eyebrow="__('payables.eyebrow')" :title="$bill->description" :back-url="$backUrl" :back-label="$backLabel">
     <div class="flex flex-col gap-4">
         <x-ui::flash />
 
@@ -25,7 +27,13 @@
                 <p class="m-0">{{ __('payables.bill.state.rejected_reason', ['reason' => $bill->decision_reason ?? '']) }}</p>
             </div>
         @else
-            <p class="ui-note m-0" role="status">{{ __('payables.bill.state.void') }}</p>
+            <div class="ui-note m-0" role="status">
+                <p class="m-0">{{ __('payables.bill.state.void') }}</p>
+                <p class="m-0">{{ __('payables.bill.state.void_reason', ['name' => $voidedBy ?? '', 'reason' => $bill->void_reason ?? '']) }}</p>
+            </div>
+        @endif
+        @if ($bill->is_opening)
+            <p class="m-0"><span class="ui-pill">{{ __('payables.bill.opening') }}</span></p>
         @endif
 
         <dl class="m-0 grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2">
@@ -44,12 +52,12 @@
                 <div><dt class="text-muted">{{ __('payables.bill.submitted_by') }}</dt><dd class="m-0">{{ $submittedBy }}</dd></div>
             @endif
             @if ($decidedBy !== null)
-                <div><dt class="text-muted">{{ __('payables.bill.decided_by') }}</dt><dd class="m-0">{{ $decidedBy }}</dd></div>
+                <div><dt class="text-muted">{{ $bill->is_opening ? __('payables.bill.recorded_by') : __('payables.bill.decided_by') }}</dt><dd class="m-0">{{ $decidedBy }}</dd></div>
             @endif
             <div>
                 <dt class="text-muted">{{ __('payables.bill.photo') }}</dt>
                 <dd class="m-0">
-                    @if ($bill->photo_file_id !== null)
+                    @if ($bill->photo_file_id !== null && $canPhoto)
                         <button type="button" class="ui-btn ui-btn-sm" wire:click="openPhoto">{{ __('payables.bill.open_photo') }}</button>
                     @else
                         {{ __('payables.bill.no_photo') }}
@@ -89,9 +97,17 @@
                 <a href="{{ $editUrl }}" class="ui-btn">{{ __('payables.bills.edit_button') }}</a>
                 <button type="button" class="ui-btn ui-btn-primary" wire:click="submit">{{ __('payables.bills.submit') }}</button>
             @endif
-            @if ($status === \App\Modules\Payables\BillStatus::Rejected)
+            @if ($canVoid)
+                <button type="button" class="ui-btn ui-btn-danger" wire:click="askVoid">{{ $status === \App\Modules\Payables\BillStatus::Approved ? __('payables.bills.void') : __('payables.bills.withdraw') }}</button>
+            @endif
+            @if ($canCopy)
                 <button type="button" class="ui-btn ui-btn-primary" wire:click="copy">{{ __('payables.bills.copy') }}</button>
             @endif
         </div>
+
+        @if ($asking === 'void')
+            <x-ui::confirm-dialog :message="$status === \App\Modules\Payables\BillStatus::Approved ? __('payables.bills.void_confirm', ['amount' => $bill->total_amount->format()]) : __('payables.bills.withdraw_confirm', ['amount' => $bill->total_amount->format()])"
+                :reason="true" :danger="true" confirm="void" cancel="stopAsking" :confirm-label="$status === \App\Modules\Payables\BillStatus::Approved ? __('payables.bills.void') : __('payables.bills.withdraw')" />
+        @endif
     </div>
 </x-ui::form-page>

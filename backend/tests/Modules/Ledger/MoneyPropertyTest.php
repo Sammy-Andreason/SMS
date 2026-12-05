@@ -66,6 +66,12 @@ const MONEY_REQUIRED_COUNTS = [
     'bills approved on submit' => 'bill approved when it was submitted',
     'bills sent to the principal' => 'bill sent to the principal',
     'bills posted on today' => 'bill posted on today\'s date',
+    // An approved bill voided by the principal, its journal reversed; one waiting withdrawn by its maker; an opening
+    // bill recorded (P12), and one voided while the switch-over month was open (E2b).
+    'approved bills voided' => 'approved bill voided',
+    'bills withdrawn' => 'waiting bill withdrawn by its maker',
+    'opening bills' => 'opening bill recorded',
+    'opening bills voided' => 'opening bill voided',
 ];
 
 /**
@@ -82,7 +88,9 @@ function moneySeeds(): array
     // steps, each run on its own) all pass, and 4, 29 and 37 between them do every operation and count; 24 no longer
     // adds anything they do not, so 37 takes its place. E2a fix round 1 (every maker of a bill kept): seeds 1 to 60
     // checked again, all pass, and 4, 29 and 37 still do every operation and count.
-    return ['seed 4' => [4, 160], 'seed 29' => [29, 160], 'seed 37' => [37, 160]];
+    // E2b added "void a bill" and "add an opening bill": seeds 1 to 60 (160 steps, each in its own process) all pass,
+    // and 6, 29 and 50 between them do every operation and count (4, 29 and 37 now miss four of the counts).
+    return ['seed 6' => [6, 160], 'seed 29' => [29, 160], 'seed 50' => [50, 160]];
 }
 
 /**

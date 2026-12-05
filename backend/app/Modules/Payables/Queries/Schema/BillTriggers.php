@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Payables\Queries\Schema;
 
+use App\Modules\Ledger\Contracts\ChartAccounts;
 use App\Modules\Payables\BillStatus;
 use App\Platform\Database\BlueprintMacros;
 use App\Platform\Database\Triggers;
@@ -98,6 +99,55 @@ final class BillTriggers
                 '.Triggers::checks([[
             "old.status = '{$submitted}' and {$row('new')} is distinct from {$row('old')}",
             self::SUBMITTED.': a bill waiting for a decision keeps what it says',
+        ]]).'
+                return new;
+            end');
+    }
+
+    /** The guard of the Opening balance equity line, and the name its refusal carries. */
+    public const string OPENING_EQUITY = 'bill_lines_opening_equity';
+
+    /**
+     * Before a bill's line is written or changed (plan E2b, P12): a line is on Opening balance equity (the account the
+     * school's `ledger.opening_equity` mapping points at) exactly when its bill is an opening bill. An opening bill is
+     * what was owed at the switch-over, never an expense of these books (RecordOpeningBill); an ordinary bill is never
+     * charged to opening equity. The bill and the mapping are read as the writer reads them (under RLS); a bill it
+     * cannot see lets the row through to the foreign key and RLS.
+     */
+    public static function openingEquityLine(): void
+    {
+        $key = BlueprintMacros::sqlLiteral(ChartAccounts::OPENING_EQUITY);
+
+        Triggers::install('bill_lines', self::OPENING_EQUITY, 'before insert or update', "declare
+                opening boolean;
+                equity uuid;
+            begin
+                select b.is_opening into opening from bills b where b.id = new.bill_id and b.school_id = new.school_id;
+                if not found then
+                    return new;
+                end if;
+                select m.account_id into equity from ledger_account_mappings m where m.school_id = new.school_id and m.mapping_key = {$key};
+                ".Triggers::checks([[
+            '(new.expense_account_id is not distinct from equity) is distinct from opening',
+            self::OPENING_EQUITY.': a line is on opening balance equity exactly when its bill is an opening bill',
+        ]]).'
+                return new;
+            end');
+    }
+
+    /** The guard of a bill's opening flag, and the name its refusal carries. */
+    public const string OPENING_FIXED = 'bills_opening_fixed';
+
+    /**
+     * Before a bill changes: whether it is an opening bill (`is_opening`) is fixed when it is written (plan E2b), so a
+     * draft's lines, checked against it as they are written (openingEquityLine), never come to disagree with it.
+     */
+    public static function openingFixed(): void
+    {
+        Triggers::install('bills', self::OPENING_FIXED, 'before update', 'begin
+                '.Triggers::checks([[
+            'new.is_opening is distinct from old.is_opening',
+            self::OPENING_FIXED.': a bill is an opening bill or not from the day it is written',
         ]]).'
                 return new;
             end');

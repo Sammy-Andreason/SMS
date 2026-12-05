@@ -75,9 +75,11 @@ use App\Modules\Ledger\Models\LedgerAccount;
 use App\Modules\Ledger\Models\OpeningEntry;
 use App\Modules\Ledger\PeriodStatus;
 use App\Modules\Payables\Actions\ApproveBill;
+use App\Modules\Payables\Actions\RecordOpeningBill;
 use App\Modules\Payables\Actions\RejectBill;
 use App\Modules\Payables\Actions\SaveBill;
 use App\Modules\Payables\Actions\SubmitBill;
+use App\Modules\Payables\Actions\VoidBill;
 use App\Modules\Payables\BillStatus;
 use App\Modules\Payables\Models\Bill;
 use App\Modules\Payables\Posting\BillApproved;
@@ -115,7 +117,9 @@ use Tests\Support\Pdf;
  * C16 a schedule published from a later fee month, a plan set (for one student or two), an opening charge cancelled,
  * and returns in the month left, the month after or later; L3 a manual journal posted and reversed; L4 the opening
  * journal posted from typed figures and reversed, valid only while the switch-over month is open; E2a a supplier's bill
- * added (saved and submitted: at, below or above the approval limit), approved by the principal or rejected.
+ * added (saved and submitted: at, below or above the approval limit), approved by the principal or rejected; E2b a bill
+ * voided (an approved one by the principal, its journal reversed; one waiting by the accountant who made it) and a
+ * supplier's opening bill (P12), valid only while the switch-over month is open.
  */
 final class Operations
 {
@@ -176,6 +180,8 @@ final class Operations
             new Operation('add a bill', SubmitBill::class, 3, self::addBill(...)),
             new Operation('approve a bill', ApproveBill::class, 2, self::approveBill(...)),
             new Operation('reject a bill', RejectBill::class, 1, self::rejectBill(...)),
+            new Operation('void a bill', VoidBill::class, 2, self::voidBill(...)),
+            new Operation('add an opening bill', RecordOpeningBill::class, 1, self::openingBill(...)),
             new Operation('close a month', ClosePeriod::class, 1, self::close(...)),
             new Operation('reopen a month', ReopenPeriod::class, 1, self::reopen(...)),
             new Operation('replay the previous operation', null, 2, fn (MoneyProperty $run): ?Step => $run->last === null ? null
@@ -1162,6 +1168,58 @@ final class Operations
             $run->signInPrincipal();
             app(RejectBill::class)->handle(Bill::query()->findOrFail($billId), 'Not what was ordered');
         }, ['decision|payables.bill.not_submitted'], $month);
+    }
+
+    /**
+     * One of the run's bills voided (E2b), with a reason: an approved one (an opening bill too) by the principal, none
+     * of its makers, its journal reversed under `voided` (on its day while that month is open, else today; an opening
+     * bill's only while January is open); one waiting for the principal withdrawn by the accountant who made it,
+     * posting nothing. None while no bill is approved or waiting. Void already (a replay) is a valid refusal, and so is
+     * a closed month for today too.
+     */
+    private static function voidBill(MoneyProperty $run): ?Step
+    {
+        $open = array_values(Bill::query()->whereKey(array_keys($run->bills))->whereIn('status', [BillStatus::Approved, BillStatus::Submitted])->orderBy('id')->get(['id'])->map(fn (Bill $bill): string => $bill->id)->all());
+        if ($open === []) {
+            return null;
+        }
+        $billId = $run->pick($open);
+
+        return new Step('void a bill', "void bill {$billId}", function () use ($run, $billId): void {
+            $bill = Bill::query()->findOrFail($billId);
+            $approved = $bill->status === BillStatus::Approved;
+            $approved ? $run->signInPrincipal() : $run->signInAccountant();
+            app(VoidBill::class)->handle($bill, 'Entered by mistake');
+            if ($approved) {
+                $run->expectedJournals[BillApproved::SOURCE_TYPE." {$billId} ".VoidBill::EVENT] = 1;
+                $run->counts['approved bills voided']++;
+                $run->counts['opening bills voided'] += $bill->is_opening ? 1 : 0;
+            } else {
+                $run->counts['bills withdrawn']++;
+            }
+        }, [self::PERIOD_CLOSED, 'form|payables.bill.not_voidable', 'form|payables.opening.locked'], null);
+    }
+
+    /**
+     * A supplier's opening bill by the accountant (E2b, P12): up to Nu. 50,000, dated in the old books' last months and
+     * due up to two months later, posted on the switch-over date (1 January 2027) against opening balance equity. Valid
+     * only while January is open. Its form id is fixed when the step is made, so a replay returns the same bill.
+     */
+    private static function openingBill(MoneyProperty $run): Step
+    {
+        $amount = Money::chhetrum($run->rng->getInt(1, 5_000_000));
+        $billDate = CarbonImmutable::parse('2026-09-01')->addDays($run->rng->getInt(0, 121));
+        $dueOn = $billDate->addDays($run->rng->getInt(0, 60));
+        $supplierId = $run->pick($run->suppliers);
+        $id = (string) Str::uuid7();
+
+        return new Step('add an opening bill', "opening bill of {$amount->format()} dated {$billDate->toDateString()}", function () use ($run, $amount, $billDate, $dueOn, $supplierId, $id): void {
+            $run->signInAccountant();
+            $bill = app(RecordOpeningBill::class)->handle($supplierId, null, $billDate, $dueOn, $amount, 'Owed in the old books', $id);
+            $run->bills[$bill->id] = true;
+            $run->expectedJournals[BillApproved::SOURCE_TYPE." {$bill->id} ".BillApproved::EVENT] = 1;
+            $run->counts['opening bills']++;
+        }, ['form|payables.opening.locked'], $run->monthOf(CarbonImmutable::parse('2027-01-01')));
     }
 
     /** One of the run's bills waiting for the principal, or null when none waits. */
