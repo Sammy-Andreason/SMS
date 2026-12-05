@@ -19,7 +19,9 @@ use App\Platform\Money\MoneyCast;
 use App\Platform\Tenancy\BelongsToSchool;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Attributes\Scope;
 use Illuminate\Database\Eloquent\Attributes\UseFactory;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -88,6 +90,24 @@ class JournalDraft extends Model implements Approvable
     public function makers(): array
     {
         return array_values(array_unique(array_filter([$this->created_by_user_id, ...$this->editor_user_ids, $this->updated_by_user_id, $this->submitted_by_user_id], is_string(...))));
+    }
+
+    /**
+     * The drafts waiting for $userId's decision (phase L review m4): submitted, and never one they made, as makers()
+     * counts them: its submitter, its author, its last editor or any of its editors (D34; review m2, re-review I1b,
+     * fix round 4). The one query for the approvals screen and E5's approvals count. Whether $userId may decide at
+     * all (ledger.control.override) is the caller's to ask.
+     *
+     * @param  Builder<self>  $query
+     */
+    #[Scope]
+    protected function awaitingDecisionBy(Builder $query, string $userId): void
+    {
+        $query->where('journal_drafts.status', JournalDraftStatus::Submitted)
+            ->where('journal_drafts.submitted_by_user_id', '!=', $userId)
+            ->where(fn (Builder $mine) => $mine->whereNull('journal_drafts.created_by_user_id')->orWhere('journal_drafts.created_by_user_id', '!=', $userId))
+            ->where(fn (Builder $mine) => $mine->whereNull('journal_drafts.updated_by_user_id')->orWhere('journal_drafts.updated_by_user_id', '!=', $userId))
+            ->whereJsonDoesntContain('journal_drafts.editor_user_ids', $userId);
     }
 
     /** Whether a line is on a control account (receivable, advance, payable). */

@@ -635,3 +635,28 @@ it('keeps an account on a waiting or approved draft from being archived or retyp
     app(ArchiveAccount::class)->handle($repairs);
     expect($repairs->refresh()->archived_at)->not->toBeNull();
 });
+
+it('lists as awaiting a user\'s decision only the waiting drafts they never made (phase L review m4)', function (): void {
+    [$school, $accountant, $principal] = manualBooks();
+    $both = FeeConcessions::userWith($school, Role::Accountant, Role::Principal);
+    ActsInSchool::signedIn($school, $accountant);
+    $pema = new PartyRef(PartyKind::Student, Student::factory()->create()->id);
+    $control = fn (string $description): JournalDraft => ManualJournals::draft([ManualJournals::line('1200', Side::Debit, 50_000, $pema), ManualJournals::line('4290', Side::Credit, 50_000)], override: 'A correction', description: $description);
+
+    $waiting = $control('Waiting');
+    app(SubmitJournalDraft::class)->handle($waiting);
+    $edited = $control('Edited by the colleague');
+    ActsInSchool::signedIn($school, $both);
+    $edited = ManualJournals::draft([ManualJournals::line('1200', Side::Debit, 50_000, $pema), ManualJournals::line('4290', Side::Credit, 50_000)], override: 'A correction', draft: $edited, description: 'Edited by the colleague');
+    ActsInSchool::signedIn($school, $accountant);
+    app(SubmitJournalDraft::class)->handle($edited);
+    $discarded = $control('Discarded');
+    app(SubmitJournalDraft::class)->handle($discarded);
+    app(DiscardJournalDraft::class)->handle($discarded, 'Not needed');
+    $control('Still a draft');
+
+    $awaiting = fn (User $user): array => JournalDraft::query()->awaitingDecisionBy($user->id)->orderBy('description')->pluck('description')->all();
+    expect($awaiting($principal))->toBe(['Edited by the colleague', 'Waiting'])
+        ->and($awaiting($both))->toBe(['Waiting'])
+        ->and($awaiting($accountant))->toBe([]);
+});

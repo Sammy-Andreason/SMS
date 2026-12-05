@@ -6,7 +6,6 @@ namespace App\Modules\Ledger\Livewire\Approvals;
 
 use App\Modules\Ledger\Actions\ApproveJournalDraft;
 use App\Modules\Ledger\Actions\RejectJournalDraft;
-use App\Modules\Ledger\JournalDraftStatus;
 use App\Modules\Ledger\LedgerPermission;
 use App\Modules\Ledger\Models\JournalDraft;
 use App\Modules\Ledger\Models\JournalDraftLine;
@@ -37,19 +36,15 @@ class Journals extends Component
     /** @return Builder<JournalDraft> */
     protected function query(): Builder
     {
-        $query = JournalDraft::query()->where('journal_drafts.status', JournalDraftStatus::Submitted)->with(['lines.account', 'maker']);
+        $query = JournalDraft::query()->with(['lines.account', 'maker']);
         $access = AccessContext::current();
 
         if ($access === null || ! AccessContext::currentCan(LedgerPermission::CONTROL_OVERRIDE)) {
             return $query->whereKey([]);
         }
 
-        // Never one this user made, as JournalDraft::makers(): its submitter, its author, its last editor or any of
-        // its editors (D34; review m2, re-review I1b, fix round 4).
-        return $query->where('journal_drafts.submitted_by_user_id', '!=', $access->userId)
-            ->where(fn (Builder $mine) => $mine->whereNull('journal_drafts.created_by_user_id')->orWhere('journal_drafts.created_by_user_id', '!=', $access->userId))
-            ->where(fn (Builder $mine) => $mine->whereNull('journal_drafts.updated_by_user_id')->orWhere('journal_drafts.updated_by_user_id', '!=', $access->userId))
-            ->whereJsonDoesntContain('journal_drafts.editor_user_ids', $access->userId);
+        // Waiting, and never one this user made (JournalDraft::awaitingDecisionBy, the one rule: review m4).
+        return $query->awaitingDecisionBy($access->userId);
     }
 
     /** @return list<Column> */
