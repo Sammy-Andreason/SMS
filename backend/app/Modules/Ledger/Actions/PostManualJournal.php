@@ -25,7 +25,7 @@ use App\Platform\Tenancy\CurrentSchool;
 /**
  * Posts a manual journal draft (design 3.11, 4.4 P18; D42; plan L3, M10): its lines as entered, as one journal of
  * kind manual, `('ledger.manual', draft id, 'posted')`, on its entry date, through LedgerPoster::postManual (which no
- * other module can reach). Refused: a posted draft (`form|ledger.manual.not_a_draft`); one that may not post yet
+ * other module can reach). Refused: a posted or discarded draft (`form|ledger.manual.not_a_draft`); one that may not post yet
  * (JournalDraft::mayPost(): while the school wants approval, or for a line on a control account, only an approved
  * one; never a submitted or rejected one: `form|ledger.manual.not_approved`); then assertPostable()'s checks (a date
  * after today, `entry_date|ledger.manual.date_future`; before the switch-over, in a month not open, a line on
@@ -59,7 +59,7 @@ final readonly class PostManualJournal
 
         return Transactions::run(function () use ($draft, $access): JournalRef {
             $locked = self::lockDraft($draft);
-            if ($locked->status === JournalDraftStatus::Posted) {
+            if (in_array($locked->status, [JournalDraftStatus::Posted, JournalDraftStatus::Discarded], true)) {
                 throw new FieldError('form', 'ledger.manual.not_a_draft');
             }
             if (! $locked->mayPost($this->settings->bool(JournalDraft::NEEDS_APPROVAL_SETTING))) {

@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Ledger\Actions\ApproveJournalDraft;
 use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Actions\CopyJournalDraft;
+use App\Modules\Ledger\Actions\DiscardJournalDraft;
 use App\Modules\Ledger\Actions\PostManualJournal;
 use App\Modules\Ledger\Actions\RejectJournalDraft;
 use App\Modules\Ledger\Actions\ReverseJournal;
@@ -24,8 +25,10 @@ use App\Modules\Ledger\Models\JournalDraft;
 use App\Modules\Ledger\Models\JournalDraftLine;
 use App\Modules\Ledger\Models\JournalLine;
 use App\Modules\Ledger\Posting\LedgerPoster;
+use App\Modules\Ledger\Support\JournalApprovalsShown;
 use App\Modules\People\Models\Staff;
 use App\Modules\People\Models\Student;
+use App\Platform\Approvals\ApprovalDecision;
 use App\Platform\Approvals\ApprovalRefused;
 use App\Platform\Authorization\Role;
 use App\Platform\Identity\Models\User;
@@ -546,4 +549,58 @@ it('refuses a manual journal dated after today, at submit and at post (phase L r
 
     $plain = ManualJournals::stationery('2027-02-10');
     expect(app(PostManualJournal::class)->handle($plain)->entryDate->toDateString())->toBe('2027-02-10');
+});
+
+it('discards a draft, a waiting one or an approved one with a reason, and a discarded draft is final (phase L review I2b)', function (): void {
+    [$school, $accountant, $principal] = manualBooks();
+    $pema = new PartyRef(PartyKind::Student, Student::factory()->create()->id);
+    $control = fn (): JournalDraft => ManualJournals::draft([ManualJournals::line('1200', Side::Debit, 50_000, $pema), ManualJournals::line('4290', Side::Credit, 50_000)], override: 'A correction');
+
+    // A plain draft nobody wants: a reason is needed, then it is discarded, audited with the reason, and frozen.
+    $plain = ManualJournals::stationery();
+    expect(refusedWith(fn () => app(DiscardJournalDraft::class)->handle($plain, ' ')))->toBe('reason|ledger.manual.discard_reason_required');
+    app(DiscardJournalDraft::class)->handle($plain, 'Entered twice');
+    expect($plain->status)->toBe(JournalDraftStatus::Discarded)
+        ->and($plain->refresh()->status)->toBe(JournalDraftStatus::Discarded)
+        ->and(dbRow("select reason from audit_events where action = 'ledger.journal_draft.discarded' and subject_id = ?", [$plain->id])['reason'])->toBe('Entered twice');
+    expectViolation(fn () => DB::table('journal_drafts')->where('id', $plain->id)->update(['status' => 'draft']), 'journal_drafts_freeze');
+
+    // Nothing more is done with it.
+    expect(refusedWith(fn () => ManualJournals::draft([ManualJournals::line('5120', Side::Debit, 100), ManualJournals::line('1100', Side::Credit, 100)], draft: $plain)))->toBe('form|ledger.manual.not_a_draft')
+        ->and(refusedWith(fn () => app(SubmitJournalDraft::class)->handle($plain)))->toBe('form|ledger.manual.not_a_draft')
+        ->and(refusedWith(fn () => app(PostManualJournal::class)->handle($plain)))->toBe('form|ledger.manual.not_a_draft')
+        ->and(refusedWith(fn () => app(DiscardJournalDraft::class)->handle($plain, 'Again')))->toBe('form|ledger.manual.not_discardable');
+
+    // Its maker takes back one waiting for a decision: it leaves the principal's list.
+    $waiting = $control();
+    app(SubmitJournalDraft::class)->handle($waiting);
+    app(DiscardJournalDraft::class)->handle($waiting, 'Sent too soon');
+    ActsInSchool::signedIn($school, $principal);
+    expect(refusedWith(fn () => app(ApproveJournalDraft::class)->handle($waiting)))->toBe('decision|ledger.manual.not_submitted')
+        ->and(app(JournalApprovalsShown::class)->shows())->toBeFalse();
+
+    // An approved one the accountant decides not to post.
+    ActsInSchool::signedIn($school, $accountant);
+    $approved = $control();
+    app(SubmitJournalDraft::class)->handle($approved);
+    ActsInSchool::signedIn($school, $principal);
+    app(ApproveJournalDraft::class)->handle($approved);
+    expect(fn () => app(DiscardJournalDraft::class)->handle($approved, 'Not mine'))->toThrow(AuthorizationException::class);
+    ActsInSchool::signedIn($school, $accountant);
+    app(DiscardJournalDraft::class)->handle($approved, 'Not needed after all');
+    expect($approved->refresh()->status)->toBe(JournalDraftStatus::Discarded)
+        ->and($approved->decision)->toBe(ApprovalDecision::Approved)
+        ->and(refusedWith(fn () => app(PostManualJournal::class)->handle($approved)))->toBe('form|ledger.manual.not_a_draft')
+        ->and(Journal::query()->count())->toBe(0);
+
+    // A rejected or posted draft is final already.
+    $rejected = $control();
+    app(SubmitJournalDraft::class)->handle($rejected);
+    ActsInSchool::signedIn($school, $principal);
+    app(RejectJournalDraft::class)->handle($rejected, 'No');
+    ActsInSchool::signedIn($school, $accountant);
+    $posted = ManualJournals::stationery();
+    app(PostManualJournal::class)->handle($posted);
+    expect(refusedWith(fn () => app(DiscardJournalDraft::class)->handle($rejected, 'x')))->toBe('form|ledger.manual.not_discardable')
+        ->and(refusedWith(fn () => app(DiscardJournalDraft::class)->handle($posted, 'x')))->toBe('form|ledger.manual.not_discardable');
 });

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Ledger\Livewire\JournalDrafts;
 
 use App\Modules\Ledger\Actions\CopyJournalDraft;
+use App\Modules\Ledger\Actions\DiscardJournalDraft;
 use App\Modules\Ledger\Actions\PostManualJournal;
 use App\Modules\Ledger\Actions\SaveJournalDraft;
 use App\Modules\Ledger\Actions\SubmitJournalDraft;
@@ -27,6 +28,7 @@ use App\Platform\Money\Money;
 use App\Platform\Settings\Settings;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
+use App\Platform\Ui\Forms\AsksToConfirm;
 use App\Platform\Ui\Forms\HandlesFieldErrors;
 use App\Platform\Ui\Forms\RequiresPermission;
 use App\Platform\Ui\PartyLabels;
@@ -44,13 +46,14 @@ use Livewire\Component;
  * is (SaveJournalDraft); Post saves it, then posts it (PostManualJournal) and opens its journal. While the school
  * wants approval, or when a line is on a control account (ruling R1: with the reason for it), the draft is sent to the
  * principal instead (SubmitJournalDraft) and posted once approved. Once it is no longer a draft it is shown read only:
- * waiting, approved (Post), rejected with the principal's reason (Copy to a new draft), or posted (its journal).
- * ledger.journal.post.
+ * waiting, approved (Post), rejected with the principal's reason (Copy to a new draft), posted (its journal) or
+ * discarded. A draft, a waiting or an approved one offers Discard, with a reason (DiscardJournalDraft; phase L review
+ * I2b). ledger.journal.post.
  */
 #[Layout('ui::layouts.school')]
 class Form extends Component
 {
-    use HandlesFieldErrors, RequiresPermission;
+    use AsksToConfirm, HandlesFieldErrors, RequiresPermission;
 
     #[Locked]
     public string $draftId = '';
@@ -175,6 +178,30 @@ class Form extends Component
         }
     }
 
+    /** Opens the Discard dialog for this draft. */
+    public function askDiscard(): void
+    {
+        $this->requirePermission(LedgerPermission::JOURNAL_POST);
+        $draft = $this->current() ?? abort(404);
+        $this->ask('discard', $draft->id);
+    }
+
+    /** The dialog's confirm: discards the draft with the reason typed, and shows it again, read only. */
+    public function confirmDiscard(): void
+    {
+        $this->requirePermission(LedgerPermission::JOURNAL_POST);
+        $draft = $this->asked('discard') === null ? null : $this->current();
+        if ($draft === null) {
+            return;
+        }
+
+        if ($this->attempt(fn () => app(DiscardJournalDraft::class)->handle($draft, $this->reason))) {
+            $this->finishSave(__('ledger.manual.discarded'), 'ledger.manual.edit', ['draft' => $draft->id]);
+        } elseif ($this->refusedField !== 'reason') {
+            $this->closeKeepingErrors();
+        }
+    }
+
     public function render(): View
     {
         $school = app(CurrentSchool::class)->require();
@@ -200,6 +227,7 @@ class Form extends Component
             'totals' => $this->totals(),
             'offerPost' => $status === JournalDraftStatus::Approved || ($status->isEditable() && ! $needsApproval),
             'offerSubmit' => $status->isEditable() && $needsApproval,
+            'offerDiscard' => $draft !== null && $status->isDiscardable(),
             'readLines' => $draft === null || $status->isEditable() ? [] : self::readLines($draft),
             'date' => $draft === null ? '' : LedgerText::day($draft->entry_date),
             'backUrl' => route('ledger.manual', ['school' => $school]),

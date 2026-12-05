@@ -53,7 +53,7 @@ class Index extends Component
                 ->badge(fn (JournalDraft $row): string => match ($row->status) {
                     JournalDraftStatus::Posted, JournalDraftStatus::Approved => 'good',
                     JournalDraftStatus::Draft, JournalDraftStatus::Submitted => 'warn',
-                    JournalDraftStatus::Rejected => 'mute',
+                    JournalDraftStatus::Rejected, JournalDraftStatus::Discarded => 'mute',
                 }),
         ];
     }

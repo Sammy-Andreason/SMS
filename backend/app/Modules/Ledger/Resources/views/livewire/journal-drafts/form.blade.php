@@ -3,10 +3,14 @@
     with its running totals, and, when a line is on a control account ($control) or a reason is saved, the reason for
     the principal; Save draft, and Post (disabled until debits and credits agree) or Send for approval. Once it is no
     longer a draft: its state, its lines read only, and Post (approved), Copy to a new draft (rejected) or the link to
-    its journal (posted).
+    its journal (posted). A draft, a waiting or an approved one offers Discard, with its confirm dialog and reason.
 --}}
 <x-ui::form-page :eyebrow="__('ledger.books.eyebrow')" :title="$title" :back-url="$backUrl" :back-label="__('ledger.manual.back')">
     <x-ui::flash />
+
+    @if ($asking === 'discard')
+        <x-ui::confirm-dialog :message="__('ledger.manual.discard_confirm')" reason danger confirm="confirmDiscard" cancel="stopAsking" :confirm-label="__('ledger.manual.discard')" />
+    @endif
 
     @if ($editable)
         <x-ui::form submit="save" :submit-label="__('ledger.manual.save')">
@@ -100,6 +104,9 @@
             </div>
 
             <x-slot:secondary>
+                @if ($offerDiscard)
+                    <button type="button" class="ui-btn ui-btn-danger" wire:click="askDiscard">{{ __('ledger.manual.discard') }}</button>
+                @endif
                 @if ($offerSubmit)
                     <button type="button" class="ui-btn" wire:click="submit" @disabled(! $totals['balanced'])>{{ __('ledger.manual.submit') }}</button>
                 @endif
@@ -119,6 +126,8 @@
                     <p class="m-0">{{ __('ledger.manual.state.rejected') }}</p>
                     <p class="m-0">{{ __('ledger.manual.state.rejected_reason', ['reason' => $draft?->decision_reason ?? '']) }}</p>
                 </div>
+            @elseif ($status === \App\Modules\Ledger\JournalDraftStatus::Discarded)
+                <p class="ui-note m-0" role="status">{{ __('ledger.manual.state.discarded') }}</p>
             @elseif ($journal !== null)
                 <p class="ui-note ui-note-good m-0" role="status">
                     <a href="{{ route('ledger.journals.show', ['school' => $school, 'journal' => $journal->id]) }}" class="underline">{{ __('ledger.manual.state.posted', ['journal' => $journal->journal_no]) }}</a>
@@ -163,6 +172,9 @@
             @enderror
 
             <div class="flex justify-end gap-2">
+                @if ($offerDiscard)
+                    <button type="button" class="ui-btn ui-btn-danger" wire:click="askDiscard">{{ __('ledger.manual.discard') }}</button>
+                @endif
                 @if ($status === \App\Modules\Ledger\JournalDraftStatus::Rejected)
                     <button type="button" class="ui-btn ui-btn-primary" wire:click="copy">{{ __('ledger.manual.copy') }}</button>
                 @endif

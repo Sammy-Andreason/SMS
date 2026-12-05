@@ -31,7 +31,8 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * CopyJournalDraft), posted as one journal of kind manual (PostManualJournal, P18). While the school wants approval,
  * or when a line is on a control account (ruling R1), it is submitted and decided by the principal first
  * (SubmitJournalDraft, ApproveJournalDraft, RejectJournalDraft; never by its author, any editor or its submitter). Auditable
- * writes `ledger.journal_draft.created`, `.updated`, `.submitted`, `.approved`, `.rejected` and `.posted`;
+ * writes `ledger.journal_draft.created`, `.updated`, `.submitted`, `.approved`, `.rejected`, `.posted` and `.discarded`
+ * (DiscardJournalDraft, with its reason);
  * PostManualJournal writes the design's `ledger.journal.posted` itself.
  *
  * @property string $id
@@ -138,6 +139,7 @@ class JournalDraft extends Model implements Approvable
             JournalDraftStatus::Approved->value => 'approved',
             JournalDraftStatus::Rejected->value => 'rejected',
             JournalDraftStatus::Posted->value => 'posted',
+            JournalDraftStatus::Discarded->value => 'discarded',
         ];
     }
 

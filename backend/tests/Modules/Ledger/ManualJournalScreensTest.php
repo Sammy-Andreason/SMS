@@ -297,3 +297,28 @@ it('sends a draft with a line on a control account to the principal, whose appro
         ->call('askReverse')->set('reason', 'Wrong student')->call('confirmReverse')->assertHasNoErrors();
     expect(Journal::query()->where('kind', JournalKind::Reversal)->count())->toBe(1);
 });
+
+it('discards a draft from its page with a reason, and offers it only while it may be (phase L review I2b)', function (): void {
+    [$a] = twoSchools();
+    feesBooksOf($a);
+    $draft = screenDraft('Entered by mistake');
+
+    // A draft offers Discard; the dialog wants a reason, then the draft is discarded and shown so, read only.
+    $form = Livewire::test(DraftForm::class, ['draft' => $draft])->assertSeeHtml('wire:click="askDiscard"')
+        ->call('askDiscard')->assertSee(__('ledger.manual.discard_confirm'))
+        ->call('confirmDiscard')->assertHasErrors(['reason']);
+    expect($draft->refresh()->status)->toBe(JournalDraftStatus::Draft);
+    $form->set('reason', 'Entered twice')->call('confirmDiscard')->assertHasNoErrors()->assertRedirect(route('ledger.manual.edit', ['school' => $a, 'draft' => $draft->id]));
+    expect($draft->refresh()->status)->toBe(JournalDraftStatus::Discarded);
+    Livewire::test(DraftForm::class, ['draft' => $draft])->assertSee(__('ledger.manual.state.discarded'))
+        ->assertDontSeeHtml('wire:click="askDiscard"')->assertDontSeeHtml('wire:click="post"');
+
+    // The list shows it as discarded, and filters by it.
+    Livewire::test(DraftIndex::class)->assertSee(__('ledger.manual.status.discarded'))
+        ->set('filterValues.status', 'discarded')->assertSee('Entered by mistake');
+
+    // A posted draft offers no Discard.
+    $posted = screenDraft('Posted stationery');
+    app(PostManualJournal::class)->handle($posted);
+    Livewire::test(DraftForm::class, ['draft' => $posted])->assertDontSeeHtml('wire:click="askDiscard"');
+});
