@@ -21,6 +21,7 @@ use App\Modules\Payables\Ledger\PayablesSubledgerChecks;
 use App\Modules\Payables\Queries\BillReads;
 use App\Platform\Database\Transactions;
 use App\Platform\Money\Money;
+use App\Platform\Settings\Actions\SwitchModule;
 use App\Platform\Tenancy\Models\School;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Carbon;
@@ -108,6 +109,25 @@ it('skips the tie in a school that never switched Payables on', function (): voi
     ActsInSchool::as(School::factory()->create());
 
     expect(app(PayablesSubledgerChecks::class)->checks())->toBe([]);
+});
+
+it('still ties a school that switched Payables on and then off (review m2)', function (): void {
+    ChecksBooksAfterEach::leaveUnchecked('the books are made to disagree on purpose');
+    [$school, $accountant] = Bills::books();
+    $druk = Bills::supplier();
+    Bills::submitted($druk, 4_500, 'INV-1');
+    ActsInSchool::signedIn($school, ActsInSchool::setupAdmin($school));
+    app(SwitchModule::class)->handle('payables', false);
+    ActsInSchool::signedIn($school, $accountant);
+
+    expect(app(PayablesSubledgerChecks::class)->checks())->not->toBe([])
+        ->and(payablesFindings())->toBe([]);
+
+    Transactions::run(fn () => app(Poster::class)->post(new PostingRequest(CarbonImmutable::parse('2026-11-12'), 'On the side', 'test.side', (string) Str::uuid7(), 'posted', [
+        new PostingLine(AccountRef::id(LedgerChart::account('5120')->id), Side::Debit, Money::ngultrum(1_000)),
+        new PostingLine(AccountRef::mapping('payables.payable'), Side::Credit, Money::ngultrum(1_000), new PartyRef(PartyKind::Supplier, $druk->id)),
+    ])));
+    expect(payablesFindings())->toHaveCount(1);
 });
 
 it('a bill still in draft warns at the month close', function (): void {

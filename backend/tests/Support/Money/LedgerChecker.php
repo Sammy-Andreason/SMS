@@ -97,7 +97,10 @@ final class LedgerChecker
      * The bills against their journals (E2b), read from the bill rows through SourceJournals::counts(): an approved
      * bill has exactly one `approved` journal; a voided one that was approved (it keeps its entry date) that and its
      * `voided` reversal; any other bill (a draft, one waiting, rejected, or withdrawn before approval) none; and every
-     * `payables.bill` journal has its bill. An opening bill's journal is dated the switch-over date.
+     * `payables.bill` journal has its bill. An opening bill's journal is dated the switch-over date, and its reversal
+     * (ruling I1: on the switch-over date while that month is open, else the day voided) never before it; the harness's
+     * void operation checks each reversal's exact day. E3 extends this to `payables.bill_payment` (every payment its
+     * journals, every journal its payment), as the brief's "every `payables.*` journal its document" asks.
      *
      * @return list<string>
      */
@@ -133,6 +136,11 @@ final class LedgerChecker
         foreach ($opening === [] ? [] : $journals->entryDates(BillApproved::SOURCE_TYPE, $opening, BillApproved::EVENT) as $id => $day) {
             if ($day->toDateString() !== $switchOver) {
                 $problems[] = "Opening bill {$id} is posted on {$day->toDateString()}, not the switch-over date.";
+            }
+        }
+        foreach ($opening === [] ? [] : $journals->entryDates(BillApproved::SOURCE_TYPE, $opening, VoidBill::EVENT) as $id => $day) {
+            if ($day->toDateString() < (string) $switchOver) {
+                $problems[] = "Opening bill {$id}'s void is reversed on {$day->toDateString()}, before the switch-over date.";
             }
         }
 

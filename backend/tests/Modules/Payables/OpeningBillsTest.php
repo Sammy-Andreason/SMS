@@ -3,7 +3,9 @@
 declare(strict_types=1);
 
 use App\Modules\Ledger\Actions\ClosePeriod;
+use App\Modules\Ledger\Contracts\Periods;
 use App\Modules\Ledger\Contracts\PostingKind;
+use App\Modules\Ledger\Contracts\PostingRefused;
 use App\Modules\Ledger\Livewire\OpeningBalances as LedgerOpeningBalances;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\Models\Journal;
@@ -97,10 +99,63 @@ it('an opening bill is refused once the switch-over month is closed', function (
     expect(refusedWith(fn () => openingBill($druk, number: 'OLD-10')))->toBe('form|payables.opening.locked')
         ->and(Bill::query()->count())->toBe(1);
 
-    // Nor is one voided then: the opening balances are settled once their month is closed.
+    // One already recorded is still voided then (ruling I1, design 3.14): its reversal lands on today.
     Bills::principal($school);
-    expect(refusedWith(fn () => app(VoidBill::class)->handle($bill, 'Typed wrong')))->toBe('form|payables.opening.locked')
-        ->and($bill->fresh()?->status)->toBe(BillStatus::Approved);
+    app(VoidBill::class)->handle($bill, 'Paid before the switch-over');
+    expect($bill->fresh()?->status)->toBe(BillStatus::Void)
+        ->and(Journal::query()->where('source_id', $bill->id)->where('source_event', 'voided')->sole()->entry_date->toDateString())->toBe('2026-12-15')
+        ->and(BillReads::owedBySupplier())->toBe([]);
+});
+
+it('a resend of the form of an opening bill since voided is refused, not reported as recorded (review m7)', function (): void {
+    [$school, $accountant] = Bills::books();
+    $druk = Bills::supplier();
+    $id = (string) Str::uuid7();
+    $bill = openingBill($druk, id: $id);
+    Bills::principal($school);
+    app(VoidBill::class)->handle($bill, 'Typed wrong');
+
+    ActsInSchool::signedIn($school, $accountant);
+    expect(refusedWith(fn () => openingBill($druk, id: $id)))->toBe('form|payables.opening.id_voided');
+});
+
+it('a switch-over month closed while the bill is being recorded gives the opening bills\' own refusal (review m8)', function (): void {
+    Bills::books();
+    $druk = Bills::supplier();
+    // The month closes between any question and the lock: the lock itself is refused.
+    $real = app(Periods::class);
+    app()->instance(Periods::class, new class($real) implements Periods
+    {
+        public function __construct(private Periods $real) {}
+
+        public function isOpen(CarbonImmutable $date): bool
+        {
+            return $this->real->isOpen($date);
+        }
+
+        public function earliestOpenDate(): ?CarbonImmutable
+        {
+            return $this->real->earliestOpenDate();
+        }
+
+        public function fiscalYearName(CarbonImmutable $date): string
+        {
+            return $this->real->fiscalYearName($date);
+        }
+
+        public function fiscalYearRange(string $name): ?array
+        {
+            return $this->real->fiscalYearRange($name);
+        }
+
+        public function lockOpen(CarbonImmutable $date): string
+        {
+            throw new PostingRefused('ledger.period_closed', 'entry_date');
+        }
+    });
+
+    expect(refusedWith(fn () => openingBill($druk)))->toBe('form|payables.opening.locked')
+        ->and(Bill::query()->count())->toBe(0);
 });
 
 it('voids an opening bill while the switch-over month is open, on the switch-over date', function (): void {

@@ -117,15 +117,15 @@ it('the threshold decides who may approve', function (): void {
 
     // At or below the limit no approval is needed: the submit Action approves it under the submitter's name.
     // Above it, the document waits for someone holding the permission.
-    expect($guard->needsApproval($atLimit))->toBeFalse()
-        ->and($guard->needsApproval($above))->toBeTrue();
+    expect($guard->needsApproval($atLimit, []))->toBeFalse()
+        ->and($guard->needsApproval($above, []))->toBeTrue();
 
     approverWith($school, Role::Principal);
     expect(Approvals::refusal($above))->toBeNull();
 
     // The limit is the school's setting, read as it is now.
     inSchool($school, fn () => SchoolSetting::query()->create(['key' => Fixtures::VOUCHER_LIMIT, 'value' => 500_000]));
-    expect($guard->needsApproval($atLimit))->toBeTrue();
+    expect($guard->needsApproval($atLimit, []))->toBeTrue();
 });
 
 it('a submitted voucher is still decidable after the limit rises', function (): void {
@@ -136,7 +136,7 @@ it('a submitted voucher is still decidable after the limit rises', function (): 
     // The school raises the limit above the waiting voucher. The threshold is read at submit only: the voucher
     // is still the principal's to approve or reject, never stuck.
     inSchool($school, fn () => SchoolSetting::query()->create(['key' => Fixtures::VOUCHER_LIMIT, 'value' => Money::ngultrum(50_000)->chhetrum]));
-    expect(app(ApprovalGuard::class)->needsApproval($voucher))->toBeFalse();
+    expect(app(ApprovalGuard::class)->needsApproval($voucher, []))->toBeFalse();
 
     approverWith($school, Role::Principal);
     expect(Approvals::refusal($voucher))->toBeNull();
@@ -167,12 +167,12 @@ it('needs approval always when the rule has no threshold, and lets a rule allow 
     $guard = app(ApprovalGuard::class);
 
     $always = $document(new ApprovalRule(Fixtures::VOUCHER_APPROVE));
-    expect($guard->needsApproval($always))->toBeTrue()
+    expect($guard->needsApproval($always, []))->toBeTrue()
         ->and(fn () => $guard->assertMayDecide($always))->toThrow(ApprovalRefused::class, ApprovalRefused::MAKER);
 
     $guard->assertMayDecide($document(new ApprovalRule(Fixtures::VOUCHER_APPROVE, makerMayApprove: true)));
 
     // A threshold rule whose document has no amount is a programming mistake, never "no approval needed".
-    expect(fn () => $guard->needsApproval($document(new ApprovalRule(Fixtures::VOUCHER_APPROVE, Fixtures::VOUCHER_LIMIT))))
+    expect(fn () => $guard->needsApproval($document(new ApprovalRule(Fixtures::VOUCHER_APPROVE, Fixtures::VOUCHER_LIMIT)), []))
         ->toThrow(LogicException::class);
 });

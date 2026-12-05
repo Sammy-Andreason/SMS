@@ -187,7 +187,7 @@ function assertApprovalRules(string $class, Factory $factory): string
         $setLimit($amount->minus(Money::chhetrum(1)));
     }
 
-    expect(app(ApprovalGuard::class)->needsApproval($document))->toBeTrue();
+    expect(app(ApprovalGuard::class)->needsApproval($document, []))->toBeTrue();
 
     // Maker: refused even holding every role that grants the permission, and every other role.
     decideAs($maker, Role::cases());
@@ -206,7 +206,7 @@ function assertApprovalRules(string $class, Factory $factory): string
         assert($amount instanceof Money);
         $setLimit($amount);
         // At the limit it would need no approval when submitted now; one already waiting stays decidable.
-        expect(app(ApprovalGuard::class)->needsApproval($document))->toBeFalse()
+        expect(app(ApprovalGuard::class)->needsApproval($document, []))->toBeFalse()
             ->and(Approvals::refusal($document))->toBeNull();
     }
 

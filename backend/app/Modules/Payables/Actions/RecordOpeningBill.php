@@ -4,9 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Payables\Actions;
 
-use App\Modules\Ledger\Contracts\BooksSetup;
 use App\Modules\Ledger\Contracts\ChartAccounts;
-use App\Modules\Ledger\Contracts\Periods;
 use App\Modules\Ledger\Contracts\Poster;
 use App\Modules\Payables\Actions\Concerns\DecidesBills;
 use App\Modules\Payables\BillStatus;
@@ -14,6 +12,7 @@ use App\Modules\Payables\Models\Bill;
 use App\Modules\Payables\Models\Supplier;
 use App\Modules\Payables\PayablesPermission;
 use App\Modules\Payables\Posting\OpeningBill;
+use App\Modules\Payables\Support\OpeningBillsLock;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Database\Transactions;
 use App\Platform\Http\FieldError;
@@ -39,10 +38,12 @@ use InvalidArgumentException;
  * bill date on or after the switch-over date (`bill_date|payables.opening.date_not_before`), a due date before it
  * (`due_on|payables.bill.due_before_bill`), the supplier's number on another bill of theirs that stands
  * (DuplicateBillNumber), and no Opening balance equity mapped (`form|payables.opening.no_equity`). $id is the form's
- * own id: sent again with the same details it returns the bill recorded; with others, `form|payables.opening.id_taken`.
+ * own id: sent again with the same details it returns the bill recorded; with others, `form|payables.opening.id_taken`;
+ * once that bill is void, `form|payables.opening.id_voided` (review m7: never "recorded" for a void bill).
  * payables.bill.manage. Auditable writes `payables.bill.created` and `payables.bill.approved`, by the recorder.
  *
- * Locks (plan lock order): the supplier FOR UPDATE, the switch-over month, then the Poster's.
+ * Locks (plan lock order): the supplier FOR UPDATE, the switch-over month (OpeningBillsLock::lockOpen, taken before
+ * the other checks so a close that gets there first is `form|payables.opening.locked`, review m8), then the Poster's.
  */
 final readonly class RecordOpeningBill
 {
@@ -50,8 +51,7 @@ final readonly class RecordOpeningBill
 
     public function __construct(
         private CurrentSchool $current,
-        private BooksSetup $books,
-        private Periods $periods,
+        private OpeningBillsLock $lock,
         private ChartAccounts $chart,
         private Poster $poster,
     ) {}
@@ -78,13 +78,14 @@ final readonly class RecordOpeningBill
 
             $sent = $id === null ? null : Bill::query()->find($id);
             if ($sent !== null) {
+                if ($sent->status === BillStatus::Void) {
+                    throw new FieldError('form', 'payables.opening.id_voided');
+                }
+
                 return self::sameAs($sent, $supplier->id, $number, $billDate, $dueOn, $amount, $description) ? $sent : throw new FieldError('form', 'payables.opening.id_taken');
             }
 
-            $switchOver = $this->books->switchOverDate() ?? throw new FieldError('form', 'ledger.books.not_set_up');
-            if (! $this->periods->isOpen($switchOver)) {
-                throw new FieldError('form', 'payables.opening.locked');
-            }
+            $switchOver = $this->lock->lockOpen();
             if ($billDate->toDateString() >= $switchOver->toDateString()) {
                 throw new FieldError('bill_date', 'payables.opening.date_not_before');
             }
@@ -96,7 +97,6 @@ final readonly class RecordOpeningBill
             }
             self::assertNumberFree($supplier->id, $number, null);
             $equity = $this->chart->idForMapping(ChartAccounts::OPENING_EQUITY) ?? throw new FieldError('form', 'payables.opening.no_equity');
-            $this->periods->lockOpen($switchOver);
 
             $bill = new Bill([
                 'supplier_id' => $supplier->id,

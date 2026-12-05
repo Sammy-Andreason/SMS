@@ -67,6 +67,7 @@ use App\Modules\Ledger\Actions\ReopenPeriod;
 use App\Modules\Ledger\Actions\ReverseJournal;
 use App\Modules\Ledger\Actions\SaveJournalDraft;
 use App\Modules\Ledger\Actions\SaveOpeningFigures;
+use App\Modules\Ledger\Contracts\Periods;
 use App\Modules\Ledger\Contracts\Side;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\Models\Journal;
@@ -1172,14 +1173,14 @@ final class Operations
 
     /**
      * One of the run's bills voided (E2b), with a reason: an approved one (an opening bill too) by the principal, none
-     * of its makers, its journal reversed under `voided` (on its day while that month is open, else today; an opening
-     * bill's only while January is open); one waiting for the principal withdrawn by the accountant who made it,
-     * posting nothing. None while no bill is approved or waiting. Void already (a replay) is a valid refusal, and so is
-     * a closed month for today too.
+     * of its makers, its journal reversed under `voided`, on its day while that month is open, else today (ruling I1:
+     * an opening bill's too), checked here; a draft or one waiting withdrawn by the accountant who made it, posting
+     * nothing (review m3). None while no bill is approved, waiting or a draft. Void already (a replay) is a valid
+     * refusal, and so is a closed month for today too.
      */
     private static function voidBill(MoneyProperty $run): ?Step
     {
-        $open = array_values(Bill::query()->whereKey(array_keys($run->bills))->whereIn('status', [BillStatus::Approved, BillStatus::Submitted])->orderBy('id')->get(['id'])->map(fn (Bill $bill): string => $bill->id)->all());
+        $open = array_values(Bill::query()->whereKey(array_keys($run->bills))->whereIn('status', [BillStatus::Approved, BillStatus::Submitted, BillStatus::Draft])->orderBy('id')->get(['id'])->map(fn (Bill $bill): string => $bill->id)->all());
         if ($open === []) {
             return null;
         }
@@ -1189,8 +1190,15 @@ final class Operations
             $bill = Bill::query()->findOrFail($billId);
             $approved = $bill->status === BillStatus::Approved;
             $approved ? $run->signInPrincipal() : $run->signInAccountant();
+            // Design 3.14: the reversal lands on the journal's day while its month is open, else on today.
+            $original = $bill->entry_date;
+            $expected = $original !== null && app(Periods::class)->isOpen($original) ? $original->toDateString() : app(SchoolClock::class)->today()->toDateString();
             app(VoidBill::class)->handle($bill, 'Entered by mistake');
             if ($approved) {
+                $on = Journal::query()->where('source_type', BillApproved::SOURCE_TYPE)->where('source_id', $billId)->where('source_event', VoidBill::EVENT)->sole()->entry_date->toDateString();
+                if ($on !== $expected) {
+                    throw new LogicException("Bill {$billId}'s void was reversed on {$on}, not {$expected}.");
+                }
                 $run->expectedJournals[BillApproved::SOURCE_TYPE." {$billId} ".VoidBill::EVENT] = 1;
                 $run->counts['approved bills voided']++;
                 $run->counts['opening bills voided'] += $bill->is_opening ? 1 : 0;
@@ -1219,7 +1227,7 @@ final class Operations
             $run->bills[$bill->id] = true;
             $run->expectedJournals[BillApproved::SOURCE_TYPE." {$bill->id} ".BillApproved::EVENT] = 1;
             $run->counts['opening bills']++;
-        }, ['form|payables.opening.locked'], $run->monthOf(CarbonImmutable::parse('2027-01-01')));
+        }, ['form|payables.opening.locked', 'form|payables.opening.id_voided'], $run->monthOf(CarbonImmutable::parse('2027-01-01')));
     }
 
     /** One of the run's bills waiting for the principal, or null when none waits. */

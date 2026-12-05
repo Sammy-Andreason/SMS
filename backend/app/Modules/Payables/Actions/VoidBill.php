@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Payables\Actions;
 
-use App\Modules\Ledger\Contracts\BooksSetup;
+use App\Modules\Ledger\Contracts\JournalRef;
 use App\Modules\Ledger\Contracts\Periods;
 use App\Modules\Ledger\Contracts\Poster;
 use App\Modules\Payables\Actions\Concerns\LocksBills;
@@ -24,13 +24,13 @@ use Illuminate\Auth\Access\AuthorizationException;
 use LogicException;
 
 /**
- * Voids a supplier's bill, with a reason (design 3.14; plan E2b, A4). Who, by what the bill is when it is locked:
- * - approved (posted): a holder of payables.bill.approve who is none of its makers (Bill::makers(): its author, every
- *   editor, its submitter; `decision|approvals.refused.maker`), since a void moves money as an approval does. Its P11
- *   (or P12) journal is reversed under `voided`, dated the journal's day while its month is open, else today
- *   (design 3.14, as VoidPayment); today's month closed too is `entry_date|ledger.period_closed`. An opening bill is
- *   voided only while the switch-over month is open, on the switch-over date (`form|payables.opening.locked`
- *   otherwise), as the ledger's own opening journal is reversed (ReverseJournal).
+ * Voids a supplier's bill, with a reason (design 3.14; plan E2b, A4). Who, by what the bill is when it is locked
+ * (decide(), the one rule, which allows() asks too):
+ * - approved (posted; an opening bill too): a holder of payables.bill.approve who is none of its makers
+ *   (Bill::makers(): its author, every editor, its submitter; `decision|approvals.refused.maker`), since a void moves
+ *   money as an approval does. Its P11 (or P12) journal is reversed under `voided`, dated the journal's day while its
+ *   month is open, else today (design 3.14, A4, as VoidPayment; for an opening bill once the switch-over month is
+ *   closed too, ruling I1); today's month closed too is `entry_date|ledger.period_closed`.
  * - waiting for the principal, or a draft (nothing posted): withdrawn by one of its own makers holding
  *   payables.bill.manage (`form|payables.bill.not_your_bill` for anyone else); nothing posts.
  * - rejected or void already: never (`form|payables.bill.not_voidable`).
@@ -47,28 +47,25 @@ final readonly class VoidBill
     /** The source event of a void's reversal. */
     public const string EVENT = 'voided';
 
-    public function __construct(
-        private CurrentSchool $current,
-        private SchoolClock $clock,
-        private Periods $periods,
-        private Poster $poster,
-        private BooksSetup $books,
-    ) {}
+    public function __construct(private CurrentSchool $current, private SchoolClock $clock, private Periods $periods, private Poster $poster) {}
 
-    /** Whether the signed-in user may void $bill as it stands now: the bill page asks before it offers Void. */
+    /**
+     * Whether the signed-in user may void $bill as it stands now, and it would go through (review m4): decide() lets
+     * them, and an approved bill's reversal has an open month to land in. The bill page asks before it offers Void.
+     */
     public function allows(Bill $bill): bool
     {
         $access = AccessContext::current();
         if ($access === null) {
             return false;
         }
-        $maker = in_array($access->userId, $bill->makers(), true);
+        try {
+            $reverses = self::decide($bill, $access);
+        } catch (FieldError|AuthorizationException) {
+            return false;
+        }
 
-        return match ($bill->status) {
-            BillStatus::Approved => $access->can(PayablesPermission::BILL_APPROVE) && ! $maker,
-            BillStatus::Draft, BillStatus::Submitted => $access->can(PayablesPermission::BILL_MANAGE) && $maker,
-            BillStatus::Rejected, BillStatus::Void => false,
-        };
+        return ! $reverses || $this->periods->isOpen($this->reversal($bill)[1]);
     }
 
     public function handle(Bill $bill, ?string $reason): Bill
@@ -79,29 +76,10 @@ final readonly class VoidBill
 
         return Transactions::run(function () use ($bill, $access, $reason): Bill {
             $locked = self::lockBill($bill);
-            $maker = in_array($access->userId, $locked->makers(), true);
-
-            switch ($locked->status) {
-                case BillStatus::Approved:
-                    if (! $access->can(PayablesPermission::BILL_APPROVE)) {
-                        throw new AuthorizationException;
-                    }
-                    if ($maker) {
-                        throw new ApprovalRefused(ApprovalRefused::MAKER);
-                    }
-                    $this->reverse($locked, $reason);
-                    break;
-                case BillStatus::Draft:
-                case BillStatus::Submitted:
-                    if (! $access->can(PayablesPermission::BILL_MANAGE)) {
-                        throw new AuthorizationException;
-                    }
-                    if (! $maker) {
-                        throw new FieldError('form', 'payables.bill.not_your_bill');
-                    }
-                    break;
-                default:
-                    throw new FieldError('form', 'payables.bill.not_voidable');
+            if (self::decide($locked, $access)) {
+                [$journal, $on] = $this->reversal($locked);
+                $this->periods->lockOpen($on);
+                $this->poster->reverse($journal, $on, $reason, self::EVENT);
             }
 
             $locked->forceFill([
@@ -117,26 +95,52 @@ final readonly class VoidBill
     }
 
     /**
-     * Reverses $locked's approval journal (step 6, then 8): on its day while that month is open, else today; an opening
-     * bill's only while the switch-over month is open.
+     * Whether $access may void $bill as it stands, and how: true for a void that reverses its journal (an approved
+     * bill), false for a withdrawal that posts nothing (a draft, or one waiting); refused otherwise.
+     *
+     * @throws FieldError|AuthorizationException
      */
-    private function reverse(Bill $locked, string $reason): void
+    private static function decide(Bill $bill, AccessContext $access): bool
     {
-        $journal = $this->poster->posted(BillApproved::SOURCE_TYPE, $locked->id, BillApproved::EVENT)
-            ?? throw new LogicException("The journal of payables.bill {$locked->id} approved is missing.");
+        $maker = in_array($access->userId, $bill->makers(), true);
+
+        switch ($bill->status) {
+            case BillStatus::Approved:
+                if (! $access->can(PayablesPermission::BILL_APPROVE)) {
+                    throw new AuthorizationException;
+                }
+                if ($maker) {
+                    throw new ApprovalRefused(ApprovalRefused::MAKER);
+                }
+
+                return true;
+            case BillStatus::Draft:
+            case BillStatus::Submitted:
+                if (! $access->can(PayablesPermission::BILL_MANAGE)) {
+                    throw new AuthorizationException;
+                }
+                if (! $maker) {
+                    throw new FieldError('form', 'payables.bill.not_your_bill');
+                }
+
+                return false;
+            default:
+                throw new FieldError('form', 'payables.bill.not_voidable');
+        }
+    }
+
+    /**
+     * $bill's approval journal and the day its reversal lands: the journal's day while its month is open, else the
+     * school's today (design 3.14).
+     *
+     * @return array{JournalRef, CarbonImmutable}
+     */
+    private function reversal(Bill $bill): array
+    {
+        $journal = $this->poster->posted(BillApproved::SOURCE_TYPE, $bill->id, BillApproved::EVENT)
+            ?? throw new LogicException("The journal of payables.bill {$bill->id} approved is missing.");
         $original = CarbonImmutable::parse($journal->entryDate->toDateString());
 
-        if ($locked->is_opening) {
-            $switchOver = $this->books->switchOverDate();
-            if ($switchOver === null || ! $this->periods->isOpen($switchOver)) {
-                throw new FieldError('form', 'payables.opening.locked');
-            }
-            $on = $original;
-        } else {
-            $on = $this->periods->isOpen($original) ? $original : CarbonImmutable::parse($this->clock->today()->toDateString());
-        }
-
-        $this->periods->lockOpen($on);
-        $this->poster->reverse($journal, $on, $reason, self::EVENT);
+        return [$journal, $this->periods->isOpen($original) ? $original : CarbonImmutable::parse($this->clock->today()->toDateString())];
     }
 }

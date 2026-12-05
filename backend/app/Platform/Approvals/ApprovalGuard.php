@@ -49,7 +49,7 @@ final readonly class ApprovalGuard
      *
      * @param  list<string>  $makers
      */
-    public function needsApproval(Approvable $document, array $makers = []): bool
+    public function needsApproval(Approvable $document, array $makers): bool
     {
         $setting = $document->approvalRule()->thresholdSetting;
 

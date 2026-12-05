@@ -7,6 +7,7 @@ namespace App\Modules\Payables\Actions;
 use App\Modules\Ledger\Contracts\JournalRef;
 use App\Modules\Ledger\Contracts\Poster;
 use App\Modules\Payables\Actions\Concerns\DecidesBills;
+use App\Modules\Payables\BillStatus;
 use App\Modules\Payables\Models\Bill;
 use App\Modules\Payables\Models\BillLine;
 use App\Modules\Payables\Posting\BillApproved;
@@ -15,6 +16,7 @@ use App\Platform\Authorization\AccessContext;
 use App\Platform\Database\Transactions;
 use App\Platform\Tenancy\CurrentSchool;
 use Carbon\CarbonImmutable;
+use LogicException;
 
 /**
  * Approves a bill waiting above the school's limit (design 6.3; D37, D40; plan E2a): by a holder of
@@ -51,6 +53,9 @@ final readonly class ApproveBill
      */
     public static function post(Poster $poster, Bill $approved, CarbonImmutable $entryDate): JournalRef
     {
+        if ($approved->status !== BillStatus::Approved) {
+            throw new LogicException("Bill {$approved->id} is {$approved->status->value}: only an approved bill posts P11.");
+        }
         $lines = array_values($approved->lines->map(fn (BillLine $line): array => ['account_id' => $line->expense_account_id, 'amount' => $line->amount])->all());
         $description = $approved->supplier_bill_no === null
             ? (string) __('payables.bill.journal', ['supplier' => $approved->supplier->name, 'description' => $approved->description])

@@ -1114,7 +1114,8 @@ final class ArchitectureRules
      * The accounting feature modules (Payables, and Banking after it) reach the rest of the system only through
      * Platform\ and Ledger\Contracts\ (accounting plan, Global Constraints: they never import each other, Fees, People
      * or School, and meet only in the ledger). Every reference from $files (the module's own, under $module) into
-     * another module's namespace that is not Ledger\Contracts\, string literals included.
+     * another module's namespace that is not Ledger\Contracts\, string literals included. The module's own
+     * Database\Factories may name the ledger's factories (not its models), as moduleImports lets any module's.
      *
      * @param  list<SourceFile>  $files
      * @return list<string>
@@ -1127,7 +1128,13 @@ final class ArchitectureRules
         $problems = [];
 
         foreach ($files as $file) {
+            // A factory makes the ledger rows its own rows point at through the ledger's own factory (as moduleImports
+            // lets every module's factories), never its model.
+            $factory = str_contains($file->path, '/Modules/'.$module.'/Database/Factories/');
             foreach ($file->references() as $reference) {
+                if ($factory && str_starts_with($reference['name'], 'App\\Modules\\Ledger\\Database\\Factories\\')) {
+                    continue;
+                }
                 if ($outside($reference['name'])) {
                     $problems[] = "{$file->path}:{$reference['line']} uses [{$reference['name']}]";
                 }

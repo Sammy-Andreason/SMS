@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Ledger\Actions\ArchiveAccount;
 use App\Modules\Ledger\Actions\ClosePeriod;
+use App\Modules\Ledger\Contracts\Poster;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\Models\Journal;
 use App\Modules\Ledger\Models\JournalLine;
@@ -69,6 +70,14 @@ function billJournalLines(Bill $bill): array
         $codes[$line->account_id] ?? '', $line->debit_amount->format(), $line->credit_amount->format(), $line->party_id,
     ])->all());
 }
+
+it('posts P11 only for a bill that is approved (E2a re-review)', function (): void {
+    Bills::books();
+    $waiting = Bills::submitted(Bills::supplier(), 40_000);
+
+    expect(fn () => DB::transaction(fn () => ApproveBill::post(app(Poster::class), $waiting, CarbonImmutable::parse('2026-11-10'))))->toThrow(LogicException::class)
+        ->and(Journal::query()->where('source_id', $waiting->id)->count())->toBe(0);
+});
 
 it('a bill at the limit is approved on submit', function (): void {
     [$school, $accountant] = Bills::books();
@@ -255,9 +264,12 @@ it('archives a supplier only while none of their bills is open or owed (ruling m
     [$school, $accountant] = Bills::books();
     $druk = Bills::supplier();
 
-    // A draft holds the supplier, and so does a bill approved and not yet paid.
+    // A draft holds the supplier, so does one waiting for the principal, and so does a bill approved and not yet paid.
     $draft = Bills::draft($druk);
     expect(refusedWith(fn () => app(ArchiveSupplier::class)->handle($druk)))->toBe('archived|payables.supplier.has_open_bills');
+    $mason = Bills::supplier('Mason Supplies');
+    Bills::submitted($mason, 40_000, 'INV-9');
+    expect(refusedWith(fn () => app(ArchiveSupplier::class)->handle($mason)))->toBe('archived|payables.supplier.has_open_bills');
     app(SubmitBill::class)->handle($draft);
     expect($draft->status)->toBe(BillStatus::Approved)
         ->and(refusedWith(fn () => app(ArchiveSupplier::class)->handle($druk)))->toBe('archived|payables.supplier.has_open_bills');

@@ -134,7 +134,9 @@ it('a maker withdraws their own bill while it waits, posting nothing; nobody els
 
     // Another accountant made none of it; the principal decides a waiting bill, never withdraws it.
     ActsInSchool::signedIn($school, ActsInSchool::userWithRole($school, Role::Accountant));
-    expect(refusedWith(fn () => app(VoidBill::class)->handle($waiting, 'Not mine')))->toBe('form|payables.bill.not_your_bill');
+    expect(refusedWith(fn () => app(VoidBill::class)->handle($waiting, 'Not mine')))->toBe('form|payables.bill.not_your_bill')
+        ->and(refusedWith(fn () => app(VoidBill::class)->handle($draft, 'Not mine')))->toBe('form|payables.bill.not_your_bill')
+        ->and(app(VoidBill::class)->allows($draft))->toBeFalse();
     Bills::principal($school);
     expect(fn () => app(VoidBill::class)->handle($waiting, 'Withdrawn'))->toThrow(AuthorizationException::class);
 
@@ -179,7 +181,10 @@ it('a void of a bill whose month is closed is reversed on today, and refused whe
     app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2026-12-01')->sole());
     Bills::principal($school);
     expect(refusedWith(fn () => app(VoidBill::class)->handle($other, 'Wrong')))->toBe('entry_date|ledger.period_closed')
-        ->and($other->fresh()?->status)->toBe(BillStatus::Approved);
+        ->and($other->fresh()?->status)->toBe(BillStatus::Approved)
+        // So the page does not offer it (review m4).
+        ->and(app(VoidBill::class)->allows($other))->toBeFalse();
+    Livewire::test(BillShow::class, ['bill' => $other])->assertDontSee(__('payables.bills.void'));
 });
 
 it('the database lets a waiting or approved bill be voided with its void details, and then holds it', function (): void {
@@ -194,6 +199,10 @@ it('the database lets a waiting or approved bill be voided with its void details
     expectViolation(fn () => DB::table('bills')->where('id', $approved->id)->update(['status' => 'void']), 'bills_void_complete');
     DB::table('bills')->where('id', $approved->id)->update($void($approved));
     DB::table('bills')->where('id', $waiting->id)->update($void($waiting));
+
+    // A bill not approved never moves to void carrying an approval (review m6).
+    $draft = Bills::draft($druk, number: 'INV-3');
+    expectViolation(fn () => DB::table('bills')->where('id', $draft->id)->update([...$void($approved), 'decision' => 'approved', 'decided_by_user_id' => $approved->submitted_by_user_id, 'decided_at' => now(), 'entry_date' => '2026-11-10']), 'bills_void_keeps_decision');
 
     // A void bill keeps what it says, and does not come back.
     expectViolation(fn () => DB::table('bills')->where('id', $approved->id)->update(['void_reason' => 'Other']), 'bills_freeze');

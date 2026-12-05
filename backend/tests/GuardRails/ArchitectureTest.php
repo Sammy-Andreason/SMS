@@ -851,9 +851,15 @@ it('Payables reaches only Platform and the ledger\'s contracts', function (): vo
 it('catches Payables reaching past the ledger\'s contracts (canary)', function (): void {
     expect(ArchitectureRules::reachesOnlyLedgerContracts([
         SourceFile::snippet('app/Modules/Payables/Actions/X.php', 'namespace App\Modules\Payables\Actions; use App\Modules\Ledger\Models\LedgerAccount; use App\Modules\Ledger\Contracts\Poster; use App\Modules\Payables\Models\Supplier; class X { function f() { return app(\'App\\Modules\\Fees\\Models\\FeeHead\'); } }'),
+        // The ledger's factory: a Payables factory may name it, nothing else of Payables may.
+        SourceFile::snippet('app/Modules/Payables/Database/Factories/YFactory.php', 'namespace App\Modules\Payables\Database\Factories; use App\Modules\Ledger\Database\Factories\LedgerAccountFactory; class YFactory { function f() { return LedgerAccountFactory::new(); } }'),
+        SourceFile::snippet('app/Modules/Payables/Actions/Z.php', 'namespace App\Modules\Payables\Actions; use App\Modules\Ledger\Database\Factories\LedgerAccountFactory; class Z { function f() { return LedgerAccountFactory::new(); } }'),
     ], 'Payables'))->toBe([
         'app/Modules/Payables/Actions/X.php:1 uses [App\Modules\Ledger\Models\LedgerAccount]',
         'app/Modules/Payables/Actions/X.php names [App\Modules\Fees\Models\FeeHead]',
+        // Named twice on its line: imported, then called.
+        'app/Modules/Payables/Actions/Z.php:1 uses [App\Modules\Ledger\Database\Factories\LedgerAccountFactory]',
+        'app/Modules/Payables/Actions/Z.php:1 uses [App\Modules\Ledger\Database\Factories\LedgerAccountFactory]',
     ]);
 });
 

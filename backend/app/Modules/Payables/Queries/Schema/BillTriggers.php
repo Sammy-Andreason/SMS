@@ -44,8 +44,9 @@ final class BillTriggers
 
     /**
      * Before a bill changes: not if it was rejected (plan M8: a rejected bill is final, corrected by a copy). The freeze
-     * trigger would let a rejected row exit to `void` with its void details; only an approved bill is ever voided (E2b),
-     * so this refuses every update of a rejected bill, its void columns included.
+     * trigger would let a rejected row exit to `void` with its void details; a rejected bill is never voided (E2b voids
+     * an approved bill, and withdraws a draft or one waiting), so this refuses every update of a rejected bill, its void
+     * columns included.
      */
     public static function rejectedFinal(): void
     {
@@ -148,6 +149,29 @@ final class BillTriggers
                 '.Triggers::checks([[
             'new.is_opening is distinct from old.is_opening',
             self::OPENING_FIXED.': a bill is an opening bill or not from the day it is written',
+        ]]).'
+                return new;
+            end');
+    }
+
+    /** The guard of a bill's decision on its way to void, and the name its refusal carries. */
+    public const string VOID_KEEPS_DECISION = 'bills_void_keeps_decision';
+
+    /**
+     * Before a bill changes: a move to `void` leaves its decision as it was (review m6). An approved bill keeps its
+     * approval (bills_decided holds it anyway); a draft or a bill waiting is withdrawn with no decision and no entry
+     * date, so nothing can pass for "approved, then voided" without having been approved (and posted) first.
+     */
+    public static function voidKeepsDecision(): void
+    {
+        $void = BillStatus::Void->value;
+        $decision = ['decision', 'decided_by_user_id', 'decided_at', 'decision_reason', 'entry_date'];
+        $row = fn (string $side): string => '('.implode(', ', array_map(fn (string $column): string => "{$side}.{$column}", $decision)).')';
+
+        Triggers::install('bills', self::VOID_KEEPS_DECISION, 'before update', 'begin
+                '.Triggers::checks([[
+            "new.status = '{$void}' and old.status is distinct from '{$void}' and {$row('new')} is distinct from {$row('old')}",
+            self::VOID_KEEPS_DECISION.': a bill goes to void with its decision as it was',
         ]]).'
                 return new;
             end');

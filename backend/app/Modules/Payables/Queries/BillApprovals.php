@@ -11,7 +11,7 @@ use Illuminate\Database\Eloquent\Builder;
 
 /**
  * The bills waiting for the signed-in user's decision (design 6.3; plan E2a): submitted above the approval limit and
- * never one they submitted (Bill::awaitingDecisionBy, the one rule), and none at all without payables.bill.approve. The
+ * never one they made (Bill::awaitingDecisionBy, the one rule), and none at all without payables.bill.approve. The
  * approvals screen lists them; E5's approvals inbox counts them.
  */
 final class BillApprovals
