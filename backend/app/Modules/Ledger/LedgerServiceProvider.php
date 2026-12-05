@@ -22,6 +22,7 @@ use App\Modules\Ledger\Models\LedgerAccount;
 use App\Modules\Ledger\Models\OpeningEntry;
 use App\Modules\Ledger\Models\OpeningFigure;
 use App\Modules\Ledger\Posting\LedgerPoster;
+use App\Modules\Ledger\Support\DraftAccountUsage;
 use App\Modules\Ledger\Support\JournalAccountUsage;
 use App\Modules\Ledger\Support\LedgerAccountTotals;
 use App\Modules\Ledger\Support\LedgerBooksSetup;
@@ -51,8 +52,9 @@ class LedgerServiceProvider extends ServiceProvider
         $this->app->bind(AccountTotals::class, LedgerAccountTotals::class);
         // Whether Books setup is done; feature modules that need the ledger ask it in their readiness.
         $this->app->bind(BooksSetup::class, LedgerBooksSetup::class);
-        // An account with posted lines is in use, as a fee head's account is (ArchiveAccount asks every tagged usage).
-        $this->app->tag([JournalAccountUsage::class], ChartAccounts::USAGE_TAG);
+        // An account with posted lines is in use, as a fee head's account is (ArchiveAccount asks every tagged usage);
+        // so is one on a manual journal waiting for, or holding, the principal's approval (phase L review I2c).
+        $this->app->tag([JournalAccountUsage::class, DraftAccountUsage::class], ChartAccounts::USAGE_TAG);
 
         $this->commands([VerifyLedger::class, ResetBooksSetupCommand::class]);
     }

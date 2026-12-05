@@ -3,14 +3,17 @@
 declare(strict_types=1);
 
 use App\Modules\Ledger\Actions\ApproveJournalDraft;
+use App\Modules\Ledger\Actions\ArchiveAccount;
 use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Actions\CopyJournalDraft;
 use App\Modules\Ledger\Actions\DiscardJournalDraft;
 use App\Modules\Ledger\Actions\PostManualJournal;
 use App\Modules\Ledger\Actions\RejectJournalDraft;
 use App\Modules\Ledger\Actions\ReverseJournal;
+use App\Modules\Ledger\Actions\SaveAccount;
 use App\Modules\Ledger\Actions\SubmitJournalDraft;
 use App\Modules\Ledger\Contracts\AccountRef;
+use App\Modules\Ledger\Contracts\AccountType;
 use App\Modules\Ledger\Contracts\PartyKind;
 use App\Modules\Ledger\Contracts\PartyRef;
 use App\Modules\Ledger\Contracts\PostingLine;
@@ -25,6 +28,7 @@ use App\Modules\Ledger\Models\JournalDraft;
 use App\Modules\Ledger\Models\JournalDraftLine;
 use App\Modules\Ledger\Models\JournalLine;
 use App\Modules\Ledger\Posting\LedgerPoster;
+use App\Modules\Ledger\Support\AccountInUse;
 use App\Modules\Ledger\Support\JournalApprovalsShown;
 use App\Modules\People\Models\Staff;
 use App\Modules\People\Models\Student;
@@ -603,4 +607,31 @@ it('discards a draft, a waiting one or an approved one with a reason, and a disc
     app(PostManualJournal::class)->handle($posted);
     expect(refusedWith(fn () => app(DiscardJournalDraft::class)->handle($rejected, 'x')))->toBe('form|ledger.manual.not_discardable')
         ->and(refusedWith(fn () => app(DiscardJournalDraft::class)->handle($posted, 'x')))->toBe('form|ledger.manual.not_discardable');
+});
+
+it('keeps an account on a waiting or approved draft from being archived or retyped (phase L review I2c)', function (): void {
+    [$school, $accountant, $principal] = manualBooks();
+    $stationery = LedgerChart::account('5120');
+    $repairs = app(SaveAccount::class)->handle(null, '5199', 'Repairs', AccountType::Expense, $stationery->parent_id, true, null);
+    $draft = ManualJournals::draft([ManualJournals::line('5199', Side::Debit, 50_000), ManualJournals::line('1100', Side::Credit, 50_000)]);
+
+    // A plain draft holds nothing: its account may still change (the draft is then refused when it posts).
+    expect(app(AccountInUse::class)->check($repairs->id))->toBeFalse();
+
+    // Once it waits for the principal, and once approved, the account stays as the principal saw it.
+    ActsInSchool::signedIn($school, $principal);
+    app(SaveSetting::class)->handle(JournalDraft::NEEDS_APPROVAL_SETTING, true);
+    ActsInSchool::signedIn($school, $accountant);
+    app(SubmitJournalDraft::class)->handle($draft);
+    expect(refusedWith(fn () => app(ArchiveAccount::class)->handle($repairs)))->toBe('account|ledger.account.in_use')
+        ->and(refusedWith(fn () => app(SaveAccount::class)->handle($repairs, '5199', 'Repairs', AccountType::Asset, $stationery->parent_id, true, null)))->toBe('type|ledger.account.kind_fixed');
+    ActsInSchool::signedIn($school, $principal);
+    app(ApproveJournalDraft::class)->handle($draft);
+    ActsInSchool::signedIn($school, $accountant);
+    expect(refusedWith(fn () => app(ArchiveAccount::class)->handle($repairs)))->toBe('account|ledger.account.in_use');
+
+    // Discarded, it holds nothing again.
+    app(DiscardJournalDraft::class)->handle($draft, 'Not needed');
+    app(ArchiveAccount::class)->handle($repairs);
+    expect($repairs->refresh()->archived_at)->not->toBeNull();
 });
