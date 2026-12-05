@@ -162,10 +162,11 @@ it('marks a row whose account no longer takes postings, and leaves opening equit
     app(ArchiveAccount::class)->handle($equipment);
 
     $screen = Livewire::test(OpeningBalances::class);
-    $screen->assertSee(__('ledger.opening.not_postable'))
+    // In the chart screens' words: an account "takes entries" (phase L review m5).
+    $screen->assertSee('No longer takes entries')
         ->assertDontSee(__('ledger.opening.figure_debit', ['account' => LedgerChart::account('3900')->label()]));
     $screen->call('post')->assertHasErrors(['formError']);
-    $screen->assertSee(__('ledger.opening.account_not_postable', ['account' => $equipment->label()]));
+    $screen->assertSee($equipment->label().' no longer takes entries. Clear its figure and save again.');
 
     // Cleared, it saves.
     $screen->set("figures.{$equipment->id}.debit", '')->call('save')->assertHasNoErrors();

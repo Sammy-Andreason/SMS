@@ -3,7 +3,7 @@
     (code, account, debit, credit) with its totals and what they differ by; Save, Post and, while one is in force,
     Reverse the opening journal (with its confirm dialog and reason). Read only once the switch-over month is closed
     ($locked), and while the opening journal is in force ($readOnly: reverse, fix, post again). A row whose account no
-    longer takes postings is marked. Below it the check: typed against the system per account, control accounts
+    longer takes entries is marked. Below it the check: typed against the system per account, control accounts
     marked by where their figures come from, how many accounts differ, and what is left on Opening balance equity and
     which way.
 --}}
