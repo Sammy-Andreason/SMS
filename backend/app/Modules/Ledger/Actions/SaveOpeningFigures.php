@@ -1,0 +1,87 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Ledger\Actions;
+
+use App\Modules\Ledger\Contracts\Side;
+use App\Modules\Ledger\LedgerPermission;
+use App\Modules\Ledger\Models\LedgerAccount;
+use App\Modules\Ledger\Models\OpeningFigure;
+use App\Modules\Ledger\Queries\OpeningReads;
+use App\Modules\Ledger\Support\OpeningMonth;
+use App\Platform\Authorization\AccessContext;
+use App\Platform\Database\Transactions;
+use App\Platform\Http\FieldError;
+use App\Platform\Money\Money;
+use App\Platform\Tenancy\CurrentSchool;
+use Illuminate\Support\Str;
+
+/**
+ * Saves the old books' closing trial balance as the accountant typed it (design 3.16; plan L4, M11): the figures
+ * given replace the ones saved, one per account, on one side; an account given nothing, or left out, has none.
+ * Any postable live account, control accounts too (compared by the check, never posted). Refused: an account that is
+ * not a postable live account of the school (`figures|ledger.opening.account_invalid`), one given twice
+ * (`figures|ledger.opening.account_twice`), and once the switch-over month is closed
+ * (`form|ledger.opening.month_closed`). Each figure written, changed or removed is audited (Auditable). Saving while
+ * the opening journal is in force is allowed: the check then shows how the figures differ from it.
+ * ledger.journal.post. Locks: the opening lock, then the switch-over month FOR SHARE.
+ */
+final readonly class SaveOpeningFigures
+{
+    public function __construct(private CurrentSchool $current, private OpeningMonth $month) {}
+
+    /**
+     * @param  list<array{account_id: string, side: Side, amount: Money}>  $figures
+     */
+    public function handle(array $figures): void
+    {
+        AccessContext::require(LedgerPermission::JOURNAL_POST);
+        $school = $this->current->require();
+
+        Transactions::run(function () use ($figures, $school): void {
+            OpeningReads::lock($school->id);
+            if ($this->month->lockOpen() === null) {
+                throw new FieldError('form', 'ledger.opening.month_closed');
+            }
+
+            $wanted = [];
+            foreach ($figures as $figure) {
+                if (! Str::isUuid($figure['account_id'])) {
+                    throw new FieldError('figures', 'ledger.opening.account_invalid');
+                }
+                if (isset($wanted[$figure['account_id']])) {
+                    throw new FieldError('figures', 'ledger.opening.account_twice');
+                }
+                $wanted[$figure['account_id']] = $figure;
+            }
+            $postable = [];
+            foreach (LedgerAccount::query()->postable()->whereKey(array_keys($wanted))->get(['id']) as $account) {
+                $postable[$account->id] = true;
+            }
+            foreach (array_keys($wanted) as $accountId) {
+                if (! isset($postable[$accountId])) {
+                    throw new FieldError('figures', 'ledger.opening.account_invalid');
+                }
+            }
+
+            $saved = OpeningFigure::query()->lockForUpdate()->get()->keyBy('account_id');
+            foreach ($saved as $accountId => $figure) {
+                if (! isset($wanted[$accountId]) || $wanted[$accountId]['amount']->isZero()) {
+                    $figure->delete();
+                }
+            }
+            foreach ($wanted as $accountId => $figure) {
+                if ($figure['amount']->isZero()) {
+                    continue;
+                }
+                $row = $saved->get($accountId) ?? new OpeningFigure(['account_id' => $accountId]);
+                $debit = $figure['side'] === Side::Debit;
+                $row->fill([
+                    'debit_amount' => $debit ? $figure['amount'] : Money::zero(),
+                    'credit_amount' => $debit ? Money::zero() : $figure['amount'],
+                ])->save();
+            }
+        });
+    }
+}

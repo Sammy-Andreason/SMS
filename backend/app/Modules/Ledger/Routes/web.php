@@ -9,6 +9,7 @@ use App\Modules\Ledger\Livewire\GeneralLedger;
 use App\Modules\Ledger\Livewire\JournalDrafts;
 use App\Modules\Ledger\Livewire\Journals;
 use App\Modules\Ledger\Livewire\Mappings;
+use App\Modules\Ledger\Livewire\OpeningBalances;
 use App\Modules\Ledger\Livewire\TrialBalance;
 use Illuminate\Support\Facades\Route;
 
@@ -44,6 +45,8 @@ Route::prefix('books')->name('ledger.')->middleware(['can:ledger.journal.post', 
     Route::livewire('/manual-journals', JournalDrafts\Index::class)->name('manual');
     Route::livewire('/manual-journals/new', JournalDrafts\Form::class)->name('manual.create');
     Route::livewire('/manual-journals/{draft}/edit', JournalDrafts\Form::class)->name('manual.edit');
+    // The opening balances: the old books' trial balance, the opening journal and the opening check (design 3.16; L4).
+    Route::livewire('/opening', OpeningBalances::class)->name('opening');
 });
 
 // The manual journals waiting for the principal's decision, when the school wants approval (ledger.control.override).

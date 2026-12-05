@@ -19,6 +19,8 @@ use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\Models\FiscalYear;
 use App\Modules\Ledger\Models\JournalDraft;
 use App\Modules\Ledger\Models\LedgerAccount;
+use App\Modules\Ledger\Models\OpeningEntry;
+use App\Modules\Ledger\Models\OpeningFigure;
 use App\Modules\Ledger\Posting\LedgerPoster;
 use App\Modules\Ledger\Support\JournalAccountUsage;
 use App\Modules\Ledger\Support\LedgerAccountTotals;
@@ -70,6 +72,8 @@ class LedgerServiceProvider extends ServiceProvider
             // `ledger.period`, so its close and reopen audit as ledger.period.closed and ledger.period.reopened.
             'ledger.period' => FiscalPeriod::class,
             'ledger.journal_draft' => JournalDraft::class,
+            'ledger.opening_figure' => OpeningFigure::class,
+            'ledger.opening_entry' => OpeningEntry::class,
         ]);
     }
 }

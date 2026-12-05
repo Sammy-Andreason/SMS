@@ -1,0 +1,122 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Fees\Posting\OpeningArrears;
+use App\Modules\Ledger\Actions\ClosePeriod;
+use App\Modules\Ledger\Actions\PostOpeningJournal;
+use App\Modules\Ledger\JournalKind;
+use App\Modules\Ledger\Livewire\OpeningBalances;
+use App\Modules\Ledger\Models\FiscalPeriod;
+use App\Modules\Ledger\Models\Journal;
+use App\Modules\Ledger\Models\OpeningFigure;
+use App\Modules\People\Models\Student;
+use App\Platform\Authorization\Role;
+use App\Platform\Authorization\SchoolAccess;
+use App\Platform\Identity\Models\User;
+use App\Platform\Money\Money;
+use App\Platform\Ui\Navigation;
+use App\Platform\Ui\NavItem;
+use Carbon\CarbonImmutable;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Str;
+use Livewire\Livewire;
+use Tests\Support\ActsInSchool;
+use Tests\Support\LedgerChart;
+use Tests\Support\Postings;
+
+/*
+ * The opening balances screen (design 3.16, 7.2; plan L4, M11): the old books' closing trial balance typed into a
+ * grid of every account, with its totals and what it differs by; Post and Reverse of the opening journal; and the
+ * check below it, typed against the system per account, with what is left on Opening balance equity. Read only once
+ * the switch-over month is closed. The accountant's (ledger.journal.post); never anyone else's.
+ */
+
+beforeEach(function (): void {
+    Carbon::setTestNow('2026-12-20 10:00:00');
+});
+
+afterEach(function (): void {
+    Carbon::setTestNow();
+    ActsInSchool::none();
+});
+
+it('shows the opening balances to the accountant, and to no one else', function (): void {
+    [$a] = twoSchools();
+    $accountant = feesBooksOf($a);
+    ActsInSchool::none();
+
+    http()->actingAs($accountant)->get("/s/{$a->slug}/books/opening")->assertOk()->assertSee(__('ledger.opening.title'));
+    foreach ([Role::Principal, Role::SchoolAdmin, Role::Support, Role::Facilitator] as $role) {
+        http()->actingAs(ActsInSchool::userWithRole($a, $role))->get("/s/{$a->slug}/books/opening")->assertForbidden();
+    }
+
+    $nav = fn (User $user): array => inSchool($a, fn (): array => array_map(fn (NavItem $item): string => $item->route, app(Navigation::class)->for(app(SchoolAccess::class)->resolve($user, $a))));
+    expect(in_array('ledger.opening', $nav($accountant), true))->toBeTrue()
+        ->and(in_array('ledger.opening', $nav(ActsInSchool::userWithRole($a, Role::Principal)), true))->toBeFalse();
+});
+
+it('takes the figures on the grid with their totals, posts the opening journal and reverses it', function (): void {
+    [$a] = twoSchools();
+    feesBooksOf($a);
+    $bank = LedgerChart::account('1100')->id;
+    $receivable = LedgerChart::account('1200')->id;
+    $surplus = LedgerChart::account('3100')->id;
+
+    $screen = Livewire::test(OpeningBalances::class);
+    $screen->set("figures.{$bank}.debit", '100,000')
+        ->set("figures.{$receivable}.debit", '50,000')
+        ->set("figures.{$surplus}.credit", '140,000')
+        ->assertViewHas('totals', fn (array $totals): bool => $totals['debit'] === 'Nu. 150,000.00' && $totals['credit'] === 'Nu. 140,000.00' && $totals['balanced'] === false)
+        ->assertSee(__('ledger.opening.differs', ['amount' => 'Nu. 10,000.00']));
+
+    // A figure on both sides is refused under its account.
+    $screen->set("figures.{$bank}.credit", '5')->call('save')->assertHasErrors(["figures.{$bank}.debit"]);
+    expect(OpeningFigure::query()->count())->toBe(0);
+
+    $screen->set("figures.{$bank}.credit", '')->set("figures.{$surplus}.credit", '150,000')->call('save')->assertHasNoErrors();
+    $screen->assertViewHas('totals', fn (array $totals): bool => $totals['balanced'] === true)
+        ->assertDontSee(__('ledger.opening.differs', ['amount' => 'Nu. 0.00']));
+    expect(OpeningFigure::query()->count())->toBe(3);
+
+    // Posted: the receivable is left to Fees, so 3900 holds it until the students' opening balances come in.
+    $screen->call('post')->assertHasNoErrors();
+    $journal = Journal::query()->where('source_type', PostOpeningJournal::SOURCE_TYPE)->sole();
+    expect($journal->kind)->toBe(JournalKind::Opening)->and($journal->entry_date->toDateString())->toBe('2026-11-01');
+    $screen->assertSee($journal->journal_no)
+        ->assertSee(__('ledger.opening.from_students'))
+        ->assertSee(__('ledger.opening.left', ['amount' => 'Nu. 50,000.00']));
+
+    Postings::post(OpeningArrears::request((string) Str::uuid7(), Student::factory()->create()->id, Money::ngultrum(50_000), CarbonImmutable::parse('2026-11-01'), 'Owed'));
+    Livewire::test(OpeningBalances::class)->assertSee(__('ledger.opening.left', ['amount' => 'Nu. 0.00']));
+
+    // Reverse, with a reason, from the same page.
+    $screen->call('askReverse')->set('reason', '')->call('confirmReverse')->assertHasErrors(['reason']);
+    $screen->set('reason', 'The bank was typed wrong')->call('confirmReverse')->assertHasNoErrors();
+    expect(Journal::query()->where('reverses_journal_id', $journal->id)->count())->toBe(1);
+    $screen->assertDontSee(__('ledger.opening.reverse'))->assertSee(__('ledger.opening.post'));
+});
+
+it('is read only once the switch-over month is closed', function (): void {
+    [$a] = twoSchools();
+    feesBooksOf($a);
+    $bank = LedgerChart::account('1100')->id;
+    Livewire::test(OpeningBalances::class)->set("figures.{$bank}.debit", '100')->call('save')->assertHasNoErrors();
+    app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole());
+
+    Livewire::test(OpeningBalances::class)
+        ->assertSee(__('ledger.opening.locked'))
+        ->assertDontSee(__('ledger.opening.save'))
+        ->set("figures.{$bank}.debit", '200')->call('save')
+        ->assertHasErrors(['formError']);
+    expect(OpeningFigure::query()->sole()->debit_amount->formatShort())->toBe('100');
+});
+
+it('refuses a figure on an account the grid does not show', function (): void {
+    [$a] = twoSchools();
+    feesBooksOf($a);
+    $group = LedgerChart::account('1000')->id;
+
+    Livewire::test(OpeningBalances::class)->set("figures.{$group}", ['debit' => '5', 'credit' => ''])->call('save')->assertHasErrors(['formError']);
+    expect(OpeningFigure::query()->count())->toBe(0);
+});

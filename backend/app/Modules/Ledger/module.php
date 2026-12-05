@@ -49,6 +49,8 @@ return [
         // Manual journals, current on a draft too; the principal's approvals of them, while the school wants approval or one
         // waits (design 7.2, D42).
         ['route' => 'ledger.manual', 'labelKey' => 'ledger.nav.manual', 'icon' => 'list', 'permission' => 'ledger.journal.post', 'active' => ['ledger.manual', 'ledger.manual.*']],
+        // The opening balances and their check (design 3.16, 7.2; D46).
+        ['route' => 'ledger.opening', 'labelKey' => 'ledger.nav.opening', 'icon' => 'list', 'permission' => 'ledger.journal.post'],
         ['route' => 'ledger.approvals.journals', 'labelKey' => 'ledger.nav.journal_approvals', 'icon' => 'list', 'permission' => 'ledger.control.override', 'shownWhen' => JournalApprovalsShown::class],
     ],
     'settings' => [
@@ -71,7 +73,7 @@ return [
     ],
     // Exportable reports (ReportRegistry, design 8.1).
     'reports' => [TrialBalance::class, GeneralLedger::class, JournalRegister::class],
-    // The page of a manual journal's draft, from its journal (plan M1).
+    // The page of a manual journal's draft, and the opening balances, from their journals (plan M1).
     'sourceLinks' => [LedgerSourceLink::class],
     'provider' => LedgerServiceProvider::class,
 ];

@@ -111,6 +111,9 @@ final class MoneyProperty
     /** @var array<string, string> the manual journals posted and not yet reversed: journal id => its draft's id */
     public array $manualJournals = [];
 
+    /** @var array<string, string> the opening journals posted and not yet reversed (L4): journal id => its opening entry's id */
+    public array $openingJournals = [];
+
     /** @var array<string, true> the charge adjustments the run has seen (concessions, cancellations, write-offs, reversals), by id */
     public array $adjustments = [];
 
@@ -362,6 +365,9 @@ final class MoneyProperty
             DB::select('select id, plan, effective_from from fee_enrolment_plans order by id'),
             // The manual journal drafts (L3): a replayed post makes no second draft.
             DB::select('select id, status from journal_drafts order by id'),
+            // The opening figures and entries (L4): a replayed post saves the same figures and makes no second entry.
+            DB::select('select id, account_id, debit_amount, credit_amount from ledger_opening_figures order by id'),
+            DB::select('select id from ledger_opening_entries order by id'),
         ]));
     }
 

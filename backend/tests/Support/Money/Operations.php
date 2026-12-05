@@ -62,13 +62,16 @@ use App\Modules\Fees\RefundMethod;
 use App\Modules\Fees\RefundStatus;
 use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Actions\PostManualJournal;
+use App\Modules\Ledger\Actions\PostOpeningJournal;
 use App\Modules\Ledger\Actions\ReopenPeriod;
 use App\Modules\Ledger\Actions\ReverseJournal;
 use App\Modules\Ledger\Actions\SaveJournalDraft;
+use App\Modules\Ledger\Actions\SaveOpeningFigures;
 use App\Modules\Ledger\Contracts\Side;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\Models\JournalDraft;
 use App\Modules\Ledger\Models\LedgerAccount;
+use App\Modules\Ledger\Models\OpeningEntry;
 use App\Modules\Ledger\PeriodStatus;
 use App\Modules\People\Actions\ReadmitStudent;
 use App\Modules\People\Actions\SaveStudent;
@@ -98,7 +101,8 @@ use Illuminate\Support\Str;
  * waiting), paid, and voided; C11 an ad hoc charge written with a concession (fix round 3), a student leaving, settled (each request approved), coming back and re-issued;
  * C15 a student's opening arrears and opening credit, valid only while the switch-over month (January 2027) is open;
  * C16 a schedule published from a later fee month, a plan set (for one student or two), an opening charge cancelled,
- * and returns in the month left, the month after or later; L3 a manual journal posted and reversed.
+ * and returns in the month left, the month after or later; L3 a manual journal posted and reversed; L4 the opening
+ * journal posted from typed figures and reversed, valid only while the switch-over month is open.
  */
 final class Operations
 {
@@ -151,6 +155,8 @@ final class Operations
             new Operation('record an opening credit', RecordOpeningCredit::class, 1, self::openingCredit(...)),
             new Operation('post a manual journal', PostManualJournal::class, 2, self::manualJournal(...)),
             new Operation('reverse a manual journal', ReverseJournal::class, 1, self::reverseManual(...)),
+            new Operation('post the opening journal', PostOpeningJournal::class, 1, self::openingJournal(...)),
+            new Operation('reverse the opening journal', ReverseJournal::class, 1, self::reverseOpening(...)),
             new Operation('close a month', ClosePeriod::class, 1, self::close(...)),
             new Operation('reopen a month', ReopenPeriod::class, 1, self::reopen(...)),
             new Operation('replay the previous operation', null, 2, fn (MoneyProperty $run): ?Step => $run->last === null ? null
@@ -1010,6 +1016,48 @@ final class Operations
             $run->expectedJournals[PostManualJournal::SOURCE_TYPE." {$draftId} ".ReverseJournal::EVENT] = 1;
             unset($run->manualJournals[$journalId]);
         }, [self::PERIOD_CLOSED, 'journal|ledger.reverse.already_reversed'], null);
+    }
+
+    /**
+     * The opening journal by the accountant (L4, P19): the old books' figures typed (the bank, equipment, a loan and
+     * accumulated surplus, each up to Nu. 50,000, so they rarely balance; and a receivable figure, compared only), then
+     * posted, dated 1 January 2027 with what they differ by on opening equity. Valid only while January is open, and
+     * while no opening journal is in force; a replay saves the same figures and is refused as posted already.
+     */
+    private static function openingJournal(MoneyProperty $run): Step
+    {
+        $figure = fn (string $code, Side $side): array => ['account_id' => LedgerAccount::query()->where('code', $code)->sole()->id, 'side' => $side, 'amount' => Money::chhetrum($run->rng->getInt(1, 5_000_000))];
+        $figures = [$figure('1100', Side::Debit), $figure('1510', Side::Debit), $figure('2500', Side::Credit), $figure('3100', Side::Credit), $figure('1200', Side::Debit)];
+        $total = Money::sum(array_map(fn (array $typed): Money => $typed['amount'], $figures));
+
+        return new Step('post the opening journal', "opening journal from figures of {$total->format()} in all", function () use ($run, $figures): void {
+            $run->signInAccountant();
+            app(SaveOpeningFigures::class)->handle($figures);
+            $ref = app(PostOpeningJournal::class)->handle();
+            $entryId = OpeningEntry::query()->orderByDesc('posted_at')->orderByDesc('id')->firstOrFail()->id;
+            $run->expectedJournals[PostOpeningJournal::SOURCE_TYPE." {$entryId} ".PostOpeningJournal::EVENT] = 1;
+            $run->openingJournals[$ref->id] = $entryId;
+        }, ['form|ledger.opening.month_closed', 'form|ledger.opening.already_posted'], $run->monthOf(CarbonImmutable::parse('2027-01-01')));
+    }
+
+    /**
+     * The opening journal in force reversed by the accountant with a reason (L4): dated the switch-over date, so valid
+     * only while January is open. None while there is none. Reversed already (a replay) is a valid refusal.
+     */
+    private static function reverseOpening(MoneyProperty $run): ?Step
+    {
+        if ($run->openingJournals === []) {
+            return null;
+        }
+        $journalId = $run->pick(array_keys($run->openingJournals));
+        $entryId = $run->openingJournals[$journalId];
+
+        return new Step('reverse the opening journal', "reverse opening journal {$journalId}", function () use ($run, $journalId, $entryId): void {
+            $run->signInAccountant();
+            app(ReverseJournal::class)->handle($journalId, 'The figures were typed wrong');
+            $run->expectedJournals[PostOpeningJournal::SOURCE_TYPE." {$entryId} ".ReverseJournal::EVENT] = 1;
+            unset($run->openingJournals[$journalId]);
+        }, ['journal|ledger.opening.month_closed', 'journal|ledger.reverse.already_reversed'], $run->monthOf(CarbonImmutable::parse('2027-01-01')));
     }
 
     /** A closed month reopened by the principal, mostly; now and then an open one, which is refused. */

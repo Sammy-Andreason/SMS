@@ -29,7 +29,7 @@ use Livewire\Component;
  * its lines (account, party, memo, debit, credit) with their totals; each party by name (PartyLabels), the link to its source document, when the module
  * that owns it is on and the viewer may open it (SourceLinks); who posted it and when; and the journal it reverses, or
  * the one that reverses it. A journal of another school is not found (the route binding is scoped). ledger.journal.view.
- * A manual journal not yet reversed offers Reverse, with a reason (ReverseJournal, after a confirm dialog), which then
+ * A manual journal, or the opening journal, not yet reversed offers Reverse, with a reason (ReverseJournal, after a confirm dialog), which then
  * opens the reversal: to a holder of ledger.journal.post, or for one with a line on a control account to a holder of
  * ledger.control.override alone (ruling R1); a journal from a document is reversed by voiding it there.
  */
@@ -110,12 +110,12 @@ class Show extends Component
     }
 
     /**
-     * Whether the viewer may reverse $journal here: a manual one, by ledger.journal.post, or by ledger.control.override
+     * Whether the viewer may reverse $journal here: a manual one or the opening one, by ledger.journal.post, or by ledger.control.override
      * alone when a line is on a control account (ReverseJournal checks it again, and that it is not reversed yet).
      */
     private function mayReverse(Journal $journal): bool
     {
-        if ($journal->kind !== JournalKind::Manual) {
+        if ($journal->kind !== JournalKind::Manual && ! ReverseJournal::isOpening($journal)) {
             return false;
         }
 
