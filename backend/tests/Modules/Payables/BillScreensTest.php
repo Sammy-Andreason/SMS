@@ -23,6 +23,7 @@ use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyExceptio
 use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
 use Tests\Support\Bills;
+use Tests\Support\FeeConcessions;
 use Tests\Support\LedgerChart;
 
 /*
@@ -184,6 +185,15 @@ it('lets the principal approve or reject a bill waiting, with its photo, and nev
     $after->call('runRowAction', 'reject_bill', $other->id, 'Wrong supplier on it')->assertHasNoErrors();
     $after->assertDontSee('INV-1')->assertDontSee('INV-2');
     expect([$other->refresh()->status, $other->decision_reason])->toBe([BillStatus::Rejected, 'Wrong supplier on it']);
+
+    // A colleague holding both roles never sees a bill they submitted, and may not decide it from here either.
+    $both = FeeConcessions::userWith($a, Role::Accountant, Role::Principal);
+    ActsInSchool::signedIn($a, $both);
+    $own = Bills::submitted($druk, 60_000, 'INV-3');
+    $mine = Livewire::test(BillApprovalsScreen::class);
+    $mine->assertDontSee('INV-3');
+    $mine->call('runRowAction', 'approve_bill', $own->id)->assertNotFound();
+    expect($own->refresh()->status)->toBe(BillStatus::Submitted);
 });
 
 it('refuses a tampered bill id and another school\'s bill', function (): void {

@@ -36,14 +36,11 @@ final class BillApproved
     {
         $byAccount = [];
         foreach ($lines as $line) {
-            $byAccount[$line['account_id']] = isset($byAccount[$line['account_id']]) ? $byAccount[$line['account_id']]->plus($line['amount']) : $line['amount'];
+            $id = $line['account_id'];
+            $byAccount[$id] = new PostingLine(AccountRef::id($id), Side::Debit, isset($byAccount[$id]) ? $byAccount[$id]->amount->plus($line['amount']) : $line['amount']);
         }
-
-        $posting = [];
-        foreach ($byAccount as $accountId => $amount) {
-            $posting[] = new PostingLine(AccountRef::id((string) $accountId), Side::Debit, $amount);
-        }
-        $posting[] = new PostingLine(AccountRef::mapping(self::PAYABLE), Side::Credit, Money::sum($byAccount), new PartyRef(PartyKind::Supplier, $supplierId));
+        $total = Money::sum(array_map(fn (PostingLine $line): Money => $line->amount, $byAccount));
+        $posting = [...array_values($byAccount), new PostingLine(AccountRef::mapping(self::PAYABLE), Side::Credit, $total, new PartyRef(PartyKind::Supplier, $supplierId))];
 
         return new PostingRequest($entryDate, $description, self::SOURCE_TYPE, $billId, self::EVENT, $posting);
     }
