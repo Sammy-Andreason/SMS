@@ -13,6 +13,7 @@ use App\Modules\Fees\Queries\Statement;
 use App\Modules\Fees\Queries\StatementRow;
 use App\Modules\Fees\Queries\StudentStatement;
 use App\Modules\Ledger\Actions\ClosePeriod;
+use App\Modules\Ledger\Contracts\JournalRef;
 use App\Modules\Ledger\Contracts\PartyBalances;
 use App\Modules\Ledger\Contracts\PartyKind;
 use App\Modules\Ledger\Contracts\SourceJournals;
@@ -243,6 +244,11 @@ it('dates a void the day voided, and warns, when the books give no reversal day 
         public function entryDates(string $sourceType, array $sourceIds, string $sourceEvent): array
         {
             return [];
+        }
+
+        public function journal(string $sourceType, string $sourceId, string $sourceEvent): ?JournalRef
+        {
+            return $this->books->journal($sourceType, $sourceId, $sourceEvent);
         }
     });
     $log = Log::spy();

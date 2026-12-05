@@ -48,4 +48,20 @@ interface ChartAccounts
      * Platform\Database\NotInTransaction outside a transaction, where the lock would end with the statement.
      */
     public function lockPostable(string $accountId, ?AccountType $type = null): bool;
+
+    /**
+     * The live postable accounts a supplier's bill may be charged to (plan E2a, ruling 6), in code order: every
+     * expense account, and an asset account that is neither a money account nor a control account (equipment bought
+     * on credit). Never income, a liability, equity, the bank or a receivable.
+     *
+     * @return list<AccountOption>
+     */
+    public function purchaseAccounts(): array;
+
+    /**
+     * Whether $accountId is one of purchaseAccounts(), its row held FOR SHARE until the transaction ends, as
+     * lockPostable() holds it (ArchiveAccount waits for it, then sees the account in use). Throws
+     * Platform\Database\NotInTransaction outside a transaction.
+     */
+    public function lockPurchaseAccount(string $accountId): bool;
 }

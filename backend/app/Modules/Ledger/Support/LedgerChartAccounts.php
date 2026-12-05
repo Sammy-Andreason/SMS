@@ -61,6 +61,32 @@ final readonly class LedgerChartAccounts implements ChartAccounts
         return self::postableRow($accountId, $type)?->sharedLock()->first() !== null;
     }
 
+    public function purchaseAccounts(): array
+    {
+        return array_values(self::purchasable()->orderBy('code')->get()
+            ->map(fn (LedgerAccount $account): AccountOption => new AccountOption($account->id, $account->code, $account->name))
+            ->all());
+    }
+
+    public function lockPurchaseAccount(string $accountId): bool
+    {
+        Transactions::requireTransaction('ChartAccounts::lockPurchaseAccount()');
+
+        return Str::isUuid($accountId) && self::purchasable()->whereKey($accountId)->sharedLock()->first() !== null;
+    }
+
+    /**
+     * The live postable accounts a bill may be charged to: an expense, or an asset that is neither money nor control.
+     *
+     * @return Builder<LedgerAccount>
+     */
+    private static function purchasable(): Builder
+    {
+        return LedgerAccount::query()->postable()->where(fn (Builder $query) => $query
+            ->where('type', AccountType::Expense)
+            ->orWhere(fn (Builder $asset) => $asset->where('type', AccountType::Asset)->whereNull('money_kind')->where('is_control', false)));
+    }
+
     /**
      * The live postable account $accountId (of $type, when given); null for an id that is no uuid, which no row has.
      *

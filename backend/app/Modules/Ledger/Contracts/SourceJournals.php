@@ -29,4 +29,11 @@ interface SourceJournals
      * @return array<string, CarbonImmutable>
      */
     public function entryDates(string $sourceType, array $sourceIds, string $sourceEvent): array;
+
+    /**
+     * The journal posted for the source key ($sourceType, $sourceId, $sourceEvent), or null when there is none: what a
+     * module's page links to (a bill's page, its journal: E2a). Poster::posted() answers the same, for an Action about to
+     * reverse it; this is the screens' read. One plain read.
+     */
+    public function journal(string $sourceType, string $sourceId, string $sourceEvent): ?JournalRef;
 }

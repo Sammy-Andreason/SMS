@@ -93,6 +93,16 @@ it('payables need the payable and tax mappings to switch on', function (): void 
         {
             return $this->real->lockPostable($accountId, $type);
         }
+
+        public function purchaseAccounts(): array
+        {
+            return $this->real->purchaseAccounts();
+        }
+
+        public function lockPurchaseAccount(string $accountId): bool
+        {
+            return $this->real->lockPurchaseAccount($accountId);
+        }
     });
 
     expect(refusedWith(fn () => app(SwitchModule::class)->handle('payables', true)))->toBe('module|payables.start.mapping_missing')
@@ -151,10 +161,11 @@ it('a route of payables is not found while it is off', function (): void {
     ActsInSchool::none();
     http()->actingAs($accountant)->get("/s/{$slug}/payables/suppliers")->assertOk();
 
-    // On, Payables is still one entry (as Fees is, review M6): the start page, current on the supplier pages too.
+    // On, Payables is still one entry for the accountant (as Fees is, review M6): the start page, current on the
+    // supplier and bill pages too (E2a).
     $entry = inSchool($a, fn (): ?NavItem => collect(app(Navigation::class)->for(app(SchoolAccess::class)->resolve($accountant, $a)))
         ->first(fn (NavItem $item): bool => str_starts_with($item->route, 'payables.')));
     expect($routes())->not->toContain('payables.suppliers')
         ->and($entry?->route)->toBe('payables.start')
-        ->and($entry?->active)->toBe(['payables.start', 'payables.suppliers', 'payables.suppliers.*']);
+        ->and($entry?->active)->toBe(['payables.start', 'payables.suppliers', 'payables.suppliers.*', 'payables.bills', 'payables.bills.*']);
 });

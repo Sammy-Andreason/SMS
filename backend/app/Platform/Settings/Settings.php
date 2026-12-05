@@ -4,10 +4,13 @@ declare(strict_types=1);
 
 namespace App\Platform\Settings;
 
+use App\Platform\Audit\Models\AuditEvent;
+use App\Platform\Database\Transactions;
 use App\Platform\Money\Money;
 use App\Platform\Settings\Models\SchoolSetting;
 use App\Platform\Tenancy\CurrentSchool;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\DB;
 use LogicException;
 
 /**
@@ -128,6 +131,43 @@ final class Settings implements RequestMemo
         }
 
         return $this;
+    }
+
+    /**
+     * Holds the current school's setting writes until the transaction ends (a transaction-scoped advisory lock;
+     * SaveSetting takes the same one): no setting of the school changes under the caller. An Action that reads a
+     * limit it must not race takes it first, then reads the limit with fresh() (SubmitBill, plan E2a lock order step
+     * 1). Throws Platform\Database\NotInTransaction outside a transaction, where the lock would end with the statement.
+     */
+    public function lockWrites(): void
+    {
+        Transactions::requireTransaction('Settings::lockWrites()');
+        DB::select('select pg_advisory_xact_lock(hashtext(?))', [self::writeLockKey($this->current->require()->id)]);
+    }
+
+    /** The advisory lock key of school $schoolId's setting writes (lockWrites(), SaveSetting). */
+    public static function writeLockKey(string $schoolId): string
+    {
+        return 'school_settings:'.$schoolId;
+    }
+
+    /**
+     * The user who last saved $key in the current school, from its audit trail (SaveSetting writes every change
+     * through the audited model), or null while nobody has (it reads its default) or the last change had no signed-in
+     * user (the console). Plan M9: a bill's maker who last changed the approval limit gets no automatic approval.
+     * Read under lockWrites() to see the last change committed.
+     */
+    public function lastChangedBy(string $key): ?string
+    {
+        $this->definition($key);
+        $setting = SchoolSetting::query()->where('key', $key)->value('id');
+        if (! is_string($setting)) {
+            return null;
+        }
+        $actor = AuditEvent::query()->where('subject_type', (new SchoolSetting)->getMorphClass())->where('subject_id', $setting)
+            ->orderByDesc('occurred_at')->orderByDesc('id')->value('actor_user_id');
+
+        return is_string($actor) ? $actor : null;
     }
 
     /** Forgets every remembered value (after any write to school_settings). */
