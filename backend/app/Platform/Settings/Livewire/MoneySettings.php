@@ -18,6 +18,7 @@ use App\Platform\Ui\Forms\HandlesFieldErrors;
 use App\Platform\Ui\Forms\RequiresPermission;
 use Illuminate\Contracts\View\View;
 use Livewire\Attributes\Layout;
+use Livewire\Attributes\Locked;
 use Livewire\Component;
 
 /**
@@ -27,8 +28,8 @@ use Livewire\Component;
  * whether manual journals need approval). A setting that another permission may also save (the overdue reminders,
  * also fees.reminder.manage's) belongs to that module's own screen, whose Action checks more than the setting's
  * rules, and is not shown here. Saved together through SaveSetting::many, so each change is checked, audited under
- * the signed-in user, and all or nothing; only the settings whose value changed are sent. A list setting has no field
- * here.
+ * the signed-in user, and all or nothing; only the settings the person changed from what the page loaded are sent. A
+ * list setting has no field here.
  *
  * Each field is `values.<key with dots as underscores>`; a money one is typed in ngultrum, an int as digits.
  */
@@ -40,12 +41,22 @@ class MoneySettings extends Component
     /** @var array<string, string|bool> field => value as the form holds it */
     public array $values = [];
 
+    /**
+     * Each setting's value when the page loaded (or last saved), typed as stored: a save sends only the settings the
+     * person changed from these, so a form left open never writes back over another holder's later change (review I3).
+     *
+     * @var array<string, mixed> field => value
+     */
+    #[Locked]
+    public array $loaded = [];
+
     public function mount(): void
     {
         $this->requirePermission(PermissionRegistry::SETTINGS_MONEY);
 
         $settings = app(Settings::class);
         foreach ($this->definitions() as $definition) {
+            $this->loaded[self::field($definition->key)] = $settings->get($definition->key);
             $this->values[self::field($definition->key)] = match ($definition->type) {
                 SettingType::Bool => $settings->bool($definition->key),
                 SettingType::Money => $settings->money($definition->key)->formatShort(),
@@ -65,15 +76,14 @@ class MoneySettings extends Component
             $fields[$definition->key] = 'values.'.self::field($definition->key);
         }
 
-        $saved = $this->attempt(function () use ($definitions): void {
-            // Only what differs from the value in force: a first save of an untouched field would otherwise store
-            // its default under this user's name, and the bills' second guard (plan M9) reads who last changed the
-            // approval limit from that trail.
-            $settings = app(Settings::class);
-            $changed = [];
+        $changed = [];
+        $saved = $this->attempt(function () use ($definitions, &$changed): void {
+            // Only what the person changed from what the page loaded: an untouched field is never written, so a form
+            // left open does not undo another holder's change, nor store a default under this user's name (the
+            // bills' second guard, plan M9, reads who last changed the approval limit from that trail).
             foreach ($definitions as $definition) {
                 $value = $this->typed($definition);
-                if ($value !== $settings->fresh($definition->key)->get($definition->key)) {
+                if ($value !== ($this->loaded[self::field($definition->key)] ?? null)) {
                     $changed[$definition->key] = $value;
                 }
             }
@@ -83,6 +93,9 @@ class MoneySettings extends Component
         }, fields: $fields);
 
         if ($saved) {
+            foreach ($changed as $key => $value) {
+                $this->loaded[self::field($key)] = $value;
+            }
             $this->showSaved(__('settings.money.saved'));
         }
     }

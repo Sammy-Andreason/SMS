@@ -11,6 +11,7 @@ use App\Platform\Settings\Livewire\MoneySettings;
 use App\Platform\Settings\Settings;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Carbon;
+use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
 
@@ -118,4 +119,30 @@ it('lists the money settings of the modules that are on, by module, and checks w
 
     expect(app(Settings::class)->fresh('payables.voucher.format')->string('payables.voucher.format'))->toBe('PV-{FY}-{000000}')
         ->and(app(Settings::class)->money('payables.petty_cash.voucher_limit')->equals(Money::ngultrum(2_000)))->toBeTrue();
+});
+
+it('a form opened before another holder saved does not undo their change (E1 review I3)', function (): void {
+    [$a] = twoSchools();
+    feesBooksOf($a);
+    app(SwitchPayablesOn::class)->handle();
+    $principal = ActsInSchool::userWithRole($a, Role::Principal);
+    $admin = ActsInSchool::userWithRole($a, Role::SchoolAdmin);
+
+    // Both open the page while the limit is Nu. 10,000.
+    ActsInSchool::signedIn($a, $principal);
+    $principalsForm = Livewire::test(MoneySettings::class);
+    ActsInSchool::signedIn($a, $admin);
+    Livewire::test(MoneySettings::class)->set('values.payables_bill_approval_limit', '20,000')->call('save')->assertHasNoErrors();
+
+    // The principal changes only the float: the limit stays the school admin's 20,000, changed by them alone.
+    ActsInSchool::signedIn($a, $principal);
+    $principalsForm->set('values.payables_petty_cash_float', '12,000')->call('save')->assertHasNoErrors();
+
+    $settings = app(Settings::class);
+    expect($settings->fresh('payables.bill.approval_limit')->money('payables.bill.approval_limit')->equals(Money::ngultrum(20_000)))->toBeTrue()
+        ->and($settings->fresh('payables.petty_cash.float')->money('payables.petty_cash.float')->equals(Money::ngultrum(12_000)))->toBeTrue()
+        ->and(dbStrings("select actor_user_id::text from audit_events where action like 'platform.school_setting.%' and after::text like '%approval_limit%'"))->toBe([$admin->id]);
+
+    // The values it loaded are the server's own: the browser cannot rewrite them.
+    expect(fn () => $principalsForm->set('loaded.payables_bill_approval_limit', 1))->toThrow(CannotUpdateLockedPropertyException::class);
 });
