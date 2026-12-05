@@ -8,6 +8,7 @@ use App\Modules\Ledger\Contracts\AccountType;
 use App\Modules\Ledger\Contracts\MoneyKind;
 use App\Modules\Ledger\Models\LedgerAccount;
 use App\Modules\Ledger\Support\AccountName;
+use App\Platform\Authorization\AccessContext;
 use App\Platform\Database\Transactions;
 use App\Platform\Http\FieldError;
 use App\Platform\Tenancy\CurrentSchool;
@@ -19,6 +20,7 @@ use App\Platform\Tenancy\CurrentSchool;
  * `ledger.account.no_free_code` when all are used). Adds are serialised on the group's row, so two at once never
  * pick the same code. Refused before the template is applied (`chart`, `ledger.chart.not_applied`), and while the
  * bank group is archived (`chart`, `ledger.account.bank_group_archived`).
+ * ledger.setup.manage (SaveAccount::PERMISSION), asked here as well as by the screens (phase L review I7).
  */
 final readonly class AddBankAccount
 {
@@ -29,6 +31,7 @@ final readonly class AddBankAccount
     public function handle(string $name): LedgerAccount
     {
         $this->current->require();
+        AccessContext::require(SaveAccount::PERMISSION);
         $name = AccountName::parse($name);
 
         return Transactions::run(function () use ($name): LedgerAccount {

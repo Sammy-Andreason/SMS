@@ -80,6 +80,15 @@ final class ActsInSchool
         return $user;
     }
 
+    /** Signs in, for Livewire::test() and the Actions, a new accountant of $school (who keeps its chart: ledger.setup.manage). */
+    public static function accountant(School $school): User
+    {
+        $user = self::userWithRole($school, Role::Accountant);
+        self::signedIn($school, $user);
+
+        return $user;
+    }
+
     /** The staff record carrying $email in $school (the one userWithRole made). Call outside any school. */
     public static function staffOf(School $school, string $email): Staff
     {

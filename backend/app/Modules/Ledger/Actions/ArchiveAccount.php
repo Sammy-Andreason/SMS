@@ -6,6 +6,7 @@ namespace App\Modules\Ledger\Actions;
 
 use App\Modules\Ledger\Models\LedgerAccount;
 use App\Modules\Ledger\Support\AccountInUse;
+use App\Platform\Authorization\AccessContext;
 use App\Platform\Database\Transactions;
 use App\Platform\Http\FieldError;
 
@@ -19,6 +20,7 @@ use App\Platform\Http\FieldError;
  * The checks run on the account's row re-read and locked (FOR UPDATE) in the archive's own transaction, never on
  * the caller's copy, so a module that takes a share lock on the account before pointing at it (C1's fee-head save,
  * through ChartAccounts) cannot slip in between the checks and the archive.
+ * ledger.setup.manage (SaveAccount::PERMISSION), asked here as well as by the screens (phase L review I7).
  */
 final readonly class ArchiveAccount
 {
@@ -26,6 +28,8 @@ final readonly class ArchiveAccount
 
     public function handle(LedgerAccount $account): void
     {
+        AccessContext::require(SaveAccount::PERMISSION);
+
         Transactions::run(function () use ($account): void {
             $locked = LedgerAccount::query()->lockForUpdate()->findOrFail($account->id);
 

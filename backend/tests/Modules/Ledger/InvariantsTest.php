@@ -273,7 +273,9 @@ it('rejects a line on a group, archived or other-school account', function (): v
     booksOf(School::factory()->create());
     $otherCash = LedgerChart::account('1010')->id;
 
-    [$january] = booksOf(School::factory()->create());
+    $school = School::factory()->create();
+    [$january] = booksOf($school);
+    ActsInSchool::accountant($school);
     app(ArchiveAccount::class)->handle(LedgerChart::account('1300'));
     $journal = journalIn($january, 100);
 

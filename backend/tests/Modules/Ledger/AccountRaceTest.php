@@ -9,8 +9,13 @@ use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\Models\Journal;
 use App\Modules\Ledger\Models\JournalLine;
 use App\Modules\Ledger\Models\LedgerAccount;
+use App\Platform\Authorization\AccessContext;
+use App\Platform\Authorization\PermissionRegistry;
+use App\Platform\Authorization\Role;
+use App\Platform\Identity\Models\User;
 use App\Platform\Tenancy\Models\School;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Tests\Support\ActsInSchool;
@@ -40,14 +45,30 @@ function racedBooks(School $school): array
     ];
 }
 
-/** Removes what a race committed: its facts and books by the owner's purge, its audit, then the school. */
+/**
+ * An accountant signed in, as FeeHeadsTest's (the chart Actions check ledger.setup.manage themselves, phase L review
+ * I7), with no staff row to purge; purgeRacedBooks() deletes the user again.
+ */
+function racedAccountant(): void
+{
+    $user = User::factory()->create();
+    Auth::guard('web')->setUser($user);
+    app()->instance(AccessContext::class, new AccessContext($user->id, [Role::Accountant], null, [], null, app(PermissionRegistry::class)));
+}
+
+/** Removes what a race committed: its facts and books by the owner's purge, its audit, then the school (and any racedAccountant()). */
 function purgeRacedBooks(?School $school): void
 {
+    $userId = Auth::id();
+    app()->forgetInstance(AccessContext::class);
     RaceConnection::close(null, fn () => null);
 
     if ($school instanceof School) {
         ActsInSchool::purgeAudit($school);
         ActsInSchool::purgeFacts($school, ['journal_lines', 'journals', 'fiscal_periods', 'fiscal_years', 'ledger_accounts']);
+    }
+    if (is_string($userId)) {
+        DB::connection('pgsql_owner')->table('users')->where('id', $userId)->delete();
     }
 }
 
@@ -102,6 +123,7 @@ it('makes an archive wait for a posting in progress, then refuses the account', 
         RaceConnection::open();
         $school = School::factory()->create();
         [$january, $debit, $credit] = racedBooks($school);
+        racedAccountant();
 
         $holder = RaceHolder::start('ledger_posting_race_holder', postingHolder(), [
             'school' => $school->id, 'year' => $january->fiscal_year_id, 'period' => $january->id,
@@ -161,6 +183,7 @@ it('makes a restore wait for an archive of its group in progress, then refuses i
         RaceConnection::open();
         $school = School::factory()->create();
         racedBooks($school);
+        racedAccountant();
         $group = LedgerAccount::factory()->create(['is_postable' => false]);
         $account = LedgerAccount::factory()->create(['parent_id' => $group->id, 'archived_at' => now()]);
 

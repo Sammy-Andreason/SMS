@@ -28,6 +28,7 @@ use App\Platform\Authorization\Role;
 use App\Platform\Money\Money;
 use App\Platform\Tenancy\MissingSchoolContext;
 use App\Platform\Tenancy\Models\School;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
 use Tests\Support\ActsInSchool;
@@ -36,6 +37,7 @@ use Tests\Support\Postings;
 
 it('a mapped account cannot be archived', function (): void {
     [$a] = twoSchools();
+    ActsInSchool::accountant($a);
 
     inSchool($a, function (): void {
         app(ApplyChartTemplate::class)->handle();
@@ -70,6 +72,7 @@ it('a mapped account cannot be archived', function (): void {
 
 it('an account a module reports as used cannot be archived', function (): void {
     [$a] = twoSchools();
+    ActsInSchool::accountant($a);
 
     inSchool($a, function (): void {
         app(ApplyChartTemplate::class)->handle();
@@ -100,6 +103,7 @@ it('an account a module reports as used cannot be archived', function (): void {
 
 it('an account with journal lines cannot be archived', function (): void {
     [$a] = twoSchools();
+    ActsInSchool::accountant($a);
 
     inSchool($a, function (): void {
         app(ApplyChartTemplate::class)->handle();
@@ -140,6 +144,7 @@ it('money kind only on postable asset accounts', function (): void {
 
 it('adds a second bank account with the next free code', function (): void {
     [$a] = twoSchools();
+    ActsInSchool::accountant($a);
 
     inSchool($a, function (): void {
         expect(refusedWith(fn () => app(AddBankAccount::class)->handle('BoB current')))->toBe('chart|ledger.chart.not_applied');
@@ -187,11 +192,13 @@ it('adds a second bank account with the next free code', function (): void {
     });
 
     // Without a school, nothing is looked up at all.
+    ActsInSchool::none();
     expect(fn () => app(AddBankAccount::class)->handle('BoB current'))->toThrow(MissingSchoolContext::class);
 });
 
 it('re-reads and locks the account before archiving or restoring it', function (): void {
     [$a] = twoSchools();
+    ActsInSchool::accountant($a);
 
     inSchool($a, function (): void {
         app(ApplyChartTemplate::class)->handle();
@@ -212,6 +219,7 @@ it('re-reads and locks the account before archiving or restoring it', function (
 
 it('restores an account with its group held, so an archive of the group cannot cross it', function (): void {
     [$a] = twoSchools();
+    ActsInSchool::accountant($a);
 
     inSchool($a, function (): void {
         app(ApplyChartTemplate::class)->handle();
@@ -235,6 +243,7 @@ it('restores an account with its group held, so an archive of the group cannot c
 
 it('answers which accounts are postable, for pickers and posting', function (): void {
     [$a] = twoSchools();
+    ActsInSchool::accountant($a);
 
     inSchool($a, function (): void {
         app(ApplyChartTemplate::class)->handle();
@@ -268,6 +277,7 @@ it('keeps one school\'s chart from another', function (): void {
         return LedgerChart::account('1200')->id;
     });
 
+    ActsInSchool::accountant($b);
     inSchool($b, function () use ($receivableOfA): void {
         $chart = app(ChartAccounts::class);
 
@@ -493,4 +503,26 @@ it('a mapping points only at an account of the right type, and not once it has l
 
     // Setting it to the account it has already changes nothing.
     expect($set->handle('banking.charges', LedgerChart::account('5490')->id)->account_id)->toBe(LedgerChart::account('5490')->id);
+});
+
+it('asks for ledger.setup.manage in every chart Action, not only in the screens (phase L review I7)', function (): void {
+    [$a] = twoSchools();
+    ActsInSchool::signedIn($a, ActsInSchool::userWithRole($a, Role::Accountant));
+    app(ApplyChartTemplate::class)->handle();
+    app(ArchiveAccount::class)->handle(LedgerChart::account('1300'));
+
+    // The principal sees the books but keeps no chart.
+    ActsInSchool::signedIn($a, ActsInSchool::userWithRole($a, Role::Principal));
+    foreach ([
+        'archive' => fn () => app(ArchiveAccount::class)->handle(LedgerChart::account('5310')),
+        'restore' => fn () => app(RestoreAccount::class)->handle(LedgerChart::account('1300')),
+        'add a bank' => fn () => app(AddBankAccount::class)->handle('Second bank'),
+        'name a money account' => fn () => app(NameMoneyAccount::class)->handle(LedgerChart::account('1100'), 'Bank of Bhutan'),
+    ] as $what => $call) {
+        expect($call)->toThrow(AuthorizationException::class, null, $what);
+    }
+    expect(LedgerChart::account('5310')->archived_at)->toBeNull()
+        ->and(LedgerChart::account('1300')->archived_at)->not->toBeNull()
+        ->and(LedgerChart::account('1100')->name)->not->toBe('Bank of Bhutan')
+        ->and(LedgerAccount::query()->where('name', 'Second bank')->exists())->toBeFalse();
 });

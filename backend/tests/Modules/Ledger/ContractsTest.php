@@ -39,7 +39,9 @@ function shownOption(mixed $option): array
 }
 
 it('lists money accounts by kind for pickers', function (): void {
-    booksOf(School::factory()->create());
+    $school = School::factory()->create();
+    booksOf($school);
+    ActsInSchool::accountant($school);
     $second = app(AddBankAccount::class)->handle('Second bank');
     app(ArchiveAccount::class)->handle(LedgerChart::account('1020'));
     $accounts = app(MoneyAccounts::class);
@@ -231,7 +233,9 @@ it('has no earliest open date with no books', function (): void {
 });
 
 it('locks a postable account for share for a module pointing at it', function (): void {
-    booksOf(School::factory()->create());
+    $school = School::factory()->create();
+    booksOf($school);
+    ActsInSchool::accountant($school);
     $chart = app(ChartAccounts::class);
     $tuition = LedgerChart::account('4010')->id;
 
