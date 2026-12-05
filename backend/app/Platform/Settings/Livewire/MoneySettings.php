@@ -13,6 +13,7 @@ use App\Platform\Settings\Actions\SaveSetting;
 use App\Platform\Settings\SchoolModules;
 use App\Platform\Settings\SettingDefinition;
 use App\Platform\Settings\Settings;
+use App\Platform\Settings\SettingsLinks;
 use App\Platform\Settings\SettingType;
 use App\Platform\Ui\Forms\HandlesFieldErrors;
 use App\Platform\Ui\Forms\RequiresPermission;
@@ -27,7 +28,7 @@ use Livewire\Component;
  * permission is settings.money.manage (a bill's approval limit, the petty cash float, the document number formats,
  * whether manual journals need approval). A setting that another permission may also save (the overdue reminders,
  * also fees.reminder.manage's) belongs to that module's own screen, whose Action checks more than the setting's
- * rules, and is not shown here. Saved together through SaveSetting::many, so each change is checked, audited under
+ * rules, and is not shown here: the page links it instead (SettingsLinks, manifest `settingsLinks`). Saved together through SaveSetting::many, so each change is checked, audited under
  * the signed-in user, and all or nothing; only the settings the person changed from what the page loaded are sent. A
  * list setting has no field here.
  *
@@ -114,7 +115,7 @@ class MoneySettings extends Component
             ];
         }
 
-        return view('settings::livewire.money-settings', ['groups' => $groups, 'tabs' => $this->settingsTabs()])->title(__('settings.money.title'));
+        return view('settings::livewire.money-settings', ['groups' => $groups, 'links' => app(SettingsLinks::class)->all(), 'tabs' => $this->settingsTabs()])->title(__('settings.money.title'));
     }
 
     /**

@@ -31,7 +31,9 @@ use Livewire\Component;
  * each with the text they would get and its SMS segments (G16); this month's SMS count against the school's cap;
  * and a warning while no SMS gateway is set up (phase C review I5). The log is its own page (RemindersLog). Never a
  * guardian's phone.
- * fees.reminder.manage, checked on mount and on save (the Action accepts settings.money.manage too).
+ * fees.reminder.schedule (the accountant's, the principal's and the school admin's: the holders of either setting
+ * permission, E1 review I2), checked on mount and on save; the Action checks the settings' own permissions. The log is
+ * linked for fees.reminder.manage only.
  */
 #[Layout('ui::layouts.school')]
 class Reminders extends Component
@@ -61,7 +63,7 @@ class Reminders extends Component
 
     public function mount(): void
     {
-        $this->requirePermission(FeesPermission::REMINDER_MANAGE);
+        $this->requirePermission(FeesPermission::REMINDER_SCHEDULE);
 
         $settings = app(ReminderSettings::class);
         $this->enabled = $settings->enabled();
@@ -73,7 +75,7 @@ class Reminders extends Component
 
     public function save(): void
     {
-        $this->requirePermission(FeesPermission::REMINDER_MANAGE);
+        $this->requirePermission(FeesPermission::REMINDER_SCHEDULE);
 
         $repeat = ctype_digit(trim($this->repeatDays)) ? (int) trim($this->repeatDays) : 0;
         if ($this->attempt(fn () => app(SaveReminderSettings::class)->handle($this->enabled, $this->days, $repeat, trim($this->sendAt), $this->template), fields: self::FIELDS)) {
@@ -126,7 +128,7 @@ class Reminders extends Component
             'sent' => $usage->sentThisMonth(),
             'cap' => $usage->cap(),
             'placeholders' => implode(', ', ReminderText::PLACEHOLDERS),
-            'logUrl' => route('fees.reminders.log', ['school' => app(CurrentSchool::class)->require()]),
+            'logUrl' => $this->addUrlFor(FeesPermission::REMINDER_MANAGE, 'fees.reminders.log'),
         ])->title(__('fees.reminders.title'));
     }
 }

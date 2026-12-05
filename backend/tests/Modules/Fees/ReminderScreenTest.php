@@ -14,6 +14,7 @@ use App\Modules\People\GuardianRole;
 use App\Modules\People\Models\Guardian;
 use App\Modules\People\Models\GuardianStudent;
 use App\Modules\School\Models\Section;
+use App\Platform\Authorization\PermissionRegistry;
 use App\Platform\Authorization\Role;
 use App\Platform\Identity\Sms\SmsSender;
 use App\Platform\Notifications\DeliveryStatus;
@@ -168,15 +169,20 @@ it('saves the settings from the screen and shows a refusal under its field', fun
     Livewire::test(Reminders::class)->set('template', 'For {full_name}')->call('save')->assertHasErrors(['template']);
 });
 
-it('refuses the reminders screens to a facilitator and support, and to the school admin', function (): void {
+it('refuses the reminders screens to a facilitator and support, and the log to the school admin and the principal', function (): void {
     ['school' => $school] = rsSchool();
 
     foreach ([Role::Facilitator, Role::Support, Role::SchoolAdmin, Role::Principal] as $role) {
         $role === Role::Support ? ActsInSchool::asSupport($school) : ActsInSchool::signedIn($school, FeeConcessions::userWith($school, $role));
-        http()->get(route('fees.reminders', ['school' => $school]))->assertForbidden();
         http()->get(route('fees.reminders.log', ['school' => $school]))->assertForbidden();
-        Livewire::test(Reminders::class)->assertForbidden();
         Livewire::test(RemindersLog::class)->assertForbidden();
+        // The schedule is the money settings' too (design 6.1, E1 review I2): the school admin and the principal set it.
+        if (in_array($role, [Role::SchoolAdmin, Role::Principal], true)) {
+            http()->get(route('fees.reminders', ['school' => $school]))->assertOk()->assertDontSee(route('fees.reminders.log', ['school' => $school]));
+        } else {
+            http()->get(route('fees.reminders', ['school' => $school]))->assertForbidden();
+            Livewire::test(Reminders::class)->assertForbidden();
+        }
     }
 
     ActsInSchool::signedIn($school, FeeConcessions::userWith($school, Role::Accountant));
@@ -231,4 +237,30 @@ it('says nothing of a gateway when one is set up', function (): void {
     rsSchool();
 
     Livewire::test(Reminders::class)->assertOk()->assertDontSeeText(__('fees.reminders.no_gateway'));
+});
+
+it('opens the reminder settings to the money settings\' holders too, and to no one with neither (E1 review I2)', function (): void {
+    ['school' => $school] = rsSchool();
+    $slug = $school->slug;
+    $principal = ActsInSchool::userWithRole($school, Role::Principal);
+    $admin = ActsInSchool::userWithRole($school, Role::SchoolAdmin);
+    ActsInSchool::none();
+
+    // The principal and the school admin (settings.money.manage, design 6.1) open the screen; a role with neither
+    // permission is refused at the route.
+    http()->actingAs($principal)->get("/s/{$slug}/fees/reminders")->assertOk();
+    http()->actingAs($admin)->get("/s/{$slug}/fees/reminders")->assertOk();
+    foreach ([Role::Facilitator, Role::Librarian, Role::Support] as $role) {
+        http()->actingAs(ActsInSchool::userWithRole($school, $role))->get("/s/{$slug}/fees/reminders")->assertForbidden();
+    }
+
+    // And the principal saves, through SaveReminderSettings' own checks.
+    ActsInSchool::signedIn($school, $principal);
+    Livewire::test(Reminders::class)->set('days', '5, 3')->call('save')->assertHasErrors(['days']);
+    Livewire::test(Reminders::class)->set('days', '5, 15')->call('save')->assertHasNoErrors();
+    expect(app(Settings::class)->fresh('fees.reminders.days')->list('fees.reminders.days'))->toBe(['5', '15']);
+
+    // The screen's permission is held by exactly the roles that hold either of the settings' permissions.
+    $holders = fn (string $permission): array => array_values(array_filter(Role::cases(), fn (Role $role): bool => app(PermissionRegistry::class)->allows($role, $permission)));
+    expect($holders('fees.reminder.schedule'))->toEqualCanonicalizing(array_values(array_unique([...$holders('fees.reminder.manage'), ...$holders('settings.money.manage')], SORT_REGULAR)));
 });

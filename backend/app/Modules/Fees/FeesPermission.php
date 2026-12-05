@@ -52,6 +52,13 @@ final class FeesPermission
     /** Overdue SMS reminders (design 6.1, D30; C13): the Reminders screen and its settings. The accountant's. */
     public const string REMINDER_MANAGE = 'fees.reminder.manage';
 
+    /**
+     * The Reminders screen, where the schedule is set (E1 review I2): granted to exactly the roles holding
+     * fees.reminder.manage or settings.money.manage, the settings' own permissions (design 6.1), as one route
+     * permission (a route names one `can:`). ReminderScreenTest pins the two sets equal.
+     */
+    public const string REMINDER_SCHEDULE = 'fees.reminder.schedule';
+
     /** The fee reports (design 8.1, D33; C14): on screen and exported. The accountant's, the principal's, the school admin's and support's. */
     public const string REPORT_VIEW = 'fees.report.view';
 

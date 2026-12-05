@@ -64,6 +64,9 @@ it('refuses a malformed module manifest', function (array $change, string $messa
     'sourceLink not a source link' => [['sourceLinks' => [stdClass::class]], 'source link [stdClass] is not a'],
     'partyLabels not a list' => [['partyLabels' => 'x'], 'partyLabels'],
     'partyLabel not a party label' => [['partyLabels' => [stdClass::class]], 'party label [stdClass] is not a'],
+    'settingsLinks not a list' => [['settingsLinks' => 'x'], 'settingsLinks must be a list'],
+    'settingsLink to another module\'s route' => [['settingsLinks' => [['route' => 'fees.reminders', 'labelKey' => 'probe.x']]], 'settingsLinks entries need a route of its own'],
+    'settingsLink without a label' => [['settingsLinks' => [['route' => 'probe.x']]], 'settingsLinks entries need a route of its own'],
     'studentLink with another module\'s permission' => [['studentLinks' => [['route' => 'probe.show', 'labelKey' => 'probe.tab', 'permission' => 'people.student.view']]], 'studentLinks permission [people.student.view] is not one of its permissions'],
 ]);
 

@@ -115,10 +115,12 @@ Route::prefix('fees')->name('fees.')->middleware(['can:fees.charge.adjust', 'mod
 });
 
 // Overdue SMS reminders (design 7.1, 9.2; C13): the settings with today's preview and this month's SMS against the
-// cap, and the log. The accountant's (fees.reminder.manage); the settings also take settings.money.manage, whose
-// holders have no screen for them yet (SaveReminderSettings).
-Route::prefix('fees')->name('fees.')->middleware(['can:fees.reminder.manage', 'module:fees'])->group(function (): void {
+// cap, for whoever holds the settings' permissions (fees.reminder.manage or settings.money.manage: one route
+// permission, fees.reminder.schedule, granted to exactly those roles; E1 review I2); and the log, the accountant's.
+Route::prefix('fees')->name('fees.')->middleware(['can:fees.reminder.schedule', 'module:fees'])->group(function (): void {
     Route::livewire('/reminders', Reminders::class)->name('reminders');
+});
+Route::prefix('fees')->name('fees.')->middleware(['can:fees.reminder.manage', 'module:fees'])->group(function (): void {
     Route::livewire('/reminders/log', RemindersLog::class)->name('reminders.log');
 });
 

@@ -24,7 +24,9 @@ use InvalidArgumentException;
  *
  * `sourceLinks` say which of the module's pages shows the document a journal was posted from (Ui\SourceLinks, plan
  * M1): the journals screen links it while the module is on. `partyLabels` name the parties of a kind the module
- * owns (a student, a supplier) for the ledger's screens (Ui\PartyLabels).
+ * owns (a student, a supplier) for the ledger's screens (Ui\PartyLabels). `settingsLinks` are the module's own
+ * screens for money settings that need more checks than a setting's rules (Fees' reminder schedule): the Money settings
+ * page links them (Settings\SettingsLinks), each a route of the module's own (its name starts with "{key}.").
  *
  * `switch` is null for a module that is always on (every core module, and a feature module that declares none); a
  * switchable feature module declares one (ModuleSwitch). `path` is the module's directory (where its `module.php`,
@@ -50,6 +52,7 @@ final readonly class ModuleManifest
      * @param  list<class-string<HomeCard>>  $homeCards  the module's cards on the school's home (Ui\HomeCards)
      * @param  list<class-string<SourceLink>>  $sourceLinks  the module's pages for a journal's source document (Ui\SourceLinks)
      * @param  list<class-string<PartyLabel>>  $partyLabels  the module's names for a control account's parties (Ui\PartyLabels)
+     * @param  list<array{route: string, labelKey: string}>  $settingsLinks  the module's own money settings screens (Settings\SettingsLinks)
      */
     public function __construct(
         public string $key,
@@ -68,6 +71,7 @@ final readonly class ModuleManifest
         public array $homeCards = [],
         public array $sourceLinks = [],
         public array $partyLabels = [],
+        public array $settingsLinks = [],
     ) {}
 
     /** Whether a school switches this module on and off (school_modules); otherwise it is always on. */
@@ -126,6 +130,7 @@ final readonly class ModuleManifest
             homeCards: self::homeCardsOf($data['homeCards'] ?? [], $key),
             sourceLinks: self::classListOf($data['sourceLinks'] ?? [], $key, 'sourceLinks', 'source link', SourceLink::class),
             partyLabels: self::classListOf($data['partyLabels'] ?? [], $key, 'partyLabels', 'party label', PartyLabel::class),
+            settingsLinks: self::settingsLinksOf($data['settingsLinks'] ?? [], $key),
         );
     }
 
@@ -255,6 +260,31 @@ final readonly class ModuleManifest
                 throw new InvalidArgumentException("Module [{$key}] studentLinks permission [{$link['permission']}] is not one of its permissions.");
             }
             $links[] = $link;
+        }
+
+        return $links;
+    }
+
+    /**
+     * Each money settings screen of the module's own that the Money settings page links: a route named "{key}.<name>"
+     * and a label key.
+     *
+     * @return list<array{route: string, labelKey: string}>
+     */
+    private static function settingsLinksOf(mixed $value, string $key): array
+    {
+        if (! is_array($value) || ! array_is_list($value)) {
+            throw new InvalidArgumentException("Module [{$key}] settingsLinks must be a list of entries.");
+        }
+
+        $links = [];
+        foreach ($value as $entry) {
+            $route = is_array($entry) ? ($entry['route'] ?? null) : null;
+            $labelKey = is_array($entry) ? ($entry['labelKey'] ?? null) : null;
+            if (! is_string($route) || ! str_starts_with($route, $key.'.') || ! is_string($labelKey) || $labelKey === '') {
+                throw new InvalidArgumentException("Module [{$key}] settingsLinks entries need a route of its own (\"{$key}.<name>\") and a labelKey.");
+            }
+            $links[] = ['route' => $route, 'labelKey' => $labelKey];
         }
 
         return $links;

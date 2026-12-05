@@ -8,12 +8,14 @@ use App\Platform\Money\Money;
 use App\Platform\Settings\Actions\SaveSetting;
 use App\Platform\Settings\Actions\SwitchModule;
 use App\Platform\Settings\Livewire\MoneySettings;
+use App\Platform\Settings\SchoolModules;
 use App\Platform\Settings\Settings;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Carbon;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
+use Tests\Support\RouteWalker;
 
 beforeEach(function (): void {
     Carbon::setTestNow('2026-11-15 10:00:00');
@@ -145,4 +147,19 @@ it('a form opened before another holder saved does not undo their change (E1 rev
 
     // The values it loaded are the server's own: the browser cannot rewrite them.
     expect(fn () => $principalsForm->set('loaded.payables_bill_approval_limit', 1))->toThrow(CannotUpdateLockedPropertyException::class);
+});
+
+it('links each module\'s own money settings screen, while the module is on and the viewer may open it (E1 review I2)', function (): void {
+    [$a] = twoSchools();
+    feesBooksOf($a);
+    $principal = ActsInSchool::userWithRole($a, Role::Principal);
+    ActsInSchool::signedIn($a, $principal);
+
+    // Fees off: no link to its reminder schedule.
+    Livewire::test(MoneySettings::class)->assertDontSee(route('fees.reminders', ['school' => $a]));
+
+    // Fees on (as its start page would leave it): the link shows, to a viewer whose role may open it.
+    RouteWalker::switchModulesOn($a);
+    app(SchoolModules::class)->forget();
+    Livewire::test(MoneySettings::class)->assertSee(__('fees.reminders.settings_link'))->assertSee(route('fees.reminders', ['school' => $a]));
 });

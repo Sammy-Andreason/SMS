@@ -48,18 +48,20 @@ return [
         'fees.writeoff.approve' => 'permission.fees.writeoff.approve',
         'fees.cancellation.approve' => 'permission.fees.cancellation.approve',
         'fees.reminder.manage' => 'permission.fees.reminder.manage',
+        'fees.reminder.schedule' => 'permission.fees.reminder.schedule',
         'fees.report.view' => 'permission.fees.report.view',
     ],
     'roleGrants' => [
         'accountant' => [
             'fees.setup.manage', 'fees.enrolment.manage', 'fees.status.view', 'fees.payment.record', 'fees.charge.adjust',
-            'fees.concession.manage', 'fees.refund.request', 'fees.writeoff.request', 'fees.reminder.manage', 'fees.report.view',
+            'fees.concession.manage', 'fees.refund.request', 'fees.writeoff.request', 'fees.reminder.manage', 'fees.reminder.schedule', 'fees.report.view',
         ],
         'principal' => [
             'fees.status.view', 'fees.payment.void', 'fees.concession.approve', 'fees.refund.approve', 'fees.writeoff.approve',
-            'fees.cancellation.approve', 'fees.report.view',
+            'fees.cancellation.approve', 'fees.reminder.schedule', 'fees.report.view',
         ],
-        'school_admin' => $view,
+        // The reminder schedule is the money settings' too (design 6.1): fees.reminder.schedule opens its screen.
+        'school_admin' => [...$view, 'fees.reminder.schedule'],
         'support' => $view,
         // Facilitator, librarian, parent and student: nothing (D33: a class facilitator does not see who has paid).
     ],
@@ -138,6 +140,10 @@ return [
     'reports' => [
         FeeStatusReport::class, DailyCollection::class, CollectionsByPeriod::class, OutstandingByClass::class, Defaulters::class,
         ConcessionsRefundsWriteOffs::class, VoidedReceipts::class, ReceiptRegister::class, FeeIncomeTiedToLedger::class,
+    ],
+    // The money settings page links the reminder schedule, which has its own screen and checks (E1 review I2).
+    'settingsLinks' => [
+        ['route' => 'fees.reminders', 'labelKey' => 'fees.reminders.settings_link'],
     ],
     // The accountant's home: the Needs attention counts (design 6.2, C12).
     'homeCards' => [AttentionHomeCard::class],

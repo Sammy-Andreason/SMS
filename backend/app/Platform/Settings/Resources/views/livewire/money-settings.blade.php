@@ -1,10 +1,24 @@
-{{-- The money settings ($groups: each module's name and fields, each with its name, type and label), saved together. --}}
+{{--
+    The money settings ($groups: each module's name and fields, each with its name, type and label), saved together;
+    and $links, the modules' own screens for money settings that need more checks (each a url and a label).
+--}}
 <div class="flex flex-col gap-5">
     <x-ui::page-header :eyebrow="__('settings.eyebrow')" :title="__('settings.money.title')" :subtitle="__('settings.money.subtitle')" />
 
     <x-ui::tabs :tabs="$tabs['tabs']" :labels="$tabs['labels']" :urls="$tabs['urls']" current="money" :label="__('settings.tabs.label')" />
 
     <x-ui::flash />
+
+    @if ($links !== [])
+        <nav class="ui-panel flex flex-col gap-2" aria-labelledby="money-settings-elsewhere">
+            <h2 id="money-settings-elsewhere" class="m-0 text-[18px]">{{ __('settings.money.elsewhere') }}</h2>
+            <ul class="m-0 flex list-none flex-col gap-1 p-0">
+                @foreach ($links as $link)
+                    <li><a href="{{ $link['url'] }}" class="text-accent hover:underline">{{ $link['label'] }}</a></li>
+                @endforeach
+            </ul>
+        </nav>
+    @endif
 
     @if ($groups === [])
         <x-ui::empty-state :title="__('settings.money.none_title')" :body="__('settings.money.none_body')" />

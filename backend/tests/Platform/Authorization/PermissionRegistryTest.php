@@ -34,7 +34,7 @@ it('maps every role exactly as Stage 1 specifies', function (): void {
     // and the powers that undo something to the principal. Fees likewise (D33, design 6.1): the school admin and
     // support see fee status and reports; the accountant records and prepares; the principal approves and voids late.
     $admin = [
-        'fees.report.view', 'fees.status.view', 'ledger.journal.view', 'ledger.report.view', 'payables.report.view', 'people.enrolment.promote', 'people.staff.manage', 'people.staff.view', 'people.student.health.view',
+        'fees.reminder.schedule', 'fees.report.view', 'fees.status.view', 'ledger.journal.view', 'ledger.report.view', 'payables.report.view', 'people.enrolment.promote', 'people.staff.manage', 'people.staff.view', 'people.student.health.view',
         'people.student.import', 'people.student.manage', 'people.student.partnership.view', 'people.student.readmit', 'people.student.view', 'platform.files.download', 'platform.support.manage',
         'school.class.manage', 'school.section.edit_closed', 'school.structure.view', 'school.subject.manage',
         'school.year.manage', 'school.year.reopen', 'settings.modules.manage', 'settings.money.manage', 'settings.school.manage',
@@ -42,8 +42,8 @@ it('maps every role exactly as Stage 1 specifies', function (): void {
 
     expect(registry()->map())->toBe([
         'school_admin' => $admin,
-        'principal' => ['fees.cancellation.approve', 'fees.concession.approve', 'fees.payment.void', 'fees.refund.approve', 'fees.report.view', 'fees.status.view', 'fees.writeoff.approve', 'ledger.budget.approve', 'ledger.control.override', 'ledger.journal.view', 'ledger.period.reopen', 'ledger.report.view', 'payables.bill.approve', 'payables.report.view', 'people.staff.view', 'people.student.health.view', 'people.student.partnership.view', 'people.student.view', 'platform.files.download', 'school.structure.view', 'settings.money.manage'],
-        'accountant' => ['fees.charge.adjust', 'fees.concession.manage', 'fees.enrolment.manage', 'fees.payment.record', 'fees.refund.request', 'fees.reminder.manage', 'fees.report.view', 'fees.setup.manage', 'fees.status.view', 'fees.writeoff.request', 'ledger.budget.manage', 'ledger.journal.post', 'ledger.journal.view', 'ledger.period.close', 'ledger.report.view', 'ledger.setup.manage', 'payables.bill.manage', 'payables.bill.pay', 'payables.pettycash.spend', 'payables.report.view', 'payables.supplier.manage', 'people.student.view', 'platform.files.download', 'school.structure.view'],
+        'principal' => ['fees.cancellation.approve', 'fees.concession.approve', 'fees.payment.void', 'fees.refund.approve', 'fees.reminder.schedule', 'fees.report.view', 'fees.status.view', 'fees.writeoff.approve', 'ledger.budget.approve', 'ledger.control.override', 'ledger.journal.view', 'ledger.period.reopen', 'ledger.report.view', 'payables.bill.approve', 'payables.report.view', 'people.staff.view', 'people.student.health.view', 'people.student.partnership.view', 'people.student.view', 'platform.files.download', 'school.structure.view', 'settings.money.manage'],
+        'accountant' => ['fees.charge.adjust', 'fees.concession.manage', 'fees.enrolment.manage', 'fees.payment.record', 'fees.refund.request', 'fees.reminder.manage', 'fees.reminder.schedule', 'fees.report.view', 'fees.setup.manage', 'fees.status.view', 'fees.writeoff.request', 'ledger.budget.manage', 'ledger.journal.post', 'ledger.journal.view', 'ledger.period.close', 'ledger.report.view', 'ledger.setup.manage', 'payables.bill.manage', 'payables.bill.pay', 'payables.pettycash.spend', 'payables.report.view', 'payables.supplier.manage', 'people.student.view', 'platform.files.download', 'school.structure.view'],
         'facilitator' => ['app.sections.view', 'people.student.view', 'platform.files.download', 'school.structure.view'],
         'librarian' => ['platform.files.download', 'school.structure.view'],
         'parent' => ['app.children.view'],
@@ -52,7 +52,7 @@ it('maps every role exactly as Stage 1 specifies', function (): void {
         // own (owner decisions O11, O14, O18). Health information and the partnership answers are not support's to
         // see (O21: the school admin and the principal). The settings are the school's own to set (§6.1, ruling R2).
         // Every staff role and support may follow a signed file link (platform.files.download).
-        'support' => array_values(array_diff($admin, ['platform.support.manage', 'people.student.readmit', 'school.year.reopen', 'school.section.edit_closed', 'people.student.health.view', 'people.student.partnership.view', 'settings.modules.manage', 'settings.money.manage', 'settings.school.manage'])),
+        'support' => array_values(array_diff($admin, ['platform.support.manage', 'people.student.readmit', 'school.year.reopen', 'school.section.edit_closed', 'people.student.health.view', 'people.student.partnership.view', 'settings.modules.manage', 'settings.money.manage', 'settings.school.manage', 'fees.reminder.schedule'])),
     ]);
 
     expect(array_keys(registry()->permissions()))->toEqualCanonicalizing([
@@ -67,7 +67,7 @@ it('maps every role exactly as Stage 1 specifies', function (): void {
         'fees.setup.manage', 'fees.enrolment.manage', 'fees.status.view', 'fees.payment.record', 'fees.payment.void',
         'fees.charge.adjust', 'fees.concession.manage', 'fees.concession.approve', 'fees.refund.request',
         'fees.writeoff.request', 'fees.refund.approve', 'fees.writeoff.approve', 'fees.cancellation.approve',
-        'fees.reminder.manage', 'fees.report.view',
+        'fees.reminder.manage', 'fees.reminder.schedule', 'fees.report.view',
         'payables.supplier.manage', 'payables.bill.manage', 'payables.bill.approve', 'payables.bill.pay', 'payables.pettycash.spend', 'payables.report.view',
     ]);
 });

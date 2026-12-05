@@ -2,12 +2,14 @@
     Overdue SMS reminders (Livewire\Reminders): a warning while no SMS gateway is set up ($noGateway), this month's
     SMS against the cap ($sent, $cap), the settings form, and today's preview ($rows, a page of $total, $more not
     shown), each with the text it would send and its segments.
-    The log is its own page ($logUrl). No phone is shown.
+    The log is its own page ($logUrl, null for one who may not open it). No phone is shown.
 --}}
 <div class="flex flex-col gap-5">
     <x-ui::page-header :eyebrow="__('fees.reminders.eyebrow')" :title="__('fees.reminders.title')" :subtitle="__('fees.reminders.intro')">
         <x-slot:actions>
-            <a href="{{ $logUrl }}" class="ui-btn">{{ __('fees.reminders.open_log') }}</a>
+            @if ($logUrl !== null)
+                <a href="{{ $logUrl }}" class="ui-btn">{{ __('fees.reminders.open_log') }}</a>
+            @endif
         </x-slot:actions>
     </x-ui::page-header>
 

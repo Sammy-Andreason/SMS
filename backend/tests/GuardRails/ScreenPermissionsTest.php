@@ -272,7 +272,7 @@ it('refuses mount and save on every form screen without its permission', functio
         FeeHeadForm::class => 'fees.setup.manage',
         OpeningBalances::class => 'fees.setup.manage',
         PaymentRecord::class => 'fees.payment.record',
-        Reminders::class => 'fees.reminder.manage',
+        Reminders::class => 'fees.reminder.schedule',
         Schedule::class => 'fees.setup.manage',
         StartFees::class => 'fees.setup.manage',
         AccountForm::class => 'ledger.setup.manage',
