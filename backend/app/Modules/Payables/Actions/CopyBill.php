@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Payables\Actions;
 
 use App\Modules\Ledger\Contracts\ChartAccounts;
-use App\Modules\Payables\Actions\Concerns\DecidesBills;
+use App\Modules\Payables\Actions\Concerns\LocksBills;
 use App\Modules\Payables\BillStatus;
 use App\Modules\Payables\Models\Bill;
 use App\Modules\Payables\Models\BillLine;
@@ -26,7 +26,7 @@ use App\Platform\Tenancy\CurrentSchool;
  */
 final readonly class CopyBill
 {
-    use DecidesBills;
+    use LocksBills;
 
     public function __construct(private CurrentSchool $current, private ChartAccounts $chart) {}
 
@@ -40,7 +40,7 @@ final readonly class CopyBill
             if ($rejected->status !== BillStatus::Rejected) {
                 throw new FieldError('form', 'payables.bill.copy_rejected_only');
             }
-            SaveBill::assertNumberFree($rejected->supplier_id, $rejected->supplier_bill_no, null);
+            self::assertNumberFree($rejected->supplier_id, $rejected->supplier_bill_no, null);
             foreach ($rejected->lines as $line) {
                 if (! $this->chart->lockPurchaseAccount($line->expense_account_id)) {
                     throw new FieldError('form', 'payables.bill.copy_account_invalid');
@@ -61,7 +61,7 @@ final readonly class CopyBill
             // copier, so none of them decides the copy either (the ruling on makers).
             $copy->forceFill(['created_by_user_id' => $userId, 'updated_by_user_id' => $userId, 'editor_user_ids' => array_values(array_unique([...$rejected->makers(), $userId]))])->save();
 
-            return SaveBill::writeLines($copy, array_values($rejected->lines->map(fn (BillLine $line): array => [
+            return self::writeLines($copy, array_values($rejected->lines->map(fn (BillLine $line): array => [
                 'expense_account_id' => $line->expense_account_id,
                 'description' => $line->description,
                 'amount' => $line->amount,

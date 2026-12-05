@@ -5,15 +5,12 @@ declare(strict_types=1);
 namespace App\Modules\Payables\Actions;
 
 use App\Modules\Ledger\Contracts\ChartAccounts;
-use App\Modules\Payables\Actions\Concerns\DecidesBills;
+use App\Modules\Payables\Actions\Concerns\LocksBills;
 use App\Modules\Payables\BillStatus;
-use App\Modules\Payables\DuplicateBillNumber;
 use App\Modules\Payables\Models\Bill;
-use App\Modules\Payables\Models\BillLine;
 use App\Modules\Payables\Models\Supplier;
 use App\Modules\Payables\PayablesPermission;
 use App\Platform\Authorization\AccessContext;
-use App\Platform\Database\ConstraintMode;
 use App\Platform\Database\Transactions;
 use App\Platform\Files\FileStore;
 use App\Platform\Http\FieldError;
@@ -21,7 +18,6 @@ use App\Platform\Http\FieldInput;
 use App\Platform\Money\Money;
 use App\Platform\Tenancy\CurrentSchool;
 use Carbon\CarbonImmutable;
-use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Str;
 
@@ -43,7 +39,7 @@ use Illuminate\Support\Str;
  */
 final readonly class SaveBill
 {
-    use DecidesBills;
+    use LocksBills;
 
     /** The longest supplier's bill number kept. */
     public const int NUMBER_MAX = 50;
@@ -107,44 +103,6 @@ final readonly class SaveBill
 
             return $saved;
         });
-    }
-
-    /**
-     * $bill's lines replaced by $rows (plan M8: the lines are its work in progress; the bill itself is never deleted),
-     * set as its loaded lines, and checked against its total at once (`bill_lines_sum`, design 3.9).
-     *
-     * @param  list<array{expense_account_id: string, description: string, amount: Money}>  $rows
-     */
-    public static function writeLines(Bill $bill, array $rows): Bill
-    {
-        foreach ($bill->lines()->get() as $old) {
-            $old->delete();
-        }
-        $written = [];
-        foreach ($rows as $index => $row) {
-            $written[] = BillLine::query()->create([...$row, 'bill_id' => $bill->id, 'line_no' => $index + 1]);
-        }
-        ConstraintMode::check('bill_lines_sum');
-
-        return $bill->setRelation('lines', new Collection($written));
-    }
-
-    /**
-     * Refuses $number on another bill of $supplierId that stands (not rejected or void; DuplicateBillNumber, with the
-     * first of them), read under the supplier's lock, which every bill of theirs is written under.
-     */
-    public static function assertNumberFree(string $supplierId, ?string $number, ?string $exceptId): void
-    {
-        if ($number === null) {
-            return;
-        }
-        $first = Bill::query()->where('supplier_id', $supplierId)->where('supplier_bill_no', $number)
-            ->whereNotIn('status', [BillStatus::Rejected, BillStatus::Void])
-            ->when($exceptId !== null, fn ($query) => $query->whereKeyNot($exceptId))
-            ->orderBy('bill_date')->orderBy('id')->first();
-        if ($first !== null) {
-            throw new DuplicateBillNumber($first->id, $first->bill_date->format('j M Y'), $first->description);
-        }
     }
 
     /**

@@ -42,13 +42,18 @@ final readonly class ApprovalGuard
 
     /**
      * Whether a document being submitted must wait for a decision: always, unless its rule has a threshold and its
-     * amount is at or below the school's setting as it is now. Only the submit Action asks.
+     * amount is at or below the school's setting as it is now. And always when any of $makers (everyone who made the
+     * document: its author, editors and submitter) is the user who last changed that setting (accounting plan M9,
+     * E2a review I1): a maker never lowers the bar for their own document by moving the limit. Only the submit Action
+     * asks, under Settings::lockWrites() so no save moves the setting meanwhile.
+     *
+     * @param  list<string>  $makers
      */
-    public function needsApproval(Approvable $document): bool
+    public function needsApproval(Approvable $document, array $makers = []): bool
     {
         $setting = $document->approvalRule()->thresholdSetting;
 
-        if ($setting === null) {
+        if ($setting === null || ($makers !== [] && in_array($this->settings->lastChangedBy($setting), $makers, true))) {
             return true;
         }
 

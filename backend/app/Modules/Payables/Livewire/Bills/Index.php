@@ -57,7 +57,7 @@ class Index extends Component
                 ->link(fn (Bill $row): string => route('payables.bills.show', ['school' => $school, 'bill' => $row])),
             Column::date('due_on', 'payables.bill.due_on')->sortable(),
             Column::make('total_amount', 'payables.bill.total')->format(fn (Bill $row): string => $row->total_amount->format()),
-            Column::make('owed', 'payables.bill.owed')->format(fn (Bill $row): string => (BillReads::owed([$row->id])[$row->id] ?? null)?->format() ?? ''),
+            Column::make('owed', 'payables.bill.owed')->format(fn (Bill $row): string => BillReads::owedOn($row)?->format() ?? ''),
             Column::make('status', 'payables.bill.status')
                 ->format(fn (Bill $row): string => (string) __('payables.bill.status.'.$row->status->value))
                 ->badge(fn (Bill $row): string => match ($row->status) {

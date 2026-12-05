@@ -10,7 +10,6 @@ use App\Modules\Payables\Actions\Concerns\DecidesBills;
 use App\Modules\Payables\BillStatus;
 use App\Modules\Payables\Models\Bill;
 use App\Modules\Payables\PayablesPermission;
-use App\Modules\Payables\Posting\BillApproved;
 use App\Platform\Approvals\ApprovalGuard;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Database\Transactions;
@@ -18,7 +17,6 @@ use App\Platform\Http\FieldError;
 use App\Platform\Settings\Settings;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
-use Carbon\CarbonImmutable;
 
 /**
  * Submits a draft bill (design 3.9, 6.3; D40; plan E2a, M9). Refused unless it is still a draft
@@ -29,11 +27,12 @@ use Carbon\CarbonImmutable;
  * on an account no longer postable (`lines|payables.bill.account_not_postable`), so the principal never approves one
  * that cannot post.
  *
- * Its submitter is the signed-in user (Auditable writes `payables.bill.submitted`). Then ApprovalGuard::needsApproval():
- * above the school's approval limit it waits for the principal; and, as M9's second guard, it waits whatever its
- * amount when any of its makers (its author, an editor or its submitter: review I1) is the user who last changed the
- * limit. Otherwise it is approved at once under the
- * submitter's name, as ApproveBill approves (DecidesBills::approve(): `payables.bill.approved` and P11).
+ * Its submitter is the signed-in user (Auditable writes `payables.bill.submitted`). Then ApprovalGuard::needsApproval()
+ * with its makers: above the school's approval limit it waits for the principal; and, as M9's second guard, it waits
+ * whatever its amount when any of its makers (its author, an editor or its submitter: review I1) is the user who last
+ * changed the limit. Both read under the setting writes' lock, which forgets what was read before it. Otherwise it is approved at once under the
+ * submitter's name, as ApproveBill approves (DecidesBills::approve(), `payables.bill.approved`, then ApproveBill::post(),
+ * P11).
  * payables.bill.manage. Locks (plan lock order): the school's setting writes (the limit read under it), the supplier
  * FOR UPDATE, the bill FOR UPDATE, each account FOR SHARE; approving, the month and the Poster's.
  */
@@ -65,12 +64,8 @@ final readonly class SubmitBill
 
             $locked->forceFill(['status' => BillStatus::Submitted, 'submitted_by_user_id' => $userId, 'submitted_at' => now()])->save();
 
-            $this->settings->fresh(Bill::APPROVAL_LIMIT_SETTING);
-            $waits = $this->guard->needsApproval($locked) || in_array($this->settings->lastChangedBy(Bill::APPROVAL_LIMIT_SETTING), $locked->makers(), true);
-            if (! $waits) {
-                self::approve($locked, $userId, fn (Bill $approved, CarbonImmutable $entryDate) => $this->poster->post(
-                    BillApproved::request($approved->id, $approved->supplier_id, self::postingLines($approved), $entryDate, self::journalText($approved)),
-                ));
+            if (! $this->guard->needsApproval($locked, $locked->makers())) {
+                ApproveBill::post($this->poster, $locked, self::approve($locked, $userId));
             }
             self::sync($bill, $locked);
 
@@ -80,7 +75,7 @@ final readonly class SubmitBill
 
     private function assertSubmittable(Bill $locked): void
     {
-        if ($locked->photo_file_id === null && $this->settings->fresh(Bill::PHOTO_REQUIRED_SETTING)->bool(Bill::PHOTO_REQUIRED_SETTING)) {
+        if ($locked->photo_file_id === null && $this->settings->bool(Bill::PHOTO_REQUIRED_SETTING)) {
             throw new FieldError('photo', 'payables.bill.photo_required');
         }
         if ($locked->supplier->archived_at !== null) {

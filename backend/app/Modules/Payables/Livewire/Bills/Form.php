@@ -6,7 +6,6 @@ namespace App\Modules\Payables\Livewire\Bills;
 
 use App\Modules\Payables\Actions\SaveBill;
 use App\Modules\Payables\Actions\SubmitBill;
-use App\Modules\Payables\BillStatus;
 use App\Modules\Payables\DuplicateBillNumber;
 use App\Modules\Payables\Models\Bill;
 use App\Modules\Payables\Models\BillLine;
@@ -91,7 +90,7 @@ class Form extends Component
             $this->billDate = $bill->bill_date->toDateString();
             $this->dueOn = $bill->due_on->toDateString();
             $this->description = $bill->description;
-            $this->lines = array_values($bill->lines()->get()->map(fn (BillLine $line): array => [
+            $this->lines = array_values($bill->lines->map(fn (BillLine $line): array => [
                 ...self::blankLine(),
                 'account' => $line->expense_account_id,
                 'description' => $line->description,
@@ -145,7 +144,7 @@ class Form extends Component
         $bill = $this->saveBill();
         $submitted = $bill === null ? null : $this->handleFieldErrors(fn (): Bill => app(SubmitBill::class)->handle($bill), fields: self::FIELDS);
         if ($submitted !== null) {
-            $this->finishSave(__($submitted->status === BillStatus::Approved ? 'payables.bills.approved' : 'payables.bills.submitted'), 'payables.bills.show', ['bill' => $submitted->id]);
+            $this->finishSave(__($submitted->status->submittedMessageKey()), 'payables.bills.show', ['bill' => $submitted->id]);
         }
     }
 

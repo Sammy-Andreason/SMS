@@ -6,7 +6,6 @@ namespace App\Modules\Payables\Livewire\Bills;
 
 use App\Modules\Payables\Actions\CopyBill;
 use App\Modules\Payables\Actions\SubmitBill;
-use App\Modules\Payables\BillStatus;
 use App\Modules\Payables\Models\Bill;
 use App\Modules\Payables\Models\BillLine;
 use App\Modules\Payables\PayablesPermission;
@@ -60,7 +59,7 @@ class Show extends Component
 
         $submitted = $this->handleFieldErrors(fn (): Bill => app(SubmitBill::class)->handle($bill));
         if ($submitted !== null) {
-            $this->finishSave(__($submitted->status === BillStatus::Approved ? 'payables.bills.approved' : 'payables.bills.submitted'), 'payables.bills.show', ['bill' => $bill->id]);
+            $this->finishSave(__($submitted->status->submittedMessageKey()), 'payables.bills.show', ['bill' => $bill->id]);
         }
     }
 
@@ -82,7 +81,7 @@ class Show extends Component
         $school = app(CurrentSchool::class)->require();
         $bill = $this->bill();
         $journal = BillReads::journal($bill->id);
-        $lines = $bill->lines()->get();
+        $lines = $bill->lines;
         $accounts = app(SupplierAccounts::class)->labels(array_values($lines->map(fn (BillLine $line): string => $line->expense_account_id)->all()));
         $people = User::query()->whereKey(array_values(array_filter([$bill->submitted_by_user_id, $bill->decided_by_user_id], is_string(...))))->pluck('display_name', 'id')->all();
 
@@ -93,7 +92,7 @@ class Show extends Component
                 'description' => $line->description,
                 'amount' => $line->amount->format(),
             ])->all()),
-            'owed' => (BillReads::owed([$bill->id])[$bill->id] ?? null)?->format(),
+            'owed' => BillReads::owedOn($bill)?->format(),
             'submittedBy' => $bill->submitted_by_user_id === null ? null : ($people[$bill->submitted_by_user_id] ?? null),
             'decidedBy' => $bill->decided_by_user_id === null ? null : ($people[$bill->decided_by_user_id] ?? null),
             'journal' => $journal,
@@ -105,6 +104,6 @@ class Show extends Component
 
     private function bill(): Bill
     {
-        return Bill::query()->with(['supplier', 'photo'])->findOrFail($this->billId);
+        return Bill::query()->with(['supplier', 'photo', 'lines'])->findOrFail($this->billId);
     }
 }

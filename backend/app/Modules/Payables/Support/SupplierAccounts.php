@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Payables\Support;
 
+use App\Modules\Ledger\Contracts\AccountOption;
 use App\Modules\Ledger\Contracts\AccountType;
 use App\Modules\Ledger\Contracts\ChartAccounts;
 
@@ -20,12 +21,7 @@ final readonly class SupplierAccounts
      */
     public function expenseOptions(): array
     {
-        $options = [];
-        foreach ($this->accounts->postable(AccountType::Expense) as $account) {
-            $options[$account->id] = $account->label();
-        }
-
-        return $options;
+        return self::options($this->accounts->postable(AccountType::Expense));
     }
 
     /**
@@ -33,12 +29,7 @@ final readonly class SupplierAccounts
      */
     public function billOptions(): array
     {
-        $options = [];
-        foreach ($this->accounts->purchaseAccounts() as $account) {
-            $options[$account->id] = $account->label();
-        }
-
-        return $options;
+        return self::options($this->accounts->purchaseAccounts());
     }
 
     /**
@@ -50,5 +41,19 @@ final readonly class SupplierAccounts
     public function labels(array $accountIds): array
     {
         return $this->accounts->labels($accountIds);
+    }
+
+    /**
+     * @param  list<AccountOption>  $accounts
+     * @return array<string, string> id => "code name"
+     */
+    private static function options(array $accounts): array
+    {
+        $options = [];
+        foreach ($accounts as $account) {
+            $options[$account->id] = $account->label();
+        }
+
+        return $options;
     }
 }

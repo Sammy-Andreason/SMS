@@ -135,14 +135,16 @@ final class Settings implements RequestMemo
 
     /**
      * Holds the current school's setting writes until the transaction ends (a transaction-scoped advisory lock;
-     * SaveSetting takes the same one): no setting of the school changes under the caller. An Action that reads a
-     * limit it must not race takes it first, then reads the limit with fresh() (SubmitBill, plan E2a lock order step
-     * 1). Throws Platform\Database\NotInTransaction outside a transaction, where the lock would end with the statement.
+     * SaveSetting takes the same one): no setting of the school changes under the caller. What was read before is
+     * forgotten, so every read after it sees what is committed (SubmitBill reads its limit so, plan E2a lock order
+     * step 1). Throws Platform\Database\NotInTransaction outside a transaction, where the lock would end with the
+     * statement.
      */
     public function lockWrites(): void
     {
         Transactions::requireTransaction('Settings::lockWrites()');
         DB::select('select pg_advisory_xact_lock(hashtext(?))', ['school_settings:'.$this->current->require()->id]);
+        $this->forget();
     }
 
     /**

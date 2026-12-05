@@ -19,6 +19,20 @@ use App\Platform\Money\Money;
 final class BillReads
 {
     /**
+     * What $bill, as loaded, still owes: an approved one its total less what is put on it; null when it is not approved
+     * or owes nothing. No query of its own (a list reads it per row).
+     */
+    public static function owedOn(Bill $bill): ?Money
+    {
+        if ($bill->status !== BillStatus::Approved) {
+            return null;
+        }
+        $left = BillOwed::of($bill->total_amount, Money::zero());
+
+        return $left->isPositive() ? $left : null;
+    }
+
+    /**
      * What each of $billIds still owes, by id, for those approved and owing something.
      *
      * @param  list<string>  $billIds
@@ -26,14 +40,10 @@ final class BillReads
      */
     public static function owed(array $billIds): array
     {
-        if ($billIds === []) {
-            return [];
-        }
-
         $owed = [];
-        foreach (Bill::query()->whereKey($billIds)->where('status', BillStatus::Approved)->orderBy('id')->get(['id', 'total_amount']) as $bill) {
-            $left = BillOwed::of($bill->total_amount, Money::zero());
-            if ($left->isPositive()) {
+        foreach ($billIds === [] ? [] : Bill::query()->whereKey($billIds)->where('status', BillStatus::Approved)->orderBy('id')->get(['id', 'status', 'total_amount']) as $bill) {
+            $left = self::owedOn($bill);
+            if ($left !== null) {
                 $owed[$bill->id] = $left;
             }
         }
@@ -42,19 +52,19 @@ final class BillReads
     }
 
     /**
-     * What the school owes each supplier on its approved bills, by supplier id, for those owed something.
+     * What the school owes each supplier (or $supplierId alone) on its approved bills, by supplier id, for those owed
+     * something: one read of the approved bills.
      *
      * @return array<string, Money>
      */
-    public static function owedBySupplier(): array
+    public static function owedBySupplier(?string $supplierId = null): array
     {
-        $bills = Bill::query()->where('status', BillStatus::Approved)->orderBy('id')->get(['id', 'supplier_id']);
-        $owed = self::owed(array_values($bills->map(fn (Bill $bill): string => $bill->id)->all()));
-
         $bySupplier = [];
-        foreach ($bills as $bill) {
-            if (isset($owed[$bill->id])) {
-                $bySupplier[$bill->supplier_id] = isset($bySupplier[$bill->supplier_id]) ? $bySupplier[$bill->supplier_id]->plus($owed[$bill->id]) : $owed[$bill->id];
+        foreach (Bill::query()->where('status', BillStatus::Approved)->when($supplierId !== null, fn ($query) => $query->where('supplier_id', $supplierId))
+            ->orderBy('id')->get(['id', 'supplier_id', 'status', 'total_amount']) as $bill) {
+            $left = self::owedOn($bill);
+            if ($left !== null) {
+                $bySupplier[$bill->supplier_id] = isset($bySupplier[$bill->supplier_id]) ? $bySupplier[$bill->supplier_id]->plus($left) : $left;
             }
         }
 
@@ -84,6 +94,6 @@ final class BillReads
             return true;
         }
 
-        return self::owed(array_values(Bill::query()->where('supplier_id', $supplierId)->where('status', BillStatus::Approved)->get(['id'])->map(fn (Bill $bill): string => $bill->id)->all())) !== [];
+        return self::owedBySupplier($supplierId) !== [];
     }
 }
