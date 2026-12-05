@@ -25,7 +25,8 @@ use Illuminate\Database\UniqueConstraintViolationException;
  *    already held: the form never shows it, so an empty field means "unchanged";
  *  - `bank_account_no_clear`: true removes the number and its last four (`bank_account_no_clear`,
  *    `payables.supplier.clear_invalid` when not a yes or no);
- *  - `phone`: a Bhutan mobile number, stored +975XXXXXXXX (`phone`, `payables.supplier.phone_invalid`);
+ *  - `phone`: a Bhutan mobile or landline number, stored +975 and its digits (`phone`,
+ *    `payables.supplier.phone_invalid`; E1 review M3: a supplier is never sent an SMS);
  *  - `email`: stored lowercase (`email`, `payables.supplier.email_invalid`);
  *  - `default_expense_account_id`: null for none, or a live postable expense account of the school's chart
  *    (`default_expense_account_id`, `payables.supplier.account_invalid`), re-checked with ChartAccounts::lockPostable
@@ -80,7 +81,7 @@ final readonly class SaveSupplier
             $attributes['account_no_last4'] = mb_substr($number, -self::LAST);
         }
         if ($has('phone')) {
-            $attributes['phone'] = FieldInput::phone($input['phone'] ?? null, new FieldError('phone', 'payables.supplier.phone_invalid'));
+            $attributes['phone'] = FieldInput::phoneWithLandline($input['phone'] ?? null, new FieldError('phone', 'payables.supplier.phone_invalid'));
         }
         if ($has('email')) {
             $attributes['email'] = FieldInput::email($input['email'] ?? null, new FieldError('email', 'payables.supplier.email_invalid'));

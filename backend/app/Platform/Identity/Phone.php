@@ -4,16 +4,46 @@ declare(strict_types=1);
 
 namespace App\Platform\Identity;
 
-/** Bhutanese mobile numbers: +975 and 8 digits starting 16, 17 or 77. */
+/**
+ * Bhutanese mobile numbers: +975 and 8 digits starting 16, 17 or 77. A number nobody signs in or gets an SMS with (a
+ * supplier's) may also be a landline: +975 and 7 digits, its area code 2 to 8 then six digits (`02-322456`).
+ */
 final class Phone
 {
     /** A stored phone, as a POSIX regular expression for database CHECKs (the form normalize() returns). */
     public const string STORED_PATTERN = '^\+975(16|17|77)[0-9]{6}$';
 
+    /** A stored mobile or landline (the form normalizeWithLandline() returns), for database CHECKs. */
+    public const string STORED_WITH_LANDLINE_PATTERN = '^\+975((16|17|77)[0-9]{6}|[2-8][0-9]{6})$';
+
     /**
      * @return string|null `+975XXXXXXXX`, or null when the input is not a valid number. Never throws.
      */
     public static function normalize(string|int|float|null $raw): ?string
+    {
+        $digits = self::national($raw);
+
+        return $digits !== null && preg_match('/^(?:16|17|77)\d{6}$/', $digits) === 1 ? '+975'.$digits : null;
+    }
+
+    /**
+     * A mobile as normalize() takes it, or a landline typed with or without its leading 0 (`02-322456`, `2322456`,
+     * `+975 2 322456`): `+975` and the digits, or null when it is neither. Never throws.
+     */
+    public static function normalizeWithLandline(string|int|float|null $raw): ?string
+    {
+        $mobile = self::normalize($raw);
+        if ($mobile !== null) {
+            return $mobile;
+        }
+
+        $digits = self::national($raw);
+
+        return $digits !== null && preg_match('/^0?([2-8]\d{6})$/', $digits, $match) === 1 ? '+975'.$match[1] : null;
+    }
+
+    /** The number without separators, country code or a spreadsheet's ".0": its national digits, or null. */
+    private static function national(string|int|float|null $raw): ?string
     {
         if ($raw === null) {
             return null;
@@ -61,10 +91,6 @@ final class Phone
             }
         }
 
-        if (preg_match('/^(?:16|17|77)\d{6}$/', $digits) !== 1) {
-            return null;
-        }
-
-        return '+975'.$digits;
+        return $digits;
     }
 }

@@ -62,6 +62,16 @@ final class FieldInput
         return (is_string($value) || is_int($value) ? Phone::normalize($value) : null) ?? throw $invalid;
     }
 
+    /** +975 and a mobile's or a landline's digits (Phone::normalizeWithLandline), or null when blank. */
+    public static function phoneWithLandline(mixed $value, FieldError $invalid): ?string
+    {
+        if ($value === null || (is_string($value) && trim($value) === '')) {
+            return null;
+        }
+
+        return (is_string($value) || is_int($value) ? Phone::normalizeWithLandline($value) : null) ?? throw $invalid;
+    }
+
     /** A real Y-m-d date, or null when blank. */
     public static function date(mixed $value, FieldError $invalid): ?string
     {

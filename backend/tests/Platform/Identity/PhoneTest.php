@@ -21,3 +21,15 @@ it('keeps zeros inside dotted numbers', function () {
         ->and(Phone::normalize('17.123.000'))->toBe('+97517123000')
         ->and(Phone::normalize('17123400.0'))->toBe('+97517123400');
 });
+
+it('takes a landline only where landlines are asked for (a supplier: E1 review M3)', function () {
+    expect(Phone::normalize('02-322456'))->toBeNull()
+        ->and(Phone::normalizeWithLandline('02-322456'))->toBe('+9752322456')
+        ->and(Phone::normalizeWithLandline('+975 8 271234'))->toBe('+9758271234')
+        ->and(Phone::normalizeWithLandline('17123456'))->toBe('+97517123456')
+        ->and(preg_match('/'.Phone::STORED_WITH_LANDLINE_PATTERN.'/', '+9752322456'))->toBe(1)
+        ->and(preg_match('/'.Phone::STORED_WITH_LANDLINE_PATTERN.'/', '+97517123456'))->toBe(1);
+});
+
+it('refuses what is neither a mobile nor a landline', fn (string|int|null $in) => expect(Phone::normalizeWithLandline($in))->toBeNull())
+    ->with(['01-322456', '2322', '232245678', '09-322456', 'abc', '', null, '+16123456']);

@@ -140,6 +140,14 @@ it('checks what is typed for a supplier', function (): void {
     expect([$druk->tax_no, $druk->phone, $druk->email, $druk->default_expense_account_id, $druk->payment_terms_days])
         ->toBe(['TPN-1234', '+97517123456', 'orders@druk.bt', $stationery, 30]);
 
+    // A supplier may have a landline (E1 review M3): stored +975 and its seven digits, as a mobile is.
+    foreach (['02-322456' => '+9752322456', '+975 8 271234' => '+9758271234', '2322456' => '+9752322456', '77123456' => '+97577123456'] as $typed => $stored) {
+        supplier(['phone' => $typed], $druk);
+        expect($druk->fresh()?->phone)->toBe($stored);
+    }
+    expect(refusedWith(fn () => supplier(['phone' => '01-322456'], $druk)))->toBe('phone|payables.supplier.phone_invalid')
+        ->and(refusedWith(fn () => supplier(['phone' => '232245'], $druk)))->toBe('phone|payables.supplier.phone_invalid');
+
     // Blank clears an optional field.
     supplier(['phone' => '', 'default_expense_account_id' => null], $druk);
     expect([$druk->fresh()?->phone, $druk->fresh()?->default_expense_account_id])->toBe([null, null]);

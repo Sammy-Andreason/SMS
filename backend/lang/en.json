@@ -2518,7 +2518,7 @@
     "payables.supplier.name_required": "Enter the supplier's name.",
     "payables.supplier.name_taken": "Another supplier already has this name.",
     "payables.supplier.too_long": "Use at most :max characters.",
-    "payables.supplier.phone_invalid": "Enter a Bhutan mobile number, such as 17123456.",
+    "payables.supplier.phone_invalid": "Enter a Bhutan mobile or landline number, such as 17123456 or 02-322456.",
     "payables.supplier.email_invalid": "Enter a valid email address.",
     "payables.supplier.account_invalid": "Choose an expense account that is in use.",
     "payables.supplier.terms_invalid": "Enter a whole number of days from 0 to 365.",
