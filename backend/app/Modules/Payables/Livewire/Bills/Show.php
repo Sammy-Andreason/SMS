@@ -30,7 +30,8 @@ use Livewire\Component;
  * still owes, its lines, who submitted and decided it (a rejection with its reason), the photo of the paper bill (a
  * fresh signed link each time it is opened) and, once approved, its journal. A draft offers Edit and Submit; a rejected
  * one Copy to a new draft (plan M8); Void (plan E2b, with a reason, after a confirm) to whoever VoidBill lets void it as it
- * stands: an approved bill the principal (none of its makers), a waiting bill or a draft its own maker ("Withdraw").
+ * stands: an approved bill the principal (none of its makers, and while no payment stands on it, E3), a waiting bill or a
+ * draft its own maker ("Withdraw"). The payments that stand on it are listed, each opening its page (E3).
  * Read by whoever holds payables.report.view (its route); each action asks its own permission, and the photo is the
  * accountant's and the approver's.
  */
@@ -125,6 +126,13 @@ class Show extends Component
                 'amount' => $line->amount->format(),
             ])->all()),
             'owed' => BillReads::owedOn($bill)?->format(),
+            // The payments that stand on it (E3), each opening its page.
+            'payments' => array_map(fn (array $payment): array => [
+                'voucher' => $payment['voucher_no'],
+                'paidOn' => $payment['paid_on'],
+                'amount' => $payment['amount']->format(),
+                'url' => route('payables.payments.show', ['school' => $school, 'payment' => $payment['id']]),
+            ], BillReads::paymentsOf($bill->id)),
             'submittedBy' => $bill->submitted_by_user_id === null ? null : ($people[$bill->submitted_by_user_id] ?? null),
             'decidedBy' => $bill->decided_by_user_id === null ? null : ($people[$bill->decided_by_user_id] ?? null),
             'voidedBy' => $bill->voided_by_user_id === null ? null : ($people[$bill->voided_by_user_id] ?? null),

@@ -90,7 +90,7 @@ class OpeningBills extends Component
         $school = app(CurrentSchool::class)->require();
         $lock = app(OpeningBillsLock::class);
         $switchOver = $lock->switchOver();
-        $bills = Bill::query()->where('is_opening', true)->with('supplier')->orderBy('bill_date')->orderBy('id')->get();
+        $bills = BillReads::withPaid(Bill::query()->where('is_opening', true)->with('supplier'))->orderBy('bill_date')->orderBy('id')->get();
         $standing = $bills->filter(fn (Bill $bill): bool => $bill->status !== BillStatus::Void);
 
         return view('payables::livewire.opening-bills', [

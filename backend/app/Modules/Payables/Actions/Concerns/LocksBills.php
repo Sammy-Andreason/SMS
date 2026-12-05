@@ -14,8 +14,24 @@ use App\Platform\Money\Money;
 use Illuminate\Database\Eloquent\Collection;
 
 /**
- * How the bill Actions lock and write a bill (plan E2a lock order, M8): the suppliers and the bill locked in order, the
- * caller's bill brought up to date, a draft's lines rewritten, and a supplier's bill number kept to one standing bill.
+ * How the bill and payment Actions lock (plan E2a lock order, M8; E3) and write a bill: the suppliers and the bills
+ * locked in order, the caller's bill brought up to date, a draft's lines rewritten, and a supplier's bill number kept to
+ * one standing bill.
+ *
+ * The payables lock order, the one place it is written down (the plan's Global Constraints, steps 1 to 8); an Action
+ * takes only the steps it needs, always in this order:
+ * 1. the school's settings lock, when it reads the approval limit (SubmitBill);
+ * 2. the supplier row(s) FOR UPDATE, in id order (lockSuppliers): all payables work for one supplier is serialised
+ *    here, so a payment re-reads what a bill owes after any other payment, void or bill void of theirs committed;
+ * 3. the supplier's bills FOR UPDATE, in id order (lockBill for one; lockSupplierBills for the bills a payment pays,
+ *    and for those a voided payment paid);
+ * 4. the document's own row FOR UPDATE (a payment being voided; a new payment is its own);
+ * 5. (petty cash and the bank account rows: E4, F3a);
+ * 6. the entry month (Periods::lockOpen), months in date order;
+ * 7. the document's own counter (Numbering: the voucher number);
+ * 8. Poster::post or reverse (the journal counter, then each line's account FOR SHARE).
+ * The database's own checks take the bill again under the writer's lock (BillTriggers::withinBill: FOR UPDATE, step 3,
+ * already held), and never lock an insert-only allocation.
  */
 trait LocksBills
 {
@@ -50,6 +66,25 @@ trait LocksBills
         sort($ids);
 
         return array_values(Supplier::query()->whereKey($ids)->orderBy('id')->lockForUpdate()->get(['id'])->map(fn (Supplier $supplier): string => $supplier->id)->all());
+    }
+
+    /**
+     * Step 2 then 3 for a payment: $supplierId FOR UPDATE (null when the school has no such supplier), then its bills
+     * $billIds FOR UPDATE in id order; those found, in id order (another supplier's are among them, for the caller to
+     * refuse).
+     *
+     * @param  list<string>  $billIds
+     * @return Collection<int, Bill>|null
+     */
+    private static function lockSupplierBills(string $supplierId, array $billIds): ?Collection
+    {
+        if (self::lockSuppliers([$supplierId]) === []) {
+            return null;
+        }
+        $ids = array_values(array_unique($billIds));
+        sort($ids);
+
+        return $ids === [] ? new Collection : Bill::query()->whereKey($ids)->orderBy('id')->lockForUpdate()->get();
     }
 
     /** The caller's $bill as the Action left its locked copy. */

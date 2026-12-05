@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Payables\Livewire\Approvals;
 use App\Modules\Payables\Livewire\Bills;
 use App\Modules\Payables\Livewire\OpeningBills;
+use App\Modules\Payables\Livewire\Payments;
 use App\Modules\Payables\Livewire\Start;
 use App\Modules\Payables\Livewire\Suppliers;
 use Illuminate\Support\Facades\Route;
@@ -38,3 +39,14 @@ Route::prefix('payables')->name('payables.')->middleware(['can:payables.bill.man
 Route::livewire('/payables/bills/{bill}', Bills\Show::class)->middleware(['can:payables.report.view', 'module:payables'])->name('payables.bills.show');
 
 Route::livewire('/payables/approvals', Approvals\Bills::class)->middleware(['can:payables.bill.approve', 'module:payables'])->name('payables.approvals');
+
+// Paying bills and the payments list (plan E3): the accountant's (payables.bill.pay).
+Route::prefix('payables')->name('payables.')->middleware(['can:payables.bill.pay', 'module:payables'])->group(function (): void {
+    Route::livewire('/pay', Payments\Pay::class)->name('pay');
+    Route::livewire('/payments', Payments\Index::class)->name('payments');
+});
+
+// One payment's page, its voucher and Void (plan E3): read by whoever sees the payables books (payables.report.view), as
+// a bill's page is, since after the day it was recorded only the principal voids it (D20, ruling 4); Void asks
+// VoidBillPayment, and opening the stored voucher is for whoever may read the page.
+Route::livewire('/payables/payments/{payment}', Payments\Show::class)->middleware(['can:payables.report.view', 'module:payables'])->name('payables.payments.show');

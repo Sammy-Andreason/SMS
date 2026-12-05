@@ -12,6 +12,7 @@ use App\Modules\Payables\BillStatus;
 use App\Modules\Payables\Models\Bill;
 use App\Modules\Payables\PayablesPermission;
 use App\Modules\Payables\Posting\BillApproved;
+use App\Modules\Payables\Queries\BillReads;
 use App\Platform\Approvals\ApprovalRefused;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Database\Transactions;
@@ -34,11 +35,13 @@ use LogicException;
  * - waiting for the principal, or a draft (nothing posted): withdrawn by one of its own makers holding
  *   payables.bill.manage (`form|payables.bill.not_your_bill` for anyone else); nothing posts.
  * - rejected or void already: never (`form|payables.bill.not_voidable`).
+ * An approved bill a payment that stands is allocated to is refused (`bill|payables.bill.void.paid`, E3): that payment
+ * is voided first (VoidBillPayment), so Void is not offered on a paid bill.
  * A reason is required (`reason|payables.bill.void_reason_required`). The status and the three void columns are set in
- * one UPDATE (`void_complete`); Auditable writes `payables.bill.voided` with the reason. A paid bill's refusal comes with
- * payments (E3).
+ * one UPDATE (`void_complete`); Auditable writes `payables.bill.voided` with the reason.
  *
- * Locks (plan lock order): the supplier FOR UPDATE, the bill FOR UPDATE, the reversal's month, then the Poster's.
+ * Locks (plan lock order, Concerns\LocksBills): the supplier FOR UPDATE (so no payment of theirs is recorded or voided
+ * meanwhile), the bill FOR UPDATE, the reversal's month, then the Poster's.
  */
 final readonly class VoidBill
 {
@@ -111,6 +114,11 @@ final readonly class VoidBill
                 }
                 if ($maker) {
                     throw new ApprovalRefused(ApprovalRefused::MAKER);
+                }
+                // A payment that stands on it is voided first (E3): the bill is paid, and voiding it would leave the
+                // supplier's payable debited for a bill no longer owed (BillTriggers::voidUnpaid is the backstop).
+                if (BillReads::isPaid($bill->id)) {
+                    throw new FieldError('bill', 'payables.bill.void.paid');
                 }
 
                 return true;

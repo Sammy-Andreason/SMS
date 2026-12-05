@@ -72,6 +72,17 @@ const MONEY_REQUIRED_COUNTS = [
     'bills withdrawn' => 'waiting bill withdrawn by its maker',
     'opening bills' => 'opening bill recorded',
     'opening bills voided' => 'opening bill voided',
+    // Bills paid: one, several at once, a part, with tax deducted, in cash and by cheque, and a paid day in a closed
+    // month posted on today; a payment voided, and one whose month was closed by then, reversed on today (E3).
+    'bill payments of one bill' => 'payment of one bill',
+    'bill payments of several bills' => 'payment of several bills of one supplier',
+    'bill part payments' => 'part payment of a bill',
+    'bill payments with tax deducted' => 'bill payment with tax deducted',
+    'bill payments in cash' => 'bill paid in cash',
+    'bill payments by cheque' => 'bill paid by cheque',
+    'bill payments posted on today' => 'bill payment posted on today\'s date',
+    'bill payments voided' => 'bill payment voided',
+    'bill payment voids reversed on today' => 'bill payment voided after its month closed',
 ];
 
 /**
@@ -90,7 +101,11 @@ function moneySeeds(): array
     // checked again, all pass, and 4, 29 and 37 still do every operation and count.
     // E2b added "void a bill" and "add an opening bill": seeds 1 to 60 (160 steps, each in its own process) all pass,
     // and 6, 29 and 50 between them do every operation and count (4, 29 and 37 now miss four of the counts).
-    return ['seed 6' => [6, 160], 'seed 29' => [29, 160], 'seed 50' => [50, 160]];
+    // E3 added "pay bills" and "void a bill payment": seeds 1 to 60 at 160 steps (each in its own process) all pass, as
+    // do 61 to 120 at 160 steps and 1 to 60 at 240. A split instalment, rare before (2 of 60 seeds), is reached by none
+    // of those; a search from 121 at 160 steps first finds one at 148 (121 to 148 all pass). 1, 136 and 148 between
+    // them do every operation and count (6, 29 and 50 now miss nine between them).
+    return ['seed 1' => [1, 160], 'seed 136' => [136, 160], 'seed 148' => [148, 160]];
 }
 
 /**

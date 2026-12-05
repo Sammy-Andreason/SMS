@@ -15,10 +15,15 @@ use App\Modules\Ledger\Contracts\SourceJournals;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\Verify\LedgerVerifier;
 use App\Modules\Payables\Actions\VoidBill;
+use App\Modules\Payables\Actions\VoidBillPayment;
 use App\Modules\Payables\BillStatus;
 use App\Modules\Payables\Models\Bill;
+use App\Modules\Payables\Models\BillPayment;
+use App\Modules\Payables\Models\BillPaymentAllocation;
 use App\Modules\Payables\Posting\BillApproved;
+use App\Modules\Payables\Posting\BillPaymentRecorded;
 use App\Platform\Database\ConstraintMode;
+use App\Platform\Money\Money;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 
@@ -33,7 +38,7 @@ use Illuminate\Support\Facades\DB;
  * and event are the run's expected ones, and no other); 6 (no gap in journal numbers, the verifier's; nor in receipt,
  * opening credit and refund voucher numbers, FeeDocumentChecks); 7 (no journal posted into a month closed at the
  * time); 8 (a replay changes nothing) is MoneyProperty's. 4 (accounts payable per supplier equals what its bills owe:
- * Payables' own check, run by the verifier, E2b), and 5 for the bills (payablesProblems).
+ * Payables' own check, run by the verifier, E2b), and 5 for the bills and the bill payments (payablesProblems, E3).
  */
 final class LedgerChecker
 {
@@ -99,8 +104,7 @@ final class LedgerChecker
      * `voided` reversal; any other bill (a draft, one waiting, rejected, or withdrawn before approval) none; and every
      * `payables.bill` journal has its bill. An opening bill's journal is dated the switch-over date, and its reversal
      * (ruling I1: on the switch-over date while that month is open, else the day voided) never before it; the harness's
-     * void operation checks each reversal's exact day. E3 extends this to `payables.bill_payment` (every payment its
-     * journals, every journal its payment), as the brief's "every `payables.*` journal its document" asks.
+     * void operation checks each reversal's exact day. The bill payments are billPaymentProblems()' (E3).
      *
      * @return list<string>
      */
@@ -141,6 +145,63 @@ final class LedgerChecker
         foreach ($opening === [] ? [] : $journals->entryDates(BillApproved::SOURCE_TYPE, $opening, VoidBill::EVENT) as $id => $day) {
             if ($day->toDateString() < (string) $switchOver) {
                 $problems[] = "Opening bill {$id}'s void is reversed on {$day->toDateString()}, before the switch-over date.";
+            }
+        }
+
+        return [...$problems, ...self::billPaymentProblems()];
+    }
+
+    /**
+     * The bill payments against their journals and their bills (E3), read from the payment rows: a payment that stands
+     * has exactly one `recorded` journal, a voided one that and its `voided` reversal; every `payables.bill_payment`
+     * journal has its payment; a payment's allocations add up to its amount and the tax deducted; and no bill is paid
+     * beyond its total by the payments that stand (Review Focus 1), each allocation on an approved (or since voided,
+     * never while paid) bill of the payment's supplier.
+     *
+     * @return list<string>
+     */
+    private static function billPaymentProblems(): array
+    {
+        $problems = [];
+        $posted = app(SourceJournals::class)->counts(BillPaymentRecorded::SOURCE_TYPE);
+        $payments = BillPayment::query()->with('allocations.bill')->orderBy('id')->get();
+        $paid = [];
+        $totals = [];
+        foreach ($payments as $payment) {
+            $expected = $payment->voided_at === null ? [BillPaymentRecorded::EVENT => 1] : [BillPaymentRecorded::EVENT => 1, VoidBillPayment::EVENT => 1];
+            $events = $posted[$payment->id] ?? [];
+            ksort($events);
+            ksort($expected);
+            if ($events !== $expected) {
+                $problems[] = "Bill payment {$payment->id} has the journals ".json_encode($events).', not '.json_encode($expected).'.';
+            }
+            $allocated = Money::sum($payment->allocations->map(fn (BillPaymentAllocation $allocation): Money => $allocation->amount));
+            if (! $allocated->equals($payment->settled())) {
+                $problems[] = "Bill payment {$payment->id}'s allocations add up to {$allocated->format()}, not {$payment->settled()->format()}.";
+            }
+            foreach ($payment->allocations as $allocation) {
+                $bill = $allocation->bill;
+                if ($bill->supplier_id !== $payment->supplier_id) {
+                    $problems[] = "Bill payment {$payment->id} pays bill {$bill->id} of another supplier.";
+                }
+                $totals[$bill->id] = $bill->total_amount;
+                if ($payment->voided_at === null) {
+                    $paid[$bill->id] = ($paid[$bill->id] ?? Money::zero())->plus($allocation->amount);
+                    if ($bill->status !== BillStatus::Approved) {
+                        $problems[] = "Bill {$bill->id} ({$bill->status->value}) has a payment that stands.";
+                    }
+                }
+            }
+        }
+        foreach ($paid as $billId => $amount) {
+            if ($amount->compare($totals[$billId]) > 0) {
+                $problems[] = "Bill {$billId} is paid {$amount->format()}, beyond its total of {$totals[$billId]->format()}.";
+            }
+        }
+        $known = array_flip(array_map(strval(...), $payments->modelKeys()));
+        foreach (array_keys($posted) as $id) {
+            if (! isset($known[$id])) {
+                $problems[] = "A journal of payables.bill_payment {$id} has no payment.";
             }
         }
 

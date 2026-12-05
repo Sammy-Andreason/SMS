@@ -11,6 +11,7 @@ use App\Modules\Payables\Ledger\PayablesAccountUsage;
 use App\Modules\Payables\Ledger\PayablesCloseChecks;
 use App\Modules\Payables\Ledger\PayablesSubledgerChecks;
 use App\Modules\Payables\Models\Bill;
+use App\Modules\Payables\Models\BillPayment;
 use App\Modules\Payables\Models\Supplier;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\ServiceProvider;
@@ -20,7 +21,7 @@ class PayablesServiceProvider extends ServiceProvider
 {
     public function register(): void
     {
-        // An account a supplier or a bill names is in use: the ledger never archives it (ArchiveAccount).
+        // An account a supplier, a bill or a payment names is in use: the ledger never archives it (ArchiveAccount).
         $this->app->tag([PayablesAccountUsage::class], ChartAccounts::USAGE_TAG);
         // Accounts payable per supplier ties to the bills (ledger:verify), and the month close warns of bills waiting.
         $this->app->tag([PayablesSubledgerChecks::class], SubledgerChecks::TAG);
@@ -37,6 +38,7 @@ class PayablesServiceProvider extends ServiceProvider
         Relation::morphMap([
             'payables.supplier' => Supplier::class,
             'payables.bill' => Bill::class,
+            'payables.bill_payment' => BillPayment::class,
         ]);
     }
 }

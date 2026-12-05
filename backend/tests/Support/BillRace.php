@@ -72,7 +72,7 @@ final readonly class BillRace
         app()->instance(AccessContext::class, new AccessContext($user->id, [$role], null, [], null, app(PermissionRegistry::class)));
     }
 
-    /** Removes what the race committed for $school: its audit, its bills past their triggers, then the rest. */
+    /** Removes what the race committed for $school: its audit, its payments and bills past their triggers, then the rest. */
     private static function purge(School $school): void
     {
         ActsInSchool::purgeAudit($school);
@@ -80,6 +80,9 @@ final readonly class BillRace
         $owner->transaction(function () use ($owner, $school): void {
             FactPurge::on($owner);
             $owner->select("select set_config('app.school_id', ?, true)", [$school->id]);
+            // Payments (E3) before their bills: their allocations are insert-only, purged under the setting.
+            $owner->table('bill_payment_allocations')->delete();
+            $owner->table('bill_payments')->delete();
             $owner->statement('alter table bill_lines disable trigger bill_lines_open_bill');
             $owner->table('bill_lines')->delete();
             $owner->statement('alter table bill_lines enable trigger bill_lines_open_bill');

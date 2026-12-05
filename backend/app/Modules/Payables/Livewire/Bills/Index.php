@@ -41,7 +41,7 @@ class Index extends Component
     /** @return Builder<Bill> */
     protected function query(): Builder
     {
-        return Bill::query()->with('supplier');
+        return BillReads::withPaid(Bill::query()->with('supplier'));
     }
 
     /** @return list<Column> */

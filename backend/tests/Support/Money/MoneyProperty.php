@@ -121,6 +121,9 @@ final class MoneyProperty
     /** @var array<string, true> the bills the run has added, by id */
     public array $bills = [];
 
+    /** @var array<string, true> the bill payments the run has recorded, by id (E3) */
+    public array $billPayments = [];
+
     /** @var array<string, true> the charge adjustments the run has seen (concessions, cancellations, write-offs, reversals), by id */
     public array $adjustments = [];
 
@@ -169,6 +172,15 @@ final class MoneyProperty
         'opening bills voided' => 0,
         'bills withdrawn' => 0,
         'opening bills' => 0,
+        'bill payments of one bill' => 0,
+        'bill payments of several bills' => 0,
+        'bill part payments' => 0,
+        'bill payments with tax deducted' => 0,
+        'bill payments in cash' => 0,
+        'bill payments by cheque' => 0,
+        'bill payments posted on today' => 0,
+        'bill payments voided' => 0,
+        'bill payment voids reversed on today' => 0,
     ];
 
     /** @var array<string, array<string, true>> schedule lines seen per enrolment, instalment and head (the split count) */
@@ -397,6 +409,9 @@ final class MoneyProperty
             // The bills (E2a): a replayed add makes no second bill, and a replayed decision decides nothing again.
             DB::select('select id, status, entry_date from bills order by id'),
             DB::select('select id, amount from bill_lines order by id'),
+            // The bill payments (E3): a replayed payment records nothing again, a replayed void voids nothing again.
+            DB::select('select id, voucher_no, voided_at from bill_payments order by id'),
+            DB::select('select id from bill_payment_allocations order by id'),
         ]));
     }
 

@@ -76,14 +76,20 @@ use App\Modules\Ledger\Models\LedgerAccount;
 use App\Modules\Ledger\Models\OpeningEntry;
 use App\Modules\Ledger\PeriodStatus;
 use App\Modules\Payables\Actions\ApproveBill;
+use App\Modules\Payables\Actions\PayBills;
 use App\Modules\Payables\Actions\RecordOpeningBill;
 use App\Modules\Payables\Actions\RejectBill;
 use App\Modules\Payables\Actions\SaveBill;
 use App\Modules\Payables\Actions\SubmitBill;
 use App\Modules\Payables\Actions\VoidBill;
+use App\Modules\Payables\Actions\VoidBillPayment;
 use App\Modules\Payables\BillStatus;
 use App\Modules\Payables\Models\Bill;
+use App\Modules\Payables\Models\BillPayment;
+use App\Modules\Payables\PayMethod;
 use App\Modules\Payables\Posting\BillApproved;
+use App\Modules\Payables\Posting\BillPaymentRecorded;
+use App\Modules\Payables\Queries\BillReads;
 use App\Modules\People\Actions\ReadmitStudent;
 use App\Modules\People\Actions\SaveStudent;
 use App\Modules\People\EnrolmentStatus;
@@ -120,7 +126,9 @@ use Tests\Support\Pdf;
  * journal posted from typed figures and reversed, valid only while the switch-over month is open; E2a a supplier's bill
  * added (saved and submitted: at, below or above the approval limit), approved by the principal or rejected; E2b a bill
  * voided (an approved one by the principal, its journal reversed; one waiting by the accountant who made it) and a
- * supplier's opening bill (P12), valid only while the switch-over month is open.
+ * supplier's opening bill (P12), valid only while the switch-over month is open; E3 bills paid (one, several, a part,
+ * with tax deducted, by transfer, cheque or cash, a closed month posted on today) and a bill payment voided (a paid
+ * bill's void is then a valid refusal until its payment is voided).
  */
 final class Operations
 {
@@ -183,6 +191,8 @@ final class Operations
             new Operation('reject a bill', RejectBill::class, 1, self::rejectBill(...)),
             new Operation('void a bill', VoidBill::class, 2, self::voidBill(...)),
             new Operation('add an opening bill', RecordOpeningBill::class, 1, self::openingBill(...)),
+            new Operation('pay bills', PayBills::class, 3, self::payBills(...)),
+            new Operation('void a bill payment', VoidBillPayment::class, 2, self::voidBillPayment(...)),
             new Operation('close a month', ClosePeriod::class, 1, self::close(...)),
             new Operation('reopen a month', ReopenPeriod::class, 1, self::reopen(...)),
             new Operation('replay the previous operation', null, 2, fn (MoneyProperty $run): ?Step => $run->last === null ? null
@@ -1205,7 +1215,7 @@ final class Operations
             } else {
                 $run->counts['bills withdrawn']++;
             }
-        }, [self::PERIOD_CLOSED, 'form|payables.bill.not_voidable', 'form|payables.opening.locked'], null);
+        }, [self::PERIOD_CLOSED, 'form|payables.bill.not_voidable', 'form|payables.opening.locked', 'bill|payables.bill.void.paid'], null);
     }
 
     /**
@@ -1228,6 +1238,98 @@ final class Operations
             $run->expectedJournals[BillApproved::SOURCE_TYPE." {$bill->id} ".BillApproved::EVENT] = 1;
             $run->counts['opening bills']++;
         }, ['form|payables.opening.locked', 'form|payables.opening.id_voided'], $run->monthOf(CarbonImmutable::parse('2027-01-01')));
+    }
+
+    /**
+     * A supplier's bills paid by the accountant (E3, P13), made up as the step is picked (so a replay submits the same
+     * form again, the same form id, and must change nothing): one bill in full, several in full, or part of one, now and
+     * then with tax deducted (below what is paid); by transfer or cheque from the bank, or in cash from cash on hand; on a
+     * day of the run's months, not before the latest day its bills were entered, nor after today. A day in a closed month
+     * is refused, or (a quarter of the time) posted on today's date instead, whose month closed too is the books' own
+     * refusal. None while no supplier is owed anything.
+     */
+    private static function payBills(MoneyProperty $run): ?Step
+    {
+        $owing = [];
+        foreach ($run->suppliers as $supplierId) {
+            $rows = BillReads::owingOf($supplierId);
+            if ($rows !== []) {
+                $owing[$supplierId] = $rows;
+            }
+        }
+        if ($owing === []) {
+            return null;
+        }
+        $supplierId = $run->pick(array_keys($owing));
+        $rows = $owing[$supplierId];
+        $kind = count($rows) > 1 ? $run->pick(['one', 'several', 'part']) : $run->pick(['one', 'part']);
+        $chosen = $kind === 'several' ? array_slice($rows, 0, $run->rng->getInt(2, count($rows))) : [$run->pick($rows)];
+        $amounts = [];
+        foreach ($chosen as $row) {
+            $owed = $row['owed']->chhetrum;
+            $amounts[$row['bill']->id] = Money::chhetrum($kind === 'part' && $owed > 1 ? $run->rng->getInt(1, $owed - 1) : $owed);
+        }
+        $settled = Money::sum($amounts);
+        $withheld = $settled->chhetrum > 1 && $run->rng->getInt(0, 2) === 0 ? Money::chhetrum($run->rng->getInt(1, max(1, intdiv($settled->chhetrum, 50)))) : Money::zero();
+        $method = $run->pick(PayMethod::cases());
+        $today = CalendarDay::of(app(SchoolClock::class)->today());
+        $latest = max(array_map(fn (array $row): string => (string) $row['bill']->entry_date?->toDateString(), $chosen));
+        $on = max(min($run->date(), $today), CarbonImmutable::parse($latest));
+        $postToday = $run->rng->getInt(0, 3) === 0;
+        $id = (string) Str::uuid7();
+        $reference = $method === PayMethod::Cash ? null : ($method === PayMethod::Cheque ? 'CHQ ' : 'FT-').strtoupper(substr(str_replace('-', '', $id), -8));
+        $account = $method === PayMethod::Cash ? $run->cashAccountId : $run->bankAccountId;
+
+        return new Step('pay bills', "{$kind} payment of {$settled->format()} less {$withheld->format()} to {$supplierId} on {$on->toDateString()} by {$method->value}".($postToday ? ', posted on today if closed' : ''),
+            function () use ($run, $id, $supplierId, $amounts, $method, $account, $reference, $on, $withheld, $postToday, $kind): void {
+                $run->signInAccountant();
+                $payment = app(PayBills::class)->handle($id, $supplierId, $amounts, $method, $account, $reference, $on, $withheld, $postToday);
+                $run->billPayments[$payment->id] = true;
+                $run->expectedJournals[BillPaymentRecorded::SOURCE_TYPE." {$payment->id} ".BillPaymentRecorded::EVENT] = 1;
+                if ($payment->voucher_file_id === null) {
+                    throw new LogicException("Bill payment {$payment->id} has no stored voucher.");
+                }
+                $run->counts['bill payments of one bill'] += count($amounts) === 1 ? 1 : 0;
+                $run->counts['bill payments of several bills'] += count($amounts) > 1 ? 1 : 0;
+                $run->counts['bill part payments'] += $kind === 'part' ? 1 : 0;
+                $run->counts['bill payments with tax deducted'] += $withheld->isPositive() ? 1 : 0;
+                $run->counts['bill payments in cash'] += $method === PayMethod::Cash ? 1 : 0;
+                $run->counts['bill payments by cheque'] += $method === PayMethod::Cheque ? 1 : 0;
+                $run->counts['bill payments posted on today'] += $payment->entry_date->equalTo($payment->paid_on) ? 0 : 1;
+            },
+            // The paid day's month closed (without the ask); with it, today's month closed too (the books' own refusal).
+            // Posted on today's date, the step touches today's month, not the paid day's: the whole school is checked.
+            [self::PERIOD_CLOSED, 'paid_on|'.PayBills::PERIOD_CLOSED],
+            $postToday ? null : $run->monthOf($on));
+    }
+
+    /**
+     * One of the run's bill payments voided by the principal (E3; D20: any day), with a reason: its P13 journal reversed
+     * under `voided`, on its entry date while that month is open, else today, checked here; its bills owed again. Voided
+     * already (a replay, or picked again) is a valid refusal, and so is today's month closed when the payment's is too.
+     */
+    private static function voidBillPayment(MoneyProperty $run): ?Step
+    {
+        if ($run->billPayments === []) {
+            return null;
+        }
+        $paymentId = $run->pick(array_keys($run->billPayments));
+
+        return new Step('void a bill payment', "void bill payment {$paymentId}", function () use ($run, $paymentId): void {
+            $run->signInPrincipal();
+            $payment = BillPayment::query()->findOrFail($paymentId);
+            // Design 3.14: the reversal lands on the journal's day while its month is open, else on today.
+            $today = app(SchoolClock::class)->today()->toDateString();
+            $expected = app(Periods::class)->isOpen($payment->entry_date) ? $payment->entry_date->toDateString() : $today;
+            app(VoidBillPayment::class)->handle($payment, 'Paid to the wrong account');
+            $on = Journal::query()->where('source_type', BillPaymentRecorded::SOURCE_TYPE)->where('source_id', $paymentId)->where('source_event', VoidBillPayment::EVENT)->sole()->entry_date->toDateString();
+            if ($on !== $expected) {
+                throw new LogicException("Bill payment {$paymentId}'s void was reversed on {$on}, not {$expected}.");
+            }
+            $run->expectedJournals[BillPaymentRecorded::SOURCE_TYPE." {$paymentId} ".VoidBillPayment::EVENT] = 1;
+            $run->counts['bill payments voided']++;
+            $run->counts['bill payment voids reversed on today'] += $on === $payment->entry_date->toDateString() ? 0 : 1;
+        }, [self::PERIOD_CLOSED, 'payment|payables.payment.void.already_voided'], null);
     }
 
     /** One of the run's bills waiting for the principal, or null when none waits. */

@@ -60,6 +60,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property string|null $voided_by_user_id
  * @property string|null $void_reason
  * @property-read Collection<int, BillLine> $lines
+ * @property-read Collection<int, BillPaymentAllocation> $allocations what payments put on it (E3), voided ones' too
  * @property-read Supplier $supplier
  * @property-read StoredFile|null $photo
  * @property-read User|null $maker the user who submitted it
@@ -132,6 +133,16 @@ class Bill extends Model implements Approvable
     public function lines(): HasMany
     {
         return $this->hasMany(BillLine::class)->orderBy('line_no');
+    }
+
+    /**
+     * Every payment's allocation to it, a voided payment's too (E3); what counts against it is BillReads::paidOn()'s.
+     *
+     * @return HasMany<BillPaymentAllocation, $this>
+     */
+    public function allocations(): HasMany
+    {
+        return $this->hasMany(BillPaymentAllocation::class);
     }
 
     /** @return BelongsTo<Supplier, $this> */

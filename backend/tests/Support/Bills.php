@@ -4,18 +4,23 @@ declare(strict_types=1);
 
 namespace Tests\Support;
 
+use App\Modules\Payables\Actions\PayBills;
 use App\Modules\Payables\Actions\SaveBill;
 use App\Modules\Payables\Actions\SaveSupplier;
 use App\Modules\Payables\Actions\SubmitBill;
 use App\Modules\Payables\Actions\SwitchPayablesOn;
 use App\Modules\Payables\Models\Bill;
+use App\Modules\Payables\Models\BillPayment;
 use App\Modules\Payables\Models\Supplier;
+use App\Modules\Payables\PayMethod;
 use App\Platform\Authorization\Role;
 use App\Platform\Identity\Models\User;
 use App\Platform\Money\Money;
 use App\Platform\Tenancy\Models\School;
+use App\Platform\Tenancy\SchoolClock;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Str;
 
 /**
  * Supplier bills for the payables tests (E2a), saved by whoever is signed in in the current school. books() needs a
@@ -94,5 +99,26 @@ final class Bills
         $bill = self::draft($supplier, [self::line('5120', $ngultrum)], $billDate, $number);
 
         return app(SubmitBill::class)->handle($bill);
+    }
+
+    /**
+     * $supplier's bills paid (PayBills) by whoever is signed in: Nu. amounts by bill id, by transfer from the bank (1100)
+     * with a transfer number by default, on today, under a new form id unless $id is given.
+     *
+     * @param  array<string, int>  $ngultrum  bill id => Nu.
+     */
+    public static function pay(Supplier $supplier, array $ngultrum, int $withheld = 0, PayMethod $method = PayMethod::BankTransfer, string $account = '1100', ?string $reference = 'FT-1001', ?string $paidOn = null, ?string $id = null, bool $postToday = false): BillPayment
+    {
+        return app(PayBills::class)->handle(
+            $id ?? (string) Str::uuid7(),
+            $supplier->id,
+            array_map(fn (int $amount): Money => Money::ngultrum($amount), $ngultrum),
+            $method,
+            LedgerChart::account($account)->id,
+            $reference,
+            $paidOn === null ? app(SchoolClock::class)->today() : CarbonImmutable::parse($paidOn),
+            Money::ngultrum($withheld),
+            $postToday,
+        );
     }
 }

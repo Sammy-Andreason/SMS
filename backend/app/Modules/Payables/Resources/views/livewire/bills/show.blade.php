@@ -2,7 +2,7 @@
     One bill (Bills\Show): its state, details, lines and photo; its journal once approved ($journal, linked by
     $journalUrl for whoever may open it); Edit and Submit while a draft ($editUrl); Copy to a new draft when rejected
     ($canCopy); Void, or Withdraw for a bill not yet approved, with its confirm dialog and reason ($canVoid, $voidLabel and $voidConfirm: Void for an approved bill, Withdraw otherwise); the photo
-    for the accountant and the approver ($canPhoto).
+    for the accountant and the approver ($canPhoto); the payments that stand on it ($payments, E3).
 --}}
 @php($status = $bill->status)
 <x-ui::form-page :eyebrow="__('payables.eyebrow')" :title="$bill->description" :back-url="$backUrl" :back-label="$backLabel">
@@ -87,6 +87,30 @@
                 </tbody>
             </table>
         </div>
+
+        @if ($payments !== [])
+            <div class="ui-table-wrap">
+                <table class="ui-table">
+                    <caption class="text-left font-semibold">{{ __('payables.bill.payments') }}</caption>
+                    <thead>
+                        <tr>
+                            <th scope="col">{{ __('payables.payment.voucher_no') }}</th>
+                            <th scope="col">{{ __('payables.payment.paid_on') }}</th>
+                            <th scope="col" class="text-right">{{ __('payables.bill.paid_here') }}</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach ($payments as $payment)
+                            <tr wire:key="payment-{{ $payment['voucher'] }}">
+                                <td><a href="{{ $payment['url'] }}" class="underline">{{ $payment['voucher'] }}</a></td>
+                                <td>{{ $payment['paidOn'] }}</td>
+                                <td class="text-right tabular-nums">{{ $payment['amount'] }}</td>
+                            </tr>
+                        @endforeach
+                    </tbody>
+                </table>
+            </div>
+        @endif
 
         @error('formError')
             <p class="ui-note ui-note-bad m-0" role="alert">{{ $message }}</p>

@@ -177,6 +177,70 @@ final class BillTriggers
             end');
     }
 
+    /** The guard of a payment's allocation, and the name its refusal carries. */
+    public const string WITHIN_BILL = 'bill_payment_allocations_within_bill';
+
+    /**
+     * After a payment's allocation is written (plan E3; design 5.2, Review Focus 1: a bill is never paid beyond what is
+     * owed): its bill is locked FOR UPDATE (bills keeps UPDATE; the allocations, insert-only, are never locked), then it
+     * is refused unless the bill is approved, of the payment's supplier, and the allocations of payments that stand (not
+     * voided) on it add up to no more than its total. "Allocations of unvoided payments" is the same rule as
+     * Queries\BillReads::paidOn() in PHP (what a bill owes is its total less them): the two are changed together.
+     * PayBills checks first, under the same lock order, for a clean message; this is the backstop. A bill or payment
+     * it cannot see (another school's) is left to the foreign keys and RLS.
+     */
+    public static function withinBill(): void
+    {
+        $approved = BillStatus::Approved->value;
+
+        Triggers::install('bill_payment_allocations', self::WITHIN_BILL, 'after insert', 'declare
+                bill record;
+                payment record;
+                paid bigint;
+            begin
+                select b.status, b.supplier_id, b.total_amount into bill from bills b where b.id = new.bill_id and b.school_id = new.school_id for update;
+                if not found then
+                    return null;
+                end if;
+                select p.supplier_id into payment from bill_payments p where p.id = new.bill_payment_id and p.school_id = new.school_id;
+                if not found then
+                    return null;
+                end if;
+                select coalesce(sum(a.amount), 0) into paid from bill_payment_allocations a
+                    join bill_payments p on p.id = a.bill_payment_id and p.school_id = a.school_id
+                    where a.bill_id = new.bill_id and a.school_id = new.school_id and p.voided_at is null;
+                '.Triggers::checks([
+            ["bill.status is distinct from '{$approved}'", self::WITHIN_BILL.': only an approved bill is paid'],
+            ['bill.supplier_id is distinct from payment.supplier_id', self::WITHIN_BILL.': a payment pays bills of its own supplier'],
+            ['paid > bill.total_amount', self::WITHIN_BILL.': a bill is never paid beyond its total'],
+        ]).'
+                return null;
+            end');
+    }
+
+    /** The guard of a paid bill, and the name its refusal carries. */
+    public const string VOID_UNPAID = 'bills_void_unpaid';
+
+    /**
+     * Before a bill changes: it moves to `void` only while no payment that stands (not voided) is allocated to it (plan
+     * E3: VoidBill refuses first, `bill|payables.bill.void.paid`, under the supplier's lock). The rule of "a payment
+     * that stands" is withinBill()'s and BillReads::paidOn()'s.
+     */
+    public static function voidUnpaid(): void
+    {
+        $void = BillStatus::Void->value;
+
+        Triggers::install('bills', self::VOID_UNPAID, 'before update', 'begin
+                '.Triggers::checks([[
+            "new.status = '{$void}' and old.status is distinct from '{$void}' and exists (select 1 from bill_payment_allocations a
+                    join bill_payments p on p.id = a.bill_payment_id and p.school_id = a.school_id
+                    where a.bill_id = new.id and a.school_id = new.school_id and p.voided_at is null)",
+            self::VOID_UNPAID.': a bill with a payment that stands is not voided',
+        ]]).'
+                return new;
+            end');
+    }
+
     /** The check of one line row ($row: `old` or `new`): its bill, if this school's, is still a draft. */
     private static function openCheck(string $row): string
     {
