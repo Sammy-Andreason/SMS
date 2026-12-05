@@ -10,6 +10,7 @@ use App\Modules\Ledger\Actions\PostManualJournal;
 use App\Modules\Ledger\Actions\SaveJournalDraft;
 use App\Modules\Ledger\Actions\SubmitJournalDraft;
 use App\Modules\Ledger\Contracts\JournalRef;
+use App\Modules\Ledger\Contracts\PartyKind;
 use App\Modules\Ledger\Contracts\PartyRef;
 use App\Modules\Ledger\Contracts\Side;
 use App\Modules\Ledger\JournalDraftStatus;
@@ -226,6 +227,9 @@ class Form extends Component
             'editable' => $status->isEditable(),
             'draft' => $draft,
             'control' => $control,
+            // A line on an account tied to a module's own records (a student's fees, a supplier's bills): the nightly
+            // check reports what such a line moves until it is matched or reversed (phase L review I4).
+            'tied' => array_any(self::accountIds($this->lines), fn (string $id): bool => in_array($this->accounts()[$id]->party_kind ?? null, [PartyKind::Student, PartyKind::Supplier], true)),
             'journal' => $draft?->status === JournalDraftStatus::Posted
                 ? Journal::query()->where('source_type', PostManualJournal::SOURCE_TYPE)->where('source_id', $draft->id)->where('source_event', PostManualJournal::EVENT)->first(['id', 'journal_no'])
                 : null,

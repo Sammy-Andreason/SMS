@@ -6,6 +6,7 @@ namespace App\Modules\Ledger\Livewire\Approvals;
 
 use App\Modules\Ledger\Actions\ApproveJournalDraft;
 use App\Modules\Ledger\Actions\RejectJournalDraft;
+use App\Modules\Ledger\Contracts\PartyKind;
 use App\Modules\Ledger\Contracts\PartyRef;
 use App\Modules\Ledger\LedgerPermission;
 use App\Modules\Ledger\Models\JournalDraft;
@@ -70,6 +71,8 @@ class Journals extends Component
         return [
             RowAction::make('approve_journal', 'ledger.manual.approve')->permission(LedgerPermission::CONTROL_OVERRIDE)
                 ->confirm('ledger.manual.approve_confirm')
+                // Approving a line on a student's or supplier's balance: what the nightly check will then say (review I4).
+                ->warning(fn (JournalDraft $row): ?string => $row->lines->contains(fn (JournalDraftLine $line): bool => in_array($line->account->party_kind, [PartyKind::Student, PartyKind::Supplier], true)) ? (string) __('ledger.manual.tied_warning') : null)
                 ->handle(fn (JournalDraft $row) => app(ApproveJournalDraft::class)->handle($row)),
             RowAction::make('reject_journal', 'ledger.manual.reject')->permission(LedgerPermission::CONTROL_OVERRIDE)
                 ->confirm('ledger.manual.reject_confirm', reason: true)->tone('danger')

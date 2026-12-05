@@ -376,3 +376,24 @@ it('finds a staff member with no balance on salaries payable by name, from the o
     // The chosen party stays offered when the draft opens again.
     Livewire::test(DraftForm::class, ['draft' => $draft])->assertSee('Karma Wangdi (ST-07)');
 });
+
+it('warns the accountant and the approver when a line moves what a student or supplier owes, not for staff (phase L review I4)', function (): void {
+    [$a] = twoSchools();
+    $accountant = feesBooksOf($a);
+    $principal = ActsInSchool::userWithRole($a, Role::Principal);
+    ActsInSchool::signedIn($a, $accountant);
+    $pema = Student::factory()->create();
+
+    // Salaries payable (staff) is tied to nothing: the control note only.
+    $form = Livewire::test(DraftForm::class)
+        ->set('lines.0.account', LedgerChart::account('3900')->id)->set('lines.1.account', LedgerChart::account('2300')->id)
+        ->assertSee(__('ledger.manual.control_note'))->assertDontSee(__('ledger.manual.tied_warning'));
+    // Fees receivable is tied to the students' fee accounts: the warning too.
+    $form->set('lines.1.account', LedgerChart::account('1200')->id)->assertSee(__('ledger.manual.tied_warning'));
+
+    $draft = ManualJournals::draft([ManualJournals::line('1200', Side::Debit, 50_000, new PartyRef(PartyKind::Student, $pema->id)), ManualJournals::line('4290', Side::Credit, 50_000)], '2026-12-10', override: 'Old books');
+    app(SubmitJournalDraft::class)->handle($draft);
+    ActsInSchool::signedIn($a, $principal);
+    Livewire::test(JournalApprovals::class)->call('askRowAction', 'approve_journal', $draft->id)
+        ->assertSee(__('ledger.manual.approve_confirm'))->assertSee(__('ledger.manual.tied_warning'));
+});

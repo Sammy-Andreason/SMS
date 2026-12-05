@@ -30,6 +30,7 @@ use App\Modules\Ledger\Models\JournalLine;
 use App\Modules\Ledger\Posting\LedgerPoster;
 use App\Modules\Ledger\Support\AccountInUse;
 use App\Modules\Ledger\Support\JournalApprovalsShown;
+use App\Modules\Ledger\Verify\LedgerVerifier;
 use App\Modules\People\Models\Staff;
 use App\Modules\People\Models\Student;
 use App\Platform\Approvals\ApprovalDecision;
@@ -48,6 +49,7 @@ use Illuminate\Support\Str;
 use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
 use Tests\Support\FeeConcessions;
+use Tests\Support\FeePayments;
 use Tests\Support\LedgerChart;
 use Tests\Support\ManualJournals;
 use Tests\Support\Postings;
@@ -659,4 +661,30 @@ it('lists as awaiting a user\'s decision only the waiting drafts they never made
     expect($awaiting($principal))->toBe(['Edited by the colleague', 'Waiting'])
         ->and($awaiting($both))->toBe(['Waiting'])
         ->and($awaiting($accountant))->toBe([]);
+});
+
+it('an override on a student\'s receivable fails the nightly check until it is reversed, by design (phase L review I4)', function (): void {
+    Carbon::setTestNow('2026-11-15 10:00:00');
+    ['school' => $school, 'accountant' => $accountant, 'pema' => $pema] = FeePayments::school();
+    $principal = ActsInSchool::userWithRole($school, Role::Principal);
+    ActsInSchool::signedIn($school, $accountant);
+    expect(app(LedgerVerifier::class)->run()->passed())->toBeTrue();
+
+    $draft = ManualJournals::draft([
+        ManualJournals::line('1200', Side::Debit, 50_000, new PartyRef(PartyKind::Student, $pema->student_id)),
+        ManualJournals::line('4290', Side::Credit, 50_000),
+    ], '2026-11-10', override: 'The old books carried it');
+    app(SubmitJournalDraft::class)->handle($draft);
+    ActsInSchool::signedIn($school, $principal);
+    app(ApproveJournalDraft::class)->handle($draft);
+    ActsInSchool::signedIn($school, $accountant);
+    $ref = app(PostManualJournal::class)->handle($draft);
+
+    // The books now say Pema owes Nu. 500 more than her fee account: the check reports it.
+    expect(app(LedgerVerifier::class)->run()->passed())->toBeFalse();
+
+    // Reversed, the books and her fee account agree again.
+    ActsInSchool::signedIn($school, $principal);
+    app(ReverseJournal::class)->handle($ref->id, 'Matched by no fee entry');
+    expect(app(LedgerVerifier::class)->run()->passed())->toBeTrue();
 });

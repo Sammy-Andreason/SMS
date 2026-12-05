@@ -18,6 +18,9 @@
             <x-ui::field.text name="description" :label="__('ledger.manual.description')" required />
             @if ($control || $overrideReason !== '')
                 <p class="ui-note ui-note-warn m-0 md:col-span-2" role="status">{{ __('ledger.manual.control_note') }}</p>
+                @if ($tied)
+                    <p class="ui-note ui-note-warn m-0 md:col-span-2" role="status">{{ __('ledger.manual.tied_warning') }}</p>
+                @endif
                 <x-ui::field.textarea name="overrideReason" :label="__('ledger.manual.override_reason')" :hint="__('ledger.manual.override_reason_hint')" full />
             @endif
 

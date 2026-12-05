@@ -2401,6 +2401,7 @@
     "ledger.reverse.already_reversed": "This journal is already reversed.",
     "ledger.reverse.control_override": "This journal touches a control account (fees receivable, fees received in advance, accounts payable or salaries payable). Only the principal can reverse it.",
     "ledger.manual.control_note": "A line is on a control account (fees receivable, fees received in advance, accounts payable or salaries payable). This journal goes to the principal for approval before it is posted; their approval is the override.",
+    "ledger.manual.tied_warning": "A line here changes what the books say a student or supplier owes without changing their own account. The nightly check will report the difference, and the month cannot be closed until a matching entry is made or this journal is reversed.",
     "ledger.manual.control_reason": "A line is on a control account (fees receivable, fees received in advance, accounts payable or salaries payable). Give the reason for it.",
     "ledger.manual.state.rejected_reason": "Their reason: :reason",
     "ledger.nav.opening": "Opening balances",
