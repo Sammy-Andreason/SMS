@@ -66,6 +66,9 @@ final readonly class PostManualJournal
             }
             self::assertPostable($locked, $this->chart);
             $control = $locked->hasControlLine();
+            // The Poster's own guard (phase L review I5): the override is the approval, so only a draft approved by
+            // someone is handed it; a control line on any other is refused there too, whatever mayPost() said.
+            $approved = $locked->status === JournalDraftStatus::Approved && $locked->decided_by_user_id !== null;
 
             $ref = $this->poster->postManual(new PostingRequest(
                 $locked->entry_date,
@@ -80,7 +83,7 @@ final readonly class PostManualJournal
                     $line->party(),
                     $line->memo,
                 ))->all()),
-            ), $control);
+            ), $approved);
 
             $locked->forceFill(['status' => JournalDraftStatus::Posted, 'posted_by_user_id' => $access->userId, 'posted_at' => now()])->save();
             self::sync($draft, $locked);

@@ -9,8 +9,11 @@ use App\Modules\Ledger\Actions\PostManualJournal;
 use App\Modules\Ledger\Actions\RejectJournalDraft;
 use App\Modules\Ledger\Actions\ReverseJournal;
 use App\Modules\Ledger\Actions\SubmitJournalDraft;
+use App\Modules\Ledger\Contracts\AccountRef;
 use App\Modules\Ledger\Contracts\PartyKind;
 use App\Modules\Ledger\Contracts\PartyRef;
+use App\Modules\Ledger\Contracts\PostingLine;
+use App\Modules\Ledger\Contracts\PostingRequest;
 use App\Modules\Ledger\Contracts\Side;
 use App\Modules\Ledger\JournalDraftStatus;
 use App\Modules\Ledger\JournalKind;
@@ -20,6 +23,7 @@ use App\Modules\Ledger\Models\Journal;
 use App\Modules\Ledger\Models\JournalDraft;
 use App\Modules\Ledger\Models\JournalDraftLine;
 use App\Modules\Ledger\Models\JournalLine;
+use App\Modules\Ledger\Posting\LedgerPoster;
 use App\Modules\People\Models\Staff;
 use App\Modules\People\Models\Student;
 use App\Platform\Approvals\ApprovalRefused;
@@ -28,6 +32,7 @@ use App\Platform\Identity\Models\User;
 use App\Platform\Money\Money;
 use App\Platform\Settings\Actions\SaveSetting;
 use App\Platform\Tenancy\Models\School;
+use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
@@ -36,6 +41,7 @@ use Illuminate\Support\Str;
 use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
 use Tests\Support\FeeConcessions;
+use Tests\Support\LedgerChart;
 use Tests\Support\ManualJournals;
 use Tests\Support\Postings;
 
@@ -476,4 +482,29 @@ it('lets only PostManualJournal call LedgerPoster::postManual (review m9)', func
     }
 
     expect($callers)->toBe(['app/Modules/Ledger/Actions/PostManualJournal.php']);
+});
+
+it('hands the Poster the override only for an approved draft, so its control guard stands behind mayPost (phase L review I5)', function (): void {
+    [$school, $accountant, $principal] = manualBooks();
+    $pema = new PartyRef(PartyKind::Student, Student::factory()->create()->id);
+    $draft = ManualJournals::draft([ManualJournals::line('1200', Side::Debit, 50_000, $pema), ManualJournals::line('4290', Side::Credit, 50_000)], override: 'The old books carried it');
+    app(SubmitJournalDraft::class)->handle($draft);
+    ActsInSchool::signedIn($school, $principal);
+    app(ApproveJournalDraft::class)->handle($draft);
+    ActsInSchool::signedIn($school, $accountant);
+
+    // The Poster itself refuses control lines without the override.
+    $request = new PostingRequest(CarbonImmutable::parse('2027-01-20'), 'Unapproved', PostManualJournal::SOURCE_TYPE, (string) Str::uuid7(), PostManualJournal::EVENT, [
+        new PostingLine(AccountRef::id(LedgerChart::account('1200')->id), Side::Debit, Money::chhetrum(100), $pema),
+        new PostingLine(AccountRef::id(LedgerChart::account('4290')->id), Side::Credit, Money::chhetrum(100)),
+    ]);
+    expect(refusedWith(fn () => DB::transaction(fn () => app(LedgerPoster::class)->postManual($request, false))))->toBe('form|ledger.manual.control_account');
+
+    // Were mayPost() ever to let through a draft no one decided (simulated here: its approver read back as none), the
+    // Action no longer hands the Poster the override, so the Poster refuses it.
+    JournalDraft::retrieved(function (JournalDraft $read): void {
+        $read->setRawAttributes([...$read->getAttributes(), 'decided_by_user_id' => null], true);
+    });
+    expect(refusedWith(fn () => app(PostManualJournal::class)->handle($draft)))->toBe('form|ledger.manual.control_account')
+        ->and(Journal::query()->count())->toBe(0);
 });
