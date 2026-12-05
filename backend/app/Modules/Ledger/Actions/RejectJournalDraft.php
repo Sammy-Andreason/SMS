@@ -15,7 +15,7 @@ use App\Platform\Tenancy\CurrentSchool;
 
 /**
  * Rejects a submitted manual journal draft with a reason (design 6.3; D42): by a holder of ledger.control.override
- * who is neither its author, its last editor nor its submitter (D34, ApprovalGuard, re-review I1). Refused unless it still waits (`decision|ledger.manual.not_submitted`).
+ * who is neither its author, any editor nor its submitter (D34, ApprovalGuard, re-review I1b). Refused unless it still waits (`decision|ledger.manual.not_submitted`).
  * A rejected draft is final (plan M8): it is corrected by a copy (CopyJournalDraft). Auditable writes
  * `ledger.journal_draft.rejected` with the reason. Locks: the draft FOR UPDATE.
  */

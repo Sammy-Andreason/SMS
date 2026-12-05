@@ -106,7 +106,7 @@ trait HandlesJournalDrafts
     /**
      * A submitted draft decided by the signed-in user (design 6.3): locked, refused unless it still waits
      * (`decision|ledger.manual.not_submitted`: a second click, or another approver first), asked of the guard (the
-     * permission, never the submitter, D34), never by its author or its last editor either (review m2, re-review I1),
+     * permission, never the submitter, D34), never by its author or any editor either (review m2, re-review I1b),
      * then moved to approved or
      * rejected with the reason on its audit event.
      */

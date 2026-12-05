@@ -23,7 +23,7 @@ use Livewire\Component;
 /**
  * `/books/approvals/journals` (design 6.3; D42): the manual journals submitted for this user's decision, while the
  * school wants approval or for a line on a control account (ruling R1: the approval is the override;
- * ledger.control.override, never one they wrote or submitted: D34, review m2, re-review I1): the date, the description, the lines as
+ * ledger.control.override, never one they wrote, edited or submitted: D34, review m2, re-review I1b): the date, the description, the lines as
  * `code name Dr/Cr amount`, the override reason and who asked; each with Approve and Reject (with a reason) through
  * ApproveJournalDraft and RejectJournalDraft, which ask ApprovalGuard again. The principal holds no
  * ledger.journal.post, so the lines are shown here rather than on the draft's page. As the Fees approvals screens:
@@ -44,13 +44,10 @@ class Journals extends Component
             return $query->whereKey([]);
         }
 
-        // Never one this user made: as its submitter, author or last editor (D34; review m2, re-review I1).
-        $query->where('journal_drafts.submitted_by_user_id', '!=', $access->userId);
-        foreach (['journal_drafts.created_by_user_id', 'journal_drafts.updated_by_user_id'] as $column) {
-            $query->where(fn (Builder $mine) => $mine->whereNull($column)->orWhere($column, '!=', $access->userId));
-        }
-
-        return $query;
+        // Never one this user made: as its submitter, its author or any of its editors (D34; review m2, re-review I1b).
+        return $query->where('journal_drafts.submitted_by_user_id', '!=', $access->userId)
+            ->where(fn (Builder $mine) => $mine->whereNull('journal_drafts.created_by_user_id')->orWhere('journal_drafts.created_by_user_id', '!=', $access->userId))
+            ->whereJsonDoesntContain('journal_drafts.editor_user_ids', $access->userId);
     }
 
     /** @return list<Column> */

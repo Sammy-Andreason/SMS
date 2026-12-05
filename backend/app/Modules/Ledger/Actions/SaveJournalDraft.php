@@ -27,9 +27,10 @@ use Illuminate\Support\Str;
  * still a draft (`form|ledger.manual.not_a_draft` otherwise), its lines rewritten whole. Work in progress: an
  * unbalanced draft is saved too, but it keeps at least one line (`lines|ledger.manual.no_lines`), each on one of the
  * school's accounts (`lines|ledger.manual.account_invalid`) with a positive amount
- * (`lines|ledger.manual.amount_positive`) and any party one the school knows (`lines|ledger.manual.party_unknown`);
+ * (`lines|ledger.manual.amount_positive`) and any party one the school knows (`lines|ledger.manual.party_unknown`; a
+ * supplier's `lines|ledger.manual.party_supplier_unknown`);
  * whether it can post is PostManualJournal's to say. The override reason is kept trimmed, or none. Every save records
- * the signed-in user as its last editor.
+ * the signed-in user as its last editor and among its editors (re-review I1b).
  * ledger.journal.post. Locks: the draft FOR UPDATE (an edit).
  */
 final readonly class SaveJournalDraft
@@ -62,8 +63,11 @@ final readonly class SaveJournalDraft
                 }
             }
 
-            // Its last editor counts as its maker for the approval, as its author does (re-review I1).
-            $locked->forceFill(['updated_by_user_id' => $userId])->fill([
+            // Every editor counts as its maker for the approval, as its author does (re-review I1b): kept, each once.
+            $locked->forceFill([
+                'updated_by_user_id' => $userId,
+                'editor_user_ids' => array_values(array_unique([...($locked->editor_user_ids ?? []), $userId])),
+            ])->fill([
                 'entry_date' => $entryDate->toDateString(),
                 'description' => $description,
                 'override_reason' => $override,
