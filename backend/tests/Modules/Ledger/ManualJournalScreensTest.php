@@ -307,11 +307,13 @@ it('discards a draft from its page with a reason, and offers it only while it ma
     $draft = screenDraft('Entered by mistake');
 
     // A draft offers Discard; the dialog wants a reason, then the draft is discarded and shown so, read only.
-    $form = Livewire::test(DraftForm::class, ['draft' => $draft])->assertSeeHtml('wire:click="askDiscard"')
+    $form = Livewire::test(DraftForm::class, ['draft' => $draft]);
+    $form->assertSeeHtml('wire:click="askDiscard"')
         ->call('askDiscard')->assertSee(__('ledger.manual.discard_confirm'))
         ->call('confirmDiscard')->assertHasErrors(['reason']);
     expect($draft->refresh()->status)->toBe(JournalDraftStatus::Draft);
-    $form->set('reason', 'Entered twice')->call('confirmDiscard')->assertHasNoErrors()->assertRedirect(route('ledger.manual.edit', ['school' => $a, 'draft' => $draft->id]));
+    $form->set('reason', 'Entered twice')->call('confirmDiscard')->assertHasNoErrors();
+    $form->assertRedirect(route('ledger.manual.edit', ['school' => $a, 'draft' => $draft->id]));
     expect($draft->refresh()->status)->toBe(JournalDraftStatus::Discarded);
     Livewire::test(DraftForm::class, ['draft' => $draft])->assertSee(__('ledger.manual.state.discarded'))
         ->assertDontSeeHtml('wire:click="askDiscard"')->assertDontSeeHtml('wire:click="post"');
