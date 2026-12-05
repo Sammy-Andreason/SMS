@@ -5,10 +5,14 @@ declare(strict_types=1);
 use App\Modules\Fees\Posting\OpeningArrears;
 use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Actions\PostOpeningJournal;
+use App\Modules\Ledger\Contracts\PostingKind;
+use App\Modules\Ledger\Contracts\Side;
 use App\Modules\Ledger\JournalKind;
+use App\Modules\Ledger\Livewire\Journals\Show as JournalShow;
 use App\Modules\Ledger\Livewire\OpeningBalances;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\Models\Journal;
+use App\Modules\Ledger\Models\OpeningEntry;
 use App\Modules\Ledger\Models\OpeningFigure;
 use App\Modules\People\Models\Student;
 use App\Platform\Authorization\Role;
@@ -17,6 +21,7 @@ use App\Platform\Identity\Models\User;
 use App\Platform\Money\Money;
 use App\Platform\Ui\Navigation;
 use App\Platform\Ui\NavItem;
+use App\Platform\Ui\SourceLinks;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
@@ -119,4 +124,19 @@ it('refuses a figure on an account the grid does not show', function (): void {
 
     Livewire::test(OpeningBalances::class)->set("figures.{$group}", ['debit' => '5', 'credit' => ''])->call('save')->assertHasErrors(['formError']);
     expect(OpeningFigure::query()->count())->toBe(0);
+});
+
+it('links the opening journal to this page and offers its reverse on the journal page, never another module\'s opening document', function (): void {
+    [$a] = twoSchools();
+    feesBooksOf($a);
+    Livewire::test(OpeningBalances::class)->set('figures.'.LedgerChart::account('1100')->id.'.debit', '100')->call('post')->assertHasNoErrors();
+    $journal = Journal::query()->where('source_type', PostOpeningJournal::SOURCE_TYPE)->sole();
+
+    expect(app(SourceLinks::class)->for(PostOpeningJournal::SOURCE_TYPE, OpeningEntry::query()->sole()->id))
+        ->toBe(['url' => route('ledger.opening', ['school' => $a]), 'label' => __('ledger.source_link.opening')]);
+    Livewire::test(JournalShow::class, ['journal' => $journal])->assertSee(__('ledger.reverse.button'));
+
+    // Another module's opening document (kind opening too) is corrected through its own document.
+    $theirs = Postings::post(Postings::request([Postings::line('1510', Side::Debit, 100), Postings::line('3900', Side::Credit, 100)], '2026-11-01', kind: PostingKind::Opening));
+    Livewire::test(JournalShow::class, ['journal' => Journal::query()->findOrFail($theirs->id)])->assertDontSee(__('ledger.reverse.button'))->call('askReverse')->assertForbidden();
 });
