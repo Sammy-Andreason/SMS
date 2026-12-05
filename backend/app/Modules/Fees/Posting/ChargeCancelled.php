@@ -6,6 +6,7 @@ namespace App\Modules\Fees\Posting;
 
 use App\Modules\Fees\ChargeSource;
 use App\Modules\Ledger\Contracts\AccountRef;
+use App\Modules\Ledger\Contracts\ChartAccounts;
 use App\Modules\Ledger\Contracts\PostingRequest;
 use App\Platform\Money\Money;
 use Carbon\CarbonImmutable;
@@ -41,6 +42,6 @@ final class ChargeCancelled
     /** The cancellation of an opening balance's charge: Opening balance equity debited, Fees receivable credited. */
     public static function opening(string $adjustmentId, string $studentId, Money $amount, CarbonImmutable $cancelledOn, string $description): PostingRequest
     {
-        return AdjustmentJournal::request(AccountRef::mapping(OpeningArrears::OPENING_EQUITY), $adjustmentId, $studentId, $amount, $cancelledOn, $description);
+        return AdjustmentJournal::request(AccountRef::mapping(ChartAccounts::OPENING_EQUITY), $adjustmentId, $studentId, $amount, $cancelledOn, $description);
     }
 }

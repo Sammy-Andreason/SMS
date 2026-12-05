@@ -56,6 +56,9 @@ class OpeningBalances extends Component
     /** @var list<LedgerAccount>|null this request's accounts of the grid */
     private ?array $accounts = null;
 
+    /** @var array<string, array{debit: Money, credit: Money}>|null this request's read of the saved figures */
+    private ?array $saved = null;
+
     public function boot(): void
     {
         $this->requirePermission(LedgerPermission::JOURNAL_POST);
@@ -63,7 +66,7 @@ class OpeningBalances extends Component
 
     public function mount(): void
     {
-        $saved = OpeningReads::figures();
+        $saved = $this->saved();
         foreach ($this->accounts() as $account) {
             $figure = $saved[$account->id] ?? null;
             $this->figures[$account->id] = [
@@ -123,15 +126,8 @@ class OpeningBalances extends Component
         $month = app(OpeningMonth::class);
         $switchOver = $month->switchOver();
         $system = OpeningReads::system();
-        $accounts = [];
-        foreach (LedgerAccount::query()->whereKey(array_keys($system))->get() as $account) {
-            $accounts[$account->id] = $account;
-        }
-        foreach ($this->accounts() as $account) {
-            $accounts[$account->id] = $account;
-        }
-
-        $rows = OpeningCheck::rows(OpeningReads::typed($system), $system);
+        ['typed' => $typed, 'accounts' => $accounts] = OpeningReads::typed($this->saved(), $system);
+        $rows = OpeningCheck::rows($typed, $system);
         $openingEquity = OpeningReads::openingEquity();
         $inForce = OpeningReads::inForce();
         $locked = $month->isLocked();
@@ -185,7 +181,7 @@ class OpeningBalances extends Component
     private function saveFigures(): bool
     {
         // A figure's own field keeps its account id as it is (the default would camel-case it).
-        return $this->attempt(fn () => app(SaveOpeningFigures::class)->handle($this->typed()), fields: function (): array {
+        $saved = $this->attempt(fn () => app(SaveOpeningFigures::class)->handle($this->typed()), fields: function (): array {
             $fields = ['figures' => 'formError'];
             foreach (array_keys($this->figures) as $accountId) {
                 $fields["figures.{$accountId}.debit"] = "figures.{$accountId}.debit";
@@ -194,6 +190,13 @@ class OpeningBalances extends Component
 
             return $fields;
         });
+        if ($saved) {
+            // This request's reads are of the figures before the save.
+            $this->saved = null;
+            $this->accounts = null;
+        }
+
+        return $saved;
     }
 
     /**
@@ -228,16 +231,13 @@ class OpeningBalances extends Component
      */
     private function totals(): array
     {
-        $debit = $credit = Money::zero();
-        foreach ($this->figures as $sides) {
-            $debit = $debit->plus(self::lenient($sides['debit']));
-            $credit = $credit->plus(self::lenient($sides['credit']));
-        }
+        $debit = Money::sum(array_map(fn (array $sides): Money => self::lenient($sides['debit']), $this->figures));
+        $credit = Money::sum(array_map(fn (array $sides): Money => self::lenient($sides['credit']), $this->figures));
 
         return [
             'debit' => $debit->format(),
             'credit' => $credit->format(),
-            'difference' => $debit->max($credit)->minus($debit->min($credit))->format(),
+            'difference' => $debit->minusAllowingNegative($credit)->abs()->format(),
             'balanced' => $debit->equals($credit),
         ];
     }
@@ -261,7 +261,18 @@ class OpeningBalances extends Component
     {
         return $this->accounts ??= array_values(LedgerAccount::query()
             ->where(fn ($query) => $query->postable()->whereNotIn('id', AccountMapping::query()->where('mapping_key', ChartAccounts::OPENING_EQUITY)->select('account_id'))
-                ->orWhereIn('id', array_keys(OpeningReads::figures())))
+                ->orWhereIn('id', array_keys($this->saved())))
             ->orderBy('code')->get()->all());
+    }
+
+    /**
+     * The saved figures, read once a request (the grid's accounts and the check both need them). A save re-reads
+     * them on the next request.
+     *
+     * @return array<string, array{debit: Money, credit: Money}>
+     */
+    private function saved(): array
+    {
+        return $this->saved ??= OpeningReads::figures();
     }
 }

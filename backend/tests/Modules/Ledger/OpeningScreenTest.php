@@ -5,7 +5,6 @@ declare(strict_types=1);
 use App\Modules\Fees\Posting\OpeningArrears;
 use App\Modules\Ledger\Actions\ArchiveAccount;
 use App\Modules\Ledger\Actions\ClosePeriod;
-use App\Modules\Ledger\Actions\PostOpeningJournal;
 use App\Modules\Ledger\Contracts\PostingKind;
 use App\Modules\Ledger\Contracts\Side;
 use App\Modules\Ledger\JournalKind;
@@ -87,7 +86,7 @@ it('takes the figures on the grid with their totals, posts the opening journal a
 
     // Posted: the receivable is left to Fees, so 3900 holds it until the students' opening balances come in.
     $screen->call('post')->assertHasNoErrors();
-    $journal = Journal::query()->where('source_type', PostOpeningJournal::SOURCE_TYPE)->sole();
+    $journal = Journal::query()->where('source_type', OpeningEntry::SOURCE_TYPE)->sole();
     expect($journal->kind)->toBe(JournalKind::Opening)->and($journal->entry_date->toDateString())->toBe('2026-11-01');
     $screen->assertSee($journal->journal_no)
         ->assertSee(__('ledger.opening.from_students'))
@@ -132,9 +131,9 @@ it('links the opening journal to this page and offers its reverse on the journal
     [$a] = twoSchools();
     feesBooksOf($a);
     Livewire::test(OpeningBalances::class)->set('figures.'.LedgerChart::account('1100')->id.'.debit', '100')->call('post')->assertHasNoErrors();
-    $journal = Journal::query()->where('source_type', PostOpeningJournal::SOURCE_TYPE)->sole();
+    $journal = Journal::query()->where('source_type', OpeningEntry::SOURCE_TYPE)->sole();
 
-    expect(app(SourceLinks::class)->for(PostOpeningJournal::SOURCE_TYPE, OpeningEntry::query()->sole()->id))
+    expect(app(SourceLinks::class)->for(OpeningEntry::SOURCE_TYPE, OpeningEntry::query()->sole()->id))
         ->toBe(['url' => route('ledger.opening', ['school' => $a]), 'label' => __('ledger.source_link.opening')]);
     Livewire::test(JournalShow::class, ['journal' => $journal])->assertSee(__('ledger.reverse.button'));
 
@@ -177,7 +176,7 @@ it('hides Reverse on the opening journal\'s page once the switch-over month is c
     [$a] = twoSchools();
     feesBooksOf($a);
     Livewire::test(OpeningBalances::class)->set('figures.'.LedgerChart::account('1100')->id.'.debit', '100')->call('post')->assertHasNoErrors();
-    $journal = Journal::query()->where('source_type', PostOpeningJournal::SOURCE_TYPE)->sole();
+    $journal = Journal::query()->where('source_type', OpeningEntry::SOURCE_TYPE)->sole();
     app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole());
 
     Livewire::test(JournalShow::class, ['journal' => $journal])->assertDontSee(__('ledger.reverse.button'))->call('askReverse')->assertForbidden();

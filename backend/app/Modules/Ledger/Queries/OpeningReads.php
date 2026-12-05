@@ -6,7 +6,7 @@ namespace App\Modules\Ledger\Queries;
 
 use App\Modules\Ledger\Calculation\NormalSide;
 use App\Modules\Ledger\Contracts\AccountType;
-use App\Modules\Ledger\Models\AccountMapping;
+use App\Modules\Ledger\Contracts\ChartAccounts;
 use App\Modules\Ledger\Models\LedgerAccount;
 use App\Modules\Ledger\Models\OpeningEntry;
 use App\Modules\Ledger\Models\OpeningFigure;
@@ -21,9 +21,6 @@ use LogicException;
  */
 final class OpeningReads
 {
-    /** The mapping key of Opening balance equity (3900). */
-    public const string OPENING_EQUITY = 'ledger.opening_equity';
-
     /**
      * The school's opening lock until the transaction ends (a transaction-scoped advisory lock): the opening entries
      * are insert-only, so cannot be locked FOR UPDATE. PostOpeningJournal and ReverseJournal (of the opening journal)
@@ -51,31 +48,32 @@ final class OpeningReads
     }
 
     /**
-     * The figures typed for every account typed or held in $system (nothing for one not typed), with whether it is a
-     * control account, in account code order: what OpeningCheck::rows() takes. Opening balance equity is left out, as
-     * system() leaves it out.
+     * The figures typed ($figures, from figures()) for every account typed or held in $system (nothing for one not
+     * typed), with whether it is a control account, in account code order: what OpeningCheck::rows() takes; and those
+     * accounts by id, for their names. One read of the accounts.
      *
+     * @param  array<string, array{debit: Money, credit: Money}>  $figures
      * @param  array<string, array{debit: Money, credit: Money}>  $system
-     * @return array<string, array{debit: Money, credit: Money, is_control: bool}>
+     * @return array{typed: array<string, array{debit: Money, credit: Money, is_control: bool}>, accounts: array<string, LedgerAccount>}
      */
-    public static function typed(array $system): array
+    public static function typed(array $figures, array $system): array
     {
-        $figures = self::figures();
         $typed = [];
-        $accounts = LedgerAccount::query()->whereKey([...array_keys($figures), ...array_keys($system)])
-            ->whereNotIn('id', AccountMapping::query()->where('mapping_key', self::OPENING_EQUITY)->select('account_id'));
-        foreach ($accounts->orderBy('code')->get(['id', 'is_control']) as $account) {
+        $accounts = [];
+        foreach (LedgerAccount::query()->whereKey([...array_keys($figures), ...array_keys($system)])->orderBy('code')->get() as $account) {
             $typed[$account->id] = [...$figures[$account->id] ?? ['debit' => Money::zero(), 'credit' => Money::zero()], 'is_control' => $account->is_control];
+            $accounts[$account->id] = $account;
         }
 
-        return $typed;
+        return ['typed' => $typed, 'accounts' => $accounts];
     }
 
     /**
      * What the system holds of the opening balances, by account: the debits and credits of every opening journal (the
      * ledger's own, and Fees' and Payables' opening documents), of every reversal of one, and of any other journal
-     * with a line on Opening balance equity (an opening charge's cancellation, fees plan C15 carry), of every date;
-     * Opening balance equity itself left out (what is left on it is openingEquity()). One grouped query.
+     * with a line on Opening balance equity (an opening charge's cancellation, fees plan C15 carry), of every date.
+     * Opening balance equity itself is left out here, the one place it is (it takes no typed figure, and what is left
+     * on it is openingEquity()). One grouped query.
      *
      * @return array<string, array{debit: Money, credit: Money}>
      */
@@ -95,7 +93,7 @@ final class OpeningReads
                ))
               and not exists (select 1 from ledger_account_mappings x where x.account_id = l.account_id and x.school_id = l.school_id and x.mapping_key = ?)
             group by l.account_id
-            SQL, [self::OPENING_EQUITY, self::OPENING_EQUITY]);
+            SQL, [ChartAccounts::OPENING_EQUITY, ChartAccounts::OPENING_EQUITY]);
 
         $system = [];
         foreach ($rows as $row) {
@@ -115,7 +113,7 @@ final class OpeningReads
             select coalesce(sum(l.debit_amount), 0)::bigint as debit, coalesce(sum(l.credit_amount), 0)::bigint as credit
             from journal_lines l
             join ledger_account_mappings m on m.account_id = l.account_id and m.school_id = l.school_id and m.mapping_key = ?
-            SQL, [self::OPENING_EQUITY]);
+            SQL, [ChartAccounts::OPENING_EQUITY]);
 
         return NormalSide::net(AccountType::Equity, self::money($row, 'debit'), self::money($row, 'credit'));
     }

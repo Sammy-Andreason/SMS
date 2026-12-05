@@ -110,6 +110,12 @@ final readonly class Money
         return new self(self::checked($this->chhetrum - $other->chhetrum));
     }
 
+    /** The amount without its sign: a balance's size, whichever way it stands. */
+    public function abs(): self
+    {
+        return $this->chhetrum < 0 ? new self(self::checked(-$this->chhetrum)) : $this;
+    }
+
     public function times(int $factor): self
     {
         return new self(self::checked($this->chhetrum * $factor));

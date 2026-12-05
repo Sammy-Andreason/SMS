@@ -161,6 +161,12 @@ it('refuses a negative result from minus', function (): void {
         ->and(Money::chhetrum(100)->minus(Money::chhetrum(100))->isZero())->toBeTrue();
 });
 
+it('gives an amount without its sign', function (): void {
+    expect(Money::chhetrum(-150)->abs()->chhetrum)->toBe(150)
+        ->and(Money::chhetrum(150)->abs()->chhetrum)->toBe(150)
+        ->and(Money::zero()->abs()->isZero())->toBeTrue();
+});
+
 it('allocates an amount into parts without losing a chhetrum', function (): void {
     expect(allocatedChhetrum(Money::chhetrum(100), [1, 1, 1]))->toBe([34, 33, 33])
         ->and(allocatedChhetrum(Money::chhetrum(101), [1, 1, 1]))->toBe([34, 34, 33])

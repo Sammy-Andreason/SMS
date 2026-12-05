@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Ledger\Actions;
 
 use App\Modules\Ledger\Contracts\AccountRef;
+use App\Modules\Ledger\Contracts\ChartAccounts;
 use App\Modules\Ledger\Contracts\JournalRef;
 use App\Modules\Ledger\Contracts\Poster;
 use App\Modules\Ledger\Contracts\PostingKind;
@@ -39,11 +40,6 @@ use App\Platform\Tenancy\CurrentSchool;
  */
 final readonly class PostOpeningJournal
 {
-    /** The source type of the opening journal (P19), and its one event. */
-    public const string SOURCE_TYPE = OpeningEntry::SOURCE_TYPE;
-
-    public const string EVENT = OpeningEntry::EVENT;
-
     public function __construct(private CurrentSchool $current, private OpeningMonth $month, private Poster $poster, private AuditWriter $audit) {}
 
     public function handle(): JournalRef
@@ -67,7 +63,7 @@ final readonly class PostOpeningJournal
             $lines = [];
             $net = Money::zero();
             foreach ($figures as $figure) {
-                if (! $figure->account->is_postable || $figure->account->archived_at !== null) {
+                if (! $figure->account->takesPostings()) {
                     throw new FieldError('form', 'ledger.opening.account_not_postable', ['account' => $figure->account->label()]);
                 }
                 $debit = $figure->debit_amount->isPositive();
@@ -75,14 +71,12 @@ final readonly class PostOpeningJournal
                 $net = $net->plus($figure->debit_amount)->minusAllowingNegative($figure->credit_amount);
             }
             // What the figures differ by, on the side that balances the journal.
-            if ($net->isPositive()) {
-                $lines[] = new PostingLine(AccountRef::mapping(OpeningReads::OPENING_EQUITY), Side::Credit, $net);
-            } elseif (! $net->isZero()) {
-                $lines[] = new PostingLine(AccountRef::mapping(OpeningReads::OPENING_EQUITY), Side::Debit, Money::zero()->minusAllowingNegative($net));
+            if (! $net->isZero()) {
+                $lines[] = new PostingLine(AccountRef::mapping(ChartAccounts::OPENING_EQUITY), $net->isPositive() ? Side::Credit : Side::Debit, $net->abs());
             }
 
             $entry = OpeningEntry::query()->create(['posted_by_user_id' => $access->userId, 'posted_at' => now()]);
-            $ref = $this->poster->post(new PostingRequest($switchOver, (string) __('ledger.opening.journal_description'), self::SOURCE_TYPE, $entry->id, self::EVENT, $lines, PostingKind::Opening));
+            $ref = $this->poster->post(new PostingRequest($switchOver, (string) __('ledger.opening.journal_description'), OpeningEntry::SOURCE_TYPE, $entry->id, OpeningEntry::EVENT, $lines, PostingKind::Opening));
             $this->audit->record('ledger.journal.posted', $entry, after: ['journal_id' => $ref->id, 'journal_no' => $ref->journalNo]);
 
             return $ref;

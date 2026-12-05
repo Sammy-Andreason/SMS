@@ -63,6 +63,12 @@ class LedgerAccount extends Model
         return $accountIds !== [] && self::query()->whereKey($accountIds)->where('is_control', true)->exists();
     }
 
+    /** Whether a line may post to it now: live and not a group (the postable() scope, for one loaded account). */
+    public function takesPostings(): bool
+    {
+        return $this->is_postable && $this->archived_at === null;
+    }
+
     public function label(): string
     {
         return $this->code.' '.$this->name;

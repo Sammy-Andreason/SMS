@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Fees\Posting;
 
 use App\Modules\Ledger\Contracts\AccountRef;
+use App\Modules\Ledger\Contracts\ChartAccounts;
 use App\Modules\Ledger\Contracts\PartyKind;
 use App\Modules\Ledger\Contracts\PartyRef;
 use App\Modules\Ledger\Contracts\PostingKind;
@@ -22,14 +23,11 @@ use Carbon\CarbonImmutable;
  */
 final class OpeningArrears
 {
-    /** The ledger mapping of Opening balance equity (3900). */
-    public const string OPENING_EQUITY = 'ledger.opening_equity';
-
     public static function request(string $chargeId, string $studentId, Money $amount, CarbonImmutable $switchOver, string $description): PostingRequest
     {
         return new PostingRequest($switchOver, $description, ChargeIssued::SOURCE_TYPE, $chargeId, ChargeIssued::EVENT, [
             new PostingLine(AccountRef::mapping(ChargeIssued::RECEIVABLE), Side::Debit, $amount, new PartyRef(PartyKind::Student, $studentId)),
-            new PostingLine(AccountRef::mapping(self::OPENING_EQUITY), Side::Credit, $amount),
+            new PostingLine(AccountRef::mapping(ChartAccounts::OPENING_EQUITY), Side::Credit, $amount),
         ], PostingKind::Opening);
     }
 }

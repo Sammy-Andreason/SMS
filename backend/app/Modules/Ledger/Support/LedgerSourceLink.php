@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace App\Modules\Ledger\Support;
 
 use App\Modules\Ledger\Actions\PostManualJournal;
-use App\Modules\Ledger\Actions\PostOpeningJournal;
 use App\Modules\Ledger\Models\JournalDraft;
+use App\Modules\Ledger\Models\OpeningEntry;
 use App\Platform\Ui\Contracts\SourceLink;
 use App\Platform\Ui\LinkTarget;
 use Illuminate\Support\Str;
@@ -19,7 +19,7 @@ final class LedgerSourceLink implements SourceLink
 {
     public function link(string $sourceType, string $sourceId): ?LinkTarget
     {
-        if ($sourceType === PostOpeningJournal::SOURCE_TYPE) {
+        if ($sourceType === OpeningEntry::SOURCE_TYPE) {
             return new LinkTarget('ledger.opening', [], (string) __('ledger.source_link.opening'));
         }
         if ($sourceType !== PostManualJournal::SOURCE_TYPE || ! Str::isUuid($sourceId) || ! JournalDraft::query()->whereKey($sourceId)->exists()) {

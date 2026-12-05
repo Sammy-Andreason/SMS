@@ -66,26 +66,23 @@ final readonly class SaveOpeningFigures
             if ($accounts->count() !== count($wanted)) {
                 throw new FieldError('figures', 'ledger.opening.account_invalid');
             }
+            // What is given nothing is no figure, and is removed whatever its account now is.
+            $kept = array_keys(array_filter($wanted, fn (array $figure): bool => ! $figure['amount']->isZero()));
             $openingEquity = $this->chart->idForMapping(ChartAccounts::OPENING_EQUITY);
-            foreach ($accounts as $account) {
+            foreach ($accounts->only($kept) as $account) {
                 if ($account->id === $openingEquity) {
                     throw new FieldError('figures', 'ledger.opening.opening_equity_typed');
                 }
-                if (! $account->is_postable || $account->archived_at !== null) {
+                if (! $account->takesPostings()) {
                     throw new FieldError('figures', 'ledger.opening.account_not_postable', ['account' => $account->label()]);
                 }
             }
 
-            $saved = OpeningFigure::query()->lockForUpdate()->get()->keyBy('account_id');
-            foreach ($saved as $accountId => $figure) {
-                if (! isset($wanted[$accountId]) || $wanted[$accountId]['amount']->isZero()) {
-                    $figure->delete();
-                }
-            }
-            foreach ($wanted as $accountId => $figure) {
-                if ($figure['amount']->isZero()) {
-                    continue;
-                }
+            // Each removed figure deleted through its model, so it is audited.
+            OpeningFigure::query()->whereNotIn('account_id', $kept)->lockForUpdate()->get()->each->delete();
+            $saved = OpeningFigure::query()->whereIn('account_id', $kept)->lockForUpdate()->get()->keyBy('account_id');
+            foreach ($kept as $accountId) {
+                $figure = $wanted[$accountId];
                 $row = $saved->get($accountId) ?? new OpeningFigure(['account_id' => $accountId]);
                 $debit = $figure['side'] === Side::Debit;
                 $row->fill([

@@ -124,7 +124,7 @@ function openingRows(): array
 {
     $system = OpeningReads::system();
 
-    return OpeningCheck::rows(OpeningReads::typed($system), $system);
+    return OpeningCheck::rows(OpeningReads::typed(OpeningReads::figures(), $system)['typed'], $system);
 }
 
 /** Whether the opening is settled: every account agrees and nothing is left on opening equity (review I-1). */
@@ -143,7 +143,7 @@ it('the opening journal excludes control accounts', function (): void {
 
     expect($journal->kind)->toBe(JournalKind::Opening)
         ->and($journal->entry_date->toDateString())->toBe('2027-01-01')
-        ->and([$journal->source_type, $journal->source_id, $journal->source_event])->toBe([PostOpeningJournal::SOURCE_TYPE, $entry->id, PostOpeningJournal::EVENT])
+        ->and([$journal->source_type, $journal->source_id, $journal->source_event])->toBe([OpeningEntry::SOURCE_TYPE, $entry->id, OpeningEntry::EVENT])
         ->and($ref->journalNo)->toBe('JV-2027-000001')
         // Receivable (1200) and payable (2000) are left to Fees and Payables; 3900 takes their difference.
         ->and(openingJournalLines($ref->id))->toBe([['1100', '100,000', '0'], ['3100', '0', '130,000'], ['3900', '30,000', '0']])

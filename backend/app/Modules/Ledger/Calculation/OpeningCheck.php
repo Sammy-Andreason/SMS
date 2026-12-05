@@ -49,9 +49,7 @@ final class OpeningCheck
      */
     public static function left(Money $openingEquityBalance): Money
     {
-        return $openingEquityBalance->isPositive() || $openingEquityBalance->isZero()
-            ? $openingEquityBalance
-            : Money::zero()->minusAllowingNegative($openingEquityBalance);
+        return $openingEquityBalance->abs();
     }
 
     /**

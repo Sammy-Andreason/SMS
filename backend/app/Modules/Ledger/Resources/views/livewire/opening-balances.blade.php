@@ -63,7 +63,7 @@
                                             <span class="block text-right tabular-nums">{{ $figures[$account->id][$side] ?? '' }}</span>
                                         @else
                                             <input type="text" class="ui-input text-right tabular-nums" inputmode="decimal" autocomplete="off"
-                                                aria-label="{{ $side === 'debit' ? __('ledger.opening.figure_debit', ['account' => $account->label()]) : __('ledger.opening.figure_credit', ['account' => $account->label()]) }}" wire:model.live.blur="figures.{{ $account->id }}.{{ $side }}"
+                                                aria-label="{{ $side === 'debit' ? __('ledger.opening.figure_debit', ['account' => $account->label()]) : __('ledger.opening.figure_credit', ['account' => $account->label()]) }}" wire:model.blur="figures.{{ $account->id }}.{{ $side }}"
                                                 @error('figures.'.$account->id.'.'.$side) aria-invalid="true" @enderror>
                                             @error('figures.'.$account->id.'.'.$side)
                                                 <span class="ui-error" role="alert">{{ $message }}</span>

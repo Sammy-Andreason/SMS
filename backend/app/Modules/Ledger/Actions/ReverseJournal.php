@@ -56,12 +56,11 @@ final readonly class ReverseJournal
             if ($journal->kind === JournalKind::Reversal) {
                 throw new FieldError('journal', 'ledger.reverse.is_reversal');
             }
-            $opening = self::isOpening($journal);
-            if ($journal->kind !== JournalKind::Manual && ! $opening) {
+            if (! self::reversible($journal)) {
                 throw new FieldError('journal', 'ledger.reverse.by_document');
             }
 
-            if ($opening) {
+            if (self::isOpening($journal)) {
                 OpeningReads::lock($journal->school_id);
                 $subject = OpeningEntry::query()->findOrFail($journal->source_id);
                 if ($this->month->lockOpen() === null) {
@@ -92,10 +91,19 @@ final readonly class ReverseJournal
         });
     }
 
+    /**
+     * Whether $journal is reversed here at all (the journal page asks too): a manual journal or the ledger's opening
+     * journal; one posted from a document is reversed by voiding that document.
+     */
+    public static function reversible(Journal $journal): bool
+    {
+        return $journal->kind === JournalKind::Manual || self::isOpening($journal);
+    }
+
     /** Whether $journal is the ledger's opening journal (P19): never another module's opening document, kind opening too. */
     public static function isOpening(Journal $journal): bool
     {
-        return $journal->kind === JournalKind::Opening && $journal->source_type === PostOpeningJournal::SOURCE_TYPE;
+        return $journal->kind === JournalKind::Opening && $journal->source_type === OpeningEntry::SOURCE_TYPE;
     }
 
     /** Whether $journal has a line on a control account: who may reverse it (the journal page asks too). */

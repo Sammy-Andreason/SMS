@@ -7,7 +7,6 @@ namespace App\Modules\Ledger\Livewire\Journals;
 use App\Modules\Ledger\Actions\ReverseJournal;
 use App\Modules\Ledger\Contracts\JournalRef;
 use App\Modules\Ledger\Contracts\PartyRef;
-use App\Modules\Ledger\JournalKind;
 use App\Modules\Ledger\LedgerPermission;
 use App\Modules\Ledger\Models\Journal;
 use App\Modules\Ledger\Models\JournalLine;
@@ -116,7 +115,7 @@ class Show extends Component
      */
     private function mayReverse(Journal $journal): bool
     {
-        if ($journal->kind !== JournalKind::Manual && ! ReverseJournal::isOpening($journal)) {
+        if (! ReverseJournal::reversible($journal)) {
             return false;
         }
         // The opening journal only while the switch-over month is open (review 5c).

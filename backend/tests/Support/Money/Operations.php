@@ -72,6 +72,7 @@ use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\Models\Journal;
 use App\Modules\Ledger\Models\JournalDraft;
 use App\Modules\Ledger\Models\LedgerAccount;
+use App\Modules\Ledger\Models\OpeningEntry;
 use App\Modules\Ledger\PeriodStatus;
 use App\Modules\People\Actions\ReadmitStudent;
 use App\Modules\People\Actions\SaveStudent;
@@ -1035,7 +1036,7 @@ final class Operations
             app(SaveOpeningFigures::class)->handle($figures);
             $ref = app(PostOpeningJournal::class)->handle();
             $entryId = Journal::query()->findOrFail($ref->id)->source_id;
-            $run->expectedJournals[PostOpeningJournal::SOURCE_TYPE." {$entryId} ".PostOpeningJournal::EVENT] = 1;
+            $run->expectedJournals[OpeningEntry::SOURCE_TYPE." {$entryId} ".OpeningEntry::EVENT] = 1;
             $run->openingJournals[$ref->id] = $entryId;
         }, ['form|ledger.opening.month_closed', 'form|ledger.opening.posted_locked', 'form|ledger.opening.already_posted'], $run->monthOf(CarbonImmutable::parse('2027-01-01')));
     }
@@ -1055,7 +1056,7 @@ final class Operations
         return new Step('reverse the opening journal', "reverse opening journal {$journalId}", function () use ($run, $journalId, $entryId): void {
             $run->signInAccountant();
             app(ReverseJournal::class)->handle($journalId, 'The figures were typed wrong');
-            $run->expectedJournals[PostOpeningJournal::SOURCE_TYPE." {$entryId} ".ReverseJournal::EVENT] = 1;
+            $run->expectedJournals[OpeningEntry::SOURCE_TYPE." {$entryId} ".ReverseJournal::EVENT] = 1;
             unset($run->openingJournals[$journalId]);
         }, ['journal|ledger.opening.month_closed', 'journal|ledger.reverse.already_reversed'], $run->monthOf(CarbonImmutable::parse('2027-01-01')));
     }

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Fees\Posting;
 
 use App\Modules\Ledger\Contracts\AccountRef;
+use App\Modules\Ledger\Contracts\ChartAccounts;
 use App\Modules\Ledger\Contracts\PartyKind;
 use App\Modules\Ledger\Contracts\PartyRef;
 use App\Modules\Ledger\Contracts\PostingKind;
@@ -26,7 +27,7 @@ final class OpeningCredit
     public static function request(string $paymentId, string $studentId, Money $amount, CarbonImmutable $switchOver, string $description): PostingRequest
     {
         return new PostingRequest($switchOver, $description, PaymentRecorded::SOURCE_TYPE, $paymentId, PaymentRecorded::EVENT, [
-            new PostingLine(AccountRef::mapping(OpeningArrears::OPENING_EQUITY), Side::Debit, $amount),
+            new PostingLine(AccountRef::mapping(ChartAccounts::OPENING_EQUITY), Side::Debit, $amount),
             new PostingLine(AccountRef::mapping(PaymentRecorded::ADVANCE), Side::Credit, $amount, new PartyRef(PartyKind::Student, $studentId)),
         ], PostingKind::Opening);
     }
