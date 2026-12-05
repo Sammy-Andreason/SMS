@@ -25,6 +25,7 @@ vendor/bin/pint --test
 - Every table that is not in `App\Platform\Database\GlobalTables::ALL` is created with `$table->tenant()`.
 - Every foreign key to a tenant table uses `$table->tenantForeign()`. Foreign keys are `ON DELETE RESTRICT`.
 - A text column limited to an enum uses `$table->enum_check()`. Contact columns use `$table->contacts()`.
+  - The exception: `suppliers` (Payables) is not a login, so it has no lookup indexes and its phone may be a landline (`Phone::STORED_WITH_LANDLINE_PATTERN`). Its email and phone are checked by their own CHECKs.
 - Every tenant model uses `BelongsToSchool` and carries `#[Classified(DataClass::...)]`. Master and Config models use `Auditable`.
 - One school must never learn anything about another, including whether an email, phone or CID exists there.
 - Modules write through loaded models, not query builders, and use the `DB` facade only for `transaction` and `afterCommit`. Raw queries live in `Platform` or a `Queries` directory.
