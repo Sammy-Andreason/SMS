@@ -19,8 +19,12 @@ interface MoneyAccounts
      */
     public function list(?MoneyKind $kind = null): array;
 
-    /** Whether $accountId is a live money account of the school (and of $kind, when given). */
-    public function isMoneyAccount(string $accountId, ?MoneyKind $kind = null): bool;
+    /**
+     * Whether $accountId is a live money account of the school (and of $kind, or of one of the kinds listed, when given).
+     *
+     * @param  MoneyKind|list<MoneyKind>|null  $kind
+     */
+    public function isMoneyAccount(string $accountId, MoneyKind|array|null $kind = null): bool;
 
     /**
      * Their names by id, in code order; of $kind only, when given (what a picker offers).
@@ -33,9 +37,11 @@ interface MoneyAccounts
      * The one check an Action runs on a money account it posts to (Fees' payments and refunds, Payables' payments):
      * refused with $invalid unless it is a live money account of the school, asked first because an archived or
      * non-postable account would otherwise reach the lines trigger as a raw error; then with $wrongKind unless it is of
-     * $kind (any kind when null).
+     * $kind (one of the kinds listed, when a list; any kind when null).
+     *
+     * @param  MoneyKind|list<MoneyKind>|null  $kind
      *
      * @throws FieldError
      */
-    public function assertTakes(string $accountId, ?MoneyKind $kind, FieldError $invalid, FieldError $wrongKind): void;
+    public function assertTakes(string $accountId, MoneyKind|array|null $kind, FieldError $invalid, FieldError $wrongKind): void;
 }

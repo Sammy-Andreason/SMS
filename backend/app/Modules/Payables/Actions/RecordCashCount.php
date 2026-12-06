@@ -48,11 +48,8 @@ final readonly class RecordCashCount
         $this->current->require();
         $userId = AccessContext::require(PayablesPermission::PETTY_CASH)->userId;
         $note = FieldInput::text($note, new FieldError('note', 'payables.cash_count.note_too_long'), FieldInput::MAX_LONG_TEXT);
-        $this->accounts->assertTakes($moneyAccountId, null,
-            new FieldError('money_account_id', 'payables.cash_count.account_invalid'), new FieldError('money_account_id', 'payables.cash_count.account_invalid'));
-        if (! $this->accounts->isMoneyAccount($moneyAccountId, MoneyKind::PettyCash) && ! $this->accounts->isMoneyAccount($moneyAccountId, MoneyKind::Cash)) {
-            throw new FieldError('money_account_id', 'payables.cash_count.account_kind');
-        }
+        $this->accounts->assertTakes($moneyAccountId, [MoneyKind::PettyCash, MoneyKind::Cash],
+            new FieldError('money_account_id', 'payables.cash_count.account_invalid'), new FieldError('money_account_id', 'payables.cash_count.account_kind'));
         $day = CarbonImmutable::parse($countedOn->toDateString(), 'UTC');
         if ($day->toDateString() > $this->clock->today()->toDateString()) {
             throw new FieldError('counted_on', 'payables.cash_count.date_future');

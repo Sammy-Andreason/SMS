@@ -23,7 +23,7 @@ final readonly class LedgerMoneyAccounts implements MoneyAccounts
             ->all());
     }
 
-    public function isMoneyAccount(string $accountId, ?MoneyKind $kind = null): bool
+    public function isMoneyAccount(string $accountId, MoneyKind|array|null $kind = null): bool
     {
         return Str::isUuid($accountId) && self::money($kind)->whereKey($accountId)->exists();
     }
@@ -33,7 +33,7 @@ final readonly class LedgerMoneyAccounts implements MoneyAccounts
         return array_column($this->list($kind), 'name', 'id');
     }
 
-    public function assertTakes(string $accountId, ?MoneyKind $kind, FieldError $invalid, FieldError $wrongKind): void
+    public function assertTakes(string $accountId, MoneyKind|array|null $kind, FieldError $invalid, FieldError $wrongKind): void
     {
         if (! $this->isMoneyAccount($accountId)) {
             throw $invalid;
@@ -43,10 +43,19 @@ final readonly class LedgerMoneyAccounts implements MoneyAccounts
         }
     }
 
-    /** @return Builder<LedgerAccount> */
-    private static function money(?MoneyKind $kind): Builder
+    /**
+     * @param  MoneyKind|list<MoneyKind>|null  $kind  one kind, any of several, or any
+     * @return Builder<LedgerAccount>
+     */
+    private static function money(MoneyKind|array|null $kind): Builder
     {
+        $kinds = match (true) {
+            $kind === null => null,
+            is_array($kind) => array_map(fn (MoneyKind $one): string => $one->value, $kind),
+            default => [$kind->value],
+        };
+
         return LedgerAccount::query()->postable()->whereNotNull('money_kind')
-            ->when($kind !== null, fn (Builder $query) => $query->where('money_kind', $kind));
+            ->when($kinds !== null, fn (Builder $query) => $query->whereIn('money_kind', $kinds ?? []));
     }
 }

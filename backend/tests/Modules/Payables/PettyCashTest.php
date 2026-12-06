@@ -14,6 +14,7 @@ use App\Modules\Payables\Actions\VoidPettyCashVoucher;
 use App\Modules\Payables\Ledger\PayablesCloseChecks;
 use App\Modules\Payables\Models\CashCount;
 use App\Modules\Payables\Models\PettyCashVoucher;
+use App\Modules\Payables\Queries\PettyCashBookRow;
 use App\Modules\Payables\Queries\PettyCashReads;
 use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Files\Models\StoredFile;
@@ -134,7 +135,7 @@ it('the running balance is the ledger balance', function (): void {
     $bulbs = PettyCash::spend(400, '2026-11-14', payee: 'Hardware shop', description: 'Bulbs');
 
     $book = app(PettyCashReads::class)->book(PettyCash::account(), CarbonImmutable::parse('2026-11-01'), CarbonImmutable::parse('2026-11-15'));
-    $rows = array_map(fn (array $row): array => [$row['kind'], $row['date']->toDateString(), $row['voucher']?->voucher_no, $row['change']->format(), $row['balance']->format()], $book['rows']);
+    $rows = array_map(fn (PettyCashBookRow $row): array => [$row->kind->value, $row->date->toDateString(), $row->voucher?->voucher_no, $row->change->format(), $row->balance->format()], $book['rows']);
 
     expect($book['opening']->format())->toBe('Nu. 0.00')
         ->and($rows)->toBe([
@@ -156,7 +157,7 @@ it('the running balance is the ledger balance', function (): void {
     app(VoidPettyCashVoucher::class)->handle($bulbs, 'Returned to the shop');
     $december = app(PettyCashReads::class)->book(PettyCash::account(), CarbonImmutable::parse('2026-12-01'), CarbonImmutable::parse('2026-12-10'));
     expect($december['opening']->format())->toBe('Nu. 10,550.00')
-        ->and(array_map(fn (array $row): array => [$row['kind'], $row['date']->toDateString(), $row['balance']->format()], $december['rows']))->toBe([['void', '2026-12-10', 'Nu. 10,950.00']])
+        ->and(array_map(fn (PettyCashBookRow $row): array => [$row->kind->value, $row->date->toDateString(), $row->balance->format()], $december['rows']))->toBe([['void', '2026-12-10', 'Nu. 10,950.00']])
         ->and($december['closing']->format())->toBe(PettyCash::balance()->format());
 });
 
@@ -195,7 +196,7 @@ it('a voucher dated back cannot take the float below nothing on any day since', 
         ->and(PettyCash::spend(2_000, '2026-11-14')->amount->format())->toBe('Nu. 2,000.00');
 
     // No day of the float's book ends below nothing.
-    $lowest = array_map(fn (array $row): int => $row['balance']->compare(Money::zero()),
+    $lowest = array_map(fn (PettyCashBookRow $row): int => $row->balance->compare(Money::zero()),
         app(PettyCashReads::class)->book(PettyCash::account(), CarbonImmutable::parse('2026-11-01'), CarbonImmutable::parse('2026-11-15'))['rows']);
     expect($lowest)->not->toContain(-1);
 });

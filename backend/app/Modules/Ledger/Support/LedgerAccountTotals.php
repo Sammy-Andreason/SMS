@@ -30,13 +30,9 @@ final readonly class LedgerAccountTotals implements AccountTotals
 
     public function balance(string $accountId, ?CarbonImmutable $asOf = null): Money
     {
-        if (! Str::isUuid($accountId)) {
-            return Money::zero();
-        }
-        $type = self::account($accountId)->type;
-        $totals = BalanceQueries::accountBalance($accountId, $asOf);
+        $totals = self::totals($accountId, null, $asOf, null);
 
-        return NormalSide::net($type, $totals['debit'], $totals['credit']);
+        return $totals === null ? Money::zero() : NormalSide::net($totals['type'], $totals['debit'], $totals['credit']);
     }
 
     public function dailyMovements(string $accountId, CarbonImmutable $from, ?CarbonImmutable $to = null): DailyMovements
@@ -69,13 +65,13 @@ final readonly class LedgerAccountTotals implements AccountTotals
     }
 
     /**
-     * The account's type and its lines' sums over the range (of $sourceTypes' journals only, when given); null for a
-     * text that is no uuid.
+     * The account's type and its lines' sums over the range, open at either end when null (of $sourceTypes' journals
+     * only, when given); null for a text that is no uuid.
      *
      * @param  list<string>|null  $sourceTypes
      * @return array{type: AccountType, debit: Money, credit: Money}|null
      */
-    private static function totals(string $accountId, CarbonImmutable $from, CarbonImmutable $to, ?array $sourceTypes): ?array
+    private static function totals(string $accountId, ?CarbonImmutable $from, ?CarbonImmutable $to, ?array $sourceTypes): ?array
     {
         if (! Str::isUuid($accountId)) {
             return null;

@@ -17,7 +17,6 @@ use App\Platform\Ui\Forms\HandlesFieldErrors;
 use App\Platform\Ui\Forms\RequiresPermission;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\View\View;
-use Illuminate\Support\Str;
 use Livewire\Attributes\Layout;
 use Livewire\Component;
 
@@ -48,7 +47,6 @@ class Count extends Component
     {
         $this->requirePermission(PayablesPermission::PETTY_CASH);
         $this->countedOn = app(SchoolClock::class)->today()->toDateString();
-        $this->account = (string) array_key_first(app(PaymentAccounts::class)->counted());
     }
 
     public function save(): void
@@ -71,7 +69,11 @@ class Count extends Component
     {
         $this->requirePermission(PayablesPermission::PETTY_CASH);
         $accounts = app(PaymentAccounts::class)->counted();
-        $ledger = array_key_exists($this->account, $accounts) && FieldInput::isDate($this->countedOn) && Str::isUuid($this->account)
+        // The first account offered (the petty cash float) until one is chosen.
+        if (! array_key_exists($this->account, $accounts)) {
+            $this->account = (string) array_key_first($accounts);
+        }
+        $ledger = $this->account !== '' && FieldInput::isDate($this->countedOn)
             ? app(PettyCashReads::class)->balance($this->account, CarbonImmutable::parse($this->countedOn))->format()
             : null;
 

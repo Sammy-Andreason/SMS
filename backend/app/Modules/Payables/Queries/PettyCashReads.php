@@ -8,6 +8,7 @@ use App\Modules\Ledger\Contracts\AccountTotals;
 use App\Modules\Ledger\Contracts\SourceJournals;
 use App\Modules\Payables\Models\CashCount;
 use App\Modules\Payables\Models\PettyCashVoucher;
+use App\Modules\Payables\PettyCashRowKind;
 use App\Modules\Payables\Posting\PettyCashSpent;
 use App\Platform\Money\Money;
 use Carbon\CarbonImmutable;
@@ -39,17 +40,17 @@ final readonly class PettyCashReads
      * void (`void`, the amount back, on its reversal's date), and the other entries (`other`) that moved the float on a
      * day, each with the change (signed) and the balance after it.
      *
-     * @return array{opening: Money, closing: Money, rows: list<array{kind: string, date: CarbonImmutable, voucher: PettyCashVoucher|null, change: Money, balance: Money}>}
+     * @return array{opening: Money, closing: Money, rows: list<PettyCashBookRow>}
      */
     public function book(string $accountId, CarbonImmutable $from, CarbonImmutable $to): array
     {
         $first = $from->toDateString();
         $last = $to->toDateString();
 
-        // Each event: [day, moment, order, kind, voucher, change].
-        $events = [];
+        /** @var array<string, list<array{moment: int, kind: PettyCashRowKind, voucher: PettyCashVoucher, change: Money}>> $byDay */
+        $byDay = [];
         foreach (PettyCashVoucher::query()->where('petty_cash_account_id', $accountId)->whereBetween('entry_date', [$first, $last])->get() as $voucher) {
-            $events[] = [$voucher->entry_date->toDateString(), $voucher->recorded_at->getTimestamp(), 0, 'voucher', $voucher, Money::zero()->minusAllowingNegative($voucher->amount)];
+            $byDay[$voucher->entry_date->toDateString()][] = ['moment' => $voucher->recorded_at->getTimestamp(), 'kind' => PettyCashRowKind::Voucher, 'voucher' => $voucher, 'change' => Money::zero()->minusAllowingNegative($voucher->amount)];
         }
         // A void lands on its reversal's day, the voucher's entry date or the day it was voided, never after the day it
         // was voided: a void whose reversal falls in the range was voided on or after $from (in the school's time zone,
@@ -59,13 +60,8 @@ final readonly class PettyCashReads
         foreach ($ids === [] ? [] : $this->journals->entryDates(PettyCashSpent::SOURCE_TYPE, $ids, PettyCashSpent::VOID_EVENT) as $id => $day) {
             $voucher = $voided->get($id);
             if ($voucher instanceof PettyCashVoucher && $voucher->voided_at !== null && $day->toDateString() >= $first && $day->toDateString() <= $last) {
-                $events[] = [$day->toDateString(), $voucher->voided_at->getTimestamp(), 1, 'void', $voucher, $voucher->amount];
+                $byDay[$day->toDateString()][] = ['moment' => $voucher->voided_at->getTimestamp(), 'kind' => PettyCashRowKind::Void, 'voucher' => $voucher, 'change' => $voucher->amount];
             }
-        }
-        usort($events, fn (array $a, array $b): int => [$a[0], $a[1], $a[2], $a[4]->voucher_no] <=> [$b[0], $b[1], $b[2], $b[4]->voucher_no]);
-        $byDay = [];
-        foreach ($events as $event) {
-            $byDay[$event[0]][] = $event;
         }
 
         // The ledger's movement day by day, in one read: every day with a voucher or a void has lines on the float, and
@@ -73,28 +69,28 @@ final readonly class PettyCashReads
         $movements = $this->totals->dailyMovements($accountId, $from, $to);
         $days = array_unique([...array_keys($movements->days), ...array_keys($byDay)]);
         sort($days);
-        $opening = $movements->before;
-        $balance = $opening;
+        $balance = $movements->before;
         $rows = [];
         foreach ($days as $day) {
             $date = CarbonImmutable::parse($day);
-            $dayEvents = $byDay[$day] ?? [];
+            $events = $byDay[$day] ?? [];
+            // In the order they happened; a voucher before its own void at the same moment, then by number.
+            usort($events, fn (array $a, array $b): int => [$a['moment'], $a['kind'] === PettyCashRowKind::Void, $a['voucher']->voucher_no] <=> [$b['moment'], $b['kind'] === PettyCashRowKind::Void, $b['voucher']->voucher_no]);
             $other = $movements->days[$day] ?? Money::zero();
-            foreach ($dayEvents as $event) {
-                $other = $other->minusAllowingNegative($event[5]);
+            foreach ($events as $event) {
+                $other = $other->minusAllowingNegative($event['change']);
             }
             if (! $other->isZero()) {
                 $balance = $balance->plus($other);
-                $rows[] = ['kind' => 'other', 'date' => $date, 'voucher' => null, 'change' => $other, 'balance' => $balance];
+                $rows[] = new PettyCashBookRow(PettyCashRowKind::Other, $date, null, $other, $balance);
             }
-            foreach ($dayEvents as $event) {
-                $balance = $balance->plus($event[5]);
-                $rows[] = ['kind' => $event[3], 'date' => $date, 'voucher' => $event[4], 'change' => $event[5], 'balance' => $balance];
+            foreach ($events as $event) {
+                $balance = $balance->plus($event['change']);
+                $rows[] = new PettyCashBookRow($event['kind'], $date, $event['voucher'], $event['change'], $balance);
             }
         }
-        $closing = $balance;
 
-        return ['opening' => $opening, 'closing' => $closing, 'rows' => $rows];
+        return ['opening' => $movements->before, 'closing' => $balance, 'rows' => $rows];
     }
 
     /** The latest count of $accountId: on the latest day counted, the latest entered. */

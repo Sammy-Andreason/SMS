@@ -63,37 +63,20 @@ final class BalanceQueries
     }
 
     /**
-     * The debits and the credits of every line on $accountId from journals dated $from to $to, both included, of
-     * $sourceTypes' journals only when given (AccountTotals).
+     * The debits and the credits of every line on $accountId from journals dated $from to $to, both included and either
+     * open when null (all journals to $to: a balance), of $sourceTypes' journals only when given (AccountTotals).
      *
      * @param  list<string>|null  $sourceTypes
      * @return array{debit: Money, credit: Money}
      */
-    public static function accountTotals(string $accountId, CarbonImmutable $from, CarbonImmutable $to, ?array $sourceTypes = null): array
+    public static function accountTotals(string $accountId, ?CarbonImmutable $from, ?CarbonImmutable $to, ?array $sourceTypes = null): array
     {
         $row = DB::table('journal_lines as l')
             ->join('journals as j', fn (JoinClause $join) => $join->on('j.id', '=', 'l.journal_id')->on('j.school_id', '=', 'l.school_id'))
             ->where('l.account_id', $accountId)
-            ->whereBetween('j.entry_date', [$from->toDateString(), $to->toDateString()])
+            ->when($from !== null, fn (Builder $query) => $query->where('j.entry_date', '>=', $from?->toDateString()))
+            ->when($to !== null, fn (Builder $query) => $query->where('j.entry_date', '<=', $to?->toDateString()))
             ->when($sourceTypes !== null, fn (Builder $query) => $query->whereIn('j.source_type', $sourceTypes ?? []))
-            ->selectRaw('coalesce(sum(l.debit_amount), 0)::bigint as debit, coalesce(sum(l.credit_amount), 0)::bigint as credit')
-            ->first();
-
-        return ['debit' => self::chhetrum($row, 'debit'), 'credit' => self::chhetrum($row, 'credit')];
-    }
-
-    /**
-     * The debits and the credits of every line on $accountId from journals dated $asOf or before (all, when null):
-     * AccountTotals::balance().
-     *
-     * @return array{debit: Money, credit: Money}
-     */
-    public static function accountBalance(string $accountId, ?CarbonImmutable $asOf): array
-    {
-        $row = DB::table('journal_lines as l')
-            ->join('journals as j', fn (JoinClause $join) => $join->on('j.id', '=', 'l.journal_id')->on('j.school_id', '=', 'l.school_id'))
-            ->where('l.account_id', $accountId)
-            ->when($asOf !== null, fn (Builder $query) => $query->where('j.entry_date', '<=', $asOf?->toDateString()))
             ->selectRaw('coalesce(sum(l.debit_amount), 0)::bigint as debit, coalesce(sum(l.credit_amount), 0)::bigint as credit')
             ->first();
 

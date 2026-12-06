@@ -4,8 +4,9 @@ declare(strict_types=1);
 
 namespace App\Modules\Payables\Livewire\PettyCash;
 
-use App\Modules\Payables\Models\PettyCashVoucher;
 use App\Modules\Payables\PayablesPermission;
+use App\Modules\Payables\PettyCashRowKind;
+use App\Modules\Payables\Queries\PettyCashBookRow;
 use App\Modules\Payables\Queries\PettyCashReads;
 use App\Modules\Payables\Support\PaymentAccounts;
 use App\Platform\Money\Money;
@@ -64,80 +65,72 @@ class Index extends Component
         if (! array_key_exists($this->account, $accounts)) {
             $this->account = (string) array_key_first($accounts);
         }
-        $today = app(SchoolClock::class)->today();
-        $month = preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $this->month) === 1 ? CarbonImmutable::parse($this->month.'-01') : $today->startOfMonth();
         $spends = $this->may(PayablesPermission::PETTY_CASH);
-
-        $data = [
-            'accounts' => $accounts,
-            'months' => self::months($today),
-            'rows' => [],
-            'balance' => null,
-            'float' => app(Settings::class)->money('payables.petty_cash.float')->format(),
-            'topUp' => null,
-            'topUpUrl' => null,
-            'topUpDue' => false,
-            'lastCount' => null,
+        $links = [
             'voucherUrl' => $spends ? route('payables.petty_cash.voucher', ['school' => $school]) : null,
             'countUrl' => $spends ? route('payables.petty_cash.count', ['school' => $school]) : null,
         ];
-        if ($this->account !== '') {
-            $reads = app(PettyCashReads::class);
-            $balance = $reads->balance($this->account);
-            $float = app(Settings::class)->money('payables.petty_cash.float');
-            $topUp = $float->compare($balance) > 0 ? $float->minusAllowingNegative($balance) : Money::zero();
-            $to = $month->endOfMonth()->startOfDay()->min($today);
-            $book = $month->gt($today) ? ['rows' => []] : $reads->book($this->account, $month, $to);
-            $count = $reads->lastCount($this->account);
-
-            $data = [
-                ...$data,
-                'balance' => $balance->format(),
-                'topUp' => $topUp->format(),
-                'topUpUrl' => $topUp->isPositive() ? $this->topUpUrl($topUp) : null,
-                'topUpDue' => $topUp->isPositive(),
-                'opening' => isset($book['opening']) ? $book['opening']->format() : null,
-                'rows' => array_map(fn (array $row): array => self::row($row, $school), $book['rows']),
-                'lastCount' => $count === null ? null : [
-                    'date' => $count->counted_on->format('j M Y'),
-                    'counted' => $count->counted_amount->format(),
-                    'ledger' => $reads->balance($this->account, $count->counted_on)->format(),
-                    'agrees' => $count->counted_amount->equals($reads->balance($this->account, $count->counted_on)),
-                    'note' => $count->note,
-                ],
-            ];
+        if ($accounts === []) {
+            return view('payables::livewire.petty-cash.index', ['accounts' => [], ...$links])->title(__('payables.petty_cash.title'));
         }
 
-        return view('payables::livewire.petty-cash.index', $data)->title(__('payables.petty_cash.title'));
+        $today = app(SchoolClock::class)->today();
+        $month = preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $this->month) === 1 ? CarbonImmutable::parse($this->month.'-01') : $today->startOfMonth();
+        $reads = app(PettyCashReads::class);
+        $balance = $reads->balance($this->account);
+        $float = app(Settings::class)->money('payables.petty_cash.float');
+        $topUp = $float->compare($balance) > 0 ? $float->minusAllowingNegative($balance) : Money::zero();
+        $book = $month->gt($today) ? null : $reads->book($this->account, $month, $month->endOfMonth()->startOfDay()->min($today));
+        $count = $reads->lastCount($this->account);
+        $counted = $count === null ? null : $reads->balance($this->account, $count->counted_on);
+
+        return view('payables::livewire.petty-cash.index', [
+            'accounts' => $accounts,
+            ...$links,
+            'months' => self::months($today),
+            'balance' => $balance->format(),
+            'float' => $float->format(),
+            'topUp' => $topUp->format(),
+            'topUpUrl' => $topUp->isPositive() ? $this->topUpUrl($topUp) : null,
+            'topUpDue' => $topUp->isPositive(),
+            'opening' => $book === null ? null : $book['opening']->format(),
+            'rows' => $book === null ? [] : array_map(fn (PettyCashBookRow $row): array => self::row($row, $school), $book['rows']),
+            'lastCount' => $count === null || $counted === null ? null : [
+                'date' => $count->counted_on->format('j M Y'),
+                'counted' => $count->counted_amount->format(),
+                'ledger' => $counted->format(),
+                'agrees' => $count->counted_amount->equals($counted),
+                'note' => $count->note,
+            ],
+        ])->title(__('payables.petty_cash.title'));
     }
 
     /**
      * One row of the book as the page shows it.
      *
-     * @param  array{kind: string, date: CarbonImmutable, voucher: PettyCashVoucher|null, change: Money, balance: Money}  $row
      * @return array{key: string, kind: string, date: string, voucherNo: string|null, url: string|null, payee: string, description: string, out: string|null, in: string|null, balance: string, voided: bool}
      */
-    private static function row(array $row, School $school): array
+    private static function row(PettyCashBookRow $row, School $school): array
     {
-        $voucher = $row['voucher'];
-        $out = $row['change']->compare(Money::zero()) < 0;
+        $voucher = $row->voucher;
+        $out = $row->change->compare(Money::zero()) < 0;
 
         return [
-            'key' => $row['kind'].'-'.($voucher->id ?? $row['date']->toDateString()),
-            'kind' => $row['kind'],
-            'date' => $row['date']->format('j M Y'),
+            'key' => $row->kind->value.'-'.($voucher->id ?? $row->date->toDateString()),
+            'kind' => $row->kind->value,
+            'date' => $row->date->format('j M Y'),
             'voucherNo' => $voucher?->voucher_no,
             'url' => $voucher === null ? null : route('payables.petty_cash.show', ['school' => $school, 'voucher' => $voucher->id]),
-            'payee' => match ($row['kind']) {
-                'other' => __('payables.petty_cash.other_entries'),
-                'void' => __('payables.petty_cash.void_back', ['payee' => $voucher->payee ?? '']),
-                default => $voucher->payee ?? '',
+            'payee' => match ($row->kind) {
+                PettyCashRowKind::Other => __('payables.petty_cash.other_entries'),
+                PettyCashRowKind::Void => __('payables.petty_cash.void_back', ['payee' => $voucher->payee ?? '']),
+                PettyCashRowKind::Voucher => $voucher->payee ?? '',
             },
             'description' => $voucher->description ?? '',
-            'out' => $out ? $row['change']->abs()->format() : null,
-            'in' => $out ? null : $row['change']->format(),
-            'balance' => $row['balance']->format(),
-            'voided' => $row['kind'] === 'voucher' && $voucher?->voided_at !== null,
+            'out' => $out ? $row->change->abs()->format() : null,
+            'in' => $out ? null : $row->change->format(),
+            'balance' => $row->balance->format(),
+            'voided' => $row->kind === PettyCashRowKind::Voucher && $voucher?->voided_at !== null,
         ];
     }
 
