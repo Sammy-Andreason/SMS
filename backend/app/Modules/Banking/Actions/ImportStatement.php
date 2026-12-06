@@ -31,6 +31,7 @@ use App\Platform\Tenancy\CurrentSchool;
 use Carbon\CarbonImmutable;
 use Closure;
 use Illuminate\Http\UploadedFile;
+use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
 use LogicException;
 use RuntimeException;
 
@@ -111,7 +112,7 @@ final readonly class ImportStatement
         }
         $sha = hash_file('sha256', $path) ?: throw new RuntimeException('The uploaded statement could not be read.');
 
-        return Transactions::run(function () use ($a, $file, $balances, $statement, $sha, $userId): BankStatement|BankStatementImport {
+        $done = Transactions::run(function () use ($a, $file, $balances, $statement, $sha, $userId): BankStatement|BankStatementImport {
             $bank = $this->details->lockOne($a->ledger_account_id);
             if ($bank->id !== $a->id) {
                 throw new LogicException('The bank details row is not the one the import was asked for.');
@@ -141,6 +142,13 @@ final readonly class ImportStatement
 
             return $import;
         });
+        // Stored now (FileStore): a Livewire upload's temporary copy of the bank's data goes. Kept after a refusal, so
+        // the screen can check it again.
+        if ($file instanceof TemporaryUploadedFile) {
+            $file->delete();
+        }
+
+        return $done;
     }
 
     /**

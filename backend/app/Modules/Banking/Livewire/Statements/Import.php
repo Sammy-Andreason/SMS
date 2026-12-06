@@ -95,8 +95,7 @@ class Import extends Component
         }, fields: self::FIELDS);
 
         if ($done !== null) {
-            // Stored now (FileStore): Livewire's temporary copy of the bank's data goes.
-            $this->file?->delete();
+            // Stored now; the Action has deleted Livewire's temporary copy.
             $this->file = null;
         }
         if ($done instanceof BankStatement) {
