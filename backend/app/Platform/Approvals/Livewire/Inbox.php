@@ -23,6 +23,9 @@ final class Inbox extends Component
 {
     use RequiresPermission;
 
+    /** Its route's name: the shell's "Approvals (n)" leads here. */
+    public const string ROUTE = 'approvals.inbox';
+
     public function mount(): void
     {
         $this->requirePermission(PermissionRegistry::APPROVALS_VIEW);

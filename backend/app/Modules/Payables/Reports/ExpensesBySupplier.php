@@ -6,7 +6,6 @@ namespace App\Modules\Payables\Reports;
 
 use App\Modules\Payables\Models\Supplier;
 use App\Modules\Payables\Queries\PayablesReportReads;
-use App\Platform\Money\Money;
 use App\Platform\Ui\Table\Column;
 
 /**
@@ -45,19 +44,9 @@ final class ExpensesBySupplier extends PayablesReport
         }
         uksort($groups, fn (string $a, string $b): int => strcasecmp($names[$a] ?? $a, $names[$b] ?? $b));
 
-        $charged = Money::zero();
-        $voided = Money::zero();
         foreach ($groups as $supplierId => $group) {
-            yield [
-                'name' => $names[(string) $supplierId] ?? (string) $supplierId,
-                'bills' => $group['bills'],
-                'charged' => $group['charged'],
-                'voided' => $group['voided'],
-                'net' => $group['charged']->minusAllowingNegative($group['voided']),
-            ];
-            $charged = $charged->plus($group['charged']);
-            $voided = $voided->plus($group['voided']);
+            yield ['name' => $names[(string) $supplierId] ?? (string) $supplierId, 'bills' => $group['bills'], ...self::expenseFigures($group)];
         }
-        yield ['name' => (string) __('payables.reports.total'), 'charged' => $charged, 'voided' => $voided, 'net' => $charged->minusAllowingNegative($voided)];
+        yield self::expenseTotal($groups);
     }
 }

@@ -51,31 +51,12 @@ final class ExpensesByAccount extends PayablesReport
 
         // The bills' debits on every account printed, in one ledger read.
         $books = app(AccountTotals::class)->debitsByAccount(array_keys($groups), $from, $to, [BillApproved::SOURCE_TYPE]);
-        $charged = Money::zero();
-        $voided = Money::zero();
-        $debits = Money::zero();
         foreach ($groups as $accountId => $group) {
             $accountId = (string) $accountId;
             $debit = $books[$accountId] ?? Money::zero();
-            yield [
-                'name' => $labels[$accountId] ?? $accountId,
-                'charged' => $group['charged'],
-                'voided' => $group['voided'],
-                'net' => $group['charged']->minusAllowingNegative($group['voided']),
-                'books' => $debit,
-                'difference' => $group['charged']->minusAllowingNegative($debit),
-            ];
-            $charged = $charged->plus($group['charged']);
-            $voided = $voided->plus($group['voided']);
-            $debits = $debits->plus($debit);
+            yield ['name' => $labels[$accountId] ?? $accountId, ...self::expenseFigures($group), ...self::tiedTo($group['charged'], $debit)];
         }
-        yield [
-            'name' => (string) __('payables.reports.total'),
-            'charged' => $charged,
-            'voided' => $voided,
-            'net' => $charged->minusAllowingNegative($voided),
-            'books' => $debits,
-            'difference' => $charged->minusAllowingNegative($debits),
-        ];
+        $total = self::expenseTotal($groups);
+        yield [...$total, ...self::tiedTo($total['charged'], Money::sum(array_values($books)))];
     }
 }

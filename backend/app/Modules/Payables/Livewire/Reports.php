@@ -14,6 +14,7 @@ use App\Platform\Reporting\ReportRegistry;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Ui\Forms\RequiresPermission;
 use App\Platform\Ui\Table\WithExport;
+use App\Platform\Ui\Table\WithPages;
 use Illuminate\Contracts\View\View;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Url;
@@ -30,9 +31,12 @@ use LogicException;
 #[Layout('ui::layouts.school')]
 class Reports extends Component
 {
-    use RequiresPermission, WithExport;
+    use RequiresPermission, WithExport, WithPages;
 
     public const int PER_PAGE = 50;
+
+    /** @var array<string, string>|null this request's floats (floats()); not a Livewire property */
+    private ?array $floats = null;
 
     #[Url]
     public string $report = '';
@@ -46,30 +50,10 @@ class Reports extends Component
     #[Url]
     public string $to = '';
 
-    #[Url]
-    public int $page = 1;
-
     public function mount(): void
     {
         $this->requirePermission(PayablesPermission::REPORT_VIEW);
         abort_unless($this->report === '' || in_array($this->report, PayablesReport::KEYS, true), 404);
-    }
-
-    public function updated(string $property): void
-    {
-        if ($property !== 'page') {
-            $this->page = 1;
-        }
-    }
-
-    public function nextPage(): void
-    {
-        $this->page++;
-    }
-
-    public function previousPage(): void
-    {
-        $this->page = max(1, $this->page - 1);
     }
 
     protected function report(): Report
@@ -89,7 +73,17 @@ class Reports extends Component
      */
     protected function reportParams(): array
     {
-        return PayablesReport::resolve($this->report, ['account' => $this->account, 'from' => $this->from, 'to' => $this->to]);
+        return PayablesReport::resolve($this->report, ['account' => $this->account, 'from' => $this->from, 'to' => $this->to], $this->floats());
+    }
+
+    /**
+     * The live petty cash floats, read once per request and only for a report that takes one.
+     *
+     * @return array<string, string>
+     */
+    private function floats(): array
+    {
+        return $this->floats ??= in_array('account', PayablesReport::PARAMS[$this->report] ?? [], true) ? app(PaymentAccounts::class)->pettyCash() : [];
     }
 
     public function render(): View
@@ -110,7 +104,7 @@ class Reports extends Component
         $rows = [];
         $more = false;
         if ($chosen !== null) {
-            [$rows, $more] = ReportOutput::snapshot(fn (): array => self::page($chosen, $params, $this->page));
+            [$rows, $more] = ReportOutput::snapshot(fn (): array => $this->pageOf($chosen->rows($params), self::PER_PAGE));
         }
 
         $school = app(CurrentSchool::class)->require();
@@ -124,7 +118,7 @@ class Reports extends Component
             'reports' => $reports,
             'chosen' => $chosen,
             'params' => PayablesReport::PARAMS[$this->report] ?? [],
-            'floats' => app(PaymentAccounts::class)->pettyCash(),
+            'floats' => $this->floats(),
             'period' => $chosen?->period($params),
             'columns' => $chosen?->columns() ?? [],
             'rows' => $rows,
@@ -151,28 +145,5 @@ class Reports extends Component
             is_string($voucher) => ['column' => 'voucher_no', 'url' => route('payables.petty_cash.show', ['school' => $school, 'voucher' => $voucher])],
             default => null,
         };
-    }
-
-    /**
-     * Page $page of $report's rows, and whether more follow.
-     *
-     * @param  array<string, string>  $params
-     * @return array{list<array<string, scalar|Money|null>>, bool}
-     */
-    private static function page(Report $report, array $params, int $page): array
-    {
-        $skip = ($page - 1) * self::PER_PAGE;
-        $rows = [];
-        foreach ($report->rows($params) as $row) {
-            if ($skip-- > 0) {
-                continue;
-            }
-            if (count($rows) === self::PER_PAGE) {
-                return [$rows, true];
-            }
-            $rows[] = $row;
-        }
-
-        return [$rows, false];
     }
 }

@@ -4,7 +4,8 @@ declare(strict_types=1);
 
 namespace App\Platform\Ui;
 
-use App\Platform\Approvals\ApprovalQueues;
+use App\Platform\Approvals\InboxShown;
+use App\Platform\Approvals\Livewire\Inbox;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Authorization\PermissionRegistry;
 use App\Platform\Modules\ModuleList;
@@ -31,7 +32,11 @@ final readonly class Navigation
 
     public function __construct(private ModuleList $modules)
     {
-        $items = [new NavItem('school.home', 'ui.nav.home', 'home', 'school.structure.view')];
+        $items = [
+            new NavItem('school.home', 'ui.nav.home', 'home', 'school.structure.view'),
+            // "Approvals (n)" (plan M5): for a holder of approvals.view with a queue to decide; the Shell fills in n.
+            new NavItem(Inbox::ROUTE, 'ui.nav.approvals', 'list', PermissionRegistry::APPROVALS_VIEW, shownWhen: InboxShown::class),
+        ];
 
         foreach ($modules->all as $manifest) {
             foreach ($manifest->nav as $entry) {
@@ -53,7 +58,7 @@ final readonly class Navigation
         $modules = null;
         $visible = [];
 
-        foreach ($this->items as $i => $item) {
+        foreach ($this->items as $item) {
             // Only a switchable module's entry asks SchoolModules (so only then is a current school needed). Its
             // start route, the page that switches it on, shows while it is off too.
             $switch = $item->module === null ? null : $this->modules->manifest($item->module)?->switch;
@@ -61,9 +66,6 @@ final readonly class Navigation
             if ($access->can($item->permission) && (! $gated || ($modules ??= app(SchoolModules::class))->isOn((string) $item->module))
                 && ($item->shownWhen === null || self::condition($item->shownWhen)->shows())) {
                 $visible[] = $item;
-            }
-            if ($i === 0 && ($inbox = self::inbox($access)) !== null) {
-                $visible[] = $inbox;
             }
         }
 
@@ -77,20 +79,6 @@ final readonly class Navigation
         }
 
         return $visible;
-    }
-
-    /**
-     * "Approvals (n)", after the home (plan M5): for a holder of approvals.view with a queue to decide in the current
-     * school (ApprovalQueues), n being everything waiting for them there; otherwise none, and nothing is counted.
-     */
-    private static function inbox(AccessContext $access): ?NavItem
-    {
-        if (! $access->can(PermissionRegistry::APPROVALS_VIEW)) {
-            return null;
-        }
-        $queues = app(ApprovalQueues::class);
-
-        return $queues->for($access) === [] ? null : new NavItem('approvals.inbox', 'ui.nav.approvals', 'list', PermissionRegistry::APPROVALS_VIEW, labelParams: ['count' => $queues->total($access)]);
     }
 
     /** @param  class-string<NavCondition>  $class */

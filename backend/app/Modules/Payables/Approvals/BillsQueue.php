@@ -7,36 +7,24 @@ namespace App\Modules\Payables\Approvals;
 use App\Modules\Payables\Models\Bill;
 use App\Modules\Payables\PayablesPermission;
 use App\Modules\Payables\Queries\BillApprovals;
-use App\Platform\Approvals\Contracts\ApprovalQueue;
+use App\Platform\Approvals\ModuleQueue;
 
-/** The bills above the approval limit waiting for the signed-in user's decision, in the approvals inbox (plan M5, E5). */
-final class BillsQueue implements ApprovalQueue
+/**
+ * The bills above the approval limit waiting for the signed-in user's decision, in the approvals inbox (plan M5, E5):
+ * what the bill approvals page lists (BillApprovals::waiting, never one they made).
+ */
+final class BillsQueue extends ModuleQueue
 {
     public const array MODELS = [Bill::class];
 
-    public function key(): string
-    {
-        return 'payables.bills';
-    }
+    protected const string KEY = 'payables.bills';
 
-    public function label(): string
-    {
-        return (string) __('approvals.queue.payables.bills');
-    }
+    protected const string PERMISSION = PayablesPermission::BILL_APPROVE;
 
-    public function permission(): string
-    {
-        return PayablesPermission::BILL_APPROVE;
-    }
+    protected const string ROUTE = 'payables.approvals';
 
-    /** What the bill approvals page lists (BillApprovals::waiting: never one this user made). */
     public function count(): int
     {
         return BillApprovals::waiting()->count();
-    }
-
-    public function url(): string
-    {
-        return 'payables.approvals';
     }
 }

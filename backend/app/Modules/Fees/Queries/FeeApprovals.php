@@ -23,15 +23,14 @@ use Illuminate\Database\Eloquent\Builder;
 final class FeeApprovals
 {
     /**
-     * The concessions waiting that the current user may decide, with their student, type and head loaded; none
-     * without fees.concession.approve.
+     * The concessions waiting that the current user may decide; none without fees.concession.approve. A bare builder
+     * (the approvals inbox counts it; the tab loads what it shows).
      *
      * @return Builder<FeeConcession>
      */
     public static function concessions(): Builder
     {
-        $query = FeeConcession::query()->where('fee_concessions.status', ConcessionStatus::Submitted)
-            ->with(['feeEnrolment.enrolment.student', 'type', 'head', 'maker']);
+        $query = FeeConcession::query()->where('fee_concessions.status', ConcessionStatus::Submitted);
         $access = AccessContext::current();
         $permission = (new FeeConcession)->approvalRule()->permission;
 
@@ -44,15 +43,14 @@ final class FeeApprovals
 
     /**
      * The requests to cancel or write off a charge waiting that the current user may decide: of each kind whose
-     * approve permission they hold (fees.cancellation.approve, fees.writeoff.approve), never their own; with the
-     * charge, its student and head, and the maker loaded. None without either permission.
+     * approve permission they hold (fees.cancellation.approve, fees.writeoff.approve), never their own. None without
+     * either permission. A bare builder, as concessions().
      *
      * @return Builder<FeeAdjustmentRequest>
      */
     public static function adjustmentRequests(): Builder
     {
-        $query = FeeAdjustmentRequest::query()->where('fee_adjustment_requests.status', AdjustmentRequestStatus::Submitted)
-            ->with(['charge.enrolment.student', 'charge.head', 'maker']);
+        $query = FeeAdjustmentRequest::query()->where('fee_adjustment_requests.status', AdjustmentRequestStatus::Submitted);
         $access = AccessContext::current();
         $kinds = array_values(array_filter(
             AdjustmentKind::requestable(),
@@ -67,14 +65,14 @@ final class FeeApprovals
     }
 
     /**
-     * The refunds waiting that the current user may decide (C10b): with fees.refund.approve, never their own; with
-     * the student, the payment and the maker loaded. None without it.
+     * The refunds waiting that the current user may decide (C10b): with fees.refund.approve, never their own. None
+     * without it. A bare builder, as concessions().
      *
      * @return Builder<FeeRefund>
      */
     public static function refunds(): Builder
     {
-        $query = FeeRefund::query()->where('fee_refunds.status', RefundStatus::Submitted)->with(['student', 'line.payment', 'maker']);
+        $query = FeeRefund::query()->where('fee_refunds.status', RefundStatus::Submitted);
         $access = AccessContext::current();
 
         if ($access === null || ! AccessContext::currentCan((new FeeRefund)->approvalRule()->permission)) {

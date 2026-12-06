@@ -4,9 +4,6 @@ declare(strict_types=1);
 
 namespace App\Modules\Payables\Reports;
 
-use App\Modules\Ledger\Contracts\PartyBalances;
-use App\Modules\Ledger\Contracts\PartyKind;
-use App\Modules\Payables\Posting\BillApproved;
 use App\Modules\Payables\Queries\PayablesReportReads;
 use App\Platform\Money\Money;
 use App\Platform\Ui\Table\Column;
@@ -52,21 +49,5 @@ final class OwedBySupplier extends PayablesReport
         }
 
         yield from self::tie($total, 'owed');
-    }
-
-    /**
-     * The total, then accounts payable in the ledger and the difference, which must be nothing, in $column.
-     *
-     * @return list<array<string, string|Money>>
-     */
-    public static function tie(Money $total, string $column): array
-    {
-        $books = Money::sum(app(PartyBalances::class)->balances(BillApproved::PAYABLE, PartyKind::Supplier));
-
-        return [
-            ['name' => (string) __('payables.reports.total'), $column => $total],
-            ['name' => (string) __('payables.reports.books_payable'), $column => $books],
-            ['name' => (string) __('payables.reports.difference'), $column => $total->minusAllowingNegative($books)],
-        ];
     }
 }

@@ -35,7 +35,7 @@ class Adjustments extends Component
     /** @return Builder<FeeAdjustmentRequest> */
     protected function query(): Builder
     {
-        return FeeApprovals::adjustmentRequests();
+        return FeeApprovals::adjustmentRequests()->with(['charge.enrolment.student', 'charge.head', 'maker']);
     }
 
     /** @return list<Column> */

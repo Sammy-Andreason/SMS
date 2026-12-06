@@ -34,7 +34,7 @@ final readonly class SourceLinks
                 $source = app($class);
                 $target = $source instanceof SourceLink ? $source->link($sourceType, $sourceId) : null;
                 if ($target !== null) {
-                    return str_starts_with($target->route, $manifest->key.'.') && $this->routes->mayOpen($target->route)
+                    return $this->routes->mayOpenOf($manifest->key, $target->route)
                         ? ['url' => route($target->route, [...$target->parameters, 'school' => $this->current->require()]), 'label' => $target->label]
                         : null;
                 }

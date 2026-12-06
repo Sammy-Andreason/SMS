@@ -34,7 +34,7 @@ class Refunds extends Component
     /** @return Builder<FeeRefund> */
     protected function query(): Builder
     {
-        return FeeApprovals::refunds();
+        return FeeApprovals::refunds()->with(['student', 'line.payment', 'maker']);
     }
 
     /** @return list<Column> */

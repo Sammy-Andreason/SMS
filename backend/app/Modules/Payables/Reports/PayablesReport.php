@@ -4,9 +4,13 @@ declare(strict_types=1);
 
 namespace App\Modules\Payables\Reports;
 
+use App\Modules\Ledger\Contracts\PartyBalances;
+use App\Modules\Ledger\Contracts\PartyKind;
 use App\Modules\Payables\PayablesPermission;
+use App\Modules\Payables\Posting\BillApproved;
 use App\Modules\Payables\Support\PaymentAccounts;
 use App\Platform\Http\FieldInput;
+use App\Platform\Money\Money;
 use App\Platform\Reporting\Contracts\Report;
 use App\Platform\Tenancy\SchoolClock;
 use App\Platform\Ui\Table\Column;
@@ -69,14 +73,15 @@ abstract class PayablesReport implements Report
      * export is given, so the audit names the period. Only the report's own params (PARAMS).
      *
      * @param  array<string, mixed>  $params
+     * @param  array<string, string>|null  $floats  the live floats, when the caller has read them already
      * @return array<string, string>
      */
-    public static function resolve(string $key, array $params): array
+    public static function resolve(string $key, array $params, ?array $floats = null): array
     {
         $names = self::PARAMS[$key] ?? [];
         $resolved = [];
         if (in_array('account', $names, true)) {
-            $resolved['account'] = self::float($params) ?? '';
+            $resolved['account'] = self::float($params, $floats) ?? '';
         }
         if (in_array('from', $names, true)) {
             [$from, $to] = self::range($params);
@@ -103,17 +108,70 @@ abstract class PayablesReport implements Report
     }
 
     /**
-     * The petty cash float $params name (`account`) when it is one of the school's live floats, else the first; null
-     * while there is none.
+     * The petty cash float $params name (`account`) when it is one of the school's live floats ($floats, read here when
+     * not given), else the first; null while there is none.
      *
      * @param  array<string, mixed>  $params
+     * @param  array<string, string>|null  $floats
      */
-    public static function float(array $params): ?string
+    public static function float(array $params, ?array $floats = null): ?string
     {
-        $floats = app(PaymentAccounts::class)->pettyCash();
+        $floats ??= app(PaymentAccounts::class)->pettyCash();
         $account = $params['account'] ?? null;
 
         return is_string($account) && array_key_exists($account, $floats) ? $account : (array_key_first($floats) ?? null);
+    }
+
+    /**
+     * The total, then accounts payable in the ledger (PartyBalances, every supplier) and the difference, which must be
+     * nothing, each a row with its figure in $column: how the reports of what is owed end.
+     *
+     * @return list<array<string, string|Money>>
+     */
+    protected static function tie(Money $total, string $column): array
+    {
+        $books = Money::sum(app(PartyBalances::class)->balances(BillApproved::PAYABLE, PartyKind::Supplier));
+
+        return [
+            ['name' => (string) __('payables.reports.total'), $column => $total],
+            ['name' => (string) __('payables.reports.books_payable'), $column => $books],
+            ['name' => (string) __('payables.reports.difference'), $column => $total->minusAllowingNegative($books)],
+        ];
+    }
+
+    /**
+     * An expense report's figures for one group: what was charged, what voids gave back, and the net.
+     *
+     * @param  array{charged: Money, voided: Money}  $group
+     * @return array{charged: Money, voided: Money, net: Money}
+     */
+    protected static function expenseFigures(array $group): array
+    {
+        return ['charged' => $group['charged'], 'voided' => $group['voided'], 'net' => $group['charged']->minusAllowingNegative($group['voided'])];
+    }
+
+    /**
+     * An expense report's Total row over $groups.
+     *
+     * @param  array<array{charged: Money, voided: Money}>  $groups
+     * @return array{name: string, charged: Money, voided: Money, net: Money}
+     */
+    protected static function expenseTotal(array $groups): array
+    {
+        return ['name' => (string) __('payables.reports.total'), ...self::expenseFigures([
+            'charged' => Money::sum(array_column($groups, 'charged')),
+            'voided' => Money::sum(array_column($groups, 'voided')),
+        ])];
+    }
+
+    /**
+     * What a figure of these documents is beside the ledger's ($books), and the difference, which must be nothing.
+     *
+     * @return array{books: Money, difference: Money}
+     */
+    protected static function tiedTo(Money $figure, Money $books): array
+    {
+        return ['books' => $books, 'difference' => $figure->minusAllowingNegative($books)];
     }
 
     /** Today, in the school, as a calendar day. */

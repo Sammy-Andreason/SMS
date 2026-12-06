@@ -8,7 +8,6 @@ use App\Platform\Approvals\Contracts\ApprovalQueue;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Modules\ModuleList;
 use App\Platform\Settings\RequestMemo;
-use App\Platform\Settings\SchoolModules;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Ui\RouteAccess;
 use Throwable;
@@ -36,7 +35,7 @@ final class ApprovalQueues implements RequestMemo
     /** @var array<string, array<string, int|null>> "school|user" => queue key => count, null for one that failed */
     private array $counts = [];
 
-    public function __construct(private readonly ModuleList $modules, private readonly SchoolModules $schoolModules, private readonly RouteAccess $routes, private readonly CurrentSchool $current) {}
+    public function __construct(private readonly ModuleList $modules, private readonly RouteAccess $routes, private readonly CurrentSchool $current) {}
 
     /**
      * The queues $access may decide, in module order, less any whose count failed this request.
@@ -111,9 +110,8 @@ final class ApprovalQueues implements RequestMemo
         foreach ($this->modules->all as $manifest) {
             foreach ($manifest->approvals as $class) {
                 $queue = app($class);
-                // The permission first (no query), then the module (remembered), then the page (no query).
-                if ($queue instanceof ApprovalQueue && $access->can($queue->permission()) && $this->schoolModules->isOn($manifest->key)
-                    && str_starts_with($queue->url(), $manifest->key.'.') && $this->routes->mayOpen($queue->url())) {
+                // The permission first (no query), then the module's own page (the module remembered on, no query).
+                if ($queue instanceof ApprovalQueue && $access->can($queue->permission()) && $this->routes->mayOpenOf($manifest->key, $queue->url())) {
                     $queues[] = $queue;
                 }
             }

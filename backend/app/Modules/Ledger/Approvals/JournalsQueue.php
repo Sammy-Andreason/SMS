@@ -7,36 +7,24 @@ namespace App\Modules\Ledger\Approvals;
 use App\Modules\Ledger\LedgerPermission;
 use App\Modules\Ledger\Models\JournalDraft;
 use App\Modules\Ledger\Queries\JournalApprovals;
-use App\Platform\Approvals\Contracts\ApprovalQueue;
+use App\Platform\Approvals\ModuleQueue;
 
-/** The manual journals waiting for the signed-in user's decision, in the approvals inbox (plan M5, E5). */
-final class JournalsQueue implements ApprovalQueue
+/**
+ * The manual journals waiting for the signed-in user's decision, in the approvals inbox (plan M5, E5): what the journal
+ * approvals page lists (JournalApprovals::waiting, never one they made).
+ */
+final class JournalsQueue extends ModuleQueue
 {
     public const array MODELS = [JournalDraft::class];
 
-    public function key(): string
-    {
-        return 'ledger.journals';
-    }
+    protected const string KEY = 'ledger.journals';
 
-    public function label(): string
-    {
-        return (string) __('approvals.queue.ledger.journals');
-    }
+    protected const string PERMISSION = LedgerPermission::CONTROL_OVERRIDE;
 
-    public function permission(): string
-    {
-        return LedgerPermission::CONTROL_OVERRIDE;
-    }
+    protected const string ROUTE = 'ledger.approvals.journals';
 
-    /** What the journal approvals page lists (JournalApprovals::waiting: never one this user made). */
     public function count(): int
     {
         return JournalApprovals::waiting()->count();
-    }
-
-    public function url(): string
-    {
-        return 'ledger.approvals.journals';
     }
 }

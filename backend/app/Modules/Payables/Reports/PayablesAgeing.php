@@ -56,7 +56,7 @@ final class PayablesAgeing extends PayablesReport
         foreach ($names as $id => $name) {
             yield ['name' => $name, ...$figures[$id]];
         }
-        [$total, $books, $difference] = OwedBySupplier::tie($totals['owed'], 'owed');
+        [$total, $books, $difference] = self::tie($totals['owed'], 'owed');
         yield [...$totals, ...$total];
         yield $books;
         yield $difference;

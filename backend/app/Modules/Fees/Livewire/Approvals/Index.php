@@ -33,7 +33,7 @@ class Index extends Component
     /** @return Builder<FeeConcession> */
     protected function query(): Builder
     {
-        return FeeApprovals::concessions();
+        return FeeApprovals::concessions()->with(['feeEnrolment.enrolment.student', 'type', 'head', 'maker']);
     }
 
     /** @return list<Column> */

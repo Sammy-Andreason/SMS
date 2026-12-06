@@ -25,10 +25,11 @@ final class PettyCashBook extends PayablesReport
 
     public function period(array $params): string
     {
-        $account = self::float($params);
+        $floats = app(PaymentAccounts::class)->pettyCash();
+        $account = self::float($params, $floats);
         $range = self::rangeText(...self::range($params));
 
-        return $account === null ? $range : (app(PaymentAccounts::class)->pettyCash()[$account] ?? '').' · '.$range;
+        return $account === null ? $range : ($floats[$account] ?? '').' · '.$range;
     }
 
     public function columns(): array

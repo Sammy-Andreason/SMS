@@ -19,7 +19,6 @@ final readonly class NavItem
      *                                            default its route and the routes under it (`people.staff`, `people.staff.*`)
      * @param  string|null  $module  the key of the module whose manifest declares the entry (null for the Platform's)
      * @param  class-string<NavCondition>|null  $shownWhen  when the entry shows beyond its permission (none: always)
-     * @param  array<string, string|int>  $labelParams  the label's replacements (the approvals entry's count)
      */
     public function __construct(
         public string $route,
@@ -29,7 +28,6 @@ final readonly class NavItem
         string|array|null $active = null,
         public ?string $module = null,
         public ?string $shownWhen = null,
-        public array $labelParams = [],
     ) {
         $this->active = match (true) {
             $active === null => [$route, $route.'.*'],

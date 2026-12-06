@@ -16,7 +16,7 @@ use App\Platform\Ui\RouteAccess;
  */
 final readonly class SettingsLinks
 {
-    public function __construct(private ModuleList $modules, private SchoolModules $schoolModules, private RouteAccess $routes, private CurrentSchool $current) {}
+    public function __construct(private ModuleList $modules, private RouteAccess $routes, private CurrentSchool $current) {}
 
     /**
      * @return list<array{url: string, label: string}>
@@ -25,11 +25,8 @@ final readonly class SettingsLinks
     {
         $links = [];
         foreach ($this->modules->all as $manifest) {
-            if ($manifest->settingsLinks === [] || ! $this->schoolModules->isOn($manifest->key)) {
-                continue;
-            }
             foreach ($manifest->settingsLinks as $link) {
-                if ($this->routes->mayOpen($link['route'])) {
+                if ($this->routes->mayOpenOf($manifest->key, $link['route'])) {
                     $links[] = ['url' => route($link['route'], ['school' => $this->current->require()]), 'label' => (string) __($link['labelKey'])];
                 }
             }
