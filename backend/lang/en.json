@@ -3024,6 +3024,7 @@
     "banking.post_on_today_hint": "The month of this date is closed. The books will show it today; the date it happened is kept.",
     "banking.source_link.transfer": "Open the transfer",
     "banking.source_link.adjustment": "Open the bank entry",
+    "banking.statement.check_first": "Check the statement before importing it.",
     "banking.statement.balance_mismatch_at": "The balance printed on row :row does not follow from the line before it. Check the file and the statement format.",
     "banking.statement.overlap_unconfirmed": "Some new lines (:count) are dated in a period already imported. Check the statement format has not changed, then tick that they are new lines to import them.",
     "banking.statement.overlap_warning": "{1} 1 new line is dated in a period already imported. If the statement format or the bank's wording changed, it may be a line already imported, and importing it would count it twice.|[2,*] :count new lines are dated in a period already imported. If the statement format or the bank's wording changed, they may be lines already imported, and importing them would count them twice.",

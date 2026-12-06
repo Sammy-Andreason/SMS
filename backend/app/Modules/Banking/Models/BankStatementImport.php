@@ -41,10 +41,11 @@ use Illuminate\Support\Carbon;
  * @property array<int, list<string>> $errors
  * @property string|null $bank_statement_id
  * @property bool $overlap_confirmed the form's tick: new lines dated inside a period already imported are meant
+ * @property int|null $overlap_confirmed_count how many such lines the tick confirmed (the file is the import's own)
  * @property Carbon|null $dismissed_at a refused import cleared from the list by the person who imported it
  * @property Carbon $created_at
  */
-#[Fillable(['bank_account_id', 'file_id', 'file_sha256', 'opening_balance_amount', 'opening_sign', 'closing_balance_amount', 'closing_sign', 'uploaded_by_user_id', 'status', 'errors', 'bank_statement_id', 'overlap_confirmed', 'dismissed_at'])]
+#[Fillable(['bank_account_id', 'file_id', 'file_sha256', 'opening_balance_amount', 'opening_sign', 'closing_balance_amount', 'closing_sign', 'uploaded_by_user_id', 'status', 'errors', 'bank_statement_id', 'overlap_confirmed', 'overlap_confirmed_count', 'dismissed_at'])]
 #[Classified(DataClass::Draft)]
 #[UseFactory(BankStatementImportFactory::class)]
 class BankStatementImport extends Model
@@ -113,6 +114,7 @@ class BankStatementImport extends Model
             'status' => StatementImportStatus::class,
             'errors' => 'array',
             'overlap_confirmed' => 'boolean',
+            'overlap_confirmed_count' => 'integer',
             'dismissed_at' => 'datetime',
         ];
     }

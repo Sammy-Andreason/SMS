@@ -291,3 +291,22 @@ it('dismisses a refused background import from the list', function (): void {
         ->assertDontSee('Refused here.');
     expect($failed->refresh()->dismissed_at)->not->toBeNull();
 });
+
+it('imports only what was checked, and forgets the tick when the file changes (F2 fix round 2)', function (): void {
+    Banking::books();
+    BankStatements::format(['reference' => '']);
+    BankStatements::import(BankStatements::fixture('plain.csv'));
+    BankStatements::format();
+    $bank = BankStatements::bank();
+
+    // Import with no Check first: refused on the page.
+    $page = Livewire::withQueryParams(['account' => $bank->id])->test(Import::class)
+        ->set('file', BankStatements::fixture('overlap.csv'))->call('importStatement');
+    $page->assertHasErrors(['file' => __('banking.statement.check_first')]);
+    expect(BankStatement::query()->count())->toBe(1);
+
+    // Ticked, then another file chosen: the tick goes with the old file.
+    $page->call('check')->set('overlapConfirmed', true)->set('file', BankStatements::fixture('overlap.csv'))
+        ->assertSet('overlapConfirmed', false)
+        ->assertSet('checked', false);
+});

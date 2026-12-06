@@ -12,6 +12,7 @@ use App\Modules\Banking\Models\BankStatement;
 use App\Modules\Banking\Models\BankStatementImport;
 use App\Modules\Banking\Parsers\StatementBalances;
 use App\Modules\Banking\Support\BankingAccounts;
+use App\Modules\Banking\Support\OverlapConfirmation;
 use App\Modules\Banking\Support\StatementLineTable;
 use App\Platform\Http\FieldError;
 use App\Platform\Reporting\ReportDates;
@@ -73,6 +74,13 @@ class Import extends Component
     #[Locked]
     public bool $checked = false;
 
+    /** The SHA-256 of the file checked, and how many new lines inside an imported period it showed: what the tick confirms. */
+    #[Locked]
+    public string $checkedSha = '';
+
+    #[Locked]
+    public int $checkedOverlap = 0;
+
     /** @var array<string, mixed>|null this request's preview, made once */
     private ?array $preview = null;
 
@@ -89,6 +97,8 @@ class Import extends Component
         if ($name !== 'overlapConfirmed') {
             $this->checked = false;
             $this->overlapConfirmed = false;
+            $this->checkedSha = '';
+            $this->checkedOverlap = 0;
         }
     }
 
@@ -98,6 +108,8 @@ class Import extends Component
         $this->preview = null;
         $this->checked = $this->handleFieldErrors(function (): bool {
             $this->preview = $this->makePreview();
+            $this->checkedSha = is_string($this->preview['sha256']) ? $this->preview['sha256'] : '';
+            $this->checkedOverlap = is_int($this->preview['overlap']) ? $this->preview['overlap'] : 0;
 
             return true;
         }, fields: self::FIELDS) === true;
@@ -106,9 +118,14 @@ class Import extends Component
     public function importStatement(): void
     {
         $done = $this->handleFieldErrors(function (): BankStatement|BankStatementImport {
+            // Only what was checked, as it was checked: the tick confirms that file and that count.
+            if (! $this->checked) {
+                throw new FieldError('file', 'banking.statement.check_first');
+            }
             [$account, $file] = $this->chosen();
+            $confirmed = $this->overlapConfirmed ? new OverlapConfirmation($this->checkedSha, $this->checkedOverlap) : null;
 
-            return app(ImportStatement::class)->handle($account, $file, $this->balances($account), $this->overlapConfirmed);
+            return app(ImportStatement::class)->handle($account, $file, $this->balances($account), $confirmed);
         }, fields: self::FIELDS);
 
         if ($this->refusedKey === 'banking.statement.overlap_unconfirmed') {
@@ -179,6 +196,7 @@ class Import extends Component
         }
 
         return [
+            'sha256' => $preview['sha256'],
             'period' => ReportDates::rangeText($statement->from, $statement->to, 'banking.statement.period'),
             'opening' => $balances === null ? '' : $balances->openingSign->shown($balances->opening),
             'closing' => $balances === null ? '' : $balances->closingSign->shown($balances->closing),

@@ -12,6 +12,7 @@ use App\Modules\Banking\Models\BankStatement;
 use App\Modules\Banking\Models\BankStatementImport;
 use App\Modules\Banking\Models\BankStatementLine;
 use App\Modules\Banking\StatementImportStatus;
+use App\Modules\Banking\Support\OverlapConfirmation;
 use App\Modules\Fees\Calculation\BankRefKey;
 use App\Platform\Audit\AuditVia;
 use App\Platform\Audit\Models\AuditEvent;
@@ -648,8 +649,8 @@ it('reads an Excel number from its text as stored, never through a float (review
     Banking::books();
     BankStatements::format();
     $path = siWorkbook([['02/11/2026', 'Fee deposit', 'FT-1', null, 50.5, 150.5]], closing: 150.5);
-    // Rounded through a float this would read as 50.50; as stored it has more than two decimals.
-    siRewrite($path, '<v>50.5</v>', '<v>50.5000000000000001</v>');
+    // A real third decimal, as stored.
+    siRewrite($path, '<v>50.5</v>', '<v>50.567</v>');
 
     expect(siRefusal(fn () => BankStatements::import(BankStatements::upload((string) file_get_contents($path), 's.xlsx')))[1])
         ->toBe('The file cannot be imported. Row 4: The amount in column E is not an amount with at most two decimals.');
@@ -739,4 +740,94 @@ it('lets the person who imported dismiss a refused background import, and no one
     ActsInSchool::signedIn($school, $accountant);
     app(DismissStatementImport::class)->handle($failed);
     expect($failed->refresh()->dismissed_at)->not->toBeNull();
+});
+
+it('reads Excel float noise and scientific notation as the two-decimal amount it stands for (F2 fix round 2)', function (): void {
+    Banking::books();
+    BankStatements::format();
+    $path = siWorkbook([['02/11/2026', 'Fee deposit', 'FT-1', 0.5, 50.5, 150.5]], closing: 150.5);
+    // As Excel stores a computed balance and a typed amount; and a withdrawal of 1E-7, which is nothing.
+    siRewrite($path, '<v>150.5</v>', '<v>150.50000000000001</v>');
+    siRewrite($path, '<v>50.5</v>', '<v>5.05E1</v>');
+    siRewrite($path, '<v>0.5</v>', '<v>1E-7</v>');
+
+    BankStatements::import(BankStatements::upload((string) file_get_contents($path), 's.xlsx'));
+    $line = BankStatementLine::query()->sole();
+    expect($line->money_in_amount)->toEqual(Money::chhetrum(5050))
+        ->and($line->money_out_amount)->toEqual(Money::zero())
+        ->and($line->balance_amount)->toEqual(Money::chhetrum(15050));
+    @unlink($path);
+});
+
+it('refuses a formula whose saved result is empty, at its cell (F2 fix round 2, I-A)', function (): void {
+    Banking::books();
+    BankStatements::format();
+    $path = siWorkbook([['02/11/2026', 'Fee deposit', 'FT-1', null, 50, '=B1+E4']]);
+    XlsxFormulas::emptyResults($path);
+
+    expect(siRefusal(fn () => BankStatements::import(BankStatements::upload((string) file_get_contents($path), 's.xlsx')))[1])
+        ->toBe('The file cannot be imported. Row 4: The cell in column F is a formula with no saved value. Open the file in Excel, save it, and upload it again.')
+        ->and(BankStatementLine::query()->count())->toBe(0);
+    @unlink($path);
+});
+
+it('imports a statement listed newest first as the same lines as one listed oldest first (F2 fix round 2)', function (): void {
+    Banking::books();
+    BankStatements::format();
+    $plain = (string) file_get_contents(base_path('tests/Fixtures/statements/plain.csv'));
+    $rows = explode("\n", trim($plain));
+    $newestFirst = implode("\n", [...array_slice($rows, 0, 3), ...array_reverse(array_slice($rows, 3))])."\n";
+
+    $statement = BankStatements::import(BankStatements::upload($newestFirst));
+    assert($statement instanceof BankStatement);
+    expect($statement->period_from->toDateString())->toBe('2026-11-03')
+        ->and(BankStatementLine::query()->orderBy('line_no')->pluck('description')->all())->toBe(['Fee deposit', 'Service charge', 'Cheque paid', '-REVERSAL of charge']);
+
+    // The same lines oldest first add nothing.
+    $again = BankStatements::import(BankStatements::upload($plain));
+    assert($again instanceof BankStatement);
+    expect($again->new_line_count)->toBe(0);
+});
+
+it('hashes twin lines of a day alike whichever order the file lists them in', function (): void {
+    Banking::books();
+    BankStatements::format();
+    $oldest = "Opening balance,100.00\nClosing balance,50.00\nTxn Date,Description,Reference,Withdrawal,Deposit,Balance\n"
+        ."19/11/2026,Fee deposit,FT-1,,10.00,110.00\n20/11/2026,ATM fee,,30.00,,80.00\n20/11/2026,ATM fee,,30.00,,50.00\n";
+    $newest = "Opening balance,100.00\nClosing balance,50.00\nTxn Date,Description,Reference,Withdrawal,Deposit,Balance\n"
+        ."20/11/2026,ATM fee,,30.00,,50.00\n20/11/2026,ATM fee,,30.00,,80.00\n19/11/2026,Fee deposit,FT-1,,10.00,110.00\n";
+
+    BankStatements::import(BankStatements::upload($newest));
+    $again = BankStatements::import(BankStatements::upload($oldest));
+    assert($again instanceof BankStatement);
+    expect($again->new_line_count)->toBe(0)
+        ->and(BankStatementLine::query()->where('description', 'ATM fee')->count())->toBe(2);
+});
+
+it('refuses a running balance that adds up in neither order, at the row where oldest first stops', function (): void {
+    Banking::books();
+    BankStatements::format();
+    $content = "Opening balance,100.00\nClosing balance,130.00\nTxn Date,Description,Reference,Withdrawal,Deposit,Balance\n"
+        ."02/11/2026,Fee deposit,FT-1,,50.00,150.00\n03/11/2026,Service charge,,20.00,,140.00\n";
+
+    expect(siRefusal(fn () => BankStatements::import(BankStatements::upload($content)))[0])->toBe('file|banking.statement.balance_mismatch_at')
+        ->and(siRefusal(fn () => BankStatements::import(BankStatements::upload($content)))[1])->toContain('row 5');
+});
+
+it('takes the tick only for the file and the count it was given for (F2 fix round 2)', function (): void {
+    Banking::books();
+    BankStatements::format(['reference' => '']);
+    BankStatements::import(BankStatements::fixture('plain.csv'));
+    BankStatements::format();
+    $preview = app(ImportStatement::class)->preview(BankStatements::bank(), BankStatements::fixture('overlap.csv'), null);
+    expect($preview['overlap'])->toBe(1);
+
+    $wrongCount = new OverlapConfirmation($preview['sha256'], 2);
+    $wrongFile = new OverlapConfirmation(hash('sha256', 'another file'), 1);
+    expect(siRefusal(fn () => BankStatements::import(BankStatements::fixture('overlap.csv'), overlapConfirmed: $wrongCount))[0])->toBe('file|banking.statement.overlap_unconfirmed')
+        ->and(siRefusal(fn () => BankStatements::import(BankStatements::fixture('overlap.csv'), overlapConfirmed: $wrongFile))[0])->toBe('file|banking.statement.overlap_unconfirmed')
+        ->and(BankStatement::query()->count())->toBe(1);
+
+    BankStatements::import(BankStatements::fixture('overlap.csv'), overlapConfirmed: new OverlapConfirmation($preview['sha256'], 1));
+    expect(BankStatement::query()->count())->toBe(2);
 });

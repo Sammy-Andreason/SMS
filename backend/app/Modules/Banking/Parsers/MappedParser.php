@@ -146,7 +146,7 @@ final readonly class MappedParser implements StatementParser
      * A cell as the reader takes it: its text (a workbook's number cell as the file stores it, never through a
      * float), its date when the spreadsheet typed it as one, and whether it is a formula saved with no result.
      *
-     * @return array{text: string, date: string|null, unsaved: bool}
+     * @return array{text: string, date: string|null, unsaved: bool, number: bool}
      */
     private static function cell(Cell $cell, ?SheetScan $scan, string $ref, bool $formulasAreText): array
     {
@@ -154,18 +154,18 @@ final readonly class MappedParser implements StatementParser
             // A CSV cell is text as written; openspout would take one beginning with `=` as a formula.
             $value = $cell->getValue();
 
-            return ['text' => trim(is_scalar($value) ? (string) $value : ''), 'date' => null, 'unsaved' => false];
+            return ['text' => trim(is_scalar($value) ? (string) $value : ''), 'date' => null, 'unsaved' => false, 'number' => false];
         }
         $date = XlsxCells::isDate($cell) ? XlsxCells::text($cell) : null;
-        $text = $date === null ? ($scan->number($ref) ?? XlsxCells::text($cell)) : $date;
+        $stored = $date === null ? $scan->number($ref) : null;
 
-        return ['text' => $text, 'date' => $date, 'unsaved' => ! $formulasAreText && XlsxCells::unsaved($cell)];
+        return ['text' => $stored ?? $date ?? XlsxCells::text($cell), 'date' => $date, 'unsaved' => ! $formulasAreText && XlsxCells::unsaved($cell), 'number' => $stored !== null];
     }
 
     /**
      * Each mapped column's index in the header row.
      *
-     * @param  list<array{text: string, date: string|null, unsaved: bool}>  $cells
+     * @param  list<array{text: string, date: string|null, unsaved: bool, number: bool}>  $cells
      * @return array<string, int>
      */
     private static function header(array $cells, MappedFormat $format, int $row): array
@@ -188,14 +188,14 @@ final readonly class MappedParser implements StatementParser
     }
 
     /**
-     * @param  list<array{text: string, date: string|null, unsaved: bool}>  $cells
+     * @param  list<array{text: string, date: string|null, unsaved: bool, number: bool}>  $cells
      * @param  array<string, int>  $header
      */
     private function line(array $cells, array $header, MappedFormat $format, int $row): ParsedLine
     {
         $text = [];
         foreach ($header as $key => $index) {
-            $cell = $cells[$index] ?? ['text' => '', 'date' => null, 'unsaved' => false];
+            $cell = $cells[$index] ?? ['text' => '', 'date' => null, 'unsaved' => false, 'number' => false];
             $letter = XlsxCells::letter($index);
             if ($cell['unsaved']) {
                 throw new StatementRefused($row, 'banking.statement.formula_unsaved', ['column' => $letter]);
@@ -217,25 +217,25 @@ final readonly class MappedParser implements StatementParser
         }
 
         if (isset($header['amount'])) {
-            $amount = $this->amount($text['amount']['text'], true, $format, $row, XlsxCells::letter($header['amount']));
+            $amount = $this->amount($text['amount'], true, $format, $row, XlsxCells::letter($header['amount']));
             if ($amount === null || $amount->isZero()) {
                 throw new StatementRefused($row, 'banking.statement.amount_neither');
             }
             [$in, $out] = $amount->chhetrum > 0 ? [$amount, Money::zero()] : [Money::zero(), $amount->abs()];
         } else {
-            $in = $this->amount($text['money_in']['text'], false, $format, $row, XlsxCells::letter($header['money_in'])) ?? Money::zero();
-            $out = $this->amount($text['money_out']['text'], false, $format, $row, XlsxCells::letter($header['money_out'])) ?? Money::zero();
+            $in = $this->amount($text['money_in'], false, $format, $row, XlsxCells::letter($header['money_in'])) ?? Money::zero();
+            $out = $this->amount($text['money_out'], false, $format, $row, XlsxCells::letter($header['money_out'])) ?? Money::zero();
             if ($in->isPositive() === $out->isPositive()) {
                 throw new StatementRefused($row, $in->isPositive() ? 'banking.statement.amount_both' : 'banking.statement.amount_neither');
             }
         }
-        $balance = isset($header['balance']) ? $this->amount($text['balance']['text'], true, $format, $row, XlsxCells::letter($header['balance'])) : null;
+        $balance = isset($header['balance']) ? $this->amount($text['balance'], true, $format, $row, XlsxCells::letter($header['balance'])) : null;
 
         return new ParsedLine($date, $description, $reference, $in, $out, $balance, $row);
     }
 
     /**
-     * @param  array{text: string, date: string|null, unsaved: bool}  $cell
+     * @param  array{text: string, date: string|null, unsaved: bool, number: bool}  $cell
      */
     private function date(array $cell, MappedFormat $format, int $row, string $letter): CarbonImmutable
     {
@@ -281,14 +281,20 @@ final readonly class MappedParser implements StatementParser
     }
 
     /**
-     * The amount in $text, null when blank: signed (below nothing for a leading `-`, or a trailing Dr with `cr_dr`)
-     * when $signed, else refused with any sign.
+     * The amount in $cell, null when blank: signed (below nothing for a leading `-`, or a trailing Dr with `cr_dr`)
+     * when $signed, else refused with any sign. A workbook's number cell is its stored text read as the two-decimal
+     * amount it stands for (ExcelNumber: float noise and scientific notation, exactly), refused when it is none.
+     *
+     * @param  array{text: string, date: string|null, unsaved: bool, number: bool}  $cell
      */
-    private function amount(string $text, bool $signed, MappedFormat $format, int $row, string $letter): ?Money
+    private function amount(array $cell, bool $signed, MappedFormat $format, int $row, string $letter): ?Money
     {
-        $text = trim($text);
+        $text = trim($cell['text']);
         if ($text === '') {
             return null;
+        }
+        if ($cell['number']) {
+            $text = ExcelNumber::twoDecimals($text) ?? throw new StatementRefused($row, 'banking.statement.amount_unreadable', ['column' => $letter]);
         }
         $negative = false;
         $marked = false;
@@ -318,7 +324,7 @@ final readonly class MappedParser implements StatementParser
     /**
      * The balance in a cell the format names, its size and its sign.
      *
-     * @param  array{text: string, date: string|null, unsaved: bool}|null  $cell
+     * @param  array{text: string, date: string|null, unsaved: bool, number: bool}|null  $cell
      * @param  array{row: int, col: string}  $at
      * @return array{Money, BalanceSign}
      */
@@ -331,7 +337,7 @@ final readonly class MappedParser implements StatementParser
         if ($cell['unsaved']) {
             throw new StatementRefused($at['row'], 'banking.statement.formula_unsaved', ['column' => $at['col']]);
         }
-        $signed = $this->amount($cell['text'], true, $format, $at['row'], $at['col']) ?? Money::zero();
+        $signed = $this->amount($cell, true, $format, $at['row'], $at['col']) ?? Money::zero();
 
         return [$signed->abs(), BalanceSign::of($signed)];
     }

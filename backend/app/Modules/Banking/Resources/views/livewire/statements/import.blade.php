@@ -3,7 +3,7 @@
     is not saved yet), the file, the two balances when its format reads none ($needsBalances, $signs), Check, and once
     checked the $preview (period, balances and whether they add up, n new and m already imported, new lines inside a
     period already imported with the tick that confirms them, a gap after the last statement, a start before the
-    switch-over date, the first lines each new or already imported) with Import.
+    switch-over date, the first lines each new or already imported) with Import (refused on the page without a Check first).
 --}}
 <x-ui::form-page :eyebrow="__('banking.eyebrow')" :title="__('banking.statement.import_title')" :back-url="$backUrl" :back-label="__('banking.statements.back')">
     <p class="ui-note m-0 mb-4">{{ __('banking.statement.import_intro') }}</p>

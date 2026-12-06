@@ -1,6 +1,7 @@
 {{--
-    A bank's statement format (Accounts\Format): the column map, saved; and "Try it on a file", which reads a statement
-    with the map as it stands and shows $tried; $hasStatements warns that a change can make lines already imported look new (its first lines and balances, or why it cannot be read).
+    A bank's statement format (Accounts\Format): the column map, saved, with $hasStatements warning that a change can make
+    lines already imported look new; and "Try it on a file", which reads a statement with the map as it stands and
+    shows $tried (its first lines and balances, or why it cannot be read).
 --}}
 <x-ui::form-page :eyebrow="__('banking.eyebrow')" :title="__('banking.format.title', ['name' => $ledgerName])" :back-url="$backUrl" :back-label="__('banking.format.back')">
     <p class="ui-note m-0 mb-4">{{ __('banking.format.intro') }}</p>
