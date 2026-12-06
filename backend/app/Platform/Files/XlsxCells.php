@@ -69,12 +69,17 @@ final class XlsxCells
 
     public const int MAX_NUMBERS = 200_000;
 
-    private const string RELATIONSHIPS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+    /** The longest text a number cell may store (`<v>`): far more than any amount; a longer one is refused. */
+    public const int MAX_NUMBER_TEXT = 64;
 
     /**
      * Reads the workbook's first sheet (the one an import reads) as openspout cannot: streaming, with XMLReader, in
-     * about constant memory. Refused (SheetRefused) on anything it cannot read, past MAX_CELLS or MAX_NUMBERS, and on
-     * the first formula saved with no result (an `<f>` and no `<v>`: openspout reads that as 0), naming its cell.
+     * bounded memory. Refused (SheetRefused) on anything it cannot read or that declares a DOCTYPE; before reading,
+     * when the first sheet is larger unzipped than files.sheet_xml_max_bytes or any other part than
+     * files.sheet_part_max_bytes (openspout holds the shared strings in memory); past MAX_CELLS or MAX_NUMBERS or a
+     * number cell's text past MAX_NUMBER_TEXT; and on the first formula saved with no result or an empty one (an `<f>`
+     * and no `<v>`, or a blank `<v>`, unless the formula is of type `str`, whose empty text is a real empty string:
+     * openspout reads the others as 0), naming its cell.
      * Returns whether the sheet holds any formula (openspout also reads a text cell that begins with `=` as a formula
      * with no result: in a sheet with no formula, every such cell is text) and each number cell's stored text.
      *
@@ -120,6 +125,9 @@ final class XlsxCells
             if (! $read) {
                 break;
             }
+            if ($reader->nodeType === XMLReader::DOC_TYPE) {
+                throw SheetRefused::unreadable();
+            }
             if ($reader->nodeType === XMLReader::ELEMENT) {
                 $name = $reader->localName;
                 if ($name === 'row') {
@@ -136,10 +144,10 @@ final class XlsxCells
                     $formulas = true;
                     $cell['f'] = true;
                 } elseif ($cell !== null && $name === 'v') {
-                    $cell['v'] = $reader->isEmptyElement ? '' : $reader->readString();
+                    $cell['v'] = $reader->isEmptyElement ? '' : self::shortText($reader);
                 }
             } elseif ($reader->nodeType === XMLReader::END_ELEMENT && $reader->localName === 'c' && $cell !== null) {
-                if ($cell['f'] && $cell['v'] === null) {
+                if ($cell['f'] && trim((string) $cell['v']) === '' && $cell['type'] !== 'str') {
                     throw SheetRefused::formulaUnsaved($cell['ref']);
                 }
                 if ($cell['v'] !== null && in_array($cell['type'], ['', 'n'], true)) {
@@ -156,8 +164,32 @@ final class XlsxCells
     }
 
     /**
-     * The zip entry of the workbook's first sheet, as the workbook lists its sheets (`xl/workbook.xml` and its
-     * relationships); refused when the file is not a workbook that says so.
+     * The text of the `<v>` element the reader is on, read node by node; refused once it passes MAX_NUMBER_TEXT bytes
+     * (only the cell's own text nodes are ever held, and libxml limits each to 10 MB).
+     */
+    private static function shortText(XMLReader $reader): string
+    {
+        $text = '';
+        $depth = $reader->depth;
+        while (@$reader->read() && $reader->depth > $depth) {
+            if (in_array($reader->nodeType, [XMLReader::TEXT, XMLReader::CDATA, XMLReader::WHITESPACE, XMLReader::SIGNIFICANT_WHITESPACE], true)) {
+                $text .= $reader->value;
+                if (strlen($text) > self::MAX_NUMBER_TEXT) {
+                    throw SheetRefused::tooLarge();
+                }
+            }
+        }
+
+        return $text;
+    }
+
+    /**
+     * The zip entry of the workbook's first sheet, resolved exactly as openspout resolves it (SheetManager): the first
+     * `sheet` element of `xl/workbook.xml` by its literal `r:id` attribute, and the relationship with that `Id` in
+     * `xl/_rels/workbook.xml.rels`, its target under `/xl/`. Refused where the two could differ or the file is not a
+     * workbook that says so: no `r:id`, a prefixed or missing `sheet` element, not one relationship with the id, a
+     * target that leaves `xl/`. Refused too, before anything is read, when the sheet is larger unzipped than
+     * files.sheet_xml_max_bytes or any other part (the shared strings among them) than files.sheet_part_max_bytes.
      *
      * @throws SheetRefused
      */
@@ -171,28 +203,48 @@ final class XlsxCells
         try {
             $workbook = self::smallXml($zip, 'xl/workbook.xml');
             $rels = self::smallXml($zip, 'xl/_rels/workbook.xml.rels');
-            $id = null;
-            foreach ($workbook->getElementsByTagName('sheet') as $sheet) {
-                $id = $sheet->getAttributeNS(self::RELATIONSHIPS, 'id');
-                break;
+            $sheets = $workbook->getElementsByTagNameNS('*', 'sheet');
+            $first = $sheets->item(0);
+            if ($first === null || $first->nodeName !== 'sheet' || ! $first->hasAttribute('r:id')) {
+                throw SheetRefused::unreadable();
             }
-            foreach ($rels->getElementsByTagName('Relationship') as $relationship) {
-                if ($id !== null && $id !== '' && $relationship->getAttribute('Id') === $id) {
-                    $target = $relationship->getAttribute('Target');
-                    $entry = str_starts_with($target, '/') ? ltrim($target, '/') : 'xl/'.$target;
-                    if ($zip->locateName($entry) !== false) {
-                        return $entry;
-                    }
+            $id = $first->getAttribute('r:id');
+            $targets = [];
+            foreach ($rels->getElementsByTagNameNS('*', 'Relationship') as $relationship) {
+                if ($relationship->getAttribute('Id') === $id) {
+                    $targets[] = $relationship->getAttribute('Target');
                 }
             }
+            $target = count($targets) === 1 ? $targets[0] : null;
+            if ($target === null || str_contains($target, '..') || (str_starts_with($target, '/') && ! str_starts_with($target, '/xl/'))) {
+                throw SheetRefused::unreadable();
+            }
+            $entry = str_starts_with($target, '/xl/') ? substr($target, 1) : 'xl/'.$target;
+            if ($zip->locateName($entry) === false) {
+                throw SheetRefused::unreadable();
+            }
+            self::refuseLargeParts($zip, $entry);
 
-            throw SheetRefused::unreadable();
+            return $entry;
         } finally {
             $zip->close();
         }
     }
 
-    /** One of the workbook's small parts (at most 1 MB) as a DOM; refused when missing, larger or not XML. */
+    /** Refuses the workbook when $sheet, or any other part, is larger unzipped than its limit (the zip's own sizes). */
+    private static function refuseLargeParts(ZipArchive $zip, string $sheet): void
+    {
+        $sheetMax = config()->integer('files.sheet_xml_max_bytes');
+        $partMax = config()->integer('files.sheet_part_max_bytes');
+        for ($i = 0; $i < $zip->numFiles; $i++) {
+            $stat = $zip->statIndex($i);
+            if ($stat === false || $stat['size'] > ($stat['name'] === $sheet ? $sheetMax : $partMax)) {
+                throw SheetRefused::tooLarge();
+            }
+        }
+    }
+
+    /** One of the workbook's small parts (at most 1 MB) as a DOM; refused when missing, larger, not XML or with a DOCTYPE. */
     private static function smallXml(ZipArchive $zip, string $name): DOMDocument
     {
         $stat = $zip->statName($name);
@@ -202,7 +254,7 @@ final class XlsxCells
         $dom = new DOMDocument;
         $previous = libxml_use_internal_errors(true);
         try {
-            if (! $dom->loadXML((string) $zip->getFromName($name), LIBXML_NONET)) {
+            if (! $dom->loadXML((string) $zip->getFromName($name), LIBXML_NONET) || $dom->doctype !== null) {
                 throw SheetRefused::unreadable();
             }
         } finally {

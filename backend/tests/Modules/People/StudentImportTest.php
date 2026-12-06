@@ -1236,3 +1236,15 @@ it('refuses a workbook with a formula saved with no result, naming its cell (F2 
     expect($import->status)->toBe(StudentImportStatus::Failed)
         ->and(importErrors($import))->toBe([1 => [__('people.import.error.formula_unsaved', ['cell' => 'A2'])]]);
 });
+
+it('refuses a workbook with a formula whose saved result is empty, naming its cell (F2 fix round 2, I-A)', function (): void {
+    [$a] = twoSchools();
+    importSetup($a);
+    $path = xlsxFile([importRow(['admission_no' => '=1000+1'])]);
+    XlsxFormulas::emptyResults($path);
+
+    $user = User::factory()->create();
+    $import = inSchool($a, fn (): StudentImport => app(StartStudentImport::class)->handle(new UploadedFile($path, 'students.xlsx', null, null, true), $user->id)->refresh());
+    expect($import->status)->toBe(StudentImportStatus::Failed)
+        ->and(importErrors($import))->toBe([1 => [__('people.import.error.formula_unsaved', ['cell' => 'A2'])]]);
+});

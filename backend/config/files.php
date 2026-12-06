@@ -38,6 +38,14 @@ return [
         'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' => 'xlsx',
     ],
 
+    // The largest an uploaded workbook's first sheet may be unzipped, and any other part of it (the shared strings,
+    // which openspout holds in memory, among them), checked from the zip's own sizes before anything is read
+    // (XlsxCells::scan). A 5,000-line bank statement of ten columns is about 5 MB of sheet XML, People's largest
+    // import (300 rows of 30 columns) about 1 MB: 64 MB and 32 MB leave ten times that and more, and stay well within
+    // a worker's memory.
+    'sheet_xml_max_bytes' => 64 * 1024 * 1024,
+    'sheet_part_max_bytes' => 32 * 1024 * 1024,
+
     // The types a document the system made may be (FileStore::putGenerated), beside the upload types: MIME => the
     // extension it is stored with. Kept apart so a person can never upload one (a spreadsheet export, say).
     'generated' => [

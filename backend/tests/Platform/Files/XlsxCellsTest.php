@@ -145,3 +145,104 @@ it('refuses in words a workbook it cannot read, never reading it as having no fo
     expect(fn () => XlsxCells::scan($path))->toThrow(SheetRefused::class);
     @unlink($path);
 })->with(['broken XML', 'no workbook part', 'not a zip']);
+
+/**
+ * A workbook of the given first sheet XML (inside <sheetData>), its workbook and relationships as $workbook and $rels
+ * give them (the plain ones by default), its parts deflated. As a hostile file may be laid out.
+ */
+function xcBook(string $sheetData, ?string $workbook = null, ?string $rels = null, string $before = ''): string
+{
+    $path = tempnam(sys_get_temp_dir(), 'xc-').'.xlsx';
+    $zip = new ZipArchive;
+    $zip->open($path, ZipArchive::CREATE | ZipArchive::OVERWRITE);
+    $zip->addFromString('[Content_Types].xml', '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>');
+    $zip->addFromString('xl/workbook.xml', $workbook ?? '<?xml version="1.0"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="S" sheetId="1" r:id="rId1"/></sheets></workbook>');
+    $zip->addFromString('xl/_rels/workbook.xml.rels', $rels ?? '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>');
+    $zip->addFromString('xl/worksheets/sheet1.xml', '<?xml version="1.0"?>'.$before.'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'.$sheetData.'</sheetData></worksheet>');
+    foreach (['xl/workbook.xml', 'xl/_rels/workbook.xml.rels', 'xl/worksheets/sheet1.xml'] as $name) {
+        $zip->setCompressionName($name, ZipArchive::CM_DEFLATE, 9);
+    }
+    $zip->close();
+
+    return $path;
+}
+
+it('refuses a formula whose saved result is empty, but keeps a text formula\'s empty result (F2 fix round 2, I-A)', function (string $cell, string $expected): void {
+    $path = xcBook('<row r="1"><c r="A1"><v>5</v></c>'.$cell.'</row>');
+
+    expect(xcUnsaved($path))->toBe($expected);
+    @unlink($path);
+})->with([
+    'an empty <v></v>' => ['<c r="B1"><f>A1*2</f><v></v></c>', 'B1'],
+    'an empty <v/>' => ['<c r="B1"><f>A1*2</f><v/></c>', 'B1'],
+    'blank <v> </v>' => ['<c r="B1"><f>A1*2</f><v> </v></c>', 'B1'],
+    'a text formula with an empty result' => ['<c r="B1" t="str"><f>""</f><v></v></c>', ''],
+    'a saved result' => ['<c r="B1"><f>A1*2</f><v>10</v></c>', ''],
+]);
+
+it('refuses a number cell whose stored text is too long, in little memory (F2 fix round 2, I-B)', function (): void {
+    $digits = str_repeat('1', 2_000_000);
+    $rows = '';
+    for ($i = 1; $i <= 20; $i++) {
+        $rows .= '<row r="'.$i.'"><c r="A'.$i.'"><v>'.$digits.'</v></c></row>';
+    }
+    $path = xcBook($rows);
+    unset($rows, $digits);
+
+    memory_reset_peak_usage();
+    $before = memory_get_usage();
+    expect(xcUnsaved($path))->toBe(SheetRefused::TOO_LARGE)
+        ->and(memory_get_peak_usage() - $before)->toBeLessThan(48 * 1024 * 1024)
+        ->and(filesize($path))->toBeLessThan(1024 * 1024);
+    @unlink($path);
+});
+
+it('refuses, before reading it, a sheet or another part larger unzipped than the limits (F2 fix round 2, I-B)', function (): void {
+    config(['files.sheet_xml_max_bytes' => 4096, 'files.sheet_part_max_bytes' => 2048]);
+    $big = xcBook(str_repeat('<row><c><v>1</v></c></row>', 400));
+    $shared = xcWorkbook([['Name'], ['Fee deposit']]);
+    $zip = new ZipArchive;
+    $zip->open($shared);
+    $zip->addFromString('xl/sharedStrings.xml', '<?xml version="1.0"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'.str_repeat('<si><t>x</t></si>', 400).'</sst>');
+    $zip->close();
+
+    expect(xcUnsaved($big))->toBe(SheetRefused::TOO_LARGE)
+        ->and(xcUnsaved($shared))->toBe(SheetRefused::TOO_LARGE);
+    config(['files.sheet_xml_max_bytes' => 64 * 1024 * 1024, 'files.sheet_part_max_bytes' => 32 * 1024 * 1024]);
+    expect(xcUnsaved(xcWorkbook([['Name'], ['Fee deposit']])))->toBe('');
+    @unlink($big);
+    @unlink($shared);
+});
+
+it('refuses a sheet that declares a DOCTYPE (F2 fix round 2)', function (): void {
+    $path = xcBook('<row r="1"><c r="A1"><v>5</v></c></row>', before: '<!DOCTYPE worksheet [<!ENTITY x "1">]>');
+
+    expect(xcUnsaved($path))->toBe(SheetRefused::UNREADABLE);
+    @unlink($path);
+});
+
+it('refuses a workbook whose first sheet the library could find elsewhere (re-review m1)', function (string $what): void {
+    $ns = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
+    $rel = fn (string $id, string $target): string => '<Relationship Id="'.$id.'" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="'.$target.'"/>';
+    $rels = fn (string $inside): string => '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'.$inside.'</Relationships>';
+    $path = match ($what) {
+        'the id under another prefix' => xcBook('<row r="1"><c r="A1"><v>5</v></c></row>', '<?xml version="1.0"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:q="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="S" sheetId="1" q:id="rId1"/></sheets></workbook>'),
+        'two relationships with the id' => xcBook('<row r="1"><c r="A1"><v>5</v></c></row>', null, $rels($rel('rId1', 'worksheets/sheet1.xml').$rel('rId1', '/xl/worksheets/sheet1.xml'))),
+        'a target outside xl' => xcBook('<row r="1"><c r="A1"><v>5</v></c></row>', null, $rels($rel('rId1', '/worksheets/sheet1.xml'))),
+        default => xcBook('<row r="1"><c r="A1"><v>5</v></c></row>', '<?xml version="1.0"?><workbook '.$ns.'><sheets><x:sheet xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main" name="S" sheetId="1" r:id="rId1"/></sheets></workbook>'),
+    };
+
+    expect(xcUnsaved($path))->toBe(SheetRefused::UNREADABLE);
+    @unlink($path);
+})->with(['the id under another prefix', 'two relationships with the id', 'a target outside xl', 'a prefixed sheet element']);
+
+it('reads the plain layouts the library reads: a target under /xl/ and a relative one', function (): void {
+    $rels = '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="/xl/worksheets/sheet1.xml"/></Relationships>';
+    $absolute = xcBook('<row r="1"><c r="A1"><v>5</v></c></row>', null, $rels);
+    $relative = xcBook('<row r="1"><c r="A1"><v>5</v></c></row>');
+
+    expect(XlsxCells::scan($absolute)->number('A1'))->toBe('5')
+        ->and(XlsxCells::scan($relative)->number('A1'))->toBe('5');
+    @unlink($absolute);
+    @unlink($relative);
+});

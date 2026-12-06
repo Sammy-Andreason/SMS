@@ -38,4 +38,20 @@ final class XlsxFormulas
         $zip->addFromString($sheet, $xml);
         $zip->close();
     }
+
+    /**
+     * Gives every formula cell of the first sheet that has no result an empty one (`<v></v>`), as a writer that does
+     * not calculate may save it: openspout reads it as 0, like a formula with none (F2 fix round 2, I-A).
+     */
+    public static function emptyResults(string $path): void
+    {
+        $zip = new ZipArchive;
+        if ($zip->open($path) !== true) {
+            throw new RuntimeException("Cannot open {$path}.");
+        }
+        $sheet = 'xl/worksheets/sheet1.xml';
+        $xml = (string) preg_replace('/(<c [^>]*><f>.*?<\/f>)(<\/c>)/s', '$1<v></v>$2', (string) $zip->getFromName($sheet));
+        $zip->addFromString($sheet, $xml);
+        $zip->close();
+    }
 }

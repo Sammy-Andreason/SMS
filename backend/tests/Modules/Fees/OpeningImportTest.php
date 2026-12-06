@@ -621,3 +621,18 @@ it('refuses a workbook with a formula saved with no result, naming its cell (F2 
     expect($import->status)->toBe(OpeningImportStatus::Failed)
         ->and(oiErrors($import))->toBe([1 => [__('fees.opening.import.error.formula_unsaved', ['cell' => 'B2'])]]);
 });
+
+it('refuses a workbook with a formula whose saved result is empty, naming its cell (F2 fix round 2, I-A)', function (): void {
+    ['karma' => $karma] = oiSchool();
+    $path = oiTempFiles(true);
+    $writer = new Writer;
+    $writer->openToFile($path);
+    $writer->addRow(Row::fromValues(OpeningSheetReader::COLUMNS));
+    $writer->addRow(Row::fromValues([oiNo($karma), '=14000*2', '2026-01-10', null, null]));
+    $writer->close();
+    XlsxFormulas::emptyResults($path);
+
+    $import = app(StartOpeningImport::class)->handle(UploadedFile::fake()->createWithContent('opening.xlsx', (string) file_get_contents($path)))->refresh();
+    expect($import->status)->toBe(OpeningImportStatus::Failed)
+        ->and(oiErrors($import))->toBe([1 => [__('fees.opening.import.error.formula_unsaved', ['cell' => 'B2'])]]);
+});
