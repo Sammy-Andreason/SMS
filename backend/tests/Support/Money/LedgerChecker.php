@@ -10,18 +10,24 @@ use App\Modules\Fees\Models\FeeHead;
 use App\Modules\Fees\Models\FeeScheduleLine;
 use App\Modules\Fees\Models\FeeScheduleVersion;
 use App\Modules\Fees\ScheduleStatus;
+use App\Modules\Ledger\Contracts\AccountTotals;
 use App\Modules\Ledger\Contracts\BooksSetup;
+use App\Modules\Ledger\Contracts\MoneyAccounts;
+use App\Modules\Ledger\Contracts\MoneyKind;
 use App\Modules\Ledger\Contracts\SourceJournals;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\Verify\LedgerVerifier;
 use App\Modules\Payables\Actions\VoidBill;
 use App\Modules\Payables\Actions\VoidBillPayment;
+use App\Modules\Payables\Actions\VoidPettyCashVoucher;
 use App\Modules\Payables\BillStatus;
 use App\Modules\Payables\Models\Bill;
 use App\Modules\Payables\Models\BillPayment;
 use App\Modules\Payables\Models\BillPaymentAllocation;
+use App\Modules\Payables\Models\PettyCashVoucher;
 use App\Modules\Payables\Posting\BillApproved;
 use App\Modules\Payables\Posting\BillPaymentRecorded;
+use App\Modules\Payables\Posting\PettyCashSpent;
 use App\Platform\Database\ConstraintMode;
 use App\Platform\Money\Money;
 use Illuminate\Database\QueryException;
@@ -38,7 +44,8 @@ use Illuminate\Support\Facades\DB;
  * and event are the run's expected ones, and no other); 6 (no gap in journal numbers, the verifier's; nor in receipt,
  * opening credit and refund voucher numbers, FeeDocumentChecks); 7 (no journal posted into a month closed at the
  * time); 8 (a replay changes nothing) is MoneyProperty's. 4 (accounts payable per supplier equals what its bills owe:
- * Payables' own check, run by the verifier, E2b), and 5 for the bills and the bill payments (payablesProblems, E3).
+ * Payables' own check, run by the verifier, E2b), and 5 for the bills, the bill payments (payablesProblems, E3) and the
+ * petty cash vouchers (E4, with the floats never below nothing: Review Focus 8).
  */
 final class LedgerChecker
 {
@@ -148,7 +155,7 @@ final class LedgerChecker
             }
         }
 
-        return [...$problems, ...self::billPaymentProblems()];
+        return [...$problems, ...self::billPaymentProblems(), ...self::pettyCashProblems()];
     }
 
     /**
@@ -202,6 +209,44 @@ final class LedgerChecker
         foreach (array_keys($posted) as $id) {
             if (! isset($known[$id])) {
                 $problems[] = "A journal of payables.bill_payment {$id} has no payment.";
+            }
+        }
+
+        return $problems;
+    }
+
+    /**
+     * The petty cash vouchers against their journals (E4), read from the voucher rows: a voucher that stands has exactly
+     * one `recorded` journal, a voided one that and its `voided` reversal; every `payables.petty_cash_voucher` journal has
+     * its voucher; and no live petty cash float's ledger balance is below nothing (only vouchers spend from the run's
+     * float, and the run never reverses its funding: M7, Review Focus 8).
+     *
+     * @return list<string>
+     */
+    private static function pettyCashProblems(): array
+    {
+        $problems = [];
+        $posted = app(SourceJournals::class)->counts(PettyCashSpent::SOURCE_TYPE);
+        $known = [];
+        foreach (PettyCashVoucher::query()->orderBy('id')->get(['id', 'voided_at']) as $voucher) {
+            $known[$voucher->id] = true;
+            $expected = $voucher->voided_at === null ? [PettyCashSpent::EVENT => 1] : [PettyCashSpent::EVENT => 1, VoidPettyCashVoucher::EVENT => 1];
+            $events = $posted[$voucher->id] ?? [];
+            ksort($events);
+            ksort($expected);
+            if ($events !== $expected) {
+                $problems[] = "Petty cash voucher {$voucher->id} has the journals ".json_encode($events).', not '.json_encode($expected).'.';
+            }
+        }
+        foreach (array_keys($posted) as $id) {
+            if (! isset($known[$id])) {
+                $problems[] = "A journal of payables.petty_cash_voucher {$id} has no voucher.";
+            }
+        }
+        foreach (app(MoneyAccounts::class)->list(MoneyKind::PettyCash) as $float) {
+            $balance = app(AccountTotals::class)->balance($float->id);
+            if ($balance->compare(Money::zero()) < 0) {
+                $problems[] = "The petty cash float {$float->code} holds {$balance->format()}, below nothing.";
             }
         }
 

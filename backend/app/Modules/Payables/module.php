@@ -36,7 +36,7 @@ return [
     'nav' => [
         // The Payables group, as Fees': the start page (switch.startRoute, so it shows while Payables is off too),
         // current on the supplier pages too; the start page links the suppliers once Payables is on.
-        ['route' => 'payables.start', 'labelKey' => 'payables.nav.payables', 'icon' => 'list', 'permission' => 'payables.supplier.manage', 'active' => ['payables.start', 'payables.suppliers', 'payables.suppliers.*', 'payables.bills', 'payables.bills.*', 'payables.opening', 'payables.pay', 'payables.payments', 'payables.payments.*']],
+        ['route' => 'payables.start', 'labelKey' => 'payables.nav.payables', 'icon' => 'list', 'permission' => 'payables.supplier.manage', 'active' => ['payables.start', 'payables.suppliers', 'payables.suppliers.*', 'payables.bills', 'payables.bills.*', 'payables.opening', 'payables.pay', 'payables.payments', 'payables.payments.*', 'payables.petty_cash', 'payables.petty_cash.*']],
         // The principal's: the bills above the approval limit waiting for them (D40). E5's approvals inbox lists it too.
         ['route' => 'payables.approvals', 'labelKey' => 'payables.nav.approvals', 'icon' => 'list', 'permission' => 'payables.bill.approve'],
     ],
@@ -60,7 +60,7 @@ return [
     ],
     // The ledger's screens name the suppliers on accounts payable (Ui\PartyLabels).
     'partyLabels' => [PayablesPartyLabels::class],
-    // A bill's journal links to the bill (Ui\SourceLinks).
+    // A bill's, a payment's and a petty cash voucher's journal links to its page (Ui\SourceLinks).
     'sourceLinks' => [PayablesSourceLink::class],
     'provider' => PayablesServiceProvider::class,
 ];

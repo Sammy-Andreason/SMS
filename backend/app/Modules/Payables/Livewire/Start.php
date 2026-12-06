@@ -18,7 +18,7 @@ use Livewire\Component;
 /**
  * `/payables/start`: the page that switches Payables on (switch.startRoute), linked from Books setup's done page.
  * Until Books setup is complete it says so and links there. Then one button switches Payables on (SwitchPayablesOn);
- * once on, it links the suppliers, the bills, the suppliers' opening bills (E2b), Pay bills and the payments (E3). Switched off by the school admin, it says only they switch it back on.
+ * once on, it links the suppliers, the bills, the suppliers' opening bills (E2b), Pay bills and the payments (E3), and petty cash (E4). Switched off by the school admin, it says only they switch it back on.
  * payables.supplier.manage, re-checked on every write.
  */
 #[Layout('ui::layouts.school')]
@@ -57,6 +57,7 @@ class Start extends Component
             'openingUrl' => $this->may('payables.bill.manage') ? route('payables.opening', ['school' => $school]) : null,
             'payUrl' => $this->may('payables.bill.pay') ? route('payables.pay', ['school' => $school]) : null,
             'paymentsUrl' => $this->may('payables.bill.pay') ? route('payables.payments', ['school' => $school]) : null,
+            'pettyCashUrl' => $this->may('payables.pettycash.spend') ? route('payables.petty_cash', ['school' => $school]) : null,
         ])->title(__('payables.start.title'));
     }
 }

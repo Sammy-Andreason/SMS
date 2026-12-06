@@ -12,6 +12,8 @@ use App\Modules\Payables\Ledger\PayablesCloseChecks;
 use App\Modules\Payables\Ledger\PayablesSubledgerChecks;
 use App\Modules\Payables\Models\Bill;
 use App\Modules\Payables\Models\BillPayment;
+use App\Modules\Payables\Models\CashCount;
+use App\Modules\Payables\Models\PettyCashVoucher;
 use App\Modules\Payables\Models\Supplier;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\ServiceProvider;
@@ -39,6 +41,8 @@ class PayablesServiceProvider extends ServiceProvider
             'payables.supplier' => Supplier::class,
             'payables.bill' => Bill::class,
             'payables.bill_payment' => BillPayment::class,
+            'payables.petty_cash_voucher' => PettyCashVoucher::class,
+            'payables.cash_count' => CashCount::class,
         ]);
     }
 }

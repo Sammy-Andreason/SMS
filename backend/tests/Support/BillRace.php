@@ -80,6 +80,9 @@ final readonly class BillRace
         $owner->transaction(function () use ($owner, $school): void {
             FactPurge::on($owner);
             $owner->select("select set_config('app.school_id', ?, true)", [$school->id]);
+            // Petty cash (E4): vouchers and counts name accounts and files only.
+            $owner->table('cash_counts')->delete();
+            $owner->table('petty_cash_vouchers')->delete();
             // Payments (E3) before their bills: their allocations are insert-only, purged under the setting.
             $owner->table('bill_payment_allocations')->delete();
             $owner->table('bill_payments')->delete();

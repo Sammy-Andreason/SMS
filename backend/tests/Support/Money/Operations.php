@@ -78,17 +78,21 @@ use App\Modules\Ledger\PeriodStatus;
 use App\Modules\Payables\Actions\ApproveBill;
 use App\Modules\Payables\Actions\PayBills;
 use App\Modules\Payables\Actions\RecordOpeningBill;
+use App\Modules\Payables\Actions\RecordPettyCashVoucher;
 use App\Modules\Payables\Actions\RejectBill;
 use App\Modules\Payables\Actions\SaveBill;
 use App\Modules\Payables\Actions\SubmitBill;
 use App\Modules\Payables\Actions\VoidBill;
 use App\Modules\Payables\Actions\VoidBillPayment;
+use App\Modules\Payables\Actions\VoidPettyCashVoucher;
 use App\Modules\Payables\BillStatus;
 use App\Modules\Payables\Models\Bill;
 use App\Modules\Payables\Models\BillPayment;
+use App\Modules\Payables\Models\PettyCashVoucher;
 use App\Modules\Payables\PayMethod;
 use App\Modules\Payables\Posting\BillApproved;
 use App\Modules\Payables\Posting\BillPaymentRecorded;
+use App\Modules\Payables\Posting\PettyCashSpent;
 use App\Modules\Payables\Queries\BillReads;
 use App\Modules\People\Actions\ReadmitStudent;
 use App\Modules\People\Actions\SaveStudent;
@@ -128,7 +132,9 @@ use Tests\Support\Pdf;
  * voided (an approved one by the principal, its journal reversed; one waiting by the accountant who made it) and a
  * supplier's opening bill (P12), valid only while the switch-over month is open; E3 bills paid (one, several, a part,
  * with tax deducted, by transfer, cheque or cash, a closed month posted on today) and a bill payment voided (a paid
- * bill's void is then a valid refusal until its payment is voided).
+ * bill's void is then a valid refusal until its payment is voided); E4 petty cash spent (up to a little above the voucher
+ * limit, from a float the run funds once and never tops up, so over the limit and overdrawn are valid refusals; a
+ * closed month posted on today) and a petty cash voucher voided.
  */
 final class Operations
 {
@@ -193,6 +199,8 @@ final class Operations
             new Operation('add an opening bill', RecordOpeningBill::class, 1, self::openingBill(...)),
             new Operation('pay bills', PayBills::class, 3, self::payBills(...)),
             new Operation('void a bill payment', VoidBillPayment::class, 2, self::voidBillPayment(...)),
+            new Operation('spend petty cash', RecordPettyCashVoucher::class, 2, self::spendPettyCash(...)),
+            new Operation('void a petty cash voucher', VoidPettyCashVoucher::class, 1, self::voidPettyCash(...)),
             new Operation('close a month', ClosePeriod::class, 1, self::close(...)),
             new Operation('reopen a month', ReopenPeriod::class, 1, self::reopen(...)),
             new Operation('replay the previous operation', null, 2, fn (MoneyProperty $run): ?Step => $run->last === null ? null
@@ -1330,6 +1338,65 @@ final class Operations
             $run->counts['bill payments voided']++;
             $run->counts['bill payment voids reversed on today'] += $on === $payment->entry_date->toDateString() ? 0 : 1;
         }, [self::PERIOD_CLOSED, 'payment|payables.payment.void.already_voided'], null);
+    }
+
+    /**
+     * Money spent from the petty cash float by the accountant (E4, P14), made up as the step is picked (so a replay
+     * submits the same form again and must change nothing): up to a fifth above the voucher limit, on an account a bill
+     * may be charged to, on a day of the run's months not after today. Above the limit is refused (D41), and so is more
+     * than the float holds, now or on the voucher's day (M7). A day in a closed month is refused, or (a quarter of the
+     * time) posted on today's date instead, whose month closed too is the books' own refusal.
+     */
+    private static function spendPettyCash(MoneyProperty $run): Step
+    {
+        $limit = app(Settings::class)->money(RecordPettyCashVoucher::LIMIT)->chhetrum;
+        $amount = Money::chhetrum($run->rng->getInt(1, intdiv($limit * 6, 5)));
+        $on = min($run->date(), CalendarDay::of(app(SchoolClock::class)->today()));
+        $postToday = $run->rng->getInt(0, 3) === 0;
+        $expense = $run->pick(self::BILL_ACCOUNTS);
+        $id = (string) Str::uuid7();
+
+        return new Step('spend petty cash', "petty cash of {$amount->format()} on {$expense}, {$on->toDateString()}".($postToday ? ', posted on today if closed' : ''),
+            function () use ($run, $id, $amount, $on, $expense, $postToday): void {
+                $run->signInAccountant();
+                $voucher = app(RecordPettyCashVoucher::class)->handle($id, $run->pettyCashAccountId, $on, 'Norbu Traders', 'Office supplies',
+                    LedgerAccount::query()->where('code', $expense)->sole()->id, $amount, null, $postToday);
+                $run->pettyCashVouchers[$voucher->id] = true;
+                $run->expectedJournals[PettyCashSpent::SOURCE_TYPE." {$voucher->id} ".PettyCashSpent::EVENT] = 1;
+                $run->counts['petty cash vouchers']++;
+                $run->counts['petty cash vouchers posted on today'] += $voucher->entry_date->equalTo($voucher->spent_on) ? 0 : 1;
+            },
+            [self::PERIOD_CLOSED, 'spent_on|'.RecordPettyCashVoucher::PERIOD_CLOSED, 'amount|payables.petty_cash.over_limit', 'amount|payables.petty_cash.overdrawn'],
+            $postToday ? null : $run->monthOf($on));
+    }
+
+    /**
+     * One of the run's petty cash vouchers voided by the principal (E4; D20: any day), with a reason: its P14 journal
+     * reversed under `voided`, on its entry date while that month is open, else today, checked here; the money back in
+     * the float. Voided already (a replay, or picked again) is a valid refusal, and so is today's month closed when the
+     * voucher's is too.
+     */
+    private static function voidPettyCash(MoneyProperty $run): ?Step
+    {
+        if ($run->pettyCashVouchers === []) {
+            return null;
+        }
+        $voucherId = $run->pick(array_keys($run->pettyCashVouchers));
+
+        return new Step('void a petty cash voucher', "void petty cash voucher {$voucherId}", function () use ($run, $voucherId): void {
+            $run->signInPrincipal();
+            $voucher = PettyCashVoucher::query()->findOrFail($voucherId);
+            $today = app(SchoolClock::class)->today()->toDateString();
+            $expected = app(Periods::class)->isOpen($voucher->entry_date) ? $voucher->entry_date->toDateString() : $today;
+            app(VoidPettyCashVoucher::class)->handle($voucher, 'Bought twice');
+            $on = Journal::query()->where('source_type', PettyCashSpent::SOURCE_TYPE)->where('source_id', $voucherId)->where('source_event', VoidPettyCashVoucher::EVENT)->sole()->entry_date->toDateString();
+            if ($on !== $expected) {
+                throw new LogicException("Petty cash voucher {$voucherId}'s void was reversed on {$on}, not {$expected}.");
+            }
+            $run->expectedJournals[PettyCashSpent::SOURCE_TYPE." {$voucherId} ".VoidPettyCashVoucher::EVENT] = 1;
+            $run->counts['petty cash vouchers voided']++;
+            $run->counts['petty cash voids reversed on today'] += $on === $voucher->entry_date->toDateString() ? 0 : 1;
+        }, [self::PERIOD_CLOSED, 'voucher|payables.petty_cash.void.already_voided'], null);
     }
 
     /** One of the run's bills waiting for the principal, or null when none waits. */

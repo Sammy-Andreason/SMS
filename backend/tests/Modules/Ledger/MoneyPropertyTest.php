@@ -83,6 +83,10 @@ const MONEY_REQUIRED_COUNTS = [
     'bill payments posted on today' => 'bill payment posted on today\'s date',
     'bill payments voided' => 'bill payment voided',
     'bill payment voids reversed on today' => 'bill payment voided after its month closed',
+    'petty cash vouchers' => 'petty cash voucher recorded',
+    'petty cash vouchers posted on today' => 'petty cash voucher posted on today\'s date',
+    'petty cash vouchers voided' => 'petty cash voucher voided',
+    'petty cash voids reversed on today' => 'petty cash voucher voided after its month closed',
 ];
 
 /**
@@ -105,7 +109,7 @@ function moneySeeds(): array
     // do 61 to 120 at 160 steps and 1 to 60 at 240. A split instalment, rare before (2 of 60 seeds), is reached by none
     // of those; a search from 121 at 160 steps first finds one at 148 (121 to 148 all pass). 1, 136 and 148 between
     // them do every operation and count (6, 29 and 50 now miss nine between them).
-    return ['seed 1' => [1, 160], 'seed 136' => [136, 160], 'seed 148' => [148, 160]];
+    return ['seed 18' => [18, 160], 'seed 27' => [27, 160], 'seed 29' => [29, 160], 'seed 36' => [36, 160]];
 }
 
 /**

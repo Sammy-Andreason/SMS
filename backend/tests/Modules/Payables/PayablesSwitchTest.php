@@ -172,5 +172,5 @@ it('a route of payables is not found while it is off', function (): void {
         ->first(fn (NavItem $item): bool => str_starts_with($item->route, 'payables.')));
     expect($routes())->not->toContain('payables.suppliers')
         ->and($entry?->route)->toBe('payables.start')
-        ->and($entry?->active)->toBe(['payables.start', 'payables.suppliers', 'payables.suppliers.*', 'payables.bills', 'payables.bills.*', 'payables.opening', 'payables.pay', 'payables.payments', 'payables.payments.*']);
+        ->and($entry?->active)->toBe(['payables.start', 'payables.suppliers', 'payables.suppliers.*', 'payables.bills', 'payables.bills.*', 'payables.opening', 'payables.pay', 'payables.payments', 'payables.payments.*', 'payables.petty_cash', 'payables.petty_cash.*']);
 });

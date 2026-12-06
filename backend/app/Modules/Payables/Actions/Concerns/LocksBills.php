@@ -26,7 +26,10 @@ use Illuminate\Database\Eloquent\Collection;
  * 3. the supplier's bills FOR UPDATE, in id order (lockBill for one; lockSupplierBills for the bills a payment pays,
  *    and for those a voided payment paid);
  * 4. the document's own row FOR UPDATE (a payment being voided; a new payment is its own);
- * 5. (petty cash and the bank account rows: E4, F3a);
+ * 5. the petty cash lock of a float (Queries\PayablesLocks::pettyCash, a transaction advisory lock, E4): every voucher of
+ *    the float and every cash count of the account takes it before it reads the balance, so two vouchers never overdraw
+ *    the float between them; no supplier or bill is locked with it (a voucher has neither), and a voucher's void takes
+ *    only step 4 (its own row) and 6, since it puts money back (the bank account rows are F3a's, here too);
  * 6. the entry month (Periods::lockOpen), months in date order;
  * 7. the document's own counter (Numbering: the voucher number);
  * 8. Poster::post or reverse (the journal counter, then each line's account FOR SHARE).

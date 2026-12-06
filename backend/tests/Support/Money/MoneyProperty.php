@@ -28,8 +28,11 @@ use App\Modules\Fees\Posting\RefundPaid;
 use App\Modules\Fees\Queries\Outstanding;
 use App\Modules\Ledger\Actions\ApplyChartTemplate;
 use App\Modules\Ledger\Actions\CreateFiscalYear;
+use App\Modules\Ledger\Actions\PostManualJournal;
+use App\Modules\Ledger\Actions\SaveJournalDraft;
 use App\Modules\Ledger\Contracts\MoneyAccounts;
 use App\Modules\Ledger\Contracts\MoneyKind;
+use App\Modules\Ledger\Contracts\Side;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Payables\Actions\SaveSupplier;
 use App\Modules\People\Actions\EnrolStudent;
@@ -74,11 +77,17 @@ final class MoneyProperty
     /** Every so many steps (and after the last), the whole school is checked, not only the step's month. */
     private const int WHOLE_EVERY = 10;
 
+    /** The petty cash float the run starts with, in ngultrum (E4): a few vouchers' worth, so some are refused as overdrawn. */
+    private const int FLOAT = 4_000;
+
     public readonly Randomizer $rng;
 
     public string $cashAccountId = '';
 
     public string $bankAccountId = '';
+
+    /** The petty cash float (1020) the petty cash operations spend from (E4). */
+    public string $pettyCashAccountId = '';
 
     /** @var list<FiscalPeriod> January to July 2027, the months the operations post into, close and reopen */
     public array $months = [];
@@ -123,6 +132,9 @@ final class MoneyProperty
 
     /** @var array<string, true> the bill payments the run has recorded, by id (E3) */
     public array $billPayments = [];
+
+    /** @var array<string, true> the petty cash vouchers the run has recorded, by id (E4) */
+    public array $pettyCashVouchers = [];
 
     /** @var array<string, true> the charge adjustments the run has seen (concessions, cancellations, write-offs, reversals), by id */
     public array $adjustments = [];
@@ -181,6 +193,10 @@ final class MoneyProperty
         'bill payments posted on today' => 0,
         'bill payments voided' => 0,
         'bill payment voids reversed on today' => 0,
+        'petty cash vouchers' => 0,
+        'petty cash vouchers posted on today' => 0,
+        'petty cash vouchers voided' => 0,
+        'petty cash voids reversed on today' => 0,
     ];
 
     /** @var array<string, array<string, true>> schedule lines seen per enrolment, instalment and head (the split count) */
@@ -232,6 +248,7 @@ final class MoneyProperty
         $this->months = array_values(FiscalPeriod::query()->where('starts_on', '<=', '2027-07-01')->orderBy('starts_on')->get()->all());
         $this->cashAccountId = app(MoneyAccounts::class)->list(MoneyKind::Cash)[0]->id ?? throw new LogicException('The chart has no cash account.');
         $this->bankAccountId = app(MoneyAccounts::class)->list(MoneyKind::Bank)[0]->id ?? throw new LogicException('The chart has no bank account.');
+        $this->pettyCashAccountId = app(MoneyAccounts::class)->list(MoneyKind::PettyCash)[0]->id ?? throw new LogicException('The chart has no petty cash account.');
         $this->subledger = RunSubledger::install();
 
         $this->setUpFees();
@@ -282,7 +299,12 @@ final class MoneyProperty
         $this->duesDate = CarbonImmutable::parse('2027-02-01');
     }
 
-    /** Payables switched on (E2a), with two suppliers the bill operations pick from; worked in February, as the fees. */
+    /**
+     * Payables switched on (E2a), with two suppliers the bill operations pick from; worked in February, as the fees. The
+     * petty cash float (E4) holds FLOAT from the switch-over date: a manual journal from the bank (Banking's transfer is
+     * not built), never reversed by the run, since only vouchers are guarded against overdrawing it (M7) and the checker
+     * holds the float at or above nothing.
+     */
     private function setUpPayables(): void
     {
         $this->signInAccountant();
@@ -290,6 +312,12 @@ final class MoneyProperty
         foreach (['Druk Stationers' => 0, 'Tashi Hardware' => 30] as $name => $terms) {
             $this->suppliers[] = app(SaveSupplier::class)->handle(null, ['name' => $name, 'payment_terms_days' => $terms])->id;
         }
+        $draft = app(SaveJournalDraft::class)->handle(null, CarbonImmutable::parse('2027-01-01'), 'Petty cash float', [
+            ['account_id' => $this->pettyCashAccountId, 'side' => Side::Debit, 'amount' => Money::ngultrum(self::FLOAT), 'party' => null, 'memo' => null],
+            ['account_id' => $this->bankAccountId, 'side' => Side::Credit, 'amount' => Money::ngultrum(self::FLOAT), 'party' => null, 'memo' => null],
+        ], null);
+        app(PostManualJournal::class)->handle($draft);
+        $this->expectedJournals[PostManualJournal::SOURCE_TYPE." {$draft->id} ".PostManualJournal::EVENT] = 1;
     }
 
     /** @return array{taken: int, done: int, refused: int, doneBy: array<string, int>, charges: int, counts: array<string, int>} */
@@ -412,6 +440,9 @@ final class MoneyProperty
             // The bill payments (E3): a replayed payment records nothing again, a replayed void voids nothing again.
             DB::select('select id, voucher_no, voided_at from bill_payments order by id'),
             DB::select('select id from bill_payment_allocations order by id'),
+            // The petty cash vouchers and counts (E4): a replayed voucher records nothing again, a replayed void voids nothing again.
+            DB::select('select id, voucher_no, voided_at from petty_cash_vouchers order by id'),
+            DB::select('select id from cash_counts order by id'),
         ]));
     }
 
