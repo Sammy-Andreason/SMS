@@ -95,6 +95,11 @@ const MONEY_REQUIRED_COUNTS = [
     'petty cash vouchers posted on today' => 'petty cash voucher posted on today\'s date',
     'petty cash vouchers voided' => 'petty cash voucher voided',
     'petty cash voids reversed on today' => 'petty cash voucher voided after its month closed',
+    // Money into the float and out of it, and a bank charge and bank interest (F1).
+    'petty cash top-ups' => 'petty cash top-up',
+    'transfers out of petty cash' => 'transfer out of petty cash',
+    'bank charges' => 'bank charge',
+    'bank interest' => 'bank interest',
 ];
 
 /**
@@ -125,7 +130,12 @@ function moneySeeds(): array
     // every seed again: seeds 1 to 160 at 160 steps, each its own test, all pass (8.9 s a seed on average, 13.2 s at
     // most), and 28, 40, 82, 140 and 154 between them do every operation and count (a petty cash void reversed on
     // today is the rarest: 3 seeds of the 160).
-    return ['seed 28' => [28, 160], 'seed 40' => [40, 160], 'seed 82' => [82, 160], 'seed 140' => [140, 160], 'seed 154' => [154, 160]];
+    // F1 added Banking's four operations (transfer money, void a transfer, record a bank adjustment, void a bank
+    // adjustment) in its held-back share, which moved every seed again: seeds 1 to 120 at 160 steps, each its own test,
+    // all pass (14.0 s a seed on average, 19.9 s at most). No three or four of them do every operation and count
+    // between them (a bill payment posted on today is the rarest: 2 seeds of the 120, then a petty cash void reversed
+    // on today, 3); 3, 10, 34, 38 and 78 do.
+    return ['seed 3' => [3, 160], 'seed 10' => [10, 160], 'seed 34' => [34, 160], 'seed 38' => [38, 160], 'seed 78' => [78, 160]];
 }
 
 /**

@@ -18,9 +18,9 @@ it('keeps at least the scope the plan has reached', function (): void {
 it('takes in every module\'s Posting and Calculation directory, and the ledger\'s Verify', function (): void {
     // Where money is worked out or posted (plan, Global Constraints): a new one joins the scope in the task that adds it.
     expect(MutationScope::missingMoneyDirectories())->toBe([])
-        // A module not yet in scope (Banking, F1) is reported; Payables joined in E2a.
+        // A directory not yet in scope is reported (Banking's Calculation, made in F2 or later); Banking's Posting joined in F1.
         ->and(MutationScope::missingMoneyDirectories(['app/Modules/Banking/Posting', 'app/Modules/Payables/Posting', 'app/Modules/Fees/Posting', 'app/Modules/Ledger/Posting']))
-        ->toBe(['App\Modules\Banking\Posting'])
+        ->toBe([])
         ->and(MutationScope::missingMoneyDirectories(['app/Modules/Fees/Calculation', 'app/Modules/Banking/Calculation', 'app/Modules/Payables/Calculation']))
         ->toBe(['App\Modules\Banking\Calculation']);
 });

@@ -80,6 +80,10 @@ final readonly class BillRace
         $owner->transaction(function () use ($owner, $school): void {
             FactPurge::on($owner);
             $owner->select("select set_config('app.school_id', ?, true)", [$school->id]);
+            // Banking (F1): transfers, adjustments and bank details name ledger accounts only.
+            $owner->table('money_transfers')->delete();
+            $owner->table('bank_adjustments')->delete();
+            $owner->table('bank_accounts')->delete();
             // Petty cash (E4): vouchers and counts name accounts and files only.
             $owner->table('cash_counts')->delete();
             $owner->table('petty_cash_vouchers')->delete();

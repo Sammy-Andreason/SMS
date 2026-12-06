@@ -4,6 +4,15 @@ declare(strict_types=1);
 
 namespace Tests\Support\Money;
 
+use App\Modules\Banking\Actions\RecordBankAdjustment;
+use App\Modules\Banking\Actions\RecordTransfer;
+use App\Modules\Banking\Actions\VoidBankAdjustment;
+use App\Modules\Banking\Actions\VoidTransfer;
+use App\Modules\Banking\AdjustmentDirection;
+use App\Modules\Banking\Models\BankAdjustment;
+use App\Modules\Banking\Models\MoneyTransfer;
+use App\Modules\Banking\Posting\BankAdjustmentRecorded;
+use App\Modules\Banking\Posting\TransferRecorded;
 use App\Modules\Fees\Actions\AddAdHocCharge;
 use App\Modules\Fees\Actions\ApplyAdvance;
 use App\Modules\Fees\Actions\ApproveAdjustmentRequest;
@@ -135,7 +144,10 @@ use Tests\Support\Pdf;
  * with tax deducted, by transfer, cheque or cash, a closed month posted on today) and a bill payment voided (a paid
  * bill's void is then a valid refusal until its payment is voided); E4 petty cash spent (up to a little above the voucher
  * limit, from a float the run funds once and never tops up, so over the limit and overdrawn are valid refusals; a
- * closed month posted on today) and a petty cash voucher voided.
+ * closed month posted on today) and a petty cash voucher voided; F1 money moved between the bank, cash on hand and the
+ * petty cash float (out of the float refused when it would take any day below nothing, as a voucher is), a transfer
+ * voided (a top-up already spent refused), a bank charge or interest (the default counter account or one chosen) and
+ * its void.
  */
 final class Operations
 {
@@ -154,6 +166,9 @@ final class Operations
     /** The accounts a bill's lines are charged to (E2a): expenses, and equipment (an asset, ruling 6). */
     private const array BILL_ACCOUNTS = ['5120', '5230', '5410', '1510'];
 
+    /** The accounts a bank adjustment may be made against when one is chosen (F1): neither money nor control. */
+    private const array COUNTER_ACCOUNTS = ['5490', '4290'];
+
     /** The tuition prices a schedule published later may set: cheaper or dearer than the template's (review M8). */
     private const array TUITION = [12_000, 14_000, 16_000];
 
@@ -163,9 +178,9 @@ final class Operations
     /**
      * Each module's share of the steps, out of 100 (review I6 d): a step first draws its module by these shares, then an
      * operation of that module by the operations' weights, so adding operations to one module never starves another
-     * (the fee operations were picked less often with each phase). Banking has no operations yet: its share is held
-     * back (a draw there takes no step), not handed to the others, so adding Banking's operations (F1) moves the other
-     * modules' draws no more than it must. The replay of the previous operation is the Ledger's (the books' own check).
+     * (the fee operations were picked less often with each phase). Banking's share was held back until its operations
+     * came (F1), so adding them moved the other modules' draws no more than it must. The replay of the previous
+     * operation is the Ledger's (the books' own check).
      */
     public const array SHARES = ['Fees' => 50, 'Ledger' => 15, 'Payables' => 20, 'Banking' => 15];
 
@@ -232,8 +247,12 @@ final class Operations
                 new Operation('spend petty cash', RecordPettyCashVoucher::class, 2, self::spendPettyCash(...)),
                 new Operation('void a petty cash voucher', VoidPettyCashVoucher::class, 1, self::voidPettyCash(...)),
             ],
-            // Banking's transfers and adjustments come with F1.
-            'Banking' => [],
+            'Banking' => [
+                new Operation('transfer money', RecordTransfer::class, 4, self::transfer(...)),
+                new Operation('void a transfer', VoidTransfer::class, 2, self::voidTransfer(...)),
+                new Operation('record a bank adjustment', RecordBankAdjustment::class, 3, self::bankAdjustment(...)),
+                new Operation('void a bank adjustment', VoidBankAdjustment::class, 1, self::voidBankAdjustment(...)),
+            ],
         ];
     }
 
@@ -1452,6 +1471,106 @@ final class Operations
             $run->counts['petty cash vouchers voided']++;
             $run->counts['petty cash voids reversed on today'] += $on === $voucher->entry_date->toDateString() ? 0 : 1;
         }, [self::PERIOD_CLOSED, 'voucher|payables.petty_cash.void.already_voided'], null);
+    }
+
+    /**
+     * Money moved by the accountant between two of the run's money accounts, the bank, cash on hand and the petty cash
+     * float (F1, P15), made up as the step is picked: up to Nu. 3,000, on a day of the run's months not after today. Out
+     * of the float is refused when it would take any day from its entry date on below nothing (the ruling over plan
+     * note M7); a day in a closed month is refused, or (a quarter of the time) posted on today's date instead, whose
+     * month closed too is the books' own refusal.
+     */
+    private static function transfer(MoneyProperty $run): Step
+    {
+        $accounts = [$run->bankAccountId, $run->cashAccountId, $run->pettyCashAccountId];
+        $from = $run->pick($accounts);
+        $to = $run->pick(array_values(array_diff($accounts, [$from])));
+        $amount = Money::chhetrum($run->rng->getInt(1, 3_000_00));
+        $on = min($run->date(), CalendarDay::of(app(SchoolClock::class)->today()));
+        $postToday = $run->rng->getInt(0, 3) === 0;
+        $id = (string) Str::uuid7();
+
+        return new Step('transfer money', "transfer of {$amount->format()} from {$from} to {$to}, {$on->toDateString()}".($postToday ? ', posted on today if closed' : ''),
+            function () use ($run, $id, $from, $to, $amount, $on, $postToday): void {
+                $run->signInAccountant();
+                $transfer = app(RecordTransfer::class)->handle($id, $from, $to, $on, $amount, null, 'Moved between accounts', $postToday);
+                $run->transfers[$transfer->id] = true;
+                $run->expectedJournals[TransferRecorded::SOURCE_TYPE." {$transfer->id} ".TransferRecorded::EVENT] = 1;
+                $run->counts['petty cash top-ups'] += $to === $run->pettyCashAccountId ? 1 : 0;
+                $run->counts['transfers out of petty cash'] += $from === $run->pettyCashAccountId ? 1 : 0;
+            },
+            [self::PERIOD_CLOSED, 'transferred_on|'.RecordTransfer::PERIOD_CLOSED, 'amount|banking.transfer.float_overdrawn'],
+            $postToday ? null : $run->monthOf($on));
+    }
+
+    /**
+     * One of the run's transfers voided by the principal (F1; D20: any day), with a reason: its P15 journal reversed under
+     * `voided`, on its entry date while that month is open, else today, checked here. A top-up the float has spent since
+     * is a valid refusal, and so is voided already and today's month closed when the transfer's is too.
+     */
+    private static function voidTransfer(MoneyProperty $run): ?Step
+    {
+        if ($run->transfers === []) {
+            return null;
+        }
+        $transferId = $run->pick(array_keys($run->transfers));
+
+        return new Step('void a transfer', "void transfer {$transferId}", function () use ($run, $transferId): void {
+            $run->signInPrincipal();
+            $transfer = MoneyTransfer::query()->findOrFail($transferId);
+            $expected = app(Periods::class)->isOpen($transfer->entry_date) ? $transfer->entry_date->toDateString() : app(SchoolClock::class)->today()->toDateString();
+            app(VoidTransfer::class)->handle($transfer, 'Entered twice');
+            $on = Journal::query()->where('source_type', TransferRecorded::SOURCE_TYPE)->where('source_id', $transferId)->where('source_event', VoidTransfer::EVENT)->sole()->entry_date->toDateString();
+            if ($on !== $expected) {
+                throw new LogicException("Transfer {$transferId}'s void was reversed on {$on}, not {$expected}.");
+            }
+            $run->expectedJournals[TransferRecorded::SOURCE_TYPE." {$transferId} ".VoidTransfer::EVENT] = 1;
+        }, [self::PERIOD_CLOSED, 'transfer|banking.transfer.void.already_voided', 'transfer|banking.transfer.void.float_overdrawn'], null);
+    }
+
+    /**
+     * A bank charge or bank interest the accountant records (F1, P16 and P17): up to Nu. 2,000 on the bank, on a day of
+     * the run's months not after today, against the default account of its direction or (a third of the time) one
+     * chosen. A day in a closed month is refused (an adjustment keeps the bank's date).
+     */
+    private static function bankAdjustment(MoneyProperty $run): Step
+    {
+        $direction = $run->pick(AdjustmentDirection::cases());
+        $counter = $run->rng->getInt(0, 2) === 0 ? $run->pick(self::COUNTER_ACCOUNTS) : null;
+        $amount = Money::chhetrum($run->rng->getInt(1, 2_000_00));
+        $on = min($run->date(), CalendarDay::of(app(SchoolClock::class)->today()));
+        $id = (string) Str::uuid7();
+
+        return new Step('record a bank adjustment', "{$direction->value} of {$amount->format()} against ".($counter ?? 'the default').", {$on->toDateString()}",
+            function () use ($run, $id, $direction, $counter, $amount, $on): void {
+                $run->signInAccountant();
+                $adjustment = app(RecordBankAdjustment::class)->handle($id, $run->bankAccountId, $on, $direction,
+                    $counter === null ? null : LedgerAccount::query()->where('code', $counter)->sole()->id, $amount, 'As the statement shows');
+                $run->bankAdjustments[$adjustment->id] = true;
+                $run->expectedJournals[BankAdjustmentRecorded::SOURCE_TYPE." {$adjustment->id} ".BankAdjustmentRecorded::EVENT] = 1;
+                $run->counts[$direction === AdjustmentDirection::MoneyOut ? 'bank charges' : 'bank interest']++;
+            },
+            [self::PERIOD_CLOSED, 'entry_date|'.RecordBankAdjustment::PERIOD_CLOSED],
+            $run->monthOf($on));
+    }
+
+    /**
+     * One of the run's bank adjustments voided by the principal (F1), with a reason: its journal reversed under `voided`
+     * (on its entry date while that month is open, else today). Voided already, and today's month closed when its is
+     * too, are valid refusals.
+     */
+    private static function voidBankAdjustment(MoneyProperty $run): ?Step
+    {
+        if ($run->bankAdjustments === []) {
+            return null;
+        }
+        $adjustmentId = $run->pick(array_keys($run->bankAdjustments));
+
+        return new Step('void a bank adjustment', "void bank adjustment {$adjustmentId}", function () use ($run, $adjustmentId): void {
+            $run->signInPrincipal();
+            app(VoidBankAdjustment::class)->handle(BankAdjustment::query()->findOrFail($adjustmentId), 'The bank refunded it');
+            $run->expectedJournals[BankAdjustmentRecorded::SOURCE_TYPE." {$adjustmentId} ".VoidBankAdjustment::EVENT] = 1;
+        }, [self::PERIOD_CLOSED, 'adjustment|banking.adjustment.void.already_voided'], null);
     }
 
     /** One of the run's bills waiting for the principal, or null when none waits. */

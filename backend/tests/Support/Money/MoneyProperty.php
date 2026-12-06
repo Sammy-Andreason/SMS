@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Support\Money;
 
+use App\Modules\Banking\Actions\SwitchBankingOn;
 use App\Modules\Fees\Actions\CreateFeeCalendar;
 use App\Modules\Fees\Actions\PublishSchedule;
 use App\Modules\Fees\Actions\ReverseAdjustment;
@@ -136,6 +137,12 @@ final class MoneyProperty
     /** @var array<string, true> the petty cash vouchers the run has recorded, by id (E4) */
     public array $pettyCashVouchers = [];
 
+    /** @var array<string, true> the transfers the run has recorded, by id (F1) */
+    public array $transfers = [];
+
+    /** @var array<string, true> the bank adjustments the run has recorded, by id (F1) */
+    public array $bankAdjustments = [];
+
     /** @var array<string, true> the charge adjustments the run has seen (concessions, cancellations, write-offs, reversals), by id */
     public array $adjustments = [];
 
@@ -198,6 +205,10 @@ final class MoneyProperty
         'petty cash vouchers posted on today' => 0,
         'petty cash vouchers voided' => 0,
         'petty cash voids reversed on today' => 0,
+        'petty cash top-ups' => 0,
+        'transfers out of petty cash' => 0,
+        'bank charges' => 0,
+        'bank interest' => 0,
     ];
 
     /** @var array<string, array<string, true>> schedule lines seen per enrolment, instalment and head (the split count) */
@@ -258,6 +269,7 @@ final class MoneyProperty
 
         $this->setUpFees();
         $this->setUpPayables();
+        $this->setUpBanking();
 
         // Mid-July in Thimphu: today is in the last month the operations use.
         Carbon::setTestNow(CarbonImmutable::parse('2027-07-15 09:00', 'Asia/Thimphu'));
@@ -306,9 +318,9 @@ final class MoneyProperty
 
     /**
      * Payables switched on (E2a), with two suppliers the bill operations pick from; worked in February, as the fees. The
-     * petty cash float (E4) holds FLOAT from the switch-over date: a manual journal from the bank (Banking's transfer is
-     * not built), never reversed by the run, since only vouchers are guarded against overdrawing it (M7) and the checker
-     * holds the float at or above nothing.
+     * petty cash float (E4) holds FLOAT from the switch-over date: a manual journal from the bank, never reversed by the
+     * run, since the checker holds the float at or above nothing and only what is guarded may spend from it (vouchers, and
+     * from F1 transfers out of it and the voids of top-ups, refused when they would overdraw it).
      */
     private function setUpPayables(): void
     {
@@ -323,6 +335,13 @@ final class MoneyProperty
         ], null);
         app(PostManualJournal::class)->handle($draft);
         $this->expectedJournals[PostManualJournal::SOURCE_TYPE." {$draft->id} ".PostManualJournal::EVENT] = 1;
+    }
+
+    /** Banking switched on (F1) by the accountant, in February as the rest, with the bank's details row. */
+    private function setUpBanking(): void
+    {
+        $this->signInAccountant();
+        app(SwitchBankingOn::class)->handle();
     }
 
     /** @return array{taken: int, done: int, refused: int, doneBy: array<string, int>, charges: int, counts: array<string, int>} */
@@ -463,6 +482,10 @@ final class MoneyProperty
             // The petty cash vouchers and counts (E4): a replayed voucher records nothing again, a replayed void voids nothing again.
             DB::select('select id, voucher_no, voided_at from petty_cash_vouchers order by id'),
             DB::select('select id from cash_counts order by id'),
+            // Banking (F1): a replayed transfer or adjustment records nothing again, a replayed void voids nothing again.
+            DB::select('select id, voided_at from money_transfers order by id'),
+            DB::select('select id, voided_at from bank_adjustments order by id'),
+            DB::select('select id from bank_accounts order by id'),
         ]));
     }
 

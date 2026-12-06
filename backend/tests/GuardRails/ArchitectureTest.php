@@ -863,6 +863,27 @@ it('catches Payables reaching past the ledger\'s contracts (canary)', function (
     ]);
 });
 
+it('Banking reaches only Platform and the ledger\'s contracts', function (): void {
+    // Its manifest declares the ledger alone, and nothing in it names another module but Ledger\Contracts (never Payables).
+    $banking = collect(ModuleRegistry::all())->firstOrFail(fn (ModuleManifest $manifest): bool => $manifest->key === 'banking');
+
+    expect($banking->dependsOn)->toBe(['ledger'])
+        ->and(ArchitectureRules::reachesOnlyLedgerContracts(SourceFile::cached(['app/Modules/Banking']), 'Banking'))->toBe([]);
+});
+
+it('catches Banking reaching past the ledger\'s contracts or into Payables (canary)', function (): void {
+    expect(ArchitectureRules::reachesOnlyLedgerContracts([
+        SourceFile::snippet('app/Modules/Banking/Actions/X.php', 'namespace App\Modules\Banking\Actions; use App\Modules\Ledger\Models\LedgerAccount; use App\Modules\Ledger\Contracts\Poster; use App\Modules\Banking\Models\MoneyTransfer; class X { function f() { return app(\'App\\Modules\\Payables\\Models\\PettyCashVoucher\'); } }'),
+        // The ledger's factory: a Banking factory may name it, nothing else of Banking may.
+        SourceFile::snippet('app/Modules/Banking/Database/Factories/YFactory.php', 'namespace App\Modules\Banking\Database\Factories; use App\Modules\Ledger\Database\Factories\LedgerAccountFactory; class YFactory { function f() { return LedgerAccountFactory::new(); } }'),
+        SourceFile::snippet('app/Modules/Banking/Livewire/Z.php', 'namespace App\Modules\Banking\Livewire; use App\Modules\Payables\Livewire\PettyCash\Index; class Z {}'),
+    ], 'Banking'))->toBe([
+        'app/Modules/Banking/Actions/X.php:1 uses [App\Modules\Ledger\Models\LedgerAccount]',
+        'app/Modules/Banking/Actions/X.php names [App\Modules\Payables\Models\PettyCashVoucher]',
+        'app/Modules/Banking/Livewire/Z.php:1 uses [App\Modules\Payables\Livewire\PettyCash\Index]',
+    ]);
+});
+
 it('keeps Platform from importing anything in Modules', function (): void {
     expect(ArchitectureRules::platformImportsModules(SourceFile::cached(['app/Platform'])))->toBe([]);
 });

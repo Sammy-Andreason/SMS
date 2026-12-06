@@ -1,0 +1,55 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Banking\BankingServiceProvider;
+use App\Modules\Banking\Support\BankingReady;
+use App\Modules\Banking\Support\BankingSourceLink;
+use App\Platform\Authorization\PermissionRegistry;
+
+// Banking (design 3.10; permissions and grants design 6.1, D33): the bank accounts' details, transfers between the
+// school's money accounts and bank adjustments (F1); statements, matching and reconciliation follow (F2 to F4). Reaches
+// the ledger only through Ledger\Contracts and imports no other module. Switched on by its start page (/banking/start)
+// once Books setup is complete and the bank charges and bank interest mappings resolve.
+return [
+    'key' => 'banking',
+    'tier' => 'feature',
+    'dependsOn' => ['ledger'],
+    'permissions' => [
+        'banking.account.manage' => 'permission.banking.account.manage',
+        'banking.transfer.create' => 'permission.banking.transfer.create',
+        'banking.transfer.void' => 'permission.banking.transfer.void',
+        'banking.statement.import' => 'permission.banking.statement.import',
+        'banking.reconcile' => 'permission.banking.reconcile',
+        'banking.report.view' => 'permission.banking.report.view',
+    ],
+    'roleGrants' => [
+        'accountant' => ['banking.account.manage', 'banking.transfer.create', 'banking.statement.import', 'banking.reconcile', 'banking.report.view'],
+        // The principal voids a transfer or an adjustment after the day it was recorded (D20, as a fee payment).
+        'principal' => ['banking.transfer.void', 'banking.report.view'],
+        'school_admin' => ['banking.report.view'],
+        'support' => ['banking.report.view'],
+        // Facilitator, librarian, parent and student: nothing (D33).
+    ],
+    'nav' => [
+        // The Banking group, as Payables': the start page (switch.startRoute, so it shows while Banking is off too),
+        // current on the bank accounts' pages; the start page links the rest once Banking is on.
+        ['route' => 'banking.start', 'labelKey' => 'banking.nav.banking', 'icon' => 'list', 'permission' => 'banking.account.manage', 'active' => ['banking.start', 'banking.accounts', 'banking.accounts.*']],
+        // The transfers and adjustments lists: whoever sees the books (the principal voids there after the day).
+        ['route' => 'banking.transfers', 'labelKey' => 'banking.nav.transfers', 'icon' => 'list', 'permission' => 'banking.report.view', 'active' => ['banking.transfers', 'banking.transfers.*', 'banking.adjustments', 'banking.adjustments.*']],
+    ],
+    'settings' => [
+        // D45: a statement line and a ledger line of the same amount are proposed as a match within this many days (F3a).
+        'banking.match.date_window_days' => ['type' => 'int', 'default' => 3, 'rules' => ['integer', 'between:0,31'], 'permission' => PermissionRegistry::SETTINGS_MONEY],
+    ],
+    'switch' => [
+        'requires' => ['ledger'],
+        // Switches Banking on the first time only (R2); after the school admin switches it off, only they switch back.
+        'setupPermission' => 'banking.account.manage',
+        'readiness' => BankingReady::class,
+        'startRoute' => 'banking.start',
+    ],
+    // A transfer's and an adjustment's journal links to its list, filtered to it (Ui\SourceLinks).
+    'sourceLinks' => [BankingSourceLink::class],
+    'provider' => BankingServiceProvider::class,
+];

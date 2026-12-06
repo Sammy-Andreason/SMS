@@ -4,6 +4,12 @@ declare(strict_types=1);
 
 namespace Tests\Support\Money;
 
+use App\Modules\Banking\Actions\VoidBankAdjustment;
+use App\Modules\Banking\Actions\VoidTransfer;
+use App\Modules\Banking\Models\BankAdjustment;
+use App\Modules\Banking\Models\MoneyTransfer;
+use App\Modules\Banking\Posting\BankAdjustmentRecorded;
+use App\Modules\Banking\Posting\TransferRecorded;
 use App\Modules\Fees\ChargeSource;
 use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeeHead;
@@ -47,8 +53,9 @@ use LogicException;
  * and event are the run's expected ones, and no other); 6 (no gap in journal numbers, the verifier's; nor in receipt,
  * opening credit and refund voucher numbers, FeeDocumentChecks); 7 (no journal posted into a month closed at the
  * time); 8 (a replay changes nothing) is MoneyProperty's. 4 (accounts payable per supplier equals what its bills owe:
- * Payables' own check, run by the verifier, E2b), and 5 for the bills, the bill payments (payablesProblems, E3) and the
- * petty cash vouchers (E4, with the floats never below nothing: Review Focus 8).
+ * Payables' own check, run by the verifier, E2b), and 5 for the bills, the bill payments (payablesProblems, E3), the
+ * petty cash vouchers (E4, with the floats never below nothing: Review Focus 8), and Banking's transfers and
+ * adjustments (bankingProblems, F1).
  */
 final class LedgerChecker
 {
@@ -77,7 +84,7 @@ final class LedgerChecker
             $problems[] = 'The journals per document and event are '.json_encode($posted).', not '.json_encode($expected).'.';
         }
 
-        return [...$problems, ...FeeDocumentChecks::problems(), ...self::chargeProblems(), ...self::openingProblems(), ...self::payablesProblems()];
+        return [...$problems, ...FeeDocumentChecks::problems(), ...self::chargeProblems(), ...self::openingProblems(), ...self::payablesProblems(), ...self::bankingProblems()];
     }
 
     /**
@@ -256,8 +263,9 @@ final class LedgerChecker
     /**
      * The petty cash vouchers against their journals (E4), read from the voucher rows: a voucher that stands has exactly
      * one `recorded` journal, a voided one that and its `voided` reversal; every `payables.petty_cash_voucher` journal has
-     * its voucher; and no live petty cash float ends any day below nothing, from the switch-over date on (only vouchers
-     * spend from the run's float, and the run never reverses its funding: M7, Review Focus 8; E4 fix I1).
+     * its voucher; and no live petty cash float ends any day below nothing, from the switch-over date on (what spends
+     * from the run's float is guarded: vouchers, and from F1 transfers out of it and voids of top-ups, under the float's
+     * balance lock; the run never reverses its funding: Review Focus 8; E4 fix I1; the F1 ruling over M7).
      *
      * @return list<string>
      */
@@ -286,6 +294,42 @@ final class LedgerChecker
             $lowest = app(AccountTotals::class)->dailyMovements($float->id, $switchOver)->lowest();
             if ($lowest->compare(Money::zero()) < 0) {
                 $problems[] = "The petty cash float {$float->code} ends a day at {$lowest->format()}, below nothing.";
+            }
+        }
+
+        return $problems;
+    }
+
+    /**
+     * Banking's transfers and adjustments against their journals (F1), read from their rows: one that stands has
+     * exactly one `recorded` journal, a voided one that and its `voided` reversal; and every `banking.transfer` and
+     * `banking.adjustment` journal has its document.
+     *
+     * @return list<string>
+     */
+    private static function bankingProblems(): array
+    {
+        $problems = [];
+        foreach ([
+            [TransferRecorded::SOURCE_TYPE, MoneyTransfer::query()->orderBy('id')->get(['id', 'voided_at'])->map(fn (MoneyTransfer $t): array => [$t->id, $t->voided_at !== null])->all(), VoidTransfer::EVENT],
+            [BankAdjustmentRecorded::SOURCE_TYPE, BankAdjustment::query()->orderBy('id')->get(['id', 'voided_at'])->map(fn (BankAdjustment $a): array => [$a->id, $a->voided_at !== null])->all(), VoidBankAdjustment::EVENT],
+        ] as [$type, $documents, $voidEvent]) {
+            $posted = app(SourceJournals::class)->counts($type);
+            $known = [];
+            foreach ($documents as [$id, $voided]) {
+                $known[$id] = true;
+                $expected = $voided ? ['recorded' => 1, $voidEvent => 1] : ['recorded' => 1];
+                $events = $posted[$id] ?? [];
+                ksort($events);
+                ksort($expected);
+                if ($events !== $expected) {
+                    $problems[] = "{$type} {$id} has the journals ".json_encode($events).', not '.json_encode($expected).'.';
+                }
+            }
+            foreach (array_keys($posted) as $id) {
+                if (! isset($known[$id])) {
+                    $problems[] = "A journal of {$type} {$id} has no document.";
+                }
             }
         }
 

@@ -29,9 +29,10 @@ use Livewire\Component;
  * month's vouchers with the balance after each (PettyCashReads::book(): the ledger's balance, other entries such as
  * top-ups shown as such; a voided voucher struck through and its money back on its own row), and the last count.
  *
- * "Top up" (plan M6): a top-up is a transfer in Banking, which Payables cannot reach. The link to Banking's transfer
- * form (TOP_UP_ROUTE, with the float and the amount) is shown once that route exists, the viewer may open it and
- * Banking is on; until then the page says a top-up needs Banking.
+ * "Top up" (plan M6, F1): a top-up is a transfer in Banking, which Payables cannot reach. The link to Banking's
+ * transfer form (TOP_UP_ROUTE by name, with the float as `to` and the amount) is shown when Banking is on and the viewer
+ * may open it (RouteAccess); with Banking on and a viewer who may not, the page says who records it; with Banking off,
+ * that a top-up needs Banking.
  *
  * Read by whoever holds payables.report.view (its route); Record a voucher and Count the cash are offered to the holder
  * of payables.pettycash.spend.
@@ -92,7 +93,7 @@ class Index extends Component
             'float' => $float->format(),
             'topUp' => $topUp->format(),
             'topUpUrl' => $topUp->isPositive() ? $this->topUpUrl($topUp) : null,
-            'topUpDue' => $topUp->isPositive(),
+            'topUpNote' => $topUp->isPositive() ? $this->topUpNote() : null,
             'opening' => $book === null ? null : $book['opening']->format(),
             'rows' => $book === null ? [] : array_map(fn (PettyCashBookRow $row): array => self::row($row, $school), $book['rows']),
             'lastCount' => $count === null || $counted === null ? null : [
@@ -134,14 +135,29 @@ class Index extends Component
         ];
     }
 
-    /** The link to Banking's transfer form with the float and $amount filled, once Banking offers one (plan M6); else null. */
+    /** The link to Banking's transfer form with the float and $amount filled, for a viewer who may open it (plan M6); else null. */
     private function topUpUrl(Money $amount): ?string
     {
-        if (! Route::has(self::TOP_UP_ROUTE) || ! app(RouteAccess::class)->mayOpen(self::TOP_UP_ROUTE) || ! app(SchoolModules::class)->isOn('banking')) {
+        if (! self::bankingOn() || ! app(RouteAccess::class)->mayOpen(self::TOP_UP_ROUTE)) {
             return null;
         }
 
         return route(self::TOP_UP_ROUTE, ['school' => app(CurrentSchool::class)->require(), 'to' => $this->account, 'amount' => $amount->formatShort()]);
+    }
+
+    /**
+     * What the page says of a top-up that is due when it offers no link: who records it, with Banking on; that it needs
+     * Banking, with Banking off.
+     */
+    private function topUpNote(): string
+    {
+        return (string) __(self::bankingOn() ? 'payables.petty_cash.top_up_ask' : 'payables.petty_cash.top_up_needs_banking');
+    }
+
+    /** Whether Banking is on here and offers its transfer form. */
+    private static function bankingOn(): bool
+    {
+        return Route::has(self::TOP_UP_ROUTE) && app(SchoolModules::class)->isOn('banking');
     }
 
     /**

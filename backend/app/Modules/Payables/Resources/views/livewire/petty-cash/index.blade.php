@@ -1,7 +1,7 @@
 {{--
     The petty cash float (PettyCash\Index): the float chosen ($accounts) and the month ($months); its balance now
     ($balance), the float level ($float) and what a top-up would be ($topUp; "Top up" links to Banking's transfer form
-    when $topUpUrl is given, else, when a top-up is due ($topUpDue), a note that a top-up needs Banking); the last count ($lastCount); the month's book
+    when $topUpUrl is given, else, when a top-up is due, $topUpNote: who records it, or that it needs Banking); the last count ($lastCount); the month's book
     ($rows from $opening: each voucher with the balance after it, a voided one struck through, its money back and other
     entries on rows of their own); Record a voucher and Count the cash ($voucherUrl, $countUrl) for the accountant.
 --}}
@@ -34,8 +34,8 @@
             </dl>
             @if ($topUpUrl !== null)
                 <div><a href="{{ $topUpUrl }}" class="ui-btn">{{ __('payables.petty_cash.top_up') }}</a></div>
-            @elseif ($topUpDue)
-                <p class="ui-note m-0">{{ __('payables.petty_cash.top_up_needs_banking') }}</p>
+            @elseif ($topUpNote !== null)
+                <p class="ui-note m-0">{{ $topUpNote }}</p>
             @endif
             @if ($lastCount !== null)
                 <p @class(['ui-note m-0', 'ui-note-good' => $lastCount['agrees'], 'ui-note-warn' => ! $lastCount['agrees']])>
