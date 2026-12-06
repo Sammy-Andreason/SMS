@@ -158,6 +158,11 @@ it('a switch-over month closed while the bill is being recorded gives the openin
             return $this->real->lockOpenOrToday($date, $postToday, $dateField, $closedKey, $missingKey);
         }
 
+        public function lockReversalDay(CarbonImmutable $original): CarbonImmutable
+        {
+            return $this->real->lockReversalDay($original);
+        }
+
         public function reversalDay(CarbonImmutable $original): CarbonImmutable
         {
             return $this->real->reversalDay($original);

@@ -7,6 +7,7 @@ namespace App\Modules\Payables\Models;
 use App\Modules\Payables\Database\Factories\PettyCashVoucherFactory;
 use App\Platform\Database\Classified;
 use App\Platform\Database\DataClass;
+use App\Platform\Database\VoidColumns;
 use App\Platform\Files\Models\StoredFile;
 use App\Platform\Identity\Models\User;
 use App\Platform\Money\Money;
@@ -56,7 +57,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 class PettyCashVoucher extends Model
 {
     /** @use HasFactory<PettyCashVoucherFactory> */
-    use BelongsToSchool, HasFactory;
+    use BelongsToSchool, HasFactory, VoidColumns;
 
     protected $table = 'petty_cash_vouchers';
 

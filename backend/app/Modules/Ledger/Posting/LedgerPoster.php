@@ -26,9 +26,9 @@ use App\Platform\Database\Transactions;
 use App\Platform\Database\Violation;
 use App\Platform\Money\Money;
 use App\Platform\Numbering\Numbering;
-use App\Platform\Tenancy\SchoolClock;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\QueryException;
+use LogicException;
 
 /**
  * The Poster (ARCHITECTURE 4.3, design 5.1). Every refusal, and the look for a journal already posted for the
@@ -51,7 +51,6 @@ final readonly class LedgerPoster implements Poster
         private ChartAccounts $chart,
         private Periods $periods,
         private Numbering $numbering,
-        private SchoolClock $clock,
         private BooksSetup $books,
     ) {}
 
@@ -82,7 +81,7 @@ final readonly class LedgerPoster implements Poster
             return $reversal->source_event === $sourceEvent ? self::ref($reversal) : throw new PostingRefused('ledger.already_reversed');
         }
 
-        $entryDate ??= $this->periods->isOpen($original->entry_date) ? $original->entry_date : $this->clock->today();
+        $entryDate ??= $this->periods->lockReversalDay($original->entry_date);
         if ($entryDate->toDateString() < $original->entry_date->toDateString()) {
             throw new PostingRefused('ledger.reversal.before_original', 'entry_date');
         }
@@ -125,6 +124,16 @@ final readonly class LedgerPoster implements Poster
         }
 
         return $this->write($request, JournalKind::Manual, null, 'LedgerPoster::postManual()');
+    }
+
+    public function reverseSource(string $sourceType, string $sourceId, string $sourceEvent, string $reason, string $voidEvent): JournalRef
+    {
+        Transactions::requireTransaction('Poster::reverseSource()');
+
+        $journal = self::journalFor($sourceType, $sourceId, $sourceEvent)
+            ?? throw new LogicException("The journal of {$sourceType} {$sourceId} {$sourceEvent} is missing.");
+
+        return $this->reverse(self::ref($journal), null, $reason, $voidEvent);
     }
 
     private static function journalFor(string $sourceType, string $sourceId, string $sourceEvent): ?Journal

@@ -473,6 +473,11 @@ it('says locked, not stopped, when the month is closed between the commit\'s che
             return $this->periods->lockOpenOrToday($date, $postToday, $dateField, $closedKey, $missingKey);
         }
 
+        public function lockReversalDay(CarbonImmutable $original): CarbonImmutable
+        {
+            return $this->periods->lockReversalDay($original);
+        }
+
         public function reversalDay(CarbonImmutable $original): CarbonImmutable
         {
             return $this->periods->reversalDay($original);

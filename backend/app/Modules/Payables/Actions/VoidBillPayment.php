@@ -4,9 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Payables\Actions;
 
-use App\Modules\Ledger\Contracts\Periods;
 use App\Modules\Ledger\Contracts\Poster;
-use App\Modules\Ledger\Contracts\SourceJournals;
 use App\Modules\Payables\Actions\Concerns\LocksBills;
 use App\Modules\Payables\Models\BillPayment;
 use App\Modules\Payables\Models\BillPaymentAllocation;
@@ -20,7 +18,6 @@ use App\Platform\Database\Transactions;
 use App\Platform\Http\FieldError;
 use App\Platform\Http\FieldInput;
 use App\Platform\Tenancy\CurrentSchool;
-use LogicException;
 
 /**
  * Voids a payment to a supplier (design 3.14, 5.2; plan E3, A4; D20, ruling 4: as a fee payment), with a reason, in one
@@ -51,7 +48,7 @@ final readonly class VoidBillPayment
     /** The source event of a void's reversal. */
     public const string EVENT = 'voided';
 
-    public function __construct(private CurrentSchool $current, private SameDayRule $sameDay, private Periods $periods, private Poster $poster, private SourceJournals $journals, private AuditWriter $audit) {}
+    public function __construct(private CurrentSchool $current, private SameDayRule $sameDay, private Poster $poster, private AuditWriter $audit) {}
 
     /**
      * Whether the signed-in user may void $payment now (D20), and it still stands: the payment's page asks this before it
@@ -82,13 +79,9 @@ final readonly class VoidBillPayment
                 throw new FieldError('payment', 'payables.payment.void.supplier_archived');
             }
 
-            $journal = $this->journals->journal(BillPaymentRecorded::SOURCE_TYPE, $locked->id, BillPaymentRecorded::EVENT)
-                ?? throw new LogicException("The journal of payables.bill_payment {$locked->id} recorded is missing.");
-            $on = $this->periods->reversalDay($journal->entryDate);
-            $this->periods->lockOpen($on);
-            $this->poster->reverse($journal, $on, $reason, self::EVENT);
+            $on = $this->poster->reverseSource(BillPaymentRecorded::SOURCE_TYPE, $locked->id, BillPaymentRecorded::EVENT, $reason, self::EVENT)->entryDate;
 
-            $locked->forceFill(['voided_at' => now(), 'voided_by_user_id' => $userId, 'void_reason' => $reason])->save();
+            $locked->markVoided($userId, $reason)->save();
             $this->audit->record(self::AUDIT, $locked, after: [
                 'voucher_no' => $locked->voucher_no, 'amount' => $locked->amount->chhetrum, 'withheld_amount' => $locked->withheld_amount->chhetrum, 'reversed_on' => $on->toDateString(),
             ], reason: $reason);

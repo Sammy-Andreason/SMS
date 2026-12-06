@@ -65,6 +65,32 @@ final readonly class LedgerPeriods implements Periods
         }
     }
 
+    public function lockReversalDay(CarbonImmutable $original): CarbonImmutable
+    {
+        $day = CarbonImmutable::parse($original->toDateString(), 'UTC');
+        // A month already closed is not tried: today's is the only month locked, so a caller locking several in date
+        // order (VoidPayment) never holds a later month before an earlier one.
+        if (! $this->isOpen($day)) {
+            $this->lockOpen($this->today());
+
+            return $this->today();
+        }
+
+        try {
+            $this->lockOpen($day);
+
+            return $day;
+        } catch (PostingRefused $refused) {
+            if ($refused->noMonth) {
+                throw $refused;
+            }
+            $today = $this->today();
+            $this->lockOpen($today);
+
+            return $today;
+        }
+    }
+
     public function reversalDay(CarbonImmutable $original): CarbonImmutable
     {
         $day = CarbonImmutable::parse($original->toDateString(), 'UTC');

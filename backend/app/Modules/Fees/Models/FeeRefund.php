@@ -15,6 +15,7 @@ use App\Platform\Approvals\ApprovalRule;
 use App\Platform\Audit\Auditable;
 use App\Platform\Database\Classified;
 use App\Platform\Database\DataClass;
+use App\Platform\Database\VoidColumns;
 use App\Platform\Identity\Models\User;
 use App\Platform\Money\Money;
 use App\Platform\Money\MoneyCast;
@@ -64,7 +65,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 class FeeRefund extends Model implements Approvable
 {
     /** @use HasFactory<FeeRefundFactory> */
-    use Auditable, BelongsToSchool, HasFactory;
+    use Auditable, BelongsToSchool, HasFactory, VoidColumns;
 
     protected $table = 'fee_refunds';
 

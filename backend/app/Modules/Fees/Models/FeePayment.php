@@ -8,6 +8,7 @@ use App\Modules\Fees\Database\Factories\FeePaymentFactory;
 use App\Modules\Fees\PaymentMethod;
 use App\Platform\Database\Classified;
 use App\Platform\Database\DataClass;
+use App\Platform\Database\VoidColumns;
 use App\Platform\Identity\Models\User;
 use App\Platform\Money\Money;
 use App\Platform\Money\MoneyCast;
@@ -59,7 +60,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class FeePayment extends Model
 {
     /** @use HasFactory<FeePaymentFactory> */
-    use BelongsToSchool, HasFactory;
+    use BelongsToSchool, HasFactory, VoidColumns;
 
     protected $table = 'fee_payments';
 

@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Payables\Actions\Input\CheckedPettyCashVoucher;
+use App\Modules\Payables\Actions\VoidPettyCashVoucher;
 use App\Modules\Payables\Models\PettyCashVoucher;
 use App\Modules\Payables\Queries\PayablesLocks;
+use App\Platform\Authorization\Role;
 use App\Platform\Money\Money;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Carbon;
@@ -92,5 +94,33 @@ it('a double submit whose first copy commits while the second inserts records on
             ->and($voucher->voucher_no)->toBe('PC-RACE-1')
             ->and(PettyCashVoucher::query()->count())->toBe(1)
             ->and(DB::table('journals')->where('source_type', 'payables.petty_cash_voucher')->count())->toBe(0);
+    });
+});
+
+it('a close that commits between a void\'s start and its lock gives a reversal dated today, never a refusal (review I3)', function (): void {
+    Carbon::setTestNow('2026-11-20 10:00:00');
+    BillRace::run(function (BillRace $r): void {
+        PettyCash::fund(1_000);
+        $voucher = PettyCash::spend(400, '2026-11-20');
+        Carbon::setTestNow('2026-12-15 10:00:00');
+        $november = FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole()->id;
+
+        // The accountant closes November as the void begins: the month held FOR UPDATE, then closed, held a second.
+        $holder = RaceHolder::start('payables_void_month_closed_holder', <<<'PHP'
+            $pdo->prepare('select id from fiscal_periods where id = ? for update')->execute([$c['period']]);
+            $pdo->prepare("update fiscal_periods set status = 'closed', closed_at = now(), closed_by_user_id = ?, updated_at = now() where id = ?")
+                ->execute([$c['user'], $c['period']]);
+            echo 'closed';
+            PHP, ['school' => $r->school->id, 'period' => $november, 'user' => $r->accountant->id]);
+
+        BillRace::actAs($r->principal, Role::Principal);
+        $started = microtime(true);
+        $voided = app(VoidPettyCashVoucher::class)->handle($voucher, 'Entered twice');
+        $waited = microtime(true) - $started;
+
+        expect($holder->output())->toBe('closed')
+            ->and($waited)->toBeGreaterThan(0.5)
+            ->and($voided->voided_at)->not->toBeNull()
+            ->and(DB::table('journals')->where('source_type', 'payables.petty_cash_voucher')->where('source_id', $voucher->id)->where('source_event', VoidPettyCashVoucher::EVENT)->value('entry_date'))->toBe('2026-12-15');
     });
 });

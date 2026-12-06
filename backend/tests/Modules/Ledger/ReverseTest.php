@@ -14,7 +14,9 @@ use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\Models\Journal;
 use App\Modules\Ledger\Models\JournalLine;
 use App\Platform\Authorization\Role;
+use App\Platform\Database\NotInTransaction;
 use App\Platform\Tenancy\Models\School;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Tests\Support\ActsInSchool;
 use Tests\Support\Postings;
@@ -191,4 +193,26 @@ it('decides whether a reversal may be reversed, and lets an opening journal\'s r
             ['3900', 0, 500_000, null, null, null],
             ['3100', 500_000, 0, null, null, null],
         ]);
+});
+
+it('reverses the journal of a source key in one call, on the reversal day the month lock holds (review I3)', function (): void {
+    reverseBooks();
+    $sourceId = (string) Str::uuid7();
+    $original = Postings::post(Postings::charge((string) Str::uuid7(), 100, '2027-01-20', $sourceId));
+    $poster = app(Poster::class);
+
+    expect(fn () => $poster->reverseSource('tests.source', $sourceId, 'recorded', 'Entered twice', 'voided'))->toThrow(NotInTransaction::class, 'Poster::reverseSource()')
+        ->and(fn () => DB::transaction(fn () => $poster->reverseSource('tests.source', (string) Str::uuid7(), 'recorded', 'Entered twice', 'voided')))->toThrow(LogicException::class, 'is missing');
+
+    // January open: on the original's day; closed: on today.
+    http()->travelTo('2027-03-10 12:00:00');
+    expect(DB::transaction(fn () => $poster->reverseSource('tests.source', $sourceId, 'recorded', 'Entered twice', 'voided'))->entryDate->toDateString())->toBe('2027-01-20');
+
+    $later = (string) Str::uuid7();
+    Postings::post(Postings::charge((string) Str::uuid7(), 100, '2027-01-21', $later));
+    app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2027-01-01')->firstOrFail());
+    $reversal = DB::transaction(fn () => $poster->reverseSource('tests.source', $later, 'recorded', 'Entered twice', 'voided'));
+    expect($reversal->entryDate->toDateString())->toBe('2027-03-10')
+        ->and(app(SourceJournals::class)->journal('tests.source', $later, 'voided'))->toEqual($reversal)
+        ->and($original->entryDate->toDateString())->toBe('2027-01-20');
 });

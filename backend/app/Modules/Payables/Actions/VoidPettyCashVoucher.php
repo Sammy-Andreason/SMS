@@ -6,7 +6,6 @@ namespace App\Modules\Payables\Actions;
 
 use App\Modules\Ledger\Contracts\Periods;
 use App\Modules\Ledger\Contracts\Poster;
-use App\Modules\Ledger\Contracts\SourceJournals;
 use App\Modules\Payables\Models\PettyCashVoucher;
 use App\Modules\Payables\PayablesPermission;
 use App\Modules\Payables\Posting\PettyCashSpent;
@@ -17,7 +16,6 @@ use App\Platform\Database\Transactions;
 use App\Platform\Http\FieldError;
 use App\Platform\Http\FieldInput;
 use App\Platform\Tenancy\CurrentSchool;
-use LogicException;
 
 /**
  * Voids a petty cash voucher (design 3.14, 5.2; plan E4, A4; D20, as a fee payment and a bill payment), with a reason,
@@ -33,7 +31,8 @@ use LogicException;
  * A void puts money back, so it is never refused for the float's balance and takes no petty cash lock (a voucher
  * racing it reads the balance before the money came back, which is only ever too careful). Locks (the payables lock
  * order, Concerns\LocksBills): the voucher FOR UPDATE (step 4), the reversal's month (step 6), then the Poster's. The
- * reversal is dated by the rule (Periods::reversalDay(): the original's entry date while its month is open, else today).
+ * reversal is dated by Poster::reverseSource() (Periods::lockReversalDay(): the original's entry date while its month is
+ * open when the lock is taken, else today).
  */
 final readonly class VoidPettyCashVoucher
 {
@@ -42,7 +41,7 @@ final readonly class VoidPettyCashVoucher
     /** The source event of a void's reversal. */
     public const string EVENT = PettyCashSpent::VOID_EVENT;
 
-    public function __construct(private CurrentSchool $current, private SameDayRule $sameDay, private Periods $periods, private Poster $poster, private SourceJournals $journals, private AuditWriter $audit) {}
+    public function __construct(private CurrentSchool $current, private SameDayRule $sameDay, private Poster $poster, private AuditWriter $audit) {}
 
     /** Whether the signed-in user may void $voucher now (D20), and it still stands: the pages ask this before offering Void. */
     public function allows(PettyCashVoucher $voucher): bool
@@ -62,13 +61,9 @@ final readonly class VoidPettyCashVoucher
                 throw new FieldError('voucher', 'payables.petty_cash.void.already_voided');
             }
 
-            $journal = $this->journals->journal(PettyCashSpent::SOURCE_TYPE, $locked->id, PettyCashSpent::EVENT)
-                ?? throw new LogicException("The journal of payables.petty_cash_voucher {$locked->id} recorded is missing.");
-            $on = $this->periods->reversalDay($journal->entryDate);
-            $this->periods->lockOpen($on);
-            $this->poster->reverse($journal, $on, $reason, self::EVENT);
+            $on = $this->poster->reverseSource(PettyCashSpent::SOURCE_TYPE, $locked->id, PettyCashSpent::EVENT, $reason, self::EVENT)->entryDate;
 
-            $locked->forceFill(['voided_at' => now(), 'voided_by_user_id' => $userId, 'void_reason' => $reason])->save();
+            $locked->markVoided($userId, $reason)->save();
             $this->audit->record(self::AUDIT, $locked, after: [
                 'voucher_no' => $locked->voucher_no, 'amount' => $locked->amount->chhetrum, 'reversed_on' => $on->toDateString(),
             ], reason: $reason);

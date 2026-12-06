@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Modules\Payables\Actions;
 
-use App\Modules\Ledger\Contracts\JournalRef;
 use App\Modules\Ledger\Contracts\Periods;
 use App\Modules\Ledger\Contracts\Poster;
 use App\Modules\Ledger\Contracts\SourceJournals;
@@ -41,7 +40,7 @@ use LogicException;
  * one UPDATE (`void_complete`); Auditable writes `payables.bill.voided` with the reason.
  *
  * Locks (plan lock order, Concerns\LocksBills): the supplier FOR UPDATE (so no payment of theirs is recorded or voided
- * meanwhile), the bill FOR UPDATE, the reversal's month, then the Poster's.
+ * meanwhile), the bill FOR UPDATE, then the Poster's (the reversal's month, held by Poster::reverseSource()).
  */
 final readonly class VoidBill
 {
@@ -68,7 +67,7 @@ final readonly class VoidBill
             return false;
         }
 
-        return ! $reverses || $this->periods->isOpen($this->reversal($bill)[1]);
+        return ! $reverses || $this->periods->isOpen($this->reversalDay($bill));
     }
 
     public function handle(Bill $bill, ?string $reason): Bill
@@ -80,17 +79,10 @@ final readonly class VoidBill
         return Transactions::run(function () use ($bill, $access, $reason): Bill {
             $locked = self::lockBill($bill);
             if (self::decide($locked, $access)) {
-                [$journal, $on] = $this->reversal($locked);
-                $this->periods->lockOpen($on);
-                $this->poster->reverse($journal, $on, $reason, self::EVENT);
+                $this->poster->reverseSource(BillApproved::SOURCE_TYPE, $locked->id, BillApproved::EVENT, $reason, self::EVENT);
             }
 
-            $locked->forceFill([
-                'status' => BillStatus::Void,
-                'voided_at' => now(),
-                'voided_by_user_id' => $access->userId,
-                'void_reason' => $reason,
-            ])->withAuditReason($reason)->save();
+            $locked->markVoided($access->userId, $reason)->forceFill(['status' => BillStatus::Void])->withAuditReason($reason)->save();
             self::sync($bill, $locked);
 
             return $locked;
@@ -138,16 +130,14 @@ final readonly class VoidBill
     }
 
     /**
-     * $bill's approval journal and the day its reversal lands: the journal's day while its month is open, else the
-     * school's today (design 3.14).
-     *
-     * @return array{JournalRef, CarbonImmutable}
+     * The day $bill's reversal would land if voided now (a plain read, for the page's question): its journal's day while
+     * that month is open, else the school's today (design 3.14). handle() leaves the day to Poster::reverseSource().
      */
-    private function reversal(Bill $bill): array
+    private function reversalDay(Bill $bill): CarbonImmutable
     {
         $journal = $this->journals->journal(BillApproved::SOURCE_TYPE, $bill->id, BillApproved::EVENT)
             ?? throw new LogicException("The journal of payables.bill {$bill->id} approved is missing.");
 
-        return [$journal, $this->periods->reversalDay($journal->entryDate)];
+        return $this->periods->reversalDay($journal->entryDate);
     }
 }

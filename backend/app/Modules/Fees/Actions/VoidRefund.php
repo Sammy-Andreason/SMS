@@ -9,22 +9,19 @@ use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Models\FeeRefund;
 use App\Modules\Fees\Posting\RefundPaid;
 use App\Modules\Fees\RefundStatus;
-use App\Modules\Ledger\Contracts\Periods;
 use App\Modules\Ledger\Contracts\Poster;
-use App\Modules\Ledger\Contracts\SourceJournals;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Database\Transactions;
 use App\Platform\Http\FieldError;
 use App\Platform\Http\FieldInput;
 use App\Platform\Tenancy\CurrentSchool;
-use LogicException;
 
 /**
  * Voids a refund (design 3.14, 6.4), with a reason, in one transaction: one waiting or approved is withdrawn (nothing
- * had posted), and one paid has its journal (P10, `fees.refund`, its id, `paid`, found with SourceJournals::journal()) reversed
- * under `voided`, landing on the day it was paid while that month is open, else today (design 3.14). Its part of the
- * line is the student's advance again. The void columns and the status go in one UPDATE (`void_complete`); the voucher
- * number is kept. fees.refund.request (the accountant's, decision C10b: the one who marks it paid corrects it; a new
+ * had posted), and one paid has its journal (P10, `fees.refund`, its id, `paid`) reversed under `voided` by
+ * Poster::reverseSource(), landing on the day it was paid while that month is open when the lock is taken, else today
+ * (design 3.14). Its part of the line is the student's advance again. The void columns and the status go in one UPDATE
+ * (`void_complete`); the voucher number is kept. fees.refund.request (the accountant's, decision C10b: the one who marks it paid corrects it; a new
  * refund of the advance returned needs the principal again). Auditable writes `fees.refund.voided` with the reason.
  *
  * Refused: a blank reason (`reason`, `fees.refund.void.reason_required`), a refund voided already (`refund`,
@@ -39,7 +36,7 @@ final readonly class VoidRefund
     /** The source event of a paid refund's reversal. */
     public const string EVENT = 'voided';
 
-    public function __construct(private CurrentSchool $current, private Periods $periods, private Poster $poster, private SourceJournals $journals) {}
+    public function __construct(private CurrentSchool $current, private Poster $poster) {}
 
     public function handle(FeeRefund $refund, string $reason): void
     {
@@ -57,21 +54,11 @@ final readonly class VoidRefund
                 throw $refused;
             }
             if ($locked->status === RefundStatus::Paid) {
-                $this->reverse($locked, $reason);
+                $this->poster->reverseSource(RefundPaid::SOURCE_TYPE, $locked->id, RefundPaid::EVENT, $reason, self::EVENT);
             }
 
-            $locked->forceFill(['status' => RefundStatus::Void, 'voided_at' => now(), 'voided_by_user_id' => $userId, 'void_reason' => $reason])
-                ->withAuditReason($reason)->save();
+            $locked->markVoided($userId, $reason)->forceFill(['status' => RefundStatus::Void])->withAuditReason($reason)->save();
             self::syncFrom($refund, $locked);
         });
-    }
-
-    private function reverse(FeeRefund $locked, string $reason): void
-    {
-        $journal = $this->journals->journal(RefundPaid::SOURCE_TYPE, $locked->id, RefundPaid::EVENT)
-            ?? throw new LogicException("The journal of fees.refund {$locked->id} paid is missing.");
-        $on = $this->periods->reversalDay($journal->entryDate);
-        $this->periods->lockOpen($on);
-        $this->poster->reverse($journal, $on, $reason, self::EVENT);
     }
 }

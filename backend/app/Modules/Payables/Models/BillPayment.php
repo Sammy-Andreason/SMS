@@ -8,6 +8,7 @@ use App\Modules\Payables\Database\Factories\BillPaymentFactory;
 use App\Modules\Payables\PayMethod;
 use App\Platform\Database\Classified;
 use App\Platform\Database\DataClass;
+use App\Platform\Database\VoidColumns;
 use App\Platform\Files\Models\StoredFile;
 use App\Platform\Identity\Models\User;
 use App\Platform\Money\Money;
@@ -65,7 +66,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class BillPayment extends Model
 {
     /** @use HasFactory<BillPaymentFactory> */
-    use BelongsToSchool, HasFactory;
+    use BelongsToSchool, HasFactory, VoidColumns;
 
     protected $table = 'bill_payments';
 

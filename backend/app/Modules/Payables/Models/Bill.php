@@ -13,6 +13,7 @@ use App\Platform\Approvals\ApprovalRule;
 use App\Platform\Audit\Auditable;
 use App\Platform\Database\Classified;
 use App\Platform\Database\DataClass;
+use App\Platform\Database\VoidColumns;
 use App\Platform\Files\Models\StoredFile;
 use App\Platform\Identity\Models\User;
 use App\Platform\Money\Money;
@@ -71,7 +72,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class Bill extends Model implements Approvable
 {
     /** @use HasFactory<BillFactory> */
-    use Auditable, BelongsToSchool, HasFactory;
+    use Auditable, BelongsToSchool, HasFactory, VoidColumns;
 
     /** D40: above this the principal decides; at or below it a bill is approved when it is submitted. */
     public const string APPROVAL_LIMIT_SETTING = 'payables.bill.approval_limit';

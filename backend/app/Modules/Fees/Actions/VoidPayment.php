@@ -114,7 +114,7 @@ final readonly class VoidPayment
                 $this->poster->reverse($reversal['journal'], $reversal['on'], $reason, self::EVENT);
             }
 
-            $locked->forceFill(['voided_at' => now(), 'voided_by_user_id' => $userId, 'void_reason' => $reason])->save();
+            $locked->markVoided($userId, $reason)->save();
             $this->audit->record(self::AUDIT, $locked, after: [
                 'receipt_no' => $locked->receipt_no, 'amount' => $locked->amount->chhetrum, 'released' => $inForce->count(), 'reversed' => count($reversals),
             ], reason: $reason);
@@ -134,11 +134,11 @@ final readonly class VoidPayment
      * payment's own (P6, its allocations at receipt), each later P8 of its lines and each P9 of a release made while
      * it stood; read under the locks, before the void's own releases exist, in one read per kind (SourceJournals::journals).
      *
-     * A reversal lands on the original's date while its month is open, else on today (design 3.14,
-     * Periods::reversalDay()). Each landing
-     * month is then locked open in date order, today's last (today is never before an original), before any journal
-     * number (step 7 before step 8; months always in date order, carry C7b N2). A month that closes between the
-     * question and the lock is the ledger's refusal, as is today's month closed.
+     * A reversal lands on the original's date while its month is open, else on today (design 3.14). The landing months
+     * are locked in date order, today's last (today is never before an original), before any journal number (step 7
+     * before step 8; carry C7b N2), each through Periods::lockReversalDay(), so a month that closes between the
+     * question and the lock sends its reversal to today rather than refusing the void (review I3). Today's month closed
+     * is the ledger's refusal.
      *
      * @param  Collection<int, FeeAllocation>  $allocations  every allocation of the payment's lines
      * @return list<array{journal: JournalRef, on: CarbonImmutable, allocations: list<string>}>
@@ -158,18 +158,32 @@ final readonly class VoidPayment
             $found[] = [$p9[$release->id] ?? self::missing(AllocationReleased::EVENT, $release->id), []];
         }
 
+        // The months are locked in the order of the days the reversals would land on (Periods::reversalDay, a plain
+        // read), so they are taken in date order; each lock then holds that day or, for a month closed meanwhile,
+        // today's (Periods::lockReversalDay, review I3), and the reversals post in the order of the days held.
         $reversals = [];
         foreach ($found as [$journal, $made]) {
             $reversals[] = ['journal' => $journal, 'on' => $this->periods->reversalDay($journal->entryDate), 'allocations' => $made];
         }
-        usort($reversals, fn (array $a, array $b): int => [$a['on']->toDateString(), $a['journal']->entryDate->toDateString(), $a['journal']->journalNo]
-            <=> [$b['on']->toDateString(), $b['journal']->entryDate->toDateString(), $b['journal']->journalNo]);
-
-        foreach (array_unique(array_map(fn (array $reversal): string => $reversal['on']->toDateString(), $reversals)) as $day) {
-            $this->periods->lockOpen(CarbonImmutable::parse($day));
+        usort($reversals, self::byDay(...));
+        foreach ($reversals as $i => $reversal) {
+            $reversals[$i]['on'] = $this->periods->lockReversalDay($reversal['journal']->entryDate);
         }
+        usort($reversals, self::byDay(...));
 
         return $reversals;
+    }
+
+    /**
+     * The order reversals post in: by the day each lands on, then the original's date, then its number.
+     *
+     * @param  array{journal: JournalRef, on: CarbonImmutable, allocations: list<string>}  $a
+     * @param  array{journal: JournalRef, on: CarbonImmutable, allocations: list<string>}  $b
+     */
+    private static function byDay(array $a, array $b): int
+    {
+        return [$a['on']->toDateString(), $a['journal']->entryDate->toDateString(), $a['journal']->journalNo]
+            <=> [$b['on']->toDateString(), $b['journal']->entryDate->toDateString(), $b['journal']->journalNo];
     }
 
     /**
