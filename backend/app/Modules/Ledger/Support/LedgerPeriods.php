@@ -5,14 +5,18 @@ declare(strict_types=1);
 namespace App\Modules\Ledger\Support;
 
 use App\Modules\Ledger\Contracts\Periods;
+use App\Modules\Ledger\Contracts\PostingRefused;
 use App\Modules\Ledger\Models\FiscalYear;
 use App\Modules\Ledger\PeriodStatus;
 use App\Modules\Ledger\Queries\PeriodQueries;
+use App\Platform\Tenancy\SchoolClock;
 use Carbon\CarbonImmutable;
 
 /** Periods over the current school's fiscal_periods and fiscal_years. */
 final readonly class LedgerPeriods implements Periods
 {
+    public function __construct(private SchoolClock $clock) {}
+
     public function isOpen(CarbonImmutable $date): bool
     {
         return PeriodQueries::periodOn($date)?->status === PeriodStatus::Open;
@@ -38,5 +42,39 @@ final readonly class LedgerPeriods implements Periods
     public function lockOpen(CarbonImmutable $date): string
     {
         return PeriodLock::open($date, 'Periods::lockOpen()')->fiscalYear->name;
+    }
+
+    public function lockOpenOrToday(CarbonImmutable $date, bool $postToday, string $dateField, string $closedKey, string $missingKey): array
+    {
+        try {
+            return [$date, $this->lockOpen($date)];
+        } catch (PostingRefused $refused) {
+            if ($refused->noMonth) {
+                throw new PostingRefused($missingKey, $dateField);
+            }
+            if (! $postToday) {
+                throw new PostingRefused($closedKey, $dateField);
+            }
+            $today = $this->today();
+
+            try {
+                return [$today, $this->lockOpen($today)];
+            } catch (PostingRefused $closed) {
+                throw $closed->noMonth ? new PostingRefused($missingKey, 'entry_date') : $closed;
+            }
+        }
+    }
+
+    public function reversalDay(CarbonImmutable $original): CarbonImmutable
+    {
+        $day = CarbonImmutable::parse($original->toDateString(), 'UTC');
+
+        return $this->isOpen($day) ? $day : $this->today();
+    }
+
+    /** The school's today as a calendar day. */
+    private function today(): CarbonImmutable
+    {
+        return CarbonImmutable::parse($this->clock->today()->toDateString(), 'UTC');
     }
 }

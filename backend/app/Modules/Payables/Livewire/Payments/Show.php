@@ -15,7 +15,6 @@ use App\Modules\Payables\Support\PaymentAccounts;
 use App\Platform\Database\ScrubbedFailure;
 use App\Platform\Files\FileStore;
 use App\Platform\Tenancy\CurrentSchool;
-use App\Platform\Tenancy\SchoolClock;
 use App\Platform\Ui\Forms\AsksToConfirm;
 use App\Platform\Ui\Forms\HandlesFieldErrors;
 use App\Platform\Ui\Forms\RequiresPermission;
@@ -135,7 +134,6 @@ class Show extends Component
             'account' => app(PaymentAccounts::class)->all()[$payment->paid_from_account_id] ?? '',
             'journal' => $journal,
             'journalUrl' => $journal !== null && app(RouteAccess::class)->mayOpen('ledger.journals.show') ? route('ledger.journals.show', ['school' => $school, 'journal' => $journal['id']]) : null,
-            'voidedNote' => $payment->voidedNote(app(SchoolClock::class)),
             'canVoid' => app(VoidBillPayment::class)->allows($payment),
             'canOpen' => $payment->voided_at !== null || $payment->voucher_file_id !== null || StoreVoucher::mayStore(),
             // Just recorded on the pay screen ("Save and print"): the voucher is opened once, to print.

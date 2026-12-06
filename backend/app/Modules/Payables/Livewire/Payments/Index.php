@@ -74,14 +74,9 @@ class Index extends Component
     /** @return list<SelectFilter> */
     protected function filters(): array
     {
-        $methods = [];
-        foreach (PayMethod::cases() as $method) {
-            $methods[$method->value] = 'payables.payment.method.'.$method->value;
-        }
-
         return [
             SelectFilter::make('supplier', 'payables.bill.supplier', fn (): array => app(SupplierOptions::class)->all(), fn (Builder $query, string $value) => $query->where('supplier_id', $value))->literalLabels(),
-            SelectFilter::make('method', 'payables.payment.method', fn (): array => $methods, fn (Builder $query, string $value) => $query->where('method', $value)),
+            SelectFilter::make('method', 'payables.payment.method', fn (): array => PayMethod::options(), fn (Builder $query, string $value) => $query->where('method', $value))->literalLabels(),
             SelectFilter::make('state', 'payables.payment.state', fn (): array => ['standing' => 'payables.payment.state.standing', 'voided' => 'payables.payment.state.voided'],
                 fn (Builder $query, string $value) => $value === 'voided' ? $query->whereNotNull('voided_at') : $query->whereNull('voided_at')),
         ];

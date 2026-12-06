@@ -41,12 +41,7 @@ final readonly class DepositAccounts
      */
     public function assertTakes(string $accountId, ?MoneyKind $kind, FieldError $invalid, FieldError $wrongKind): void
     {
-        if (! $this->accounts->isMoneyAccount($accountId)) {
-            throw $invalid;
-        }
-        if (! $this->accounts->isMoneyAccount($accountId, $kind)) {
-            throw $wrongKind;
-        }
+        $this->accounts->assertTakes($accountId, $kind, $invalid, $wrongKind);
     }
 
     /** @return array<string, string> account id => name */
@@ -58,6 +53,6 @@ final readonly class DepositAccounts
     /** @return array<string, string> */
     private function names(?MoneyKind $kind): array
     {
-        return array_column($this->accounts->list($kind), 'name', 'id');
+        return $this->accounts->names($kind);
     }
 }

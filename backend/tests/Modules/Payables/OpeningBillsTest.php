@@ -152,6 +152,16 @@ it('a switch-over month closed while the bill is being recorded gives the openin
         {
             throw new PostingRefused('ledger.period_closed', 'entry_date');
         }
+
+        public function lockOpenOrToday(CarbonImmutable $date, bool $postToday, string $dateField, string $closedKey, string $missingKey): array
+        {
+            return $this->real->lockOpenOrToday($date, $postToday, $dateField, $closedKey, $missingKey);
+        }
+
+        public function reversalDay(CarbonImmutable $original): CarbonImmutable
+        {
+            return $this->real->reversalDay($original);
+        }
     });
 
     expect(refusedWith(fn () => openingBill($druk)))->toBe('form|payables.opening.locked')

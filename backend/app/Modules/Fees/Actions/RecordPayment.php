@@ -9,7 +9,6 @@ use App\Modules\Fees\Actions\Input\PaymentLineInput;
 use App\Modules\Fees\Actions\Input\RecordPaymentInput;
 use App\Modules\Fees\Calculation\AllocationResult;
 use App\Modules\Fees\Calculation\Allocator;
-use App\Modules\Fees\Calculation\CalendarDay;
 use App\Modules\Fees\DuplicateBankReference;
 use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Models\FeeAllocation;
@@ -27,7 +26,6 @@ use App\Modules\Fees\Support\ReceiptNumbers;
 use App\Modules\Ledger\Contracts\BooksSetup;
 use App\Modules\Ledger\Contracts\Periods;
 use App\Modules\Ledger\Contracts\Poster;
-use App\Modules\Ledger\Contracts\PostingRefused;
 use App\Modules\People\Models\Enrolment;
 use App\Platform\Audit\AuditWriter;
 use App\Platform\Authorization\AccessContext;
@@ -40,7 +38,6 @@ use App\Platform\Money\Money;
 use App\Platform\Numbering\Numbering;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
-use Carbon\CarbonImmutable;
 use Closure;
 use Illuminate\Database\QueryException;
 
@@ -61,7 +58,7 @@ use Illuminate\Database\QueryException;
  * The duplicate index is the real check of a reference: one saved at the same moment by another clerk makes the
  * insert fail, answered after the rollback as DuplicateBankReference with that receipt. That answer needs the
  * savepoint, so this is never run under Transactions::flat. The form id's idempotency is Platform\Database\FormId. The entry date is the bank's date, or today's for a
- * closed month when the clerk asks (lockEntryMonth(), D19).
+ * closed month when the clerk asks (Periods::lockOpenOrToday(), D19).
  */
 final readonly class RecordPayment
 {
@@ -131,7 +128,9 @@ final readonly class RecordPayment
             $allocations[$line->studentId] = Allocator::allocate($line->amount, $open[$line->studentId] ?? [], $line->manualSplit, $payment->field($line->studentId, 'allocation'));
         }
 
-        [$entryDate, $year] = $this->lockEntryMonth($payment);
+        // The bank's date, or today's when its month is closed and the clerk asked (D19), its month locked open (step 7);
+        // a refusal is on received_on (closed, or in no month of the books), today's month closed the ledger's own.
+        [$entryDate, $year] = $this->periods->lockOpenOrToday($payment->receivedOn, $payment->postOnToday, 'received_on', self::PERIOD_CLOSED, self::PERIOD_MISSING);
         $receiptNo = $this->numbering->formatted(ReceiptNumbers::COUNTER, ReceiptNumbers::FORMAT, $year)->number;
 
         $record = new FeePayment([
@@ -188,40 +187,6 @@ final readonly class RecordPayment
             $first = DuplicateReference::standing($payment->depositAccountId, $payment->bankRefKey);
             if ($first !== null) {
                 throw DuplicateBankReference::of($first);
-            }
-        }
-    }
-
-    /**
-     * The day the books see the money (design 5.4, D19), its month locked open (step 7), and that month's financial
-     * year: the bank's date when its month is open; when it is not, today's, if the clerk asked to post on today's date
-     * instead (`postOnToday`, the bank's date kept on the receipt and for matching), else refused on the bank's date
-     * (`received_on`, `fees.payment.period_closed`). With today's month closed too, lockOpen's own refusal stands
-     * (`entry_date`, `ledger.period_closed`): only reopening a month helps then. A date in no month of the books (its
-     * financial year not made yet, say 1 January before the new year exists) is no closed month: it is refused as
-     * `fees.payment.period_missing`, on `received_on` for the bank's date and on `entry_date` for today's (the ledger
-     * marks that refusal `noMonth`), and today's date is not offered for it. A refused lock still holds the closed month's row FOR SHARE until the transaction
-     * ends (PeriodLock reads the month FOR SHARE, then checks it is open); the transaction carries on.
-     *
-     * @return array{CarbonImmutable, string}
-     */
-    private function lockEntryMonth(CheckedPayment $payment): array
-    {
-        try {
-            return [$payment->receivedOn, $this->periods->lockOpen($payment->receivedOn)];
-        } catch (PostingRefused $refused) {
-            if ($refused->noMonth) {
-                throw new PostingRefused(self::PERIOD_MISSING, 'received_on');
-            }
-            if (! $payment->postOnToday) {
-                throw new PostingRefused(self::PERIOD_CLOSED, 'received_on');
-            }
-            $today = CalendarDay::of($this->clock->today());
-
-            try {
-                return [$today, $this->periods->lockOpen($today)];
-            } catch (PostingRefused $closed) {
-                throw $closed->noMonth ? new PostingRefused(self::PERIOD_MISSING, 'entry_date') : $closed;
             }
         }
     }

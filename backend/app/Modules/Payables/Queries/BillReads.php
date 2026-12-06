@@ -162,10 +162,20 @@ final class BillReads
             ])->all());
     }
 
-    /** Whether a payment that stands is allocated to $billId (VoidBill refuses such a bill; BillTriggers::voidUnpaid). */
-    public static function isPaid(string $billId): bool
+    /**
+     * Whether a payment that stands is allocated to $bill (VoidBill refuses such a bill; BillTriggers::voidUnpaid): from
+     * the PAID it was read withPaid() with (an allocation is always above nothing), else one read.
+     */
+    public static function isPaid(Bill $bill): bool
     {
-        return self::paidOn([$billId]) !== [];
+        $attributes = $bill->getAttributes();
+        if (array_key_exists(self::PAID, $attributes)) {
+            $loaded = $attributes[self::PAID];
+
+            return is_numeric($loaded) && (int) $loaded > 0;
+        }
+
+        return self::paidOn([$bill->id]) !== [];
     }
 
     /**

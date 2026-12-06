@@ -19,12 +19,12 @@ final readonly class PaymentAccounts
     /** @return array<string, string> account id => name */
     public function forMethod(PayMethod $method): array
     {
-        return array_column($this->accounts->list($method->accountKind()), 'name', 'id');
+        return $this->accounts->names($method->accountKind());
     }
 
     /** @return array<string, string> account id => name, every live money account */
     public function all(): array
     {
-        return array_column($this->accounts->list(), 'name', 'id');
+        return $this->accounts->names();
     }
 }

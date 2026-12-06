@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Modules\Fees\Actions;
 
 use App\Modules\Fees\Actions\Concerns\HandlesRefunds;
-use App\Modules\Fees\Calculation\CalendarDay;
 use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Models\FeeRefund;
 use App\Modules\Fees\Posting\RefundPaid;
@@ -17,7 +16,6 @@ use App\Platform\Database\Transactions;
 use App\Platform\Http\FieldError;
 use App\Platform\Http\FieldInput;
 use App\Platform\Tenancy\CurrentSchool;
-use App\Platform\Tenancy\SchoolClock;
 use LogicException;
 
 /**
@@ -40,7 +38,7 @@ final readonly class VoidRefund
     /** The source event of a paid refund's reversal. */
     public const string EVENT = 'voided';
 
-    public function __construct(private CurrentSchool $current, private SchoolClock $clock, private Periods $periods, private Poster $poster) {}
+    public function __construct(private CurrentSchool $current, private Periods $periods, private Poster $poster) {}
 
     public function handle(FeeRefund $refund, string $reason): void
     {
@@ -71,8 +69,7 @@ final readonly class VoidRefund
     {
         $journal = $this->poster->posted(RefundPaid::SOURCE_TYPE, $locked->id, RefundPaid::EVENT)
             ?? throw new LogicException("The journal of fees.refund {$locked->id} paid is missing.");
-        $original = CalendarDay::of($journal->entryDate);
-        $on = $this->periods->isOpen($original) ? $original : CalendarDay::of($this->clock->today());
+        $on = $this->periods->reversalDay($journal->entryDate);
         $this->periods->lockOpen($on);
         $this->poster->reverse($journal, $on, $reason, self::EVENT);
     }

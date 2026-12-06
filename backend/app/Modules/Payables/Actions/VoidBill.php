@@ -19,7 +19,6 @@ use App\Platform\Database\Transactions;
 use App\Platform\Http\FieldError;
 use App\Platform\Http\FieldInput;
 use App\Platform\Tenancy\CurrentSchool;
-use App\Platform\Tenancy\SchoolClock;
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
 use LogicException;
@@ -50,7 +49,7 @@ final readonly class VoidBill
     /** The source event of a void's reversal. */
     public const string EVENT = 'voided';
 
-    public function __construct(private CurrentSchool $current, private SchoolClock $clock, private Periods $periods, private Poster $poster) {}
+    public function __construct(private CurrentSchool $current, private Periods $periods, private Poster $poster) {}
 
     /**
      * Whether the signed-in user may void $bill as it stands now, and it would go through (review m4): decide() lets
@@ -117,7 +116,7 @@ final readonly class VoidBill
                 }
                 // A payment that stands on it is voided first (E3): the bill is paid, and voiding it would leave the
                 // supplier's payable debited for a bill no longer owed (BillTriggers::voidUnpaid is the backstop).
-                if (BillReads::isPaid($bill->id)) {
+                if (BillReads::isPaid($bill)) {
                     throw new FieldError('bill', 'payables.bill.void.paid');
                 }
 
@@ -147,8 +146,7 @@ final readonly class VoidBill
     {
         $journal = $this->poster->posted(BillApproved::SOURCE_TYPE, $bill->id, BillApproved::EVENT)
             ?? throw new LogicException("The journal of payables.bill {$bill->id} approved is missing.");
-        $original = CarbonImmutable::parse($journal->entryDate->toDateString());
 
-        return [$journal, $this->periods->isOpen($original) ? $original : CarbonImmutable::parse($this->clock->today()->toDateString())];
+        return [$journal, $this->periods->reversalDay($journal->entryDate)];
     }
 }

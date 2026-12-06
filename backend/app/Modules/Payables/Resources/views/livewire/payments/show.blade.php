@@ -1,15 +1,15 @@
 {{--
     One payment (Payments\Show), as its voucher shows it ($voucher: VoucherPdf's contents; each bill opens the bill's
     page), the account it left ($account), its journal ($journal, linked by $journalUrl for whoever may open it), a
-    voided one's note ($voidedNote); Open voucher ($canOpen; opened once at once after Save and print, $printNow); Void with
+    voided one's note ($voucher['void']); Open voucher ($canOpen; opened once at once after Save and print, $printNow); Void with
     its confirm dialog and reason ($canVoid, $voidConfirm).
 --}}
 <x-ui::form-page :eyebrow="__('payables.eyebrow')" :title="__('payables.payments.page_title', ['voucher' => $voucher['voucherNo']])" :back-url="$backUrl" :back-label="$backLabel">
     <div class="flex flex-col gap-4" @if ($printNow) x-init="$wire.openVoucher()" @endif>
         <x-ui::flash />
 
-        @if ($voidedNote !== null)
-            <p class="ui-note m-0" role="status">{{ $voidedNote }}</p>
+        @if ($voucher['void'] !== null)
+            <p class="ui-note m-0" role="status">{{ $voucher['void'] }}</p>
         @else
             <p class="ui-note ui-note-good m-0" role="status">
                 @if ($journal !== null && $journalUrl !== null)

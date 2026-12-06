@@ -20,6 +20,7 @@ use App\Modules\Ledger\Contracts\Periods;
 use App\Modules\Ledger\Contracts\Poster;
 use App\Platform\Audit\AuditWriter;
 use App\Platform\Authorization\AccessContext;
+use App\Platform\Authorization\SameDayRule;
 use App\Platform\Database\Transactions;
 use App\Platform\Http\FieldError;
 use App\Platform\Http\FieldInput;
@@ -59,7 +60,7 @@ final readonly class VoidPayment
     /** The source event of every reversal a void posts. */
     public const string EVENT = 'voided';
 
-    public function __construct(private CurrentSchool $current, private SchoolClock $clock, private Periods $periods, private Poster $poster, private AuditWriter $audit) {}
+    public function __construct(private CurrentSchool $current, private SchoolClock $clock, private SameDayRule $sameDay, private Periods $periods, private Poster $poster, private AuditWriter $audit) {}
 
     /** Whether the signed-in user may void $payment now (D20): the screen asks this before it offers Void. */
     public function allows(FeePayment $payment): bool
@@ -123,9 +124,7 @@ final readonly class VoidPayment
     /** fees.payment.record on the school day $payment was recorded, for one who has it; fees.payment.void otherwise. */
     private function permissionFor(FeePayment $payment): string
     {
-        $sameDay = $this->clock->local($payment->recorded_at)->toDateString() === $this->clock->today()->toDateString();
-
-        return $sameDay && AccessContext::currentCan(FeesPermission::PAYMENT_RECORD) ? FeesPermission::PAYMENT_RECORD : FeesPermission::PAYMENT_VOID;
+        return $this->sameDay->permission($payment->recorded_at, FeesPermission::PAYMENT_RECORD, FeesPermission::PAYMENT_VOID);
     }
 
     /**
@@ -134,7 +133,8 @@ final readonly class VoidPayment
      * payment's own (P6, its allocations at receipt), each later P8 of its lines and each P9 of a release made while
      * it stood; read under the locks, before the void's own releases exist, in one read per kind (Poster::postedMany).
      *
-     * A reversal lands on the original's date while its month is open, else on today (design 3.14). Each landing
+     * A reversal lands on the original's date while its month is open, else on today (design 3.14,
+     * Periods::reversalDay()). Each landing
      * month is then locked open in date order, today's last (today is never before an original), before any journal
      * number (step 7 before step 8; months always in date order, carry C7b N2). A month that closes between the
      * question and the lock is the ledger's refusal, as is today's month closed.
@@ -157,11 +157,9 @@ final readonly class VoidPayment
             $found[] = [$p9[$release->id] ?? self::missing(AllocationReleased::EVENT, $release->id), []];
         }
 
-        $today = CalendarDay::of($this->clock->today());
         $reversals = [];
         foreach ($found as [$journal, $made]) {
-            $on = CalendarDay::of($journal->entryDate);
-            $reversals[] = ['journal' => $journal, 'on' => $this->periods->isOpen($on) ? $on : $today, 'allocations' => $made];
+            $reversals[] = ['journal' => $journal, 'on' => $this->periods->reversalDay($journal->entryDate), 'allocations' => $made];
         }
         usort($reversals, fn (array $a, array $b): int => [$a['on']->toDateString(), $a['journal']->entryDate->toDateString(), $a['journal']->journalNo]
             <=> [$b['on']->toDateString(), $b['journal']->entryDate->toDateString(), $b['journal']->journalNo]);

@@ -6,6 +6,7 @@ namespace App\Modules\Payables\Livewire\Payments;
 
 use App\Modules\Payables\Actions\PayBills;
 use App\Modules\Payables\Documents\VoucherPdf;
+use App\Modules\Payables\Models\Bill;
 use App\Modules\Payables\Models\BillPayment;
 use App\Modules\Payables\Models\Supplier;
 use App\Modules\Payables\PayablesPermission;
@@ -68,6 +69,9 @@ class Pay extends Component
     /** Whether "Post on today's date instead" is offered: after a refusal for a closed month. */
     public bool $offerPostOnToday = false;
 
+    /** @var array<string, list<array{bill: Bill, owed: Money}>> this request's owing bills, by supplier id (owing()) */
+    private array $owing = [];
+
     public function mount(): void
     {
         $this->requirePermission(PayablesPermission::BILL_PAY);
@@ -79,10 +83,8 @@ class Pay extends Component
     public function updatedSupplier(): void
     {
         $this->bills = [];
-        if (Str::isUuid($this->supplier)) {
-            foreach (BillReads::owingOf($this->supplier) as $row) {
-                $this->bills[$row['bill']->id] = ['pay' => false, 'amount' => ''];
-            }
+        foreach ($this->owing() as $row) {
+            $this->bills[$row['bill']->id] = ['pay' => false, 'amount' => ''];
         }
     }
 
@@ -105,7 +107,7 @@ class Pay extends Component
             return;
         }
         if (trim($this->bills[$billId]['amount']) === '') {
-            $owed = BillReads::owed([$billId])[$billId] ?? null;
+            $owed = array_values(array_filter($this->owing(), fn (array $row): bool => $row['bill']->id === $billId))[0]['owed'] ?? null;
             $this->bills[$billId]['amount'] = $owed?->formatShort() ?? '';
         }
     }
@@ -180,7 +182,7 @@ class Pay extends Component
         $supplier = Str::isUuid($this->supplier) ? Supplier::query()->find($this->supplier) : null;
         $rows = [];
         if ($supplier !== null) {
-            foreach (BillReads::owingOf($supplier->id) as $row) {
+            foreach ($this->owing() as $row) {
                 $bill = $row['bill'];
                 $rows[] = [
                     'id' => $bill->id,
@@ -205,6 +207,21 @@ class Pay extends Component
             'total' => $this->total(),
             'backUrl' => route('payables.payments', ['school' => app(CurrentSchool::class)->require()]),
         ])->title(__('payables.pay.title'));
+    }
+
+    /**
+     * The chosen supplier's bills that still owe something, with what each owes (BillReads::owingOf), read once per
+     * request: the update hooks and render() share it. Not a Livewire property, so the snapshot stays small.
+     *
+     * @return list<array{bill: Bill, owed: Money}>
+     */
+    private function owing(): array
+    {
+        if (! Str::isUuid($this->supplier)) {
+            return [];
+        }
+
+        return $this->owing[$this->supplier] ??= BillReads::owingOf($this->supplier);
     }
 
     /** What leaves the account as typed so far: the ticked amounts less the tax deducted; blank while one cannot be read. */

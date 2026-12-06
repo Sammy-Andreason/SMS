@@ -41,4 +41,22 @@ interface Periods
      * `noMonth` is true.
      */
     public function lockOpen(CarbonImmutable $date): string;
+
+    /**
+     * The day an entry made now is posted on, its month held open (design 5.4, D19; the one rule of RecordPayment and
+     * PayBills), and that month's financial year name: $date while its month is open; when it is closed and $postToday,
+     * the school's today (the caller keeps $date as the fact date); else refused as $closedKey on $dateField. A $date in
+     * no month of the books is $missingKey on $dateField, never answered with today. With today's month closed too the
+     * ledger's own refusal stands (`entry_date`, `ledger.period_closed`); today in no month is $missingKey on
+     * `entry_date`. Needs the caller's transaction, as lockOpen().
+     *
+     * @return array{CarbonImmutable, string}
+     */
+    public function lockOpenOrToday(CarbonImmutable $date, bool $postToday, string $dateField, string $closedKey, string $missingKey): array;
+
+    /**
+     * The day a reversal of an entry posted on $original lands (design 3.14; every void): $original while its month is
+     * open, else the school's today, each as a calendar day. A plain read: the caller locks the day's month after.
+     */
+    public function reversalDay(CarbonImmutable $original): CarbonImmutable;
 }

@@ -8,6 +8,7 @@ use App\Modules\Ledger\Contracts\MoneyAccountOption;
 use App\Modules\Ledger\Contracts\MoneyAccounts;
 use App\Modules\Ledger\Contracts\MoneyKind;
 use App\Modules\Ledger\Models\LedgerAccount;
+use App\Platform\Http\FieldError;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Str;
 use LogicException;
@@ -25,6 +26,21 @@ final readonly class LedgerMoneyAccounts implements MoneyAccounts
     public function isMoneyAccount(string $accountId, ?MoneyKind $kind = null): bool
     {
         return Str::isUuid($accountId) && self::money($kind)->whereKey($accountId)->exists();
+    }
+
+    public function names(?MoneyKind $kind = null): array
+    {
+        return array_column($this->list($kind), 'name', 'id');
+    }
+
+    public function assertTakes(string $accountId, ?MoneyKind $kind, FieldError $invalid, FieldError $wrongKind): void
+    {
+        if (! $this->isMoneyAccount($accountId)) {
+            throw $invalid;
+        }
+        if (! $this->isMoneyAccount($accountId, $kind)) {
+            throw $wrongKind;
+        }
     }
 
     /** @return Builder<LedgerAccount> */

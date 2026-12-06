@@ -14,7 +14,7 @@ use App\Platform\Money\Money;
 use App\Platform\Money\MoneyCast;
 use App\Platform\Tenancy\BelongsToSchool;
 use App\Platform\Tenancy\SchoolClock;
-use App\Platform\Ui\Table\Column;
+use App\Platform\Ui\VoidedNote;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Scope;
@@ -92,17 +92,12 @@ class BillPayment extends Model
      */
     public function voidedNote(SchoolClock $clock): ?string
     {
-        $voidedAt = $this->voided_at;
-        if ($voidedAt === null) {
+        if ($this->voided_at === null) {
             return null;
         }
         $this->loadMissing('voidedBy');
 
-        return (string) __('payables.payment.voided_note', [
-            'date' => $clock->local($voidedAt)->translatedFormat(Column::DATE_FORMAT),
-            'name' => $this->voidedBy->display_name ?? '',
-            'reason' => (string) $this->void_reason,
-        ]);
+        return (new VoidedNote($clock))->of($this->voided_at, $this->voidedBy?->display_name, $this->void_reason, 'payables.payment.voided_note');
     }
 
     /** @return BelongsTo<Supplier, $this> */

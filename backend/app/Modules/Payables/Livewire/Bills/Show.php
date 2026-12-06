@@ -153,6 +153,7 @@ class Show extends Component
 
     private function bill(): Bill
     {
-        return Bill::query()->with(['supplier', 'photo', 'lines'])->findOrFail($this->billId);
+        // What the payments that stand put on it is loaded once: owedOn() and VoidBill::allows() read it.
+        return BillReads::withPaid(Bill::query()->with(['supplier', 'photo', 'lines']))->findOrFail($this->billId);
     }
 }

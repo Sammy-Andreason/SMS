@@ -8,8 +8,8 @@ use App\Modules\Ledger\Contracts\BooksSetup;
 use App\Modules\Ledger\Contracts\MoneyAccounts;
 use App\Modules\Ledger\Contracts\Periods;
 use App\Modules\Ledger\Contracts\Poster;
-use App\Modules\Ledger\Contracts\PostingRefused;
 use App\Modules\Payables\Actions\Concerns\LocksBills;
+use App\Modules\Payables\Actions\Input\CheckedBillPayment;
 use App\Modules\Payables\BillStatus;
 use App\Modules\Payables\Models\Bill;
 use App\Modules\Payables\Models\BillPayment;
@@ -25,10 +25,8 @@ use App\Platform\Database\ConstraintMode;
 use App\Platform\Database\FormId;
 use App\Platform\Database\Transactions;
 use App\Platform\Http\FieldError;
-use App\Platform\Http\FieldInput;
 use App\Platform\Money\Money;
 use App\Platform\Numbering\Numbering;
-use App\Platform\Support\ReferenceKey;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
 use Carbon\CarbonImmutable;
@@ -36,7 +34,6 @@ use Closure;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Str;
 
 /**
  * Pays a supplier's bills (design 3.9, 4.4 P13, 5.2 to 5.5; D39, D28; plan E3; Review Focus 1): one payment of one
@@ -53,9 +50,10 @@ use Illuminate\Support\Str;
  * again under the supplier's lock (the first submit may have committed while this one waited), so a payment of a
  * whole bill sent twice is the one payment, not refused as paid already; the same id with other details is refused
  * (`form|payables.payment.changed`), and so is the id of a payment voided since (`form|payables.payment.id_voided`).
- * Tax deducted below nothing (`withheld|payables.payment.withheld_negative`) and a reference over REFERENCE_MAX
- * characters (`reference|payables.payment.reference_too_long`) are refused as given. Then the locks (Concerns\LocksBills: the supplier, its bills in id order, the entry
- * month, the voucher counter, the Poster's), and what each bill owes read again under them (BillReads, the one rule of
+ * Tax deducted below nothing (`withheld|payables.payment.withheld_negative`) and a reference over CheckedBillPayment::REFERENCE_MAX
+ * characters (`reference|payables.payment.reference_too_long`) are refused as given (Input\CheckedBillPayment, before
+ * any lock). Then the locks (Concerns\LocksBills: the supplier, its bills in id order, the entry month, the voucher
+ * counter, the Poster's), and what each bill owes read again under them (BillReads, the one rule of
  * what is owed), so two payments of a bill at once never pay it twice (the second reads what the first committed). A
  * fact date after today, before the switch-over date or before the latest day any of its bills was entered in the books
  * is refused; a closed month is refused (`paid_on|payables.payment.period_closed`) unless the accountant asks to post on
@@ -79,9 +77,6 @@ final readonly class PayBills
     /** A date in no month of the books yet: its financial year is not made. */
     public const string PERIOD_MISSING = 'payables.payment.period_missing';
 
-    /** The longest transfer or cheque number taken, as the pay screen limits it. */
-    public const int REFERENCE_MAX = 50;
-
     public function __construct(
         private CurrentSchool $current,
         private SchoolClock $clock,
@@ -101,16 +96,17 @@ final readonly class PayBills
     {
         $this->current->require();
         $userId = AccessContext::require(PayablesPermission::BILL_PAY)->userId;
-        $id = FormId::newOrValid($id, new FieldError('form', 'payables.payment.id_invalid'));
-        ksort($billAmounts);
-        $reference = FieldInput::text($reference, new FieldError('reference', 'payables.payment.reference_too_long'), self::REFERENCE_MAX);
-        $referenceKey = ReferenceKey::of($reference);
-        // Only spaces and dashes typed is no reference.
-        $reference = $referenceKey === null ? null : $reference;
-        $paidOn = CarbonImmutable::parse($paidOn->toDateString());
-        $hash = self::hash($supplierId, $billAmounts, $method, $paidFromAccountId, $reference, $paidOn, $withheld, $postToday);
+        $in = CheckedBillPayment::of($id, $supplierId, $billAmounts, $method, $paidFromAccountId, $reference, $paidOn, $withheld, $postToday);
 
-        $payment = self::same($id, $hash) ?? $this->checkedAndRecorded($id, $hash, $userId, $supplierId, $billAmounts, $method, $paidFromAccountId, $reference, $referenceKey, $paidOn, $withheld, $postToday);
+        $payment = self::same($in);
+        if ($payment === null) {
+            try {
+                $payment = Transactions::run(fn (): BillPayment => $this->record($in, $userId));
+            } catch (QueryException $e) {
+                // The id taken meanwhile: the same payload is that payment; another, or another school's id, is refused.
+                $payment = FormId::answer($e, BillPayment::query(), $in->id, self::sameAs($in), new FieldError('form', 'payables.payment.changed'), new FieldError('form', 'payables.payment.id_invalid')) ?? throw $e;
+            }
+        }
 
         // Rendered and stored once the payment has committed (at once when the caller holds no transaction); a failure
         // leaves the payment and queues a retry. Asked on a replay too: it renders nothing once stored.
@@ -119,85 +115,50 @@ final readonly class PayBills
         return $payment;
     }
 
-    /**
-     * @param  array<string, Money>  $billAmounts
-     */
-    private function checkedAndRecorded(string $id, string $hash, string $userId, string $supplierId, array $billAmounts, PayMethod $method, string $paidFromAccountId, ?string $reference, ?string $referenceKey, CarbonImmutable $paidOn, Money $withheld, bool $postToday): BillPayment
+    private function record(CheckedBillPayment $in, string $userId): BillPayment
     {
-        if ($billAmounts === []) {
-            throw new FieldError('bills', 'payables.payment.no_bills');
-        }
-        foreach ($billAmounts as $billId => $amount) {
-            // A bill the form cannot have offered (no id at all) is no bill of the supplier's.
-            if (! Str::isUuid((string) $billId)) {
-                throw new FieldError('bills', 'payables.payment.bill_not_payable');
-            }
-            if (! $amount->isPositive()) {
-                throw new FieldError('bills', 'payables.payment.amount_required');
-            }
-        }
-        if ($withheld->compare(Money::zero()) < 0) {
-            throw new FieldError('withheld', 'payables.payment.withheld_negative');
-        }
-        $settled = Money::sum($billAmounts);
-        if ($withheld->compare($settled) >= 0) {
-            throw new FieldError('withheld', 'payables.payment.withheld_too_much');
-        }
-
-        try {
-            return Transactions::run(fn (): BillPayment => $this->record($id, $hash, $userId, $supplierId, $billAmounts, $method, $paidFromAccountId, $reference, $referenceKey, $paidOn, $withheld, $postToday));
-        } catch (QueryException $e) {
-            // The id taken meanwhile: the same payload is that payment; another, or another school's id, is refused.
-            return FormId::answer($e, BillPayment::query(), $id, self::sameAs($hash), new FieldError('form', 'payables.payment.changed'), new FieldError('form', 'payables.payment.id_invalid')) ?? throw $e;
-        }
-    }
-
-    /**
-     * @param  array<string, Money>  $billAmounts
-     */
-    private function record(string $id, string $hash, string $userId, string $supplierId, array $billAmounts, PayMethod $method, string $paidFromAccountId, ?string $reference, ?string $referenceKey, CarbonImmutable $paidOn, Money $withheld, bool $postToday): BillPayment
-    {
-        $bills = self::lockSupplierBills($supplierId, array_map(strval(...), array_keys($billAmounts))) ?? throw new FieldError('supplier', 'payables.payment.supplier_unknown');
-        $existing = self::same($id, $hash);
+        $bills = self::lockSupplierBills($in->supplierId, $in->billIds()) ?? throw new FieldError('supplier', 'payables.payment.supplier_unknown');
+        $existing = self::same($in);
         if ($existing !== null) {
             return $existing;
         }
 
-        $this->checkBills($bills, $supplierId, $billAmounts);
-        $this->checkFacts($bills, $method, $paidFromAccountId, $reference, $paidOn);
-        [$entryDate, $year] = $this->lockEntryMonth($paidOn, $postToday);
+        $this->checkBills($bills, $in);
+        $this->checkFacts($bills, $in);
+        // The paid date, or today's when its month is closed and the accountant asked (design 5.4), its month locked
+        // open (step 6) before the voucher number (step 7).
+        [$entryDate, $year] = $this->periods->lockOpenOrToday($in->paidOn, $in->postToday, 'paid_on', self::PERIOD_CLOSED, self::PERIOD_MISSING);
         $voucherNo = $this->numbering->formatted(self::COUNTER, self::FORMAT, $year)->number;
 
-        $settled = Money::sum($billAmounts);
-        $amount = $settled->minus($withheld);
+        $amount = $in->amount();
         $payment = new BillPayment([
-            'supplier_id' => $supplierId,
+            'supplier_id' => $in->supplierId,
             'voucher_no' => $voucherNo,
-            'paid_on' => $paidOn->toDateString(),
+            'paid_on' => $in->paidOn->toDateString(),
             'entry_date' => $entryDate->toDateString(),
-            'method' => $method,
-            'paid_from_account_id' => $paidFromAccountId,
-            'reference' => $reference,
-            'reference_key' => $referenceKey,
+            'method' => $in->method,
+            'paid_from_account_id' => $in->paidFromAccountId,
+            'reference' => $in->reference,
+            'reference_key' => $in->referenceKey(),
             'amount' => $amount,
-            'withheld_amount' => $withheld,
+            'withheld_amount' => $in->withheld,
             'recorded_by_user_id' => $userId,
             'recorded_at' => now(),
-            'payload_hash' => $hash,
+            'payload_hash' => $in->hash(),
         ]);
-        $payment->id = $id;
+        $payment->id = $in->id;
         $payment->save();
-        foreach ($billAmounts as $billId => $part) {
-            BillPaymentAllocation::query()->create(['bill_payment_id' => $payment->id, 'bill_id' => (string) $billId, 'amount' => $part]);
+        foreach ($in->billAmounts as $billId => $part) {
+            BillPaymentAllocation::query()->create(['bill_payment_id' => $payment->id, 'bill_id' => $billId, 'amount' => $part]);
         }
         ConstraintMode::check('bill_payment_allocations_sum');
 
-        $supplier = Supplier::query()->findOrFail($supplierId);
-        $this->poster->post(BillPaymentRecorded::request($payment->id, $supplierId, $amount, $withheld, $paidFromAccountId, $entryDate,
+        $supplier = Supplier::query()->findOrFail($in->supplierId);
+        $this->poster->post(BillPaymentRecorded::request($payment->id, $in->supplierId, $amount, $in->withheld, $in->paidFromAccountId, $entryDate,
             (string) __('payables.payment.journal', ['voucher' => $voucherNo, 'supplier' => $supplier->name])));
         $this->audit->record(self::AUDIT, $payment, after: [
-            'voucher_no' => $voucherNo, 'supplier_id' => $supplierId, 'amount' => $amount->chhetrum, 'withheld_amount' => $withheld->chhetrum,
-            'method' => $method->value, 'paid_on' => $paidOn->toDateString(), 'entry_date' => $entryDate->toDateString(), 'bills' => count($billAmounts),
+            'voucher_no' => $voucherNo, 'supplier_id' => $in->supplierId, 'amount' => $amount->chhetrum, 'withheld_amount' => $in->withheld->chhetrum,
+            'method' => $in->method->value, 'paid_on' => $in->paidOn->toDateString(), 'entry_date' => $entryDate->toDateString(), 'bills' => count($in->billAmounts),
         ]);
 
         return $payment;
@@ -208,20 +169,19 @@ final readonly class PayBills
      * (BillReads, read under the locks; Review Focus 1).
      *
      * @param  Collection<int, Bill>  $bills
-     * @param  array<string, Money>  $billAmounts
      */
-    private function checkBills(Collection $bills, string $supplierId, array $billAmounts): void
+    private function checkBills(Collection $bills, CheckedBillPayment $in): void
     {
         $found = $bills->keyBy('id');
-        foreach (array_keys($billAmounts) as $billId) {
+        foreach ($in->billIds() as $billId) {
             $bill = $found->get($billId);
-            if (! $bill instanceof Bill || $bill->supplier_id !== $supplierId || $bill->status !== BillStatus::Approved) {
+            if (! $bill instanceof Bill || $bill->supplier_id !== $in->supplierId || $bill->status !== BillStatus::Approved) {
                 throw new FieldError('bills', 'payables.payment.bill_not_payable');
             }
         }
 
-        $owed = BillReads::owed(array_map(strval(...), array_keys($billAmounts)));
-        foreach ($billAmounts as $billId => $part) {
+        $owed = BillReads::owed($in->billIds());
+        foreach ($in->billAmounts as $billId => $part) {
             if ($part->compare($owed[$billId] ?? Money::zero()) > 0) {
                 throw new FieldError('bills', 'payables.payment.over_owed');
             }
@@ -229,29 +189,25 @@ final readonly class PayBills
     }
 
     /**
-     * The money account a live one of the method's kind (asked first, so an archived or non-postable one never reaches
-     * the lines trigger); the reference as the method needs; the paid date not after the school's today, nor before the
-     * switch-over date, nor before the latest day any of the bills was entered in the books (a supplier is not paid for
-     * a bill the books do not hold yet).
+     * The money account a live one of the method's kind (MoneyAccounts::assertTakes(), the one rule: asked first, so an
+     * archived or non-postable one never reaches the lines trigger); the reference as the method needs; the paid date not
+     * after the school's today, nor before the switch-over date, nor before the latest day any of the bills was entered
+     * in the books (a supplier is not paid for a bill the books do not hold yet).
      *
      * @param  Collection<int, Bill>  $bills
      */
-    private function checkFacts(Collection $bills, PayMethod $method, string $paidFromAccountId, ?string $reference, CarbonImmutable $paidOn): void
+    private function checkFacts(Collection $bills, CheckedBillPayment $in): void
     {
-        if (! $this->accounts->isMoneyAccount($paidFromAccountId)) {
-            throw new FieldError('paid_from_account_id', 'payables.payment.account_invalid');
-        }
-        if (! $this->accounts->isMoneyAccount($paidFromAccountId, $method->accountKind())) {
-            throw new FieldError('paid_from_account_id', 'payables.payment.account_kind');
-        }
-        if ($method->needsReference() && $reference === null) {
+        $this->accounts->assertTakes($in->paidFromAccountId, $in->method->accountKind(),
+            new FieldError('paid_from_account_id', 'payables.payment.account_invalid'), new FieldError('paid_from_account_id', 'payables.payment.account_kind'));
+        if ($in->method->needsReference() && $in->reference === null) {
             throw new FieldError('reference', 'payables.payment.reference_required');
         }
-        if (! $method->needsReference() && $reference !== null) {
+        if (! $in->method->needsReference() && $in->reference !== null) {
             throw new FieldError('reference', 'payables.payment.reference_for_cash');
         }
 
-        $day = $paidOn->toDateString();
+        $day = $in->paidOn->toDateString();
         if ($day > $this->clock->today()->toDateString()) {
             throw new FieldError('paid_on', 'payables.payment.date_future');
         }
@@ -267,61 +223,12 @@ final readonly class PayBills
     }
 
     /**
-     * The day the books see the payment (design 5.4) with its month locked open, and that month's financial year: the
-     * paid date when its month is open; when it is not, today's, if the accountant asked to post on today's date instead
-     * (the paid date kept on the voucher and for matching), else refused on the paid date. With today's month closed
-     * too, the ledger's own refusal stands (`entry_date|ledger.period_closed`). A date in no month of the books is
-     * `payables.payment.period_missing`, on the paid date or on today's.
-     *
-     * @return array{CarbonImmutable, string}
+     * The payment already recorded under the form's id when its payload hash matches (a double submit); one under the id
+     * with another payload is refused (`form|payables.payment.changed`); null when there is none (FormId).
      */
-    private function lockEntryMonth(CarbonImmutable $paidOn, bool $postToday): array
+    private static function same(CheckedBillPayment $in): ?BillPayment
     {
-        try {
-            return [$paidOn, $this->periods->lockOpen($paidOn)];
-        } catch (PostingRefused $refused) {
-            if ($refused->noMonth) {
-                throw new PostingRefused(self::PERIOD_MISSING, 'paid_on');
-            }
-            if (! $postToday) {
-                throw new PostingRefused(self::PERIOD_CLOSED, 'paid_on');
-            }
-            $today = CarbonImmutable::parse($this->clock->today()->toDateString());
-
-            try {
-                return [$today, $this->periods->lockOpen($today)];
-            } catch (PostingRefused $closed) {
-                throw $closed->noMonth ? new PostingRefused(self::PERIOD_MISSING, 'entry_date') : $closed;
-            }
-        }
-    }
-
-    /**
-     * What was submitted under the form's id: every input, the bill amounts in bill id order.
-     *
-     * @param  array<string, Money>  $billAmounts  in bill id order
-     */
-    private static function hash(string $supplierId, array $billAmounts, PayMethod $method, string $paidFromAccountId, ?string $reference, CarbonImmutable $paidOn, Money $withheld, bool $postToday): string
-    {
-        return hash('sha256', (string) json_encode([
-            'supplier_id' => $supplierId,
-            'bills' => array_map(fn (Money $amount): int => $amount->chhetrum, $billAmounts),
-            'method' => $method->value,
-            'paid_from_account_id' => $paidFromAccountId,
-            'reference' => $reference,
-            'paid_on' => $paidOn->toDateString(),
-            'withheld' => $withheld->chhetrum,
-            'post_today' => $postToday,
-        ]));
-    }
-
-    /**
-     * The payment already recorded under the id when its payload hash matches (a double submit); one under the id with
-     * another payload is refused (`form|payables.payment.changed`); null when there is none (FormId).
-     */
-    private static function same(string $id, string $hash): ?BillPayment
-    {
-        return FormId::find(BillPayment::query(), $id, self::sameAs($hash), new FieldError('form', 'payables.payment.changed'));
+        return FormId::find(BillPayment::query(), $in->id, self::sameAs($in), new FieldError('form', 'payables.payment.changed'));
     }
 
     /**
@@ -329,8 +236,10 @@ final readonly class PayBills
      *                                    refused (`form|payables.payment.id_voided`), never "recorded" again (as E2b rules
      *                                    for an opening bill, review m7)
      */
-    private static function sameAs(string $hash): Closure
+    private static function sameAs(CheckedBillPayment $in): Closure
     {
+        $hash = $in->hash();
+
         return fn (BillPayment $existing): bool => $existing->voided_at !== null
             ? throw new FieldError('form', 'payables.payment.id_voided')
             : $existing->payload_hash === $hash;

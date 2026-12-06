@@ -14,12 +14,11 @@ use App\Modules\Payables\PayablesPermission;
 use App\Modules\Payables\Posting\BillPaymentRecorded;
 use App\Platform\Audit\AuditWriter;
 use App\Platform\Authorization\AccessContext;
+use App\Platform\Authorization\SameDayRule;
 use App\Platform\Database\Transactions;
 use App\Platform\Http\FieldError;
 use App\Platform\Http\FieldInput;
 use App\Platform\Tenancy\CurrentSchool;
-use App\Platform\Tenancy\SchoolClock;
-use Carbon\CarbonImmutable;
 use LogicException;
 
 /**
@@ -51,7 +50,7 @@ final readonly class VoidBillPayment
     /** The source event of a void's reversal. */
     public const string EVENT = 'voided';
 
-    public function __construct(private CurrentSchool $current, private SchoolClock $clock, private Periods $periods, private Poster $poster, private AuditWriter $audit) {}
+    public function __construct(private CurrentSchool $current, private SameDayRule $sameDay, private Periods $periods, private Poster $poster, private AuditWriter $audit) {}
 
     /**
      * Whether the signed-in user may void $payment now (D20), and it still stands: the payment's page asks this before it
@@ -84,8 +83,7 @@ final readonly class VoidBillPayment
 
             $journal = $this->poster->posted(BillPaymentRecorded::SOURCE_TYPE, $locked->id, BillPaymentRecorded::EVENT)
                 ?? throw new LogicException("The journal of payables.bill_payment {$locked->id} recorded is missing.");
-            $original = CarbonImmutable::parse($journal->entryDate->toDateString());
-            $on = $this->periods->isOpen($original) ? $original : CarbonImmutable::parse($this->clock->today()->toDateString());
+            $on = $this->periods->reversalDay($journal->entryDate);
             $this->periods->lockOpen($on);
             $this->poster->reverse($journal, $on, $reason, self::EVENT);
 
@@ -105,11 +103,9 @@ final readonly class VoidBillPayment
         return Supplier::query()->whereKey($payment->supplier_id)->whereNotNull('archived_at')->exists();
     }
 
-    /** payables.bill.pay on the school day $payment was recorded, for one who has it; payables.bill.approve otherwise. */
+    /** payables.bill.pay on the school day $payment was recorded, for one who has it; payables.bill.approve otherwise (D20). */
     private function permissionFor(BillPayment $payment): string
     {
-        $sameDay = $this->clock->local($payment->recorded_at)->toDateString() === $this->clock->today()->toDateString();
-
-        return $sameDay && AccessContext::currentCan(PayablesPermission::BILL_PAY) ? PayablesPermission::BILL_PAY : PayablesPermission::BILL_APPROVE;
+        return $this->sameDay->permission($payment->recorded_at, PayablesPermission::BILL_PAY, PayablesPermission::BILL_APPROVE);
     }
 }
