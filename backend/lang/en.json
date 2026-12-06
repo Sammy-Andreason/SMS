@@ -3161,5 +3161,16 @@
     "banking.statement.balance_missing": "The balance cell :cell is empty.",
     "banking.statement.import.not_allowed": "The person who uploaded it may no longer import statements.",
     "banking.statement.import.stopped": "The import stopped before it finished. Upload the file again.",
+    "banking.match.nothing": "Choose at least one entry in the books, each with an amount above nothing.",
+    "banking.match.not_matchable": "Choose entries of this bank account in the books that still stand. A voided entry, or the opening balance, cannot be matched.",
+    "banking.match.wrong_way": "Money in on the statement matches money received in the books, and money out matches money paid. Choose an entry going the same way.",
+    "banking.match.already_matched": "This statement line is already matched to that entry.",
+    "banking.match.over_line": "The amounts chosen come to more than is left of the statement line.",
+    "banking.match.over_entry": "The amount chosen is more than is left of that entry in the books.",
+    "banking.match.stale_first": "This statement line is matched to an entry that was later voided. Undo that match first.",
+    "banking.match.not_proposed": "This match is not waiting to be confirmed.",
+    "banking.match.stale": "The entry this match points to was voided. Undo the match instead.",
+    "banking.match.void.reason_required": "Say why the match is undone.",
+    "banking.match.void.already_voided": "This match is already undone.",
     "payables.petty_cash.top_up_ask": "A top-up is a transfer from the bank. The accountant records it in Banking."
 }

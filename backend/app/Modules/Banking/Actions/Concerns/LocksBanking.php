@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace App\Modules\Banking\Actions\Concerns;
 
+use App\Modules\Banking\Actions\EnsureBankAccounts;
+use App\Modules\Banking\Models\BankAccount;
+use App\Modules\Banking\Models\BankMatch;
 use App\Modules\Ledger\Contracts\MoneyAccounts;
 use App\Modules\Ledger\Contracts\MoneyKind;
 
@@ -12,9 +15,14 @@ use App\Modules\Ledger\Contracts\MoneyKind;
  *
  * The banking lock order (the plan's Global Constraints, steps 4 to 8; Payables' Actions\Concerns\LocksBills writes the
  * whole order down); an Action takes only the steps it needs, always in this order:
- * 4. the document's own row FOR UPDATE (a transfer or an adjustment being voided);
- * 5. the bank's details row FOR UPDATE, made when missing (EnsureBankAccounts::lockOne(): an adjustment; from F2 an
- *    import, a match, a reconciliation); and the balance lock of each petty cash float the document moves (MoneyAccounts::lockBalance(), in id order;
+ * 4. the document's own row FOR UPDATE (a transfer or an adjustment being voided; a match being confirmed or voided,
+ *    lockMatch(): a row lock that changes nothing yet, so an insert of the matcher waiting on no row lock never waits
+ *    for it);
+ * 5. the bank's details row FOR UPDATE, made when missing (EnsureBankAccounts::lockOne(): an adjustment, a statement
+ *    import, every matching Action: RunMatcher, MatchByHand, ConfirmMatch, VoidMatch; from F4 a reconciliation). An
+ *    import and a matcher run take this one lock and no other row lock, and a match row is changed only after it, so
+ *    the two never deadlock; the database's own match triggers take the same row again (MatchTriggers) before the
+ *    Ledger's per journal line lock (MoneyLineGuard); and the balance lock of each petty cash float the document moves (MoneyAccounts::lockBalance(), in id order;
  *    lockFloats()): a transfer out of a float, and the void of a transfer into one, is checked against the float's
  *    balance under it, so it never races a voucher, a cash count or another transfer of that float (ruling over plan
  *    note M7). Cash on hand and the bank are not guarded and take no lock;
@@ -25,6 +33,18 @@ use App\Modules\Ledger\Contracts\MoneyKind;
  */
 trait LocksBanking
 {
+    /**
+     * Steps 4 and 5 for a match: its row FOR UPDATE, then its bank's details row (EnsureBankAccounts::lockOne()).
+     * The match, as locked.
+     */
+    private static function lockMatch(EnsureBankAccounts $details, BankMatch $match): BankMatch
+    {
+        $locked = BankMatch::query()->whereKey($match->id)->lockForUpdate()->firstOrFail();
+        $details->lockOne(BankAccount::query()->findOrFail($locked->bank_account_id)->ledger_account_id);
+
+        return $locked;
+    }
+
     /**
      * Step 5: the balance lock of each of $accountIds that is a live petty cash float, in id order, held until the
      * transaction ends; the floats, by id.

@@ -4,13 +4,19 @@ declare(strict_types=1);
 
 namespace App\Modules\Banking;
 
+use App\Modules\Banking\Events\StatementImported;
 use App\Modules\Banking\Ledger\BankingAccountUsage;
+use App\Modules\Banking\Ledger\BankingSourceReferences;
+use App\Modules\Banking\Listeners\MatchImportedStatement;
 use App\Modules\Banking\Models\BankAccount;
 use App\Modules\Banking\Models\BankAdjustment;
+use App\Modules\Banking\Models\BankMatch;
 use App\Modules\Banking\Models\BankStatement;
 use App\Modules\Banking\Models\MoneyTransfer;
 use App\Modules\Ledger\Contracts\ChartAccounts;
+use App\Modules\Ledger\Contracts\SourceReferences;
 use Illuminate\Database\Eloquent\Relations\Relation;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\ServiceProvider;
 use Livewire\Livewire;
 
@@ -20,6 +26,8 @@ class BankingServiceProvider extends ServiceProvider
     {
         // An account a transfer or an adjustment names is in use: the ledger never archives it (ArchiveAccount).
         $this->app->tag([BankingAccountUsage::class], ChartAccounts::USAGE_TAG);
+        // A transfer's bank reference, for the matcher (F3a).
+        $this->app->tag([BankingSourceReferences::class], SourceReferences::TAG);
     }
 
     public function boot(): void
@@ -28,12 +36,16 @@ class BankingServiceProvider extends ServiceProvider
         $this->loadViewsFrom(__DIR__.'/Resources/views', 'banking');
         Livewire::addNamespace('banking', classNamespace: 'App\\Modules\\Banking\\Livewire');
 
+        // The matcher runs after each import (F3a): the listener queues it for the statement's bank.
+        Event::listen(StatementImported::class, MatchImportedStatement::class);
+
         // Stable audit subject names (merged into the map; never class names).
         Relation::morphMap([
             'banking.bank_account' => BankAccount::class,
             'banking.transfer' => MoneyTransfer::class,
             'banking.adjustment' => BankAdjustment::class,
             'banking.statement' => BankStatement::class,
+            'banking.match' => BankMatch::class,
         ]);
     }
 }

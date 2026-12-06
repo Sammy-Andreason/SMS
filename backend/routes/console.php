@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Banking\Jobs\MatchBankLinesJob;
 use App\Modules\Fees\Jobs\ExpireOpeningImports;
 use App\Modules\Fees\Jobs\GenerateDuesJob;
 use App\Modules\Fees\Jobs\SendFeeRemindersJob;
@@ -35,3 +36,6 @@ Schedule::call(fn (): int => ForEachSchool::dispatch(GenerateDuesJob::class, 'fe
 // Every hour, one SendFeeRemindersJob per active school with fees on where it is due: reminders on, from the school's
 // own `fees.reminders.send_at` (10:00 by default) in its time zone, until the day's run is done (fees design 9.2).
 Schedule::call(fn (): int => ForEachSchool::dispatch(SendFeeRemindersJob::class, 'fees', when: SendFeeRemindersJob::isDue(...)))->hourly()->name(SendFeeRemindersJob::SCHEDULE);
+// One MatchBankLinesJob per active school with Banking on: the matcher over every bank nightly (21:00 UTC is 03:00 in
+// Bhutan, after ledger:verify), for lines whose document was recorded after their statement was imported (D45).
+Schedule::call(fn (): int => ForEachSchool::dispatch(MatchBankLinesJob::class, 'banking'))->dailyAt('21:00')->name(MatchBankLinesJob::SCHEDULE);

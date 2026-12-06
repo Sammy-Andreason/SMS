@@ -8,8 +8,9 @@ use App\Modules\Banking\Support\BankingSourceLink;
 use App\Platform\Authorization\PermissionRegistry;
 
 // Banking (design 3.10; permissions and grants design 6.1, D33): the bank accounts' details, transfers between the
-// school's money accounts and bank adjustments (F1), bank statements imported with a saved column map (F2); matching
-// and reconciliation follow (F3, F4). Reaches
+// school's money accounts and bank adjustments (F1), bank statements imported with a saved column map (F2), their
+// lines matched to the books after each import and nightly (F3a); the Reconcile screen and reconciliation follow (F3b,
+// F4). Reaches
 // the ledger only through Ledger\Contracts and imports no other module. Switched on by its start page (/banking/start)
 // once Books setup is complete and the bank charges and bank interest mappings resolve.
 return [

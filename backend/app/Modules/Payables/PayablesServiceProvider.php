@@ -6,9 +6,11 @@ namespace App\Modules\Payables;
 
 use App\Modules\Ledger\Contracts\ChartAccounts;
 use App\Modules\Ledger\Contracts\CloseChecks;
+use App\Modules\Ledger\Contracts\SourceReferences;
 use App\Modules\Ledger\Contracts\SubledgerChecks;
 use App\Modules\Payables\Ledger\PayablesAccountUsage;
 use App\Modules\Payables\Ledger\PayablesCloseChecks;
+use App\Modules\Payables\Ledger\PayablesSourceReferences;
 use App\Modules\Payables\Ledger\PayablesSubledgerChecks;
 use App\Modules\Payables\Models\Bill;
 use App\Modules\Payables\Models\BillPayment;
@@ -28,6 +30,8 @@ class PayablesServiceProvider extends ServiceProvider
         // Accounts payable per supplier ties to the bills (ledger:verify), and the month close warns of bills waiting.
         $this->app->tag([PayablesSubledgerChecks::class], SubledgerChecks::TAG);
         $this->app->tag([PayablesCloseChecks::class], CloseChecks::TAG);
+        // A bill payment's bank reference, for Banking's matcher (F3a).
+        $this->app->tag([PayablesSourceReferences::class], SourceReferences::TAG);
     }
 
     public function boot(): void

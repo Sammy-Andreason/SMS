@@ -8,6 +8,7 @@ use App\Modules\Fees\Console\PostingExamples;
 use App\Modules\Fees\Contracts\ChargeCreator;
 use App\Modules\Fees\Ledger\FeesAccountUsage;
 use App\Modules\Fees\Ledger\FeesCloseChecks;
+use App\Modules\Fees\Ledger\FeesSourceReferences;
 use App\Modules\Fees\Ledger\FeesSubledgerChecks;
 use App\Modules\Fees\Models\FeeAdjustmentRequest;
 use App\Modules\Fees\Models\FeeAllocation;
@@ -29,6 +30,7 @@ use App\Modules\Fees\People\FeesEnrolmentChangeGate;
 use App\Modules\Fees\Support\FeesChargeCreator;
 use App\Modules\Ledger\Contracts\ChartAccounts;
 use App\Modules\Ledger\Contracts\CloseChecks;
+use App\Modules\Ledger\Contracts\SourceReferences;
 use App\Modules\Ledger\Contracts\SubledgerChecks;
 use App\Modules\People\Contracts\EnrolmentChangeGate;
 use Illuminate\Database\Eloquent\Relations\Relation;
@@ -46,6 +48,8 @@ class FeesServiceProvider extends ServiceProvider
         // (ledger:verify), and a month with charges still to generate is not closed.
         $this->app->tag([FeesSubledgerChecks::class], SubledgerChecks::TAG);
         $this->app->tag([FeesCloseChecks::class], CloseChecks::TAG);
+        // A payment's or refund's bank reference, for Banking's matcher (F3a).
+        $this->app->tag([FeesSourceReferences::class], SourceReferences::TAG);
         // Another module's charges (design 4.2; Stage 5 calls it).
         $this->app->bind(ChargeCreator::class, FeesChargeCreator::class);
         // An enrolment with money on it is not voided (design 4.3). People binds its default only when none is bound.
