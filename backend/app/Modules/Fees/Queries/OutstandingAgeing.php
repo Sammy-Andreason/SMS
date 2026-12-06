@@ -6,6 +6,7 @@ namespace App\Modules\Fees\Queries;
 
 use App\Platform\Money\Money;
 use App\Platform\Settings\Settings;
+use App\Platform\Support\AgeingBuckets;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 
@@ -18,8 +19,8 @@ use Illuminate\Support\Facades\DB;
  */
 final class OutstandingAgeing
 {
-    /** The upper bounds, in days past the due day plus grace, of the ageing columns before the last. */
-    public const array BOUNDS = [30, 60, 90];
+    /** The upper bounds, in days past the due day plus grace, of the ageing columns before the last (shared with Payables). */
+    public const array BOUNDS = AgeingBuckets::BOUNDS;
 
     /** The ageing columns, in order: not due, then BOUNDS' buckets, then over the last. */
     public const array COLUMNS = ['not_due', 'days_1_30', 'days_31_60', 'days_61_90', 'over_90'];
