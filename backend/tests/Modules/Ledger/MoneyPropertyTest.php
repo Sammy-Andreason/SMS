@@ -135,7 +135,11 @@ function moneySeeds(): array
     // all pass (14.0 s a seed on average, 19.9 s at most). No three or four of them do every operation and count
     // between them (a bill payment posted on today is the rarest: 2 seeds of the 120, then a petty cash void reversed
     // on today, 3); 3, 10, 34, 38 and 78 do.
-    return ['seed 3' => [3, 160], 'seed 10' => [10, 160], 'seed 34' => [34, 160], 'seed 38' => [38, 160], 'seed 78' => [78, 160]];
+    // F1 fix round 1 posts a bank adjustment on today's date a quarter of the time (one more draw), which moved every
+    // seed again: seeds 1 to 120 at 160 steps, each its own test, all pass (14.6 s a seed on average, 20.8 s at most);
+    // no three or four of them cover everything (a bill payment posted on today: 3 seeds of 120), and 1, 13, 25, 80 and
+    // 91 do.
+    return ['seed 1' => [1, 160], 'seed 13' => [13, 160], 'seed 25' => [25, 160], 'seed 80' => [80, 160], 'seed 91' => [91, 160]];
 }
 
 /**
