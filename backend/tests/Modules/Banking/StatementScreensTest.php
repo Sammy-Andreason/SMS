@@ -1,0 +1,223 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Banking\BalanceSign;
+use App\Modules\Banking\Livewire\Accounts\Form;
+use App\Modules\Banking\Livewire\Accounts\Format;
+use App\Modules\Banking\Livewire\Statements\Import;
+use App\Modules\Banking\Livewire\Statements\Index;
+use App\Modules\Banking\Livewire\Statements\Show;
+use App\Modules\Banking\Models\BankAccount;
+use App\Modules\Banking\Models\BankStatement;
+use App\Modules\Banking\Models\BankStatementImport;
+use App\Modules\Banking\Models\BankStatementLine;
+use App\Platform\Authorization\Role;
+use App\Platform\Files\Models\StoredFile;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Str;
+use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
+use Livewire\Livewire;
+use Tests\Support\ActsInSchool;
+use Tests\Support\Banking;
+use Tests\Support\BankStatements;
+
+/*
+ * The statement screens (design 7.2 "Bank accounts", "Import statement"; plan F2): a bank's statement format with a
+ * try on a file, the import (upload, preview with the balance check and "n new, m already imported", Import), the
+ * statements list and one statement. The accountant's alone: nobody else opens them (Review Focus 10).
+ */
+
+beforeEach(function (): void {
+    Carbon::setTestNow('2026-11-28 10:00:00');
+});
+
+afterEach(function (): void {
+    Carbon::setTestNow();
+    ActsInSchool::none();
+});
+
+it('opens the statement screens to the accountant only', function (): void {
+    [$a, $b] = twoSchools();
+    [, $accountant] = Banking::books($a);
+    BankStatements::format();
+    $statement = BankStatements::import(BankStatements::fixture('plain.csv'));
+    $bank = BankStatements::bank();
+    ActsInSchool::none();
+
+    $paths = ["banking/accounts/{$bank->id}/format", 'banking/statements', 'banking/statements/import', "banking/statements/{$statement->id}"];
+    foreach ($paths as $path) {
+        http()->actingAs($accountant)->get("/s/{$a->slug}/{$path}")->assertOk();
+    }
+    foreach ([Role::Principal, Role::SchoolAdmin, Role::Support, Role::Facilitator] as $role) {
+        $user = ActsInSchool::userWithRole($a, $role);
+        foreach ($paths as $path) {
+            http()->actingAs($user)->get("/s/{$a->slug}/{$path}")->assertForbidden();
+        }
+    }
+
+    // Another school's accountant does not find this school's statement.
+    [, $other] = Banking::books($b);
+    ActsInSchool::none();
+    http()->actingAs($other)->get("/s/{$b->slug}/banking/statements/{$statement->id}")->assertNotFound();
+});
+
+it('saves a statement format from the bank details, and tries it on a file without storing it', function (): void {
+    [$a] = Banking::books();
+    $bank = BankStatements::bank();
+
+    Livewire::test(Form::class, ['account' => $bank])
+        ->assertSee(__('banking.format.missing_hint'))
+        ->assertSee(route('banking.accounts.format', ['school' => $a, 'account' => $bank->id]));
+
+    $form = Livewire::test(Format::class, ['account' => $bank])
+        ->set('headerRow', '3')->set('date', 'Txn Date')->set('dateFormat', 'd/m/Y')->set('description', 'Description')
+        ->set('reference', 'Reference')->set('moneyIn', 'Deposit')->set('moneyOut', 'Withdrawal')->set('balance', 'Balance')
+        ->set('openingRow', '1')->set('openingCol', 'b')->set('closingRow', '2')->set('closingCol', 'B')
+        ->set('file', BankStatements::fixture('plain.csv'))
+        ->call('tryFile')
+        ->assertSee('The file reads: 4 lines.')
+        ->assertSee('-REVERSAL of charge')
+        ->assertSee('Nu. 10,000.00, in credit');
+    expect(StoredFile::query()->count())->toBe(0)
+        ->and(BankAccount::query()->findOrFail($bank->id)->parser_options)->toBe([]);
+
+    // A try that cannot read the file says why, in words.
+    $form->set('date', 'Value Date')->set('file', BankStatements::fixture('plain.csv'))->call('tryFile')
+        ->assertSee('Row 3: The column Value Date is not in this row. Check the statement format.');
+
+    $form->set('date', 'Txn Date')->call('save')->assertRedirect();
+    $form->assertHasNoErrors();
+    expect(BankAccount::query()->findOrFail($bank->id)->parser_options)->toEqual([...BankStatements::FORMAT, 'opening' => ['row' => 1, 'col' => 'B'], 'cr_dr' => false, 'delimiter' => ',']);
+
+    // A field refused shows under its own field.
+    $bank = BankStatements::bank();
+    Livewire::test(Format::class, ['account' => $bank])->set('moneyOut', '')->call('save')->assertHasErrors('moneyOut');
+    Livewire::test(Format::class, ['account' => $bank])->set('closingRow', '')->set('closingCol', '')->call('save')->assertHasErrors('closingRow');
+});
+
+it('checks a statement, shows the preview, and imports it', function (): void {
+    [$a] = Banking::books();
+    BankStatements::format();
+    BankStatements::import(BankStatements::fixture('plain.csv'));
+    $bank = BankStatements::bank();
+
+    $page = Livewire::withQueryParams(['account' => $bank->id])->test(Import::class)
+        ->assertDontSee(__('banking.statement.opening_sign'))
+        ->set('file', BankStatements::fixture('overlap.csv'))
+        ->call('check')
+        ->assertSet('checked', true)
+        ->assertSee('2 new lines, 2 already imported.')
+        ->assertSee(__('banking.statement.agrees'))
+        ->assertSee('Supplier payment');
+
+    $page->call('importStatement');
+    $page->assertHasNoErrors();
+    $statement = BankStatement::query()->latest('imported_at')->orderByDesc('id')->firstOrFail();
+    $page->assertRedirect(route('banking.statements.show', ['school' => $a, 'statement' => $statement->id]));
+    expect($statement->new_line_count)->toBe(2);
+
+    // The same file again: refused on the file field.
+    Livewire::withQueryParams(['account' => $bank->id])->test(Import::class)
+        ->set('file', BankStatements::fixture('overlap.csv'))->call('check')->call('importStatement')
+        ->assertHasErrors('file');
+});
+
+it('says when the balances do not add up, offers no Import, and asks for typed balances when the format has no cells', function (): void {
+    Banking::books();
+    BankStatements::format();
+    $bank = BankStatements::bank();
+
+    Livewire::withQueryParams(['account' => $bank->id])->test(Import::class)
+        ->set('file', BankStatements::fixture('bad-balance.csv'))->call('check')
+        ->assertSee(__('banking.statement.balance_mismatch'))
+        ->assertDontSeeHtml('wire:click="importStatement"');
+
+    BankStatements::format(BankStatements::plainFormat());
+    $csv = BankStatements::upload(BankStatements::csv([['02/11/2026', 'Fee deposit', 'FT-1', '', '1,000.00']]));
+    $page = Livewire::withQueryParams(['account' => $bank->id])->test(Import::class)
+        ->assertSee(__('banking.statement.opening_sign'))
+        ->set('file', $csv)->call('check');
+    $page->assertHasErrors('openingAmount');
+    $page->set('openingAmount', '500')->set('openingSign', BalanceSign::Overdrawn->value)->set('closingAmount', '500')
+        ->call('check')->assertSee('Nu. 500.00, overdrawn')
+        ->call('importStatement');
+    $page->assertHasNoErrors();
+    expect(BankStatement::query()->sole()->opening_sign)->toBe(BalanceSign::Overdrawn);
+});
+
+it('a large statement goes to the background, and its refusal shows on the list for the person who imported it', function (): void {
+    Banking::books();
+    BankStatements::format(BankStatements::plainFormat());
+    $bank = BankStatements::bank();
+    Queue::fake();
+    $lines = array_fill(0, 501, ['02/11/2026', 'Fee deposit', '', '', '1.00']);
+
+    $page = Livewire::withQueryParams(['account' => $bank->id])->test(Import::class)
+        ->set('file', BankStatements::upload(BankStatements::csv($lines)))
+        ->set('openingAmount', '0')->set('closingAmount', '501')
+        ->call('check')->call('importStatement');
+    $page->assertHasNoErrors();
+    $page->assertRedirect();
+    $import = BankStatementImport::query()->sole();
+
+    Livewire::test(Index::class)->assertSee('is being imported')->assertSeeHtml('wire:poll');
+
+    $import->fail([4 => ['The date in column A is empty.']]);
+    Livewire::test(Index::class)->assertSee('was not imported')->assertSee('Row 4: The date in column A is empty.')->assertDontSeeHtml('wire:poll');
+});
+
+it('lists statements, shows one with its lines and opens its file', function (): void {
+    [$a] = Banking::books();
+    BankStatements::format();
+    $statement = BankStatements::import(BankStatements::fixture('plain.csv'));
+    assert($statement instanceof BankStatement);
+
+    Livewire::test(Index::class)
+        ->assertSee('3 Nov 2026 to 12 Nov 2026')
+        ->assertSee('4 of 4')
+        ->assertSee(route('banking.statements.show', ['school' => $a, 'statement' => $statement->id]));
+
+    $show = Livewire::test(Show::class, ['statement' => $statement])
+        ->assertSee('4 new lines, 0 already imported.')
+        ->assertSee('Cheque paid')
+        ->assertSee('Nu. 11,200.00, in credit');
+    $show->call('openStatementFile')->assertRedirectContains('/files/'.$statement->file_id);
+});
+
+it('pages a statement\'s lines a hundred at a time', function (): void {
+    Banking::books();
+    BankStatements::format(BankStatements::plainFormat());
+    $lines = [];
+    for ($i = 1; $i <= 101; $i++) {
+        $lines[] = ['02/11/2026', 'Line '.$i, '', '', '1.00'];
+    }
+    $statement = BankStatements::import(BankStatements::upload(BankStatements::csv($lines)), BankStatements::balances(0, 101));
+    assert($statement instanceof BankStatement);
+    expect(BankStatementLine::query()->count())->toBe(101);
+
+    Livewire::test(Show::class, ['statement' => $statement])->assertSee('Line 100')->assertDontSee('Line 101')
+        ->call('nextPage')->assertSee('Line 101')->assertDontSee('Line 99');
+});
+
+it('refuses a tampered locked id on the statement screens', function (): void {
+    Banking::books();
+    BankStatements::format();
+    $statement = BankStatements::import(BankStatements::fixture('plain.csv'));
+    $bank = BankStatements::bank();
+
+    expect(fn () => Livewire::test(Show::class, ['statement' => $statement])->set('statementId', (string) Str::uuid7()))->toThrow(CannotUpdateLockedPropertyException::class)
+        ->and(fn () => Livewire::test(Format::class, ['account' => $bank])->set('recordId', (string) Str::uuid7()))->toThrow(CannotUpdateLockedPropertyException::class)
+        ->and(fn () => Livewire::test(Format::class, ['account' => $bank])->set('trying', true))->toThrow(CannotUpdateLockedPropertyException::class)
+        ->and(fn () => Livewire::test(Import::class)->set('checked', true))->toThrow(CannotUpdateLockedPropertyException::class);
+});
+
+it('refuses another account id on the import form', function (): void {
+    Banking::books();
+    BankStatements::format();
+
+    Livewire::withQueryParams(['account' => (string) Str::uuid7()])->test(Import::class)
+        ->set('file', BankStatements::fixture('plain.csv'))->call('check')->assertHasErrors('account');
+    expect(BankStatement::query()->count())->toBe(0);
+});

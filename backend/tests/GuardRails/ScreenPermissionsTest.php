@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\Banking\Livewire\Accounts\Form as BankAccountForm;
+use App\Modules\Banking\Livewire\Accounts\Format as BankStatementFormat;
 use App\Modules\Banking\Livewire\Adjustments\Form as BankAdjustmentForm;
 use App\Modules\Banking\Livewire\Start as BankingStart;
 use App\Modules\Banking\Livewire\Transfers\Form as TransferForm;
@@ -280,6 +281,7 @@ it('refuses mount and save on every form screen without its permission', functio
     // Pinned, as the row actions' are: a new form is added here with the permission its Action is written under.
     expect($checked)->toBe([
         BankAccountForm::class => 'banking.account.manage',
+        BankStatementFormat::class => 'banking.account.manage',
         BankAdjustmentForm::class => 'banking.transfer.create',
         BankingStart::class => 'banking.account.manage',
         TransferForm::class => 'banking.transfer.create',

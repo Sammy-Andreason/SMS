@@ -1,0 +1,7 @@
+Opening balance,"12,350.00"
+Closing balance,"11,900.00"
+Txn Date,Description,Reference,Withdrawal,Deposit,Balance
+10/11/2026,Cheque paid,CHQ 000123,"1,200.00",,"11,150.00"
+12/11/2026,-REVERSAL of charge,,,50.00,"11,200.00"
+15/11/2026,Fee deposit,FT-1002,,"1,000.00","12,200.00"
+18/11/2026,Supplier payment,FT-1003,300.00,,"11,900.00"

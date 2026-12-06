@@ -8,7 +8,6 @@ use App\Modules\Banking\BankingPermission;
 use App\Platform\Ui\Forms\HandlesFieldErrors;
 use App\Platform\Ui\Forms\RequiresPermission;
 use App\Platform\Ui\Forms\VoidsFromDialog;
-use App\Platform\Ui\Table\WithPages;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Str;
@@ -26,7 +25,7 @@ use Illuminate\Support\Str;
  */
 trait ListsVoidableDocuments
 {
-    use HandlesFieldErrors, RequiresPermission, VoidsFromDialog, WithPages;
+    use HandlesFieldErrors, PagesByOffset, RequiresPermission, VoidsFromDialog;
 
     /** The document $id of this list, or null when the school has none. */
     abstract protected function document(string $id): ?Model;
@@ -73,23 +72,6 @@ trait ListsVoidableDocuments
     protected function voidFields(): array
     {
         return ['transfer' => 'formError', 'adjustment' => 'formError'];
-    }
-
-    /**
-     * The current page of $query (25 rows; the page clamped to 1 at least), and whether more follow.
-     *
-     * @template TModel of Model
-     *
-     * @param  Builder<TModel>  $query
-     * @return array{list<TModel>, bool}
-     */
-    protected function documentsPage(Builder $query): array
-    {
-        $perPage = 25;
-        $this->page = max(1, $this->page);
-        $rows = array_values($query->offset(($this->page - 1) * $perPage)->limit($perPage + 1)->get()->all());
-
-        return [array_slice($rows, 0, $perPage), count($rows) > $perPage];
     }
 
     /**

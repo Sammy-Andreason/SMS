@@ -1,0 +1,486 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Banking\Actions\ImportStatement;
+use App\Modules\Banking\BalanceSign;
+use App\Modules\Banking\Events\StatementImported;
+use App\Modules\Banking\Jobs\ImportBankStatementJob;
+use App\Modules\Banking\Ledger\BankingAccountUsage;
+use App\Modules\Banking\Models\BankStatement;
+use App\Modules\Banking\Models\BankStatementImport;
+use App\Modules\Banking\Models\BankStatementLine;
+use App\Modules\Banking\StatementImportStatus;
+use App\Modules\Fees\Calculation\BankRefKey;
+use App\Platform\Audit\Models\AuditEvent;
+use App\Platform\Authorization\Role;
+use App\Platform\Authorization\SchoolAccess;
+use App\Platform\Files\FileStore;
+use App\Platform\Files\Models\StoredFile;
+use App\Platform\Http\FieldError;
+use App\Platform\Money\Money;
+use App\Platform\Support\ReferenceKey;
+use App\Platform\Tenancy\CurrentSchool;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Queue;
+use OpenSpout\Common\Entity\Row;
+use OpenSpout\Writer\XLSX\Writer;
+use Tests\Support\ActsInSchool;
+use Tests\Support\Banking;
+use Tests\Support\BankStatements;
+use Tests\Support\LedgerChart;
+
+/*
+ * Statement import (design 3.10, 7.2, 9.1; plan F2, D44; Review Focus 2 and 9): a CSV or Excel statement read with
+ * the bank account's saved column map, checked (the balances add up), stored, and its lines added once each: the
+ * same file is refused, an overlapping statement adds only its new lines, two genuine identical lines of one day both
+ * stay. A file that is not what the map expects is refused in words with its row, and nothing is imported. It posts
+ * nothing to the ledger.
+ */
+
+beforeEach(function (): void {
+    Carbon::setTestNow('2026-11-28 10:00:00');
+});
+
+afterEach(function (): void {
+    Carbon::setTestNow();
+    ActsInSchool::none();
+});
+
+/**
+ * The refusal $run throws, as `field|key`, with its message.
+ *
+ * @return array{string, string}
+ */
+function siRefusal(Closure $run): array
+{
+    try {
+        $run();
+    } catch (FieldError $e) {
+        return [$e->field.'|'.$e->messageKey, $e->message()];
+    }
+
+    return ['', ''];
+}
+
+it('imports a CSV and an Excel fixture', function (): void {
+    Banking::books();
+    BankStatements::format();
+
+    $csv = BankStatements::import(BankStatements::fixture('plain.csv'));
+    expect($csv)->toBeInstanceOf(BankStatement::class);
+    assert($csv instanceof BankStatement);
+    expect($csv->period_from->toDateString())->toBe('2026-11-03')
+        ->and($csv->period_to->toDateString())->toBe('2026-11-12')
+        ->and($csv->opening_balance_amount)->toEqual(Money::ngultrum(10000))
+        ->and($csv->opening_sign)->toBe(BalanceSign::Credit)
+        ->and($csv->closing_balance_amount)->toEqual(Money::ngultrum(11200))
+        ->and($csv->line_count)->toBe(4)
+        ->and($csv->new_line_count)->toBe(4);
+
+    $lines = BankStatementLine::query()->where('bank_statement_id', $csv->id)->orderBy('line_no')->get()->values()->all();
+    expect(array_map(fn (BankStatementLine $l): string => $l->description, $lines))->toBe(['Fee deposit', 'Service charge', 'Cheque paid', '-REVERSAL of charge'])
+        ->and($lines[0]->money_in_amount)->toEqual(Money::ngultrum(2500))
+        ->and($lines[0]->money_out_amount)->toEqual(Money::zero())
+        ->and($lines[0]->reference)->toBe('FT-1001')
+        ->and($lines[0]->reference_key)->toBe('FT1001')
+        ->and($lines[0]->balance_amount)->toEqual(Money::ngultrum(12500))
+        ->and($lines[0]->balance_sign)->toBe(BalanceSign::Credit)
+        ->and($lines[1]->money_out_amount)->toEqual(Money::ngultrum(150))
+        ->and($lines[1]->reference)->toBeNull()
+        ->and($lines[2]->reference_key)->toBe('CHQ000123')
+        ->and($lines[3]->money_in_amount)->toEqual(Money::ngultrum(50));
+
+    // The file is stored as uploaded, and the audit has the counts.
+    $file = StoredFile::query()->findOrFail($csv->file_id);
+    expect(app(FileStore::class)->contents($file))->toBe(file_get_contents(base_path('tests/Fixtures/statements/plain.csv')))
+        ->and($csv->file_sha256)->toBe(hash('sha256', (string) file_get_contents(base_path('tests/Fixtures/statements/plain.csv'))));
+    $audit = AuditEvent::query()->where('action', ImportStatement::AUDIT)->sole();
+    expect($audit->after)->toMatchArray(['line_count' => 4, 'new_line_count' => 4, 'known_line_count' => 0]);
+
+    $xlsx = BankStatements::import(BankStatements::fixture('plain.xlsx'));
+    assert($xlsx instanceof BankStatement);
+    $lines = BankStatementLine::query()->where('bank_statement_id', $xlsx->id)->orderBy('line_no')->get()->values()->all();
+    expect($xlsx->opening_balance_amount)->toEqual(Money::ngultrum(11200))
+        ->and($xlsx->closing_balance_amount)->toEqual(Money::ngultrum(13700))
+        ->and(array_map(fn (BankStatementLine $l): string => $l->txn_date->toDateString(), $lines))->toBe(['2026-11-20', '2026-11-22', '2026-11-25'])
+        ->and(array_map(fn (BankStatementLine $l): string => $l->description, $lines))->toBe(['Fee deposit', '+Interest credit', '@Service charge'])
+        ->and($lines[1]->money_in_amount)->toEqual(Money::chhetrum(1250))
+        ->and($lines[2]->money_out_amount)->toEqual(Money::chhetrum(51250))
+        ->and($lines[1]->balance_amount)->toEqual(Money::chhetrum(1421250));
+
+    // Nothing is posted to the ledger by an import.
+    expect(DB::table('journals')->where('source_type', 'like', 'banking.%')->count())->toBe(0);
+});
+
+it('the same file is refused', function (): void {
+    Banking::books();
+    BankStatements::format();
+    BankStatements::import(BankStatements::fixture('plain.csv'));
+
+    expect(siRefusal(fn () => BankStatements::import(BankStatements::fixture('plain.csv')))[0])->toBe('file|banking.statement.duplicate_file')
+        ->and(BankStatement::query()->count())->toBe(1)
+        ->and(BankStatementLine::query()->count())->toBe(4);
+});
+
+it('an overlapping statement adds only new lines', function (): void {
+    Banking::books();
+    BankStatements::format();
+    BankStatements::import(BankStatements::fixture('plain.csv'));
+
+    $preview = app(ImportStatement::class)->preview(BankStatements::bank(), BankStatements::fixture('overlap.csv'), null);
+    expect($preview['new'])->toBe(2)->and($preview['known'])->toBe(2)->and($preview['agrees'])->toBeTrue()->and($preview['gap'])->toBeNull();
+
+    $overlap = BankStatements::import(BankStatements::fixture('overlap.csv'));
+    assert($overlap instanceof BankStatement);
+    expect($overlap->line_count)->toBe(4)->and($overlap->new_line_count)->toBe(2)
+        ->and(BankStatementLine::query()->where('bank_statement_id', $overlap->id)->orderBy('line_no')->pluck('description')->all())->toBe(['Fee deposit', 'Supplier payment'])
+        ->and(BankStatementLine::query()->count())->toBe(6);
+});
+
+it('warns of a gap after the last statement and of a start before the switch-over, on the preview only', function (): void {
+    Banking::books();
+    BankStatements::format();
+    BankStatements::import(BankStatements::fixture('same-day-twins.csv'));
+
+    // The last statement ends on 20 Nov; plain.xlsx starts on 20 Nov: no gap. plain.csv after the twins: none either
+    // way, as it starts before. A statement from 25 Nov after one ending 20 Nov leaves 21 to 24 Nov.
+    BankStatements::format(BankStatements::plainFormat());
+    $preview = app(ImportStatement::class)->preview(BankStatements::bank(), BankStatements::upload(BankStatements::csv([['25/11/2026', 'Fee deposit', 'FT-9', '', '100.00']])), BankStatements::balances(0, 100));
+    $gap = $preview['gap'];
+    expect($gap)->not->toBeNull();
+    assert($gap !== null);
+    expect($gap['from']->toDateString())->toBe('2026-11-21')
+        ->and($gap['to']->toDateString())->toBe('2026-11-24')
+        ->and($preview['before_switch_over'])->toBeFalse();
+
+    // The books switched over on 1 November 2026: a statement from October is allowed, and said so.
+    $early = BankStatements::upload(BankStatements::csv([['30/10/2026', 'Fee deposit', 'FT-8', '', '100.00'], ['02/11/2026', 'Fee deposit', 'FT-10', '', '100.00']]));
+    $preview = app(ImportStatement::class)->preview(BankStatements::bank(), $early, BankStatements::balances(0, 200));
+    expect($preview['before_switch_over'])->toBeTrue();
+    expect(BankStatements::import($early, BankStatements::balances(0, 200)))->toBeInstanceOf(BankStatement::class);
+});
+
+it('a statement whose balances do not add up is refused', function (): void {
+    Banking::books();
+    BankStatements::format();
+
+    $preview = app(ImportStatement::class)->preview(BankStatements::bank(), BankStatements::fixture('bad-balance.csv'), null);
+    expect($preview['agrees'])->toBeFalse();
+    expect(siRefusal(fn () => BankStatements::import(BankStatements::fixture('bad-balance.csv')))[0])->toBe('file|banking.statement.balance_mismatch')
+        ->and(BankStatement::query()->count())->toBe(0)
+        ->and(StoredFile::query()->count())->toBe(0);
+});
+
+it('two identical genuine lines on one day both survive, and importing again adds neither', function (): void {
+    Banking::books();
+    BankStatements::format();
+
+    $first = BankStatements::import(BankStatements::fixture('same-day-twins.csv'));
+    assert($first instanceof BankStatement);
+    expect($first->new_line_count)->toBe(2)
+        ->and(BankStatementLine::query()->where('description', 'ATM fee')->count())->toBe(2);
+
+    // The same lines in a file that is not byte for byte the same (a trailing blank line): the file check does not
+    // catch it, the line hashes do.
+    $again = BankStatements::import(BankStatements::upload(file_get_contents(base_path('tests/Fixtures/statements/same-day-twins.csv'))."\n"));
+    assert($again instanceof BankStatement);
+    expect($again->line_count)->toBe(2)->and($again->new_line_count)->toBe(0)
+        ->and(BankStatementLine::query()->where('description', 'ATM fee')->count())->toBe(2);
+
+    // A third identical line that day is new: it is the third of its kind.
+    BankStatements::format(BankStatements::plainFormat());
+    $three = BankStatements::upload(BankStatements::csv(array_fill(0, 3, ['20/11/2026', 'ATM fee', '', '20.00', ''])));
+    $third = BankStatements::import($three, BankStatements::balances(5000, 4940));
+    assert($third instanceof BankStatement);
+    expect($third->new_line_count)->toBe(1)
+        ->and(BankStatementLine::query()->where('description', 'ATM fee')->count())->toBe(3);
+});
+
+it('a file with the wrong columns is refused with the row and the reason, and nothing is imported', function (): void {
+    Banking::books();
+    BankStatements::format();
+
+    [$key, $message] = siRefusal(fn () => BankStatements::import(BankStatements::fixture('wrong-columns.csv')));
+    expect($key)->toBe('file|banking.statement.refused')
+        ->and($message)->toBe('The file cannot be imported. Row 3: The column Txn Date is not in this row. Check the statement format.')
+        ->and(BankStatement::query()->count())->toBe(0)
+        ->and(StoredFile::query()->count())->toBe(0);
+});
+
+it('refuses a line it cannot read, naming the row and the column and never the cell, and imports none of the file', function (string $line, string $message): void {
+    Banking::books();
+    BankStatements::format(BankStatements::plainFormat());
+    $csv = BankStatements::csv([['01/11/2026', 'Fee deposit', 'FT-1', '', '100.00'], explode('|', $line)]);
+
+    expect(siRefusal(fn () => BankStatements::import(BankStatements::upload($csv), BankStatements::balances(0, 100)))[1])->toBe('The file cannot be imported. Row 3: '.$message)
+        ->and(BankStatementLine::query()->count())->toBe(0);
+})->with([
+    'a date that rolls over' => ['31/02/2026|Fee deposit|FT-2||100.00', 'The date in column A is not written like 31/01/2026.'],
+    'a date in another format' => ['2026-11-02|Fee deposit|FT-2||100.00', 'The date in column A is not written like 31/01/2026.'],
+    'no date' => ['|Fee deposit|FT-2||100.00', 'The date in column A is empty.'],
+    'text in an amount' => ['02/11/2026|Fee deposit|FT-2||one hundred', 'The amount in column E is not an amount with at most two decimals.'],
+    'three decimals' => ['02/11/2026|Fee deposit|FT-2||100.005', 'The amount in column E is not an amount with at most two decimals.'],
+    'a formula as text in a CSV amount' => ['02/11/2026|Fee deposit|FT-2||=1+1', 'The amount in column E is not an amount with at most two decimals.'],
+    'a sign in an unsigned column' => ['02/11/2026|Fee deposit|FT-2||-100.00', 'The amount in column E has a sign. This column takes amounts without one.'],
+    'both amounts' => ['02/11/2026|Fee deposit|FT-2|5.00|100.00', 'The line has both money in and money out.'],
+    'neither amount' => ['02/11/2026|Fee deposit|FT-2||', 'The line has no amount of money in or money out.'],
+    'zero in both' => ['02/11/2026|Fee deposit|FT-2|0.00|0', 'The line has no amount of money in or money out.'],
+]);
+
+it('reads Indian grouping, a description that begins with = in a CSV, and a reference of only dashes as none', function (): void {
+    Banking::books();
+    BankStatements::format(BankStatements::plainFormat());
+    $csv = BankStatements::csv([['02/11/2026', '=Fees for Class 5', '--', '', '1,23,456.78']]);
+
+    $statement = BankStatements::import(BankStatements::upload($csv), BankStatements::balances(0, Money::chhetrum(12345678)));
+    assert($statement instanceof BankStatement);
+    $line = BankStatementLine::query()->sole();
+    expect($line->money_in_amount)->toEqual(Money::chhetrum(12345678))
+        ->and($line->description)->toBe('=Fees for Class 5')
+        ->and($line->reference)->toBe('--')
+        ->and($line->reference_key)->toBeNull();
+});
+
+it('a formula cell is read as its saved result', function (): void {
+    Banking::books();
+    BankStatements::format();
+
+    $statement = BankStatements::import(BankStatements::fixture('formula.xlsx'));
+    assert($statement instanceof BankStatement);
+    $line = BankStatementLine::query()->sole();
+    expect($line->money_in_amount)->toEqual(Money::ngultrum(2500))
+        ->and($line->balance_amount)->toEqual(Money::ngultrum(13700))
+        ->and($statement->closing_balance_amount)->toEqual(Money::ngultrum(13700));
+});
+
+it('refuses a formula cell saved with no result', function (): void {
+    Banking::books();
+    BankStatements::format();
+    // The fixture as openspout writes it, with no results saved beside the formulas.
+    $path = tempnam(sys_get_temp_dir(), 'formula-').'.xlsx';
+    $writer = new Writer;
+    $writer->openToFile($path);
+    foreach ([['Opening balance', 11200], ['Closing balance', 13700], ['Txn Date', 'Description', 'Reference', 'Withdrawal', 'Deposit', 'Balance'], ['26/11/2026', 'Fee deposit', 'FT-3001', null, '=2000+500', 13700]] as $row) {
+        $writer->addRow(Row::fromValues($row));
+    }
+    $writer->close();
+
+    expect(siRefusal(fn () => BankStatements::import(BankStatements::upload((string) file_get_contents($path), 'formula.xlsx')))[1])
+        ->toBe('The file cannot be imported. Row 4: The cell in column E is a formula with no saved value. Open the file in Excel, save it, and upload it again.');
+    @unlink($path);
+});
+
+it('an empty file is refused', function (): void {
+    Banking::books();
+    BankStatements::format();
+
+    expect(siRefusal(fn () => BankStatements::import(BankStatements::fixture('empty.csv')))[1])->toBe('The file cannot be imported. The file has no statement lines.')
+        ->and(siRefusal(fn () => BankStatements::import(BankStatements::upload('')))[0])->toBe('file|files.type_not_allowed')
+        ->and(BankStatement::query()->count())->toBe(0);
+});
+
+it('refuses a statement of more than 5,000 lines, and a file over the upload limit', function (): void {
+    Banking::books();
+    BankStatements::format(BankStatements::plainFormat());
+    $lines = array_fill(0, 5001, ['02/11/2026', 'Fee deposit', '', '', '1.00']);
+
+    expect(siRefusal(fn () => BankStatements::import(BankStatements::upload(BankStatements::csv($lines)), BankStatements::balances(0, 5001)))[1])
+        ->toBe('The file cannot be imported. Row 5002: The statement has more than 5000 lines. Split it into smaller periods.');
+
+    config(['files.max_upload_bytes' => 100]);
+    expect(siRefusal(fn () => BankStatements::import(BankStatements::fixture('plain.csv')))[0])->toBe('file|files.too_large');
+});
+
+it('a signed amount column is split into money in and money out', function (): void {
+    Banking::books();
+    BankStatements::format([...BankStatements::plainFormat(), 'money_in' => '', 'money_out' => '', 'amount' => 'Amount', 'cr_dr' => true]);
+    $csv = BankStatements::csv([
+        ['02/11/2026', 'Fee deposit', 'FT-1', '1,500.00'],
+        ['03/11/2026', 'Service charge', '', '-150.00'],
+        ['04/11/2026', 'Cheque paid', 'CHQ 1', '200.00 Dr'],
+        ['05/11/2026', 'Interest', '', '12.50Cr'],
+    ], 'Txn Date,Description,Reference,Amount');
+
+    BankStatements::import(BankStatements::upload($csv), BankStatements::balances(0, Money::chhetrum(116250)));
+    $lines = BankStatementLine::query()->orderBy('line_no')->get();
+    expect($lines->map(fn (BankStatementLine $l): array => [$l->money_in_amount->chhetrum, $l->money_out_amount->chhetrum])->all())
+        ->toBe([[150000, 0], [0, 15000], [0, 20000], [1250, 0]]);
+});
+
+it('takes Cr and Dr only when the format says so', function (): void {
+    Banking::books();
+    BankStatements::format([...BankStatements::plainFormat(), 'money_in' => '', 'money_out' => '', 'amount' => 'Amount']);
+    $csv = BankStatements::csv([['02/11/2026', 'Fee deposit', 'FT-1', '1,500.00 Cr']], 'Txn Date,Description,Reference,Amount');
+
+    expect(siRefusal(fn () => BankStatements::import(BankStatements::upload($csv), BankStatements::balances(0, 1500)))[1])
+        ->toBe('The file cannot be imported. Row 2: The amount in column D is not an amount with at most two decimals.');
+});
+
+it('an overdrawn opening balance is carried as overdrawn', function (): void {
+    Banking::books();
+    // Typed balances: overdrawn by Nu. 500, Nu. 1,000 in, Nu. 500 in credit.
+    BankStatements::format(BankStatements::plainFormat());
+    $csv = BankStatements::csv([['02/11/2026', 'Fee deposit', 'FT-1', '', '1,000.00']]);
+    $statement = BankStatements::import(BankStatements::upload($csv), BankStatements::balances(-500, 500));
+    assert($statement instanceof BankStatement);
+    expect($statement->opening_balance_amount)->toEqual(Money::ngultrum(500))
+        ->and($statement->opening_sign)->toBe(BalanceSign::Overdrawn)
+        ->and($statement->closing_sign)->toBe(BalanceSign::Credit);
+
+    // Typed as in credit, the same lines do not add up.
+    expect(siRefusal(fn () => BankStatements::import(BankStatements::upload($csv."\n"), BankStatements::balances(500, 500)))[0])->toBe('file|banking.statement.balance_mismatch');
+
+    // Read from the file with Dr: the running balance below nothing is kept with its sign.
+    BankStatements::format(['cr_dr' => true]);
+    $content = "Opening balance,800.00 Dr\nClosing balance,200.00 Cr\nTxn Date,Description,Reference,Withdrawal,Deposit,Balance\n"
+        ."06/11/2026,Fee deposit,FT-7,,600.00,200.00 Dr\n07/11/2026,Fee deposit,FT-8,,400.00,200.00 Cr\n";
+    $statement = BankStatements::import(BankStatements::upload($content));
+    assert($statement instanceof BankStatement);
+    $first = BankStatementLine::query()->where('bank_statement_id', $statement->id)->where('line_no', 1)->sole();
+    expect($statement->opening_sign)->toBe(BalanceSign::Overdrawn)
+        ->and($statement->opening_balance_amount)->toEqual(Money::ngultrum(800))
+        ->and($first->balance_amount)->toEqual(Money::ngultrum(200))
+        ->and($first->balance_sign)->toBe(BalanceSign::Overdrawn);
+});
+
+it('asks for the balances when the format reads none', function (): void {
+    Banking::books();
+    BankStatements::format(BankStatements::plainFormat());
+    $csv = BankStatements::csv([['02/11/2026', 'Fee deposit', 'FT-1', '', '1,000.00']]);
+
+    expect(siRefusal(fn () => BankStatements::import(BankStatements::upload($csv)))[0])->toBe('opening|banking.statement.balances_required');
+});
+
+it('only the accountant may import', function (Role $role): void {
+    [$school] = Banking::books();
+    BankStatements::format();
+    $bank = BankStatements::bank();
+    ActsInSchool::signedIn($school, ActsInSchool::userWithRole($school, $role));
+
+    expect(fn () => app(ImportStatement::class)->handle($bank, BankStatements::fixture('plain.csv'), null))->toThrow(AuthorizationException::class)
+        ->and(fn () => app(ImportStatement::class)->preview($bank, BankStatements::fixture('plain.csv'), null))->toThrow(AuthorizationException::class);
+    expect(BankStatement::query()->count())->toBe(0);
+})->with([Role::Principal, Role::SchoolAdmin, Role::Support, Role::Facilitator]);
+
+it('a file over 500 lines is imported by the job from the stored file', function (): void {
+    Banking::books();
+    BankStatements::format(BankStatements::plainFormat());
+    Queue::fake();
+    $lines = [];
+    for ($i = 0; $i < 501; $i++) {
+        $lines[] = [sprintf('%02d/11/2026', $i % 28 + 1), 'Fee deposit '.$i, 'FT-'.$i, '', '1.00'];
+    }
+    $file = BankStatements::upload(BankStatements::csv($lines));
+
+    $import = BankStatements::import($file, BankStatements::balances(0, 501));
+    expect($import)->toBeInstanceOf(BankStatementImport::class);
+    assert($import instanceof BankStatementImport);
+    expect($import->status)->toBe(StatementImportStatus::Queued)
+        ->and(BankStatement::query()->count())->toBe(0);
+    Queue::assertPushedOn('imports', ImportBankStatementJob::class, fn (ImportBankStatementJob $job): bool => $job->importId === $import->id);
+    // The same file again while it waits is refused.
+    expect(siRefusal(fn () => BankStatements::import(BankStatements::upload(BankStatements::csv($lines)), BankStatements::balances(0, 501)))[0])->toBe('file|banking.statement.duplicate_file');
+
+    // The upload is gone: the job reads the stored file.
+    @unlink($file->getRealPath() ?: $file->getPathname());
+    Event::fake([StatementImported::class]);
+    (new ImportBankStatementJob($import->id))->handle(app(ImportStatement::class), app(SchoolAccess::class), app(CurrentSchool::class));
+
+    $import->refresh();
+    $statement = BankStatement::query()->sole();
+    expect($import->status)->toBe(StatementImportStatus::Imported)
+        ->and($import->bank_statement_id)->toBe($statement->id)
+        ->and($statement->file_id)->toBe($import->file_id)
+        ->and($statement->line_count)->toBe(501)
+        ->and(BankStatementLine::query()->count())->toBe(501);
+    Event::assertDispatchedTimes(StatementImported::class, 1);
+
+    // Run again (a retry after a crash): nothing is imported twice.
+    (new ImportBankStatementJob($import->id))->handle(app(ImportStatement::class), app(SchoolAccess::class), app(CurrentSchool::class));
+    $import->forceFill(['status' => StatementImportStatus::Queued, 'bank_statement_id' => null])->save();
+    (new ImportBankStatementJob($import->id))->handle(app(ImportStatement::class), app(SchoolAccess::class), app(CurrentSchool::class));
+    expect(BankStatement::query()->count())->toBe(1)
+        ->and(BankStatementLine::query()->count())->toBe(501)
+        ->and($import->refresh()->status)->toBe(StatementImportStatus::Imported);
+});
+
+it('a job refused by the file tells the person who imported it why, and one that dies says it stopped', function (): void {
+    [$school] = Banking::books();
+    BankStatements::format(BankStatements::plainFormat());
+    Queue::fake();
+    $lines = array_fill(0, 501, ['02/11/2026', 'Fee deposit', '', '', '1.00']);
+    $import = BankStatements::import(BankStatements::upload(BankStatements::csv($lines)), BankStatements::balances(0, 501));
+    assert($import instanceof BankStatementImport);
+
+    // The format changed meanwhile: the stored file no longer reads.
+    BankStatements::format([...BankStatements::plainFormat(), 'date' => 'Value Date']);
+    (new ImportBankStatementJob($import->id))->handle(app(ImportStatement::class), app(SchoolAccess::class), app(CurrentSchool::class));
+    expect($import->refresh()->status)->toBe(StatementImportStatus::Failed)
+        ->and($import->errors)->toBe([1 => ['The column Value Date is not in this row. Check the statement format.']])
+        ->and(BankStatement::query()->count())->toBe(0);
+
+    // A second waiting import whose worker dies: failed() runs in the job's school and marks it stopped.
+    BankStatements::format(BankStatements::plainFormat());
+    $other = BankStatements::import(BankStatements::upload(BankStatements::csv($lines)."\n"), BankStatements::balances(0, 501));
+    assert($other instanceof BankStatementImport);
+    $job = new ImportBankStatementJob($other->id);
+    app(CurrentSchool::class)->clear();
+    $job->failed(new RuntimeException('killed'));
+    app(CurrentSchool::class)->set($school);
+    expect($other->refresh()->status)->toBe(StatementImportStatus::Failed)
+        ->and($other->errors)->toBe([0 => ['The import stopped before it finished. Upload the file again.']]);
+});
+
+it('the matcher hook is called once with the statement after an import in the request', function (): void {
+    Banking::books();
+    BankStatements::format();
+    Event::fake([StatementImported::class]);
+
+    $statement = BankStatements::import(BankStatements::fixture('plain.csv'));
+    Event::assertDispatchedTimes(StatementImported::class, 1);
+    Event::assertDispatched(StatementImported::class, fn (StatementImported $event): bool => $event->statement->is($statement));
+
+    // A refused import calls it not at all.
+    rescue(fn () => BankStatements::import(BankStatements::fixture('plain.csv')), report: false);
+    Event::assertDispatchedTimes(StatementImported::class, 1);
+});
+
+it('a bank account with an imported statement is in use', function (): void {
+    Banking::books();
+    BankStatements::format();
+    $usage = new BankingAccountUsage;
+    expect($usage->usesAccount(LedgerChart::account('1100')->id))->toBeFalse();
+
+    BankStatements::import(BankStatements::fixture('plain.csv'));
+    expect($usage->usesAccount(LedgerChart::account('1100')->id))->toBeTrue()
+        ->and($usage->usesAccount(LedgerChart::account('1010')->id))->toBeFalse();
+});
+
+it('an imported statement and its lines cannot be changed or removed', function (): void {
+    Banking::books();
+    BankStatements::format();
+    $statement = BankStatements::import(BankStatements::fixture('plain.csv'));
+    assert($statement instanceof BankStatement);
+
+    expect(fn () => DB::transaction(fn () => DB::table('bank_statements')->where('id', $statement->id)->update(['line_count' => 9])))->toThrow(QueryException::class)
+        ->and(fn () => DB::transaction(fn () => DB::table('bank_statement_lines')->where('bank_statement_id', $statement->id)->update(['description' => 'x'])))->toThrow(QueryException::class)
+        ->and(fn () => DB::transaction(fn () => DB::table('bank_statement_lines')->where('bank_statement_id', $statement->id)->delete()))->toThrow(QueryException::class)
+        ->and(fn () => DB::transaction(fn () => DB::table('bank_statements')->where('id', $statement->id)->delete()))->toThrow(QueryException::class);
+});
+
+it("Fees' bank reference keys are unchanged now that they come from ReferenceKey", function (string $typed, string $key): void {
+    expect(BankRefKey::normalise($typed))->toBe($key)
+        ->and(ReferenceKey::of($typed) ?? '')->toBe($key);
+})->with([
+    ['ab 12-34', 'AB1234'],
+    ['  ft-12 345  ', 'FT12345'],
+    ['MBOB–778', 'MBOB778'],
+    ["x\ty", 'XY'],
+    ['--', ''],
+    ['', ''],
+]);

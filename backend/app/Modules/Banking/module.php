@@ -8,7 +8,8 @@ use App\Modules\Banking\Support\BankingSourceLink;
 use App\Platform\Authorization\PermissionRegistry;
 
 // Banking (design 3.10; permissions and grants design 6.1, D33): the bank accounts' details, transfers between the
-// school's money accounts and bank adjustments (F1); statements, matching and reconciliation follow (F2 to F4). Reaches
+// school's money accounts and bank adjustments (F1), bank statements imported with a saved column map (F2); matching
+// and reconciliation follow (F3, F4). Reaches
 // the ledger only through Ledger\Contracts and imports no other module. Switched on by its start page (/banking/start)
 // once Books setup is complete and the bank charges and bank interest mappings resolve.
 return [
@@ -36,6 +37,8 @@ return [
         // current on the bank accounts' pages; the start page links the rest once Banking is on.
         ['route' => 'banking.start', 'labelKey' => 'banking.nav.banking', 'icon' => 'list', 'permission' => 'banking.account.manage', 'active' => ['banking.start', 'banking.accounts', 'banking.accounts.*']],
         // The transfers and adjustments lists: whoever sees the books (the principal voids there after the day).
+        // Bank statements (F2): the accountant's imports.
+        ['route' => 'banking.statements', 'labelKey' => 'banking.nav.statements', 'icon' => 'list', 'permission' => 'banking.statement.import', 'active' => ['banking.statements', 'banking.statements.*']],
         ['route' => 'banking.transfers', 'labelKey' => 'banking.nav.transfers', 'icon' => 'list', 'permission' => 'banking.report.view', 'active' => ['banking.transfers', 'banking.transfers.*', 'banking.adjustments', 'banking.adjustments.*']],
     ],
     'settings' => [

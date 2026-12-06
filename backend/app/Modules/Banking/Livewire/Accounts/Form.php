@@ -19,7 +19,7 @@ use Livewire\Component;
 /**
  * `/banking/accounts/{account}/edit` (design 7.2 "Bank accounts"; plan F1): a bank account's details, the bank's name,
  * the branch and the account number, saved through SaveBankAccount (banking.account.manage, re-checked on save); from
- * F2 its statement format too. The number held is never sent to the browser: the form shows its ending, a blank field
+ * F2 a link to its statement format (Accounts\Format). The number held is never sent to the browser: the form shows its ending, a blank field
  * keeps it, and a tick removes it (as a supplier's, Payables).
  */
 #[Layout('ui::layouts.school')]
@@ -81,8 +81,12 @@ class Form extends Component
 
     public function render(): View
     {
+        $school = app(CurrentSchool::class)->require();
+
         return view('banking::livewire.accounts.form', [
-            'backUrl' => route('banking.accounts', ['school' => app(CurrentSchool::class)->require()]),
+            'backUrl' => route('banking.accounts', ['school' => $school]),
+            'formatUrl' => route('banking.accounts.format', ['school' => $school, 'account' => $this->recordId]),
+            'formatSaved' => BankAccount::query()->findOrFail($this->recordId)->parser_options !== [],
         ])->title(__('banking.accounts.edit', ['name' => $this->ledgerName]));
     }
 }

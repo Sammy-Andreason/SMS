@@ -7,6 +7,7 @@ namespace App\Modules\Banking;
 use App\Modules\Banking\Ledger\BankingAccountUsage;
 use App\Modules\Banking\Models\BankAccount;
 use App\Modules\Banking\Models\BankAdjustment;
+use App\Modules\Banking\Models\BankStatement;
 use App\Modules\Banking\Models\MoneyTransfer;
 use App\Modules\Ledger\Contracts\ChartAccounts;
 use Illuminate\Database\Eloquent\Relations\Relation;
@@ -32,6 +33,7 @@ class BankingServiceProvider extends ServiceProvider
             'banking.bank_account' => BankAccount::class,
             'banking.transfer' => MoneyTransfer::class,
             'banking.adjustment' => BankAdjustment::class,
+            'banking.statement' => BankStatement::class,
         ]);
     }
 }

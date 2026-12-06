@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Banking\Livewire\Accounts;
 use App\Modules\Banking\Livewire\Adjustments;
 use App\Modules\Banking\Livewire\Start;
+use App\Modules\Banking\Livewire\Statements;
 use App\Modules\Banking\Livewire\Transfers;
 use Illuminate\Support\Facades\Route;
 
@@ -19,6 +20,8 @@ Route::livewire('/banking/start', Start::class)->middleware('can:banking.account
 Route::prefix('banking')->name('banking.')->middleware(['can:banking.account.manage', 'module:banking'])->group(function (): void {
     Route::livewire('/accounts', Accounts\Index::class)->name('accounts');
     Route::livewire('/accounts/{account}/edit', Accounts\Form::class)->name('accounts.edit');
+    // The bank's statement format (F2, D44): the column map, and a try of it on a file.
+    Route::livewire('/accounts/{account}/format', Accounts\Format::class)->name('accounts.format');
 });
 
 Route::prefix('banking')->name('banking.')->middleware(['can:banking.report.view', 'module:banking'])->group(function (): void {
@@ -30,4 +33,11 @@ Route::prefix('banking')->name('banking.')->middleware(['can:banking.transfer.cr
     // Reads `from`, `to`, `amount`, `date` and `reference` as defaults (petty cash's Top up, plan M6; F3b's bank line).
     Route::livewire('/transfers/new', Transfers\Form::class)->name('transfers.create');
     Route::livewire('/adjustments/new', Adjustments\Form::class)->name('adjustments.create');
+});
+
+// Bank statements (F2): the list, the import (upload, preview, Import) and one statement; the accountant's.
+Route::prefix('banking')->name('banking.')->middleware(['can:banking.statement.import', 'module:banking'])->group(function (): void {
+    Route::livewire('/statements', Statements\Index::class)->name('statements');
+    Route::livewire('/statements/import', Statements\Import::class)->name('statements.import');
+    Route::livewire('/statements/{statement}', Statements\Show::class)->name('statements.show');
 });

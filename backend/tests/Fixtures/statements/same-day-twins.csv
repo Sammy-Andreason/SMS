@@ -1,0 +1,5 @@
+Opening balance,"5,000.00"
+Closing balance,"4,960.00"
+Txn Date,Description,Reference,Withdrawal,Deposit,Balance
+20/11/2026,ATM fee,,20.00,,"4,980.00"
+20/11/2026,ATM fee,,20.00,,"4,960.00"

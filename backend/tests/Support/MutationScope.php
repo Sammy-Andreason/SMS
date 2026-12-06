@@ -31,6 +31,7 @@ final class MutationScope
         'App\Modules\Ledger\Verify',
         'App\Modules\Payables\Calculation',
         'App\Modules\Payables\Posting',
+        'App\Modules\Banking\Calculation',
         'App\Modules\Banking\Posting',
     ];
 
