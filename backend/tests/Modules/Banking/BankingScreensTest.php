@@ -19,6 +19,7 @@ use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Payables\Livewire\PettyCash\Index as PettyCashIndex;
 use App\Platform\Authorization\Role;
+use App\Platform\Money\Money;
 use App\Platform\Settings\Actions\SwitchModule;
 use App\Platform\Settings\SchoolModules;
 use App\Platform\Ui\SourceLinks;
@@ -341,4 +342,35 @@ it('lets the accountant void an adjustment on its day and only the principal aft
     Bills::principal($school);
     app(VoidBankAdjustment::class)->handle($adjustment, 'Refunded');
     expect($adjustment->fresh()?->voided_at)->not->toBeNull();
+});
+
+it('offers post on today on the adjustment form after a closed month, and forgets it when the date changes', function (): void {
+    Banking::books();
+    Carbon::setTestNow('2026-12-02 10:00:00');
+    app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole());
+
+    $form = Livewire::test(AdjustmentForm::class)->set('amount', '150')->set('description', 'Service charge')->set('date', '2026-11-30')->call('save');
+    $form->assertHasErrors(['date']);
+    $form->assertSet('offerPostOnToday', true)->set('postOnToday', true)->set('date', '2026-11-29')
+        ->assertSet('postOnToday', false)->assertSet('offerPostOnToday', false);
+    $form->call('save');
+    $form->assertHasErrors(['date']);
+    $form->set('postOnToday', true)->call('save')->assertHasNoErrors();
+    expect(BankAdjustment::query()->sole()->entry_date->toDateString())->toBe('2026-12-02');
+
+    // The transfer form forgets it the same way.
+    $transfer = Livewire::test(TransferForm::class)->set('from', LedgerChart::account('1010')->id)->set('to', LedgerChart::account('1100')->id)
+        ->set('amount', '5')->set('description', 'Late')->set('date', '2026-11-30')->call('save');
+    $transfer->assertSet('offerPostOnToday', true)->set('postOnToday', true)->set('date', '2026-12-01')->assertSet('postOnToday', false);
+});
+
+it('pages the transfers list twenty-five at a time, newest first', function (): void {
+    Banking::books();
+    foreach (range(1, 26) as $n) {
+        Banking::transfer('1010', '1100', $n, '2026-11-'.str_pad((string) min($n, 15), 2, '0', STR_PAD_LEFT));
+    }
+
+    $list = Livewire::test(TransferIndex::class);
+    $list->assertViewHas('more', true)->assertViewHas('rows', fn (array $rows): bool => count($rows) === 25);
+    $list->call('nextPage')->assertViewHas('more', false)->assertViewHas('rows', fn (array $rows): bool => count($rows) === 1 && is_array($rows[0]) && $rows[0]['amount'] instanceof Money && $rows[0]['amount']->format() === 'Nu. 1.00');
 });

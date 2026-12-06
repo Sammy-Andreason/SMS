@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Modules\Banking\Actions;
 
-use App\Modules\Banking\Actions\Concerns\LocksBanking;
 use App\Modules\Banking\Actions\Input\CheckedBankAdjustment;
 use App\Modules\Banking\AdjustmentDirection;
 use App\Modules\Banking\BankingPermission;
@@ -23,7 +22,6 @@ use App\Platform\Database\FormId;
 use App\Platform\Http\FieldError;
 use App\Platform\Money\Money;
 use App\Platform\Tenancy\CurrentSchool;
-use App\Platform\Tenancy\SchoolClock;
 use Carbon\CarbonImmutable;
 
 /**
@@ -34,21 +32,22 @@ use Carbon\CarbonImmutable;
  * The form's id first (design 5.3, FormId::replayOrRun): a double submit returns the adjustment; another submission
  * under the id is refused (`form|banking.adjustment.changed`), a voided one's id too (`form|banking.adjustment.id_voided`).
  * Then: the bank a live bank account of the school (`bank_account|banking.adjustment.bank_invalid`, of another kind
- * `bank_account|banking.adjustment.bank_kind`); the counter account the one chosen, or when none is, the one the
+ * `bank_account|banking.adjustment.bank_kind`), its details row held FOR UPDATE and made when missing
+ * (EnsureBankAccounts::lockOne(), step 5); the counter account the one chosen, or when none is, the one the
  * direction's mapping points at (`banking.charges` for money out, `banking.interest` for money in;
  * `counter_account|banking.adjustment.mapping_missing` when it points at none), held FOR SHARE as a live postable
  * account that is neither a money nor a control account (ChartAccounts::lockPostable() with AccountFilter::counter(),
- * step 5a; `counter_account|banking.adjustment.counter_invalid`); the day not after today nor before the switch-over
- * date, in an open month (`entry_date|banking.adjustment.period_closed`; Periods::lockOpenOrToday(), step 6). A bank is
+ * step 5a; `counter_account|banking.adjustment.counter_invalid`); the bank's day (`adjusted_on`) not after today nor
+ * before the switch-over date (BooksSetup::assertEntryDay()); a closed month refused
+ * (`adjusted_on|banking.adjustment.period_closed`) unless the accountant asks to post on today's date instead
+ * (`$postToday`; Periods::lockOpenOrToday(), step 6; F1 fix round 1: charges turn up at reconciliation). A bank is
  * not guarded against going below nothing (an overdraft is the bank's to allow). Then the Poster (step 8).
  */
 final readonly class RecordBankAdjustment
 {
-    use LocksBanking;
-
     public const string AUDIT = 'banking.adjustment.recorded';
 
-    /** A day in a closed month (an adjustment has one date, the bank's: it is never posted on another day). */
+    /** The bank's day in a closed month, without "post on today's date instead" (design 5.4). */
     public const string PERIOD_CLOSED = 'banking.adjustment.period_closed';
 
     /** A day in no month of the books yet. */
@@ -56,20 +55,20 @@ final readonly class RecordBankAdjustment
 
     public function __construct(
         private CurrentSchool $current,
-        private SchoolClock $clock,
         private BooksSetup $books,
         private MoneyAccounts $accounts,
         private ChartAccounts $chart,
         private Periods $periods,
         private Poster $poster,
         private AuditWriter $audit,
+        private EnsureBankAccounts $details,
     ) {}
 
-    public function handle(string $id, string $bankLedgerAccountId, CarbonImmutable $entryDate, AdjustmentDirection $direction, ?string $counterAccountId, Money $amount, string $description): BankAdjustment
+    public function handle(string $id, string $bankLedgerAccountId, CarbonImmutable $adjustedOn, AdjustmentDirection $direction, ?string $counterAccountId, Money $amount, string $description, bool $postToday = false): BankAdjustment
     {
         $this->current->require();
         $userId = AccessContext::require(BankingPermission::TRANSFER)->userId;
-        $in = CheckedBankAdjustment::of($id, $bankLedgerAccountId, $entryDate, $direction, $counterAccountId, $amount, $description);
+        $in = CheckedBankAdjustment::of($id, $bankLedgerAccountId, $adjustedOn, $direction, $counterAccountId, $amount, $description, $postToday);
 
         return FormId::replayOrRun(BankAdjustment::query(), $in->id, $in->hash(), fn (): BankAdjustment => $this->record($in, $userId),
             self::changed(), new FieldError('form', 'banking.adjustment.id_invalid'), self::voided());
@@ -79,17 +78,19 @@ final readonly class RecordBankAdjustment
     {
         $this->accounts->assertTakes($in->bankAccountId, MoneyKind::Bank,
             new FieldError('bank_account', 'banking.adjustment.bank_invalid'), new FieldError('bank_account', 'banking.adjustment.bank_kind'));
+        // Step 5: the bank's details row, made when a bank added to the chart since has none (EnsureBankAccounts::lockOne).
+        $this->details->lockOne($in->bankAccountId);
         $counter = $in->counterAccountId ?? $this->chart->idForMapping($in->direction->defaultMapping())
             ?? throw new FieldError('counter_account', 'banking.adjustment.mapping_missing');
         if (! $this->chart->lockPostable($counter, AccountFilter::counter())) {
             throw new FieldError('counter_account', 'banking.adjustment.counter_invalid');
         }
-        self::assertDay($this->clock, $this->books, $in->entryDate,
-            new FieldError('entry_date', 'banking.adjustment.date_future'), new FieldError('entry_date', 'banking.adjustment.before_switch_over'));
-        [$entryDate] = $this->periods->lockOpenOrToday($in->entryDate, false, 'entry_date', self::PERIOD_CLOSED, self::PERIOD_MISSING);
+        $this->books->assertEntryDay($in->adjustedOn, new FieldError('adjusted_on', 'banking.adjustment.date_future'), new FieldError('adjusted_on', 'banking.adjustment.before_switch_over'));
+        [$entryDate] = $this->periods->lockOpenOrToday($in->adjustedOn, $in->postToday, 'adjusted_on', self::PERIOD_CLOSED, self::PERIOD_MISSING);
 
         $adjustment = new BankAdjustment([
             'bank_ledger_account_id' => $in->bankAccountId,
+            'adjusted_on' => $in->adjustedOn->toDateString(),
             'entry_date' => $entryDate->toDateString(),
             'direction' => $in->direction,
             'counter_account_id' => $counter,
@@ -105,7 +106,7 @@ final readonly class RecordBankAdjustment
         $this->poster->post(BankAdjustmentRecorded::request($adjustment->id, $in->bankAccountId, $in->direction, $counter, $in->amount, $entryDate, $in->description));
         $this->audit->record(self::AUDIT, $adjustment, after: [
             'bank_ledger_account_id' => $in->bankAccountId, 'direction' => $in->direction->value, 'counter_account_id' => $counter,
-            'amount' => $in->amount->chhetrum, 'entry_date' => $entryDate->toDateString(),
+            'amount' => $in->amount->chhetrum, 'adjusted_on' => $in->adjustedOn->toDateString(), 'entry_date' => $entryDate->toDateString(),
         ]);
 
         return $adjustment;

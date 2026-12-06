@@ -10,5 +10,6 @@
         <x-ui::field.money name="amount" :label="__('banking.adjustment.amount')" required />
         <x-ui::field.text name="description" :label="__('banking.adjustment.description')" :hint="__('banking.adjustment.description_hint')" required full />
         <x-ui::field.select name="counter" :label="__('banking.adjustment.counter')" :hint="__('banking.adjustment.counter_hint')" :options="$counters" :placeholder="__('banking.adjustment.counter_default')" />
+        <x-ui::field.post-on-today :offer="$offerPostOnToday" :label="__('banking.post_on_today')" :hint="__('banking.post_on_today_hint')" />
     </x-ui::form>
 </x-ui::form-page>

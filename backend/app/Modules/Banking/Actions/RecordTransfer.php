@@ -19,7 +19,6 @@ use App\Platform\Database\FormId;
 use App\Platform\Http\FieldError;
 use App\Platform\Money\Money;
 use App\Platform\Tenancy\CurrentSchool;
-use App\Platform\Tenancy\SchoolClock;
 use Carbon\CarbonImmutable;
 
 /**
@@ -33,7 +32,7 @@ use Carbon\CarbonImmutable;
  *
  * Then (Concerns\LocksBanking): the balance lock of each petty cash float it moves, in id order (step 5); both accounts
  * live money accounts of the school, of any kind (`from_account|` / `to_account|banking.transfer.account_invalid`);
- * the day not after today nor before the switch-over date; a closed month refused
+ * the day not after today nor before the switch-over date (BooksSetup::assertEntryDay()); a closed month refused
  * (`transferred_on|banking.transfer.period_closed`) unless the accountant asks to post on today's date instead
  * (`$postToday`, design 5.4; Periods::lockOpenOrToday(), step 6). Then a float it leaves, read under its lock
  * (MoneyAccounts::assertHolds()): the transfer lowers its balance at the end of every day from the entry date on, so
@@ -54,7 +53,6 @@ final readonly class RecordTransfer
 
     public function __construct(
         private CurrentSchool $current,
-        private SchoolClock $clock,
         private BooksSetup $books,
         private MoneyAccounts $accounts,
         private Periods $periods,
@@ -80,10 +78,12 @@ final readonly class RecordTransfer
             return $existing;
         }
 
-        $this->accounts->assertTakes($in->fromAccountId, null, new FieldError('from_account', 'banking.transfer.account_invalid'), new FieldError('from_account', 'banking.transfer.account_invalid'));
-        $this->accounts->assertTakes($in->toAccountId, null, new FieldError('to_account', 'banking.transfer.account_invalid'), new FieldError('to_account', 'banking.transfer.account_invalid'));
-        self::assertDay($this->clock, $this->books, $in->transferredOn,
-            new FieldError('transferred_on', 'banking.transfer.date_future'), new FieldError('transferred_on', 'banking.transfer.before_switch_over'));
+        // Any kind of money account, so the kind refusal is never reached: the one error stands for both.
+        $from = new FieldError('from_account', 'banking.transfer.account_invalid');
+        $this->accounts->assertTakes($in->fromAccountId, null, $from, $from);
+        $to = new FieldError('to_account', 'banking.transfer.account_invalid');
+        $this->accounts->assertTakes($in->toAccountId, null, $to, $to);
+        $this->books->assertEntryDay($in->transferredOn, new FieldError('transferred_on', 'banking.transfer.date_future'), new FieldError('transferred_on', 'banking.transfer.before_switch_over'));
         [$entryDate] = $this->periods->lockOpenOrToday($in->transferredOn, $in->postToday, 'transferred_on', self::PERIOD_CLOSED, self::PERIOD_MISSING);
         if (isset($floats[$in->fromAccountId])) {
             $this->accounts->assertHolds($in->fromAccountId, $entryDate, $in->amount, new FieldError('amount', 'banking.transfer.float_overdrawn'));

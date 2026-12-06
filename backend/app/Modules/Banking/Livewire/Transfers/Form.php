@@ -28,7 +28,8 @@ use Livewire\Component;
  * school's money accounts as the accountant writes it: from, to, the day, the amount, the bank's reference and what
  * for. The link that opens it may fill any of them (`from`, `to`, `amount`, `date`, `reference`: petty cash's Top up
  * fills the float and the amount, plan M6). Save records it (RecordTransfer) and opens the transfers list. A day in a
- * closed month is refused, then "Post on today's date instead" is offered (design 5.4). The form's id is made when it
+ * closed month is refused, then "Post on today's date instead" is offered (design 5.4), forgotten when the date
+ * changes. The form's id is made when it
  * opens (design 5.3), so a double submit records one transfer. banking.transfer.create: the accountant's.
  */
 #[Layout('ui::layouts.school')]
@@ -71,6 +72,12 @@ class Form extends Component
         if ($this->date === '') {
             $this->date = app(SchoolClock::class)->today()->toDateString();
         }
+    }
+
+    /** A new date: "post on today's date instead" is asked again only if that date's month is closed too. */
+    public function updatedDate(): void
+    {
+        $this->clearPostOnToday();
     }
 
     public function save(): void

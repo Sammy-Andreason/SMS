@@ -67,14 +67,30 @@ it('is made on a bank only, on a day of an open month', function (): void {
 
     expect($on('1010'))->toBe('bank_account|banking.adjustment.bank_kind')
         ->and($on('5460'))->toBe('bank_account|banking.adjustment.bank_invalid')
-        ->and(refusedWith(fn () => Banking::adjustment(AdjustmentDirection::MoneyOut, 10, on: '2026-11-16')))->toBe('entry_date|banking.adjustment.date_future')
+        ->and(refusedWith(fn () => Banking::adjustment(AdjustmentDirection::MoneyOut, 10, on: '2026-11-16')))->toBe('adjusted_on|banking.adjustment.date_future')
         ->and(refusedWith(fn () => Banking::adjustment(AdjustmentDirection::MoneyOut, 10, description: '')))->toBe('description|banking.adjustment.description_required')
         ->and(refusedWith(fn () => Banking::adjustment(AdjustmentDirection::MoneyOut, 0)))->toBe('amount|banking.adjustment.amount_required');
 
+    expect(BankAdjustment::query()->count())->toBe(0);
+});
+
+it('an adjustment dated in a closed month is refused with the offer, and with post on today is posted today', function (): void {
+    Banking::books();
     Carbon::setTestNow('2026-12-02 10:00:00');
     app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole());
-    expect(refusedWith(fn () => Banking::adjustment(AdjustmentDirection::MoneyOut, 10, on: '2026-11-30')))->toBe('entry_date|banking.adjustment.period_closed')
+
+    // Found at reconciliation after the month closed: refused, then posted on today's date, keeping the bank's date.
+    expect(refusedWith(fn () => Banking::adjustment(AdjustmentDirection::MoneyOut, 10, on: '2026-11-30')))->toBe('adjusted_on|banking.adjustment.period_closed')
+        ->and(__('banking.adjustment.period_closed'))->toContain("today's date")
         ->and(BankAdjustment::query()->count())->toBe(0);
+
+    $adjustment = Banking::adjustment(AdjustmentDirection::MoneyOut, 10, on: '2026-11-30', postToday: true);
+    expect($adjustment->adjusted_on->toDateString())->toBe('2026-11-30')
+        ->and($adjustment->entry_date->toDateString())->toBe('2026-12-02')
+        ->and(Journal::query()->where('source_type', 'banking.adjustment')->where('source_id', $adjustment->id)->sole()->entry_date->toDateString())->toBe('2026-12-02');
+
+    // An open month's day is posted on its own date, asked or not.
+    expect(Banking::adjustment(AdjustmentDirection::MoneyIn, 20, on: '2026-12-01', postToday: true)->entry_date->toDateString())->toBe('2026-12-01');
 });
 
 it('a double submit records one adjustment, and a void reverses it', function (): void {

@@ -35,6 +35,8 @@ final readonly class SwitchBankingOn
         $this->current->require();
         AccessContext::require(BankingPermission::ACCOUNT);
 
+        // Asked here, not left to BankingReady: before Books setup the ledger is off, and SwitchModule refuses a module
+        // whose required module is off (`settings.module.requires`) before it asks the readiness, which would hide why.
         if (! $this->ready->booksComplete()) {
             throw new FieldError('form', 'banking.start.books_not_set_up');
         }

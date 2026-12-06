@@ -4,20 +4,17 @@ declare(strict_types=1);
 
 namespace App\Modules\Banking\Actions\Concerns;
 
-use App\Modules\Ledger\Contracts\BooksSetup;
 use App\Modules\Ledger\Contracts\MoneyAccounts;
 use App\Modules\Ledger\Contracts\MoneyKind;
-use App\Platform\Http\FieldError;
-use App\Platform\Tenancy\SchoolClock;
-use Carbon\CarbonImmutable;
 
 /**
- * What the transfer and adjustment Actions share: the lock order they take, and the day an entry may be made on.
+ * The lock order Banking's Actions take, and its step 5 for the petty cash floats a transfer moves.
  *
  * The banking lock order (the plan's Global Constraints, steps 4 to 8; Payables' Actions\Concerns\LocksBills writes the
  * whole order down); an Action takes only the steps it needs, always in this order:
  * 4. the document's own row FOR UPDATE (a transfer or an adjustment being voided);
- * 5. the balance lock of each petty cash float the document moves (MoneyAccounts::lockBalance(), in id order;
+ * 5. the bank's details row FOR UPDATE, made when missing (EnsureBankAccounts::lockOne(): an adjustment; from F2 an
+ *    import, a match, a reconciliation); and the balance lock of each petty cash float the document moves (MoneyAccounts::lockBalance(), in id order;
  *    lockFloats()): a transfer out of a float, and the void of a transfer into one, is checked against the float's
  *    balance under it, so it never races a voucher, a cash count or another transfer of that float (ruling over plan
  *    note M7). Cash on hand and the bank are not guarded and take no lock;
@@ -44,20 +41,5 @@ trait LocksBanking
         }
 
         return array_fill_keys($floats, true);
-    }
-
-    /**
-     * Refuses $day after the school's today ($future) or before the switch-over date ($beforeSwitchOver); books not set
-     * up is the ledger's own refusal.
-     */
-    private static function assertDay(SchoolClock $clock, BooksSetup $books, CarbonImmutable $day, FieldError $future, FieldError $beforeSwitchOver): void
-    {
-        if ($day->toDateString() > $clock->today()->toDateString()) {
-            throw $future;
-        }
-        $switchOver = $books->switchOverDate() ?? throw new FieldError('form', 'ledger.books.not_set_up');
-        if ($day->toDateString() < $switchOver->toDateString()) {
-            throw $beforeSwitchOver;
-        }
     }
 }

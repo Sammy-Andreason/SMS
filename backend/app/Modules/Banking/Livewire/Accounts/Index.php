@@ -39,7 +39,7 @@ class Index extends Component
     protected function query(): Builder
     {
         // The banks of the chart that are live: an archived bank's details stay, unlisted.
-        return BankAccount::query()->whereIn('ledger_account_id', array_keys(app(BankingAccounts::class)->banks()));
+        return BankAccount::query()->whereIn('ledger_account_id', array_keys($this->banks()));
     }
 
     /** @return list<Column> */
@@ -50,12 +50,21 @@ class Index extends Component
         return [
             Column::make('bank_name', 'banking.accounts.bank_name')->sortable()->searchable('branch')
                 ->link(fn (BankAccount $row): string => route('banking.accounts.edit', ['school' => $school, 'account' => $row])),
-            Column::make('ledger_account_id', 'banking.accounts.ledger_account')->format(fn (BankAccount $row): string => app(BankingAccounts::class)->banks()[$row->ledger_account_id] ?? ''),
+            Column::make('ledger_account_id', 'banking.accounts.ledger_account')->format(fn (BankAccount $row): string => $this->banks()[$row->ledger_account_id] ?? ''),
             Column::make('branch', 'banking.accounts.branch')->format(fn (BankAccount $row): string => $row->branch ?? ''),
             // Only the end of the account number: the number itself is never shown.
             Column::make('account_no_last4', 'banking.accounts.account_no')
                 ->format(fn (BankAccount $row): string => $row->account_no_last4 === null ? '' : (string) __('banking.accounts.ending', ['last4' => $row->account_no_last4])),
         ];
+    }
+
+    /** @var array<string, string>|null the live banks, read once a request */
+    private ?array $banks = null;
+
+    /** @return array<string, string> */
+    private function banks(): array
+    {
+        return $this->banks ??= app(BankingAccounts::class)->banks();
     }
 
     public function render(): View

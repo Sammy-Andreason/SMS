@@ -100,3 +100,31 @@ it('keeps an account a transfer or an adjustment names from being archived, and 
     app(ArchiveAccount::class)->handle(LedgerAccount::query()->findOrFail($spare->id));
     expect(LedgerAccount::query()->findOrFail($spare->id)->archived_at)->not->toBeNull();
 });
+
+it('a bank added in Books after Banking is on gets its row on first use, without anyone opening the Bank accounts screen', function (): void {
+    Banking::books();
+    $added = app(AddBankAccount::class)->handle('Druk PNB savings');
+    expect(BankAccount::query()->where('ledger_account_id', $added->id)->exists())->toBeFalse();
+
+    // A charge on it is its first use: the details row is made under the adjustment's lock.
+    Banking::adjustment(AdjustmentDirection::MoneyOut, 40, bank: $added->code);
+    expect(BankAccount::query()->where('ledger_account_id', $added->id)->sole()->bank_name)->toBe('Druk PNB savings');
+
+    // The one way later tasks fetch a bank's row: under lock, made when missing, never for an account that is no bank.
+    $other = app(AddBankAccount::class)->handle('BNB current');
+    $row = DB::transaction(fn (): BankAccount => app(EnsureBankAccounts::class)->lockOne($other->id));
+    expect($row->ledger_account_id)->toBe($other->id)
+        ->and(DB::transaction(fn (): BankAccount => app(EnsureBankAccounts::class)->lockOne($other->id))->id)->toBe($row->id)
+        ->and(refusedWith(fn () => DB::transaction(fn (): BankAccount => app(EnsureBankAccounts::class)->lockOne(LedgerChart::account('1010')->id))))->toBe('bank_account|banking.account.not_a_bank');
+});
+
+it('does not open the details of a bank archived in the chart', function (): void {
+    [$school, $accountant] = Banking::books();
+    $spare = app(AddBankAccount::class)->handle('Spare account');
+    app(EnsureBankAccounts::class)->handle();
+    $details = BankAccount::query()->where('ledger_account_id', $spare->id)->sole();
+    app(ArchiveAccount::class)->handle(LedgerAccount::query()->findOrFail($spare->id));
+    ActsInSchool::none();
+
+    http()->actingAs($accountant)->get("/s/{$school->slug}/banking/accounts/{$details->id}/edit")->assertNotFound();
+});

@@ -57,19 +57,21 @@ final class Banking
     }
 
     /**
-     * A bank adjustment recorded by whoever is signed in on the bank 1100: Nu. $ngultrum $direction, against the
-     * account with code $counter (the default for the direction when null), on $on (today by default).
+     * A bank adjustment recorded by whoever is signed in on the bank $bank (1100 by default): Nu. $ngultrum $direction, against the
+     * account with code $counter (the default for the direction when null), on $on (today by default), posted on
+     * today when its month is closed and $postToday.
      */
-    public static function adjustment(AdjustmentDirection $direction, int|Money $ngultrum, ?string $counter = null, ?string $on = null, ?string $id = null, string $description = 'Service charge'): BankAdjustment
+    public static function adjustment(AdjustmentDirection $direction, int|Money $ngultrum, ?string $counter = null, ?string $on = null, ?string $id = null, string $description = 'Service charge', bool $postToday = false, string $bank = '1100'): BankAdjustment
     {
         return app(RecordBankAdjustment::class)->handle(
             $id ?? (string) Str::uuid7(),
-            LedgerChart::account('1100')->id,
+            LedgerChart::account($bank)->id,
             $on === null ? app(SchoolClock::class)->today() : CarbonImmutable::parse($on),
             $direction,
             $counter === null ? null : LedgerChart::account($counter)->id,
             $ngultrum instanceof Money ? $ngultrum : Money::ngultrum($ngultrum),
             $description,
+            $postToday,
         );
     }
 

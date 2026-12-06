@@ -14,6 +14,7 @@ use App\Platform\Http\FieldInput;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
 use App\Platform\Ui\Forms\HandlesFieldErrors;
+use App\Platform\Ui\Forms\OffersPostOnToday;
 use App\Platform\Ui\Forms\RequiresPermission;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\View\View;
@@ -27,16 +28,18 @@ use Livewire\Component;
  * `/banking/adjustments/new` (design 7.2 "Transfers and bank adjustments"; plan F1): what a bank did on its own, as the
  * statement shows it: the bank (the first, when the school has one), the day, money out (a charge) or in (interest), the
  * amount, what for, and the account on the other side (Bank charges or Bank interest earned when none is chosen). Save
- * records it (RecordBankAdjustment) and opens the adjustments list. The form's id is made when it opens (design 5.3).
+ * records it (RecordBankAdjustment) and opens the adjustments list. A day in a closed month is refused, then "Post on
+ * today's date instead" is offered (design 5.4; F1 fix round 1), forgotten when the date changes. The form's id is made
+ * when it opens (design 5.3).
  * banking.transfer.create: the accountant's.
  */
 #[Layout('ui::layouts.school')]
 class Form extends Component
 {
-    use HandlesFieldErrors, RequiresPermission;
+    use HandlesFieldErrors, OffersPostOnToday, RequiresPermission;
 
     /** Action fields shown under another name here. */
-    private const array FIELDS = ['bank_account' => 'bank', 'entry_date' => 'date', 'counter_account' => 'counter'];
+    private const array FIELDS = ['bank_account' => 'bank', 'adjusted_on' => 'date', 'counter_account' => 'counter'];
 
     /** The adjustment's id, made when the form opens (design 5.3). */
     #[Locked]
@@ -68,8 +71,14 @@ class Form extends Component
             $this->date = app(SchoolClock::class)->today()->toDateString();
         }
         if ($this->bank === '') {
-            $this->bank = (string) array_key_first(app(BankingAccounts::class)->banks());
+            $this->bank = (string) array_key_first($this->banks());
         }
+    }
+
+    /** A new date: "post on today's date instead" is asked again only if that date's month is closed too. */
+    public function updatedDate(): void
+    {
+        $this->clearPostOnToday();
     }
 
     public function save(): void
@@ -88,12 +97,27 @@ class Form extends Component
                 $this->counter === '' ? null : $this->counter,
                 $this->money('amount'),
                 $this->description,
+                $this->postOnToday,
             );
         }, fields: self::FIELDS);
 
-        if ($adjustment !== null) {
-            $this->finishSave(__('banking.adjustment.saved', ['amount' => $adjustment->amount->format()]), 'banking.adjustments');
+        if ($adjustment === null) {
+            // Only a closed month the bank's date is in is answered by posting on today's date (design 5.4).
+            $this->offerPostOnTodayAfter(RecordBankAdjustment::PERIOD_CLOSED);
+
+            return;
         }
+
+        $this->finishSave(__('banking.adjustment.saved', ['amount' => $adjustment->amount->format()]), 'banking.adjustments');
+    }
+
+    /** @var array<string, string>|null the banks offered, read once a request */
+    private ?array $banks = null;
+
+    /** @return array<string, string> */
+    private function banks(): array
+    {
+        return $this->banks ??= app(BankingAccounts::class)->banks();
     }
 
     public function render(): View
@@ -105,7 +129,7 @@ class Form extends Component
         }
 
         return view('banking::livewire.adjustments.form', [
-            'banks' => app(BankingAccounts::class)->banks(),
+            'banks' => $this->banks(),
             'directions' => $directions,
             'counters' => app(BankingAccounts::class)->counters(),
             'backUrl' => route('banking.adjustments', ['school' => app(CurrentSchool::class)->require()]),

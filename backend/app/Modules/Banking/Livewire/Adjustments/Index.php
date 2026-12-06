@@ -6,74 +6,50 @@ namespace App\Modules\Banking\Livewire\Adjustments;
 
 use App\Modules\Banking\Actions\VoidBankAdjustment;
 use App\Modules\Banking\BankingPermission;
+use App\Modules\Banking\Livewire\Concerns\ListsVoidableDocuments;
 use App\Modules\Banking\Models\BankAdjustment;
 use App\Modules\Banking\Support\BankingAccounts;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
-use App\Platform\Ui\Forms\HandlesFieldErrors;
-use App\Platform\Ui\Forms\RequiresPermission;
-use App\Platform\Ui\Forms\VoidsFromDialog;
 use App\Platform\Ui\Table\Column;
-use App\Platform\Ui\Table\WithPages;
 use Illuminate\Contracts\View\View;
-use Illuminate\Support\Str;
+use Illuminate\Database\Eloquent\Model;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Url;
 use Livewire\Component;
 
 /**
  * `/banking/adjustments` (design 7.2 "Transfers and bank adjustments"; plan F1): the bank adjustments, newest first, in
- * the kit's report table: the day, the bank, money in or out, the account on the other side, the amount, what for, and a
- * voided one struck through with its note. Void on each row whoever VoidBankAdjustment::allows() (D20).
- * `?adjustment=<id>` shows one (a journal's source link). Read by whoever holds banking.report.view (its route); New
- * adjustment for banking.transfer.create.
+ * the kit's report table: the bank's day, the bank, money in or out, the account on the other side, the amount, what
+ * for, and a voided one struck through with its note (one posted on another day says so). Void on each row whoever
+ * VoidBankAdjustment::allows() (D20). `?adjustment=<id>` shows one (a journal's source link). Read by whoever holds
+ * banking.report.view (Concerns\ListsVoidableDocuments); New adjustment for banking.transfer.create.
  */
 #[Layout('ui::layouts.school')]
 class Index extends Component
 {
-    use HandlesFieldErrors, RequiresPermission, VoidsFromDialog, WithPages;
-
-    private const int PER_PAGE = 25;
+    use ListsVoidableDocuments;
 
     /** One adjustment only (a journal's source link), or '' for all. */
     #[Url]
     public string $adjustment = '';
 
-    public function mount(): void
+    protected function document(string $id): ?Model
     {
-        $this->requirePermission(BankingPermission::REPORT_VIEW);
+        return BankAdjustment::query()->find($id);
     }
 
-    protected function requireVoidPage(): void
+    protected function mayVoid(Model $document): bool
     {
-        $this->requirePermission(BankingPermission::REPORT_VIEW);
+        return $document instanceof BankAdjustment && app(VoidBankAdjustment::class)->allows($document);
     }
 
-    /** The list voids a row, never itself. */
-    protected function mayAskVoid(): bool
+    protected function voidDocument(Model $document, string $reason): string
     {
-        return false;
-    }
-
-    protected function mayAskVoidOf(string $about): bool
-    {
-        $adjustment = Str::isUuid($about) ? BankAdjustment::query()->find($about) : null;
-
-        return $adjustment !== null && app(VoidBankAdjustment::class)->allows($adjustment);
-    }
-
-    protected function voidWith(string $reason): string
-    {
-        $adjustment = BankAdjustment::query()->findOrFail((string) $this->asked('void'));
+        $adjustment = $document instanceof BankAdjustment ? $document : abort(404);
         app(VoidBankAdjustment::class)->handle($adjustment, $reason);
 
         return (string) __('banking.adjustments.voided', ['amount' => $adjustment->amount->format()]);
-    }
-
-    /** @return array<string, string> */
-    protected function voidFields(): array
-    {
-        return ['adjustment' => 'formError'];
     }
 
     public function render(): View
@@ -81,33 +57,26 @@ class Index extends Component
         $this->requirePermission(BankingPermission::REPORT_VIEW);
         $school = app(CurrentSchool::class)->require();
         $clock = app(SchoolClock::class);
-        $query = BankAdjustment::query()->with('voidedBy')->orderByDesc('entry_date')->orderByDesc('recorded_at')->orderByDesc('id');
-        if ($this->adjustment !== '') {
-            $query->whereKey(Str::isUuid($this->adjustment) ? [$this->adjustment] : []);
-        }
-        [$adjustments, $more] = $this->pageOf($query->cursor(), self::PER_PAGE);
+        [$adjustments, $more] = $this->documentsPage(self::onlyOne(BankAdjustment::query()->with('voidedBy'), $this->adjustment)
+            ->orderByDesc('adjusted_on')->orderByDesc('recorded_at')->orderByDesc('id'));
         $names = app(BankingAccounts::class)->labels(array_merge(...array_map(fn (BankAdjustment $a): array => [$a->bank_ledger_account_id, $a->counter_account_id], $adjustments)));
-        $void = app(VoidBankAdjustment::class);
 
         $rows = [];
         $actions = [];
         foreach ($adjustments as $i => $adjustment) {
             $rows[] = [
-                'date' => $adjustment->entry_date->format(Column::DATE_FORMAT),
+                'date' => $adjustment->adjusted_on->format(Column::DATE_FORMAT),
                 'bank' => $names[$adjustment->bank_ledger_account_id] ?? '',
                 'direction' => __($adjustment->direction->labelKey()),
                 'counter' => $names[$adjustment->counter_account_id] ?? '',
                 'amount' => $adjustment->amount,
                 'description' => $adjustment->description,
-                'state' => $adjustment->voidedNote($clock) ?? '',
+                'state' => $adjustment->voidedNote($clock) ?? ($adjustment->entry_date->equalTo($adjustment->adjusted_on) ? '' : __('banking.posted_on', ['date' => $adjustment->entry_date->format(Column::DATE_FORMAT)])),
                 'voided' => $adjustment->voided_at !== null,
             ];
-            if ($void->allows($adjustment)) {
-                $actions[$i] = [['label' => __('banking.adjustments.void'), 'method' => 'askVoidOf', 'argument' => $adjustment->id, 'danger' => true]];
-            }
+            $actions[$i] = $this->voidButton($adjustment, __('banking.adjustments.void'));
         }
-        $voiding = $this->asked('void');
-        $voided = $voiding === null ? null : BankAdjustment::query()->find($voiding);
+        $voided = ($voiding = $this->asked('void')) === null ? null : BankAdjustment::query()->find($voiding);
 
         return view('banking::livewire.documents', [
             'title' => __('banking.adjustments.title'),
@@ -122,7 +91,7 @@ class Index extends Component
                 Column::make('state', 'banking.state'),
             ],
             'rows' => $rows,
-            'rowActions' => $actions,
+            'rowActions' => array_filter($actions),
             'more' => $more,
             'one' => $this->adjustment !== '',
             'allUrl' => route('banking.adjustments', ['school' => $school]),
@@ -131,7 +100,7 @@ class Index extends Component
             'otherUrl' => route('banking.transfers', ['school' => $school]),
             'otherLabel' => __('banking.transfers.title'),
             'empty' => __('banking.adjustments.empty'),
-            'voidConfirm' => $voided === null ? '' : __('banking.adjustments.void_confirm', ['amount' => $voided->amount->format(), 'date' => $voided->entry_date->format(Column::DATE_FORMAT)]),
+            'voidConfirm' => $voided === null ? '' : __('banking.adjustments.void_confirm', ['amount' => $voided->amount->format(), 'date' => $voided->adjusted_on->format(Column::DATE_FORMAT)]),
             'voidLabel' => __('banking.adjustments.void'),
         ])->title(__('banking.adjustments.title'));
     }

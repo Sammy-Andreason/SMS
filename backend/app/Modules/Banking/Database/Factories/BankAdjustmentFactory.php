@@ -31,6 +31,7 @@ class BankAdjustmentFactory extends Factory
     {
         return [
             'bank_ledger_account_id' => fn (): string => LedgerAccountFactory::new()->createOne(['type' => AccountType::Asset, 'money_kind' => MoneyKind::Bank])->id,
+            'adjusted_on' => '2026-11-30',
             'entry_date' => '2026-11-30',
             'direction' => AdjustmentDirection::MoneyOut,
             'counter_account_id' => fn (): string => LedgerAccountFactory::new()->createOne(['type' => AccountType::Expense])->id,

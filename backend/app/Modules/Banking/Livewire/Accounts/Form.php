@@ -54,8 +54,9 @@ class Form extends Component
     public function mount(BankAccount $account): void
     {
         $this->requirePermission(BankingPermission::ACCOUNT);
+        // A bank archived in the chart is off the list, and its details are not opened either.
+        $this->ledgerName = app(BankingAccounts::class)->banks()[$account->ledger_account_id] ?? abort(404);
         $this->recordId = $account->id;
-        $this->ledgerName = app(BankingAccounts::class)->labels([$account->ledger_account_id])[$account->ledger_account_id] ?? '';
         $this->bankName = $account->bank_name;
         $this->branch = $account->branch ?? '';
         $this->accountNoLast4 = $account->account_no_last4;

@@ -6,17 +6,14 @@ namespace App\Modules\Banking\Livewire\Transfers;
 
 use App\Modules\Banking\Actions\VoidTransfer;
 use App\Modules\Banking\BankingPermission;
+use App\Modules\Banking\Livewire\Concerns\ListsVoidableDocuments;
 use App\Modules\Banking\Models\MoneyTransfer;
 use App\Modules\Banking\Support\BankingAccounts;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
-use App\Platform\Ui\Forms\HandlesFieldErrors;
-use App\Platform\Ui\Forms\RequiresPermission;
-use App\Platform\Ui\Forms\VoidsFromDialog;
 use App\Platform\Ui\Table\Column;
-use App\Platform\Ui\Table\WithPages;
 use Illuminate\Contracts\View\View;
-use Illuminate\Support\Str;
+use Illuminate\Database\Eloquent\Model;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Url;
 use Livewire\Component;
@@ -24,56 +21,36 @@ use Livewire\Component;
 /**
  * `/banking/transfers` (design 7.2 "Transfers and bank adjustments"; plan F1): the school's transfers, newest first,
  * in the kit's report table: the day, from and to, the amount, the reference, what for, and a voided one struck through
- * with its note. Void (with a reason, in the kit's dialog) on each row whoever VoidTransfer::allows() (D20: the
- * accountant on the school day it was recorded, the principal after). `?transfer=<id>` shows one transfer (a journal's
- * source link). Read by whoever holds banking.report.view (its route); New transfer for banking.transfer.create.
+ * with its note (a transfer posted on another day says so). Void (with a reason, in the kit's dialog) on each row
+ * whoever VoidTransfer::allows() (D20: the accountant on the school day it was recorded, the principal after).
+ * `?transfer=<id>` shows one transfer (a journal's source link). Read by whoever holds banking.report.view (its route,
+ * Concerns\ListsVoidableDocuments); New transfer for banking.transfer.create.
  */
 #[Layout('ui::layouts.school')]
 class Index extends Component
 {
-    use HandlesFieldErrors, RequiresPermission, VoidsFromDialog, WithPages;
-
-    private const int PER_PAGE = 25;
+    use ListsVoidableDocuments;
 
     /** One transfer only (a journal's source link), or '' for all. */
     #[Url]
     public string $transfer = '';
 
-    public function mount(): void
+    protected function document(string $id): ?Model
     {
-        $this->requirePermission(BankingPermission::REPORT_VIEW);
+        return MoneyTransfer::query()->find($id);
     }
 
-    protected function requireVoidPage(): void
+    protected function mayVoid(Model $document): bool
     {
-        $this->requirePermission(BankingPermission::REPORT_VIEW);
+        return $document instanceof MoneyTransfer && app(VoidTransfer::class)->allows($document);
     }
 
-    /** The list voids a row, never itself. */
-    protected function mayAskVoid(): bool
+    protected function voidDocument(Model $document, string $reason): string
     {
-        return false;
-    }
-
-    protected function mayAskVoidOf(string $about): bool
-    {
-        $transfer = Str::isUuid($about) ? MoneyTransfer::query()->find($about) : null;
-
-        return $transfer !== null && app(VoidTransfer::class)->allows($transfer);
-    }
-
-    protected function voidWith(string $reason): string
-    {
-        $transfer = MoneyTransfer::query()->findOrFail((string) $this->asked('void'));
+        $transfer = $document instanceof MoneyTransfer ? $document : abort(404);
         app(VoidTransfer::class)->handle($transfer, $reason);
 
         return (string) __('banking.transfers.voided', ['amount' => $transfer->amount->format()]);
-    }
-
-    /** @return array<string, string> */
-    protected function voidFields(): array
-    {
-        return ['transfer' => 'formError'];
     }
 
     public function render(): View
@@ -81,13 +58,9 @@ class Index extends Component
         $this->requirePermission(BankingPermission::REPORT_VIEW);
         $school = app(CurrentSchool::class)->require();
         $clock = app(SchoolClock::class);
-        $query = MoneyTransfer::query()->with('voidedBy')->orderByDesc('transferred_on')->orderByDesc('recorded_at')->orderByDesc('id');
-        if ($this->transfer !== '') {
-            $query->whereKey(Str::isUuid($this->transfer) ? [$this->transfer] : []);
-        }
-        [$transfers, $more] = $this->pageOf($query->cursor(), self::PER_PAGE);
+        [$transfers, $more] = $this->documentsPage(self::onlyOne(MoneyTransfer::query()->with('voidedBy'), $this->transfer)
+            ->orderByDesc('transferred_on')->orderByDesc('recorded_at')->orderByDesc('id'));
         $names = app(BankingAccounts::class)->labels(array_merge(...array_map(fn (MoneyTransfer $t): array => [$t->from_account_id, $t->to_account_id], $transfers)));
-        $void = app(VoidTransfer::class);
 
         $rows = [];
         $actions = [];
@@ -102,12 +75,9 @@ class Index extends Component
                 'state' => $transfer->voidedNote($clock) ?? ($transfer->entry_date->equalTo($transfer->transferred_on) ? '' : __('banking.posted_on', ['date' => $transfer->entry_date->format(Column::DATE_FORMAT)])),
                 'voided' => $transfer->voided_at !== null,
             ];
-            if ($void->allows($transfer)) {
-                $actions[$i] = [['label' => __('banking.transfers.void'), 'method' => 'askVoidOf', 'argument' => $transfer->id, 'danger' => true]];
-            }
+            $actions[$i] = $this->voidButton($transfer, __('banking.transfers.void'));
         }
-        $voiding = $this->asked('void');
-        $voided = $voiding === null ? null : MoneyTransfer::query()->find($voiding);
+        $voided = ($voiding = $this->asked('void')) === null ? null : MoneyTransfer::query()->find($voiding);
 
         return view('banking::livewire.documents', [
             'title' => __('banking.transfers.title'),
@@ -122,7 +92,7 @@ class Index extends Component
                 Column::make('state', 'banking.state'),
             ],
             'rows' => $rows,
-            'rowActions' => $actions,
+            'rowActions' => array_filter($actions),
             'more' => $more,
             'one' => $this->transfer !== '',
             'allUrl' => route('banking.transfers', ['school' => $school]),

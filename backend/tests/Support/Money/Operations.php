@@ -1531,7 +1531,8 @@ final class Operations
     /**
      * A bank charge or bank interest the accountant records (F1, P16 and P17): up to Nu. 2,000 on the bank, on a day of
      * the run's months not after today, against the default account of its direction or (a third of the time) one
-     * chosen. A day in a closed month is refused (an adjustment keeps the bank's date).
+     * chosen. A day in a closed month is refused, or (a quarter of the time) posted on today's date instead (F1 fix
+     * round 1), whose month closed too is the books' own refusal.
      */
     private static function bankAdjustment(MoneyProperty $run): Step
     {
@@ -1539,19 +1540,20 @@ final class Operations
         $counter = $run->rng->getInt(0, 2) === 0 ? $run->pick(self::COUNTER_ACCOUNTS) : null;
         $amount = Money::chhetrum($run->rng->getInt(1, 2_000_00));
         $on = min($run->date(), CalendarDay::of(app(SchoolClock::class)->today()));
+        $postToday = $run->rng->getInt(0, 3) === 0;
         $id = (string) Str::uuid7();
 
-        return new Step('record a bank adjustment', "{$direction->value} of {$amount->format()} against ".($counter ?? 'the default').", {$on->toDateString()}",
-            function () use ($run, $id, $direction, $counter, $amount, $on): void {
+        return new Step('record a bank adjustment', "{$direction->value} of {$amount->format()} against ".($counter ?? 'the default').", {$on->toDateString()}".($postToday ? ', posted on today if closed' : ''),
+            function () use ($run, $id, $direction, $counter, $amount, $on, $postToday): void {
                 $run->signInAccountant();
                 $adjustment = app(RecordBankAdjustment::class)->handle($id, $run->bankAccountId, $on, $direction,
-                    $counter === null ? null : LedgerAccount::query()->where('code', $counter)->sole()->id, $amount, 'As the statement shows');
+                    $counter === null ? null : LedgerAccount::query()->where('code', $counter)->sole()->id, $amount, 'As the statement shows', $postToday);
                 $run->bankAdjustments[$adjustment->id] = true;
                 $run->expectedJournals[BankAdjustmentRecorded::SOURCE_TYPE." {$adjustment->id} ".BankAdjustmentRecorded::EVENT] = 1;
                 $run->counts[$direction === AdjustmentDirection::MoneyOut ? 'bank charges' : 'bank interest']++;
             },
-            [self::PERIOD_CLOSED, 'entry_date|'.RecordBankAdjustment::PERIOD_CLOSED],
-            $run->monthOf($on));
+            [self::PERIOD_CLOSED, 'adjusted_on|'.RecordBankAdjustment::PERIOD_CLOSED],
+            $postToday ? null : $run->monthOf($on));
     }
 
     /**

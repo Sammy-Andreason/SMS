@@ -13,8 +13,6 @@ use App\Platform\Identity\Models\User;
 use App\Platform\Money\Money;
 use App\Platform\Money\MoneyCast;
 use App\Platform\Tenancy\BelongsToSchool;
-use App\Platform\Tenancy\SchoolClock;
-use App\Platform\Ui\VoidedNote;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\UseFactory;
@@ -25,13 +23,14 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 /**
  * What a bank did on its own and its statement shows (design 3.10; plan F1): a charge it took (money out, P16) or
  * interest it paid (money in, P17), against a counter account (Bank charges or Bank interest earned by default). A
- * voidable Fact (A4), as a transfer: RecordBankAdjustment records it with its journal (`banking.adjustment`, its id,
+ * voidable Fact (A4), as a transfer, with its two dates (the bank's and the books'): RecordBankAdjustment records it with its journal (`banking.adjustment`, its id,
  * `recorded`), VoidBankAdjustment reverses it under `voided`. Its id is the form's (design 5.3).
  *
  * @property string $id
  * @property string $school_id
  * @property string $bank_ledger_account_id
- * @property CarbonImmutable $entry_date
+ * @property CarbonImmutable $adjusted_on the day the bank's statement shows
+ * @property CarbonImmutable $entry_date the day the books see it
  * @property AdjustmentDirection $direction
  * @property string $counter_account_id
  * @property Money $amount
@@ -45,7 +44,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property-read User $recordedBy
  * @property-read User|null $voidedBy
  */
-#[Fillable(['bank_ledger_account_id', 'entry_date', 'direction', 'counter_account_id', 'amount', 'description', 'recorded_by_user_id', 'recorded_at', 'payload_hash'])]
+#[Fillable(['bank_ledger_account_id', 'adjusted_on', 'entry_date', 'direction', 'counter_account_id', 'amount', 'description', 'recorded_by_user_id', 'recorded_at', 'payload_hash'])]
 #[Classified(DataClass::Fact)]
 #[UseFactory(BankAdjustmentFactory::class)]
 class BankAdjustment extends Model
@@ -55,15 +54,9 @@ class BankAdjustment extends Model
 
     protected $table = 'bank_adjustments';
 
-    /** "Voided on 16 Nov 2026 by Karma Choden: Refunded", in the school's time zone; null while it stands. */
-    public function voidedNote(SchoolClock $clock): ?string
+    protected function voidedNoteKey(): string
     {
-        if ($this->voided_at === null) {
-            return null;
-        }
-        $this->loadMissing('voidedBy');
-
-        return (new VoidedNote($clock))->of($this->voided_at, $this->voidedBy?->display_name, $this->void_reason, 'banking.voided_note');
+        return 'banking.voided_note';
     }
 
     /** @return BelongsTo<User, $this> */
@@ -84,6 +77,7 @@ class BankAdjustment extends Model
     protected function casts(): array
     {
         return [
+            'adjusted_on' => 'immutable_date',
             'entry_date' => 'immutable_date',
             'direction' => AdjustmentDirection::class,
             'amount' => MoneyCast::class,

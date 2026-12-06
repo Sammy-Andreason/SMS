@@ -84,6 +84,14 @@ it('refuses an account that holds no money, a blank description, nothing, a day 
         ->and(MoneyTransfer::query()->count())->toBe(0);
 });
 
+it('stores a reference with nothing a statement could match as no reference, as a bill payment does', function (): void {
+    Banking::books();
+
+    $transfer = Banking::transfer('1010', '1100', 10, reference: ' -- ');
+    expect($transfer->reference)->toBeNull()
+        ->and($transfer->reference_key)->toBeNull();
+});
+
 it('a double submit records one transfer', function (): void {
     Banking::books();
     $id = (string) Str::uuid7();
