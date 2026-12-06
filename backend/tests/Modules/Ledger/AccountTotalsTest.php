@@ -70,6 +70,32 @@ it('gives an account\'s net movement and debits for a range', function (): void 
         ->and($totals->net($bank, atDay('2026-12-01'), atDay('2026-12-31'))->isZero())->toBeTrue();
 });
 
+it('gives an account\'s balance as of the end of a day, or of everything posted (E4, M7)', function (): void {
+    $school = School::factory()->create();
+    ActsInSchool::signedIn($school, ActsInSchool::userWithRole($school, Role::Accountant));
+    booksOf($school);
+    $student = (string) Str::uuid7();
+    Postings::post(Postings::request([Postings::line('1020', Side::Debit, 1_000_000), Postings::line('1100', Side::Credit, 1_000_000)], '2027-01-05'));
+    Postings::post(Postings::request([Postings::line('5120', Side::Debit, 85_000), Postings::line('1020', Side::Credit, 85_000)], '2027-01-10'));
+    $late = Postings::post(Postings::request([Postings::line('5120', Side::Debit, 20_000), Postings::line('1020', Side::Credit, 20_000)], '2027-02-03'));
+    Postings::reverse($late, '2027-02-04');
+    Postings::post(Postings::charge($student, 1_400_000, '2027-01-10'));
+    $totals = app(AccountTotals::class);
+    $float = LedgerChart::account('1020')->id;
+
+    // An asset: debits less credits, to the end of the day asked (its own lines included), or everything.
+    expect($totals->balance($float, atDay('2027-01-04'))->isZero())->toBeTrue()
+        ->and($totals->balance($float, atDay('2027-01-05'))->format())->toBe('Nu. 10,000.00')
+        ->and($totals->balance($float, atDay('2027-01-10'))->format())->toBe('Nu. 9,150.00')
+        ->and($totals->balance($float, atDay('2027-02-03'))->format())->toBe('Nu. 8,950.00')
+        ->and($totals->balance($float)->format())->toBe('Nu. 9,150.00')
+        // The bank (an asset) below nothing is shown as it is; tuition (income) is credit-normal.
+        ->and($totals->balance(LedgerChart::account('1100')->id)->format())->toBe('-Nu. 10,000.00')
+        ->and($totals->balance(LedgerChart::account('4010')->id)->format())->toBe('Nu. 14,000.00')
+        ->and($totals->balance('not-an-id')->isZero())->toBeTrue()
+        ->and(fn () => $totals->balance((string) Str::uuid7()))->toThrow(LogicException::class);
+});
+
 it('refuses an account that is not this school\'s, and gives nothing for no account id', function (): void {
     $school = School::factory()->create();
     ActsInSchool::signedIn($school, ActsInSchool::userWithRole($school, Role::Accountant));

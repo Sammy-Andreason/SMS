@@ -23,6 +23,15 @@ interface AccountTotals
     public function net(string $accountId, CarbonImmutable $from, CarbonImmutable $to): Money;
 
     /**
+     * The account's balance as of the end of $asOf (its lines on journals dated $asOf or before), or of everything
+     * posted when null, signed by its normal side as net() is (plan E4, M7: the petty cash float a voucher may not
+     * overdraw, and a cash count's ledger figure); it can be negative. Nothing for a text that is no account id; an id
+     * that is not an account of the school is a programming error (LogicException). A plain read: a caller that must
+     * not race another writer serialises them itself (Payables' petty cash lock), never by locking the account row.
+     */
+    public function balance(string $accountId, ?CarbonImmutable $asOf = null): Money;
+
+    /**
      * The account's debits from $from to $to (a reversal of a debit is a credit, so it stays in), as net() reads; with
      * $sourceTypes, only the debits of journals of those source types (`fees.payment`: what the fee payments and their
      * voids put there, review I2), so a module ties to its own journals and prints the rest apart.

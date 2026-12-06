@@ -27,6 +27,17 @@ final readonly class LedgerAccountTotals implements AccountTotals
         return $totals === null ? Money::zero() : NormalSide::net($totals['type'], $totals['debit'], $totals['credit']);
     }
 
+    public function balance(string $accountId, ?CarbonImmutable $asOf = null): Money
+    {
+        if (! Str::isUuid($accountId)) {
+            return Money::zero();
+        }
+        $type = self::account($accountId)->type;
+        $totals = BalanceQueries::accountBalance($accountId, $asOf);
+
+        return NormalSide::net($type, $totals['debit'], $totals['credit']);
+    }
+
     public function debits(string $accountId, CarbonImmutable $from, CarbonImmutable $to, ?array $sourceTypes = null): Money
     {
         return self::totals($accountId, $from, $to, $sourceTypes)['debit'] ?? Money::zero();
@@ -54,9 +65,14 @@ final readonly class LedgerAccountTotals implements AccountTotals
         if (! Str::isUuid($accountId)) {
             return null;
         }
-        $account = LedgerAccount::query()->find($accountId, ['id', 'type'])
-            ?? throw new LogicException("AccountTotals was asked for [{$accountId}], which is no account of the school.");
 
-        return ['type' => $account->type, ...BalanceQueries::accountTotals($accountId, $from, $to, $sourceTypes)];
+        return ['type' => self::account($accountId)->type, ...BalanceQueries::accountTotals($accountId, $from, $to, $sourceTypes)];
+    }
+
+    /** The account $accountId (a uuid) of the school, archived or not; another school's is a programming error. */
+    private static function account(string $accountId): LedgerAccount
+    {
+        return LedgerAccount::query()->find($accountId, ['id', 'type'])
+            ?? throw new LogicException("AccountTotals was asked for [{$accountId}], which is no account of the school.");
     }
 }
