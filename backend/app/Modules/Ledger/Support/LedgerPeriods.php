@@ -68,8 +68,10 @@ final readonly class LedgerPeriods implements Periods
     public function lockReversalDay(CarbonImmutable $original): CarbonImmutable
     {
         $day = CarbonImmutable::parse($original->toDateString(), 'UTC');
-        // A month already closed is not tried: today's is the only month locked, so a caller locking several in date
-        // order (VoidPayment) never holds a later month before an earlier one.
+        // A month already closed is not tried: today's is the only month locked. A caller locking several in the order of
+        // its reversalDay() reads (VoidPayment) takes them in date order only while no month closes or reopens between
+        // that read and these locks; otherwise today's month can be held before a later one. That is harmless: every
+        // lock here is FOR SHARE, and a close or a reopen locks exactly one month row (PeriodTransition).
         if (! $this->isOpen($day)) {
             $this->lockOpen($this->today());
 

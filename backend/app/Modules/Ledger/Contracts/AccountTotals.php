@@ -27,7 +27,7 @@ interface AccountTotals
      * posted when null, signed by its normal side as net() is (plan E4, M7: the petty cash float a voucher may not
      * overdraw, and a cash count's ledger figure); it can be negative. Nothing for a text that is no account id; an id
      * that is not an account of the school is a programming error (LogicException). A plain read: a caller that must
-     * not race another writer serialises them itself (Payables' petty cash lock), never by locking the account row.
+     * not race another writer serialises them itself (MoneyAccounts::lockBalance()), never by locking the account row.
      */
     public function balance(string $accountId, ?CarbonImmutable $asOf = null): Money;
 

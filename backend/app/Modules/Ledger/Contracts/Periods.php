@@ -58,8 +58,9 @@ interface Periods
      * The day a reversal of an entry posted on $original lands (design 3.14), its month held FOR SHARE until the
      * transaction ends: $original's month is locked if it is open, and when it is closed (already, in which case it is
      * not tried, or by the time the lock is taken, so a close that commits between a page's question and the void is
-     * no refusal) the school's today's month is locked instead; the day held is returned as a calendar day. Today's month closed too, or either day in
-     * no month of the books, is the ledger's own refusal (`entry_date`, `ledger.period_closed`). Poster::reverse() with
+     * no refusal) the school's today's month is locked instead; the day held is returned as a calendar day. An original in no month of the books counts as
+     * closed (isOpen() is false), so it lands on today too; today's month closed, or today in no month of the books, is
+     * the ledger's own refusal (`entry_date`, `ledger.period_closed`). Poster::reverse() with
      * no date and Poster::reverseSource() take it themselves; an Action that reverses several journals (a fee
      * payment's) calls it for each first, in the order of their reversalDay(). Needs the caller's transaction, as
      * lockOpen().

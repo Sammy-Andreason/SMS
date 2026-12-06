@@ -56,8 +56,10 @@ class Bills extends Component
             Column::make('description', 'payables.bill.description'),
             Column::make('lines', 'payables.bill.lines')->format(fn (Bill $row): string => implode('; ', $this->lines($row))),
             Column::make('total_amount', 'payables.bill.total')->format(fn (Bill $row): string => $row->total_amount->format()),
-            // An opening bill waiting to be confirmed was recorded, not submitted: its recorder is the one who asked.
-            Column::make('maker', 'payables.bill.submitted_by')->format(fn (Bill $row): string => ($row->is_opening ? $row->author : $row->maker)->display_name ?? ''),
+            // An opening bill waiting to be confirmed was recorded, not submitted: its row says so (re-review m8).
+            Column::make('maker', 'payables.bill.asked_by')->format(fn (Bill $row): string => $row->is_opening
+                ? (string) __('payables.bill.recorded_by_name', ['name' => $row->author->display_name ?? ''])
+                : ($row->maker->display_name ?? '')),
         ];
     }
 

@@ -3,7 +3,8 @@
     only), their bills that still owe something ($rows: number, dates, what it was for, what it owes; a tick and an
     amount each, `bills.<id>.pay` and `bills.<id>.amount`), then the method ($methodOptions), the account it leaves
     ($accountOptions, of the method's kind), the transfer or cheque number ($needsReference), tax deducted, the day paid
-    and, after a refusal for a closed month, "Post on today's date instead". $total is what leaves the account.
+    and, after a refusal for a closed month, "Post on today's date instead". $total is what leaves the account. An opening bill waiting to be confirmed is not offered;
+    $waitingConfirmation counts them.
 --}}
 <x-ui::form-page :eyebrow="__('payables.eyebrow')" :title="__('payables.pay.title')" :back-url="$backUrl" :back-label="__('payables.payments.back')">
     <x-ui::form submit="save" :submit-label="__('payables.pay.save')">
@@ -14,6 +15,9 @@
 
         @if ($supplier !== '')
             <div class="flex flex-col gap-2 md:col-span-2">
+                @if ($waitingConfirmation > 0)
+                    <p class="ui-note m-0">{{ trans_choice('payables.pay.waiting_confirmation', $waitingConfirmation, ['count' => $waitingConfirmation]) }}</p>
+                @endif
                 @if ($rows === [])
                     <p class="ui-note m-0">{{ __('payables.pay.nothing_owed') }}</p>
                 @else

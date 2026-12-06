@@ -200,6 +200,7 @@ class Pay extends Component
         return view('payables::livewire.payments.pay', [
             'suppliers' => app(SupplierOptions::class)->live(),
             'rows' => $rows,
+            'waitingConfirmation' => $this->waitingConfirmation(),
             'bank' => $supplier === null ? null : VoucherPdf::bankOf($supplier->bank_name, $supplier->account_no_last4),
             'methodOptions' => PayMethod::options(),
             'accountOptions' => $method === null ? [] : app(PaymentAccounts::class)->forMethod($method),
@@ -221,7 +222,15 @@ class Pay extends Component
             return [];
         }
 
-        return $this->owing[$this->supplier] ??= BillReads::owingOf($this->supplier);
+        // An opening bill still waiting for another approver to confirm it is not offered (PayBills refuses it): the
+        // page counts it instead (waitingConfirmation()).
+        return $this->owing[$this->supplier] ??= array_values(array_filter(BillReads::owingOf($this->supplier), fn (array $row): bool => ! $row['bill']->awaitsConfirmation()));
+    }
+
+    /** How many of the chosen supplier's owing bills are opening bills waiting to be confirmed (not offered). */
+    private function waitingConfirmation(): int
+    {
+        return Str::isUuid($this->supplier) ? count(array_filter(BillReads::owingOf($this->supplier), fn (array $row): bool => $row['bill']->awaitsConfirmation())) : 0;
     }
 
     /**

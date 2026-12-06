@@ -20,6 +20,7 @@ use App\Modules\Payables\DuplicateBillNumber;
 use App\Modules\Payables\Livewire\Approvals\Bills as ApprovalsBills;
 use App\Modules\Payables\Livewire\Bills\Show as BillShow;
 use App\Modules\Payables\Livewire\OpeningBills;
+use App\Modules\Payables\Livewire\Payments\Pay;
 use App\Modules\Payables\Models\Bill;
 use App\Modules\Payables\Models\BillLine;
 use App\Modules\Payables\Models\Supplier;
@@ -381,4 +382,26 @@ it('shows an opening bill waiting for confirmation, and who confirmed it, on its
     $shown = __('payables.opening.confirmed_by', ['name' => $principal->display_name]);
     Livewire::test(OpeningBills::class)->assertSee($shown)->assertDontSee(__('payables.opening.waiting_confirmation'));
     Livewire::test(BillShow::class, ['bill' => $bill])->assertSee($shown);
+});
+
+it('the pay screen leaves out an opening bill waiting to be confirmed and says how many wait; the approvals page says who recorded it (F1 fix round 1)', function (): void {
+    [$school, $accountant] = Bills::books();
+    $druk = Bills::supplier();
+    $bill = openingBill($druk);
+
+    $pay = Livewire::test(Pay::class)->set('supplier', $druk->id);
+    $pay->assertViewHas('rows', [])->assertViewHas('waitingConfirmation', 1)
+        ->assertSee(trans_choice('payables.pay.waiting_confirmation', 1, ['count' => 1]));
+    $refusal = (string) __('payables.payment.opening_unconfirmed');
+    expect(str_contains($refusal, 'another approver') && ! str_contains($refusal, 'principal'))->toBeTrue()
+        ->and(str_contains((string) __('payables.opening.waiting_confirmation_hint'), 'last changed that limit'))->toBeTrue();
+
+    Bills::principal($school);
+    Livewire::test(ApprovalsBills::class)->assertSee(__('payables.bill.recorded_by_name', ['name' => $accountant->display_name]))
+        ->assertSee(__('payables.bill.asked_by'));
+    app(ConfirmOpeningBill::class)->handle($bill);
+
+    ActsInSchool::signedIn($school, $accountant);
+    Livewire::test(Pay::class)->set('supplier', $druk->id)
+        ->assertViewHas('waitingConfirmation', 0)->assertViewHas('rows', fn (array $rows): bool => count($rows) === 1);
 });
