@@ -3,12 +3,15 @@
     'rows',
     'page',
     'links' => [],
+    'actions' => [],
 ])
 {{--
     A report's rows in the kit's table look (the reports screens of Fees and Payables, and every later one): one column
     per Report column, numbers to the right (ReportValue), a row whose `voided` is true struck through, and a cell
-    linked when $links names it for that row (row index => ['column' => key, 'url' => ...]). Keyed by $page, so a new
-    page replaces the rows.
+    linked when $links names it for that row (row index => ['column' => key, 'url' => ...]), and buttons in a last column
+    when $actions names any for a row (row index => list of ['label' => translated text, 'method' => the component's
+    method, 'argument' => what it is called with, 'danger' => bool]: a list's Void, VoidsFromDialog::askVoidOf). Keyed
+    by $page, so a new page replaces the rows.
 --}}
 <div class="overflow-x-auto">
     <table class="ui-table">
@@ -17,6 +20,9 @@
                 @foreach ($columns as $column)
                     <th scope="col">{{ __($column->labelKey) }}</th>
                 @endforeach
+                @if ($actions !== [])
+                    <th scope="col"><span class="sr-only">{{ __('ui.table.actions') }}</span></th>
+                @endif
             </tr>
         </thead>
         <tbody>
@@ -32,6 +38,13 @@
                             @endif
                         </td>
                     @endforeach
+                    @if ($actions !== [])
+                        <td class="text-right">
+                            @foreach ($actions[$i] ?? [] as $action)
+                                <button type="button" @class(['ui-btn ui-btn-sm', 'ui-btn-danger' => $action['danger'] ?? false]) wire:click="{{ $action['method'] }}(@js($action['argument']))">{{ $action['label'] }}</button>
+                            @endforeach
+                        </td>
+                    @endif
                 </tr>
             @endforeach
         </tbody>
