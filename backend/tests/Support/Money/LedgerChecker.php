@@ -25,9 +25,11 @@ use App\Modules\Payables\Models\Bill;
 use App\Modules\Payables\Models\BillPayment;
 use App\Modules\Payables\Models\BillPaymentAllocation;
 use App\Modules\Payables\Models\PettyCashVoucher;
+use App\Modules\Payables\Models\Supplier;
 use App\Modules\Payables\Posting\BillApproved;
 use App\Modules\Payables\Posting\BillPaymentRecorded;
 use App\Modules\Payables\Posting\PettyCashSpent;
+use App\Modules\Payables\Queries\BillReads;
 use App\Platform\Database\ConstraintMode;
 use App\Platform\Money\Money;
 use Illuminate\Database\QueryException;
@@ -158,7 +160,29 @@ final class LedgerChecker
             }
         }
 
-        return [...$problems, ...self::billPaymentProblems(), ...self::pettyCashProblems()];
+        return [...$problems, ...self::archivedSupplierProblems(), ...self::billPaymentProblems(), ...self::pettyCashProblems()];
+    }
+
+    /**
+     * Review I6 c: no archived supplier is owed anything or has a bill that is a draft or waiting (E2a: an archived
+     * supplier has no open bill).
+     *
+     * @return list<string>
+     */
+    private static function archivedSupplierProblems(): array
+    {
+        $problems = [];
+        $owed = BillReads::owedBySupplier();
+        foreach (Supplier::query()->whereNotNull('archived_at')->orderBy('id')->get(['id']) as $supplier) {
+            if (isset($owed[$supplier->id]) && ! $owed[$supplier->id]->isZero()) {
+                $problems[] = "Archived supplier {$supplier->id} is owed {$owed[$supplier->id]->format()}.";
+            }
+            if (Bill::query()->where('supplier_id', $supplier->id)->whereIn('status', [BillStatus::Draft, BillStatus::Submitted])->exists()) {
+                $problems[] = "Archived supplier {$supplier->id} has a bill waiting.";
+            }
+        }
+
+        return $problems;
     }
 
     /**
@@ -193,6 +217,10 @@ final class LedgerChecker
                 $bill = $allocation->bill;
                 if ($bill->supplier_id !== $payment->supplier_id) {
                     $problems[] = "Bill payment {$payment->id} pays bill {$bill->id} of another supplier.";
+                }
+                // Review I6 c: a supplier is never paid in the books before the bill is in them.
+                if ($bill->entry_date !== null && $payment->entry_date->toDateString() < $bill->entry_date->toDateString()) {
+                    $problems[] = "Bill payment {$payment->id} is entered on {$payment->entry_date->toDateString()}, before bill {$bill->id}'s {$bill->entry_date->toDateString()}.";
                 }
                 $totals[$bill->id] = $bill->total_amount;
                 if ($payment->voided_at === null) {

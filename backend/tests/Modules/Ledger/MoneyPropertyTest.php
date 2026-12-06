@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use PHPUnit\Framework\Assert;
 use Tests\Support\Money\ChecksBooksAfterEach;
 use Tests\Support\Money\MoneyProperty;
 use Tests\Support\Money\Operation;
@@ -18,6 +19,13 @@ use Tests\Support\Money\Operations;
  * operations it missed). An operation that always refuses, or never finds anything to do, fails here. The fixed seeds
  * must also each do at least half their steps and make twelve charges (a run that mostly refuses proves little); a
  * nightly seed is held to the invariants only (review N7).
+ *
+ * Each seed is its own test (a dataset), so its own database transaction (review I6 a: one transaction for many seeds
+ * made each seed slower than the one before); the last test of the file judges "every operation done" from what the
+ * seed tests added up, and is skipped on a run of part of the batch. The nightly entry point is the same file:
+ * `composer test:nightly` (NIGHTLY=1; NIGHTLY_SEEDS, NIGHTLY_STEPS and NIGHTLY_SEED_LIST as before) prints the batch and
+ * the line that runs it again first, then each seed's missed operations; a seed that fails prints the line that runs it
+ * alone.
  */
 
 /** At least this many charges a fixed-seed run, so the fee operations are more than a token. */
@@ -112,10 +120,12 @@ function moneySeeds(): array
     // E4 added "spend petty cash" and "void a petty cash voucher": seeds 1 to 60 at 160 steps (each in its own process)
     // all pass. A split instalment is issued by 1 seed of the 60 (18), and no three seeds do every operation and count,
     // so the set is four: 18, 27, 29 and 36 (1, 136 and 148 no longer cover it).
-    // Phase E fix wave item 5 added "confirm an opening bill", and payments of an opening bill above the limit wait
-    // for it, which moved every seed: seeds 1 to 240 at 160 steps (each in its own test) all pass; a payment posted on
-    // today's date is now rare (4 of the 240), and 97, 165, 172 and 209 between them do every operation and count.
-    return ['seed 97' => [97, 160], 'seed 165' => [165, 160], 'seed 172' => [172, 160], 'seed 209' => [209, 160]];
+    // Phase E fix wave item 5 added "confirm an opening bill" (interim seeds 97, 165, 172 and 209). Item 6 gave each
+    // module a fixed share of the draws (Operations::SHARES) and the run a Payables record of its own, which moved
+    // every seed again: seeds 1 to 160 at 160 steps, each its own test, all pass (8.9 s a seed on average, 13.2 s at
+    // most), and 28, 40, 82, 140 and 154 between them do every operation and count (a petty cash void reversed on
+    // today is the rarest: 3 seeds of the 160).
+    return ['seed 28' => [28, 160], 'seed 40' => [40, 160], 'seed 82' => [82, 160], 'seed 140' => [140, 160], 'seed 154' => [154, 160]];
 }
 
 /**
@@ -132,67 +142,109 @@ function operationsMissed(array $done): array
 }
 
 /**
- * Runs each of $seeds in order, each checked after every step (MoneyProperty fails it on a broken invariant), with
- * $each given the seed and what it did; returns what they did between them, by operation and count.
+ * What the seeds run so far in this process did between them (review I6 a): each seed is its own test, so its own
+ * database transaction, and adds what it did here; the last test of the file reads it. Given a seed and what it did,
+ * adds them; the tally so far either way.
  *
- * @param  iterable<array{int, int}>  $seeds
- * @param  Closure(int, array{taken: int, done: int, refused: int, charges: int}, array<string, int>): void  $each
- * @return array<string, int>
+ * @param  array<string, int>|null  $ran
+ * @return array{seeds: list<int>, done: array<string, int>}
  */
-function moneyRuns(iterable $seeds, Closure $each): array
+function moneyTally(?int $seed = null, ?array $ran = null): array
 {
-    // Each run checks its own school after every step and at its end (LedgerChecker); the after-each check would read
-    // only the last run's school.
-    ChecksBooksAfterEach::leaveUnchecked('each run checks its own books after every step and at its end');
-    $done = [];
-    foreach ($seeds as [$seed, $steps]) {
-        $summary = MoneyProperty::run($seed, $steps);
-        expect($summary['done'] + $summary['refused'])->toBe($summary['taken'], "seed {$seed}: a step neither done nor refused");
-        $ran = [...$summary['doneBy'], ...$summary['counts']];
-        $each($seed, $summary, $ran);
+    /** @var array{seeds: list<int>, done: array<string, int>} $tally */
+    static $tally = ['seeds' => [], 'done' => []];
+    if ($seed !== null && $ran !== null) {
+        $tally['seeds'][] = $seed;
         foreach ($ran as $name => $count) {
-            $done[$name] = ($done[$name] ?? 0) + $count;
+            $tally['done'][$name] = ($tally['done'][$name] ?? 0) + $count;
         }
     }
 
-    return $done;
+    return $tally;
 }
 
-if (getenv('NIGHTLY') === '1') {
-    it('property: random fee operations keep the books right, and every operation is done across the nightly seeds', function (): void {
-        // Ten random seeds of 300 steps by default; NIGHTLY_SEEDS and NIGHTLY_STEPS change them (a short local run),
-        // and NIGHTLY_SEED_LIST=a,b,c runs those seeds instead, in that order (a failed batch again, review I3).
-        $steps = max(1, (int) (getenv('NIGHTLY_STEPS') ?: 300));
-        $list = array_values(array_filter(array_map(intval(...), explode(',', (string) getenv('NIGHTLY_SEED_LIST')))));
-        $seeds = $list !== [] ? $list : array_map(fn (): int => random_int(1, PHP_INT_MAX), range(1, max(1, (int) (getenv('NIGHTLY_SEEDS') ?: 10))));
-        $again = 'NIGHTLY_SEED_LIST='.implode(',', $seeds)." NIGHTLY_STEPS={$steps} composer test:nightly";
-        // Printed before any run, so a failure, or a run cut short, still names the batch.
-        fwrite(STDERR, 'money property: seeds '.implode(', ', $seeds).", {$steps} steps each; to run this batch again: {$again}\n");
+/**
+ * The nightly batch (`composer test:nightly`): ten random seeds of 300 steps by default; NIGHTLY_SEEDS and NIGHTLY_STEPS
+ * change them (a short local run), and NIGHTLY_SEED_LIST=a,b,c runs those seeds instead, in that order (a failed batch
+ * again, review I3). The batch and the line that runs it again are printed before any seed runs.
+ *
+ * @return array<string, array{int, int}>
+ */
+function nightlySeeds(): array
+{
+    $steps = max(1, (int) (getenv('NIGHTLY_STEPS') ?: 300));
+    $list = array_values(array_filter(array_map(intval(...), explode(',', (string) getenv('NIGHTLY_SEED_LIST')))));
+    $seeds = $list !== [] ? $list : array_map(fn (): int => random_int(1, PHP_INT_MAX), range(1, max(1, (int) (getenv('NIGHTLY_SEEDS') ?: 10))));
+    fwrite(STDERR, 'money property: seeds '.implode(', ', $seeds).", {$steps} steps each; to run this batch again: ".nightlyAgain($seeds, $steps)."\n");
 
-        try {
-            $done = moneyRuns(array_map(fn (int $seed): array => [$seed, $steps], $seeds), function (int $seed, array $summary, array $ran): void {
-                $missed = operationsMissed($ran);
-                fwrite(STDERR, "  seed {$seed}: {$summary['done']} of {$summary['taken']} steps done; missed: ".($missed === [] ? 'none' : implode('; ', $missed))."\n");
-            });
-        } catch (Throwable $e) {
-            fwrite(STDERR, "money property failed; to run this batch again: {$again}\n");
+    $batch = [];
+    foreach ($seeds as $seed) {
+        $batch["seed {$seed}"] = [$seed, $steps];
+    }
 
-            throw $e;
+    return $batch;
+}
+
+/** @param  list<int>  $seeds */
+function nightlyAgain(array $seeds, int $steps): string
+{
+    return 'NIGHTLY_SEED_LIST='.implode(',', $seeds)." NIGHTLY_STEPS={$steps} composer test:nightly";
+}
+
+$nightly = getenv('NIGHTLY') === '1';
+$batch = $nightly ? nightlySeeds() : moneySeeds();
+
+/*
+ * One test per seed (review I6 a): each seed runs in its own database transaction, so a seed's checks read its own
+ * school's rows only and the run takes as long as its seeds apart (one transaction for many seeds made each seed slower
+ * than the last). Each run checks its own school after every step and at its end (LedgerChecker); the after-each check
+ * would add nothing.
+ */
+it('property: random operations keep the books right, seed by seed', function (int $seed, int $steps) use ($nightly): void {
+    ChecksBooksAfterEach::leaveUnchecked('each run checks its own books after every step and at its end');
+    try {
+        $summary = MoneyProperty::run($seed, $steps);
+    } catch (Throwable $e) {
+        if ($nightly) {
+            fwrite(STDERR, "money property failed at seed {$seed}; to run it alone: NIGHTLY_SEED_LIST={$seed} NIGHTLY_STEPS={$steps} composer test:nightly\n");
         }
 
-        expect(operationsMissed($done))->toBe([], 'operations not done across the '.count($seeds).' nightly seeds');
-    });
-} else {
-    it('property: random fee operations keep the books right, and every operation is done across the fixed seeds', function (): void {
-        $done = moneyRuns(moneySeeds(), function (int $seed, array $summary): void {
-            expect($summary['taken'])->toBeGreaterThan(0, "seed {$seed}")
-                ->and($summary['done'] * 2)->toBeGreaterThanOrEqual($summary['taken'], "seed {$seed}: fewer than half the steps were done")
-                ->and($summary['charges'])->toBeGreaterThanOrEqual(MONEY_CHARGES_FLOOR, "seed {$seed}: dues generation made too few charges");
-        });
+        throw $e;
+    }
 
-        expect(operationsMissed($done))->toBe([], 'operations not done across the fixed seeds');
+    expect($summary['done'] + $summary['refused'])->toBe($summary['taken'], "seed {$seed}: a step neither done nor refused");
+    $ran = [...$summary['doneBy'], ...$summary['counts']];
+    if ($nightly) {
+        // A nightly seed is held to the invariants only (review N7); what it missed is printed for the batch.
+        $missed = operationsMissed($ran);
+        fwrite(STDERR, "  seed {$seed}: {$summary['done']} of {$summary['taken']} steps done; missed: ".($missed === [] ? 'none' : implode('; ', $missed))."\n");
+    } else {
+        expect($summary['taken'])->toBeGreaterThan(0, "seed {$seed}")
+            ->and($summary['done'] * 2)->toBeGreaterThanOrEqual($summary['taken'], "seed {$seed}: fewer than half the steps were done")
+            ->and($summary['charges'])->toBeGreaterThanOrEqual(MONEY_CHARGES_FLOOR, "seed {$seed}: dues generation made too few charges");
+    }
+    moneyTally($seed, $ran);
+})->with($batch);
+
+/*
+ * Every operation done across the batch (ruling C16), and for the fixed seeds every count: read from what the seed
+ * tests above added, so it runs last in this file. A run of part of the batch (a filter, one seed) cannot judge the
+ * whole and is skipped; so is a batch with a seed that failed, which has failed the run already.
+ */
+it('property: every operation is done across the batch', function () use ($batch, $nightly): void {
+    $tally = moneyTally();
+    $expected = array_map(fn (array $seed): int => $seed[0], array_values($batch));
+    $ran = $tally['seeds'];
+    sort($expected);
+    sort($ran);
+    if ($ran !== $expected) {
+        Assert::markTestSkipped('Judged only after every seed of the batch ran in this process (a filtered run, or a seed that failed).');
+    }
+
+    expect(operationsMissed($tally['done']))->toBe([], 'operations not done across the '.count($expected).($nightly ? ' nightly' : ' fixed').' seeds');
+    if (! $nightly) {
         foreach (MONEY_REQUIRED_COUNTS as $count => $what) {
-            expect($done[$count] ?? 0)->toBeGreaterThan(0, "no {$what} across the fixed seeds");
+            expect($tally['done'][$count] ?? 0)->toBeGreaterThan(0, "no {$what} across the fixed seeds");
         }
-    });
-}
+    }
+});

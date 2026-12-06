@@ -160,53 +160,80 @@ final class Operations
     /** A payment's bank date in a closed month, without "post on today's date instead" (D19). */
     public const string PAYMENT_PERIOD_CLOSED = 'received_on|'.RecordPayment::PERIOD_CLOSED;
 
+    /**
+     * Each module's share of the steps, out of 100 (review I6 d): a step first draws its module by these shares, then an
+     * operation of that module by the operations' weights, so adding operations to one module never starves another
+     * (the fee operations were picked less often with each phase). Banking has no operations yet: its share is held
+     * back (a draw there takes no step), not handed to the others, so adding Banking's operations (F1) moves the other
+     * modules' draws no more than it must. The replay of the previous operation is the Ledger's (the books' own check).
+     */
+    public const array SHARES = ['Fees' => 50, 'Ledger' => 15, 'Payables' => 20, 'Banking' => 15];
+
     /** @return list<Operation> */
     public static function all(): array
     {
+        return array_merge(...array_values(self::byModule()));
+    }
+
+    /**
+     * The operations of each module of SHARES, in a fixed order.
+     *
+     * @return array<string, list<Operation>>
+     */
+    public static function byModule(): array
+    {
         return [
-            new Operation('publish a schedule', PublishSchedule::class, 1, self::publish(...)),
-            new Operation('set a plan', SetFeePlan::class, 1, self::setPlan(...)),
-            new Operation('generate dues', GenerateDues::class, 5, self::generate(...)),
-            new Operation('propose and approve a concession', ApproveConcession::class, 2, self::concession(...)),
-            new Operation('record a payment', RecordPayment::class, 3, self::payment(...)),
-            new Operation('record a payment for a closed month on today\'s date', RecordPayment::class, 2, self::paymentOnToday(...)),
-            new Operation('apply advance', ApplyAdvance::class, 2, self::applyAdvance(...)),
-            new Operation('void a payment', VoidPayment::class, 2, self::voidPayment(...)),
-            new Operation('release an allocation', ReleaseAllocation::class, 1, self::release(...)),
-            new Operation('add an ad hoc charge', AddAdHocCharge::class, 2, self::adHoc(...)),
-            new Operation('add an ad hoc charge with a concession', AddAdHocCharge::class, 1, self::adHocConceded(...)),
-            new Operation('cancel a charge', CancelCharge::class, 2, self::cancel(...)),
-            new Operation('cancel a charge with a concession', ReverseAdjustment::class, 1, self::cancelConceded(...)),
-            new Operation('cancel an opening charge', CancelCharge::class, 1, self::cancelOpening(...)),
-            new Operation('write off a charge', WriteOffCharge::class, 1, self::writeOff(...)),
-            new Operation('ask for a refund', RequestRefund::class, 2, self::askRefund(...)),
-            new Operation('pay a refund', MarkRefundPaid::class, 2, self::payRefund(...)),
-            new Operation('void a refund', VoidRefund::class, 1, self::voidRefund(...)),
-            new Operation('a student leaves', SaveStudent::class, 2, self::leave(...)),
-            new Operation('settle a leaver', SettleLeaver::class, 3, self::settle(...)),
-            new Operation('a student comes back', ReadmitStudent::class, 2, self::readmit(...)),
-            new Operation('re-issue a returned student\'s months', ReissueCancelledMonths::class, 3, self::reissue(...)),
-            new Operation('settle a returned student\'s months away', SettleAwayMonths::class, 3, self::settleAway(...)),
-            new Operation('record opening arrears', RecordOpeningArrears::class, 1, self::openingArrears(...)),
-            new Operation('record an opening credit', RecordOpeningCredit::class, 1, self::openingCredit(...)),
-            new Operation('post a manual journal', PostManualJournal::class, 2, self::manualJournal(...)),
-            new Operation('reverse a manual journal', ReverseJournal::class, 1, self::reverseManual(...)),
-            new Operation('post the opening journal', PostOpeningJournal::class, 1, self::openingJournal(...)),
-            new Operation('reverse the opening journal', ReverseJournal::class, 1, self::reverseOpening(...)),
-            new Operation('add a bill', SubmitBill::class, 3, self::addBill(...)),
-            new Operation('approve a bill', ApproveBill::class, 2, self::approveBill(...)),
-            new Operation('reject a bill', RejectBill::class, 1, self::rejectBill(...)),
-            new Operation('void a bill', VoidBill::class, 2, self::voidBill(...)),
-            new Operation('add an opening bill', RecordOpeningBill::class, 1, self::openingBill(...)),
-            new Operation('confirm an opening bill', ConfirmOpeningBill::class, 1, self::confirmOpeningBill(...)),
-            new Operation('pay bills', PayBills::class, 3, self::payBills(...)),
-            new Operation('void a bill payment', VoidBillPayment::class, 2, self::voidBillPayment(...)),
-            new Operation('spend petty cash', RecordPettyCashVoucher::class, 2, self::spendPettyCash(...)),
-            new Operation('void a petty cash voucher', VoidPettyCashVoucher::class, 1, self::voidPettyCash(...)),
-            new Operation('close a month', ClosePeriod::class, 1, self::close(...)),
-            new Operation('reopen a month', ReopenPeriod::class, 1, self::reopen(...)),
-            new Operation('replay the previous operation', null, 2, fn (MoneyProperty $run): ?Step => $run->last === null ? null
-                : new Step('replay the previous operation', "replay: {$run->last->description}", $run->last->apply, $run->last->refusals, $run->last->month, isReplay: true)),
+            'Fees' => [
+                new Operation('publish a schedule', PublishSchedule::class, 1, self::publish(...)),
+                new Operation('set a plan', SetFeePlan::class, 1, self::setPlan(...)),
+                new Operation('generate dues', GenerateDues::class, 5, self::generate(...)),
+                new Operation('propose and approve a concession', ApproveConcession::class, 2, self::concession(...)),
+                new Operation('record a payment', RecordPayment::class, 3, self::payment(...)),
+                new Operation('record a payment for a closed month on today\'s date', RecordPayment::class, 2, self::paymentOnToday(...)),
+                new Operation('apply advance', ApplyAdvance::class, 2, self::applyAdvance(...)),
+                new Operation('void a payment', VoidPayment::class, 2, self::voidPayment(...)),
+                new Operation('release an allocation', ReleaseAllocation::class, 1, self::release(...)),
+                new Operation('add an ad hoc charge', AddAdHocCharge::class, 2, self::adHoc(...)),
+                new Operation('add an ad hoc charge with a concession', AddAdHocCharge::class, 1, self::adHocConceded(...)),
+                new Operation('cancel a charge', CancelCharge::class, 2, self::cancel(...)),
+                new Operation('cancel a charge with a concession', ReverseAdjustment::class, 1, self::cancelConceded(...)),
+                new Operation('cancel an opening charge', CancelCharge::class, 1, self::cancelOpening(...)),
+                new Operation('write off a charge', WriteOffCharge::class, 1, self::writeOff(...)),
+                new Operation('ask for a refund', RequestRefund::class, 2, self::askRefund(...)),
+                new Operation('pay a refund', MarkRefundPaid::class, 2, self::payRefund(...)),
+                new Operation('void a refund', VoidRefund::class, 1, self::voidRefund(...)),
+                new Operation('a student leaves', SaveStudent::class, 2, self::leave(...)),
+                new Operation('settle a leaver', SettleLeaver::class, 3, self::settle(...)),
+                new Operation('a student comes back', ReadmitStudent::class, 2, self::readmit(...)),
+                new Operation('re-issue a returned student\'s months', ReissueCancelledMonths::class, 3, self::reissue(...)),
+                new Operation('settle a returned student\'s months away', SettleAwayMonths::class, 3, self::settleAway(...)),
+                new Operation('record opening arrears', RecordOpeningArrears::class, 1, self::openingArrears(...)),
+                new Operation('record an opening credit', RecordOpeningCredit::class, 1, self::openingCredit(...)),
+            ],
+            'Ledger' => [
+                new Operation('post a manual journal', PostManualJournal::class, 2, self::manualJournal(...)),
+                new Operation('reverse a manual journal', ReverseJournal::class, 1, self::reverseManual(...)),
+                new Operation('post the opening journal', PostOpeningJournal::class, 1, self::openingJournal(...)),
+                new Operation('reverse the opening journal', ReverseJournal::class, 1, self::reverseOpening(...)),
+                new Operation('close a month', ClosePeriod::class, 1, self::close(...)),
+                new Operation('reopen a month', ReopenPeriod::class, 1, self::reopen(...)),
+                new Operation('replay the previous operation', null, 2, fn (MoneyProperty $run): ?Step => $run->last === null ? null
+                    : new Step('replay the previous operation', "replay: {$run->last->description}", $run->last->apply, $run->last->refusals, $run->last->month, isReplay: true)),
+            ],
+            'Payables' => [
+                new Operation('add a bill', SubmitBill::class, 3, self::addBill(...)),
+                new Operation('approve a bill', ApproveBill::class, 2, self::approveBill(...)),
+                new Operation('reject a bill', RejectBill::class, 1, self::rejectBill(...)),
+                new Operation('void a bill', VoidBill::class, 2, self::voidBill(...)),
+                new Operation('add an opening bill', RecordOpeningBill::class, 1, self::openingBill(...)),
+                new Operation('confirm an opening bill', ConfirmOpeningBill::class, 1, self::confirmOpeningBill(...)),
+                new Operation('pay bills', PayBills::class, 3, self::payBills(...)),
+                new Operation('void a bill payment', VoidBillPayment::class, 2, self::voidBillPayment(...)),
+                new Operation('spend petty cash', RecordPettyCashVoucher::class, 2, self::spendPettyCash(...)),
+                new Operation('void a petty cash voucher', VoidPettyCashVoucher::class, 1, self::voidPettyCash(...)),
+            ],
+            // Banking's transfers and adjustments come with F1.
+            'Banking' => [],
         ];
     }
 
@@ -1215,6 +1242,7 @@ final class Operations
             $expected = $original !== null && app(Periods::class)->isOpen($original) ? $original->toDateString() : app(SchoolClock::class)->today()->toDateString();
             app(VoidBill::class)->handle($bill, 'Entered by mistake');
             if ($approved) {
+                $run->payables->billVoided($bill);
                 $on = Journal::query()->where('source_type', BillApproved::SOURCE_TYPE)->where('source_id', $billId)->where('source_event', VoidBill::EVENT)->sole()->entry_date->toDateString();
                 if ($on !== $expected) {
                     throw new LogicException("Bill {$billId}'s void was reversed on {$on}, not {$expected}.");
@@ -1245,6 +1273,7 @@ final class Operations
             $run->signInAccountant();
             $bill = app(RecordOpeningBill::class)->handle($supplierId, null, $billDate, $dueOn, $amount, 'Owed in the old books', $id);
             $run->bills[$bill->id] = true;
+            $run->payables->billPosted($bill);
             $run->expectedJournals[BillApproved::SOURCE_TYPE." {$bill->id} ".BillApproved::EVENT] = 1;
             $run->counts['opening bills']++;
         }, ['form|payables.opening.locked', 'form|payables.opening.id_voided'], $run->monthOf(CarbonImmutable::parse('2027-01-01')));
@@ -1295,6 +1324,7 @@ final class Operations
                 $run->signInAccountant();
                 $payment = app(PayBills::class)->handle($id, $supplierId, $amounts, $method, $account, $reference, $on, $withheld, $postToday);
                 $run->billPayments[$payment->id] = true;
+                $run->payables->paid($payment);
                 $run->expectedJournals[BillPaymentRecorded::SOURCE_TYPE." {$payment->id} ".BillPaymentRecorded::EVENT] = 1;
                 if ($payment->voucher_file_id === null) {
                     throw new LogicException("Bill payment {$payment->id} has no stored voucher.");
@@ -1354,6 +1384,7 @@ final class Operations
             $today = app(SchoolClock::class)->today()->toDateString();
             $expected = app(Periods::class)->isOpen($payment->entry_date) ? $payment->entry_date->toDateString() : $today;
             app(VoidBillPayment::class)->handle($payment, 'Paid to the wrong account');
+            $run->payables->paymentVoided($payment);
             $on = Journal::query()->where('source_type', BillPaymentRecorded::SOURCE_TYPE)->where('source_id', $paymentId)->where('source_event', VoidBillPayment::EVENT)->sole()->entry_date->toDateString();
             if ($on !== $expected) {
                 throw new LogicException("Bill payment {$paymentId}'s void was reversed on {$on}, not {$expected}.");
@@ -1445,6 +1476,7 @@ final class Operations
     /** $bill was approved: its P11 journal is expected; one posted on another day than its bill date is counted. */
     private static function billApproved(MoneyProperty $run, Bill $bill): void
     {
+        $run->payables->billPosted($bill);
         $run->expectedJournals[BillApproved::SOURCE_TYPE." {$bill->id} ".BillApproved::EVENT] = 1;
         $run->counts['bills posted on today'] += $bill->entry_date?->equalTo($bill->bill_date) === false ? 1 : 0;
     }

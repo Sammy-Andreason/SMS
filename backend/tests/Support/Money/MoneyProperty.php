@@ -205,6 +205,9 @@ final class MoneyProperty
 
     public RunSubledger $subledger;
 
+    /** The run's own record of what each supplier is owed (phase E review I6 b), tied after every step. */
+    public RunPayables $payables;
+
     private School $school;
 
     private User $accountant;
@@ -251,6 +254,7 @@ final class MoneyProperty
         $this->bankAccountId = app(MoneyAccounts::class)->list(MoneyKind::Bank)[0]->id ?? throw new LogicException('The chart has no bank account.');
         $this->pettyCashAccountId = app(MoneyAccounts::class)->list(MoneyKind::PettyCash)[0]->id ?? throw new LogicException('The chart has no petty cash account.');
         $this->subledger = RunSubledger::install();
+        $this->payables = RunPayables::install();
 
         $this->setUpFees();
         $this->setUpPayables();
@@ -325,13 +329,12 @@ final class MoneyProperty
     private function steps(int $steps): array
     {
         $summary = ['taken' => 0, 'done' => 0, 'refused' => 0, 'doneBy' => [], 'charges' => 0, 'counts' => []];
-        $operations = Operations::all();
-        $weights = array_sum(array_map(fn (Operation $operation): int => $operation->weight, $operations));
+        $modules = Operations::byModule();
         $trail = [];
 
         for ($number = 1; $number <= $steps; $number++) {
             Carbon::setTestNow(now()->addMinute());
-            $step = $this->nextStep($operations, $weights);
+            $step = $this->nextStep($modules);
             if ($step === null) {
                 continue;
             }
@@ -378,14 +381,30 @@ final class MoneyProperty
         return $summary;
     }
 
-    /** @param  list<Operation>  $operations */
-    private function nextStep(array $operations, int $weights): ?Step
+    /**
+     * The next step: a module drawn by its share (Operations::SHARES, review I6 d), then one of its operations by their
+     * weights; null when the operation finds nothing to do, or the draw falls in a module with no operations yet (its
+     * share held back).
+     *
+     * @param  array<string, list<Operation>>  $modules
+     */
+    private function nextStep(array $modules): ?Step
     {
-        $roll = $this->rng->getInt(1, $weights);
-        foreach ($operations as $operation) {
-            $roll -= $operation->weight;
+        $roll = $this->rng->getInt(1, array_sum(Operations::SHARES));
+        foreach (Operations::SHARES as $module => $share) {
+            $roll -= $share;
             if ($roll <= 0) {
-                return ($operation->next)($this);
+                $operations = $modules[$module] ?? [];
+                if ($operations === []) {
+                    return null;
+                }
+                $pick = $this->rng->getInt(1, array_sum(array_map(fn (Operation $operation): int => $operation->weight, $operations)));
+                foreach ($operations as $operation) {
+                    $pick -= $operation->weight;
+                    if ($pick <= 0) {
+                        return ($operation->next)($this);
+                    }
+                }
             }
         }
 
