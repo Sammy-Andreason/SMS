@@ -437,3 +437,17 @@ it('checks what is typed for a bill', function (): void {
             ->and(fn () => app(CopyBill::class)->handle($bill))->toThrow(AuthorizationException::class);
     }
 });
+
+it('writes no draft for an archived supplier, and moves no draft to one (review m1)', function (): void {
+    Bills::books();
+    $druk = Bills::supplier();
+    $old = Bills::supplier('Old Traders');
+    app(ArchiveSupplier::class)->handle($old);
+
+    expect(refusedWith(fn () => Bills::draft($old)))->toBe('supplier_id|payables.bill.supplier_archived');
+
+    $draft = Bills::draft($druk);
+    expect(refusedWith(fn () => Bills::draft($old, bill: $draft)))->toBe('supplier_id|payables.bill.supplier_archived')
+        ->and($draft->refresh()->supplier_id)->toBe($druk->id)
+        ->and(Bill::query()->where('supplier_id', $old->id)->count())->toBe(0);
+});

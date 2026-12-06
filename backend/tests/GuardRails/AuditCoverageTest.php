@@ -3,10 +3,14 @@
 declare(strict_types=1);
 
 use App\Platform\Audit\Auditable;
+use App\Platform\Audit\EncryptedCasts;
 use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Database\Classified;
 use App\Platform\Database\DataClass;
 use Illuminate\Database\ClassMorphViolationException;
+use Illuminate\Database\Eloquent\Casts\AsCollection;
+use Illuminate\Database\Eloquent\Casts\AsEncryptedArrayObject;
+use Illuminate\Database\Eloquent\Casts\AsEncryptedCollection;
 use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\Relation;
@@ -112,7 +116,7 @@ it('never writes an encrypted column to the audit log in clear, whether or not i
         }
         $model = new $class;
         foreach ($model->getCasts() as $attribute => $cast) {
-            if (str_starts_with($cast, 'encrypted')) {
+            if (EncryptedCasts::is($cast)) {
                 $stored = $cast === 'encrypted' ? encrypt('clear text', false) : encrypt(json_encode(['clear text']), false);
                 if (auditedValuesOf($model, [$attribute => $stored])[$attribute] !== '[redacted]') {
                     $problems[] = "{$class}::{$attribute}";
@@ -128,11 +132,14 @@ it('never writes an encrypted column to the audit log in clear, whether or not i
 
         protected function casts(): array
         {
-            return ['secret' => 'encrypted', 'answers' => 'encrypted:array', 'plain' => 'string'];
+            return ['secret' => 'encrypted', 'answers' => 'encrypted:array', 'list' => AsEncryptedCollection::class, 'object' => AsEncryptedArrayObject::class, 'plain' => 'string'];
         }
     };
-    $values = auditedValuesOf($bare, ['secret' => encrypt('the secret', false), 'answers' => encrypt('["a"]', false), 'plain' => 'shown']);
+    $values = auditedValuesOf($bare, ['secret' => encrypt('the secret', false), 'answers' => encrypt('["a"]', false), 'list' => encrypt('["b"]', false), 'object' => encrypt('["c"]', false), 'plain' => 'shown']);
 
+    // The guard rail's own test of a cast (review m5): every encrypted cast, the cast classes included, never another.
     expect($problems)->toBe([])
-        ->and($values)->toBe(['secret' => '[redacted]', 'answers' => '[redacted]', 'plain' => 'shown']);
+        ->and($values)->toBe(['secret' => '[redacted]', 'answers' => '[redacted]', 'list' => '[redacted]', 'object' => '[redacted]', 'plain' => 'shown'])
+        ->and(array_map(EncryptedCasts::is(...), ['encrypted', 'encrypted:array', AsEncryptedCollection::class, AsEncryptedArrayObject::class, 'string', 'array', AsCollection::class]))
+        ->toBe([true, true, true, true, false, false, false]);
 });

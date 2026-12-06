@@ -22,7 +22,7 @@ use Illuminate\Database\Eloquent\Model;
  *  - `{morph}.deleted`  before = the row, for hard deletes (e.g. a role taken off a staff member).
  *
  * `{morph}` is the model's morph-map alias (requireMorphMap makes a class name impossible). Every attribute cast as
- * encrypted (`encrypted`, `encrypted:array`, ...), those named by auditRedact(), and always cid, cid_encrypted and
+ * encrypted (`encrypted`, `encrypted:array`, ..., and the AsEncrypted* cast classes: EncryptedCasts), those named by auditRedact(), and always cid, cid_encrypted and
  * cid_hash, are written as "[redacted]". Every other value is
  * written as the model serialises it (auditValues), the same on the before side and the after side.
  *
@@ -191,8 +191,9 @@ trait Auditable
      */
     private function auditValues(array $attributes): array
     {
-        // Every attribute cast as encrypted (any `encrypted:*` too) is redacted whatever the model says (E1 review M1).
-        $encrypted = array_keys(array_filter($this->getCasts(), fn (string $cast): bool => str_starts_with($cast, 'encrypted')));
+        // Every attribute cast as encrypted (any `encrypted:*`, and the AsEncrypted* cast classes too) is redacted
+        // whatever the model says (E1 review M1, phase E review m5).
+        $encrypted = array_keys(array_filter($this->getCasts(), EncryptedCasts::is(...)));
         $redacted = array_intersect([...self::ALWAYS_REDACTED, ...$encrypted, ...$this->auditRedact()], array_keys($attributes));
         $plain = array_diff_key($attributes, array_flip($redacted));
 

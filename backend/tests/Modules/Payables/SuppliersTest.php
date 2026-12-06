@@ -279,3 +279,31 @@ it('finds suppliers by name for the party picker: live ones of this school, and 
     ActsInSchool::signedIn($school, $accountant);
     expect(app(PartyLabels::class)->search('supplier', 'druk', 10))->toBe([]);
 });
+
+it('saves a new supplier archived as archived, never a server error (review m2)', function (): void {
+    payablesBooks();
+
+    $old = supplier(['name' => 'Old Traders', 'archived' => true]);
+
+    expect($old->archived_at)->not->toBeNull()
+        ->and(Supplier::query()->whereKey($old->id)->whereNotNull('archived_at')->exists())->toBeTrue();
+});
+
+it('keeps at most the last four of an account number and never more than half of it, and refuses Remove with a new number (review m3, m4)', function (): void {
+    payablesBooks();
+    $last = fn (string $number): ?string => supplier(['name' => 'Supplier '.$number, 'bank_account_no' => $number])->account_no_last4;
+
+    expect($last('200123456789'))->toBe('6789')
+        ->and($last('12345678'))->toBe('5678')
+        ->and($last('123456'))->toBe('456')
+        ->and($last('12345'))->toBe('45')
+        ->and($last('1234'))->toBe('34')
+        ->and($last('1'))->toBeNull();
+
+    $druk = supplier(['bank_account_no' => '200123456789']);
+    expect(refusedWith(fn () => supplier(['bank_account_no_clear' => true, 'bank_account_no' => '200987654321'], $druk)))->toBe('bank_account_no|payables.supplier.clear_with_number')
+        ->and($druk->fresh()?->bank_account_no)->toBe('200123456789')
+        // Never serialised with the model (m4): the number stays out of any array or JSON made of a supplier.
+        ->and(array_key_exists('bank_account_no', $druk->fresh()?->toArray() ?? []))->toBeFalse()
+        ->and((string) json_encode($druk->fresh()))->not->toContain('200123456789');
+});

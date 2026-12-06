@@ -11,7 +11,7 @@ use App\Modules\Ledger\Contracts\ChartAccounts;
 
 /**
  * The accounts Payables' forms offer: a supplier's usual expense account (the live postable expense accounts), and a
- * bill line's account (ChartAccounts::purchaseAccounts(): an expense, or equipment).
+ * bill line's account (ChartAccounts::postable() with AccountFilter::purchase(): an expense, or equipment).
  */
 final readonly class SupplierAccounts
 {

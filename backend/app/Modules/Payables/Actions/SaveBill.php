@@ -27,8 +27,9 @@ use Illuminate\Support\Str;
  * (`form|payables.bill.not_a_draft` otherwise), its lines rewritten whole and its total their sum. Refused: no line
  * (`lines|payables.bill.no_lines`); a line with no description (`lines|payables.bill.line_description_required`), an
  * amount of nothing (`lines|payables.bill.amount_positive`) or an account a bill may not be charged to (an expense, or
- * an asset that is neither money nor control: ChartAccounts::lockPurchaseAccount, ruling 6;
- * `lines|payables.bill.account_invalid`); a supplier the school does not have (`supplier_id|payables.bill.supplier_invalid`);
+ * an asset that is neither money nor control: ChartAccounts::lockPostable with AccountFilter::purchase(), ruling 6;
+ * `lines|payables.bill.account_invalid`); a supplier the school does not have (`supplier_id|payables.bill.supplier_invalid`),
+ * or one archived for a new draft or a draft moved to them (`supplier_id|payables.bill.supplier_archived`, review m1);
  * no description (`description|payables.bill.description_required`); a due date before the bill date
  * (`due_on|payables.bill.due_before_bill`), which is the bill date and the supplier's payment terms when none is given;
  * and the supplier's bill number on another of that supplier's bills that stands (DuplicateBillNumber, with the first
@@ -72,6 +73,10 @@ final readonly class SaveBill
                 }
             }
             $supplier = Supplier::query()->whereKey($wanted)->first() ?? throw new FieldError('supplier_id', 'payables.bill.supplier_invalid');
+            // An archived supplier has no open bill (E2a): no new draft for one, and no draft moved to one (review m1).
+            if ($supplier->archived_at !== null && ($bill === null || $locked->supplier_id !== $supplier->id)) {
+                throw new FieldError('supplier_id', 'payables.bill.supplier_archived');
+            }
             foreach ($rows as $row) {
                 if (! $this->chart->lockPostable($row['expense_account_id'], AccountFilter::purchase())) {
                     throw new FieldError('lines', 'payables.bill.account_invalid');

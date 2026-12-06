@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use App\Modules\Ledger\Actions\ApproveJournalDraft;
+use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Actions\PostManualJournal;
 use App\Modules\Ledger\Actions\SubmitJournalDraft;
 use App\Modules\Ledger\Contracts\PartyKind;
@@ -13,6 +15,7 @@ use App\Modules\Ledger\Livewire\Approvals\Journals as JournalApprovals;
 use App\Modules\Ledger\Livewire\JournalDrafts\Form as DraftForm;
 use App\Modules\Ledger\Livewire\JournalDrafts\Index as DraftIndex;
 use App\Modules\Ledger\Livewire\Journals\Show as JournalShow;
+use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\Models\Journal;
 use App\Modules\Ledger\Models\JournalDraft;
 use App\Modules\People\Models\Staff;
@@ -398,4 +401,25 @@ it('warns the accountant and the approver when a line moves what a student or su
     ActsInSchool::signedIn($a, $principal);
     Livewire::test(JournalApprovals::class)->call('askRowAction', 'approve_journal', $draft->id)
         ->assertSee(__('ledger.manual.approve_confirm'))->assertSee(__('ledger.manual.tied_warning'));
+});
+
+it('shows on the read-only draft page why an approved draft cannot be posted once its month is closed (phase L carry)', function (): void {
+    [$a] = twoSchools();
+    $accountant = feesBooksOf($a);
+    $principal = ActsInSchool::userWithRole($a, Role::Principal);
+    ActsInSchool::signedIn($a, $principal);
+    app(SaveSetting::class)->handle(JournalDraft::NEEDS_APPROVAL_SETTING, true);
+    ActsInSchool::signedIn($a, $accountant);
+    $draft = screenDraft(description: 'Approved, then its month closed');
+    app(SubmitJournalDraft::class)->handle($draft);
+    ActsInSchool::signedIn($a, $principal);
+    app(ApproveJournalDraft::class)->handle($draft->refresh());
+    ActsInSchool::signedIn($a, $accountant);
+    app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2026-12-01')->sole());
+
+    // Post is offered on the read-only page; its refusal shows there, above the buttons, never on a field it lacks.
+    $page = Livewire::test(DraftForm::class, ['draft' => $draft])->call('post');
+    $page->assertHasErrors('formError');
+    $page->assertSee(__('ledger.period_closed'));
+    expect($draft->refresh()->status)->toBe(JournalDraftStatus::Approved);
 });

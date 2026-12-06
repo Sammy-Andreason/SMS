@@ -228,8 +228,9 @@ class Pay extends Component
      * `bills` as the screen offers it, whatever a hand-made update sent (E4 re-review N2): only the chosen supplier's
      * owing bills, each a row with a ticked flag and an amount as text; any other key or shape is dropped or read as
      * unticked and blank.
+     *
+     * @return array<string, array{pay: bool, amount: string}>
      */
-    /** @return array<string, array{pay: bool, amount: string}> */
     private function keepOfferedBills(): array
     {
         $offered = array_map(fn (array $row): string => $row['bill']->id, $this->owing());

@@ -10,6 +10,7 @@ use App\Platform\Database\Classified;
 use App\Platform\Database\DataClass;
 use App\Platform\Tenancy\BelongsToSchool;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Attributes\Scope;
 use Illuminate\Database\Eloquent\Attributes\UseFactory;
 use Illuminate\Database\Eloquent\Builder;
@@ -35,6 +36,7 @@ use Illuminate\Support\Carbon;
  * @property int $payment_terms_days
  * @property Carbon|null $archived_at
  */
+#[Hidden(['bank_account_no'])]
 #[Fillable(['name', 'tax_no', 'phone', 'email', 'bank_name', 'bank_account_no', 'account_no_last4', 'default_expense_account_id', 'payment_terms_days', 'archived_at'])]
 #[Classified(DataClass::Master)]
 #[UseFactory(SupplierFactory::class)]

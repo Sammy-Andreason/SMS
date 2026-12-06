@@ -158,7 +158,10 @@ class Form extends Component
             return;
         }
 
-        $ref = $this->handleFieldErrors(fn (): JournalRef => app(PostManualJournal::class)->handle($draft));
+        // Once it is no longer a draft the page shows no fields: a refusal of its date or lines (a month closed since it
+        // was approved) shows above its buttons (phase L carry), never on a field the page does not draw.
+        $fields = $draft->status->isEditable() ? [] : ['entry_date' => 'formError', 'lines' => 'formError'];
+        $ref = $this->handleFieldErrors(fn (): JournalRef => app(PostManualJournal::class)->handle($draft), fields: $fields);
         if ($ref !== null) {
             $this->finishSave(__('ledger.manual.posted', ['journal' => $ref->journalNo]), 'ledger.journals.show', ['journal' => $ref->id]);
         }

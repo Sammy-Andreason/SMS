@@ -2501,6 +2501,7 @@
     "payables.suppliers.bank_account": "Bank account",
     "payables.suppliers.clear_bank_account_no": "Remove the bank account number",
     "payables.supplier.clear_invalid": "Choose whether to remove the bank account number.",
+    "payables.supplier.clear_with_number": "Either remove the account number or type a new one, not both.",
     "payables.suppliers.default_expense_account": "Usual expense account",
     "payables.suppliers.default_expense_account_hint": "Offered first on this supplier's bills.",
     "payables.suppliers.no_default": "None",

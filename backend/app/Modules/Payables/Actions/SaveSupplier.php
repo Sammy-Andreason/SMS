@@ -14,6 +14,7 @@ use App\Platform\Authorization\AccessContext;
 use App\Platform\Database\Transactions;
 use App\Platform\Http\FieldError;
 use App\Platform\Http\FieldInput;
+use App\Platform\Support\LastDigits;
 use App\Platform\Tenancy\CurrentSchool;
 use Illuminate\Database\UniqueConstraintViolationException;
 
@@ -23,10 +24,12 @@ use Illuminate\Database\UniqueConstraintViolationException;
  *  - `name`, required, trimmed, unique in the school (`name`, `payables.supplier.name_required` / `name_taken`);
  *  - `tax_no`, `bank_name`: free text, trimmed, blank for none (`<key>`, `payables.supplier.too_long`);
  *  - `bank_account_no`: free text, trimmed (`bank_account_no`, `payables.supplier.too_long`), stored encrypted with its
- *    last four characters beside it in clear (`account_no_last4`, for display). Blank or left out keeps the number
- *    already held: the form never shows it, so an empty field means "unchanged";
- *  - `bank_account_no_clear`: true removes the number and its last four (`bank_account_no_clear`,
- *    `payables.supplier.clear_invalid` when not a yes or no);
+ *    ending beside it in clear (`account_no_last4`, for display: Platform\Support\LastDigits, at most four characters
+ *    and never more than half the number, review m3). Blank or left out keeps the number already held: the form never
+ *    shows it, so an empty field means "unchanged";
+ *  - `bank_account_no_clear`: true removes the number and its ending (`bank_account_no_clear`,
+ *    `payables.supplier.clear_invalid` when not a yes or no); with a new number in the same save it is refused
+ *    (`bank_account_no`, `payables.supplier.clear_with_number`);
  *  - `phone`: a Bhutan mobile or landline number, stored +975 and its digits (`phone`,
  *    `payables.supplier.phone_invalid`; E1 review M3: a supplier is never sent an SMS);
  *  - `email`: stored lowercase (`email`, `payables.supplier.email_invalid`);
@@ -49,8 +52,6 @@ final readonly class SaveSupplier
 
     /** The longest bank account number, and how many of its last characters are kept in clear. */
     private const int ACCOUNT_NO_MAX = 50;
-
-    private const int LAST = 4;
 
     public function __construct(private CurrentSchool $current, private ChartAccounts $accounts) {}
 
@@ -77,12 +78,16 @@ final readonly class SaveSupplier
         $clear = array_key_exists('bank_account_no_clear', $input)
             && FieldInput::bool($input['bank_account_no_clear'], new FieldError('bank_account_no_clear', 'payables.supplier.clear_invalid'));
         $number = FieldInput::text($input['bank_account_no'] ?? null, new FieldError('bank_account_no', 'payables.supplier.too_long', ['max' => (string) self::ACCOUNT_NO_MAX]), self::ACCOUNT_NO_MAX);
+        // Remove and a new number in one save is two answers to one question: refused, nothing dropped silently.
+        if ($clear && $number !== null) {
+            throw new FieldError('bank_account_no', 'payables.supplier.clear_with_number');
+        }
         if ($clear) {
             $attributes['bank_account_no'] = null;
             $attributes['account_no_last4'] = null;
         } elseif ($number !== null) {
             $attributes['bank_account_no'] = $number;
-            $attributes['account_no_last4'] = mb_substr($number, -self::LAST);
+            $attributes['account_no_last4'] = LastDigits::of($number);
         }
         if ($has('phone')) {
             $attributes['phone'] = FieldInput::phoneWithLandline($input['phone'] ?? null, new FieldError('phone', 'payables.supplier.phone_invalid'));
@@ -117,7 +122,7 @@ final readonly class SaveSupplier
                 $supplier = $supplier === null ? new Supplier : Supplier::query()->whereKey($supplier->id)->lockForUpdate()->firstOrFail();
                 // The first archive date, read from the locked row: a copy the caller read earlier may not have it.
                 // A supplier with a bill open or owed stays (ruling m2): their bill's approval never meets an archived one.
-                if ($archived === true && $supplier->archived_at === null && BillReads::holdsSupplier($supplier->id)) {
+                if ($archived === true && $supplier->exists && $supplier->archived_at === null && BillReads::holdsSupplier($supplier->id)) {
                     throw new FieldError('archived', 'payables.supplier.has_open_bills');
                 }
                 if ($archived !== null) {
