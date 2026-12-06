@@ -10,6 +10,7 @@ use App\Modules\Ledger\Contracts\AccountTotals;
 use App\Modules\Ledger\Contracts\BooksSetup;
 use App\Modules\Ledger\Contracts\ChartAccounts;
 use App\Modules\Ledger\Contracts\MoneyAccounts;
+use App\Modules\Ledger\Contracts\MoneyLines;
 use App\Modules\Ledger\Contracts\PartyBalances;
 use App\Modules\Ledger\Contracts\Periods;
 use App\Modules\Ledger\Contracts\Poster;
@@ -28,6 +29,7 @@ use App\Modules\Ledger\Support\LedgerAccountTotals;
 use App\Modules\Ledger\Support\LedgerBooksSetup;
 use App\Modules\Ledger\Support\LedgerChartAccounts;
 use App\Modules\Ledger\Support\LedgerMoneyAccounts;
+use App\Modules\Ledger\Support\LedgerMoneyLines;
 use App\Modules\Ledger\Support\LedgerPartyBalances;
 use App\Modules\Ledger\Support\LedgerPeriods;
 use App\Modules\Ledger\Support\LedgerSourceJournals;
@@ -48,6 +50,8 @@ class LedgerServiceProvider extends ServiceProvider
         $this->app->bind(MoneyAccounts::class, LedgerMoneyAccounts::class);
         $this->app->bind(PartyBalances::class, LedgerPartyBalances::class);
         $this->app->bind(SourceJournals::class, LedgerSourceJournals::class);
+        // The journal lines on a money account, for Banking's matching and reconciliation (F3a, M2).
+        $this->app->bind(MoneyLines::class, LedgerMoneyLines::class);
         // What one account moved over a range of days (C14: the fee reports' ties to the books).
         $this->app->bind(AccountTotals::class, LedgerAccountTotals::class);
         // Whether Books setup is done; feature modules that need the ledger ask it in their readiness.
