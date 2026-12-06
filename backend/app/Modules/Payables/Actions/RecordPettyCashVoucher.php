@@ -20,7 +20,6 @@ use App\Modules\Payables\Queries\PayablesLocks;
 use App\Platform\Audit\AuditWriter;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Database\FormId;
-use App\Platform\Database\Transactions;
 use App\Platform\Files\FileStore;
 use App\Platform\Http\FieldError;
 use App\Platform\Money\Money;
@@ -29,8 +28,6 @@ use App\Platform\Settings\Settings;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
 use Carbon\CarbonImmutable;
-use Closure;
-use Illuminate\Database\QueryException;
 use Illuminate\Http\UploadedFile;
 
 /**
@@ -97,17 +94,8 @@ final readonly class RecordPettyCashVoucher
         $userId = AccessContext::require(PayablesPermission::PETTY_CASH)->userId;
         $in = CheckedPettyCashVoucher::of($id, $accountId, $spentOn, $payee, $description, $expenseAccountId, $amount, $postToday);
 
-        $voucher = self::same($in);
-        if ($voucher !== null) {
-            return $voucher;
-        }
-
-        try {
-            return Transactions::run(fn (): PettyCashVoucher => $this->record($in, $receipt, $userId));
-        } catch (QueryException $e) {
-            // The id taken meanwhile: the same payload is that voucher; another, or another school's id, is refused.
-            return FormId::answer($e, PettyCashVoucher::query(), $in->id, self::sameAs($in), new FieldError('form', 'payables.petty_cash.changed'), new FieldError('form', 'payables.petty_cash.id_invalid')) ?? throw $e;
-        }
+        return FormId::replayOrRun(PettyCashVoucher::query(), $in->id, $in->hash(), fn (): PettyCashVoucher => $this->record($in, $receipt, $userId),
+            new FieldError('form', 'payables.petty_cash.changed'), new FieldError('form', 'payables.petty_cash.id_invalid'), new FieldError('form', 'payables.petty_cash.id_voided'));
     }
 
     private function record(CheckedPettyCashVoucher $in, ?UploadedFile $receipt, string $userId): PettyCashVoucher
@@ -174,23 +162,11 @@ final readonly class RecordPettyCashVoucher
 
     /**
      * The voucher already recorded under the form's id when its payload hash matches (a double submit); one under the id
-     * with another payload is refused (`form|payables.petty_cash.changed`); null when there is none (FormId).
+     * with another payload is refused (`form|payables.petty_cash.changed`), one voided since too
+     * (`form|payables.petty_cash.id_voided`, never "recorded" again); null when there is none (FormId::replayed).
      */
     private static function same(CheckedPettyCashVoucher $in): ?PettyCashVoucher
     {
-        return FormId::find(PettyCashVoucher::query(), $in->id, self::sameAs($in), new FieldError('form', 'payables.petty_cash.changed'));
-    }
-
-    /**
-     * @return Closure(PettyCashVoucher): bool whether a voucher saved under the id is this submission; one voided since
-     *                                         is refused (`form|payables.petty_cash.id_voided`), never "recorded" again
-     */
-    private static function sameAs(CheckedPettyCashVoucher $in): Closure
-    {
-        $hash = $in->hash();
-
-        return fn (PettyCashVoucher $existing): bool => $existing->voided_at !== null
-            ? throw new FieldError('form', 'payables.petty_cash.id_voided')
-            : $existing->payload_hash === $hash;
+        return FormId::replayed(PettyCashVoucher::query(), $in->id, $in->hash(), new FieldError('form', 'payables.petty_cash.changed'), new FieldError('form', 'payables.petty_cash.id_voided'));
     }
 }

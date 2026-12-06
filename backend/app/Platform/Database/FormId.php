@@ -20,6 +20,11 @@ use Illuminate\Support\Str;
  * reads again after the rollback. A tenant table's id is unique twice over: its key (`<table>_pkey`) and the
  * `(school_id, id)` unique that tenantForeign() points at (`<table>_school_id_id_unique`), and within one school
  * either may be the one an insert meets first, so both are answered.
+ *
+ * A money document recorded under a form's id and keeping its submission's `payload_hash` and the void columns
+ * (VoidColumns) goes through replayOrRun(), the one rule for all of them (phase E review I4): the same submission is
+ * the document it recorded, another submission under the id is refused, and a document since voided is refused with
+ * words that say so, never answered as recorded.
  */
 final class FormId
 {
@@ -80,5 +85,60 @@ final class FormId
         }
 
         return self::find($rows, $id, $same, $changed) ?? throw $invalid;
+    }
+
+    /**
+     * The document recorded under $id for the submission $hash, or $run's (inside Transactions::run) when there is none:
+     * a read before any lock, then the run, and when its insert breaks the id's key (a copy that committed while this
+     * one waited, or an id another school holds) a read again after the rollback, an id no row of this school holds
+     * being $invalid. A row under the id that is voided is $voided, one with another hash $changed (replayed()). $run
+     * asks replayed() again under its own locks, since a copy can commit between the first read and those locks. Any
+     * other database error is rethrown for the caller (a reference taken meanwhile).
+     *
+     * @template TModel of Model
+     *
+     * @param  Builder<TModel>  $rows
+     * @param  Closure(): TModel  $run
+     * @return TModel
+     */
+    public static function replayOrRun(Builder $rows, string $id, string $hash, Closure $run, FieldError $changed, FieldError $invalid, FieldError $voided): Model
+    {
+        $existing = self::replayed($rows, $id, $hash, $changed, $voided);
+        if ($existing !== null) {
+            return $existing;
+        }
+
+        try {
+            return Transactions::run($run);
+        } catch (QueryException $e) {
+            if (! self::isIdViolation($e, $rows->getModel()->getTable())) {
+                throw $e;
+            }
+
+            return self::replayed($rows, $id, $hash, $changed, $voided) ?? throw $invalid;
+        }
+    }
+
+    /**
+     * The row saved under $id when it is the submission $hash (its `payload_hash`), null when there is none (or RLS
+     * hides it: another school's); refused with $voided when it has been voided (`voided_at` set), with $changed when
+     * it holds another submission.
+     *
+     * @template TModel of Model
+     *
+     * @param  Builder<TModel>  $rows
+     * @return TModel|null
+     */
+    public static function replayed(Builder $rows, string $id, string $hash, FieldError $changed, FieldError $voided): ?Model
+    {
+        $existing = (clone $rows)->whereKey($id)->first();
+        if ($existing === null) {
+            return null;
+        }
+        if ($existing->getAttribute('voided_at') !== null) {
+            throw $voided;
+        }
+
+        return $existing->getAttribute('payload_hash') === $hash ? $existing : throw $changed;
     }
 }

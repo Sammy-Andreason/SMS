@@ -23,16 +23,13 @@ use App\Platform\Audit\AuditWriter;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Database\ConstraintMode;
 use App\Platform\Database\FormId;
-use App\Platform\Database\Transactions;
 use App\Platform\Http\FieldError;
 use App\Platform\Money\Money;
 use App\Platform\Numbering\Numbering;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
 use Carbon\CarbonImmutable;
-use Closure;
 use Illuminate\Database\Eloquent\Collection;
-use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -98,15 +95,8 @@ final readonly class PayBills
         $userId = AccessContext::require(PayablesPermission::BILL_PAY)->userId;
         $in = CheckedBillPayment::of($id, $supplierId, $billAmounts, $method, $paidFromAccountId, $reference, $paidOn, $withheld, $postToday);
 
-        $payment = self::same($in);
-        if ($payment === null) {
-            try {
-                $payment = Transactions::run(fn (): BillPayment => $this->record($in, $userId));
-            } catch (QueryException $e) {
-                // The id taken meanwhile: the same payload is that payment; another, or another school's id, is refused.
-                $payment = FormId::answer($e, BillPayment::query(), $in->id, self::sameAs($in), new FieldError('form', 'payables.payment.changed'), new FieldError('form', 'payables.payment.id_invalid')) ?? throw $e;
-            }
-        }
+        $payment = FormId::replayOrRun(BillPayment::query(), $in->id, $in->hash(), fn (): BillPayment => $this->record($in, $userId),
+            new FieldError('form', 'payables.payment.changed'), new FieldError('form', 'payables.payment.id_invalid'), new FieldError('form', 'payables.payment.id_voided'));
 
         // Rendered and stored once the payment has committed (at once when the caller holds no transaction); a failure
         // leaves the payment and queues a retry. Asked on a replay too: it renders nothing once stored.
@@ -224,24 +214,12 @@ final readonly class PayBills
 
     /**
      * The payment already recorded under the form's id when its payload hash matches (a double submit); one under the id
-     * with another payload is refused (`form|payables.payment.changed`); null when there is none (FormId).
+     * with another payload is refused (`form|payables.payment.changed`), one voided since too
+     * (`form|payables.payment.id_voided`, never "recorded" again, as E2b rules for an opening bill, review m7); null
+     * when there is none (FormId::replayed).
      */
     private static function same(CheckedBillPayment $in): ?BillPayment
     {
-        return FormId::find(BillPayment::query(), $in->id, self::sameAs($in), new FieldError('form', 'payables.payment.changed'));
-    }
-
-    /**
-     * @return Closure(BillPayment): bool whether a payment saved under the id is this submission; one voided since is
-     *                                    refused (`form|payables.payment.id_voided`), never "recorded" again (as E2b rules
-     *                                    for an opening bill, review m7)
-     */
-    private static function sameAs(CheckedBillPayment $in): Closure
-    {
-        $hash = $in->hash();
-
-        return fn (BillPayment $existing): bool => $existing->voided_at !== null
-            ? throw new FieldError('form', 'payables.payment.id_voided')
-            : $existing->payload_hash === $hash;
+        return FormId::replayed(BillPayment::query(), $in->id, $in->hash(), new FieldError('form', 'payables.payment.changed'), new FieldError('form', 'payables.payment.id_voided'));
     }
 }

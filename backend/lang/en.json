@@ -1575,6 +1575,7 @@
     "fees.verify.advance_differs": "Student :student holds :held of their payments unallocated, but :balance on Fees received in advance.",
     "fees.payment.journal": "Receipt :receipt",
     "fees.payment.id_invalid": "This form has expired. Reload the page and enter the payment again.",
+    "fees.payment.id_voided": "The payment this form recorded has since been voided. Reload the page to enter it again.",
     "fees.payment.method_invalid": "Choose how the money was paid.",
     "fees.payment.deposit_account_required": "Choose the account the money was paid into.",
     "fees.payment.deposit_account_invalid": "Choose a bank or cash account that is in use.",

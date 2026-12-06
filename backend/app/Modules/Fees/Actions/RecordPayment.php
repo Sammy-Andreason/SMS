@@ -38,7 +38,6 @@ use App\Platform\Money\Money;
 use App\Platform\Numbering\Numbering;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
-use Closure;
 use Illuminate\Database\QueryException;
 
 /**
@@ -92,7 +91,10 @@ final readonly class RecordPayment
         $payment = CheckedPayment::of($in);
 
         try {
-            return Transactions::run(fn (): FeePayment => $this->record($payment, $userId));
+            // The form's id (FormId::replayOrRun): a double submit is the payment it recorded, another payload under the
+            // id is refused, and so is a payment since voided (phase E review I4), never answered as recorded.
+            return FormId::replayOrRun(FeePayment::query(), $payment->id, $payment->hash(), fn (): FeePayment => $this->record($payment, $userId),
+                new FieldError('form', 'fees.payment.changed'), new FieldError('form', 'fees.payment.id_invalid'), new FieldError('form', 'fees.payment.id_voided'));
         } catch (QueryException $e) {
             // Rolled back: what the other clerk committed can be read now.
             if (Violation::is($e, self::REFERENCE_INDEX) && $payment->bankRefKey !== null) {
@@ -101,8 +103,7 @@ final readonly class RecordPayment
                 throw $first === null ? new FieldError('bank_ref', 'fees.payment.reference_freed') : DuplicateBankReference::of($first);
             }
 
-            // The id taken meanwhile: the same payload is that payment; another, or another school's id, is refused.
-            return FormId::answer($e, FeePayment::query(), $payment->id, self::sameAs($payment), new FieldError('form', 'fees.payment.changed'), new FieldError('form', 'fees.payment.id_invalid')) ?? throw $e;
+            throw $e;
         }
     }
 
@@ -241,16 +242,11 @@ final readonly class RecordPayment
 
     /**
      * The payment already recorded under the id when its payload hash matches (a double submit); one under the id
-     * with another payload is refused (`form`, `fees.payment.changed`); null when there is none (FormId).
+     * with another payload is refused (`form`, `fees.payment.changed`), one since voided too (`form`,
+     * `fees.payment.id_voided`); null when there is none (FormId::replayed).
      */
     private static function same(CheckedPayment $payment): ?FeePayment
     {
-        return FormId::find(FeePayment::query(), $payment->id, self::sameAs($payment), new FieldError('form', 'fees.payment.changed'));
-    }
-
-    /** @return Closure(FeePayment): bool whether a payment saved under the id is $payment's submission */
-    private static function sameAs(CheckedPayment $payment): Closure
-    {
-        return fn (FeePayment $existing): bool => $existing->payload_hash === $payment->hash();
+        return FormId::replayed(FeePayment::query(), $payment->id, $payment->hash(), new FieldError('form', 'fees.payment.changed'), new FieldError('form', 'fees.payment.id_voided'));
     }
 }

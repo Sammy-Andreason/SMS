@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Fees\Actions\Input\PaymentLineInput;
 use App\Modules\Fees\Actions\Input\RecordPaymentInput;
 use App\Modules\Fees\Actions\RecordPayment;
+use App\Modules\Fees\Actions\VoidPayment;
 use App\Modules\Fees\DuplicateBankReference;
 use App\Modules\Fees\Models\FeeAllocation;
 use App\Modules\Fees\Models\FeeCharge;
@@ -234,6 +235,19 @@ it('refuses a changed payload under the same form id', function (): void {
         ->and(refusedWith(fn () => FeePayments::record([[$pema->student_id, 14_000]], id: $id, ref: 'MB-1002')))->toBe('form|fees.payment.changed')
         ->and(refusedWith(fn () => FeePayments::record([[$pema->student_id, 14_000]], id: $id, on: '2026-03-13')))->toBe('form|fees.payment.changed')
         ->and(FeePayment::query()->sole()->amount->format())->toBe('Nu. 14,000.00');
+});
+
+it('a replay of a voided payment\'s form is refused, never answered as recorded (phase E review I4)', function (): void {
+    ['pema' => $pema] = FeePayments::school();
+    $in = FeePayments::input([[$pema->student_id, 20_000]], payer: 'Dechen Dorji');
+    $first = app(RecordPayment::class)->handle($in);
+    app(VoidPayment::class)->handle($first, 'Entered twice');
+
+    // The same form sent again: refused with words that say it was voided, and nothing new is recorded.
+    expect(refusedWith(fn () => app(RecordPayment::class)->handle($in)))->toBe('form|fees.payment.id_voided')
+        ->and(__('fees.payment.id_voided'))->not->toBe('fees.payment.id_voided')
+        ->and(FeePayment::query()->count())->toBe(1)
+        ->and(DB::table('journals')->where('source_type', PaymentRecorded::SOURCE_TYPE)->count())->toBe(2);
 });
 
 it('refuses a future date and a date before the switch-over date', function (): void {
