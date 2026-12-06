@@ -47,7 +47,7 @@ final readonly class VoidBill
     use LocksBills;
 
     /** The source event of a void's reversal. */
-    public const string EVENT = 'voided';
+    public const string EVENT = BillApproved::VOID_EVENT;
 
     public function __construct(private CurrentSchool $current, private Periods $periods, private Poster $poster) {}
 

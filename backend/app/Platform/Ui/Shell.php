@@ -42,7 +42,7 @@ final readonly class Shell
         $items = [];
         foreach ($this->navigation->for($access) as $item) {
             $items[] = [
-                'label' => __($item->labelKey),
+                'label' => __($item->labelKey, $item->labelParams),
                 'url' => $item->url($school),
                 'icon' => $item->icon,
                 'active' => $this->request->routeIs(...$item->active),

@@ -42,7 +42,8 @@ it('maps every role exactly as Stage 1 specifies', function (): void {
 
     expect(registry()->map())->toBe([
         'school_admin' => $admin,
-        'principal' => ['fees.cancellation.approve', 'fees.concession.approve', 'fees.payment.void', 'fees.refund.approve', 'fees.reminder.schedule', 'fees.report.view', 'fees.status.view', 'fees.writeoff.approve', 'ledger.budget.approve', 'ledger.control.override', 'ledger.journal.view', 'ledger.period.reopen', 'ledger.report.view', 'payables.bill.approve', 'payables.report.view', 'people.staff.view', 'people.student.health.view', 'people.student.partnership.view', 'people.student.view', 'platform.files.download', 'school.structure.view', 'settings.money.manage'],
+        // The approvals inbox: exactly the holders of a queue's permission (InboxTest walks it).
+        'principal' => ['approvals.view', 'fees.cancellation.approve', 'fees.concession.approve', 'fees.payment.void', 'fees.refund.approve', 'fees.reminder.schedule', 'fees.report.view', 'fees.status.view', 'fees.writeoff.approve', 'ledger.budget.approve', 'ledger.control.override', 'ledger.journal.view', 'ledger.period.reopen', 'ledger.report.view', 'payables.bill.approve', 'payables.report.view', 'people.staff.view', 'people.student.health.view', 'people.student.partnership.view', 'people.student.view', 'platform.files.download', 'school.structure.view', 'settings.money.manage'],
         'accountant' => ['fees.charge.adjust', 'fees.concession.manage', 'fees.enrolment.manage', 'fees.payment.record', 'fees.refund.request', 'fees.reminder.manage', 'fees.reminder.schedule', 'fees.report.view', 'fees.setup.manage', 'fees.status.view', 'fees.writeoff.request', 'ledger.budget.manage', 'ledger.journal.post', 'ledger.journal.view', 'ledger.period.close', 'ledger.report.view', 'ledger.setup.manage', 'payables.bill.manage', 'payables.bill.pay', 'payables.pettycash.spend', 'payables.report.view', 'payables.supplier.manage', 'people.student.view', 'platform.files.download', 'school.structure.view'],
         'facilitator' => ['app.sections.view', 'people.student.view', 'platform.files.download', 'school.structure.view'],
         'librarian' => ['platform.files.download', 'school.structure.view'],
@@ -61,7 +62,7 @@ it('maps every role exactly as Stage 1 specifies', function (): void {
         'people.student.import', 'people.enrolment.promote', 'platform.support.manage',
         'school.year.reopen', 'people.student.readmit', 'school.section.edit_closed', 'people.student.health.view',
         'people.student.partnership.view', 'app.children.view', 'app.sections.view', 'app.student.self',
-        'settings.modules.manage', 'settings.money.manage', 'settings.school.manage', 'platform.files.download',
+        'settings.modules.manage', 'settings.money.manage', 'settings.school.manage', 'platform.files.download', 'approvals.view',
         'ledger.setup.manage', 'ledger.journal.view', 'ledger.report.view', 'ledger.journal.post', 'ledger.control.override',
         'ledger.period.close', 'ledger.period.reopen', 'ledger.budget.manage', 'ledger.budget.approve',
         'fees.setup.manage', 'fees.enrolment.manage', 'fees.status.view', 'fees.payment.record', 'fees.payment.void',

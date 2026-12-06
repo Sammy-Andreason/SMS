@@ -7,6 +7,7 @@ use App\Modules\Payables\Livewire\Bills;
 use App\Modules\Payables\Livewire\OpeningBills;
 use App\Modules\Payables\Livewire\Payments;
 use App\Modules\Payables\Livewire\PettyCash;
+use App\Modules\Payables\Livewire\Reports;
 use App\Modules\Payables\Livewire\Start;
 use App\Modules\Payables\Livewire\Suppliers;
 use Illuminate\Support\Facades\Route;
@@ -64,3 +65,6 @@ Route::prefix('payables/petty-cash')->name('payables.petty_cash.')->middleware([
     Route::livewire('/voucher', PettyCash\Voucher::class)->name('voucher');
     Route::livewire('/count', PettyCash\Count::class)->name('count');
 });
+
+// The payables reports (design 8.1; plan E5): read and exported by whoever sees the payables books (payables.report.view).
+Route::livewire('/payables/reports', Reports::class)->middleware(['can:payables.report.view', 'module:payables'])->name('payables.reports');

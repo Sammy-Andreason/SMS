@@ -39,6 +39,8 @@ Route::middleware(['auth', 'school.web'])->prefix('s/{school:slug}')->group(func
     Route::group([], app_path('Platform/Support/Routes/web.php'));
     // The school's settings and module switches.
     Route::group([], app_path('Platform/Settings/Routes/web.php'));
+    // The approvals inbox: every module's documents waiting for this user's decision (plan M5).
+    Route::group([], app_path('Platform/Approvals/Routes/web.php'));
     // Stored files, downloaded through a signed link.
     Route::group([], app_path('Platform/Files/Routes/web.php'));
 

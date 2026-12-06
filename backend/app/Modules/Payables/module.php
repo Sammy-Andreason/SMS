@@ -2,7 +2,14 @@
 
 declare(strict_types=1);
 
+use App\Modules\Payables\Approvals\BillsQueue;
 use App\Modules\Payables\PayablesServiceProvider;
+use App\Modules\Payables\Reports\DueThisWeek;
+use App\Modules\Payables\Reports\ExpensesByAccount;
+use App\Modules\Payables\Reports\ExpensesBySupplier;
+use App\Modules\Payables\Reports\OwedBySupplier;
+use App\Modules\Payables\Reports\PayablesAgeing;
+use App\Modules\Payables\Reports\PettyCashBook;
 use App\Modules\Payables\Support\PayablesPartyLabels;
 use App\Modules\Payables\Support\PayablesReady;
 use App\Modules\Payables\Support\PayablesSourceLink;
@@ -39,6 +46,8 @@ return [
         ['route' => 'payables.start', 'labelKey' => 'payables.nav.payables', 'icon' => 'list', 'permission' => 'payables.supplier.manage', 'active' => ['payables.start', 'payables.suppliers', 'payables.suppliers.*', 'payables.bills', 'payables.bills.*', 'payables.opening', 'payables.pay', 'payables.payments', 'payables.payments.*', 'payables.petty_cash', 'payables.petty_cash.*']],
         // The principal's: the bills above the approval limit waiting for them (D40). E5's approvals inbox lists it too.
         ['route' => 'payables.approvals', 'labelKey' => 'payables.nav.approvals', 'icon' => 'list', 'permission' => 'payables.bill.approve'],
+        // The payables reports (design 8.1; E5): whoever sees the payables books (payables.report.view).
+        ['route' => 'payables.reports', 'labelKey' => 'payables.nav.reports', 'icon' => 'list', 'permission' => 'payables.report.view'],
     ],
     'settings' => [
         // D40: a bill above this waits for the principal (SubmitBill, E2a); a bill needs its photo.
@@ -58,9 +67,13 @@ return [
         'readiness' => PayablesReady::class,
         'startRoute' => 'payables.start',
     ],
+    // Exportable reports (ReportRegistry): the payables reports of design 8.1 (E5, PayablesReport::KEYS, in that order).
+    'reports' => [OwedBySupplier::class, PayablesAgeing::class, DueThisWeek::class, ExpensesByAccount::class, ExpensesBySupplier::class, PettyCashBook::class],
     // The ledger's screens name the suppliers on accounts payable (Ui\PartyLabels).
     'partyLabels' => [PayablesPartyLabels::class],
     // A bill's, a payment's and a petty cash voucher's journal links to its page (Ui\SourceLinks).
     'sourceLinks' => [PayablesSourceLink::class],
+    // The approvals inbox lists the bills waiting for the principal (plan M5).
+    'approvals' => [BillsQueue::class],
     'provider' => PayablesServiceProvider::class,
 ];

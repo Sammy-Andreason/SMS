@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Platform\Modules;
 
+use App\Platform\Approvals\Contracts\ApprovalQueue;
 use App\Platform\Authorization\PermissionRegistry;
 use App\Platform\Notifications\Channel;
 use App\Platform\Reporting\Contracts\Report;
@@ -27,6 +28,8 @@ use InvalidArgumentException;
  * owns (a student, a supplier) for the ledger's screens (Ui\PartyLabels). `settingsLinks` are the module's own
  * screens for money settings that need more checks than a setting's rules (Fees' reminder schedule): the Money settings
  * page links them (Settings\SettingsLinks), each a route of the module's own (its name starts with "{key}.").
+ * `approvals` are the module's queues of documents waiting for a decision, which the approvals inbox lists and the
+ * shell counts (Approvals\ApprovalQueues, plan M5).
  *
  * `switch` is null for a module that is always on (every core module, and a feature module that declares none); a
  * switchable feature module declares one (ModuleSwitch). `path` is the module's directory (where its `module.php`,
@@ -53,6 +56,7 @@ final readonly class ModuleManifest
      * @param  list<class-string<SourceLink>>  $sourceLinks  the module's pages for a journal's source document (Ui\SourceLinks)
      * @param  list<class-string<PartyLabel>>  $partyLabels  the module's names for a control account's parties (Ui\PartyLabels)
      * @param  list<array{route: string, labelKey: string}>  $settingsLinks  the module's own money settings screens (Settings\SettingsLinks)
+     * @param  list<class-string<ApprovalQueue>>  $approvals  the module's kinds of document waiting for a decision (Approvals\ApprovalQueues)
      */
     public function __construct(
         public string $key,
@@ -72,6 +76,7 @@ final readonly class ModuleManifest
         public array $sourceLinks = [],
         public array $partyLabels = [],
         public array $settingsLinks = [],
+        public array $approvals = [],
     ) {}
 
     /** Whether a school switches this module on and off (school_modules); otherwise it is always on. */
@@ -131,6 +136,7 @@ final readonly class ModuleManifest
             sourceLinks: self::classListOf($data['sourceLinks'] ?? [], $key, 'sourceLinks', 'source link', SourceLink::class),
             partyLabels: self::classListOf($data['partyLabels'] ?? [], $key, 'partyLabels', 'party label', PartyLabel::class),
             settingsLinks: self::settingsLinksOf($data['settingsLinks'] ?? [], $key),
+            approvals: self::classListOf($data['approvals'] ?? [], $key, 'approvals', 'approval queue', ApprovalQueue::class),
         );
     }
 

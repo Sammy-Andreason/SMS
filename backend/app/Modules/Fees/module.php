@@ -2,6 +2,9 @@
 
 declare(strict_types=1);
 
+use App\Modules\Fees\Approvals\AdjustmentsQueue;
+use App\Modules\Fees\Approvals\ConcessionsQueue;
+use App\Modules\Fees\Approvals\RefundsQueue;
 use App\Modules\Fees\FeesServiceProvider;
 use App\Modules\Fees\Reports\CollectionsByPeriod;
 use App\Modules\Fees\Reports\ConcessionsRefundsWriteOffs;
@@ -149,5 +152,7 @@ return [
     'homeCards' => [AttentionHomeCard::class],
     // The journals screen's link from a fee journal to its receipt or the student's fees (plan M1).
     'sourceLinks' => [FeesSourceLink::class],
+    // The approvals inbox lists each tab of the Fees approvals screen (plan M5).
+    'approvals' => [ConcessionsQueue::class, AdjustmentsQueue::class, RefundsQueue::class],
     'provider' => FeesServiceProvider::class,
 ];

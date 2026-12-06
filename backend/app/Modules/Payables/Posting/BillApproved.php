@@ -26,6 +26,9 @@ final class BillApproved
 
     public const string EVENT = 'approved';
 
+    /** The event its void reverses it under (VoidBill), an opening bill's (P12) too. */
+    public const string VOID_EVENT = 'voided';
+
     /** The mapping accounts payable is reached by (the standard chart's 2000). */
     public const string PAYABLE = PayablesReady::PAYABLE;
 

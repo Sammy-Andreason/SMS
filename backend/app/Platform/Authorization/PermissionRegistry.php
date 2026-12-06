@@ -32,6 +32,14 @@ final class PermissionRegistry
      */
     public const string FILES_DOWNLOAD = 'platform.files.download';
 
+    /**
+     * The approvals inbox (plan M5, E5; Approvals\ApprovalQueues): held by exactly the roles that hold the permission of
+     * a registered queue (every fee approve permission, payables.bill.approve and ledger.control.override are the
+     * principal's, D33), as fees.reminder.schedule is granted by hand to the holders of the permissions it stands for; a
+     * test walks the real roles and queues (InboxTest).
+     */
+    public const string APPROVALS_VIEW = 'approvals.view';
+
     /** Permissions the Platform itself owns: permission key => label translation key. */
     public const array PLATFORM_PERMISSIONS = [
         'platform.support.manage' => 'permission.platform.support.manage',
@@ -39,12 +47,13 @@ final class PermissionRegistry
         self::SETTINGS_MONEY => 'permission.'.self::SETTINGS_MONEY,
         self::SETTINGS_SCHOOL => 'permission.'.self::SETTINGS_SCHOOL,
         self::FILES_DOWNLOAD => 'permission.'.self::FILES_DOWNLOAD,
+        self::APPROVALS_VIEW => 'permission.'.self::APPROVALS_VIEW,
     ];
 
     /** @var array<string, list<string>> */
     public const array PLATFORM_GRANTS = [
         'school_admin' => ['platform.support.manage', self::SETTINGS_MODULES, self::SETTINGS_MONEY, self::SETTINGS_SCHOOL, self::FILES_DOWNLOAD],
-        'principal' => [self::SETTINGS_MONEY, self::FILES_DOWNLOAD],
+        'principal' => [self::SETTINGS_MONEY, self::FILES_DOWNLOAD, self::APPROVALS_VIEW],
         'accountant' => [self::FILES_DOWNLOAD],
         'facilitator' => [self::FILES_DOWNLOAD],
         'librarian' => [self::FILES_DOWNLOAD],

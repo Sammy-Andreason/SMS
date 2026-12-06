@@ -11,8 +11,8 @@ use App\Modules\Ledger\Contracts\PartyRef;
 use App\Modules\Ledger\LedgerPermission;
 use App\Modules\Ledger\Models\JournalDraft;
 use App\Modules\Ledger\Models\JournalDraftLine;
+use App\Modules\Ledger\Queries\JournalApprovals;
 use App\Modules\Ledger\Support\LedgerText;
-use App\Platform\Authorization\AccessContext;
 use App\Platform\Identity\Models\User;
 use App\Platform\Ui\Forms\RequiresPermission;
 use App\Platform\Ui\Table\Column;
@@ -41,15 +41,8 @@ class Journals extends Component
     /** @return Builder<JournalDraft> */
     protected function query(): Builder
     {
-        $query = JournalDraft::query()->with(['lines.account', 'maker']);
-        $access = AccessContext::current();
-
-        if ($access === null || ! AccessContext::currentCan(LedgerPermission::CONTROL_OVERRIDE)) {
-            return $query->whereKey([]);
-        }
-
-        // Waiting, and never one this user made (JournalDraft::awaitingDecisionBy, the one rule: review m4).
-        return $query->awaitingDecisionBy($access->userId);
+        // Waiting, and never one this user made, and none without the override (JournalApprovals, the one rule: review m4).
+        return JournalApprovals::waiting()->with(['lines.account', 'maker']);
     }
 
     /** @return list<Column> */
