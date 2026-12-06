@@ -3,10 +3,11 @@
 declare(strict_types=1);
 
 use App\Modules\Ledger\Models\FiscalPeriod;
+use App\Modules\Ledger\Queries\BalanceLocks;
 use App\Modules\Payables\Actions\Input\CheckedPettyCashVoucher;
+use App\Modules\Payables\Actions\RecordCashCount;
 use App\Modules\Payables\Actions\VoidPettyCashVoucher;
 use App\Modules\Payables\Models\PettyCashVoucher;
-use App\Modules\Payables\Queries\PayablesLocks;
 use App\Platform\Authorization\Role;
 use App\Platform\Money\Money;
 use Carbon\CarbonImmutable;
@@ -20,9 +21,10 @@ use Tests\Support\RaceHolder;
 
 /*
  * Two vouchers from one float at the same moment (plan E4, M7; Review Focus 8), on two real connections: the other
- * side is a RaceHolder that takes the float's petty cash lock (PayablesLocks::pettyCash, the same key) and spends most
- * of the float in SQL (a journal crediting petty cash), holding the lock until it commits. The voucher waits on the
- * lock, then reads the balance the first committed: too little is left, so it is refused and nothing of it is written.
+ * side is a RaceHolder that takes the float's balance lock (MoneyAccounts::lockBalance, the Ledger's key
+ * BalanceLocks::key) and spends most of the float in SQL (a journal crediting petty cash), holding the lock until it
+ * commits. The voucher waits on the lock, then reads the balance the first committed: too little is left, so it is
+ * refused and nothing of it is written.
  */
 
 beforeEach(function (): void {
@@ -48,7 +50,7 @@ it('two vouchers at once cannot overdraw the float between them', function (): v
             $line->execute([$c['second'], $c['school'], $c['journal'], 2, $c['float'], 0, 90000]);
             echo 'spent';
             PHP, [
-            'school' => $r->school->id, 'key' => PayablesLocks::pettyCashKey(PettyCash::account()),
+            'school' => $r->school->id, 'key' => BalanceLocks::key(PettyCash::account()),
             'journal' => (string) Str::uuid7(), 'source' => (string) Str::uuid7(), 'first' => (string) Str::uuid7(), 'second' => (string) Str::uuid7(),
             'year' => $november->fiscal_year_id, 'period' => $november->id,
             'expense' => LedgerChart::account('5120')->id, 'float' => PettyCash::account(),
@@ -122,5 +124,37 @@ it('a close that commits between a void\'s start and its lock gives a reversal d
             ->and($waited)->toBeGreaterThan(0.5)
             ->and($voided->voided_at)->not->toBeNull()
             ->and(DB::table('journals')->where('source_type', 'payables.petty_cash_voucher')->where('source_id', $voucher->id)->where('source_event', VoidPettyCashVoucher::EVENT)->value('entry_date'))->toBe('2026-12-15');
+    });
+});
+
+it('a cash count taken while a voucher saves waits for it, so its ledger figure holds the voucher wholly (review m14)', function (): void {
+    BillRace::run(function (BillRace $r): void {
+        PettyCash::fund(1_000);
+        $november = FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole();
+
+        // A voucher of Nu. 900 out of the float, under the float's balance lock, held until it commits.
+        $holder = RaceHolder::start('payables_count_voucher_holder', <<<'PHP'
+            $pdo->prepare('select pg_advisory_xact_lock(hashtext(?))')->execute([$c['key']]);
+            $pdo->prepare("insert into journals (id, school_id, journal_no, journal_seq, entry_date, fiscal_year_id, fiscal_period_id, kind, description, source_type, source_id, source_event, total_amount, posted_at, payload_hash, created_at, updated_at) values (?, ?, 'JV-RACE-2', 999998, '2026-11-15', ?, ?, 'normal', 'Race', 'tests.race', ?, 'recorded', 90000, now(), 'hash', now(), now())")
+                ->execute([$c['journal'], $c['school'], $c['year'], $c['period'], $c['source']]);
+            $line = $pdo->prepare('insert into journal_lines (id, school_id, journal_id, line_no, account_id, debit_amount, credit_amount, created_at, updated_at) values (?, ?, ?, ?, ?, ?, ?, now(), now())');
+            $line->execute([$c['first'], $c['school'], $c['journal'], 1, $c['expense'], 90000, 0]);
+            $line->execute([$c['second'], $c['school'], $c['journal'], 2, $c['float'], 0, 90000]);
+            echo 'spent';
+            PHP, [
+            'school' => $r->school->id, 'key' => BalanceLocks::key(PettyCash::account()),
+            'journal' => (string) Str::uuid7(), 'source' => (string) Str::uuid7(), 'first' => (string) Str::uuid7(), 'second' => (string) Str::uuid7(),
+            'year' => $november->fiscal_year_id, 'period' => $november->id,
+            'expense' => LedgerChart::account('5120')->id, 'float' => PettyCash::account(),
+        ]);
+
+        $started = microtime(true);
+        $count = app(RecordCashCount::class)->handle(PettyCash::account(), CarbonImmutable::parse('2026-11-15'), Money::ngultrum(100), null);
+        $waited = microtime(true) - $started;
+
+        expect($holder->output())->toBe('spent')
+            ->and($waited)->toBeGreaterThan(0.5)
+            ->and($count->ledger_amount->format())->toBe('Nu. 100.00')
+            ->and($count->ledger_below_nothing)->toBeFalse();
     });
 });

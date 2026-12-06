@@ -26,10 +26,14 @@ use Illuminate\Database\Eloquent\Collection;
  * 3. the supplier's bills FOR UPDATE, in id order (lockBill for one; lockSupplierBills for the bills a payment pays,
  *    and for those a voided payment paid);
  * 4. the document's own row FOR UPDATE (a payment being voided; a new payment is its own);
- * 5. the petty cash lock of a float (Queries\PayablesLocks::pettyCash, a transaction advisory lock, E4): every voucher of
- *    the float and every cash count of the account takes it before it reads the balance, so two vouchers never overdraw
- *    the float between them; no supplier or bill is locked with it (a voucher has neither), and a voucher's void takes
- *    only step 4 (its own row) and 6, since it puts money back (the bank account rows are F3a's, here too);
+ * 5. the money account's balance lock (Ledger MoneyAccounts::lockBalance(), a transaction advisory lock keyed by the
+ *    Ledger, E4; phase E review I2): every voucher of a float and every cash count of the account takes it before it
+ *    reads the balance, so two vouchers never overdraw the float between them (Banking's transfer out of a float takes
+ *    the same lock); no supplier or bill is locked with it (a voucher has neither), and a voucher's void takes only
+ *    step 4 (its own row) and 6, since it puts money back (the bank account rows are F3a's, here too);
+ * 5a. an account the user chose, FOR SHARE (ChartAccounts::lockPostable()): a bill line's or a
+ *    voucher's expense account, at submit, approval and record, before the month (review m7); the Poster takes each
+ *    line's account FOR SHARE again in step 8, which it already holds;
  * 6. the entry month (Periods::lockOpen), months in date order;
  * 7. the document's own counter (Numbering: the voucher number);
  * 8. Poster::post or reverse (the journal counter, then each line's account FOR SHARE).

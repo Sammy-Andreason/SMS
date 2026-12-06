@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Modules\Payables\Actions;
 
 use App\Modules\Ledger\Contracts\AccountFilter;
-use App\Modules\Ledger\Contracts\AccountTotals;
 use App\Modules\Ledger\Contracts\BooksSetup;
 use App\Modules\Ledger\Contracts\ChartAccounts;
 use App\Modules\Ledger\Contracts\MoneyAccounts;
@@ -16,7 +15,6 @@ use App\Modules\Payables\Actions\Input\CheckedPettyCashVoucher;
 use App\Modules\Payables\Models\PettyCashVoucher;
 use App\Modules\Payables\PayablesPermission;
 use App\Modules\Payables\Posting\PettyCashSpent;
-use App\Modules\Payables\Queries\PayablesLocks;
 use App\Platform\Audit\AuditWriter;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Database\FormId;
@@ -42,13 +40,13 @@ use Illuminate\Http\UploadedFile;
  * refused (`form|payables.petty_cash.changed`), and so is the id of a voucher voided since
  * (`form|payables.petty_cash.id_voided`).
  *
- * Then, under the float's petty cash lock (PayablesLocks::pettyCash, lock order step 5, Concerns\LocksBills): above the
+ * Then, under the float's balance lock (MoneyAccounts::lockBalance(), lock order step 5, Concerns\LocksBills): above the
  * school's voucher limit is refused (`amount|payables.petty_cash.over_limit`: it is entered as a bill, D41); the float a
  * live petty cash account (MoneyAccounts::assertTakes()), the account spent on one a bill may be charged to, held FOR
- * SHARE (ChartAccounts::lockPurchaseAccount(); `expense_account_id|payables.petty_cash.expense_invalid`); the spent date
+ * SHARE (ChartAccounts::lockPostable() with AccountFilter::purchase(), step 5a; `expense_account_id|payables.petty_cash.expense_invalid`); the spent date
  * not after today nor before the switch-over date; a closed month refused (`spent_on|payables.petty_cash.period_closed`)
  * unless the accountant asks to post on today's date instead (`$postToday`, design 5.4; Periods::lockOpenOrToday(), the
- * one rule, step 6). Then the float's balance, read under the lock (AccountTotals::dailyMovements(), M7): the voucher
+ * one rule, step 6). Then the float's balance, read under the lock (MoneyAccounts::assertHolds(), M7): the voucher
  * lowers the float's balance at the end of every day from its entry date on, so it may not take any of those days below
  * nothing (`amount|payables.petty_cash.overdrawn`), today's included; a voucher dated back across a later spend and a
  * later top-up is refused when the float did not hold it on a day between. Then the number (step 7) and the Poster
@@ -79,7 +77,6 @@ final readonly class RecordPettyCashVoucher
         private BooksSetup $books,
         private MoneyAccounts $accounts,
         private ChartAccounts $chart,
-        private AccountTotals $totals,
         private Periods $periods,
         private Settings $settings,
         private Numbering $numbering,
@@ -100,8 +97,8 @@ final readonly class RecordPettyCashVoucher
 
     private function record(CheckedPettyCashVoucher $in, ?UploadedFile $receipt, string $userId): PettyCashVoucher
     {
-        // Step 5: every voucher of this float waits here; what it is checked against is read after.
-        PayablesLocks::pettyCash($in->accountId);
+        // Step 5: every voucher of this float waits on its balance lock; what it is checked against is read after.
+        $this->accounts->lockBalance($in->accountId);
         $existing = self::same($in);
         if ($existing !== null) {
             return $existing;
@@ -128,9 +125,7 @@ final readonly class RecordPettyCashVoucher
         [$entryDate, $year] = $this->periods->lockOpenOrToday($in->spentOn, $in->postToday, 'spent_on', self::PERIOD_CLOSED, self::PERIOD_MISSING);
         // The lowest the float stands at the end of any day from the entry date to today, before this voucher: the
         // voucher lowers every one of those days, so none may fall below nothing (E4 fix I1).
-        if ($this->totals->dailyMovements($in->accountId, $entryDate)->lowest()->compare($in->amount) < 0) {
-            throw new FieldError('amount', 'payables.petty_cash.overdrawn');
-        }
+        $this->accounts->assertHolds($in->accountId, $entryDate, $in->amount, new FieldError('amount', 'payables.petty_cash.overdrawn'));
         $voucherNo = $this->numbering->formatted(self::COUNTER, self::FORMAT, $year)->number;
 
         $voucher = new PettyCashVoucher([

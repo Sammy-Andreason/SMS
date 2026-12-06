@@ -4,11 +4,16 @@ declare(strict_types=1);
 
 namespace App\Modules\Ledger\Support;
 
+use App\Modules\Ledger\Contracts\AccountTotals;
 use App\Modules\Ledger\Contracts\MoneyAccountOption;
 use App\Modules\Ledger\Contracts\MoneyAccounts;
 use App\Modules\Ledger\Contracts\MoneyKind;
 use App\Modules\Ledger\Models\LedgerAccount;
+use App\Modules\Ledger\Queries\BalanceLocks;
+use App\Platform\Database\Transactions;
 use App\Platform\Http\FieldError;
+use App\Platform\Money\Money;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Str;
 use LogicException;
@@ -16,6 +21,8 @@ use LogicException;
 /** MoneyAccounts over the current school's ledger_accounts. */
 final readonly class LedgerMoneyAccounts implements MoneyAccounts
 {
+    public function __construct(private AccountTotals $totals) {}
+
     public function list(?MoneyKind $kind = null): array
     {
         return array_values(self::money($kind)->orderBy('code')->get()
@@ -35,6 +42,19 @@ final readonly class LedgerMoneyAccounts implements MoneyAccounts
         }
         if (! $this->isMoneyAccount($accountId, $kind)) {
             throw $wrongKind;
+        }
+    }
+
+    public function lockBalance(string $accountId): void
+    {
+        Transactions::requireTransaction('MoneyAccounts::lockBalance()');
+        BalanceLocks::lock($accountId);
+    }
+
+    public function assertHolds(string $accountId, CarbonImmutable $from, Money $amount, FieldError $refused): void
+    {
+        if ($this->totals->dailyMovements($accountId, $from)->lowest()->compare($amount) < 0) {
+            throw $refused;
         }
     }
 

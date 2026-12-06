@@ -9,7 +9,6 @@ use App\Modules\Ledger\Contracts\MoneyAccounts;
 use App\Modules\Ledger\Contracts\MoneyKind;
 use App\Modules\Payables\Models\CashCount;
 use App\Modules\Payables\PayablesPermission;
-use App\Modules\Payables\Queries\PayablesLocks;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Database\Transactions;
 use App\Platform\Http\FieldError;
@@ -33,8 +32,8 @@ use Illuminate\Database\QueryException;
  * (`counted_amount|payables.cash_count.amount_negative`). A recount is a new row and the latest of the day stands. Rows
  * are told apart by their time to the second (the table's unique key), so a second count of the same account and day
  * within one second (a double click) is refused (`counted_amount|payables.cash_count.too_soon`), never a server error.
- * The balance is read under the account's petty cash lock (lock order step 5), so a voucher of the float saving at
- * the same moment is either wholly in the figure or wholly after it.
+ * The balance is read under the account's balance lock (MoneyAccounts::lockBalance(), lock order step 5), so a voucher of
+ * the float saving at the same moment is either wholly in the figure or wholly after it.
  */
 final readonly class RecordCashCount
 {
@@ -60,7 +59,7 @@ final readonly class RecordCashCount
 
         try {
             return Transactions::run(function () use ($moneyAccountId, $day, $counted, $note, $userId): CashCount {
-                PayablesLocks::pettyCash($moneyAccountId);
+                $this->accounts->lockBalance($moneyAccountId);
                 $ledger = $this->totals->balance($moneyAccountId, $day);
 
                 return CashCount::query()->create([

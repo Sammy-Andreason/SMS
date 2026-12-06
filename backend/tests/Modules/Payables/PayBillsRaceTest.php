@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Payables\Actions\VoidBillPayment;
 use App\Modules\Payables\Models\BillPayment;
 use App\Platform\Authorization\Role;
 use Illuminate\Support\Carbon;
@@ -57,5 +58,29 @@ it('two payments of the same bill at once never pay it twice', function (): void
             ->and(BillPayment::query()->pluck('voucher_no')->all())->toBe(['PV-RACE-1'])
             ->and(DB::table('bill_payment_allocations')->sum('amount'))->toEqual(450000)
             ->and(DB::table('journals')->where('source_type', 'payables.bill_payment')->count())->toBe(0);
+    });
+});
+
+it('a supplier archived while a payment of theirs is being voided: the void waits on the supplier, then refuses (review m14)', function (): void {
+    BillRace::run(function (BillRace $r): void {
+        $bill = Bills::submitted($r->supplier, 4_500, 'INV-1');
+        $payment = Bills::pay($r->supplier, [$bill->id => 4_500]);
+
+        // The supplier is archived first (nothing is owed: the bill is paid), the row held until it commits.
+        $holder = RaceHolder::start('payables_archive_void_holder', <<<'PHP'
+            $pdo->prepare('select id from suppliers where id = ? for update')->execute([$c['supplier']]);
+            $pdo->prepare('update suppliers set archived_at = now(), updated_at = now() where id = ?')->execute([$c['supplier']]);
+            echo 'archived';
+            PHP, ['school' => $r->school->id, 'supplier' => $r->supplier->id]);
+
+        $started = microtime(true);
+        $refused = refusedWith(fn () => app(VoidBillPayment::class)->handle($payment, 'Paid to the wrong supplier'));
+        $waited = microtime(true) - $started;
+
+        expect($holder->output())->toBe('archived')
+            ->and($waited)->toBeGreaterThan(0.5)
+            ->and($refused)->toBe('payment|payables.payment.void.supplier_archived')
+            ->and(BillPayment::query()->whereKey($payment->id)->value('voided_at'))->toBeNull()
+            ->and(DB::table('journals')->where('source_type', 'payables.bill_payment')->where('source_event', VoidBillPayment::EVENT)->count())->toBe(0);
     });
 });
