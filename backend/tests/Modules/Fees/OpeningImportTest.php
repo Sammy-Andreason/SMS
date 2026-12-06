@@ -10,6 +10,7 @@ use App\Modules\Fees\ChargeSource;
 use App\Modules\Fees\Import\OpeningSheetReader;
 use App\Modules\Fees\Jobs\CommitOpeningImport;
 use App\Modules\Fees\Jobs\ExpireOpeningImports;
+use App\Modules\Fees\Jobs\ValidateOpeningImport;
 use App\Modules\Fees\Livewire\OpeningBalances;
 use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeeEnrolment;
@@ -586,4 +587,37 @@ it('commits 300 rows in one transaction, and says how long it took (review M6)',
     if (getenv('MEASURE_OPENING_IMPORT') === '1') {
         expect($seconds)->toBeLessThan((float) CommitOpeningImport::TIMEOUT);
     }
+});
+
+it('marks an import failed when its job dies, deleting its upload, and leaves a finished one alone (F2 fix round 1, M8)', function (): void {
+    ['school' => $school] = oiSchool();
+    $disk = Storage::disk(FeeOpeningImport::UPLOAD_DISK);
+    $validating = FeeOpeningImport::factory()->create(['status' => OpeningImportStatus::Validating, 'rows' => null]);
+    $committing = FeeOpeningImport::factory()->create(['uploaded_by_user_id' => $validating->uploaded_by_user_id, 'status' => OpeningImportStatus::Committing, 'rows' => [['row' => 2, 'fields' => ['admission_no' => 'X']]]]);
+    $committed = FeeOpeningImport::factory()->create(['uploaded_by_user_id' => $validating->uploaded_by_user_id, 'status' => OpeningImportStatus::Committed, 'rows' => null]);
+    $disk->put($validating->uploadPath(), 'the upload');
+    $jobs = [new ValidateOpeningImport($validating->id), new CommitOpeningImport($committing->id), new CommitOpeningImport($committed->id)];
+
+    // As the worker calls it: outside the job's middleware, with no school current.
+    app(CurrentSchool::class)->clear();
+    foreach ($jobs as $job) {
+        $job->failed(new RuntimeException('worker timed out'));
+    }
+    expect(app(CurrentSchool::class)->get())->toBeNull();
+    app(CurrentSchool::class)->set($school);
+
+    $stopped = [1 => [__('fees.opening.import.error.stopped')]];
+    expect([$validating->refresh()->status, oiErrors($validating)])->toBe([OpeningImportStatus::Failed, $stopped])
+        ->and([$committing->refresh()->status, oiErrors($committing)])->toBe([OpeningImportStatus::Failed, $stopped])
+        ->and($committed->refresh()->status)->toBe(OpeningImportStatus::Committed)
+        ->and($disk->exists($validating->uploadPath()))->toBeFalse();
+});
+
+it('refuses a workbook with a formula saved with no result, naming its cell (F2 fix round 1, I1)', function (): void {
+    ['karma' => $karma] = oiSchool();
+    // As openspout writes it: the formula with no result beside it (openspout would read it as 0).
+    $import = app(StartOpeningImport::class)->handle(oiUpload([['admission_no' => oiNo($karma), 'owed_amount' => '=14000*2', 'original_due_on' => '2026-01-10']]))->refresh();
+
+    expect($import->status)->toBe(OpeningImportStatus::Failed)
+        ->and(oiErrors($import))->toBe([1 => [__('fees.opening.import.error.formula_unsaved', ['cell' => 'B2'])]]);
 });

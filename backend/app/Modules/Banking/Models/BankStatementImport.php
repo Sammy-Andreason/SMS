@@ -6,6 +6,7 @@ namespace App\Modules\Banking\Models;
 
 use App\Modules\Banking\BalanceSign;
 use App\Modules\Banking\Database\Factories\BankStatementImportFactory;
+use App\Modules\Banking\Parsers\StatementBalances;
 use App\Modules\Banking\StatementImportStatus;
 use App\Platform\Database\Classified;
 use App\Platform\Database\DataClass;
@@ -39,9 +40,11 @@ use Illuminate\Support\Carbon;
  * @property StatementImportStatus $status
  * @property array<int, list<string>> $errors
  * @property string|null $bank_statement_id
+ * @property bool $overlap_confirmed the form's tick: new lines dated inside a period already imported are meant
+ * @property Carbon|null $dismissed_at a refused import cleared from the list by the person who imported it
  * @property Carbon $created_at
  */
-#[Fillable(['bank_account_id', 'file_id', 'file_sha256', 'opening_balance_amount', 'opening_sign', 'closing_balance_amount', 'closing_sign', 'uploaded_by_user_id', 'status', 'errors', 'bank_statement_id'])]
+#[Fillable(['bank_account_id', 'file_id', 'file_sha256', 'opening_balance_amount', 'opening_sign', 'closing_balance_amount', 'closing_sign', 'uploaded_by_user_id', 'status', 'errors', 'bank_statement_id', 'overlap_confirmed', 'dismissed_at'])]
 #[Classified(DataClass::Draft)]
 #[UseFactory(BankStatementImportFactory::class)]
 class BankStatementImport extends Model
@@ -52,7 +55,7 @@ class BankStatementImport extends Model
     protected $table = 'bank_statement_imports';
 
     /** The columns' defaults, so a new model reads as the row will. */
-    protected $attributes = ['errors' => '{}'];
+    protected $attributes = ['errors' => '{}', 'overlap_confirmed' => false];
 
     /** @return BelongsTo<BankAccount, $this> */
     public function bankAccount(): BelongsTo
@@ -60,18 +63,31 @@ class BankStatementImport extends Model
         return $this->belongsTo(BankAccount::class);
     }
 
-    /**
-     * The balances typed on the import form, as ImportStatement takes them, or null when the format reads its own.
-     *
-     * @return array{opening: Money, opening_sign: BalanceSign, closing: Money, closing_sign: BalanceSign}|null
-     */
-    public function balances(): ?array
+    /** The balances typed on the import form, or null when the format reads its own. */
+    public function balances(): ?StatementBalances
     {
-        if ($this->opening_balance_amount === null || $this->opening_sign === null || $this->closing_balance_amount === null || $this->closing_sign === null) {
-            return null;
+        return $this->opening_balance_amount === null || $this->opening_sign === null || $this->closing_balance_amount === null || $this->closing_sign === null
+            ? null
+            : new StatementBalances($this->opening_balance_amount, $this->opening_sign, $this->closing_balance_amount, $this->closing_sign);
+    }
+
+    /**
+     * Why it was refused, as lines for a screen: "Row 12: ..." for a row, the reason alone for the file as a whole.
+     *
+     * @return list<string>
+     */
+    public function errorLines(): array
+    {
+        $errors = $this->errors;
+        ksort($errors);
+        $lines = [];
+        foreach ($errors as $row => $reasons) {
+            foreach ($reasons as $reason) {
+                $lines[] = $row === 0 ? $reason : (string) __('banking.statement.row', ['row' => (string) $row, 'reason' => $reason]);
+            }
         }
 
-        return ['opening' => $this->opening_balance_amount, 'opening_sign' => $this->opening_sign, 'closing' => $this->closing_balance_amount, 'closing_sign' => $this->closing_sign];
+        return $lines;
     }
 
     /**
@@ -96,6 +112,8 @@ class BankStatementImport extends Model
             'closing_sign' => BalanceSign::class,
             'status' => StatementImportStatus::class,
             'errors' => 'array',
+            'overlap_confirmed' => 'boolean',
+            'dismissed_at' => 'datetime',
         ];
     }
 }

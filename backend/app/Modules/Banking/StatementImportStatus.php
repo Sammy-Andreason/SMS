@@ -15,4 +15,10 @@ enum StatementImportStatus: string
     case Imported = 'imported';
 
     case Failed = 'failed';
+
+    /** Whether the job is still to run: the list refreshes itself while one is. */
+    public function inProgress(): bool
+    {
+        return $this === self::Queued;
+    }
 }

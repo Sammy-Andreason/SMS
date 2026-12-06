@@ -94,6 +94,21 @@ final readonly class FileStore
     }
 
     /**
+     * sheetType() and the SHA-256 of the bytes it read, in one read: what putSheet() will store them under, so a
+     * caller can refuse the same file before storing it.
+     *
+     * @return array{mime: string, sha256: string}
+     *
+     * @throws UploadRefused over files.max_upload_bytes or not a sheet type
+     */
+    public function checkSheet(UploadedFile $file): array
+    {
+        [$bytes, $mime] = $this->checkedUpload($file, $this->sheetTypes);
+
+        return ['mime' => $mime, 'sha256' => hash('sha256', $bytes)];
+    }
+
+    /**
      * The upload's bytes and its type sniffed from them, which must be one of $types.
      *
      * @param  array<array-key, mixed>  $types

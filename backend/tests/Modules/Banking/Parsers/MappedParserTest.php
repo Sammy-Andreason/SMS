@@ -50,9 +50,9 @@ it('reads the fixture CSV: the period, both balances and each line', function ()
 
     expect($statement->from->toDateString())->toBe('2026-11-03')
         ->and($statement->to->toDateString())->toBe('2026-11-12')
-        ->and($statement->opening)->toEqual(Money::ngultrum(10000))
-        ->and($statement->openingSign)->toBe(BalanceSign::Credit)
-        ->and($statement->closing)->toEqual(Money::ngultrum(11200))
+        ->and($statement->balances?->opening)->toEqual(Money::ngultrum(10000))
+        ->and($statement->balances?->openingSign)->toBe(BalanceSign::Credit)
+        ->and($statement->balances?->closing)->toEqual(Money::ngultrum(11200))
         ->and($statement->lines)->toHaveCount(4)
         ->and($statement->lines[2]->out)->toEqual(Money::ngultrum(1200))
         ->and($statement->lines[2]->reference)->toBe('CHQ 000123')
@@ -66,7 +66,7 @@ it('reads a semicolon CSV with a byte order mark, header names in any case and s
 
     expect($statement->lines)->toHaveCount(1)
         ->and($statement->lines[0]->in)->toEqual(Money::ngultrum(50))
-        ->and($statement->closing)->toEqual(Money::ngultrum(150));
+        ->and($statement->balances?->closing)->toEqual(Money::ngultrum(150));
 });
 
 it('refuses a header naming a mapped column twice, a missing balance cell, text that is not UTF-8 and an unreadable file', function (): void {
@@ -95,7 +95,7 @@ it('reads the fixture workbook: a date cell as its day, a text date with the for
         ->and($statement->lines[1]->in)->toEqual(Money::chhetrum(1250))
         ->and($statement->lines[1]->description)->toBe('+Interest credit')
         ->and($statement->lines[2]->out)->toEqual(Money::chhetrum(51250))
-        ->and($statement->opening)->toEqual(Money::ngultrum(11200));
+        ->and($statement->balances?->opening)->toEqual(Money::ngultrum(11200));
 });
 
 it('reads each date format exactly and nothing else', function (string $format, string $text, ?string $day): void {

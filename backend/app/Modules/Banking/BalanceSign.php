@@ -29,6 +29,12 @@ enum BalanceSign: string
         return $signed->chhetrum < 0 ? self::Overdrawn : self::Credit;
     }
 
+    /** $amount with this sign, as screens show a balance: "Nu. 500.00, overdrawn". */
+    public function shown(Money $amount): string
+    {
+        return (string) __('banking.balance.shown', ['amount' => $amount->abs()->format(), 'sign' => __($this->labelKey())]);
+    }
+
     /** The translation key of its name on a screen. */
     public function labelKey(): string
     {

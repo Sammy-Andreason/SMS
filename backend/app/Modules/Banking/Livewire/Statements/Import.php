@@ -7,13 +7,13 @@ namespace App\Modules\Banking\Livewire\Statements;
 use App\Modules\Banking\Actions\ImportStatement;
 use App\Modules\Banking\BalanceSign;
 use App\Modules\Banking\BankingPermission;
-use App\Modules\Banking\Livewire\Accounts\Format;
 use App\Modules\Banking\Models\BankAccount;
 use App\Modules\Banking\Models\BankStatement;
 use App\Modules\Banking\Models\BankStatementImport;
+use App\Modules\Banking\Parsers\StatementBalances;
 use App\Modules\Banking\Support\BankingAccounts;
+use App\Modules\Banking\Support\StatementLineTable;
 use App\Platform\Http\FieldError;
-use App\Platform\Money\Money;
 use App\Platform\Reporting\ReportDates;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Ui\Forms\HandlesFieldErrors;
@@ -30,16 +30,21 @@ use Livewire\WithFileUploads;
 /**
  * `/banking/statements/import` (design 7.2 "Import statement"; plan F2): choose the bank account, upload its statement
  * (CSV or Excel, read with the account's saved format), and, when the format has no balance cells, type the opening
- * and closing balances. Check shows the preview (ImportStatement::preview(): the balance check, "n new, m already
- * imported", a gap after the last statement, a start before the books' switch-over date, the first lines); Import
- * imports it (ImportStatement::handle(), which reads the upload again: the preview is for the eye only, and nothing it
- * read is kept on the page). A large statement is imported in the background and the statements list says when it is
- * done. banking.statement.import, checked on every request.
+ * and closing balances. Check shows the preview (ImportStatement::preview(): the balance check, each line new or
+ * already imported, "n new, m already imported", a gap after the last statement, a start before the books'
+ * switch-over date, the first lines); when new lines are dated inside a period already imported it says how many and
+ * asks for the tick "these are new lines, import them". Import imports it (ImportStatement::handle(), which reads the
+ * upload again: the preview is for the eye only, made once a request, and nothing it read is kept on the page). A
+ * large statement is imported in the background and the statements list says when it is done.
+ * banking.statement.import, checked on every request.
  */
 #[Layout('ui::layouts.school')]
 class Import extends Component
 {
     use HandlesFieldErrors, RequiresPermission, WithFileUploads;
+
+    /** The methods this screen writes through (ScreenPermissionsTest walks them). */
+    public const array SUBMITS = ['check', 'importStatement'];
 
     /** The lines the preview shows. */
     public const int PREVIEW_LINES = 50;
@@ -61,9 +66,18 @@ class Import extends Component
 
     public string $closingSign = 'credit';
 
+    /** The tick "these are new lines, import them", for new lines inside a period already imported. */
+    public bool $overlapConfirmed = false;
+
     /** Whether the page shows the preview of what is on the form now. */
     #[Locked]
     public bool $checked = false;
+
+    /** @var array<string, mixed>|null this request's preview, made once */
+    private ?array $preview = null;
+
+    /** @var array<string, string>|null the live banks, read once a request */
+    private ?array $banks = null;
 
     public function boot(): void
     {
@@ -72,15 +86,18 @@ class Import extends Component
 
     public function updated(string $name): void
     {
-        $this->checked = false;
+        if ($name !== 'overlapConfirmed') {
+            $this->checked = false;
+            $this->overlapConfirmed = false;
+        }
     }
 
     public function check(): void
     {
         $this->checked = false;
+        $this->preview = null;
         $this->checked = $this->handleFieldErrors(function (): bool {
-            [$account, $file] = $this->chosen();
-            app(ImportStatement::class)->preview($account, $file, $this->balances($account));
+            $this->preview = $this->makePreview();
 
             return true;
         }, fields: self::FIELDS) === true;
@@ -91,9 +108,14 @@ class Import extends Component
         $done = $this->handleFieldErrors(function (): BankStatement|BankStatementImport {
             [$account, $file] = $this->chosen();
 
-            return app(ImportStatement::class)->handle($account, $file, $this->balances($account));
+            return app(ImportStatement::class)->handle($account, $file, $this->balances($account), $this->overlapConfirmed);
         }, fields: self::FIELDS);
 
+        if ($this->refusedKey === 'banking.statement.overlap_unconfirmed') {
+            // Shown at the tick it asks for, not on the file.
+            $this->resetErrorBag();
+            $this->addError('overlapConfirmed', (string) $this->refusedMessage);
+        }
         if ($done !== null) {
             // Stored now; the Action has deleted Livewire's temporary copy.
             $this->file = null;
@@ -121,36 +143,18 @@ class Import extends Component
         return [$account, $this->file ?? throw new FieldError('file', 'banking.statement.file_required')];
     }
 
-    /**
-     * The typed balances, when the account's format reads none from the file and both are typed.
-     *
-     * @return array{opening: Money, opening_sign: BalanceSign, closing: Money, closing_sign: BalanceSign}|null
-     */
-    private function balances(BankAccount $account): ?array
+    /** The typed balances, when the account's format reads none from the file and both are typed. */
+    private function balances(BankAccount $account): ?StatementBalances
     {
-        if (self::readsBalances($account)) {
+        if ($account->readsBalances()) {
             return null;
         }
         $opening = $this->moneyOrNull('openingAmount');
         $closing = $this->moneyOrNull('closingAmount');
-        if ($opening === null || $closing === null) {
-            return null;
-        }
 
-        return [
-            'opening' => $opening, 'opening_sign' => BalanceSign::tryFrom($this->openingSign) ?? BalanceSign::Credit,
-            'closing' => $closing, 'closing_sign' => BalanceSign::tryFrom($this->closingSign) ?? BalanceSign::Credit,
-        ];
+        return $opening === null || $closing === null ? null
+            : new StatementBalances($opening, BalanceSign::tryFrom($this->openingSign) ?? BalanceSign::Credit, $closing, BalanceSign::tryFrom($this->closingSign) ?? BalanceSign::Credit);
     }
-
-    /** Whether the account's format reads the balances from the file itself. */
-    private static function readsBalances(BankAccount $account): bool
-    {
-        return is_array($account->parser_options['opening'] ?? null);
-    }
-
-    /** @var array<string, string>|null the live banks, read once a request */
-    private ?array $banks = null;
 
     /** @return array<string, string> */
     private function banks(): array
@@ -159,7 +163,40 @@ class Import extends Component
     }
 
     /**
-     * The preview of what is on the form now, or null when it cannot be made (the page then shows Check again).
+     * The preview of what is on the form now, as the page shows it.
+     *
+     * @return array<string, mixed>
+     */
+    private function makePreview(): array
+    {
+        [$account, $file] = $this->chosen();
+        $preview = app(ImportStatement::class)->preview($account, $file, $this->balances($account));
+        $statement = $preview['statement'];
+        $balances = $statement->balances;
+        $rows = [];
+        foreach (array_slice($statement->lines, 0, self::PREVIEW_LINES) as $i => $line) {
+            $rows[] = StatementLineTable::read($line, $preview['known_lines'][$i] ?? false);
+        }
+
+        return [
+            'period' => ReportDates::rangeText($statement->from, $statement->to, 'banking.statement.period'),
+            'opening' => $balances === null ? '' : $balances->openingSign->shown($balances->opening),
+            'closing' => $balances === null ? '' : $balances->closingSign->shown($balances->closing),
+            'agrees' => $preview['agrees'],
+            'mismatchRow' => $preview['mismatch_row'],
+            'new' => $preview['new'],
+            'known' => $preview['known'],
+            'overlap' => $preview['overlap'],
+            'gap' => $preview['gap'] === null ? null : ReportDates::rangeText($preview['gap']['from'], $preview['gap']['to'], 'banking.statement.period'),
+            'beforeSwitchOver' => $preview['before_switch_over'],
+            'count' => count($statement->lines),
+            'rows' => $rows,
+        ];
+    }
+
+    /**
+     * This request's preview while the page is checked (made once; null when it can no longer be made, and the
+     * page shows Check again).
      *
      * @return array<string, mixed>|null
      */
@@ -170,30 +207,15 @@ class Import extends Component
         }
 
         try {
-            [$account, $file] = $this->chosen();
-            $preview = app(ImportStatement::class)->preview($account, $file, $this->balances($account));
+            return $this->preview ??= $this->makePreview();
         } catch (FieldError) {
             return null;
         }
-        $statement = $preview['statement'];
-        $balance = fn (?Money $amount, ?BalanceSign $sign): string => $amount === null || $sign === null ? '' : (string) __('banking.balance.shown', ['amount' => $amount->format(), 'sign' => __($sign->labelKey())]);
-
-        return [
-            'period' => ReportDates::rangeText($statement->from, $statement->to, 'banking.statement.period'),
-            'opening' => $balance($statement->opening, $statement->openingSign),
-            'closing' => $balance($statement->closing, $statement->closingSign),
-            'agrees' => $preview['agrees'],
-            'new' => $preview['new'],
-            'known' => $preview['known'],
-            'gap' => $preview['gap'] === null ? null : ReportDates::rangeText($preview['gap']['from'], $preview['gap']['to'], 'banking.statement.period'),
-            'beforeSwitchOver' => $preview['before_switch_over'],
-            'count' => count($statement->lines),
-            'rows' => array_map(Format::row(...), array_slice($statement->lines, 0, self::PREVIEW_LINES)),
-        ];
     }
 
     public function render(): View
     {
+        $school = app(CurrentSchool::class)->require();
         $accounts = BankAccount::query()->whereIn('ledger_account_id', array_keys($this->banks()))->orderBy('bank_name')->orderBy('id')->get();
         $options = [];
         foreach ($accounts as $row) {
@@ -203,14 +225,14 @@ class Import extends Component
 
         return view('banking::livewire.statements.import', [
             'accounts' => $options,
-            'needsBalances' => $chosen instanceof BankAccount && ! self::readsBalances($chosen),
-            'noFormat' => $chosen instanceof BankAccount && $chosen->parser_options === [],
+            'needsBalances' => $chosen instanceof BankAccount && ! $chosen->readsBalances(),
+            'noFormat' => $chosen instanceof BankAccount && ! $chosen->hasFormat(),
             'formatUrl' => $chosen instanceof BankAccount && $this->may(BankingPermission::ACCOUNT)
-                ? route('banking.accounts.format', ['school' => app(CurrentSchool::class)->require(), 'account' => $chosen->id]) : null,
+                ? route('banking.accounts.format', ['school' => $school, 'account' => $chosen->id]) : null,
             'signs' => [BalanceSign::Credit->value => (string) __(BalanceSign::Credit->labelKey()), BalanceSign::Overdrawn->value => (string) __(BalanceSign::Overdrawn->labelKey())],
             'preview' => $this->preview(),
-            'columns' => Format::lineColumns(),
-            'backUrl' => route('banking.statements', ['school' => app(CurrentSchool::class)->require()]),
+            'columns' => StatementLineTable::columns(withState: true),
+            'backUrl' => route('banking.statements', ['school' => $school]),
         ])->title(__('banking.statement.import_title'));
     }
 }

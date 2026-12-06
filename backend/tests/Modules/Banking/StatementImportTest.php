@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Banking\Actions\DismissStatementImport;
 use App\Modules\Banking\Actions\ImportStatement;
 use App\Modules\Banking\BalanceSign;
 use App\Modules\Banking\Events\StatementImported;
@@ -16,7 +17,6 @@ use App\Platform\Audit\AuditVia;
 use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Authorization\Role;
-use App\Platform\Authorization\SchoolAccess;
 use App\Platform\Files\FileStore;
 use App\Platform\Files\Models\StoredFile;
 use App\Platform\Http\FieldError;
@@ -31,12 +31,15 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Queue;
+use OpenSpout\Common\Entity\Cell;
 use OpenSpout\Common\Entity\Row;
+use OpenSpout\Common\Entity\Style\Style;
 use OpenSpout\Writer\XLSX\Writer;
 use Tests\Support\ActsInSchool;
 use Tests\Support\Banking;
 use Tests\Support\BankStatements;
 use Tests\Support\LedgerChart;
+use Tests\Support\XlsxFormulas;
 
 /*
  * Statement import (design 3.10, 7.2, 9.1; plan F2, D44; Review Focus 2 and 9): a CSV or Excel statement read with
@@ -199,7 +202,7 @@ it('two identical genuine lines on one day both survive, and importing again add
     // A third identical line that day is new: it is the third of its kind.
     BankStatements::format(BankStatements::plainFormat());
     $three = BankStatements::upload(BankStatements::csv(array_fill(0, 3, ['20/11/2026', 'ATM fee', '', '20.00', ''])));
-    $third = BankStatements::import($three, BankStatements::balances(5000, 4940));
+    $third = BankStatements::import($three, BankStatements::balances(5000, 4940), overlapConfirmed: true);
     assert($third instanceof BankStatement);
     expect($third->new_line_count)->toBe(1)
         ->and(BankStatementLine::query()->where('description', 'ATM fee')->count())->toBe(3);
@@ -393,7 +396,7 @@ it('a file over 500 lines is imported by the job from the stored file', function
     // The upload is gone: the job reads the stored file.
     @unlink($file->getRealPath() ?: $file->getPathname());
     Event::fake([StatementImported::class]);
-    (new ImportBankStatementJob($import->id))->handle(app(ImportStatement::class), app(SchoolAccess::class), app(CurrentSchool::class));
+    app()->call([new ImportBankStatementJob($import->id), 'handle']);
 
     $import->refresh();
     $statement = BankStatement::query()->sole();
@@ -405,9 +408,9 @@ it('a file over 500 lines is imported by the job from the stored file', function
     Event::assertDispatchedTimes(StatementImported::class, 1);
 
     // Run again (a retry after a crash): nothing is imported twice.
-    (new ImportBankStatementJob($import->id))->handle(app(ImportStatement::class), app(SchoolAccess::class), app(CurrentSchool::class));
+    app()->call([new ImportBankStatementJob($import->id), 'handle']);
     $import->forceFill(['status' => StatementImportStatus::Queued, 'bank_statement_id' => null])->save();
-    (new ImportBankStatementJob($import->id))->handle(app(ImportStatement::class), app(SchoolAccess::class), app(CurrentSchool::class));
+    app()->call([new ImportBankStatementJob($import->id), 'handle']);
     expect(BankStatement::query()->count())->toBe(1)
         ->and(BankStatementLine::query()->count())->toBe(501)
         ->and($import->refresh()->status)->toBe(StatementImportStatus::Imported);
@@ -423,7 +426,7 @@ it('a job refused by the file tells the person who imported it why, and one that
 
     // The format changed meanwhile: the stored file no longer reads.
     BankStatements::format([...BankStatements::plainFormat(), 'date' => 'Value Date']);
-    (new ImportBankStatementJob($import->id))->handle(app(ImportStatement::class), app(SchoolAccess::class), app(CurrentSchool::class));
+    app()->call([new ImportBankStatementJob($import->id), 'handle']);
     expect($import->refresh()->status)->toBe(StatementImportStatus::Failed)
         ->and($import->errors)->toBe([1 => ['The column Value Date is not in this row. Check the statement format.']])
         ->and(BankStatement::query()->count())->toBe(0);
@@ -520,7 +523,7 @@ it('the job refuses to import for someone who may no longer import statements', 
     // Uploaded, as far as the job can tell, by a principal (who may not import).
     $import->forceFill(['uploaded_by_user_id' => ActsInSchool::userWithRole($school, Role::Principal)->id])->save();
 
-    (new ImportBankStatementJob($import->id))->handle(app(ImportStatement::class), app(SchoolAccess::class), app(CurrentSchool::class));
+    app()->call([new ImportBankStatementJob($import->id), 'handle']);
     expect($import->refresh()->status)->toBe(StatementImportStatus::Failed)
         ->and($import->errors)->toBe([0 => ['The person who uploaded it may no longer import statements.']])
         ->and(BankStatement::query()->count())->toBe(0);
@@ -545,4 +548,195 @@ it('reads a text cell that begins with = as text in a workbook with no formula',
     BankStatements::import(BankStatements::upload((string) file_get_contents($path), 'text.xlsx'));
     expect(BankStatementLine::query()->sole()->description)->toBe('=NOTE from the bank');
     @unlink($path);
+});
+
+/**
+ * A workbook in the fixtures' layout: the two balance rows, the header, then $lines; as written by openspout.
+ *
+ * @param  list<list<string|int|float|null>|Row>  $lines
+ */
+function siWorkbook(array $lines, int|float|string $opening = 100, int|float|string $closing = 150): string
+{
+    $path = tempnam(sys_get_temp_dir(), 'si-').'.xlsx';
+    $writer = new Writer;
+    $writer->openToFile($path);
+    foreach ([['Opening balance', $opening], ['Closing balance', $closing], ['Txn Date', 'Description', 'Reference', 'Withdrawal', 'Deposit', 'Balance'], ...$lines] as $row) {
+        $writer->addRow($row instanceof Row ? $row : Row::fromValues($row));
+    }
+    $writer->close();
+
+    return $path;
+}
+
+/** Replaces $from by $to in the first sheet's XML of the workbook at $path. */
+function siRewrite(string $path, string $from, string $to): void
+{
+    $zip = new ZipArchive;
+    $zip->open($path);
+    $zip->addFromString('xl/worksheets/sheet1.xml', str_replace($from, $to, (string) $zip->getFromName('xl/worksheets/sheet1.xml')));
+    $zip->close();
+}
+
+it('flags new lines dated inside a period already imported, and imports them only once they are confirmed (review I2)', function (): void {
+    Banking::books();
+    // November imported with no Reference column mapped.
+    BankStatements::format(['reference' => '']);
+    BankStatements::import(BankStatements::fixture('plain.csv'));
+
+    // Then the column is mapped: the cheque of 10 November now reads with its reference, so it looks new.
+    BankStatements::format();
+    $preview = app(ImportStatement::class)->preview(BankStatements::bank(), BankStatements::fixture('overlap.csv'), null);
+    expect($preview['known_lines'])->toBe([false, true, false, false])
+        ->and($preview['new'])->toBe(3)
+        ->and($preview['overlap'])->toBe(1);
+
+    expect(siRefusal(fn () => BankStatements::import(BankStatements::fixture('overlap.csv')))[0])->toBe('file|banking.statement.overlap_unconfirmed')
+        ->and(BankStatement::query()->count())->toBe(1);
+    $statement = BankStatements::import(BankStatements::fixture('overlap.csv'), overlapConfirmed: true);
+    assert($statement instanceof BankStatement);
+    expect($statement->new_line_count)->toBe(3);
+});
+
+it('knows a line already imported however its description is spaced or cased (review I2)', function (): void {
+    Banking::books();
+    BankStatements::format();
+    BankStatements::import(BankStatements::fixture('plain.csv'));
+
+    $respaced = str_replace(['Fee deposit', 'Cheque paid'], ['FEE  deposit ', 'cheque Paid'], (string) file_get_contents(base_path('tests/Fixtures/statements/overlap.csv')));
+    $preview = app(ImportStatement::class)->preview(BankStatements::bank(), BankStatements::upload($respaced), null);
+    expect($preview['known_lines'])->toBe([true, true, false, false])
+        ->and($preview['overlap'])->toBe(0);
+});
+
+it('a background import carries the tick, and its job refuses lines that came to overlap meanwhile', function (): void {
+    Banking::books();
+    BankStatements::format(BankStatements::plainFormat());
+    Queue::fake();
+    $lines = array_fill(0, 501, ['10/11/2026', 'Fee deposit', '', '', '1.00']);
+
+    // Waiting, with nothing imported before it: no tick needed.
+    $waiting = BankStatements::import(BankStatements::upload(BankStatements::csv($lines)), BankStatements::balances(0, 501));
+    assert($waiting instanceof BankStatementImport);
+    expect($waiting->overlap_confirmed)->toBeFalse();
+    // Meanwhile a statement covering 10 November is imported: the waiting lines are now inside its period.
+    BankStatements::import(BankStatements::upload(BankStatements::csv([['09/11/2026', 'Service charge', '', '5.00', ''], ['11/11/2026', 'Service charge', '', '5.00', '']])), BankStatements::balances(100, 90));
+
+    app()->call([new ImportBankStatementJob($waiting->id), 'handle']);
+    expect($waiting->refresh()->status)->toBe(StatementImportStatus::Failed)
+        ->and($waiting->errors)->toBe([0 => [__('banking.statement.overlap_unconfirmed', ['count' => '501'])]]);
+
+    // Confirmed on the form, the tick travels with the import and the job imports.
+    $confirmed = BankStatements::import(BankStatements::upload(BankStatements::csv($lines)."\n"), BankStatements::balances(0, 501), overlapConfirmed: true);
+    assert($confirmed instanceof BankStatementImport);
+    expect($confirmed->overlap_confirmed)->toBeTrue();
+    app()->call([new ImportBankStatementJob($confirmed->id), 'handle']);
+    expect($confirmed->refresh()->status)->toBe(StatementImportStatus::Imported);
+});
+
+it('refuses a cell typed as a date outside 2000 to 2100 (review M3)', function (): void {
+    Banking::books();
+    BankStatements::format();
+    $date = Cell::fromValue(new DateTimeImmutable('1926-11-02'), (new Style)->withFormat('dd/mm/yyyy'));
+    $path = siWorkbook([new Row([$date, ...array_map(Cell::fromValue(...), ['Fee deposit', 'FT-1', null, 50, 150])])]);
+
+    expect(siRefusal(fn () => BankStatements::import(BankStatements::upload((string) file_get_contents($path), 's.xlsx')))[1])
+        ->toBe('The file cannot be imported. Row 4: The date in column A is not between 2000 and 2100.');
+    @unlink($path);
+});
+
+it('reads an Excel number from its text as stored, never through a float (review M4)', function (): void {
+    Banking::books();
+    BankStatements::format();
+    $path = siWorkbook([['02/11/2026', 'Fee deposit', 'FT-1', null, 50.5, 150.5]], closing: 150.5);
+    // Rounded through a float this would read as 50.50; as stored it has more than two decimals.
+    siRewrite($path, '<v>50.5</v>', '<v>50.5000000000000001</v>');
+
+    expect(siRefusal(fn () => BankStatements::import(BankStatements::upload((string) file_get_contents($path), 's.xlsx')))[1])
+        ->toBe('The file cannot be imported. Row 4: The amount in column E is not an amount with at most two decimals.');
+    @unlink($path);
+});
+
+it('refuses text beginning with = in a workbook that holds formulas, and ignores a formula on another sheet (review M2)', function (): void {
+    Banking::books();
+    BankStatements::format();
+
+    // A formula with its result in the balance, and a description typed as =NOTE: the two cannot be told apart.
+    $path = siWorkbook([['02/11/2026', 'XNOTE from the bank', null, null, 50, '=B1+E4']]);
+    XlsxFormulas::cacheResults($path, [150]);
+    siRewrite($path, 'XNOTE', '=NOTE');
+    expect(siRefusal(fn () => BankStatements::import(BankStatements::upload((string) file_get_contents($path), 's.xlsx')))[1])
+        ->toBe('The file cannot be imported. Row 4: The cell in column B is a formula with no saved value. Open the file in Excel, save it, and upload it again.');
+
+    // A summary on a second sheet with a formula saved with no result: the statement on the first sheet imports.
+    $second = tempnam(sys_get_temp_dir(), 'si-').'.xlsx';
+    $writer = new Writer;
+    $writer->openToFile($second);
+    foreach ([['Opening balance', 100], ['Closing balance', 150], ['Txn Date', 'Description', 'Reference', 'Withdrawal', 'Deposit', 'Balance'], ['02/11/2026', '=NOTE kept as text?', null, null, 50, 150]] as $row) {
+        $writer->addRow(Row::fromValues($row));
+    }
+    $writer->addNewSheetAndMakeItCurrent();
+    $writer->addRow(Row::fromValues(['Total', '=SUM(A1:A9)']));
+    $writer->close();
+    // openspout wrote the description as a formula; make it text again, as Excel keeps a typed =.
+    $zip = new ZipArchive;
+    $zip->open($second);
+    $zip->addFromString('xl/worksheets/sheet1.xml', (string) preg_replace('#<c r="B4"([^>]*)><f>NOTE kept as text\?</f></c>#', '<c r="B4" t="inlineStr"><is><t>=NOTE kept as text?</t></is></c>', (string) $zip->getFromName('xl/worksheets/sheet1.xml')));
+    $zip->close();
+
+    BankStatements::import(BankStatements::upload((string) file_get_contents($second), 's.xlsx'));
+    expect(BankStatementLine::query()->sole()->description)->toBe('=NOTE kept as text?');
+    @unlink($path);
+    @unlink($second);
+});
+
+it('refuses a running balance formula saved with no result beside a very large cell (review I1)', function (): void {
+    Banking::books();
+    BankStatements::format();
+    $path = siWorkbook([['02/11/2026', 'Fee deposit', 'FT-1', null, 50, '=B1+E4']]);
+    $zip = new ZipArchive;
+    $zip->open($path);
+    $xml = (string) $zip->getFromName('xl/worksheets/sheet1.xml');
+    // An unmapped header cell of 4 MB of text, beside the formula with no saved result.
+    $zip->addFromString('xl/worksheets/sheet1.xml', str_replace('<t>Balance</t></is></c>', '<t>Balance</t></is></c><c r="G3" t="inlineStr"><is><t>'.str_repeat('N', 4 * 1024 * 1024).'</t></is></c>', $xml));
+    $zip->close();
+
+    expect(siRefusal(fn () => BankStatements::import(BankStatements::upload((string) file_get_contents($path), 's.xlsx')))[1])
+        ->toBe('The file cannot be imported. Row 4: The cell in column F is a formula with no saved value. Open the file in Excel, save it, and upload it again.')
+        ->and(BankStatementLine::query()->count())->toBe(0);
+    @unlink($path);
+});
+
+it('refuses a running balance that stops adding up, at its row (review M5)', function (): void {
+    Banking::books();
+    BankStatements::format();
+    // The closing balance agrees with the opening and the lines, but the second line's printed balance does not.
+    $content = "Opening balance,100.00\nClosing balance,130.00\nTxn Date,Description,Reference,Withdrawal,Deposit,Balance\n"
+        ."02/11/2026,Fee deposit,FT-1,,50.00,150.00\n03/11/2026,Service charge,,20.00,,140.00\n";
+
+    expect(siRefusal(fn () => BankStatements::import(BankStatements::upload($content))))
+        ->toBe(['file|banking.statement.balance_mismatch_at', 'The balance printed on row 5 does not follow from the line before it. Check the file and the statement format.']);
+});
+
+it('runs a queued import only through the Action, which checks the permission itself (review M6)', function (): void {
+    $public = array_map(fn (ReflectionMethod $m): string => $m->getName(), (new ReflectionClass(ImportStatement::class))->getMethods(ReflectionMethod::IS_PUBLIC));
+    sort($public);
+
+    expect($public)->toBe(['__construct', 'handle', 'preview', 'runQueued']);
+});
+
+it('lets the person who imported dismiss a refused background import, and no one else (review M10)', function (): void {
+    [$school, $accountant] = Banking::books();
+    BankStatements::format(BankStatements::plainFormat());
+    $failed = BankStatementImport::factory()->create(['uploaded_by_user_id' => $accountant->id, 'status' => StatementImportStatus::Failed, 'errors' => [0 => ['Refused.']], 'bank_account_id' => BankStatements::bank()->id]);
+    $queued = BankStatementImport::factory()->create(['uploaded_by_user_id' => $accountant->id, 'status' => StatementImportStatus::Queued, 'bank_account_id' => BankStatements::bank()->id]);
+
+    expect(siRefusal(fn () => app(DismissStatementImport::class)->handle($queued))[0])->toBe('import|banking.statement.import.not_dismissable');
+
+    $other = ActsInSchool::userWithRole($school, Role::Accountant);
+    ActsInSchool::signedIn($school, $other);
+    expect(siRefusal(fn () => app(DismissStatementImport::class)->handle($failed))[0])->toBe('import|banking.statement.import.not_dismissable');
+
+    ActsInSchool::signedIn($school, $accountant);
+    app(DismissStatementImport::class)->handle($failed);
+    expect($failed->refresh()->dismissed_at)->not->toBeNull();
 });

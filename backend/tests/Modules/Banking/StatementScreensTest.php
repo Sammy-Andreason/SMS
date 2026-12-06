@@ -12,6 +12,7 @@ use App\Modules\Banking\Models\BankAccount;
 use App\Modules\Banking\Models\BankStatement;
 use App\Modules\Banking\Models\BankStatementImport;
 use App\Modules\Banking\Models\BankStatementLine;
+use App\Modules\Banking\StatementImportStatus;
 use App\Platform\Authorization\Role;
 use App\Platform\Files\FileStore;
 use App\Platform\Files\Models\StoredFile;
@@ -73,9 +74,9 @@ it('saves a statement format from the bank details, and tries it on a file witho
         ->assertSee(route('banking.accounts.format', ['school' => $a, 'account' => $bank->id]));
 
     $form = Livewire::test(Format::class, ['account' => $bank])
-        ->set('headerRow', '3')->set('date', 'Txn Date')->set('dateFormat', 'd/m/Y')->set('description', 'Description')
-        ->set('reference', 'Reference')->set('moneyIn', 'Deposit')->set('moneyOut', 'Withdrawal')->set('balance', 'Balance')
-        ->set('openingRow', '1')->set('openingCol', 'b')->set('closingRow', '2')->set('closingCol', 'B')
+        ->set('map.header_row', '3')->set('map.date', 'Txn Date')->set('map.date_format', 'd/m/Y')->set('map.description', 'Description')
+        ->set('map.reference', 'Reference')->set('map.money_in', 'Deposit')->set('map.money_out', 'Withdrawal')->set('map.balance', 'Balance')
+        ->set('map.opening_row', '1')->set('map.opening_col', 'b')->set('map.closing_row', '2')->set('map.closing_col', 'B')
         ->set('file', BankStatements::fixture('plain.csv'))
         ->call('tryFile')
         ->assertSee('The file reads: 4 lines.')
@@ -85,17 +86,17 @@ it('saves a statement format from the bank details, and tries it on a file witho
         ->and(BankAccount::query()->findOrFail($bank->id)->parser_options)->toBe([]);
 
     // A try that cannot read the file says why, in words.
-    $form->set('date', 'Value Date')->set('file', BankStatements::fixture('plain.csv'))->call('tryFile')
+    $form->set('map.date', 'Value Date')->set('file', BankStatements::fixture('plain.csv'))->call('tryFile')
         ->assertSee('Row 3: The column Value Date is not in this row. Check the statement format.');
 
-    $form->set('date', 'Txn Date')->call('save')->assertRedirect();
+    $form->set('map.date', 'Txn Date')->call('save')->assertRedirect();
     $form->assertHasNoErrors();
     expect(BankAccount::query()->findOrFail($bank->id)->parser_options)->toEqual([...BankStatements::FORMAT, 'opening' => ['row' => 1, 'col' => 'B'], 'cr_dr' => false, 'delimiter' => ',']);
 
     // A field refused shows under its own field.
     $bank = BankStatements::bank();
-    Livewire::test(Format::class, ['account' => $bank])->set('moneyOut', '')->call('save')->assertHasErrors('moneyOut');
-    Livewire::test(Format::class, ['account' => $bank])->set('closingRow', '')->set('closingCol', '')->call('save')->assertHasErrors('closingRow');
+    Livewire::test(Format::class, ['account' => $bank])->set('map.money_out', '')->call('save')->assertHasErrors('map.money_out');
+    Livewire::test(Format::class, ['account' => $bank])->set('map.closing_row', '')->set('map.closing_col', '')->call('save')->assertHasErrors('map.closing_row');
 });
 
 it('checks a statement, shows the preview, and imports it', function (): void {
@@ -247,4 +248,46 @@ it('opens a stored CSV and Excel statement through the signed link, as an attach
     $second->assertOk();
     expect($second->headers->get('Content-Type'))->toBe('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
         ->and($second->streamedContent())->toBe(file_get_contents(base_path('tests/Fixtures/statements/plain.xlsx')));
+});
+
+it('marks each previewed line new or already imported, and asks for the tick before importing new lines inside an imported period (review I2)', function (): void {
+    Banking::books();
+    BankStatements::format(['reference' => '']);
+    BankStatements::import(BankStatements::fixture('plain.csv'));
+    BankStatements::format();
+    $bank = BankStatements::bank();
+
+    $page = Livewire::withQueryParams(['account' => $bank->id])->test(Import::class)
+        ->set('file', BankStatements::fixture('overlap.csv'))->call('check')
+        ->assertSee(__('banking.statement.line_known'))
+        ->assertSee(__('banking.statement.line_new'))
+        ->assertSee(trans_choice('banking.statement.overlap_warning', 1, ['count' => 1]))
+        ->call('importStatement');
+    $page->assertHasErrors('overlapConfirmed');
+    expect(BankStatement::query()->count())->toBe(1);
+
+    $page->set('overlapConfirmed', true)->call('check')->call('importStatement');
+    $page->assertHasNoErrors();
+    expect(BankStatement::query()->count())->toBe(2);
+});
+
+it('warns on the format screen, once the account has statements, that a change can make old lines look new', function (): void {
+    Banking::books();
+    BankStatements::format();
+    $bank = BankStatements::bank();
+    Livewire::test(Format::class, ['account' => $bank])->assertDontSee(__('banking.format.has_statements'));
+
+    BankStatements::import(BankStatements::fixture('plain.csv'));
+    Livewire::test(Format::class, ['account' => BankStatements::bank()])->assertSee(__('banking.format.has_statements'));
+});
+
+it('dismisses a refused background import from the list', function (): void {
+    [, $accountant] = Banking::books();
+    BankStatements::format(BankStatements::plainFormat());
+    $failed = BankStatementImport::factory()->create(['uploaded_by_user_id' => $accountant->id, 'status' => StatementImportStatus::Failed, 'errors' => [0 => ['Refused here.']], 'bank_account_id' => BankStatements::bank()->id]);
+
+    Livewire::test(Index::class)->assertSee('Refused here.')
+        ->call('dismiss', $failed->id)
+        ->assertDontSee('Refused here.');
+    expect($failed->refresh()->dismissed_at)->not->toBeNull();
 });

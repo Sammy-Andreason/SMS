@@ -36,9 +36,9 @@ return [
         // The Banking group, as Payables': the start page (switch.startRoute, so it shows while Banking is off too),
         // current on the bank accounts' pages; the start page links the rest once Banking is on.
         ['route' => 'banking.start', 'labelKey' => 'banking.nav.banking', 'icon' => 'list', 'permission' => 'banking.account.manage', 'active' => ['banking.start', 'banking.accounts', 'banking.accounts.*']],
-        // The transfers and adjustments lists: whoever sees the books (the principal voids there after the day).
         // Bank statements (F2): the accountant's imports.
         ['route' => 'banking.statements', 'labelKey' => 'banking.nav.statements', 'icon' => 'list', 'permission' => 'banking.statement.import', 'active' => ['banking.statements', 'banking.statements.*']],
+        // The transfers and adjustments lists: whoever sees the books (the principal voids there after the day).
         ['route' => 'banking.transfers', 'labelKey' => 'banking.nav.transfers', 'icon' => 'list', 'permission' => 'banking.report.view', 'active' => ['banking.transfers', 'banking.transfers.*', 'banking.adjustments', 'banking.adjustments.*']],
     ],
     'settings' => [

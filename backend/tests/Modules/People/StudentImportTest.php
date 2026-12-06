@@ -1224,3 +1224,15 @@ it('deletes the stored upload when starting the import fails after the file was 
     expect(inSchool($a, fn () => StudentImport::query()->count()))->toBe(0)
         ->and(Storage::disk(StudentImport::UPLOAD_DISK)->allFiles())->toBe([]);
 });
+
+it('refuses a workbook with a formula saved with no result, naming its cell (F2 fix round 1, I1)', function (): void {
+    [$a] = twoSchools();
+    importSetup($a);
+    // As openspout writes it: the formula with no result beside it (openspout would read it as 0).
+    $path = xlsxFile([importRow(['admission_no' => '=1000+1'])]);
+
+    $user = User::factory()->create();
+    $import = inSchool($a, fn (): StudentImport => app(StartStudentImport::class)->handle(new UploadedFile($path, 'students.xlsx', null, null, true), $user->id)->refresh());
+    expect($import->status)->toBe(StudentImportStatus::Failed)
+        ->and(importErrors($import))->toBe([1 => [__('people.import.error.formula_unsaved', ['cell' => 'A2'])]]);
+});

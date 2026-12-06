@@ -58,7 +58,7 @@ class Index extends Component
         $this->requirePermission(BankingPermission::REPORT_VIEW);
         $school = app(CurrentSchool::class)->require();
         $clock = app(SchoolClock::class);
-        [$transfers, $more] = $this->documentsPage(self::onlyOne(MoneyTransfer::query()->with('voidedBy'), $this->transfer)
+        [$transfers, $more] = $this->pageOfQuery(self::onlyOne(MoneyTransfer::query()->with('voidedBy'), $this->transfer)
             ->orderByDesc('transferred_on')->orderByDesc('recorded_at')->orderByDesc('id'));
         $names = app(BankingAccounts::class)->labels(array_merge(...array_map(fn (MoneyTransfer $t): array => [$t->from_account_id, $t->to_account_id], $transfers)));
 

@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace App\Modules\Banking\Parsers;
 
 use App\Modules\Banking\BalanceSign;
+use App\Platform\Files\SheetFile;
+use App\Platform\Files\SheetRefused;
+use App\Platform\Files\SheetScan;
 use App\Platform\Files\XlsxBytes;
 use App\Platform\Files\XlsxCells;
 use App\Platform\Http\FieldError;
@@ -14,19 +17,15 @@ use Carbon\CarbonImmutable;
 use DateTimeImmutable;
 use DateTimeZone;
 use OpenSpout\Common\Entity\Cell;
-use OpenSpout\Reader\CSV\Options as CsvOptions;
-use OpenSpout\Reader\CSV\Reader as CsvReader;
-use OpenSpout\Reader\XLSX\Options as XlsxOptions;
-use OpenSpout\Reader\XLSX\Reader as XlsxReader;
-use Throwable;
 
 /**
  * The generic statement reader (design 3.10 "Parsers", D44, T13; key `mapped`): a CSV file or the first sheet of an
  * .xlsx workbook, read with the column map the accountant saved for the bank account (MappedFormat). Every cell is
  * data: a CSV cell is its text as written (one that begins with `=`, `+`, `-` or `@` too); a workbook's formula cell
- * is read as the result the spreadsheet saved with it, and one saved with none (or an error) is refused. A workbook
- * with no formula at all reads a text cell that begins with `=` as that text (XlsxCells::formulas()), and a formula
- * saved with no result anywhere in the workbook refuses the file at its cell.
+ * is read as the result the spreadsheet saved with it, and one saved with none (or an error) is refused at its cell
+ * (Platform\Files\SheetFile, which scans the first sheet before openspout reads it). A workbook with no formula at
+ * all reads a text cell that begins with `=` as that text. A workbook's number cell is read from the text the file
+ * stores (SheetScan), never through a float.
  *
  * The header row must name every mapped column; each later row not wholly blank (and not the opening or closing
  * balance's row) is a line. Refused in words with its row (StatementRefused): a column missing from the header or
@@ -64,105 +63,103 @@ final readonly class MappedParser implements StatementParser
         }
 
         $xlsx = $mime === XlsxBytes::MIME;
-        // A text cell that begins with `=` reads as a formula with no result: in a workbook with no formula, it is text.
-        $formulas = $xlsx ? XlsxCells::formulas($path) : ['formulas' => false, 'unsaved' => null];
-        if ($formulas['unsaved'] !== null && preg_match('/^(?<col>[A-Z]+)(?<row>\d+)$/D', $formulas['unsaved'], $cell) === 1) {
-            throw new StatementRefused((int) $cell['row'], 'banking.statement.formula_unsaved', ['column' => $cell['col']]);
-        }
-        $formulasAreText = $xlsx && ! $formulas['formulas'];
-        $reader = $xlsx
-            ? new XlsxReader(new XlsxOptions(SHOULD_PRESERVE_EMPTY_ROWS: true))
-            : new CsvReader(new CsvOptions(SHOULD_PRESERVE_EMPTY_ROWS: true, FIELD_DELIMITER: $format->delimiter));
-
         try {
-            $reader->open($path);
-        } catch (Throwable) {
-            throw new StatementRefused(0, 'banking.statement.unreadable');
+            $sheet = SheetFile::open($path, $xlsx, $format->delimiter);
+        } catch (SheetRefused $refused) {
+            throw self::refused($refused);
         }
 
         try {
-            return $this->read($reader, $format, $xlsx, $formulasAreText);
-        } catch (StatementRefused $refused) {
-            throw $refused;
-        } catch (Throwable) {
-            // openspout throws for a file it cannot read part-way (bad XML, a broken zip).
-            throw new StatementRefused(0, 'banking.statement.unreadable');
+            return $this->read($sheet, $format);
+        } catch (SheetRefused $refused) {
+            throw self::refused($refused);
         } finally {
-            $reader->close();
+            $sheet->close();
         }
     }
 
-    private function read(XlsxReader|CsvReader $reader, MappedFormat $format, bool $xlsx, bool $formulasAreText): ParsedStatement
+    /** SheetFile's refusal in this reader's words: a formula with no saved result at its row and column. */
+    private static function refused(SheetRefused $refused): StatementRefused
+    {
+        return match ($refused->reason) {
+            SheetRefused::FORMULA_UNSAVED => new StatementRefused($refused->row(), 'banking.statement.formula_unsaved', ['column' => $refused->column()]),
+            SheetRefused::TOO_LARGE => new StatementRefused(0, 'banking.statement.too_large'),
+            default => new StatementRefused(0, 'banking.statement.unreadable'),
+        };
+    }
+
+    private function read(SheetFile $sheet, MappedFormat $format): ParsedStatement
     {
         $balanceRows = array_filter([$format->opening['row'] ?? null, $format->closing['row'] ?? null]);
+        // A text cell that begins with `=` reads as a formula with no result: in a workbook with no formula, it is text.
+        $formulasAreText = $sheet->scan !== null && ! $sheet->scan->formulas;
         $header = null;
         $balances = ['opening' => null, 'closing' => null];
         $lines = [];
-        $row = 0;
 
-        foreach ($reader->getSheetIterator() as $sheet) {
-            foreach ($sheet->getRowIterator() as $sheetRow) {
-                $row++;
-                if ($row > self::MAX_ROWS) {
-                    throw new StatementRefused($row, 'banking.statement.too_many_rows', ['max' => (string) self::MAX_ROWS]);
-                }
-                $cells = array_map(fn (Cell $cell): array => self::cell($cell, $xlsx, $formulasAreText), array_values($sheetRow->cells));
-                foreach (['opening' => $format->opening, 'closing' => $format->closing] as $which => $at) {
-                    if ($at !== null && $at['row'] === $row) {
-                        $balances[$which] = $cells[MappedFormat::columnIndex($at['col'])] ?? null;
-                    }
-                }
-                if ($row < $format->headerRow) {
-                    continue;
-                }
-                if ($row === $format->headerRow) {
-                    $header = self::header($cells, $format, $row);
-
-                    continue;
-                }
-                if (in_array($row, $balanceRows, true) || implode('', array_column($cells, 'text')) === '') {
-                    continue;
-                }
-                if (count($lines) === self::MAX_LINES) {
-                    throw new StatementRefused($row, 'banking.statement.too_many_lines', ['max' => (string) self::MAX_LINES]);
-                }
-                $lines[] = $this->line($cells, $header ?? [], $format, $row);
+        foreach ($sheet->rows() as $row => $sheetRow) {
+            if ($row > self::MAX_ROWS) {
+                throw new StatementRefused($row, 'banking.statement.too_many_rows', ['max' => (string) self::MAX_ROWS]);
             }
+            $cells = [];
+            foreach (array_values($sheetRow->cells) as $index => $cell) {
+                $cells[] = self::cell($cell, $sheet->scan, XlsxCells::letter($index).$row, $formulasAreText);
+            }
+            foreach (['opening' => $format->opening, 'closing' => $format->closing] as $which => $at) {
+                if ($at !== null && $at['row'] === $row) {
+                    $balances[$which] = $cells[XlsxCells::index($at['col'])] ?? null;
+                }
+            }
+            if ($row < $format->headerRow) {
+                continue;
+            }
+            if ($row === $format->headerRow) {
+                $header = self::header($cells, $format, $row);
 
-            break; // the first sheet only
+                continue;
+            }
+            if (in_array($row, $balanceRows, true) || implode('', array_column($cells, 'text')) === '') {
+                continue;
+            }
+            if (count($lines) === self::MAX_LINES) {
+                throw new StatementRefused($row, 'banking.statement.too_many_lines', ['max' => (string) self::MAX_LINES]);
+            }
+            $lines[] = $this->line($cells, $header ?? [], $format, $row);
         }
 
         if ($header === null || $lines === []) {
             throw new StatementRefused(0, 'banking.statement.empty');
         }
 
-        [$opening, $openingSign, $closing, $closingSign] = [null, null, null, null];
+        $read = null;
         if ($format->opening !== null && $format->closing !== null) {
             [$opening, $openingSign] = $this->balance($balances['opening'], $format->opening, $format);
             [$closing, $closingSign] = $this->balance($balances['closing'], $format->closing, $format);
+            $read = new StatementBalances($opening, $openingSign, $closing, $closingSign);
         }
         $dates = array_map(fn (ParsedLine $line): string => $line->date->toDateString(), $lines);
 
-        return new ParsedStatement(CarbonImmutable::parse(min($dates)), CarbonImmutable::parse(max($dates)), $opening, $openingSign, $closing, $closingSign, $lines);
+        return new ParsedStatement(CarbonImmutable::parse(min($dates)), CarbonImmutable::parse(max($dates)), $read, $lines);
     }
 
     /**
-     * A cell as the reader takes it: its text, its date when the spreadsheet typed it as one, and whether it is a
-     * formula saved with no result.
+     * A cell as the reader takes it: its text (a workbook's number cell as the file stores it, never through a
+     * float), its date when the spreadsheet typed it as one, and whether it is a formula saved with no result.
      *
      * @return array{text: string, date: string|null, unsaved: bool}
      */
-    private static function cell(Cell $cell, bool $xlsx, bool $formulasAreText): array
+    private static function cell(Cell $cell, ?SheetScan $scan, string $ref, bool $formulasAreText): array
     {
-        if (! $xlsx) {
+        if ($scan === null) {
             // A CSV cell is text as written; openspout would take one beginning with `=` as a formula.
             $value = $cell->getValue();
 
             return ['text' => trim(is_scalar($value) ? (string) $value : ''), 'date' => null, 'unsaved' => false];
         }
-        $text = XlsxCells::text($cell);
+        $date = XlsxCells::isDate($cell) ? XlsxCells::text($cell) : null;
+        $text = $date === null ? ($scan->number($ref) ?? XlsxCells::text($cell)) : $date;
 
-        return ['text' => $text, 'date' => XlsxCells::isDate($cell) ? $text : null, 'unsaved' => ! $formulasAreText && XlsxCells::unsaved($cell)];
+        return ['text' => $text, 'date' => $date, 'unsaved' => ! $formulasAreText && XlsxCells::unsaved($cell)];
     }
 
     /**
@@ -234,7 +231,7 @@ final readonly class MappedParser implements StatementParser
         }
         $balance = isset($header['balance']) ? $this->amount($text['balance']['text'], true, $format, $row, XlsxCells::letter($header['balance'])) : null;
 
-        return new ParsedLine($date, $description, $reference, $in, $out, $balance);
+        return new ParsedLine($date, $description, $reference, $in, $out, $balance, $row);
     }
 
     /**
@@ -243,7 +240,9 @@ final readonly class MappedParser implements StatementParser
     private function date(array $cell, MappedFormat $format, int $row, string $letter): CarbonImmutable
     {
         if ($cell['date'] !== null) {
-            return CarbonImmutable::parse($cell['date']);
+            // A day the spreadsheet typed as a date needs no format, but the same years as a written one (review M3).
+            return self::inRange(CarbonImmutable::parse($cell['date']))
+                ?? throw new StatementRefused($row, 'banking.statement.date_out_of_range', ['column' => $letter]);
         }
         if ($cell['text'] === '') {
             throw new StatementRefused($row, 'banking.statement.date_missing', ['column' => $letter]);
@@ -265,9 +264,14 @@ final readonly class MappedParser implements StatementParser
             || strcasecmp($date->format($format), $text) !== 0) {
             return null;
         }
-        $year = (int) $date->format('Y');
 
-        return $year < 2000 || $year > 2100 ? null : CarbonImmutable::parse($date->format('Y-m-d'));
+        return self::inRange(CarbonImmutable::parse($date->format('Y-m-d')));
+    }
+
+    /** $day when it is from 2000 to 2100, else null: no bank statement of the school's is dated outside them. */
+    private static function inRange(CarbonImmutable $day): ?CarbonImmutable
+    {
+        return $day->year < 2000 || $day->year > 2100 ? null : $day;
     }
 
     /** 31 January 2026 as $format writes it, for a message and the format screen. */

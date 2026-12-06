@@ -4,13 +4,12 @@ declare(strict_types=1);
 
 namespace App\Modules\Fees\Import;
 
+use App\Platform\Files\SheetFile;
+use App\Platform\Files\SheetRefused;
 use App\Platform\Files\XlsxBytes;
 use App\Platform\Files\XlsxCells;
 use OpenSpout\Common\Entity\Row;
-use OpenSpout\Reader\XLSX\Options;
-use OpenSpout\Reader\XLSX\Reader;
 use Symfony\Component\HttpFoundation\StreamedResponse;
-use Throwable;
 
 /**
  * Reads the first sheet of an uploaded opening balances .xlsx (C15), as the student import reads its own (Task 16):
@@ -43,21 +42,28 @@ final class OpeningSheetReader
      */
     public function read(string $path): array
     {
-        $reader = new Reader(new Options(SHOULD_PRESERVE_EMPTY_ROWS: true));
-
+        // The first sheet (SheetFile): a formula saved with no result refused by its cell, anything else unreadable.
         try {
-            $reader->open($path);
-            foreach ($reader->getSheetIterator() as $sheet) {
-                return self::sheet($sheet->getRowIterator());
-            }
-        } catch (Throwable) {
-            // openspout throws for anything it cannot open or parse (not a zip, no sheet, bad XML).
-            return ['errors' => [(string) __('fees.opening.import.error.unreadable')], 'rows' => []];
-        } finally {
-            $reader->close();
+            $sheet = SheetFile::open($path, xlsx: true);
+        } catch (SheetRefused $refused) {
+            return ['errors' => [self::refused($refused)], 'rows' => []];
         }
 
-        return ['errors' => [(string) __('fees.opening.import.error.unreadable')], 'rows' => []];
+        try {
+            return self::sheet($sheet->rows());
+        } catch (SheetRefused $refused) {
+            return ['errors' => [self::refused($refused)], 'rows' => []];
+        } finally {
+            $sheet->close();
+        }
+    }
+
+    /** SheetFile's refusal in this import's words. */
+    private static function refused(SheetRefused $refused): string
+    {
+        return $refused->reason === SheetRefused::FORMULA_UNSAVED
+            ? (string) __('fees.opening.import.error.formula_unsaved', ['cell' => (string) $refused->cell])
+            : (string) __('fees.opening.import.error.unreadable');
     }
 
     /** The template: the header row alone. */

@@ -77,6 +77,18 @@ class BankStatement extends Model
         return $this->hasMany(BankStatementLine::class);
     }
 
+    /** The opening balance as a screen shows it, with its sign. */
+    public function openingShown(): string
+    {
+        return $this->opening_sign->shown($this->opening_balance_amount);
+    }
+
+    /** The closing balance as a screen shows it, with its sign. */
+    public function closingShown(): string
+    {
+        return $this->closing_sign->shown($this->closing_balance_amount);
+    }
+
     /** How many of the file's lines were already imported with an earlier statement. */
     public function knownLineCount(): int
     {

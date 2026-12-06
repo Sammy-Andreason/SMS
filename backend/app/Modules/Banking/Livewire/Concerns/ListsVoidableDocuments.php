@@ -8,6 +8,7 @@ use App\Modules\Banking\BankingPermission;
 use App\Platform\Ui\Forms\HandlesFieldErrors;
 use App\Platform\Ui\Forms\RequiresPermission;
 use App\Platform\Ui\Forms\VoidsFromDialog;
+use App\Platform\Ui\Table\WithPages;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Str;
@@ -25,7 +26,7 @@ use Illuminate\Support\Str;
  */
 trait ListsVoidableDocuments
 {
-    use HandlesFieldErrors, PagesByOffset, RequiresPermission, VoidsFromDialog;
+    use HandlesFieldErrors, RequiresPermission, VoidsFromDialog, WithPages;
 
     /** The document $id of this list, or null when the school has none. */
     abstract protected function document(string $id): ?Model;

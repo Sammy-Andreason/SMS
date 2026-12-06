@@ -116,8 +116,25 @@ final class ScreenPermissions
     {
         return array_values(array_filter(
             $components,
-            fn (string $class): bool => method_exists($class, 'save') && (new ReflectionMethod($class, 'save'))->isPublic() && self::routesOf($class) !== [],
+            fn (string $class): bool => self::submits($class) !== [] && self::routesOf($class) !== [],
         ));
+    }
+
+    /**
+     * The methods a form screen writes through: its public `save()`, or the ones it lists in a `SUBMITS` constant
+     * (a screen whose writes have other names, such as Check and Import on the statement import, F2 fix round 1).
+     *
+     * @param  class-string  $class
+     * @return list<string>
+     */
+    public static function submits(string $class): array
+    {
+        $listed = defined($class.'::SUBMITS') ? constant($class.'::SUBMITS') : null;
+        if (is_array($listed)) {
+            return array_values(array_filter($listed, 'is_string'));
+        }
+
+        return method_exists($class, 'save') && (new ReflectionMethod($class, 'save'))->isPublic() ? ['save'] : [];
     }
 
     /**

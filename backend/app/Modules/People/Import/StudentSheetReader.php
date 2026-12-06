@@ -4,11 +4,10 @@ declare(strict_types=1);
 
 namespace App\Modules\People\Import;
 
+use App\Platform\Files\SheetFile;
+use App\Platform\Files\SheetRefused;
 use App\Platform\Files\XlsxCells;
 use OpenSpout\Common\Entity\Row;
-use OpenSpout\Reader\XLSX\Options;
-use OpenSpout\Reader\XLSX\Reader;
-use Throwable;
 
 /**
  * Reads the first sheet of an uploaded .xlsx into the import's rows (Task 16). The first row is the header: each
@@ -48,25 +47,20 @@ final class StudentSheetReader
      */
     private function rows(string $path): array
     {
-        // Empty rows are kept so the iterator's key is the sheet's own row number (the one Excel shows).
-        $reader = new Reader(new Options(SHOULD_PRESERVE_EMPTY_ROWS: true));
-
+        // The first sheet, keyed by its own row numbers (the ones Excel shows); a formula saved with no result refused.
         try {
-            $reader->open($path);
-
-            foreach ($reader->getSheetIterator() as $sheet) {
-                return $this->readSheet($sheet->getRowIterator());
-            }
-        } catch (UnreadableSheet $e) {
-            throw $e;
-        } catch (Throwable) {
-            // openspout throws for anything it cannot open or parse (not a zip, no sheet, bad XML).
-            throw UnreadableSheet::unreadable();
-        } finally {
-            $reader->close();
+            $sheet = SheetFile::open($path, xlsx: true);
+        } catch (SheetRefused $refused) {
+            throw UnreadableSheet::refused($refused);
         }
 
-        throw UnreadableSheet::unreadable();
+        try {
+            return $this->readSheet($sheet->rows());
+        } catch (SheetRefused $refused) {
+            throw UnreadableSheet::refused($refused);
+        } finally {
+            $sheet->close();
+        }
     }
 
     /**

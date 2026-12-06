@@ -11,6 +11,7 @@ use App\Modules\Banking\Models\BankAccount;
 use App\Modules\Banking\Models\BankStatement;
 use App\Modules\Banking\Models\BankStatementImport;
 use App\Modules\Banking\Parsers\MappedParser;
+use App\Modules\Banking\Parsers\StatementBalances;
 use App\Platform\Money\Money;
 use Illuminate\Http\UploadedFile;
 
@@ -68,25 +69,22 @@ final class BankStatements
 
     /**
      * Typed balances, in ngultrum or as Money; negative for overdrawn.
-     *
-     * @return array{opening: Money, opening_sign: BalanceSign, closing: Money, closing_sign: BalanceSign}
      */
-    public static function balances(int|Money $opening, int|Money $closing): array
+    public static function balances(int|Money $opening, int|Money $closing): StatementBalances
     {
         $opening = $opening instanceof Money ? $opening : Money::ngultrum($opening);
         $closing = $closing instanceof Money ? $closing : Money::ngultrum($closing);
 
-        return ['opening' => $opening->abs(), 'opening_sign' => BalanceSign::of($opening), 'closing' => $closing->abs(), 'closing_sign' => BalanceSign::of($closing)];
+        return new StatementBalances($opening->abs(), BalanceSign::of($opening), $closing->abs(), BalanceSign::of($closing));
     }
 
     /**
-     * Imports $file for the bank (1100 by default) as whoever is signed in.
-     *
-     * @param  array{opening: Money, opening_sign: BalanceSign, closing: Money, closing_sign: BalanceSign}|null  $balances
+     * Imports $file for the bank (1100 by default) as whoever is signed in; $overlapConfirmed is the form's tick
+     * "these are new lines, import them".
      */
-    public static function import(UploadedFile $file, ?array $balances = null, ?BankAccount $bank = null): BankStatement|BankStatementImport
+    public static function import(UploadedFile $file, ?StatementBalances $balances = null, ?BankAccount $bank = null, bool $overlapConfirmed = false): BankStatement|BankStatementImport
     {
-        return app(ImportStatement::class)->handle($bank ?? self::bank(), $file, $balances);
+        return app(ImportStatement::class)->handle($bank ?? self::bank(), $file, $balances, $overlapConfirmed);
     }
 
     /**

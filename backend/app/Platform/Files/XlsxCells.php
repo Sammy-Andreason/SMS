@@ -7,9 +7,11 @@ namespace App\Platform\Files;
 use DateTimeImmutable;
 use DateTimeInterface;
 use DateTimeZone;
+use DOMDocument;
 use OpenSpout\Common\Entity\Cell;
 use OpenSpout\Common\Entity\Cell\ErrorCell;
 use OpenSpout\Common\Entity\Cell\FormulaCell;
+use XMLReader;
 use ZipArchive;
 
 /**
@@ -17,9 +19,8 @@ use ZipArchive;
  * import, C15; simplify C15 #1): trimmed text, a whole number without ".0", another number as PHP writes it, a
  * boolean as TRUE or FALSE, a date as Y-m-d; a date column's number cell as an Excel date serial; and a column's
  * letter, by which a header problem names a cell without quoting it. A formula cell is read as the result the
- * spreadsheet saved with it (phase C review I4: an amount typed as `=B2*3`); one saved with no result (or an error)
- * is read as its formula text, so the row is refused rather than read as blank; a numeric formula saved with no result
- * reads as 0 in openspout, which only formulas() can tell from the sheet's XML.
+ * spreadsheet saved with it (phase C review I4: an amount typed as `=B2*3`); one saved with no result is refused when
+ * the sheet is opened (scan(), through SheetFile), since openspout would read a numeric one as 0.
  */
 final class XlsxCells
 {
@@ -63,53 +64,153 @@ final class XlsxCells
         return ($cell instanceof FormulaCell && $cell->getComputedValue() === null) || $cell instanceof ErrorCell;
     }
 
-    /** The largest sheet XML formulas() reads, uncompressed. */
-    public const int MAX_SHEET_BYTES = 64 * 1024 * 1024;
+    /** The most cells scan() reads, and the most number cells it keeps, before it refuses the sheet as too large. */
+    public const int MAX_CELLS = 2_000_000;
+
+    public const int MAX_NUMBERS = 200_000;
+
+    private const string RELATIONSHIPS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 
     /**
-     * What the workbook at $path holds in formulas, read from its sheets' XML, as openspout cannot tell: whether any
-     * sheet has a formula at all (`formulas`), and the first cell, by its reference (`E4`), whose formula was saved with
-     * no result (`unsaved`: an `<f>` and no `<v>`; openspout reads that as 0). openspout also reads a text cell that
-     * begins with `=` as a formula with no result; in a workbook with no formula at all, every such cell is text. A
-     * file that is not a workbook has neither; a sheet larger than MAX_SHEET_BYTES counts as `unsaved` `A1` (refused).
+     * Reads the workbook's first sheet (the one an import reads) as openspout cannot: streaming, with XMLReader, in
+     * about constant memory. Refused (SheetRefused) on anything it cannot read, past MAX_CELLS or MAX_NUMBERS, and on
+     * the first formula saved with no result (an `<f>` and no `<v>`: openspout reads that as 0), naming its cell.
+     * Returns whether the sheet holds any formula (openspout also reads a text cell that begins with `=` as a formula
+     * with no result: in a sheet with no formula, every such cell is text) and each number cell's stored text.
      *
-     * @return array{formulas: bool, unsaved: string|null}
+     * @throws SheetRefused
      */
-    public static function formulas(string $path): array
+    public static function scan(string $path): SheetScan
+    {
+        $entry = self::firstSheet($path);
+        $previous = libxml_use_internal_errors(true);
+        libxml_clear_errors();
+        $reader = new XMLReader;
+
+        try {
+            if (! @$reader->open('zip://'.$path.'#'.$entry, null, LIBXML_NONET)) {
+                throw SheetRefused::unreadable();
+            }
+            [$formulas, $numbers] = self::scanSheet($reader);
+            if (libxml_get_errors() !== []) {
+                throw SheetRefused::unreadable();
+            }
+
+            return new SheetScan($formulas, $numbers);
+        } finally {
+            $reader->close();
+            libxml_clear_errors();
+            libxml_use_internal_errors($previous);
+        }
+    }
+
+    /**
+     * @return array{bool, array<string, string>}
+     */
+    private static function scanSheet(XMLReader $reader): array
+    {
+        $formulas = false;
+        $numbers = [];
+        $cells = 0;
+        $row = 0;
+        $column = -1;
+        $cell = null;
+        while (true) {
+            $read = @$reader->read();
+            if (! $read) {
+                break;
+            }
+            if ($reader->nodeType === XMLReader::ELEMENT) {
+                $name = $reader->localName;
+                if ($name === 'row') {
+                    $row = ctype_digit((string) $reader->getAttribute('r')) ? (int) $reader->getAttribute('r') : $row + 1;
+                    $column = -1;
+                } elseif ($name === 'c') {
+                    if (++$cells > self::MAX_CELLS) {
+                        throw SheetRefused::tooLarge();
+                    }
+                    $ref = (string) $reader->getAttribute('r');
+                    $column = preg_match('/^([A-Z]{1,3})\d+$/D', $ref, $m) === 1 ? self::index($m[1]) : $column + 1;
+                    $cell = $reader->isEmptyElement ? null : ['ref' => self::letter($column).$row, 'type' => (string) $reader->getAttribute('t'), 'f' => false, 'v' => null];
+                } elseif ($cell !== null && $name === 'f') {
+                    $formulas = true;
+                    $cell['f'] = true;
+                } elseif ($cell !== null && $name === 'v') {
+                    $cell['v'] = $reader->isEmptyElement ? '' : $reader->readString();
+                }
+            } elseif ($reader->nodeType === XMLReader::END_ELEMENT && $reader->localName === 'c' && $cell !== null) {
+                if ($cell['f'] && $cell['v'] === null) {
+                    throw SheetRefused::formulaUnsaved($cell['ref']);
+                }
+                if ($cell['v'] !== null && in_array($cell['type'], ['', 'n'], true)) {
+                    if (count($numbers) === self::MAX_NUMBERS) {
+                        throw SheetRefused::tooLarge();
+                    }
+                    $numbers[$cell['ref']] = trim($cell['v']);
+                }
+                $cell = null;
+            }
+        }
+
+        return [$formulas, $numbers];
+    }
+
+    /**
+     * The zip entry of the workbook's first sheet, as the workbook lists its sheets (`xl/workbook.xml` and its
+     * relationships); refused when the file is not a workbook that says so.
+     *
+     * @throws SheetRefused
+     */
+    private static function firstSheet(string $path): string
     {
         $zip = new ZipArchive;
         if ($zip->open($path, ZipArchive::RDONLY) !== true) {
-            return ['formulas' => false, 'unsaved' => null];
+            throw SheetRefused::unreadable();
         }
 
         try {
-            $formulas = false;
-            for ($i = 0; $i < $zip->numFiles; $i++) {
-                $stat = $zip->statIndex($i);
-                if ($stat === false || preg_match('#^xl/worksheets/[^/]+\.xml$#', $stat['name']) !== 1) {
-                    continue;
-                }
-                if ($stat['size'] > self::MAX_SHEET_BYTES) {
-                    return ['formulas' => true, 'unsaved' => 'A1'];
-                }
-                $xml = (string) $zip->getFromIndex($i);
-                // Each cell with content: <c r="E4" ...>...</c>, plain or with a namespace prefix.
-                preg_match_all('#<(?:\w+:)?c\b((?:[^>/]|/(?!>))*)>(.*?)</(?:\w+:)?c>#s', $xml, $cells, PREG_SET_ORDER);
-                foreach ($cells as $cell) {
-                    if (preg_match('#<(?:\w+:)?f[\s/>]#', $cell[2]) !== 1) {
-                        continue;
-                    }
-                    $formulas = true;
-                    if (preg_match('#<(?:\w+:)?v[\s/>]#', $cell[2]) !== 1) {
-                        return ['formulas' => true, 'unsaved' => preg_match('#\br="([A-Z]+\d+)"#', $cell[1], $ref) === 1 ? $ref[1] : 'A1'];
+            $workbook = self::smallXml($zip, 'xl/workbook.xml');
+            $rels = self::smallXml($zip, 'xl/_rels/workbook.xml.rels');
+            $id = null;
+            foreach ($workbook->getElementsByTagName('sheet') as $sheet) {
+                $id = $sheet->getAttributeNS(self::RELATIONSHIPS, 'id');
+                break;
+            }
+            foreach ($rels->getElementsByTagName('Relationship') as $relationship) {
+                if ($id !== null && $id !== '' && $relationship->getAttribute('Id') === $id) {
+                    $target = $relationship->getAttribute('Target');
+                    $entry = str_starts_with($target, '/') ? ltrim($target, '/') : 'xl/'.$target;
+                    if ($zip->locateName($entry) !== false) {
+                        return $entry;
                     }
                 }
             }
 
-            return ['formulas' => $formulas, 'unsaved' => null];
+            throw SheetRefused::unreadable();
         } finally {
             $zip->close();
         }
+    }
+
+    /** One of the workbook's small parts (at most 1 MB) as a DOM; refused when missing, larger or not XML. */
+    private static function smallXml(ZipArchive $zip, string $name): DOMDocument
+    {
+        $stat = $zip->statName($name);
+        if ($stat === false || $stat['size'] > 1024 * 1024) {
+            throw SheetRefused::unreadable();
+        }
+        $dom = new DOMDocument;
+        $previous = libxml_use_internal_errors(true);
+        try {
+            if (! $dom->loadXML((string) $zip->getFromName($name), LIBXML_NONET)) {
+                throw SheetRefused::unreadable();
+            }
+        } finally {
+            libxml_clear_errors();
+            libxml_use_internal_errors($previous);
+        }
+
+        return $dom;
     }
 
     /** Whether $cell holds a date the spreadsheet itself typed as a date (not text that reads like one). */
@@ -122,6 +223,17 @@ final class XlsxCells
     private static function value(Cell $cell): mixed
     {
         return $cell instanceof FormulaCell ? ($cell->getComputedValue() ?? $cell->getValue()) : $cell->getValue();
+    }
+
+    /** The 0-based column index of a spreadsheet letter: A is 0, AA is 26 (letter()'s inverse). */
+    public static function index(string $letter): int
+    {
+        $index = 0;
+        foreach (str_split(strtoupper($letter)) as $char) {
+            $index = $index * 26 + (ord($char) - 64);
+        }
+
+        return $index - 1;
     }
 
     /** The spreadsheet's letter for a 0-based column index: 0 is A, 26 is AA. */

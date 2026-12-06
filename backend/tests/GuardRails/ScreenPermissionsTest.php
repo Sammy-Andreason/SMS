@@ -6,6 +6,7 @@ use App\Modules\Banking\Livewire\Accounts\Form as BankAccountForm;
 use App\Modules\Banking\Livewire\Accounts\Format as BankStatementFormat;
 use App\Modules\Banking\Livewire\Adjustments\Form as BankAdjustmentForm;
 use App\Modules\Banking\Livewire\Start as BankingStart;
+use App\Modules\Banking\Livewire\Statements\Import as BankStatementImport;
 use App\Modules\Banking\Livewire\Transfers\Form as TransferForm;
 use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Livewire\Calendar;
@@ -265,10 +266,12 @@ it('refuses mount and save on every form screen without its permission', functio
             Livewire::test($form, $parameters)->assertForbidden();
 
             // Mounted by someone who may, then saved by someone who may not (the access is resolved per request).
-            ActsInSchool::signedIn($a, $mayUser);
-            $mounted = Livewire::test($form, $parameters)->assertOk();
-            ActsInSchool::signedIn($a, $outsider);
-            $mounted->call('save')->assertForbidden();
+            foreach (ScreenPermissions::submits($form) as $submit) {
+                ActsInSchool::signedIn($a, $mayUser);
+                $mounted = Livewire::test($form, $parameters)->assertOk();
+                ActsInSchool::signedIn($a, $outsider);
+                $mounted->call($submit)->assertForbidden();
+            }
             ActsInSchool::none();
         }
 
@@ -284,6 +287,7 @@ it('refuses mount and save on every form screen without its permission', functio
         BankStatementFormat::class => 'banking.account.manage',
         BankAdjustmentForm::class => 'banking.transfer.create',
         BankingStart::class => 'banking.account.manage',
+        BankStatementImport::class => 'banking.statement.import',
         TransferForm::class => 'banking.transfer.create',
         Calendar::class => 'fees.setup.manage',
         ConcessionTypeForm::class => 'fees.setup.manage',

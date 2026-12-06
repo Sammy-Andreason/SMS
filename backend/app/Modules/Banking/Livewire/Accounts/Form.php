@@ -51,6 +51,10 @@ class Form extends Component
     #[Locked]
     public ?string $accountNoLast4 = null;
 
+    /** Whether the bank's statement format is saved, for the link to it. */
+    #[Locked]
+    public bool $formatSaved = false;
+
     public function mount(BankAccount $account): void
     {
         $this->requirePermission(BankingPermission::ACCOUNT);
@@ -60,6 +64,7 @@ class Form extends Component
         $this->bankName = $account->bank_name;
         $this->branch = $account->branch ?? '';
         $this->accountNoLast4 = $account->account_no_last4;
+        $this->formatSaved = $account->hasFormat();
     }
 
     public function save(): void
@@ -86,7 +91,6 @@ class Form extends Component
         return view('banking::livewire.accounts.form', [
             'backUrl' => route('banking.accounts', ['school' => $school]),
             'formatUrl' => route('banking.accounts.format', ['school' => $school, 'account' => $this->recordId]),
-            'formatSaved' => BankAccount::query()->findOrFail($this->recordId)->parser_options !== [],
         ])->title(__('banking.accounts.edit', ['name' => $this->ledgerName]));
     }
 }

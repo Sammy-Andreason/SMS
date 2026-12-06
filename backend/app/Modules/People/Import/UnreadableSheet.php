@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\People\Import;
 
+use App\Platform\Files\SheetRefused;
 use RuntimeException;
 
 /**
@@ -23,5 +24,13 @@ final class UnreadableSheet extends RuntimeException
     public static function unreadable(): self
     {
         return new self([(string) __('people.import.error.unreadable')]);
+    }
+
+    /** The sheet as SheetFile refused it: a formula saved with no result by its cell, anything else unreadable. */
+    public static function refused(SheetRefused $refused): self
+    {
+        return $refused->reason === SheetRefused::FORMULA_UNSAVED
+            ? new self([(string) __('people.import.error.formula_unsaved', ['cell' => (string) $refused->cell])])
+            : self::unreadable();
     }
 }

@@ -12,12 +12,19 @@
 
     <x-ui::flash />
 
+    @error('formError')
+        <p class="ui-note ui-note-bad m-0" role="alert">{{ $message }}</p>
+    @enderror
+
     @foreach ($waiting as $import)
         @if ($import['queued'])
             <p class="ui-note m-0" role="status">{{ __('banking.statements.waiting', ['bank' => $import['bank'], 'date' => $import['at']]) }}</p>
         @else
             <div class="ui-note ui-note-bad m-0" role="alert">
-                <p class="m-0">{{ __('banking.statements.refused', ['bank' => $import['bank'], 'date' => $import['at']]) }}</p>
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <p class="m-0">{{ __('banking.statements.refused', ['bank' => $import['bank'], 'date' => $import['at']]) }}</p>
+                    <button type="button" class="ui-btn ui-btn-sm" wire:click="dismiss(@js($import['id']))">{{ __('banking.statements.dismiss') }}</button>
+                </div>
                 <ul class="m-0 mt-1 pl-5">
                     @foreach ($import['messages'] as $message)
                         <li>{{ $message }}</li>

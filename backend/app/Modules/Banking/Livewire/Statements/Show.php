@@ -4,18 +4,16 @@ declare(strict_types=1);
 
 namespace App\Modules\Banking\Livewire\Statements;
 
-use App\Modules\Banking\BalanceSign;
 use App\Modules\Banking\BankingPermission;
-use App\Modules\Banking\Livewire\Accounts\Format;
-use App\Modules\Banking\Livewire\Concerns\PagesByOffset;
 use App\Modules\Banking\Models\BankStatement;
 use App\Modules\Banking\Models\BankStatementLine;
 use App\Modules\Banking\Support\BankingAccounts;
-use App\Platform\Money\Money;
+use App\Modules\Banking\Support\StatementLineTable;
 use App\Platform\Reporting\ReportDates;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Ui\Forms\OpensFiles;
 use App\Platform\Ui\Forms\RequiresPermission;
+use App\Platform\Ui\Table\WithPages;
 use Illuminate\Contracts\View\View;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
@@ -30,7 +28,7 @@ use Livewire\Component;
 #[Layout('ui::layouts.school')]
 class Show extends Component
 {
-    use OpensFiles, PagesByOffset, RequiresPermission;
+    use OpensFiles, RequiresPermission, WithPages;
 
     public const int PER_PAGE = 100;
 
@@ -61,26 +59,18 @@ class Show extends Component
     {
         $statement = $this->statement();
         $bank = $statement->bankAccount;
-        [$lines, $more] = $this->documentsPage(BankStatementLine::query()->where('bank_statement_id', $statement->id)->orderBy('line_no')->orderBy('id'), self::PER_PAGE);
-        $balance = fn (Money $amount, BalanceSign $sign): string => (string) __('banking.balance.shown', ['amount' => $amount->format(), 'sign' => __($sign->labelKey())]);
+        [$lines, $more] = $this->pageOfQuery(BankStatementLine::query()->where('bank_statement_id', $statement->id)->orderBy('line_no')->orderBy('id'), self::PER_PAGE);
 
         return view('banking::livewire.statements.show', [
             'bank' => $bank === null ? '' : (app(BankingAccounts::class)->labels([$bank->ledger_account_id])[$bank->ledger_account_id] ?? $bank->bank_name),
             'period' => ReportDates::rangeText($statement->period_from, $statement->period_to, 'banking.statement.period'),
-            'opening' => $balance($statement->opening_balance_amount, $statement->opening_sign),
-            'closing' => $balance($statement->closing_balance_amount, $statement->closing_sign),
+            'opening' => $statement->openingShown(),
+            'closing' => $statement->closingShown(),
             'importedBy' => $statement->importedBy->display_name ?? '',
             'importedOn' => ReportDates::dayText(ReportDates::calendarDay($statement->imported_at)),
             'counts' => __('banking.statement.counts', ['new' => $statement->new_line_count, 'known' => $statement->knownLineCount()]),
-            'columns' => Format::lineColumns(),
-            'rows' => array_map(fn (BankStatementLine $line): array => [
-                'date' => ReportDates::dayText($line->txn_date),
-                'description' => $line->description,
-                'reference' => $line->reference,
-                'in' => $line->money_in_amount->isZero() ? null : $line->money_in_amount,
-                'out' => $line->money_out_amount->isZero() ? null : $line->money_out_amount,
-                'balance' => $line->balance_amount === null || $line->balance_sign === null ? null : $line->balance_sign->signed($line->balance_amount),
-            ], $lines),
+            'columns' => StatementLineTable::columns(),
+            'rows' => array_map(StatementLineTable::imported(...), $lines),
             'more' => $more,
             'backUrl' => route('banking.statements', ['school' => app(CurrentSchool::class)->require()]),
         ])->title(__('banking.statement.title', ['bank' => $bank->bank_name ?? '']));

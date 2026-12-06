@@ -171,15 +171,4 @@ final readonly class MappedFormat
 
         return ['row' => $row, 'col' => $col];
     }
-
-    /** The 0-based index of a column letter: A is 0, AA is 26. */
-    public static function columnIndex(string $letter): int
-    {
-        $index = 0;
-        foreach (str_split($letter) as $char) {
-            $index = $index * 26 + (ord($char) - 64);
-        }
-
-        return $index - 1;
-    }
 }

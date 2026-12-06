@@ -6,8 +6,6 @@ namespace App\Modules\Banking\Actions;
 
 use App\Modules\Banking\BalanceSign;
 use App\Modules\Banking\BankingPermission;
-use App\Modules\Banking\Calculation\LineHash;
-use App\Modules\Banking\Calculation\StatementBalance;
 use App\Modules\Banking\Events\StatementImported;
 use App\Modules\Banking\Jobs\ImportBankStatementJob;
 use App\Modules\Banking\Models\BankAccount;
@@ -15,22 +13,25 @@ use App\Modules\Banking\Models\BankStatement;
 use App\Modules\Banking\Models\BankStatementImport;
 use App\Modules\Banking\Parsers\ParsedStatement;
 use App\Modules\Banking\Parsers\ParserRegistry;
+use App\Modules\Banking\Parsers\StatementBalances;
 use App\Modules\Banking\Parsers\StatementRefused;
 use App\Modules\Banking\Queries\StatementLines;
 use App\Modules\Banking\StatementImportStatus;
+use App\Modules\Banking\Support\ReadLines;
 use App\Modules\Ledger\Contracts\BooksSetup;
 use App\Platform\Audit\AuditWriter;
 use App\Platform\Authorization\AccessContext;
+use App\Platform\Authorization\SchoolAccess;
 use App\Platform\Database\Transactions;
 use App\Platform\Files\FileStore;
 use App\Platform\Files\Models\StoredFile;
 use App\Platform\Http\FieldError;
-use App\Platform\Money\Money;
+use App\Platform\Identity\Models\User;
 use App\Platform\Support\ReferenceKey;
 use App\Platform\Tenancy\CurrentSchool;
 use Carbon\CarbonImmutable;
-use Closure;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
 use LogicException;
 use RuntimeException;
@@ -40,23 +41,27 @@ use RuntimeException;
  * Focus 2 and 9). Needs banking.statement.import (the accountant's).
  *
  * The file is read with the account's saved format (its parser, ParserRegistry); a format with no balance cells takes
- * the two balances typed on the form ($balances: `opening`, `opening_sign`, `closing`, `closing_sign`), and is refused
- * without them (`opening|banking.statement.balances_required`). A file the reader cannot read is refused in words
- * with its row (`file|banking.statement.refused`), never half-imported; one over the upload limit or of another type
- * by FileStore (`file|files.*`).
+ * the two balances typed on the form, and is refused without them (`opening|banking.statement.balances_required`). A
+ * file the reader cannot read is refused in words with its row (`file|banking.statement.refused`), never
+ * half-imported; one over the upload limit or of another type by FileStore (`file|files.*`). A statement must add up:
+ * the opening balance plus money in less money out is the closing balance (`file|banking.statement.balance_mismatch`),
+ * and each running balance the bank printed follows from the line before it
+ * (`file|banking.statement.balance_mismatch_at`, with its row).
  *
- * preview() writes nothing: the statement as read, whether it adds up, how many of its lines are new and how many
- * were already imported (an overlapping statement), the gap after the account's last statement if there is one, and
- * whether it starts before the books' switch-over date (allowed: those lines simply never match). handle() reads the
- * upload again (a preview is for the eye only) and refuses balances that do not add up
- * (`file|banking.statement.balance_mismatch`); then, under the bank's details row FOR UPDATE (EnsureBankAccounts::
- * lockOne(), step 5, so two imports of one account run one after the other), the same file already imported or
- * waiting (`file|banking.statement.duplicate_file`); stores the file (FileStore::putSheet); and imports a statement
- * of at most IN_REQUEST_MAX lines at once (write()), or records a larger one for ImportBankStatementJob on the imports
- * queue, which reads the stored file back (importStored()).
+ * preview() writes nothing: the statement as read, whether it adds up, which lines are new and which were already
+ * imported (by their hash, Calculation\LineHash), how many new lines are dated inside a period an earlier statement of
+ * the account already covers (`overlap`: lines that look new because the format or the bank's text changed would come
+ * in twice, review I2), the gap after the account's last statement, and whether it starts before the books'
+ * switch-over date (allowed: those lines never match). handle() reads the upload again (a preview is for the eye only);
+ * then, under the bank's details row FOR UPDATE (EnsureBankAccounts::lockOne(), step 5, so two imports of one account
+ * run one after the other): the same file already imported or waiting (`file|banking.statement.duplicate_file`), new
+ * lines inside an imported period without the form's tick (`file|banking.statement.overlap_unconfirmed`); stores the
+ * file (FileStore::putSheet) and imports a statement of at most IN_REQUEST_MAX lines at once, or records a larger one,
+ * with the tick, for ImportBankStatementJob, which calls runQueued(). A Livewire upload's temporary copy is deleted once
+ * stored (kept after a refusal, so the screen can check it again).
  *
- * write() makes the statement and inserts its lines ON CONFLICT DO NOTHING on their hash (Calculation\LineHash), so an
- * overlapping statement adds only its new lines and two identical genuine lines of one day both stay. Audited
+ * The write makes the statement and inserts its new lines ON CONFLICT DO NOTHING on their hash, so an overlapping
+ * statement adds only its new lines and two identical genuine lines of one day both stay. Audited
  * `banking.statement.imported` with the counts; StatementImported is dispatched once it commits (F3a's matcher hook).
  */
 final readonly class ImportStatement
@@ -73,77 +78,86 @@ final readonly class ImportStatement
         private EnsureBankAccounts $details,
         private BooksSetup $books,
         private AuditWriter $audit,
+        private SchoolAccess $access,
     ) {}
 
     /**
-     * @param  array{opening: Money, opening_sign: BalanceSign, closing: Money, closing_sign: BalanceSign}|null  $balances
-     * @return array{statement: ParsedStatement, agrees: bool, new: int, known: int, gap: array{from: CarbonImmutable, to: CarbonImmutable}|null, before_switch_over: bool}
+     * @return array{statement: ParsedStatement, agrees: bool, mismatch_row: int|null, new: int, known: int, known_lines: list<bool>, overlap: int, gap: array{from: CarbonImmutable, to: CarbonImmutable}|null, before_switch_over: bool}
      */
-    public function preview(BankAccount $a, UploadedFile $file, ?array $balances): array
+    public function preview(BankAccount $a, UploadedFile $file, ?StatementBalances $balances): array
     {
         $this->current->require();
         AccessContext::require(BankingPermission::STATEMENT);
-        $statement = self::refusedInWords(fn (): ParsedStatement => $this->read($a, self::path($file), $this->files->sheetType($file), $balances));
-        $hashes = LineHash::all($statement->lines);
-        $known = count(StatementLines::known($a->id, $hashes));
+        $statement = $this->read($a, self::path($file), $this->files->sheetType($file), $balances);
+        $lines = new ReadLines($statement, $a);
+        $agrees = self::balances($statement)->agree($statement->lines);
+        // As handle() refuses: the closing balance first, then the first running balance off.
+        $mismatch = $agrees ? self::balances($statement)->firstMismatch($statement->lines) : null;
         $switchOver = $this->books->switchOverDate();
 
         return [
             'statement' => $statement,
-            'agrees' => self::agrees($statement),
-            'new' => count($hashes) - $known,
-            'known' => $known,
+            'agrees' => $agrees && $mismatch === null,
+            'mismatch_row' => $mismatch?->row,
+            'new' => count($lines->hashes) - count($lines->known),
+            'known' => count($lines->known),
+            'known_lines' => array_map(fn (string $hash): bool => isset($lines->known[$hash]), $lines->hashes),
+            'overlap' => $lines->overlap(),
             'gap' => self::gap($a, $statement),
             'before_switch_over' => $switchOver !== null && $statement->from->lessThan($switchOver),
         ];
     }
 
     /**
-     * @param  array{opening: Money, opening_sign: BalanceSign, closing: Money, closing_sign: BalanceSign}|null  $balances
+     * $overlapConfirmed is the form's tick "these are new lines, import them", for new lines dated inside a period an
+     * earlier statement already covers.
      */
-    public function handle(BankAccount $a, UploadedFile $file, ?array $balances): BankStatement|BankStatementImport
+    public function handle(BankAccount $a, UploadedFile $file, ?StatementBalances $balances, bool $overlapConfirmed = false): BankStatement|BankStatementImport
     {
         $this->current->require();
         $userId = AccessContext::require(BankingPermission::STATEMENT)->userId;
-        $path = self::path($file);
-        $statement = self::refusedInWords(fn (): ParsedStatement => $this->read($a, $path, $this->files->sheetType($file), $balances));
-        if (! self::agrees($statement)) {
-            throw new FieldError('file', 'banking.statement.balance_mismatch');
-        }
-        $sha = hash_file('sha256', $path) ?: throw new RuntimeException('The uploaded statement could not be read.');
+        ['mime' => $mime, 'sha256' => $sha] = $this->files->checkSheet($file);
+        $statement = $this->read($a, self::path($file), $mime, $balances);
+        self::assertAdds($statement);
 
-        $done = Transactions::run(function () use ($a, $file, $balances, $statement, $sha, $userId): BankStatement|BankStatementImport {
+        $done = Transactions::run(function () use ($a, $file, $statement, $sha, $userId, $overlapConfirmed): BankStatement|BankStatementImport {
             $bank = $this->details->lockOne($a->ledger_account_id);
             if ($bank->id !== $a->id) {
                 throw new LogicException('The bank details row is not the one the import was asked for.');
             }
-            self::refuseDuplicate($bank, $sha);
+            if (BankStatementImport::query()->where('bank_account_id', $bank->id)->where('file_sha256', $sha)->where('status', StatementImportStatus::Queued)->exists()) {
+                throw self::duplicate();
+            }
+            self::refuseImported($bank, $sha);
+            $lines = new ReadLines($statement, $bank);
+            self::refuseOverlap($lines, $overlapConfirmed);
             $stored = $this->files->putSheet($file, 'banking');
             if ($stored->sha256 !== $sha) {
                 throw new LogicException('The stored statement is not the file that was read.');
             }
 
             if (count($statement->lines) <= self::IN_REQUEST_MAX) {
-                return $this->write($bank, $stored, $statement, $userId);
+                return $this->write($bank, $stored, $statement, $lines, $userId);
             }
 
+            $balances = self::balances($statement);
             $import = BankStatementImport::query()->create([
                 'bank_account_id' => $bank->id,
                 'file_id' => $stored->id,
                 'file_sha256' => $sha,
-                'opening_balance_amount' => $balances === null ? null : $balances['opening']->abs(),
-                'opening_sign' => $balances['opening_sign'] ?? null,
-                'closing_balance_amount' => $balances === null ? null : $balances['closing']->abs(),
-                'closing_sign' => $balances['closing_sign'] ?? null,
+                // The typed balances only (a format with balance cells reads its own again).
+                'opening_balance_amount' => $bank->readsBalances() ? null : $balances->opening,
+                'opening_sign' => $bank->readsBalances() ? null : $balances->openingSign,
+                'closing_balance_amount' => $bank->readsBalances() ? null : $balances->closing,
+                'closing_sign' => $bank->readsBalances() ? null : $balances->closingSign,
                 'uploaded_by_user_id' => $userId,
                 'status' => StatementImportStatus::Queued,
+                'overlap_confirmed' => $overlapConfirmed,
             ]);
             ImportBankStatementJob::dispatch($import->id);
 
             return $import;
         });
-        // Stored now (FileStore): a Livewire upload's temporary copy of the bank's data goes. Kept after a refusal, so
-        // the screen can check it again.
         if ($file instanceof TemporaryUploadedFile) {
             $file->delete();
         }
@@ -152,14 +166,46 @@ final readonly class ImportStatement
     }
 
     /**
-     * Imports the statement $import waits with, from its stored file (ImportBankStatementJob), as $userId (whose
-     * permission the job has checked). The caller's transaction; refusals as StatementRefused or FieldError.
+     * Imports the statement waiting as $importId (ImportBankStatementJob; the caller's transaction): only one still
+     * queued; as its uploader, while they may still import statements (their access resolved afresh, so this checks
+     * the permission itself), else failed; then the stored file read back (FileStore::contents) and imported in a
+     * savepoint of its own: a refusal takes its writes back and fails the import with the reason, by row. Safe to run
+     * again: the statement is made once per stored file, its lines once per hash.
      */
-    public function importStored(BankStatementImport $import, string $userId): BankStatement
+    public function runQueued(string $importId): void
     {
-        Transactions::requireTransaction('ImportStatement::importStored');
-        $bank = BankAccount::query()->findOrFail($import->bank_account_id);
-        $bank = $this->details->lockOne($bank->ledger_account_id);
+        Transactions::requireTransaction('ImportStatement::runQueued');
+        $import = BankStatementImport::query()->whereKey($importId)->lockForUpdate()->first();
+        if ($import === null || $import->status !== StatementImportStatus::Queued) {
+            return;
+        }
+
+        $uploader = User::query()->find($import->uploaded_by_user_id);
+        if ($uploader === null || ! $this->access->resolve($uploader, $this->current->require())->can(BankingPermission::STATEMENT)) {
+            $import->fail([0 => [(string) __('banking.statement.import.not_allowed')]]);
+
+            return;
+        }
+
+        try {
+            $statement = DB::transaction(fn (): BankStatement => $this->importStored($import, $uploader->id));
+        } catch (StatementRefused $refused) {
+            $import->fail([$refused->row => [$refused->reason()]]);
+
+            return;
+        } catch (FieldError $refused) {
+            $import->fail([0 => [$refused->message()]]);
+
+            return;
+        }
+
+        $import->fill(['status' => StatementImportStatus::Imported, 'bank_statement_id' => $statement->id])->save();
+    }
+
+    /** The waiting import's statement, from its stored file, as $userId (checked by runQueued()). */
+    private function importStored(BankStatementImport $import, string $userId): BankStatement
+    {
+        $bank = $this->details->lockOne(BankAccount::query()->findOrFail($import->bank_account_id)->ledger_account_id);
         $file = StoredFile::query()->findOrFail($import->file_id);
         $already = BankStatement::query()->where('file_id', $file->id)->first();
         if ($already !== null) {
@@ -170,58 +216,42 @@ final readonly class ImportStatement
         $path = is_string($path) ? $path : throw new RuntimeException('Could not make a temporary file for the statement.');
         try {
             file_put_contents($path, $this->files->contents($file));
-            $statement = $this->read($bank, $path, $file->mime, $import->balances());
+            $statement = $this->read($bank, $path, $file->mime, $import->balances(), true);
         } finally {
             @unlink($path);
         }
-        if (! self::agrees($statement)) {
-            throw new FieldError('file', 'banking.statement.balance_mismatch');
-        }
+        self::assertAdds($statement);
+        self::refuseImported($bank, $file->sha256);
+        $lines = new ReadLines($statement, $bank);
+        self::refuseOverlap($lines, $import->overlap_confirmed);
 
-        return $this->write($bank, $file, $statement, $userId);
+        return $this->write($bank, $file, $statement, $lines, $userId);
     }
 
-    /**
-     * Makes the statement of $file for $bank (its details row, held FOR UPDATE by the caller) as $userId, and adds its
-     * new lines. The same stored file again returns its statement (a job run twice); another file with the same bytes
-     * is refused.
-     */
-    private function write(BankAccount $bank, StoredFile $file, ParsedStatement $statement, string $userId): BankStatement
+    /** Makes the statement of $file for $bank (its details row, held FOR UPDATE) as $userId, and adds its new lines. */
+    private function write(BankAccount $bank, StoredFile $file, ParsedStatement $statement, ReadLines $lines, string $userId): BankStatement
     {
-        $already = BankStatement::query()->where('file_id', $file->id)->first();
-        if ($already !== null) {
-            return $already;
-        }
-        if (BankStatement::query()->where('bank_account_id', $bank->id)->where('file_sha256', $file->sha256)->exists()) {
-            throw new FieldError('file', 'banking.statement.duplicate_file');
-        }
-        if ($statement->opening === null || $statement->openingSign === null || $statement->closing === null || $statement->closingSign === null) {
-            throw new LogicException('A statement is written with its balances.');
-        }
-
-        $hashes = LineHash::all($statement->lines);
-        $known = StatementLines::known($bank->id, $hashes);
-        $new = count($hashes) - count($known);
-
+        $balances = self::balances($statement);
+        $new = count($lines->hashes) - count($lines->known);
         $saved = BankStatement::query()->create([
             'bank_account_id' => $bank->id,
             'period_from' => $statement->from->toDateString(),
             'period_to' => $statement->to->toDateString(),
-            'opening_balance_amount' => $statement->opening,
-            'opening_sign' => $statement->openingSign,
-            'closing_balance_amount' => $statement->closing,
-            'closing_sign' => $statement->closingSign,
+            'opening_balance_amount' => $balances->opening,
+            'opening_sign' => $balances->openingSign,
+            'closing_balance_amount' => $balances->closing,
+            'closing_sign' => $balances->closingSign,
             'file_id' => $file->id,
             'file_sha256' => $file->sha256,
             'imported_by_user_id' => $userId,
             'imported_at' => now(),
-            'line_count' => count($hashes),
+            'line_count' => count($lines->hashes),
             'new_line_count' => $new,
         ]);
 
         $rows = [];
         foreach ($statement->lines as $i => $line) {
-            if (isset($known[$hashes[$i]])) {
+            if (isset($lines->known[$lines->hashes[$i]])) {
                 continue;
             }
             $rows[] = [
@@ -236,7 +266,7 @@ final readonly class ImportStatement
                 'money_out_amount' => $line->out->chhetrum,
                 'balance_amount' => $line->balance?->abs()->chhetrum,
                 'balance_sign' => $line->balance === null ? null : BalanceSign::of($line->balance)->value,
-                'line_hash' => $hashes[$i],
+                'line_hash' => $lines->hashes[$i],
             ];
         }
         if (StatementLines::insertNew($rows) !== $new) {
@@ -253,38 +283,60 @@ final readonly class ImportStatement
     }
 
     /**
-     * The statement in the file at $path as $a's format reads it, with $balances when the format reads none.
-     *
-     * @param  array{opening: Money, opening_sign: BalanceSign, closing: Money, closing_sign: BalanceSign}|null  $balances
+     * The statement in the file at $path as $a's format reads it, with $balances when the format reads none. A
+     * refusal of the reader is shown on the file field in words, with its row; $raw keeps it a StatementRefused (the
+     * job reports it by row).
      */
-    private function read(BankAccount $a, string $path, string $mime, ?array $balances): ParsedStatement
+    private function read(BankAccount $a, string $path, string $mime, ?StatementBalances $balances, bool $raw = false): ParsedStatement
     {
-        $statement = $this->parsers->get($a->parser_key)->parse($path, $mime, $a->parser_options);
-        if ($statement->hasBalances()) {
+        try {
+            $statement = $this->parsers->get($a->parser_key)->parse($path, $mime, $a->parser_options);
+        } catch (StatementRefused $refused) {
+            throw $raw ? $refused : new FieldError('file', 'banking.statement.refused', ['reason' => $refused->message()]);
+        }
+        if ($statement->balances !== null) {
             return $statement;
         }
-        if ($balances === null) {
-            throw new FieldError('opening', 'banking.statement.balances_required');
-        }
 
-        return $statement->withBalances($balances['opening'], $balances['opening_sign'], $balances['closing'], $balances['closing_sign']);
+        return $statement->withBalances($balances ?? throw new FieldError('opening', 'banking.statement.balances_required'));
     }
 
-    private static function agrees(ParsedStatement $statement): bool
+    /** The statement's balances, which read() always gives it. */
+    private static function balances(ParsedStatement $statement): StatementBalances
     {
-        if ($statement->opening === null || $statement->openingSign === null || $statement->closing === null || $statement->closingSign === null) {
-            throw new LogicException('A statement is checked with its balances.');
-        }
-
-        return StatementBalance::agrees($statement->opening, $statement->openingSign, $statement->lines, $statement->closing, $statement->closingSign);
+        return $statement->balances ?? throw new LogicException('A statement is read with its balances.');
     }
 
-    /** The same file already imported for the account, or waiting for its job. */
-    private static function refuseDuplicate(BankAccount $bank, string $sha): void
+    private static function assertAdds(ParsedStatement $statement): void
     {
-        if (BankStatement::query()->where('bank_account_id', $bank->id)->where('file_sha256', $sha)->exists()
-            || BankStatementImport::query()->where('bank_account_id', $bank->id)->where('file_sha256', $sha)->where('status', StatementImportStatus::Queued)->exists()) {
-            throw new FieldError('file', 'banking.statement.duplicate_file');
+        if (! self::balances($statement)->agree($statement->lines)) {
+            throw new FieldError('file', 'banking.statement.balance_mismatch');
+        }
+        $mismatch = self::balances($statement)->firstMismatch($statement->lines);
+        if ($mismatch !== null) {
+            throw new FieldError('file', 'banking.statement.balance_mismatch_at', ['row' => (string) $mismatch->row]);
+        }
+    }
+
+    /** The same file already imported for the account. */
+    private static function refuseImported(BankAccount $bank, string $sha): void
+    {
+        if (BankStatement::query()->where('bank_account_id', $bank->id)->where('file_sha256', $sha)->exists()) {
+            throw self::duplicate();
+        }
+    }
+
+    private static function duplicate(): FieldError
+    {
+        return new FieldError('file', 'banking.statement.duplicate_file');
+    }
+
+    /** New lines dated inside a period already imported, without the tick. */
+    private static function refuseOverlap(ReadLines $lines, bool $confirmed): void
+    {
+        $overlap = $lines->overlap();
+        if ($overlap > 0 && ! $confirmed) {
+            throw new FieldError('file', 'banking.statement.overlap_unconfirmed', ['count' => (string) $overlap]);
         }
     }
 
@@ -308,19 +360,5 @@ final readonly class ImportStatement
     private static function path(UploadedFile $file): string
     {
         return $file->getRealPath() ?: $file->getPathname();
-    }
-
-    /**
-     * $read, a parser's refusal shown on the file field in words, with its row.
-     *
-     * @param  Closure(): ParsedStatement  $read
-     */
-    private static function refusedInWords(Closure $read): ParsedStatement
-    {
-        try {
-            return $read();
-        } catch (StatementRefused $refused) {
-            throw new FieldError('file', 'banking.statement.refused', ['reason' => $refused->message()]);
-        }
     }
 }

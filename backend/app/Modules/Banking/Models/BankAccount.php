@@ -47,6 +47,18 @@ class BankAccount extends Model
     /** @var array<string, mixed> */
     protected $attributes = ['parser_key' => 'mapped', 'parser_options' => '{}'];
 
+    /** Whether a statement format is saved (the import reads with it). */
+    public function hasFormat(): bool
+    {
+        return $this->parser_options !== [];
+    }
+
+    /** Whether the saved format reads the opening and closing balances from the file (else they are typed). */
+    public function readsBalances(): bool
+    {
+        return is_array($this->parser_options['opening'] ?? null);
+    }
+
     /**
      * @return array<string, string>
      */

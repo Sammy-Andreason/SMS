@@ -1,8 +1,9 @@
 {{--
     Import a bank statement (Statements\Import): the bank account ($accounts; $noFormat with $formatUrl when its format
     is not saved yet), the file, the two balances when its format reads none ($needsBalances, $signs), Check, and once
-    checked the $preview (period, balances and whether they add up, n new and m already imported, a gap after the
-    last statement, a start before the switch-over date, the first lines) with Import.
+    checked the $preview (period, balances and whether they add up, n new and m already imported, new lines inside a
+    period already imported with the tick that confirms them, a gap after the last statement, a start before the
+    switch-over date, the first lines each new or already imported) with Import.
 --}}
 <x-ui::form-page :eyebrow="__('banking.eyebrow')" :title="__('banking.statement.import_title')" :back-url="$backUrl" :back-label="__('banking.statements.back')">
     <p class="ui-note m-0 mb-4">{{ __('banking.statement.import_intro') }}</p>
@@ -35,12 +36,20 @@
             </dl>
             @if ($preview['agrees'])
                 <p class="ui-note ui-note-good m-0" role="status">{{ __('banking.statement.agrees') }}</p>
+            @elseif ($preview['mismatchRow'] !== null)
+                <p class="ui-note ui-note-bad m-0" role="alert">{{ __('banking.statement.balance_mismatch_at', ['row' => $preview['mismatchRow']]) }}</p>
             @else
                 <p class="ui-note ui-note-bad m-0" role="alert">{{ __('banking.statement.balance_mismatch') }}</p>
             @endif
             <p class="m-0" role="status">{{ __('banking.statement.counts', ['new' => $preview['new'], 'known' => $preview['known']]) }}</p>
             @if ($preview['gap'] !== null)
                 <p class="ui-note ui-note-warn m-0">{{ __('banking.statement.gap', ['period' => $preview['gap']]) }}</p>
+            @endif
+            @if ($preview['overlap'] > 0)
+                <div class="ui-note ui-note-warn m-0 flex flex-col gap-2" role="alert">
+                    <p class="m-0">{{ trans_choice('banking.statement.overlap_warning', $preview['overlap'], ['count' => $preview['overlap']]) }}</p>
+                    <x-ui::field.toggle name="overlapConfirmed" :label="__('banking.statement.overlap_confirm')" />
+                </div>
             @endif
             @if ($preview['beforeSwitchOver'])
                 <p class="ui-note ui-note-warn m-0">{{ __('banking.statement.before_switch_over') }}</p>
