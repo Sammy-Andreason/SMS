@@ -13,8 +13,6 @@ use App\Platform\Identity\Models\User;
 use App\Platform\Money\Money;
 use App\Platform\Money\MoneyCast;
 use App\Platform\Tenancy\BelongsToSchool;
-use App\Platform\Tenancy\SchoolClock;
-use App\Platform\Ui\VoidedNote;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\UseFactory;
@@ -61,15 +59,9 @@ class PettyCashVoucher extends Model
 
     protected $table = 'petty_cash_vouchers';
 
-    /** "Voided on 16 Nov 2026 by Karma Choden: Bought twice", in the school's time zone; null while it stands. */
-    public function voidedNote(SchoolClock $clock): ?string
+    protected function voidedNoteKey(): string
     {
-        if ($this->voided_at === null) {
-            return null;
-        }
-        $this->loadMissing('voidedBy');
-
-        return (new VoidedNote($clock))->of($this->voided_at, $this->voidedBy?->display_name, $this->void_reason, 'payables.petty_cash.voided_note');
+        return 'payables.petty_cash.voided_note';
     }
 
     /** @return BelongsTo<StoredFile, $this> */

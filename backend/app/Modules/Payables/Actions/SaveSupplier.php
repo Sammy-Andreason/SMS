@@ -14,7 +14,7 @@ use App\Platform\Authorization\AccessContext;
 use App\Platform\Database\Transactions;
 use App\Platform\Http\FieldError;
 use App\Platform\Http\FieldInput;
-use App\Platform\Support\LastDigits;
+use App\Platform\Support\AccountNumberInput;
 use App\Platform\Tenancy\CurrentSchool;
 use Illuminate\Database\UniqueConstraintViolationException;
 
@@ -24,8 +24,8 @@ use Illuminate\Database\UniqueConstraintViolationException;
  *  - `name`, required, trimmed, unique in the school (`name`, `payables.supplier.name_required` / `name_taken`);
  *  - `tax_no`, `bank_name`: free text, trimmed, blank for none (`<key>`, `payables.supplier.too_long`);
  *  - `bank_account_no`: free text, trimmed (`bank_account_no`, `payables.supplier.too_long`), stored encrypted with its
- *    ending beside it in clear (`account_no_last4`, for display: Platform\Support\LastDigits, at most four characters
- *    and never more than half the number, review m3). Blank or left out keeps the number already held: the form never
+ *    ending beside it in clear (`account_no_last4`; Platform\Support\AccountNumberInput, the one rule shared with
+ *    Banking's bank details). Blank or left out keeps the number already held: the form never
  *    shows it, so an empty field means "unchanged";
  *  - `bank_account_no_clear`: true removes the number and its ending (`bank_account_no_clear`,
  *    `payables.supplier.clear_invalid` when not a yes or no); with a new number in the same save it is refused
@@ -50,9 +50,6 @@ final readonly class SaveSupplier
     /** The free text fields, each with its longest length. */
     private const array TEXT = ['tax_no' => 50, 'bank_name' => 100];
 
-    /** The longest bank account number, and how many of its last characters are kept in clear. */
-    private const int ACCOUNT_NO_MAX = 50;
-
     public function __construct(private CurrentSchool $current, private ChartAccounts $accounts) {}
 
     /**
@@ -75,20 +72,9 @@ final readonly class SaveSupplier
                 $attributes[$key] = FieldInput::text($input[$key] ?? null, new FieldError($key, 'payables.supplier.too_long', ['max' => (string) $max]), $max);
             }
         }
-        $clear = array_key_exists('bank_account_no_clear', $input)
-            && FieldInput::bool($input['bank_account_no_clear'], new FieldError('bank_account_no_clear', 'payables.supplier.clear_invalid'));
-        $number = FieldInput::text($input['bank_account_no'] ?? null, new FieldError('bank_account_no', 'payables.supplier.too_long', ['max' => (string) self::ACCOUNT_NO_MAX]), self::ACCOUNT_NO_MAX);
-        // Remove and a new number in one save is two answers to one question: refused, nothing dropped silently.
-        if ($clear && $number !== null) {
-            throw new FieldError('bank_account_no', 'payables.supplier.clear_with_number');
-        }
-        if ($clear) {
-            $attributes['bank_account_no'] = null;
-            $attributes['account_no_last4'] = null;
-        } elseif ($number !== null) {
-            $attributes['bank_account_no'] = $number;
-            $attributes['account_no_last4'] = LastDigits::of($number);
-        }
+        $attributes += AccountNumberInput::attributes($input, 'bank_account_no', 'bank_account_no_clear', 'bank_account_no', 'account_no_last4',
+            new FieldError('bank_account_no', 'payables.supplier.too_long', ['max' => (string) AccountNumberInput::MAX]),
+            new FieldError('bank_account_no_clear', 'payables.supplier.clear_invalid'), new FieldError('bank_account_no', 'payables.supplier.clear_with_number'));
         if ($has('phone')) {
             $attributes['phone'] = FieldInput::phoneWithLandline($input['phone'] ?? null, new FieldError('phone', 'payables.supplier.phone_invalid'));
         }

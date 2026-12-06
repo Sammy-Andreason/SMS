@@ -13,8 +13,6 @@ use App\Platform\Identity\Models\User;
 use App\Platform\Money\Money;
 use App\Platform\Money\MoneyCast;
 use App\Platform\Tenancy\BelongsToSchool;
-use App\Platform\Tenancy\SchoolClock;
-use App\Platform\Ui\VoidedNote;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\UseFactory;
@@ -89,14 +87,9 @@ class FeePayment extends Model
         return $this->method === PaymentMethod::Opening;
     }
 
-    public function voidedNote(SchoolClock $clock): ?string
+    protected function voidedNoteKey(): string
     {
-        if ($this->voided_at === null) {
-            return null;
-        }
-        $this->loadMissing('voidedBy');
-
-        return (new VoidedNote($clock))->of($this->voided_at, $this->voidedBy?->display_name, $this->void_reason, 'fees.payment.voided_note');
+        return 'fees.payment.voided_note';
     }
 
     /** @return BelongsTo<User, $this> */

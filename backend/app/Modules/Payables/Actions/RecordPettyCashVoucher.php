@@ -24,7 +24,6 @@ use App\Platform\Money\Money;
 use App\Platform\Numbering\Numbering;
 use App\Platform\Settings\Settings;
 use App\Platform\Tenancy\CurrentSchool;
-use App\Platform\Tenancy\SchoolClock;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\UploadedFile;
 
@@ -73,7 +72,6 @@ final readonly class RecordPettyCashVoucher
 
     public function __construct(
         private CurrentSchool $current,
-        private SchoolClock $clock,
         private BooksSetup $books,
         private MoneyAccounts $accounts,
         private ChartAccounts $chart,
@@ -112,14 +110,8 @@ final readonly class RecordPettyCashVoucher
         if (! $this->chart->lockPostable($in->expenseAccountId, AccountFilter::purchase())) {
             throw new FieldError('expense_account_id', 'payables.petty_cash.expense_invalid');
         }
+        $this->books->assertEntryDay($in->spentOn, new FieldError('spent_on', 'payables.petty_cash.date_future'), new FieldError('spent_on', 'payables.petty_cash.before_switch_over'));
         $day = $in->spentOn->toDateString();
-        if ($day > $this->clock->today()->toDateString()) {
-            throw new FieldError('spent_on', 'payables.petty_cash.date_future');
-        }
-        $switchOver = $this->books->switchOverDate() ?? throw new FieldError('form', 'ledger.books.not_set_up');
-        if ($day < $switchOver->toDateString()) {
-            throw new FieldError('spent_on', 'payables.petty_cash.before_switch_over');
-        }
         // The spent date, or today's when its month is closed and the accountant asked (design 5.4), its month locked
         // open (step 6) before the voucher number (step 7).
         [$entryDate, $year] = $this->periods->lockOpenOrToday($in->spentOn, $in->postToday, 'spent_on', self::PERIOD_CLOSED, self::PERIOD_MISSING);

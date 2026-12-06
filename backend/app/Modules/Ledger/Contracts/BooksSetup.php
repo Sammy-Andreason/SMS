@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Ledger\Contracts;
 
+use App\Platform\Http\FieldError;
 use Carbon\CarbonImmutable;
 
 /**
@@ -20,4 +21,13 @@ interface BooksSetup
      * check "not before the switch-over date" (D19) cannot pass for a school that has not finished setup.
      */
     public function switchOverDate(): ?CarbonImmutable;
+
+    /**
+     * The one check of the day a money document is dated (a petty cash voucher, a transfer, a bank adjustment): refused
+     * with $future when it is after the school's today, with $beforeSwitchOver when it is before the switch-over date;
+     * books not set up is the ledger's own refusal (`form`, `ledger.books.not_set_up`).
+     *
+     * @throws FieldError
+     */
+    public function assertEntryDay(CarbonImmutable $day, FieldError $future, FieldError $beforeSwitchOver): void;
 }

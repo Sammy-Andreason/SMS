@@ -10,7 +10,7 @@ use App\Platform\Authorization\AccessContext;
 use App\Platform\Database\Transactions;
 use App\Platform\Http\FieldError;
 use App\Platform\Http\FieldInput;
-use App\Platform\Support\LastDigits;
+use App\Platform\Support\AccountNumberInput;
 use App\Platform\Tenancy\CurrentSchool;
 
 /**
@@ -20,7 +20,7 @@ use App\Platform\Tenancy\CurrentSchool;
  *    `banking.account.too_long`);
  *  - `branch`: free text, trimmed, blank for none (`branch`, `banking.account.too_long`);
  *  - `account_no`: free text, trimmed (`account_no`, `banking.account.too_long`), stored encrypted with its ending
- *    beside it in clear (`account_no_last4`: Platform\Support\LastDigits). Blank or left out keeps the number held: the
+ *    beside it in clear (`account_no_last4`; Platform\Support\AccountNumberInput, the one rule shared with suppliers). Blank or left out keeps the number held: the
  *    form never shows it, so an empty field means "unchanged";
  *  - `account_no_clear`: true removes the number and its ending (`account_no_clear`, `banking.account.clear_invalid`
  *    when not a yes or no); with a new number in the same save it is refused (`account_no`,
@@ -33,8 +33,6 @@ final readonly class SaveBankAccount
     private const array TEXT = ['branch' => 100];
 
     private const int NAME_MAX = 100;
-
-    private const int ACCOUNT_NO_MAX = 50;
 
     public function __construct(private CurrentSchool $current) {}
 
@@ -56,20 +54,9 @@ final readonly class SaveBankAccount
                 $attributes[$key] = FieldInput::text($input[$key], new FieldError($key, 'banking.account.too_long', ['max' => (string) $max]), $max);
             }
         }
-        $clear = array_key_exists('account_no_clear', $input)
-            && FieldInput::bool($input['account_no_clear'], new FieldError('account_no_clear', 'banking.account.clear_invalid'));
-        $number = FieldInput::text($input['account_no'] ?? null, new FieldError('account_no', 'banking.account.too_long', ['max' => (string) self::ACCOUNT_NO_MAX]), self::ACCOUNT_NO_MAX);
-        // Remove and a new number in one save is two answers to one question: refused, nothing dropped silently.
-        if ($clear && $number !== null) {
-            throw new FieldError('account_no', 'banking.account.clear_with_number');
-        }
-        if ($clear) {
-            $attributes['account_no'] = null;
-            $attributes['account_no_last4'] = null;
-        } elseif ($number !== null) {
-            $attributes['account_no'] = $number;
-            $attributes['account_no_last4'] = LastDigits::of($number);
-        }
+        $attributes += AccountNumberInput::attributes($input, 'account_no', 'account_no_clear', 'account_no', 'account_no_last4',
+            new FieldError('account_no', 'banking.account.too_long', ['max' => (string) AccountNumberInput::MAX]),
+            new FieldError('account_no_clear', 'banking.account.clear_invalid'), new FieldError('account_no', 'banking.account.clear_with_number'));
 
         return Transactions::run(function () use ($account, $attributes): BankAccount {
             $locked = BankAccount::query()->whereKey($account->id)->lockForUpdate()->firstOrFail();
