@@ -38,12 +38,16 @@ final readonly class FileStore
     /** @var array<array-key, mixed> MIME => extension: what an upload may be (files.allowed) */
     private array $uploadTypes;
 
+    /** @var array<array-key, mixed> MIME => extension: what an uploaded spreadsheet may be (files.sheets) */
+    private array $sheetTypes;
+
     /** @var array<array-key, mixed> MIME => extension: what a generated document may be (the upload types and files.generated) */
     private array $generatedTypes;
 
     public function __construct(private CurrentSchool $school, private SchoolClock $clock, private ImageReencoder $images)
     {
         $this->uploadTypes = config()->array('files.allowed');
+        $this->sheetTypes = config()->array('files.sheets');
         $this->generatedTypes = [...$this->uploadTypes, ...config()->array('files.generated')];
     }
 
@@ -54,6 +58,48 @@ final readonly class FileStore
      * @throws UploadRefused over files.max_upload_bytes, not an allowed type, or an image that cannot be read
      */
     public function putUpload(UploadedFile $file, string $module): StoredFile
+    {
+        [$bytes, $mime] = $this->checkedUpload($file, $this->uploadTypes);
+
+        if (ImageReencoder::handles($mime)) {
+            $bytes = $this->images->reencode($bytes, $mime);
+        }
+
+        return $this->store($bytes, $module, $mime, $file->getClientOriginalName(), Auth::id(), $this->uploadTypes);
+    }
+
+    /**
+     * Stores an uploaded spreadsheet (a bank statement, Banking F2): CSV text or an .xlsx workbook, as sniffed from its
+     * bytes (config files.sheets), stored byte for byte. Kept apart from putUpload() so a photo field never takes a
+     * spreadsheet. Its reader is the caller's to choose (sheetType()); the bytes are never run, only read as data.
+     *
+     * @throws UploadRefused over files.max_upload_bytes or not a sheet type
+     */
+    public function putSheet(UploadedFile $file, string $module): StoredFile
+    {
+        [$bytes, $mime] = $this->checkedUpload($file, $this->sheetTypes);
+
+        return $this->store($bytes, $module, $mime, $file->getClientOriginalName(), Auth::id(), $this->sheetTypes);
+    }
+
+    /**
+     * The type of an uploaded spreadsheet as putSheet() would sniff it from its bytes (CSV text or the .xlsx type,
+     * XlsxBytes::MIME), without storing it: for a reader that reads the upload before it is stored (a preview).
+     *
+     * @throws UploadRefused over files.max_upload_bytes or not a sheet type
+     */
+    public function sheetType(UploadedFile $file): string
+    {
+        return $this->checkedUpload($file, $this->sheetTypes)[1];
+    }
+
+    /**
+     * The upload's bytes and its type sniffed from them, which must be one of $types.
+     *
+     * @param  array<array-key, mixed>  $types
+     * @return array{string, string}
+     */
+    private function checkedUpload(UploadedFile $file, array $types): array
     {
         // The bytes decide, not the size the upload reports: one byte past the limit is enough to refuse it.
         $max = max(0, config()->integer('files.max_upload_bytes'));
@@ -66,15 +112,11 @@ final readonly class FileStore
         }
 
         $mime = $bytes === '' ? null : (new finfo(FILEINFO_MIME_TYPE))->buffer($bytes);
-        if (! is_string($mime) || ! isset($this->uploadTypes[$mime])) {
+        if (! is_string($mime) || ! isset($types[$mime])) {
             throw new UploadRefused('files.type_not_allowed');
         }
 
-        if (ImageReencoder::handles($mime)) {
-            $bytes = $this->images->reencode($bytes, $mime);
-        }
-
-        return $this->store($bytes, $module, $mime, $file->getClientOriginalName(), Auth::id(), $this->uploadTypes);
+        return [$bytes, $mime];
     }
 
     /**

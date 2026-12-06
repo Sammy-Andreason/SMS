@@ -28,6 +28,16 @@ return [
         'application/pdf' => 'pdf',
     ],
 
+    // The types an uploaded spreadsheet may be (FileStore::putSheet: a bank statement), as sniffed from its bytes: MIME
+    // => the extension it is stored with. Plain CSV text often sniffs as text/plain. Kept apart from `allowed` so a
+    // photo field never takes a spreadsheet; the reader that opens one refuses what it cannot read.
+    'sheets' => [
+        'text/csv' => 'csv',
+        'text/plain' => 'csv',
+        'application/csv' => 'csv',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' => 'xlsx',
+    ],
+
     // The types a document the system made may be (FileStore::putGenerated), beside the upload types: MIME => the
     // extension it is stored with. Kept apart so a person can never upload one (a spreadsheet export, say).
     'generated' => [
