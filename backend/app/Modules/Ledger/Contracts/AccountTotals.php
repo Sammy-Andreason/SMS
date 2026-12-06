@@ -45,8 +45,9 @@ interface AccountTotals
      * the journals' entry dates, in one read, by account id; an account with no such debit reads nothing. With
      * $sourceTypes, only the debits of journals of those source types (`fees.payment`: what the fee payments and their
      * voids put there, review I2), so a module ties to its own journals and prints the rest apart; an empty list reads
-     * nothing. Ids that are no uuid, or no account of the school, are left out (Payables' expenses by account ties every
-     * account it prints at once, E5 review m4).
+     * nothing. Ids that are no uuid are left out; any other id reads nothing when it has no such debit, an id of no
+     * account of the school included (debits() refused that one; it is the one difference this read made, phase E
+     * review I5). Payables' expenses by account ties every account it prints at once (E5 review m4).
      *
      * @param  list<string>  $accountIds
      * @param  list<string>|null  $sourceTypes
