@@ -94,6 +94,11 @@ class Import extends Component
             return app(ImportStatement::class)->handle($account, $file, $this->balances($account));
         }, fields: self::FIELDS);
 
+        if ($done !== null) {
+            // Stored now (FileStore): Livewire's temporary copy of the bank's data goes.
+            $this->file?->delete();
+            $this->file = null;
+        }
         if ($done instanceof BankStatement) {
             session()->flash('status', __('banking.statement.imported', ['new' => $done->new_line_count, 'known' => $done->knownLineCount()]));
             $this->redirectRoute('banking.statements.show', ['school' => app(CurrentSchool::class)->require(), 'statement' => $done->id]);

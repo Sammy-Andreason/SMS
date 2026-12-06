@@ -236,7 +236,7 @@ final readonly class ImportStatement
         }
 
         $this->audit->record(self::AUDIT, $saved, after: [
-            'bank_account_id' => $bank->id, 'period_from' => $saved->period_from->toDateString(), 'period_to' => $saved->period_to->toDateString(),
+            'bank_account_id' => $bank->id, 'imported_by_user_id' => $userId, 'period_from' => $saved->period_from->toDateString(), 'period_to' => $saved->period_to->toDateString(),
             'line_count' => $saved->line_count, 'new_line_count' => $new, 'known_line_count' => $saved->line_count - $new, 'file_id' => $file->id,
         ]);
         StatementImported::dispatch($saved);

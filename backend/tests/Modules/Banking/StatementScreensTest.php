@@ -13,6 +13,7 @@ use App\Modules\Banking\Models\BankStatement;
 use App\Modules\Banking\Models\BankStatementImport;
 use App\Modules\Banking\Models\BankStatementLine;
 use App\Platform\Authorization\Role;
+use App\Platform\Files\FileStore;
 use App\Platform\Files\Models\StoredFile;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Queue;
@@ -220,4 +221,30 @@ it('refuses another account id on the import form', function (): void {
     Livewire::withQueryParams(['account' => (string) Str::uuid7()])->test(Import::class)
         ->set('file', BankStatements::fixture('plain.csv'))->call('check')->assertHasErrors('account');
     expect(BankStatement::query()->count())->toBe(0);
+});
+
+it('opens a stored CSV and Excel statement through the signed link, as an attachment', function (): void {
+    [$a, $accountant] = Banking::books();
+    BankStatements::format();
+    $csv = BankStatements::import(BankStatements::fixture('plain.csv'));
+    $xlsx = BankStatements::import(BankStatements::fixture('plain.xlsx'));
+    assert($csv instanceof BankStatement && $xlsx instanceof BankStatement);
+    $links = [];
+    foreach ([$csv, $xlsx] as $statement) {
+        $redirect = Livewire::test(Show::class, ['statement' => $statement])->call('openStatementFile');
+        $links[] = app(FileStore::class)->temporaryUrl($statement->file()->firstOrFail());
+        $redirect->assertRedirectContains('/files/'.$statement->file_id);
+    }
+    ActsInSchool::none();
+
+    $first = http()->actingAs($accountant)->get($links[0]);
+    $first->assertOk();
+    expect($first->headers->get('Content-Type'))->toStartWith('text/')
+        ->and($first->headers->get('Content-Disposition'))->toStartWith('attachment')
+        ->and($first->headers->get('X-Content-Type-Options'))->toBe('nosniff')
+        ->and($first->streamedContent())->toBe(file_get_contents(base_path('tests/Fixtures/statements/plain.csv')));
+    $second = http()->actingAs($accountant)->get($links[1]);
+    $second->assertOk();
+    expect($second->headers->get('Content-Type'))->toBe('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+        ->and($second->streamedContent())->toBe(file_get_contents(base_path('tests/Fixtures/statements/plain.xlsx')));
 });

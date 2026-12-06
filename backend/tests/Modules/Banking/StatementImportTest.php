@@ -12,7 +12,9 @@ use App\Modules\Banking\Models\BankStatementImport;
 use App\Modules\Banking\Models\BankStatementLine;
 use App\Modules\Banking\StatementImportStatus;
 use App\Modules\Fees\Calculation\BankRefKey;
+use App\Platform\Audit\AuditVia;
 use App\Platform\Audit\Models\AuditEvent;
+use App\Platform\Authorization\AccessContext;
 use App\Platform\Authorization\Role;
 use App\Platform\Authorization\SchoolAccess;
 use App\Platform\Files\FileStore;
@@ -24,6 +26,8 @@ use App\Platform\Tenancy\CurrentSchool;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Queue;
@@ -484,3 +488,61 @@ it("Fees' bank reference keys are unchanged now that they come from ReferenceKey
     ['--', ''],
     ['', ''],
 ]);
+
+it('the job runs from a worker with nobody signed in, as the person who imported, and the audit names them', function (): void {
+    [$school, $accountant] = Banking::books();
+    BankStatements::format(BankStatements::plainFormat());
+    config(['queue.default' => 'database']);
+    $import = BankStatements::import(BankStatements::upload(BankStatements::csv(array_fill(0, 501, ['02/11/2026', 'Fee deposit', '', '', '1.00']))), BankStatements::balances(0, 501));
+    assert($import instanceof BankStatementImport);
+
+    Auth::guard('web')->forgetUser();
+    app()->forgetInstance(AccessContext::class);
+    app(CurrentSchool::class)->clear();
+    expect(Artisan::call('queue:work', ['connection' => 'database', '--queue' => 'imports', '--once' => true, '--tries' => 1]))->toBe(0);
+
+    app(CurrentSchool::class)->set($school);
+    $statement = BankStatement::query()->sole();
+    $audit = AuditEvent::query()->where('action', ImportStatement::AUDIT)->sole();
+    expect($import->refresh()->status)->toBe(StatementImportStatus::Imported)
+        ->and($statement->imported_by_user_id)->toBe($accountant->id)
+        ->and($statement->line_count)->toBe(501)
+        ->and($audit->after['imported_by_user_id'] ?? null)->toBe($accountant->id)
+        ->and($audit->via)->toBe(AuditVia::Job);
+});
+
+it('the job refuses to import for someone who may no longer import statements', function (): void {
+    [$school] = Banking::books();
+    BankStatements::format(BankStatements::plainFormat());
+    Queue::fake();
+    $import = BankStatements::import(BankStatements::upload(BankStatements::csv(array_fill(0, 501, ['02/11/2026', 'Fee deposit', '', '', '1.00']))), BankStatements::balances(0, 501));
+    assert($import instanceof BankStatementImport);
+    // Uploaded, as far as the job can tell, by a principal (who may not import).
+    $import->forceFill(['uploaded_by_user_id' => ActsInSchool::userWithRole($school, Role::Principal)->id])->save();
+
+    (new ImportBankStatementJob($import->id))->handle(app(ImportStatement::class), app(SchoolAccess::class), app(CurrentSchool::class));
+    expect($import->refresh()->status)->toBe(StatementImportStatus::Failed)
+        ->and($import->errors)->toBe([0 => ['The person who uploaded it may no longer import statements.']])
+        ->and(BankStatement::query()->count())->toBe(0);
+});
+
+it('reads a text cell that begins with = as text in a workbook with no formula', function (): void {
+    Banking::books();
+    BankStatements::format();
+    // openspout writes "=..." as a formula, so the text is written as XNOTE and turned into =NOTE in the sheet XML.
+    $path = tempnam(sys_get_temp_dir(), 'text-').'.xlsx';
+    $writer = new Writer;
+    $writer->openToFile($path);
+    foreach ([['Opening balance', 100], ['Closing balance', 150], ['Txn Date', 'Description', 'Reference', 'Withdrawal', 'Deposit', 'Balance'], ['02/11/2026', 'XNOTE from the bank', null, null, 50, 150]] as $row) {
+        $writer->addRow(Row::fromValues($row));
+    }
+    $writer->close();
+    $zip = new ZipArchive;
+    $zip->open($path);
+    $zip->addFromString('xl/worksheets/sheet1.xml', str_replace('XNOTE', '=NOTE', (string) $zip->getFromName('xl/worksheets/sheet1.xml')));
+    $zip->close();
+
+    BankStatements::import(BankStatements::upload((string) file_get_contents($path), 'text.xlsx'));
+    expect(BankStatementLine::query()->sole()->description)->toBe('=NOTE from the bank');
+    @unlink($path);
+});

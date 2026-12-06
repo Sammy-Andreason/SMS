@@ -100,7 +100,7 @@ final class XlsxCells
                         continue;
                     }
                     $formulas = true;
-                    if (preg_match('#<(?:\w+:)?v[\s>]#', $cell[2]) !== 1) {
+                    if (preg_match('#<(?:\w+:)?v[\s/>]#', $cell[2]) !== 1) {
                         return ['formulas' => true, 'unsaved' => preg_match('#\br="([A-Z]+\d+)"#', $cell[1], $ref) === 1 ? $ref[1] : 'A1'];
                     }
                 }

@@ -321,3 +321,23 @@ it('reads the memory limit from php.ini in its forms', function (string $ini, in
     'kilobytes' => ['512k', 512 * 1024],
     'bytes' => ['134217728', 134_217_728],
 ]);
+
+it('keeps spreadsheets and photos apart: a photo field refuses a sheet, a sheet field refuses a photo or a PDF', function (): void {
+    ActsInSchool::as(School::factory()->create());
+    $csv = "Txn Date,Description\n02/11/2026,Fee deposit\n";
+    $xlsx = (string) file_get_contents(base_path('tests/Fixtures/statements/plain.xlsx'));
+
+    foreach ([['statement.csv', $csv], ['statement.xlsx', $xlsx]] as [$name, $bytes]) {
+        expect(fn () => app(FileStore::class)->putUpload(upload($name, $bytes), 'banking'))->toThrow(UploadRefused::class, 'files.type_not_allowed');
+    }
+    foreach ([['bill.pdf', Pdf::bytes('bill')], ['photo.jpg', jpegWithComment('x')]] as [$name, $bytes]) {
+        expect(fn () => app(FileStore::class)->putSheet(upload($name, $bytes), 'banking'))->toThrow(UploadRefused::class, 'files.type_not_allowed')
+            ->and(fn () => app(FileStore::class)->sheetType(upload($name, $bytes)))->toThrow(UploadRefused::class, 'files.type_not_allowed');
+    }
+
+    $stored = app(FileStore::class)->putSheet(upload('statement.csv', $csv), 'banking');
+    expect(app(FileStore::class)->sheetType(upload('s.xlsx', $xlsx)))->toBe('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+        ->and($stored->path)->toEndWith('.csv')
+        ->and(app(FileStore::class)->contents($stored))->toBe($csv)
+        ->and($stored->sha256)->toBe(hash('sha256', $csv));
+});
