@@ -13,11 +13,11 @@ use App\Modules\Payables\PayablesPermission;
 use App\Modules\Payables\Queries\BillReads;
 use App\Modules\Payables\Support\PaymentAccounts;
 use App\Platform\Database\ScrubbedFailure;
-use App\Platform\Files\FileStore;
 use App\Platform\Tenancy\CurrentSchool;
-use App\Platform\Ui\Forms\AsksToConfirm;
 use App\Platform\Ui\Forms\HandlesFieldErrors;
+use App\Platform\Ui\Forms\OpensFiles;
 use App\Platform\Ui\Forms\RequiresPermission;
+use App\Platform\Ui\Forms\VoidsFromDialog;
 use App\Platform\Ui\RouteAccess;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Contracts\View\View;
@@ -40,7 +40,7 @@ use Throwable;
 #[Layout('ui::layouts.school')]
 class Show extends Component
 {
-    use AsksToConfirm, HandlesFieldErrors, RequiresPermission;
+    use HandlesFieldErrors, OpensFiles, RequiresPermission, VoidsFromDialog;
 
     /** The session key naming the payment just recorded on the pay screen, whose voucher the page opens once to print. */
     public const string JUST_PAID = 'payables.payment.just_paid';
@@ -93,34 +93,34 @@ class Show extends Component
         if ($file === null) {
             abort(404);
         }
-        $this->redirect(app(FileStore::class)->temporaryUrl($file));
+        $this->openFile($file);
 
         return null;
     }
 
-    /** Opens the Void dialog, for one who may void the payment now. */
-    public function askVoid(): void
+    protected function requireVoidPage(): void
     {
         $this->requirePermission(PayablesPermission::REPORT_VIEW);
-        abort_unless(app(VoidBillPayment::class)->allows($this->payment()), 403);
-        $this->ask('void');
     }
 
-    /** The dialog's confirm: voids the payment (VoidBillPayment, which checks who may again) with the reason typed. */
-    public function void(): void
+    /** Void is opened by one who may void the payment now. */
+    protected function mayAskVoid(): bool
     {
-        $this->requirePermission(PayablesPermission::REPORT_VIEW);
-        if ($this->asked('void') === null) {
-            return;
-        }
+        return app(VoidBillPayment::class)->allows($this->payment());
+    }
 
-        $voided = $this->handleFieldErrors(fn (): BillPayment => app(VoidBillPayment::class)->handle($this->payment(), $this->reason), fields: ['payment' => 'formError']);
-        if ($voided !== null) {
-            $this->stopAsking();
-            session()->flash('status', __('payables.payments.voided', ['voucher' => $voided->voucher_no]));
-        } elseif ($this->refusedField !== 'reason') {
-            $this->closeKeepingErrors();
-        }
+    /** Voids the payment (VoidBillPayment, which checks who may again) with the reason typed. */
+    protected function voidWith(string $reason): string
+    {
+        $voided = app(VoidBillPayment::class)->handle($this->payment(), $reason);
+
+        return (string) __('payables.payments.voided', ['voucher' => $voided->voucher_no]);
+    }
+
+    /** @return array<string, string> */
+    protected function voidFields(): array
+    {
+        return ['payment' => 'formError'];
     }
 
     public function render(): View

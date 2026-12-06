@@ -9,12 +9,12 @@ use App\Modules\Payables\Models\PettyCashVoucher;
 use App\Modules\Payables\PayablesPermission;
 use App\Modules\Payables\Queries\PettyCashReads;
 use App\Modules\Payables\Support\SupplierAccounts;
-use App\Platform\Files\FileStore;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
-use App\Platform\Ui\Forms\AsksToConfirm;
 use App\Platform\Ui\Forms\HandlesFieldErrors;
+use App\Platform\Ui\Forms\OpensFiles;
 use App\Platform\Ui\Forms\RequiresPermission;
+use App\Platform\Ui\Forms\VoidsFromDialog;
 use App\Platform\Ui\RouteAccess;
 use Illuminate\Contracts\View\View;
 use Livewire\Attributes\Layout;
@@ -32,7 +32,7 @@ use Livewire\Component;
 #[Layout('ui::layouts.school')]
 class Show extends Component
 {
-    use AsksToConfirm, HandlesFieldErrors, RequiresPermission;
+    use HandlesFieldErrors, OpensFiles, RequiresPermission, VoidsFromDialog;
 
     #[Locked]
     public string $voucherId = '';
@@ -49,32 +49,32 @@ class Show extends Component
         abort_unless($this->mayOpenReceipt(), 403);
         $receipt = $this->voucher()->receipt ?? abort(404);
 
-        $this->redirect(app(FileStore::class)->temporaryUrl($receipt));
+        $this->openFile($receipt);
     }
 
-    /** Opens the Void dialog, for one who may void the voucher now. */
-    public function askVoid(): void
+    protected function requireVoidPage(): void
     {
         $this->requirePermission(PayablesPermission::REPORT_VIEW);
-        abort_unless(app(VoidPettyCashVoucher::class)->allows($this->voucher()), 403);
-        $this->ask('void');
     }
 
-    /** The dialog's confirm: voids the voucher (VoidPettyCashVoucher, which checks who may again) with the reason typed. */
-    public function void(): void
+    /** Void is opened by one who may void the voucher now. */
+    protected function mayAskVoid(): bool
     {
-        $this->requirePermission(PayablesPermission::REPORT_VIEW);
-        if ($this->asked('void') === null) {
-            return;
-        }
+        return app(VoidPettyCashVoucher::class)->allows($this->voucher());
+    }
 
-        $voided = $this->handleFieldErrors(fn (): PettyCashVoucher => app(VoidPettyCashVoucher::class)->handle($this->voucher(), $this->reason), fields: ['voucher' => 'formError']);
-        if ($voided !== null) {
-            $this->stopAsking();
-            session()->flash('status', __('payables.petty_cash.voided', ['voucher' => $voided->voucher_no]));
-        } elseif ($this->refusedField !== 'reason') {
-            $this->closeKeepingErrors();
-        }
+    /** Voids the voucher (VoidPettyCashVoucher, which checks who may again) with the reason typed. */
+    protected function voidWith(string $reason): string
+    {
+        $voided = app(VoidPettyCashVoucher::class)->handle($this->voucher(), $reason);
+
+        return (string) __('payables.petty_cash.voided', ['voucher' => $voided->voucher_no]);
+    }
+
+    /** @return array<string, string> */
+    protected function voidFields(): array
+    {
+        return ['voucher' => 'formError'];
     }
 
     public function render(): View

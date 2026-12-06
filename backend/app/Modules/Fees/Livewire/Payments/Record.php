@@ -28,6 +28,7 @@ use App\Platform\Money\Money;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
 use App\Platform\Ui\Forms\HandlesFieldErrors;
+use App\Platform\Ui\Forms\OffersPostOnToday;
 use App\Platform\Ui\Forms\RequiresPermission;
 use App\Platform\Ui\Table\Column;
 use Carbon\CarbonImmutable;
@@ -62,7 +63,7 @@ use Livewire\Component;
 #[Layout('ui::layouts.school')]
 class Record extends Component
 {
-    use HandlesFieldErrors, RequiresPermission;
+    use HandlesFieldErrors, OffersPostOnToday, RequiresPermission;
 
     /** The payment's id, made when the form opens and again after each save (design 5.3). */
     #[Locked]
@@ -101,12 +102,6 @@ class Record extends Component
     /** @var array<string, bool> the students whose allocation the clerk changed */
     #[Locked]
     public array $splitEdited = [];
-
-    public bool $postOnToday = false;
-
-    /** Set once a save is refused for a closed month: then "post on today's date instead" is offered (D19). */
-    #[Locked]
-    public bool $offerPostOnToday = false;
 
     /** @var list<string> the duplicate check's warnings for the journal number, which refuse nothing */
     #[Locked]
@@ -318,7 +313,7 @@ class Record extends Component
 
         if ($payment === null) {
             // Only a closed month the bank's date is in is answered by posting on today's date (D19, C7b).
-            $this->offerPostOnToday = $this->offerPostOnToday || $this->refusedKey === RecordPayment::PERIOD_CLOSED;
+            $this->offerPostOnTodayAfter(RecordPayment::PERIOD_CLOSED);
 
             return;
         }
@@ -381,12 +376,6 @@ class Record extends Component
     private function clearAllocation(): void
     {
         $this->reset('amount', 'shares', 'split', 'splitEdited', 'amountTyped');
-    }
-
-    /** "Post on today's date instead", not offered (D19). */
-    private function clearPostOnToday(): void
-    {
-        $this->reset('postOnToday', 'offerPostOnToday');
     }
 
     /**

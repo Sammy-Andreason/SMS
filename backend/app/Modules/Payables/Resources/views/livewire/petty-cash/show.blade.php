@@ -54,8 +54,6 @@
             </div>
         @endif
 
-        @if ($asking === 'void')
-            <x-ui::confirm-dialog :message="$voidConfirm" :reason="true" :danger="true" confirm="void" cancel="stopAsking" :confirm-label="__('payables.petty_cash.void')" />
-        @endif
+        <x-ui::void-dialog :asking="$asking" :message="$voidConfirm" :label="__('payables.petty_cash.void')" />
     </div>
 </x-ui::form-page>

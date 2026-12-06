@@ -13,12 +13,12 @@ use App\Modules\Payables\Models\BillLine;
 use App\Modules\Payables\PayablesPermission;
 use App\Modules\Payables\Queries\BillReads;
 use App\Modules\Payables\Support\SupplierAccounts;
-use App\Platform\Files\FileStore;
 use App\Platform\Identity\Models\User;
 use App\Platform\Tenancy\CurrentSchool;
-use App\Platform\Ui\Forms\AsksToConfirm;
 use App\Platform\Ui\Forms\HandlesFieldErrors;
+use App\Platform\Ui\Forms\OpensFiles;
 use App\Platform\Ui\Forms\RequiresPermission;
+use App\Platform\Ui\Forms\VoidsFromDialog;
 use App\Platform\Ui\RouteAccess;
 use Illuminate\Contracts\View\View;
 use Livewire\Attributes\Layout;
@@ -38,7 +38,7 @@ use Livewire\Component;
 #[Layout('ui::layouts.school')]
 class Show extends Component
 {
-    use AsksToConfirm, HandlesFieldErrors, RequiresPermission;
+    use HandlesFieldErrors, OpensFiles, RequiresPermission, VoidsFromDialog;
 
     #[Locked]
     public string $billId = '';
@@ -55,7 +55,7 @@ class Show extends Component
         abort_unless($this->may(PayablesPermission::BILL_MANAGE) || $this->may(PayablesPermission::BILL_APPROVE), 403);
         $photo = $this->bill()->photo ?? abort(404);
 
-        $this->redirect(app(FileStore::class)->temporaryUrl($photo));
+        $this->openFile($photo);
     }
 
     /** Submits a draft (approved at once at or below the limit, else sent to the principal). */
@@ -82,29 +82,23 @@ class Show extends Component
         }
     }
 
-    /** Opens the Void dialog, for one who may void the bill as it stands. */
-    public function askVoid(): void
+    protected function requireVoidPage(): void
     {
         $this->requirePermission(PayablesPermission::REPORT_VIEW);
-        abort_unless(app(VoidBill::class)->allows($this->bill()), 403);
-        $this->ask('void');
     }
 
-    /** The dialog's confirm: voids the bill (VoidBill, which checks who may again) with the reason typed. */
-    public function void(): void
+    /** Void is opened by one who may void the bill as it stands. */
+    protected function mayAskVoid(): bool
     {
-        $this->requirePermission(PayablesPermission::REPORT_VIEW);
-        if ($this->asked('void') === null) {
-            return;
-        }
+        return app(VoidBill::class)->allows($this->bill());
+    }
 
-        $voided = $this->handleFieldErrors(fn (): Bill => app(VoidBill::class)->handle($this->bill(), $this->reason));
-        if ($voided !== null) {
-            $this->stopAsking();
-            session()->flash('status', __('payables.bills.voided'));
-        } elseif ($this->refusedField !== 'reason') {
-            $this->closeKeepingErrors();
-        }
+    /** Voids the bill (VoidBill, which checks who may again) with the reason typed. */
+    protected function voidWith(string $reason): string
+    {
+        app(VoidBill::class)->handle($this->bill(), $reason);
+
+        return (string) __('payables.bills.voided');
     }
 
     public function render(): View

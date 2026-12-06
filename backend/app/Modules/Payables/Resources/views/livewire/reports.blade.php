@@ -46,45 +46,9 @@
         @if ($rows === [])
             <x-ui::empty-state :title="__('payables.reports.empty')" />
         @else
-            <div class="overflow-x-auto">
-                <table class="ui-table">
-                    <thead>
-                        <tr>
-                            @foreach ($columns as $column)
-                                <th scope="col">{{ __($column->labelKey) }}</th>
-                            @endforeach
-                        </tr>
-                    </thead>
-                    <tbody>
-                        @foreach ($rows as $i => $row)
-                            <tr wire:key="report-row-{{ $page }}-{{ $i }}" @class(['line-through text-muted' => ($row['voided'] ?? false) === true])>
-                                @foreach ($columns as $column)
-                                    @php($value = $row[$column->key] ?? null)
-                                    <td @class(['text-right tabular-nums' => \App\Platform\Reporting\ReportValue::isNumber($value)])>
-                                        @if (($links[$i]['column'] ?? null) === $column->key)
-                                            <a href="{{ $links[$i]['url'] }}">{{ \App\Platform\Reporting\ReportValue::text($value) }}</a>
-                                        @else
-                                            {{ \App\Platform\Reporting\ReportValue::text($value) }}
-                                        @endif
-                                    </td>
-                                @endforeach
-                            </tr>
-                        @endforeach
-                    </tbody>
-                </table>
-            </div>
+            <x-ui::report-table :columns="$columns" :rows="$rows" :page="$page" :links="$links" />
         @endif
 
-        @if ($page > 1 || $more)
-            <nav class="flex items-center gap-2" aria-label="{{ __('payables.reports.pages') }}">
-                @if ($page > 1)
-                    <button type="button" class="ui-btn" wire:click="previousPage">{{ __('payables.reports.previous') }}</button>
-                @endif
-                <span class="text-muted">{{ __('payables.reports.page', ['page' => $page]) }}</span>
-                @if ($more)
-                    <button type="button" class="ui-btn" wire:click="nextPage">{{ __('payables.reports.next') }}</button>
-                @endif
-            </nav>
-        @endif
+        <x-ui::report-pager :page="$page" :more="$more" />
     @endif
 </div>

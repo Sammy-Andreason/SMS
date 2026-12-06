@@ -12,7 +12,7 @@ use App\Modules\Payables\Models\BillLine;
 use App\Modules\Payables\PayablesPermission;
 use App\Modules\Payables\Queries\BillApprovals;
 use App\Modules\Payables\Support\SupplierAccounts;
-use App\Platform\Files\FileStore;
+use App\Platform\Ui\Forms\OpensFiles;
 use App\Platform\Ui\Forms\RequiresPermission;
 use App\Platform\Ui\Table\Column;
 use App\Platform\Ui\Table\RowAction;
@@ -35,7 +35,7 @@ use Livewire\Component;
 #[Layout('ui::layouts.school')]
 class Bills extends Component
 {
-    use RequiresPermission, WithDataTable;
+    use OpensFiles, RequiresPermission, WithDataTable;
 
     /** @var array<string, string>|null the accounts the lines shown name, archived ones too, by id, read as rows need them */
     private ?array $accounts = null;
@@ -67,7 +67,7 @@ class Bills extends Component
         return [
             RowAction::make('photo_bill', 'payables.bill.open_photo')->permission(PayablesPermission::BILL_APPROVE)
                 ->visible(fn (Bill $row): bool => $row->photo_file_id !== null)
-                ->handle(fn (Bill $row) => $this->redirect(app(FileStore::class)->temporaryUrl($row->photo()->firstOrFail()))),
+                ->handle(fn (Bill $row) => $this->openFile($row->photo()->firstOrFail())),
             RowAction::make('approve_bill', 'payables.approvals.approve')->permission(PayablesPermission::BILL_APPROVE)
                 ->visible(fn (Bill $row): bool => ! $row->is_opening)
                 ->confirm('payables.approvals.approve_confirm')

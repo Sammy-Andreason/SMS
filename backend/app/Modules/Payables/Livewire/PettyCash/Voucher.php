@@ -15,6 +15,7 @@ use App\Platform\Settings\Settings;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
 use App\Platform\Ui\Forms\HandlesFieldErrors;
+use App\Platform\Ui\Forms\OffersPostOnToday;
 use App\Platform\Ui\Forms\RequiresPermission;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\View\View;
@@ -36,7 +37,7 @@ use Livewire\WithFileUploads;
 #[Layout('ui::layouts.school')]
 class Voucher extends Component
 {
-    use HandlesFieldErrors, RequiresPermission, WithFileUploads;
+    use HandlesFieldErrors, OffersPostOnToday, RequiresPermission, WithFileUploads;
 
     /** Action fields shown under another name here. */
     private const array FIELDS = ['petty_cash_account_id' => 'account', 'expense_account_id' => 'expenseAccount', 'file' => 'receipt'];
@@ -61,11 +62,6 @@ class Voucher extends Component
 
     /** The receipt's photo, while it is being chosen. */
     public ?TemporaryUploadedFile $receipt = null;
-
-    public bool $postOnToday = false;
-
-    /** Whether "Post on today's date instead" is offered: after a refusal for a closed month. */
-    public bool $offerPostOnToday = false;
 
     public function mount(): void
     {
@@ -97,7 +93,7 @@ class Voucher extends Component
 
         if ($voucher === null) {
             // Only a closed month the spent date is in is answered by posting on today's date (design 5.4).
-            $this->offerPostOnToday = $this->offerPostOnToday || $this->refusedKey === RecordPettyCashVoucher::PERIOD_CLOSED;
+            $this->offerPostOnTodayAfter(RecordPettyCashVoucher::PERIOD_CLOSED);
 
             return;
         }

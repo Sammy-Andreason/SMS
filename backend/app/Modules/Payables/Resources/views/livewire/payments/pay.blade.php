@@ -74,9 +74,7 @@
         @endif
         <x-ui::field.money name="withheld" :label="__('payables.payment.withheld')" :hint="__('payables.payment.withheld_hint')" modifier=".live.blur" />
         <x-ui::field.date name="paidOn" :label="__('payables.payment.paid_on')" required />
-        @if ($offerPostOnToday)
-            <x-ui::field.toggle name="postOnToday" :label="__('payables.pay.post_on_today')" :hint="__('payables.pay.post_on_today_hint')" />
-        @endif
+        <x-ui::field.post-on-today :offer="$offerPostOnToday" :label="__('payables.pay.post_on_today')" :hint="__('payables.pay.post_on_today_hint')" />
 
         <p class="m-0 font-semibold md:col-span-2" aria-live="polite">{{ __('payables.pay.total', ['total' => $total]) }}</p>
     </x-ui::form>

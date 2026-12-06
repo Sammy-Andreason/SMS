@@ -9,11 +9,9 @@ use App\Modules\Ledger\Contracts\PartyKind;
 use App\Modules\Payables\PayablesPermission;
 use App\Modules\Payables\Posting\BillApproved;
 use App\Modules\Payables\Support\PaymentAccounts;
-use App\Platform\Http\FieldInput;
 use App\Platform\Money\Money;
 use App\Platform\Reporting\Contracts\Report;
-use App\Platform\Tenancy\SchoolClock;
-use App\Platform\Ui\Table\Column;
+use App\Platform\Reporting\ReportDates;
 use Carbon\CarbonImmutable;
 
 /**
@@ -100,11 +98,7 @@ abstract class PayablesReport implements Report
      */
     public static function range(array $params): array
     {
-        $today = self::today();
-        $from = self::date($params['from'] ?? null) ?? $today->startOfMonth();
-        $to = self::date($params['to'] ?? null) ?? $today;
-
-        return $from->greaterThan($to) ? [$to, $from] : [$from, $to];
+        return ReportDates::range($params);
     }
 
     /**
@@ -174,32 +168,27 @@ abstract class PayablesReport implements Report
         return ['books' => $books, 'difference' => $figure->minusAllowingNegative($books)];
     }
 
-    /** Today, in the school, as a calendar day. */
+    /** The school's today, as a calendar day (ReportDates, as every report reads its days). */
     public static function today(): CarbonImmutable
     {
-        return app(SchoolClock::class)->today()->startOfDay();
+        return ReportDates::today();
     }
 
     /** "1 Nov 2026 to 30 Nov 2026", or the one day. */
     public static function rangeText(CarbonImmutable $from, CarbonImmutable $to): string
     {
-        return $from->equalTo($to) ? self::dayText($from) : (string) __('payables.reports.range', ['from' => self::dayText($from), 'to' => self::dayText($to)]);
+        return ReportDates::rangeText($from, $to, 'payables.reports.range');
     }
 
     /** A day as the kit shows one: 1 Mar 2026. */
     public static function dayText(CarbonImmutable $day): string
     {
-        return $day->format(Column::DATE_FORMAT);
+        return ReportDates::dayText($day);
     }
 
     /** "As of 15 Nov 2026" (the reports of what is owed now). */
     protected static function asOfToday(): string
     {
         return (string) __('payables.reports.as_of', ['day' => self::dayText(self::today())]);
-    }
-
-    private static function date(mixed $value): ?CarbonImmutable
-    {
-        return is_string($value) && FieldInput::isDate($value) ? CarbonImmutable::parse($value)->startOfDay() : null;
     }
 }

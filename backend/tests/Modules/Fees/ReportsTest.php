@@ -647,8 +647,8 @@ it('pages a long report on screen, the next page after the first', function (): 
     }
 
     Livewire::withQueryParams(['report' => FeeReports::RECEIPT_REGISTER])->test(ReportsScreen::class)
-        ->assertSee('RCT-2026-000045')->assertDontSee('RCT-2026-000046')->assertSee(__('fees.reports.next'))
-        ->call('nextPage')->assertSet('page', 2)->assertSee('RCT-2026-000047')->assertDontSee('RCT-2026-000045')->assertDontSee(__('fees.reports.next'))
+        ->assertSee('RCT-2026-000045')->assertDontSee('RCT-2026-000046')->assertSee(__('ui.report.next'))
+        ->call('nextPage')->assertSet('page', 2)->assertSee('RCT-2026-000047')->assertDontSee('RCT-2026-000045')->assertDontSee(__('ui.report.next'))
         ->call('previousPage')->assertSet('page', 1)
         // A new choice starts again at the first page.
         ->call('nextPage')->set('year', '2026')->assertSet('page', 1);

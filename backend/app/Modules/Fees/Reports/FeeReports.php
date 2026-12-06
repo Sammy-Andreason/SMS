@@ -4,12 +4,9 @@ declare(strict_types=1);
 
 namespace App\Modules\Fees\Reports;
 
-use App\Modules\Fees\Calculation\CalendarDay;
+use App\Platform\Reporting\ReportDates;
 use App\Platform\Tenancy\SchoolClock;
-use App\Platform\Ui\Table\Column;
 use Carbon\CarbonImmutable;
-use DateTimeImmutable;
-use DateTimeZone;
 
 /**
  * The fee reports of design 8.1 (C14), by key, and what they share: their params read from the screen's (or a queued
@@ -84,18 +81,14 @@ final class FeeReports
     }
 
     /**
-     * $params[$key] as a calendar day when it is a real `Y-m-d` day, else $default.
+     * $params[$key] as a calendar day when it is a real `Y-m-d` day, else $default (Platform\Reporting\ReportDates, the
+     * one rule of every module's report dates).
      *
      * @param  array<string, mixed>  $params
      */
     public static function day(array $params, string $key, CarbonImmutable $default): CarbonImmutable
     {
-        $value = $params[$key] ?? null;
-        // The plain PHP parse: it answers false for text that is no day, where Carbon's throws.
-        $day = is_string($value) ? DateTimeImmutable::createFromFormat('!Y-m-d', $value, new DateTimeZone('UTC')) : false;
-
-        return $day !== false && $day->format('Y-m-d') === $value ? CarbonImmutable::instance($day) : CalendarDay::of($default);
-
+        return ReportDates::day($params, $key, $default);
     }
 
     /**
@@ -106,23 +99,19 @@ final class FeeReports
      */
     public static function range(array $params): array
     {
-        $today = CalendarDay::of(app(SchoolClock::class)->today());
-        $from = self::day($params, 'from', $today->startOfMonth());
-        $to = self::day($params, 'to', $today);
-
-        return $from->greaterThan($to) ? [$to, $from] : [$from, $to];
+        return ReportDates::range($params);
     }
 
     /** "1 Nov 2026 to 30 Nov 2026", or the one day. */
     public static function rangeText(CarbonImmutable $from, CarbonImmutable $to): string
     {
-        return $from->equalTo($to) ? self::dayText($from) : (string) __('fees.reports.range', ['from' => self::dayText($from), 'to' => self::dayText($to)]);
+        return ReportDates::rangeText($from, $to, 'fees.reports.range');
     }
 
     /** A day as the kit shows one: 1 Mar 2026. */
     public static function dayText(CarbonImmutable $day): string
     {
-        return $day->format(Column::DATE_FORMAT);
+        return ReportDates::dayText($day);
     }
 
     /**

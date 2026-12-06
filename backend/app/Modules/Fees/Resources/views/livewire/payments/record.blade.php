@@ -115,9 +115,7 @@
                 @endif
                 <x-ui::field.date name="receivedOn" :label="__('fees.payments.record.received_on')" required />
                 <x-ui::field.select name="depositAccount" :label="__('fees.payments.record.deposit_account')" :options="$accountOptions" live required />
-                @if ($offerPostOnToday)
-                    <x-ui::field.toggle name="postOnToday" :label="__('fees.payments.record.post_on_today')" :hint="__('fees.payments.record.post_on_today_hint')" />
-                @endif
+                <x-ui::field.post-on-today :offer="$offerPostOnToday" :label="__('fees.payments.record.post_on_today')" :hint="__('fees.payments.record.post_on_today_hint')" />
 
 
                 <fieldset class="m-0 flex flex-col gap-3 border-0 p-0 md:col-span-2">

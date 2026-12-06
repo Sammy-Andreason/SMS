@@ -300,3 +300,15 @@ it('shows the reports to whoever may see them, read only, and refuses a facilita
         ->assertSee('Tashi Store')->assertSeeHtml('line-through');
     expect($voided->status->value)->toBe('void');
 });
+
+it('reads a report\'s dates as calendar days, as the fee reports do: today\'s date is today, a day that is no day is the default (phase E fix wave)', function (): void {
+    Bills::books();
+
+    // Today in Thimphu is 15 November 2026: a range from today ends today and is the one day.
+    [$from, $to] = PayablesReport::range(['from' => '2026-11-15']);
+    expect([$from->toIso8601String(), $to->toIso8601String()])->toBe(['2026-11-15T00:00:00+00:00', '2026-11-15T00:00:00+00:00'])
+        ->and(PayablesReport::rangeText($from, $to))->toBe('15 Nov 2026')
+        // By default this month to today; a date that is no day, or not a date, is the default.
+        ->and(array_map(fn (CarbonImmutable $day): string => $day->toIso8601String(), PayablesReport::range(['from' => '2026-02-30', 'to' => 'soon'])))
+        ->toBe(['2026-11-01T00:00:00+00:00', '2026-11-15T00:00:00+00:00']);
+});

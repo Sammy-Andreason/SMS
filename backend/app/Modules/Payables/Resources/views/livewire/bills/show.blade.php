@@ -139,8 +139,6 @@
             @endif
         </div>
 
-        @if ($asking === 'void')
-            <x-ui::confirm-dialog :message="$voidConfirm" :reason="true" :danger="true" confirm="void" cancel="stopAsking" :confirm-label="$voidLabel" />
-        @endif
+        <x-ui::void-dialog :asking="$asking" :message="$voidConfirm" :label="$voidLabel" />
     </div>
 </x-ui::form-page>

@@ -12,8 +12,6 @@
         <x-ui::field.text name="description" :label="__('payables.petty_cash.description')" required full />
         <x-ui::field.money name="amount" :label="__('payables.petty_cash.amount')" :hint="__('payables.petty_cash.amount_hint', ['limit' => $limit])" required />
         <x-ui::field.upload wire:model="receipt" :label="__('payables.petty_cash.receipt')" :hint="__('payables.petty_cash.receipt_hint')" accept="image/*,application/pdf" />
-        @if ($offerPostOnToday)
-            <x-ui::field.toggle name="postOnToday" :label="__('payables.pay.post_on_today')" :hint="__('payables.pay.post_on_today_hint')" />
-        @endif
+        <x-ui::field.post-on-today :offer="$offerPostOnToday" :label="__('payables.pay.post_on_today')" :hint="__('payables.pay.post_on_today_hint')" />
     </x-ui::form>
 </x-ui::form-page>

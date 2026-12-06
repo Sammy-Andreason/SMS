@@ -21,6 +21,7 @@ use App\Platform\Money\Money;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
 use App\Platform\Ui\Forms\HandlesFieldErrors;
+use App\Platform\Ui\Forms\OffersPostOnToday;
 use App\Platform\Ui\Forms\RequiresPermission;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\View\View;
@@ -42,7 +43,7 @@ use Livewire\Component;
 #[Layout('ui::layouts.school')]
 class Pay extends Component
 {
-    use HandlesFieldErrors, RequiresPermission;
+    use HandlesFieldErrors, OffersPostOnToday, RequiresPermission;
 
     /** The payment's id, made when the form opens (design 5.3). */
     #[Locked]
@@ -68,11 +69,6 @@ class Pay extends Component
     public string $withheld = '';
 
     public string $paidOn = '';
-
-    public bool $postOnToday = false;
-
-    /** Whether "Post on today's date instead" is offered: after a refusal for a closed month. */
-    public bool $offerPostOnToday = false;
 
     /** @var array<string, list<array{bill: Bill, owed: Money}>> this request's owing bills, by supplier id (owing()) */
     private array $owing = [];
@@ -168,7 +164,7 @@ class Pay extends Component
 
         if ($payment === null) {
             // Only a closed month the paid date is in is answered by posting on today's date (design 5.4).
-            $this->offerPostOnToday = $this->offerPostOnToday || $this->refusedKey === PayBills::PERIOD_CLOSED;
+            $this->offerPostOnTodayAfter(PayBills::PERIOD_CLOSED);
 
             return;
         }
