@@ -92,8 +92,8 @@ class Pay extends Component
     public function updatedBills(mixed $value, string $key): void
     {
         [$billId, $field] = array_pad(explode('.', $key, 2), 2, '');
-        // A key the screen never offered (sent by hand) is dropped.
-        if (! Str::isUuid($billId)) {
+        // A key the screen never offered (sent by hand, a real id or not) is dropped: only the supplier's owing bills are.
+        if (! Str::isUuid($billId) || ! in_array($billId, array_map(fn (array $row): string => $row['bill']->id, $this->owing()), true)) {
             unset($this->bills[$billId]);
 
             return;

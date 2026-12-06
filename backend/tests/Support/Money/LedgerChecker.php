@@ -32,6 +32,7 @@ use App\Platform\Database\ConstraintMode;
 use App\Platform\Money\Money;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
+use LogicException;
 
 /**
  * The checker after every step of the money property harness (design 10.2): the same LedgerVerifier as ledger:verify
@@ -218,8 +219,8 @@ final class LedgerChecker
     /**
      * The petty cash vouchers against their journals (E4), read from the voucher rows: a voucher that stands has exactly
      * one `recorded` journal, a voided one that and its `voided` reversal; every `payables.petty_cash_voucher` journal has
-     * its voucher; and no live petty cash float's ledger balance is below nothing (only vouchers spend from the run's
-     * float, and the run never reverses its funding: M7, Review Focus 8).
+     * its voucher; and no live petty cash float ends any day below nothing, from the switch-over date on (only vouchers
+     * spend from the run's float, and the run never reverses its funding: M7, Review Focus 8; E4 fix I1).
      *
      * @return list<string>
      */
@@ -243,10 +244,11 @@ final class LedgerChecker
                 $problems[] = "A journal of payables.petty_cash_voucher {$id} has no voucher.";
             }
         }
+        $switchOver = app(BooksSetup::class)->switchOverDate() ?? throw new LogicException('The property school has no switch-over date.');
         foreach (app(MoneyAccounts::class)->list(MoneyKind::PettyCash) as $float) {
-            $balance = app(AccountTotals::class)->balance($float->id);
-            if ($balance->compare(Money::zero()) < 0) {
-                $problems[] = "The petty cash float {$float->code} holds {$balance->format()}, below nothing.";
+            $lowest = app(AccountTotals::class)->dailyMovements($float->id, $switchOver)->lowest();
+            if ($lowest->compare(Money::zero()) < 0) {
+                $problems[] = "The petty cash float {$float->code} ends a day at {$lowest->format()}, below nothing.";
             }
         }
 

@@ -72,6 +72,36 @@ it('without banking the screen says a top-up needs banking and offers no link', 
         ->assertViewHas('topUpUrl', null)
         ->assertSee(__('payables.petty_cash.top_up_needs_banking'))
         ->assertDontSee(__('payables.petty_cash.top_up'));
+
+    // At its level (the review's M2) no top-up is due: neither the link nor the note.
+    PettyCash::fund(1_850);
+    Livewire::test(Index::class)
+        ->assertViewHas('topUp', 'Nu. 0.00')
+        ->assertViewHas('topUpUrl', null)
+        ->assertDontSee(__('payables.petty_cash.top_up_needs_banking'));
+});
+
+it('keeps a voucher\'s page from another school, and its receipt and Void from a reader of the books', function (): void {
+    [$a, $b] = twoSchools();
+    Bills::books($a);
+    PettyCash::fund(5_000);
+    $voucher = PettyCash::spend(850, receipt: PettyCash::receipt());
+    ActsInSchool::none();
+    [, $other] = Bills::books($b);
+    ActsInSchool::none();
+
+    // Another school's accountant: no such voucher.
+    http()->actingAs($other)->get("/s/{$b->slug}/payables/petty-cash/vouchers/{$voucher->id}")->assertNotFound();
+
+    // The school admin reads the page, but cannot open the receipt or ask to void, even by calling the methods.
+    foreach ([Role::SchoolAdmin, Role::Support] as $role) {
+        ActsInSchool::signedIn($a, ActsInSchool::userWithRole($a, $role));
+        $page = Livewire::test(Show::class, ['voucher' => $voucher])
+            ->assertDontSee(__('payables.petty_cash.open_receipt'))->assertDontSee(__('payables.petty_cash.void'));
+        $page->call('openReceipt')->assertForbidden();
+        Livewire::test(Show::class, ['voucher' => $voucher])->call('askVoid')->assertForbidden();
+    }
+    expect($voucher->fresh()?->voided_at)->toBeNull();
 });
 
 it('records a voucher with its receipt, shows it with the running balance, and voids it', function (): void {

@@ -46,12 +46,6 @@ class CashCount extends Model
 
     protected $table = 'cash_counts';
 
-    /** The ledger's balance as of the day counted, as it stood when entered, signed. */
-    public function ledgerBalance(): Money
-    {
-        return $this->ledger_below_nothing ? Money::zero()->minusAllowingNegative($this->ledger_amount) : $this->ledger_amount;
-    }
-
     /** @return BelongsTo<User, $this> */
     public function countedBy(): BelongsTo
     {

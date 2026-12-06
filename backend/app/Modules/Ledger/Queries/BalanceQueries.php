@@ -101,6 +101,33 @@ final class BalanceQueries
     }
 
     /**
+     * The debits and the credits of $accountId's lines per entry date from $from to $to (both included; no upper bound
+     * when null), ascending: AccountTotals::dailyMovements().
+     *
+     * @return array<string, array{debit: Money, credit: Money}>
+     */
+    public static function dailyTotals(string $accountId, CarbonImmutable $from, ?CarbonImmutable $to): array
+    {
+        $rows = DB::table('journal_lines as l')
+            ->join('journals as j', fn (JoinClause $join) => $join->on('j.id', '=', 'l.journal_id')->on('j.school_id', '=', 'l.school_id'))
+            ->where('l.account_id', $accountId)
+            ->where('j.entry_date', '>=', $from->toDateString())
+            ->when($to !== null, fn (Builder $query) => $query->where('j.entry_date', '<=', $to?->toDateString()))
+            ->groupBy('j.entry_date')
+            ->orderBy('j.entry_date')
+            ->selectRaw('j.entry_date::text as day, coalesce(sum(l.debit_amount), 0)::bigint as debit, coalesce(sum(l.credit_amount), 0)::bigint as credit')
+            ->get();
+
+        $days = [];
+        foreach ($rows as $row) {
+            $day = is_string($row->day ?? null) ? $row->day : throw new LogicException('A day came back as no text.');
+            $days[$day] = ['debit' => self::chhetrum($row, 'debit'), 'credit' => self::chhetrum($row, 'credit')];
+        }
+
+        return $days;
+    }
+
+    /**
      * The journals of $sourceType per source id and event (SourceJournals).
      *
      * @return array<string, array<string, int>>

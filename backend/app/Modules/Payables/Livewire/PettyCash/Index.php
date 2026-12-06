@@ -76,6 +76,7 @@ class Index extends Component
             'float' => app(Settings::class)->money('payables.petty_cash.float')->format(),
             'topUp' => null,
             'topUpUrl' => null,
+            'topUpDue' => false,
             'lastCount' => null,
             'voucherUrl' => $spends ? route('payables.petty_cash.voucher', ['school' => $school]) : null,
             'countUrl' => $spends ? route('payables.petty_cash.count', ['school' => $school]) : null,
@@ -94,6 +95,7 @@ class Index extends Component
                 'balance' => $balance->format(),
                 'topUp' => $topUp->format(),
                 'topUpUrl' => $topUp->isPositive() ? $this->topUpUrl($topUp) : null,
+                'topUpDue' => $topUp->isPositive(),
                 'opening' => isset($book['opening']) ? $book['opening']->format() : null,
                 'rows' => array_map(fn (array $row): array => self::row($row, $school), $book['rows']),
                 'lastCount' => $count === null ? null : [

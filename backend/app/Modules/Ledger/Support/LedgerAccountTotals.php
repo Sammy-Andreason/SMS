@@ -7,6 +7,7 @@ namespace App\Modules\Ledger\Support;
 use App\Modules\Ledger\Calculation\NormalSide;
 use App\Modules\Ledger\Contracts\AccountTotals;
 use App\Modules\Ledger\Contracts\AccountType;
+use App\Modules\Ledger\Contracts\DailyMovements;
 use App\Modules\Ledger\Models\LedgerAccount;
 use App\Modules\Ledger\Queries\BalanceQueries;
 use App\Platform\Money\Money;
@@ -36,6 +37,20 @@ final readonly class LedgerAccountTotals implements AccountTotals
         $totals = BalanceQueries::accountBalance($accountId, $asOf);
 
         return NormalSide::net($type, $totals['debit'], $totals['credit']);
+    }
+
+    public function dailyMovements(string $accountId, CarbonImmutable $from, ?CarbonImmutable $to = null): DailyMovements
+    {
+        if (! Str::isUuid($accountId)) {
+            return new DailyMovements($from, Money::zero(), []);
+        }
+        $type = self::account($accountId)->type;
+        $days = [];
+        foreach (BalanceQueries::dailyTotals($accountId, $from, $to) as $day => $totals) {
+            $days[$day] = NormalSide::net($type, $totals['debit'], $totals['credit']);
+        }
+
+        return new DailyMovements($from, $this->balance($accountId, $from->subDay()), $days);
     }
 
     public function debits(string $accountId, CarbonImmutable $from, CarbonImmutable $to, ?array $sourceTypes = null): Money

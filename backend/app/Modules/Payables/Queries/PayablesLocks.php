@@ -11,7 +11,9 @@ use Illuminate\Support\Facades\DB;
  * pettyCash() serialises every voucher of one float: the balance a voucher is checked against is read after the lock,
  * so two vouchers at once never overdraw the float between them (Review Focus 8). An advisory lock, not the float's
  * ledger_accounts row: a transaction that posts never write-locks an account row (design 5.5). Held until the caller's
- * transaction ends.
+ * transaction ends. The key is per money account, so one lock serves every account a cash count is of: for a cash on
+ * hand account only its counts take it (RecordCashCount), which keeps a count's ledger figure from racing another count;
+ * nothing guards cash on hand's balance, so nothing else needs it.
  */
 final class PayablesLocks
 {

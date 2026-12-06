@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Contracts\AccountTotals;
 use App\Modules\Ledger\Contracts\CloseCheckResult;
+use App\Modules\Ledger\Contracts\Side;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\Models\Journal;
 use App\Modules\Payables\Actions\RecordCashCount;
@@ -25,6 +26,7 @@ use Tests\Support\ActsInSchool;
 use Tests\Support\Bills;
 use Tests\Support\LedgerChart;
 use Tests\Support\PettyCash;
+use Tests\Support\Postings;
 
 /*
  * Petty cash (design 3.9, 4.4 P14; plan E4, M6, M7; D41, D28, D20): a voucher spends from the float account, at most the
@@ -136,9 +138,9 @@ it('the running balance is the ledger balance', function (): void {
 
     expect($book['opening']->format())->toBe('Nu. 0.00')
         ->and($rows)->toBe([
-            ['other', '2026-11-05', null, 'Nu. 10,000.00', 'Nu. 10,000.00'],
+            ['other', '2026-11-02', null, 'Nu. 10,000.00', 'Nu. 10,000.00'],
             ['voucher', '2026-11-05', $stamps->voucher_no, '-Nu. 850.00', 'Nu. 9,150.00'],
-            ['other', '2026-11-10', null, 'Nu. 3,000.00', 'Nu. 12,150.00'],
+            ['other', '2026-11-08', null, 'Nu. 3,000.00', 'Nu. 12,150.00'],
             ['voucher', '2026-11-10', $taxi->voucher_no, '-Nu. 1,200.00', 'Nu. 10,950.00'],
             ['voucher', '2026-11-12', $tea->voucher_no, '-Nu. 500.00', 'Nu. 10,450.00'],
             ['void', '2026-11-12', $tea->voucher_no, 'Nu. 500.00', 'Nu. 10,950.00'],
@@ -174,6 +176,28 @@ it('a voucher cannot overdraw the float', function (): void {
         ->and(PettyCash::spend(5_000 - 3_000, '2026-11-15')->amount->format())->toBe('Nu. 2,000.00')
         ->and(PettyCash::balance()->format())->toBe('Nu. 3,000.00')
         ->and(PettyCashVoucher::query()->count())->toBe(3);
+});
+
+it('a voucher dated back cannot take the float below nothing on any day since', function (): void {
+    Bills::books();
+    // The review's example (E4 fix I1): Nu. 1,000 on 2 November, Nu. 800 spent on the 3rd, Nu. 5,000 topped up on the
+    // 14th. The float holds Nu. 5,200 now and held Nu. 1,000 on the 2nd, but a voucher of Nu. 500 dated the 2nd would
+    // leave it at -Nu. 300 from the 3rd to the 13th.
+    PettyCash::fund(1_000, '2026-11-02');
+    PettyCash::spend(800, '2026-11-03');
+    PettyCash::fund(5_000, '2026-11-14');
+
+    expect(refusedWith(fn () => PettyCash::spend(500, '2026-11-02')))->toBe('amount|payables.petty_cash.overdrawn')
+        ->and(refusedWith(fn () => PettyCash::spend(201, '2026-11-02')))->toBe('amount|payables.petty_cash.overdrawn')
+        // Nu. 200 dated the 2nd leaves nothing on the 3rd to the 13th, never below.
+        ->and(PettyCash::spend(200, '2026-11-02')->amount->format())->toBe('Nu. 200.00')
+        // Dated after the top-up, the whole Nu. 5,000 may go.
+        ->and(PettyCash::spend(2_000, '2026-11-14')->amount->format())->toBe('Nu. 2,000.00');
+
+    // No day of the float's book ends below nothing.
+    $lowest = array_map(fn (array $row): int => $row['balance']->compare(Money::zero()),
+        app(PettyCashReads::class)->book(PettyCash::account(), CarbonImmutable::parse('2026-11-01'), CarbonImmutable::parse('2026-11-15'))['rows']);
+    expect($lowest)->not->toContain(-1);
 });
 
 it('a double submit records one voucher', function (): void {
@@ -255,6 +279,32 @@ it('a count that differs from the ledger warns at the month close', function ():
     expect(pettyCashCheck('2026-11-01')->passed)->toBeTrue();
     PettyCash::spend(150, '2026-11-29');
     expect(pettyCashCheck('2026-11-01')->passed)->toBeFalse();
+});
+
+it('passes the month close for a petty cash account that was never used', function (): void {
+    Bills::books();
+    Carbon::setTestNow('2026-12-01 09:00:00');
+
+    // The chart's 1020 has no entry at all: nothing to count, no warning.
+    expect(pettyCashCheck('2026-11-01')->passed)->toBeTrue();
+
+    // Used once, even back to nothing since, it is counted.
+    PettyCash::fund(100, '2026-11-02');
+    PettyCash::spend(100, '2026-11-03');
+    expect(PettyCash::balance()->isZero())->toBeTrue()
+        ->and(pettyCashCheck('2026-11-01')->passed)->toBeFalse();
+});
+
+it('counts against a ledger below nothing', function (): void {
+    Bills::books();
+    // Cash on hand (1010) paid out more than it took in: the books hold -Nu. 300 there.
+    Postings::post(Postings::request([Postings::line('5120', Side::Debit, 30_000), Postings::line('1010', Side::Credit, 30_000)], '2026-11-10'));
+
+    $count = app(RecordCashCount::class)->handle(LedgerChart::account('1010')->id, CarbonImmutable::parse('2026-11-15'), Money::zero(), 'The box is empty');
+
+    expect($count->ledger_amount->format())->toBe('Nu. 300.00')
+        ->and($count->ledger_below_nothing)->toBeTrue()
+        ->and($count->counted_amount->isZero())->toBeTrue();
 });
 
 it('refuses a count of no cash account, of a day to come, or below nothing', function (): void {

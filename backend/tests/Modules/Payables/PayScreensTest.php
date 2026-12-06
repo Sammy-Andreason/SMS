@@ -8,6 +8,7 @@ use App\Modules\Payables\Actions\ArchiveSupplier;
 use App\Modules\Payables\Actions\SaveSupplier;
 use App\Modules\Payables\Actions\StoreVoucher;
 use App\Modules\Payables\Actions\VoidBillPayment;
+use App\Modules\Payables\Documents\VoucherPdf;
 use App\Modules\Payables\Jobs\RenderVoucherJob;
 use App\Modules\Payables\Livewire\Bills\Show as BillShow;
 use App\Modules\Payables\Livewire\Payments\Index as PaymentIndex;
@@ -20,6 +21,7 @@ use App\Platform\Money\Money;
 use App\Platform\Ui\SourceLinks;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\View;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
@@ -279,4 +281,48 @@ it('keeps a payment\'s page from another school, a made-up bill tick from failin
     ActsInSchool::none();
     http()->actingAs($other)->get("/s/{$b->slug}/payables/payments/{$payment->id}")->assertNotFound();
     http()->actingAs($accountant)->get("/s/{$a->slug}/payables/payments/{$payment->id}")->assertOk();
+});
+
+it('drops a bill tick the pay screen never offered, though its key is a real id', function (): void {
+    [$a] = twoSchools();
+    Bills::books($a);
+    $druk = Bills::supplier();
+    Bills::submitted($druk, 4_500, 'INV-1');
+    // Another supplier's bill: a real id, but not among Druk's owing bills.
+    $other = Bills::submitted(Bills::supplier('Tashi Hardware'), 2_000, 'T-1');
+
+    $pay = Livewire::test(Pay::class)->set('supplier', $druk->id)->set("bills.{$other->id}.pay", true);
+    $pay->assertOk();
+    $pay->assertSet("bills.{$other->id}", null);
+    $pay->set('method', 'bank_transfer')->set('account', LedgerChart::account('1100')->id)->set('reference', 'FT-1')->call('save');
+    $pay->assertHasErrors(['bills']);
+    expect(BillPayment::query()->count())->toBe(0);
+});
+
+it('does not say a voucher is being prepared when its payment was voided while it was opened', function (): void {
+    [$a] = twoSchools();
+    Bills::books($a);
+    $druk = Bills::supplier();
+    $paper = Bills::submitted($druk, 4_500, 'INV-1');
+    Queue::fake();
+    // Recorded while its voucher could not be stored (the files disk down after the commit).
+    $disk = config('files.disk');
+    config(['filesystems.disks.broken' => ['driver' => 'local', 'root' => '/dev/null/nowhere', 'throw' => false], 'files.disk' => 'broken']);
+    $unstored = Bills::pay($druk, [$paper->id => 4_500]);
+    config(['files.disk' => $disk]);
+    expect($unstored->fresh()?->voucher_file_id)->toBeNull();
+    Queue::fake();
+
+    // While the page renders the voucher to store it, the payment is voided (another tab): the page gives not found.
+    $voided = false;
+    View::composer(VoucherPdf::VIEW, function () use ($unstored, &$voided): void {
+        if (! $voided) {
+            $voided = true;
+            app(VoidBillPayment::class)->handle($unstored, 'Paid twice');
+        }
+    });
+    Livewire::test(PaymentShow::class, ['payment' => $unstored])->call('openVoucher')->assertNotFound();
+    expect($unstored->fresh()?->voided_at)->not->toBeNull()
+        ->and($unstored->fresh()?->voucher_file_id)->toBeNull();
+    Queue::assertNotPushed(RenderVoucherJob::class);
 });

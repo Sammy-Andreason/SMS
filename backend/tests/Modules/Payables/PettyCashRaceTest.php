@@ -3,8 +3,11 @@
 declare(strict_types=1);
 
 use App\Modules\Ledger\Models\FiscalPeriod;
+use App\Modules\Payables\Actions\Input\CheckedPettyCashVoucher;
 use App\Modules\Payables\Models\PettyCashVoucher;
 use App\Modules\Payables\Queries\PayablesLocks;
+use App\Platform\Money\Money;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -59,5 +62,35 @@ it('two vouchers at once cannot overdraw the float between them', function (): v
             ->and(PettyCashVoucher::query()->count())->toBe(0)
             ->and(DB::table('journals')->where('source_type', 'payables.petty_cash_voucher')->count())->toBe(0)
             ->and(PettyCash::balance()->format())->toBe('Nu. 100.00');
+    });
+});
+
+it('a double submit whose first copy commits while the second inserts records one voucher', function (): void {
+    BillRace::run(function (BillRace $r): void {
+        PettyCash::fund(1_000);
+        $id = (string) Str::uuid7();
+        $expense = LedgerChart::account('5120')->id;
+        $hash = CheckedPettyCashVoucher::of($id, PettyCash::account(), CarbonImmutable::parse('2026-11-15'), 'Norbu Traders', 'Printer paper', $expense, Money::ngultrum(500), false)->hash();
+
+        // The first copy of the form: its voucher row written under the form's id, not yet committed, outside the
+        // petty cash lock, so the second copy finds nothing under the id and meets the row only at its own insert.
+        $holder = RaceHolder::start('payables_petty_cash_replay_holder', <<<'PHP'
+            $pdo->prepare("insert into petty_cash_vouchers (id, school_id, petty_cash_account_id, voucher_no, spent_on, entry_date, payee, description, expense_account_id, amount, recorded_by_user_id, recorded_at, payload_hash, created_at, updated_at)
+                values (?, ?, ?, 'PC-RACE-1', '2026-11-15', '2026-11-15', 'Norbu Traders', 'Printer paper', ?, 50000, ?, now(), ?, now(), now())")
+                ->execute([$c['id'], $c['school'], $c['float'], $c['expense'], $c['user'], $c['hash']]);
+            echo 'written';
+            PHP, ['school' => $r->school->id, 'id' => $id, 'float' => PettyCash::account(), 'expense' => $expense, 'user' => $r->other->id, 'hash' => $hash]);
+
+        $started = microtime(true);
+        $voucher = PettyCash::spend(500, '2026-11-15', $id);
+        $waited = microtime(true) - $started;
+
+        // The insert waited on the first copy's row, broke the id key, and FormId::answer returned the first copy.
+        expect($holder->output())->toBe('written')
+            ->and($waited)->toBeGreaterThan(0.5)
+            ->and($voucher->id)->toBe($id)
+            ->and($voucher->voucher_no)->toBe('PC-RACE-1')
+            ->and(PettyCashVoucher::query()->count())->toBe(1)
+            ->and(DB::table('journals')->where('source_type', 'payables.petty_cash_voucher')->count())->toBe(0);
     });
 });

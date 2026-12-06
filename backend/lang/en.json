@@ -2793,7 +2793,7 @@
     "payables.petty_cash.description_required": "Say what the money was for.",
     "payables.petty_cash.amount_required": "Enter an amount above nothing.",
     "payables.petty_cash.over_limit": "This is more than one petty cash voucher may spend: enter it as a bill.",
-    "payables.petty_cash.overdrawn": "The float does not hold this much. Top it up first.",
+    "payables.petty_cash.overdrawn": "The float does not hold this much, now or on a day since the date spent. Top it up first, or check the date.",
     "payables.petty_cash.account_invalid": "Choose a petty cash account.",
     "payables.petty_cash.account_kind": "Choose a petty cash account, not another money account.",
     "payables.petty_cash.expense_invalid": "Choose an account a bill may be charged to: an expense, or equipment.",

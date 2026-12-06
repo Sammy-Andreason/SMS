@@ -50,11 +50,11 @@ use Illuminate\Http\UploadedFile;
  * SHARE (ChartAccounts::lockPurchaseAccount(); `expense_account_id|payables.petty_cash.expense_invalid`); the spent date
  * not after today nor before the switch-over date; a closed month refused (`spent_on|payables.petty_cash.period_closed`)
  * unless the accountant asks to post on today's date instead (`$postToday`, design 5.4; Periods::lockOpenOrToday(), the
- * one rule, step 6). Then the float's balance, read under the lock (AccountTotals::balance(), M7): the voucher may not
- * take it below nothing, as it stands now nor as of the voucher's entry date (a voucher dated back must not show the
- * float overdrawn on that day; `amount|payables.petty_cash.overdrawn`). A day between the entry date and today is not
- * checked: the books may show the float below nothing there when a later top-up covered a later spend. Then the number
- * (step 7) and the Poster (step 8).
+ * one rule, step 6). Then the float's balance, read under the lock (AccountTotals::dailyMovements(), M7): the voucher
+ * lowers the float's balance at the end of every day from its entry date on, so it may not take any of those days below
+ * nothing (`amount|payables.petty_cash.overdrawn`), today's included; a voucher dated back across a later spend and a
+ * later top-up is refused when the float did not hold it on a day between. Then the number (step 7) and the Poster
+ * (step 8).
  */
 final readonly class RecordPettyCashVoucher
 {
@@ -137,10 +137,10 @@ final readonly class RecordPettyCashVoucher
         // The spent date, or today's when its month is closed and the accountant asked (design 5.4), its month locked
         // open (step 6) before the voucher number (step 7).
         [$entryDate, $year] = $this->periods->lockOpenOrToday($in->spentOn, $in->postToday, 'spent_on', self::PERIOD_CLOSED, self::PERIOD_MISSING);
-        foreach ([null, $entryDate] as $asOf) {
-            if ($this->totals->balance($in->accountId, $asOf)->compare($in->amount) < 0) {
-                throw new FieldError('amount', 'payables.petty_cash.overdrawn');
-            }
+        // The lowest the float stands at the end of any day from the entry date to today, before this voucher: the
+        // voucher lowers every one of those days, so none may fall below nothing (E4 fix I1).
+        if ($this->totals->dailyMovements($in->accountId, $entryDate)->lowest()->compare($in->amount) < 0) {
+            throw new FieldError('amount', 'payables.petty_cash.overdrawn');
         }
         $voucherNo = $this->numbering->formatted(self::COUNTER, self::FORMAT, $year)->number;
 

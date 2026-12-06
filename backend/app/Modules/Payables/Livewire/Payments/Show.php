@@ -77,7 +77,7 @@ class Show extends Component
             abort(404);
         }
         try {
-            $file = app(StoreVoucher::class)->store($payment) ?? abort(404);
+            $file = app(StoreVoucher::class)->store($payment);
         } catch (AuthorizationException $refused) {
             throw $refused;
         } catch (Throwable $e) {
@@ -88,6 +88,10 @@ class Show extends Component
             session()->now('status', __('payables.payments.voucher_preparing'));
 
             return null;
+        }
+        // Voided while it was opened: there is no original to give (and nothing is being prepared).
+        if ($file === null) {
+            abort(404);
         }
         $this->redirect(app(FileStore::class)->temporaryUrl($file));
 

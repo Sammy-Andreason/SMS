@@ -96,6 +96,36 @@ it('gives an account\'s balance as of the end of a day, or of everything posted 
         ->and(fn () => $totals->balance((string) Str::uuid7()))->toThrow(LogicException::class);
 });
 
+it('gives an account\'s movement day by day from a day on, and the lowest balance at the end of any of those days (E4 fix I1)', function (): void {
+    $school = School::factory()->create();
+    ActsInSchool::signedIn($school, ActsInSchool::userWithRole($school, Role::Accountant));
+    booksOf($school);
+    // The float: Nu. 1,000 on 2 Jan, Nu. 800 spent on 3 Jan (two lines that day), Nu. 5,000 on 14 Jan.
+    Postings::post(Postings::request([Postings::line('1020', Side::Debit, 100_000), Postings::line('1100', Side::Credit, 100_000)], '2027-01-02'));
+    Postings::post(Postings::request([Postings::line('5120', Side::Debit, 50_000), Postings::line('1020', Side::Credit, 50_000)], '2027-01-03'));
+    Postings::post(Postings::request([Postings::line('5120', Side::Debit, 30_000), Postings::line('1020', Side::Credit, 30_000)], '2027-01-03'));
+    Postings::post(Postings::request([Postings::line('1020', Side::Debit, 500_000), Postings::line('1100', Side::Credit, 500_000)], '2027-01-14'));
+    $totals = app(AccountTotals::class);
+    $float = LedgerChart::account('1020')->id;
+
+    $all = $totals->dailyMovements($float, atDay('2027-01-01'));
+    expect($all->before->isZero())->toBeTrue()
+        ->and(array_map(fn ($net) => $net->format(), $all->days))->toBe(['2027-01-02' => 'Nu. 1,000.00', '2027-01-03' => '-Nu. 800.00', '2027-01-14' => 'Nu. 5,000.00'])
+        ->and($all->closing()->format())->toBe('Nu. 5,200.00')
+        // 1 Jan itself ends at nothing; the lowest after is 200 on 3 Jan.
+        ->and($all->lowest()->isZero())->toBeTrue()
+        ->and($totals->dailyMovements($float, atDay('2027-01-02'))->lowest()->format())->toBe('Nu. 200.00')
+        // From 4 Jan (no lines that day): the day before ended at 200, and so did the 4th.
+        ->and($totals->dailyMovements($float, atDay('2027-01-04'))->before->format())->toBe('Nu. 200.00')
+        ->and($totals->dailyMovements($float, atDay('2027-01-04'))->lowest()->format())->toBe('Nu. 200.00')
+        // From 14 Jan: only the top-up day.
+        ->and($totals->dailyMovements($float, atDay('2027-01-14'))->lowest()->format())->toBe('Nu. 5,200.00')
+        // An upper bound leaves later days out.
+        ->and(array_keys($totals->dailyMovements($float, atDay('2027-01-01'), atDay('2027-01-13'))->days))->toBe(['2027-01-02', '2027-01-03'])
+        ->and($totals->dailyMovements('not-an-id', atDay('2027-01-01'))->days)->toBe([])
+        ->and(fn () => $totals->dailyMovements((string) Str::uuid7(), atDay('2027-01-01')))->toThrow(LogicException::class);
+});
+
 it('refuses an account that is not this school\'s, and gives nothing for no account id', function (): void {
     $school = School::factory()->create();
     ActsInSchool::signedIn($school, ActsInSchool::userWithRole($school, Role::Accountant));

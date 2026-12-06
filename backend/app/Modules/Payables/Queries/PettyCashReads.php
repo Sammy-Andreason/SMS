@@ -18,9 +18,10 @@ use Carbon\CarbonImmutable;
  * contracts themselves) and the petty cash book (E5).
  *
  * book() lists a float's vouchers over a range of days, each with the balance after it, anchored on the ledger: the
- * balance at the start, and at the end of every day with a voucher or a void, are the ledger's own (AccountTotals). What
- * moved the float besides vouchers (a top-up, a journal, the opening figures) is shown as one "other entries" row
- * before the day's vouchers, worked out as the difference, so the last balance is always the ledger's.
+ * balance before the range and the float's movement on each day are the ledger's own, in one read
+ * (AccountTotals::dailyMovements()). What moved the float on a day besides its vouchers and voids (a top-up, a journal,
+ * the opening figures) is shown as one "other entries" row before the day's vouchers, so the balance at the end of every
+ * day, and the last, is the ledger's.
  */
 final readonly class PettyCashReads
 {
@@ -35,8 +36,8 @@ final readonly class PettyCashReads
     /**
      * The float $accountId from $from to $to, both included: its ledger balance before $from (`opening`) and at the end
      * of $to (`closing`), and the rows between, in order: a voucher (`voucher`, its amount out, on its entry date), a
-     * void (`void`, the amount back, on its reversal's date), and the other entries (`other`) that moved the float up to
-     * and including a day, each with the change (signed) and the balance after it.
+     * void (`void`, the amount back, on its reversal's date), and the other entries (`other`) that moved the float on a
+     * day, each with the change (signed) and the balance after it.
      *
      * @return array{opening: Money, closing: Money, rows: list<array{kind: string, date: CarbonImmutable, voucher: PettyCashVoucher|null, change: Money, balance: Money}>}
      */
@@ -50,7 +51,8 @@ final readonly class PettyCashReads
         foreach (PettyCashVoucher::query()->where('petty_cash_account_id', $accountId)->whereBetween('entry_date', [$first, $last])->get() as $voucher) {
             $events[] = [$voucher->entry_date->toDateString(), $voucher->recorded_at->getTimestamp(), 0, 'voucher', $voucher, Money::zero()->minusAllowingNegative($voucher->amount)];
         }
-        // A void lands on its reversal's day, which is never before the voucher was voided (in the school's time zone,
+        // A void lands on its reversal's day, the voucher's entry date or the day it was voided, never after the day it
+        // was voided: a void whose reversal falls in the range was voided on or after $from (in the school's time zone,
         // so a day earlier in UTC is read too).
         $voided = PettyCashVoucher::query()->where('petty_cash_account_id', $accountId)->whereNotNull('voided_at')->where('voided_at', '>=', $from->subDay()->toDateString())->get()->keyBy('id');
         $ids = array_values(array_map(strval(...), $voided->keys()->all()));
@@ -61,29 +63,36 @@ final readonly class PettyCashReads
             }
         }
         usort($events, fn (array $a, array $b): int => [$a[0], $a[1], $a[2], $a[4]->voucher_no] <=> [$b[0], $b[1], $b[2], $b[4]->voucher_no]);
-
-        $opening = $this->totals->balance($accountId, $from->subDay());
-        $rows = [];
-        $balance = $opening;
         $byDay = [];
         foreach ($events as $event) {
             $byDay[$event[0]][] = $event;
         }
-        foreach ($byDay as $day => $dayEvents) {
+
+        // The ledger's movement day by day, in one read: every day with a voucher or a void has lines on the float, and
+        // what the day moved besides them is its other entries.
+        $movements = $this->totals->dailyMovements($accountId, $from, $to);
+        $days = array_unique([...array_keys($movements->days), ...array_keys($byDay)]);
+        sort($days);
+        $opening = $movements->before;
+        $balance = $opening;
+        $rows = [];
+        foreach ($days as $day) {
             $date = CarbonImmutable::parse($day);
-            $end = $this->totals->balance($accountId, $date);
-            $start = $end;
+            $dayEvents = $byDay[$day] ?? [];
+            $other = $movements->days[$day] ?? Money::zero();
             foreach ($dayEvents as $event) {
-                $start = $start->minusAllowingNegative($event[5]);
+                $other = $other->minusAllowingNegative($event[5]);
             }
-            $balance = $this->other($rows, $date, $balance, $start);
+            if (! $other->isZero()) {
+                $balance = $balance->plus($other);
+                $rows[] = ['kind' => 'other', 'date' => $date, 'voucher' => null, 'change' => $other, 'balance' => $balance];
+            }
             foreach ($dayEvents as $event) {
                 $balance = $balance->plus($event[5]);
                 $rows[] = ['kind' => $event[3], 'date' => $date, 'voucher' => $event[4], 'change' => $event[5], 'balance' => $balance];
             }
         }
-        $closing = $this->totals->balance($accountId, $to);
-        $this->other($rows, $to, $balance, $closing);
+        $closing = $balance;
 
         return ['opening' => $opening, 'closing' => $closing, 'rows' => $rows];
     }
@@ -110,21 +119,5 @@ final readonly class PettyCashReads
         $ref = $this->journals->journal(PettyCashSpent::SOURCE_TYPE, $voucherId, PettyCashSpent::EVENT);
 
         return $ref === null ? null : ['id' => $ref->id, 'journal_no' => $ref->journalNo];
-    }
-
-    /**
-     * Adds an "other entries" row on $date to $rows when the float moved from $from to $to by anything but its vouchers;
-     * the balance after it.
-     *
-     * @param  list<array{kind: string, date: CarbonImmutable, voucher: PettyCashVoucher|null, change: Money, balance: Money}>  $rows
-     */
-    private function other(array &$rows, CarbonImmutable $date, Money $from, Money $to): Money
-    {
-        $change = $to->minusAllowingNegative($from);
-        if (! $change->isZero()) {
-            $rows[] = ['kind' => 'other', 'date' => $date, 'voucher' => null, 'change' => $change, 'balance' => $to];
-        }
-
-        return $to;
     }
 }

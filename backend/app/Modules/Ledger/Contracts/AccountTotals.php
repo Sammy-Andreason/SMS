@@ -32,6 +32,15 @@ interface AccountTotals
     public function balance(string $accountId, ?CarbonImmutable $asOf = null): Money;
 
     /**
+     * The account's balance at the end of the day before $from, and its net movement on each day with lines from $from
+     * to $to (both included; to everything posted when null), signed as net(): two reads, one of them grouped by day
+     * (plan E4, M7: the lowest end-of-day balance a petty cash voucher dated back may not take below nothing, and the
+     * float's running balance). Nothing for a text that is no account id; another school's id is a programming error
+     * (LogicException).
+     */
+    public function dailyMovements(string $accountId, CarbonImmutable $from, ?CarbonImmutable $to = null): DailyMovements;
+
+    /**
      * The account's debits from $from to $to (a reversal of a debit is a credit, so it stays in), as net() reads; with
      * $sourceTypes, only the debits of journals of those source types (`fees.payment`: what the fee payments and their
      * voids put there, review I2), so a module ties to its own journals and prints the rest apart.
