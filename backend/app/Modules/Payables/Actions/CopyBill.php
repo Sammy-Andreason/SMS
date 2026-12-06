@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Payables\Actions;
 
+use App\Modules\Ledger\Contracts\AccountFilter;
 use App\Modules\Ledger\Contracts\ChartAccounts;
 use App\Modules\Payables\Actions\Concerns\LocksBills;
 use App\Modules\Payables\BillStatus;
@@ -42,7 +43,7 @@ final readonly class CopyBill
             }
             self::assertNumberFree($rejected->supplier_id, $rejected->supplier_bill_no, null);
             foreach ($rejected->lines as $line) {
-                if (! $this->chart->lockPurchaseAccount($line->expense_account_id)) {
+                if (! $this->chart->lockPostable($line->expense_account_id, AccountFilter::purchase())) {
                     throw new FieldError('form', 'payables.bill.copy_account_invalid');
                 }
             }

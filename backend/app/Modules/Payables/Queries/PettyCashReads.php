@@ -57,7 +57,8 @@ final readonly class PettyCashReads
         // so a day earlier in UTC is read too).
         $voided = PettyCashVoucher::query()->where('petty_cash_account_id', $accountId)->whereNotNull('voided_at')->where('voided_at', '>=', $from->subDay()->toDateString())->get()->keyBy('id');
         $ids = array_values(array_map(strval(...), $voided->keys()->all()));
-        foreach ($ids === [] ? [] : $this->journals->entryDates(PettyCashSpent::SOURCE_TYPE, $ids, PettyCashSpent::VOID_EVENT) as $id => $day) {
+        foreach ($ids === [] ? [] : $this->journals->journals(PettyCashSpent::SOURCE_TYPE, $ids, PettyCashSpent::VOID_EVENT) as $id => $journal) {
+            $day = $journal->entryDate;
             $voucher = $voided->get($id);
             if ($voucher instanceof PettyCashVoucher && $voucher->voided_at !== null && $day->toDateString() >= $first && $day->toDateString() <= $last) {
                 $byDay[$day->toDateString()][] = ['moment' => $voucher->voided_at->getTimestamp(), 'kind' => PettyCashRowKind::Void, 'voucher' => $voucher, 'change' => $voucher->amount];

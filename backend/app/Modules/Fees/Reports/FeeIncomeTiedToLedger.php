@@ -7,6 +7,7 @@ namespace App\Modules\Fees\Reports;
 use App\Modules\Fees\Calculation\IncomeTie;
 use App\Modules\Fees\Queries\FeeIncome;
 use App\Modules\Ledger\Contracts\AccountTotals;
+use App\Modules\Ledger\Contracts\ChartAccounts;
 use App\Platform\Money\Money;
 use App\Platform\Ui\Table\Column;
 
@@ -68,7 +69,7 @@ final class FeeIncomeTiedToLedger extends FeeReport
             $books[$accountId] = $totals->net((string) $accountId, $from, $to);
         }
         $tie = IncomeTie::differences($expected, $books);
-        $names = $totals->labels(array_map(strval(...), array_keys($expected)));
+        $names = app(ChartAccounts::class)->labels(array_map(strval(...), array_keys($expected)));
         foreach ($tie['lines'] as $accountId => $line) {
             yield ['name' => $names[$accountId] ?? (string) $accountId, 'income' => $line['fees'], 'books' => $line['books'], 'difference' => $line['difference']];
         }

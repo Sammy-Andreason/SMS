@@ -42,20 +42,4 @@ interface Poster
      * order, so it takes the journal counters of the years in one order.
      */
     public function reverse(JournalRef $journal, ?CarbonImmutable $entryDate, string $reason, string $sourceEvent): JournalRef;
-
-    /**
-     * The journal posted for the source key ($sourceType, $sourceId, $sourceEvent), or null when there is none: how a
-     * module finds the journal it reverses (a payment voided after its month closed, C9), since its own facts keep
-     * no journal id. A plain read, with no lock and no transaction needed; it refuses nothing.
-     */
-    public function posted(string $sourceType, string $sourceId, string $sourceEvent): ?JournalRef;
-
-    /**
-     * posted() for many sources of one type and event at once (a payment's later journals, C9): the journal of each
-     * of $sourceIds that has one, by source id; those with none are left out. One plain read.
-     *
-     * @param  list<string>  $sourceIds
-     * @return array<string, JournalRef>
-     */
-    public function postedMany(string $sourceType, array $sourceIds, string $sourceEvent): array;
 }

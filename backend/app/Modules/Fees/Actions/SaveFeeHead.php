@@ -9,6 +9,7 @@ use App\Modules\Fees\FeeBasis;
 use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Models\FeeHead;
 use App\Modules\Fees\Queries\FeeHeadQueries;
+use App\Modules\Ledger\Contracts\AccountFilter;
 use App\Modules\Ledger\Contracts\AccountType;
 use App\Modules\Ledger\Contracts\ChartAccounts;
 use App\Platform\Authorization\AccessContext;
@@ -140,7 +141,7 @@ final readonly class SaveFeeHead
         asort($accounts);
 
         foreach ($accounts as $field => $accountId) {
-            if (! is_string($accountId) || ! $this->accounts->lockPostable($accountId, AccountType::Income)) {
+            if (! is_string($accountId) || ! $this->accounts->lockPostable($accountId, AccountFilter::type(AccountType::Income))) {
                 throw $field === 'income_account_id'
                     ? new FieldError('income_account_id', 'fees.head.income_account_invalid')
                     : new FieldError('concession_account_id', 'fees.head.concession_account_invalid');

@@ -23,7 +23,7 @@ use App\Modules\Fees\Queries\Outstanding;
 use App\Modules\Ledger\Contracts\JournalRef;
 use App\Modules\Ledger\Contracts\PartyBalances;
 use App\Modules\Ledger\Contracts\PartyKind;
-use App\Modules\Ledger\Contracts\Poster;
+use App\Modules\Ledger\Contracts\SourceJournals;
 use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Authorization\Role;
 use App\Platform\Money\Money;
@@ -104,8 +104,8 @@ it('cancelling a paid charge releases the money to advance', function (): void {
         ->and($balances->balance('fees.receivable', PartyKind::Student, $pema->student_id)->format())->toBe('Nu. 0.00')
         ->and($balances->balance('fees.advance', PartyKind::Student, $pema->student_id)->format())->toBe('Nu. 14,000.00')
         ->and(FeeCancellations::net(FeeDues::head('TUI')->income_account_id))->toBe('Nu. 0.00')
-        ->and(app(Poster::class)->posted('fees.adjustment', $cancellation->id, 'applied')?->entryDate->toDateString())->toBe('2026-11-15')
-        ->and(app(Poster::class)->posted('fees.allocation', $release->id, 'released'))->not->toBeNull()
+        ->and(app(SourceJournals::class)->journal('fees.adjustment', $cancellation->id, 'applied')?->entryDate->toDateString())->toBe('2026-11-15')
+        ->and(app(SourceJournals::class)->journal('fees.allocation', $release->id, 'released'))->not->toBeNull()
         ->and($request->refresh()->status)->toBe(AdjustmentRequestStatus::Approved);
 
     $event = AuditEvent::query()->where('action', CancelCharge::AUDIT)->sole();
@@ -137,7 +137,7 @@ it('cancelling a charge with a concession reverses the concession first', functi
         ['concession', 'Nu. 2,800.00', $concession->id, $concession->fee_concession_id],
         ['cancellation', 'Nu. 14,000.00', null, null],
     ])
-        ->and(app(Poster::class)->posted('fees.adjustment', $concession->id, ReverseAdjustment::EVENT)?->entryDate->toDateString())->toBe('2026-11-15')
+        ->and(app(SourceJournals::class)->journal('fees.adjustment', $concession->id, ReverseAdjustment::EVENT)?->entryDate->toDateString())->toBe('2026-11-15')
         ->and($before)->toBe(['Nu. 14,000.00', '-Nu. 2,800.00', '-Nu. 11,200.00'])
         // Income 0, concessions 0, receivable 0 (receivable is a debit balance: its net credit reads 0 too).
         ->and([FeeCancellations::net($tui->income_account_id), FeeCancellations::net($tui->concession_account_id), $receivable()])
@@ -184,7 +184,7 @@ it('a part cancellation keeps a concession on the months kept', function (): voi
         ->and(FeeCancellations::net(FeeDues::head('TUI')->concession_account_id))->toBe('-Nu. 35,000.00');
 
     $written = $rows->first(fn (FeeChargeAdjustment $row): bool => $row->kind === AdjustmentKind::Concession && $row->amount->equals(Money::ngultrum(14_000))) ?? throw new LogicException('no concession written again');
-    expect(app(Poster::class)->posted('fees.adjustment', $written->id, 'applied')?->entryDate->toDateString())->toBe('2026-11-15');
+    expect(app(SourceJournals::class)->journal('fees.adjustment', $written->id, 'applied')?->entryDate->toDateString())->toBe('2026-11-15');
 
     // The reversal is posted before the cancellation (design 4.4), by journal number (review M1): the database's check
     // alone would not refuse the other order here (Nu. 21,000 + 28,000 is within Nu. 84,000).
@@ -195,8 +195,8 @@ it('a part cancellation keeps a concession on the months kept', function (): voi
 
         return is_string($no) ? $no : '';
     };
-    expect($number(app(Poster::class)->posted('fees.adjustment', $original->id, 'reversed')) < $number(app(Poster::class)->posted('fees.adjustment', $cancellation->id, 'applied')))->toBeTrue()
-        ->and($number(app(Poster::class)->posted('fees.adjustment', $cancellation->id, 'applied')) < $number(app(Poster::class)->posted('fees.adjustment', $written->id, 'applied')))->toBeTrue();
+    expect($number(app(SourceJournals::class)->journal('fees.adjustment', $original->id, 'reversed')) < $number(app(SourceJournals::class)->journal('fees.adjustment', $cancellation->id, 'applied')))->toBeTrue()
+        ->and($number(app(SourceJournals::class)->journal('fees.adjustment', $cancellation->id, 'applied')) < $number(app(SourceJournals::class)->journal('fees.adjustment', $written->id, 'applied')))->toBeTrue();
 });
 
 it('refuses to cancel by month a charge already part cancelled, then and at approval', function (): void {
@@ -243,7 +243,7 @@ it('cancels an unpaid charge in its issue month at once, and asks for approval o
     $cancellation = ccAtOnce($november, 5_000);
     expect([$cancellation->amount->format(), $cancellation->fee_adjustment_request_id])->toBe(['Nu. 5,000.00', null])
         ->and(Outstanding::of([$november])[$november->id]->format())->toBe('Nu. 9,000.00')
-        ->and(app(Poster::class)->posted('fees.adjustment', $cancellation->id, 'applied'))->not->toBeNull()
+        ->and(app(SourceJournals::class)->journal('fees.adjustment', $cancellation->id, 'applied'))->not->toBeNull()
         ->and(AuditEvent::query()->where('action', CancelCharge::AUDIT)->where('subject_id', $november->id)->count())->toBe(1);
 
     // Paid in part, even in its issue month: the principal decides.

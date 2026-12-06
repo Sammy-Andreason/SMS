@@ -127,23 +127,6 @@ final readonly class LedgerPoster implements Poster
         return $this->write($request, JournalKind::Manual, null, 'LedgerPoster::postManual()');
     }
 
-    public function posted(string $sourceType, string $sourceId, string $sourceEvent): ?JournalRef
-    {
-        $journal = self::journalFor($sourceType, $sourceId, $sourceEvent);
-
-        return $journal === null ? null : self::ref($journal);
-    }
-
-    public function postedMany(string $sourceType, array $sourceIds, string $sourceEvent): array
-    {
-        $found = [];
-        foreach (Journal::query()->where('source_type', $sourceType)->whereIn('source_id', $sourceIds)->where('source_event', $sourceEvent)->get() as $journal) {
-            $found[$journal->source_id] = self::ref($journal);
-        }
-
-        return $found;
-    }
-
     private static function journalFor(string $sourceType, string $sourceId, string $sourceEvent): ?Journal
     {
         return Journal::query()->where('source_type', $sourceType)->where('source_id', $sourceId)->where('source_event', $sourceEvent)->first();

@@ -20,7 +20,7 @@ use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Contracts\Finding;
 use App\Modules\Ledger\Contracts\PartyBalances;
 use App\Modules\Ledger\Contracts\PartyKind;
-use App\Modules\Ledger\Contracts\Poster;
+use App\Modules\Ledger\Contracts\SourceJournals;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\Models\JournalLine;
 use App\Modules\People\Actions\EnrolStudent;
@@ -91,7 +91,7 @@ it('the charge posts receivable against the head\'s income', function (): void {
     FeeDues::generate($enrolment, '2026-03-01');
 
     $charge = FeeCharge::query()->sole();
-    $journal = app(Poster::class)->posted(ChargeIssued::SOURCE_TYPE, $charge->id, ChargeIssued::EVENT);
+    $journal = app(SourceJournals::class)->journal(ChargeIssued::SOURCE_TYPE, $charge->id, ChargeIssued::EVENT);
     $lines = JournalLine::query()->where('journal_id', $journal?->id)->orderBy('line_no')->get();
 
     expect(FeeDues::rows($enrolment))->toBe([['TUI', '2026-03-01..2026-03-31', 1, 'Nu. 14,000.00', '2026-03-01', '2026-03-10']])
@@ -312,8 +312,8 @@ it('issues an instalment a price change falls inside as two charges, each posted
     [, $september, $later] = FeeCharge::query()->where('enrolment_id', $pema->id)->orderBy('covers_from')->get()->all();
     // One instalment: the same row of the calendar, each part its own P1 journal.
     expect($september->fee_plan_instalment_id)->toBe($later->fee_plan_instalment_id)
-        ->and(app(Poster::class)->posted(ChargeIssued::SOURCE_TYPE, $september->id, ChargeIssued::EVENT))->not->toBeNull()
-        ->and(app(Poster::class)->posted(ChargeIssued::SOURCE_TYPE, $later->id, ChargeIssued::EVENT))->not->toBeNull();
+        ->and(app(SourceJournals::class)->journal(ChargeIssued::SOURCE_TYPE, $september->id, ChargeIssued::EVENT))->not->toBeNull()
+        ->and(app(SourceJournals::class)->journal(ChargeIssued::SOURCE_TYPE, $later->id, ChargeIssued::EVENT))->not->toBeNull();
 
     // A month charged is never charged again: a second run adds nothing.
     expect(FeeDues::generate($pema, '2026-11-15')->charges)->toBe(0)

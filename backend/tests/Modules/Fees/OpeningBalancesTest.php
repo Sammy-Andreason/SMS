@@ -41,7 +41,7 @@ use App\Modules\Fees\Reports\FeeReports;
 use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Contracts\PartyBalances;
 use App\Modules\Ledger\Contracts\PartyKind;
-use App\Modules\Ledger\Contracts\Poster;
+use App\Modules\Ledger\Contracts\SourceJournals;
 use App\Modules\Ledger\JournalKind;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\Models\Journal;
@@ -119,7 +119,7 @@ function obCredit(string $studentId, int $ngultrum = 6_000): FeePayment
  */
 function obLines(string $sourceType, string $sourceId, string $event): array
 {
-    $journal = app(Poster::class)->posted($sourceType, $sourceId, $event) ?? throw new LogicException("No journal for {$sourceType} {$sourceId} {$event}.");
+    $journal = app(SourceJournals::class)->journal($sourceType, $sourceId, $event) ?? throw new LogicException("No journal for {$sourceType} {$sourceId} {$event}.");
     $codes = array_flip(array_map(fn ($account): string => $account->id, LedgerChart::byCode()));
 
     return array_values(JournalLine::query()->where('journal_id', $journal->id)->orderBy('line_no')->get()

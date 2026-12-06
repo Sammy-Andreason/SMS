@@ -15,7 +15,7 @@ use App\Modules\Fees\Queries\Outstanding;
 use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Contracts\PartyBalances;
 use App\Modules\Ledger\Contracts\PartyKind;
-use App\Modules\Ledger\Contracts\Poster;
+use App\Modules\Ledger\Contracts\SourceJournals;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\Models\JournalLine;
 use App\Modules\People\Models\Enrolment;
@@ -70,7 +70,7 @@ function aaApplied(): array
  */
 function aaJournal(FeeAllocation $allocation): array
 {
-    $journal = app(Poster::class)->posted(AdvanceApplied::SOURCE_TYPE, $allocation->id, AdvanceApplied::EVENT);
+    $journal = app(SourceJournals::class)->journal(AdvanceApplied::SOURCE_TYPE, $allocation->id, AdvanceApplied::EVENT);
 
     return array_values(JournalLine::query()->where('journal_id', $journal?->id)->with(['account:id,code', 'journal:id,entry_date'])->orderBy('line_no')->get()
         ->map(fn (JournalLine $line): array => [$line->account->code ?? '', $line->debit_amount->format(), $line->credit_amount->format(), $line->party_id, $line->journal?->entry_date->toDateString() ?? ''])->all());

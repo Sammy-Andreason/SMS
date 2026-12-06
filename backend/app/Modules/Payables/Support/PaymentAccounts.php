@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Payables\Support;
 
+use App\Modules\Ledger\Contracts\MoneyAccountOption;
 use App\Modules\Ledger\Contracts\MoneyAccounts;
 use App\Modules\Ledger\Contracts\MoneyKind;
 use App\Modules\Payables\PayMethod;
@@ -21,24 +22,24 @@ final readonly class PaymentAccounts
     /** @return array<string, string> account id => name */
     public function forMethod(PayMethod $method): array
     {
-        return $this->accounts->names($method->accountKind());
+        return MoneyAccountOption::labels($this->accounts->list($method->accountKind()));
     }
 
     /** @return array<string, string> account id => name, every live money account */
     public function all(): array
     {
-        return $this->accounts->names();
+        return MoneyAccountOption::labels($this->accounts->list());
     }
 
     /** @return array<string, string> account id => name, the live petty cash floats */
     public function pettyCash(): array
     {
-        return $this->accounts->names(MoneyKind::PettyCash);
+        return MoneyAccountOption::labels($this->accounts->list(MoneyKind::PettyCash));
     }
 
     /** @return array<string, string> account id => name, the live accounts a cash count is of: petty cash, then cash on hand */
     public function counted(): array
     {
-        return $this->accounts->names(MoneyKind::PettyCash) + $this->accounts->names(MoneyKind::Cash);
+        return MoneyAccountOption::labels($this->accounts->list(MoneyKind::PettyCash)) + MoneyAccountOption::labels($this->accounts->list(MoneyKind::Cash));
     }
 }

@@ -18,9 +18,15 @@ final readonly class LedgerSourceJournals implements SourceJournals
         return BalanceQueries::sourceCounts($sourceType);
     }
 
-    public function entryDates(string $sourceType, array $sourceIds, string $sourceEvent): array
+    public function journals(string $sourceType, array $sourceIds, string $sourceEvent): array
     {
-        return BalanceQueries::sourceDates($sourceType, array_values(array_filter($sourceIds, Str::isUuid(...))), $sourceEvent);
+        $ids = array_values(array_filter($sourceIds, Str::isUuid(...)));
+        $found = [];
+        foreach ($ids === [] ? [] : Journal::query()->where('source_type', $sourceType)->whereIn('source_id', $ids)->where('source_event', $sourceEvent)->get(['id', 'journal_no', 'entry_date', 'source_id']) as $journal) {
+            $found[$journal->source_id] = self::ref($journal);
+        }
+
+        return $found;
     }
 
     public function journal(string $sourceType, string $sourceId, string $sourceEvent): ?JournalRef
@@ -30,6 +36,11 @@ final readonly class LedgerSourceJournals implements SourceJournals
         }
         $journal = Journal::query()->where('source_type', $sourceType)->where('source_id', $sourceId)->where('source_event', $sourceEvent)->first(['id', 'journal_no', 'entry_date']);
 
-        return $journal === null ? null : new JournalRef($journal->id, $journal->journal_no, $journal->entry_date);
+        return $journal === null ? null : self::ref($journal);
+    }
+
+    private static function ref(Journal $journal): JournalRef
+    {
+        return new JournalRef($journal->id, $journal->journal_no, $journal->entry_date);
     }
 }

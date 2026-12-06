@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Fees\Support;
 
+use App\Modules\Ledger\Contracts\AccountFilter;
 use App\Modules\Ledger\Contracts\AccountType;
 use App\Modules\Ledger\Contracts\ChartAccounts;
 
@@ -19,7 +20,7 @@ final readonly class HeadAccounts
     public function options(): array
     {
         $options = [];
-        foreach ($this->accounts->postable(AccountType::Income) as $account) {
+        foreach ($this->accounts->postable(AccountFilter::type(AccountType::Income)) as $account) {
             $options[$account->id] = "{$account->code} {$account->name}";
         }
 

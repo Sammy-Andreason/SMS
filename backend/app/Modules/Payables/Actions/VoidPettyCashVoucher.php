@@ -6,6 +6,7 @@ namespace App\Modules\Payables\Actions;
 
 use App\Modules\Ledger\Contracts\Periods;
 use App\Modules\Ledger\Contracts\Poster;
+use App\Modules\Ledger\Contracts\SourceJournals;
 use App\Modules\Payables\Models\PettyCashVoucher;
 use App\Modules\Payables\PayablesPermission;
 use App\Modules\Payables\Posting\PettyCashSpent;
@@ -41,7 +42,7 @@ final readonly class VoidPettyCashVoucher
     /** The source event of a void's reversal. */
     public const string EVENT = PettyCashSpent::VOID_EVENT;
 
-    public function __construct(private CurrentSchool $current, private SameDayRule $sameDay, private Periods $periods, private Poster $poster, private AuditWriter $audit) {}
+    public function __construct(private CurrentSchool $current, private SameDayRule $sameDay, private Periods $periods, private Poster $poster, private SourceJournals $journals, private AuditWriter $audit) {}
 
     /** Whether the signed-in user may void $voucher now (D20), and it still stands: the pages ask this before offering Void. */
     public function allows(PettyCashVoucher $voucher): bool
@@ -61,7 +62,7 @@ final readonly class VoidPettyCashVoucher
                 throw new FieldError('voucher', 'payables.petty_cash.void.already_voided');
             }
 
-            $journal = $this->poster->posted(PettyCashSpent::SOURCE_TYPE, $locked->id, PettyCashSpent::EVENT)
+            $journal = $this->journals->journal(PettyCashSpent::SOURCE_TYPE, $locked->id, PettyCashSpent::EVENT)
                 ?? throw new LogicException("The journal of payables.petty_cash_voucher {$locked->id} recorded is missing.");
             $on = $this->periods->reversalDay($journal->entryDate);
             $this->periods->lockOpen($on);

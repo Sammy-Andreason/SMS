@@ -15,7 +15,7 @@ use App\Modules\Fees\Models\FeeChargeAdjustment;
 use App\Modules\Fees\Queries\Outstanding;
 use App\Modules\Ledger\Contracts\PartyBalances;
 use App\Modules\Ledger\Contracts\PartyKind;
-use App\Modules\Ledger\Contracts\Poster;
+use App\Modules\Ledger\Contracts\SourceJournals;
 use App\Modules\Ledger\Models\JournalLine;
 use App\Modules\People\Models\Enrolment;
 use App\Platform\Approvals\ApprovalRefused;
@@ -82,7 +82,7 @@ it('a write-off needs the principal', function (): void {
 
     // The write-off: the request's own, by the principal, today; P5 debits Bad debts and credits the student.
     $writeOff = FeeChargeAdjustment::query()->sole();
-    $journal = app(Poster::class)->posted('fees.adjustment', $writeOff->id, 'applied');
+    $journal = app(SourceJournals::class)->journal('fees.adjustment', $writeOff->id, 'applied');
     expect([$writeOff->kind, $writeOff->amount->format(), $writeOff->fee_adjustment_request_id, $writeOff->by_user_id, $writeOff->effective_on->toDateString()])
         ->toBe([AdjustmentKind::WriteOff, 'Nu. 14,000.00', $request->id, $principal->id, '2026-11-15'])
         ->and(JournalLine::query()->where('journal_id', $journal?->id)->orderBy('line_no')->get()->map(fn (JournalLine $line): array => [$line->account_id, $line->debit_amount->chhetrum, $line->credit_amount->chhetrum, $line->party_id])->all())

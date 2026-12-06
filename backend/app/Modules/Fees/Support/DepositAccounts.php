@@ -6,6 +6,7 @@ namespace App\Modules\Fees\Support;
 
 use App\Modules\Fees\PaymentMethod;
 use App\Modules\Fees\RefundMethod;
+use App\Modules\Ledger\Contracts\MoneyAccountOption;
 use App\Modules\Ledger\Contracts\MoneyAccounts;
 use App\Modules\Ledger\Contracts\MoneyKind;
 use App\Platform\Http\FieldError;
@@ -53,6 +54,6 @@ final readonly class DepositAccounts
     /** @return array<string, string> */
     private function names(?MoneyKind $kind): array
     {
-        return $this->accounts->names($kind);
+        return MoneyAccountOption::labels($this->accounts->list($kind));
     }
 }

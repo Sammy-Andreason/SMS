@@ -11,7 +11,7 @@ use App\Modules\Fees\Livewire\Refunds\WriteOffs;
 use App\Modules\Fees\Livewire\StudentFees;
 use App\Modules\Fees\Models\FeeRefund;
 use App\Modules\Fees\RefundStatus;
-use App\Modules\Ledger\Contracts\Poster;
+use App\Modules\Ledger\Contracts\SourceJournals;
 use App\Modules\People\Models\Student;
 use App\Platform\Authorization\Role;
 use App\Platform\Http\FieldError;
@@ -85,7 +85,7 @@ it('the principal decides refunds on their tab, never their own', function (): v
 
     expect($first->refresh()->status)->toBe(RefundStatus::Approved)
         ->and($second->refresh()->only(['status', 'decision_reason']))->toEqual(['status' => RefundStatus::Rejected, 'decision_reason' => 'Keep it for next term'])
-        ->and(app(Poster::class)->posted('fees.refund', $first->id, 'paid'))->toBeNull();
+        ->and(app(SourceJournals::class)->journal('fees.refund', $first->id, 'paid'))->toBeNull();
 });
 
 it('marks an approved refund paid and voids one from Refunds and write-offs', function (): void {
@@ -148,7 +148,7 @@ it('shows a refusal of Mark paid that is not one of its fields, such as a refund
     $screen->assertSet('asking', '');
     $screen->assertHasErrors('rowAction');
     $screen->assertSee(__('fees.refund.not_approved'));
-    expect(app(Poster::class)->posted('fees.refund', $approved->id, 'paid'))->toBeNull();
+    expect(app(SourceJournals::class)->journal('fees.refund', $approved->id, 'paid'))->toBeNull();
 });
 
 it('shows a refusal above the table with its placeholders filled (C10b re-review N1)', function (): void {

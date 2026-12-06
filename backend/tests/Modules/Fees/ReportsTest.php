@@ -225,7 +225,7 @@ it('collections by method equal the deposit accounts\' debits', function (): voi
     foreach ([[$bank, 'Nu. 132,000.00'], [$cash, 'Nu. 5,000.00']] as [$account, $amount]) {
         $row = rpRow($rows, $account->code.' '.$account->name);
         expect(rpCell($row['amount']))->toBe($amount)
-            ->and(rpCell($row['books']))->toBe($totals->debits($account->id, $day, $day)->format())
+            ->and(rpCell($row['books']))->toBe($totals->debitsByAccount([$account->id], $day, $day)[$account->id]->format())
             ->and(rpCell($row['difference']))->toBe('Nu. 0.00');
     }
 
@@ -238,7 +238,7 @@ it('collections by method equal the deposit accounts\' debits', function (): voi
     $month = rpRows(FeeReports::COLLECTIONS, ['from' => '2026-11-01', 'to' => '2026-11-30', 'by' => 'method']);
     $mbob = rpRow($month, __('fees.payment.method.mbob'));
     expect(rpCell($mbob['recorded']))->toBe('Nu. 132,000.00')->and(rpCell($mbob['voided']))->toBe('Nu. 2,000.00')->and(rpCell($mbob['net']))->toBe('Nu. 130,000.00')
-        ->and(rpCell(rpRow($month, __('fees.reports.books_debits'))['recorded']))->toBe($totals->debits($bank->id, rpDay('2026-11-01'), rpDay('2026-11-30'))->plus($totals->debits($cash->id, rpDay('2026-11-01'), rpDay('2026-11-30')))->format())
+        ->and(rpCell(rpRow($month, __('fees.reports.books_debits'))['recorded']))->toBe(Money::sum($totals->debitsByAccount([$bank->id, $cash->id], rpDay('2026-11-01'), rpDay('2026-11-30')))->format())
         ->and(rpCell(rpRow($month, __('fees.reports.difference'))['recorded']))->toBe('Nu. 0.00');
 });
 

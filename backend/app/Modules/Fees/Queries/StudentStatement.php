@@ -32,7 +32,7 @@ use Carbon\CarbonImmutable;
  * P5, and their reversals: ReverseAdjustment posts on that day), a payment's line on the payment's `entry_date` (P6:
  * the whole line, whether on charges or in advance), a payment's void and a paid refund's void on the day their
  * reversal was posted (the original's day while its month was open, else the day voided: read from the books,
- * SourceJournals::entryDates, since the payment and the refund keep no such day), and a refund paid on `paid_on` (P10,
+ * SourceJournals::journals, since the payment and the refund keep no such day), and a refund paid on `paid_on` (P10,
  * carry 1: the as-of advance uses the day it was paid). Advance applied (P8) and an allocation released (P9) move money
  * between what is owed and what is held, so they are no rows. A refund asked for or approved and not yet paid holds
  * advance but moves nothing: a memo row on the day it was asked for. A balance can be negative on a day in between

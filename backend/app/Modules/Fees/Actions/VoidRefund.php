@@ -11,6 +11,7 @@ use App\Modules\Fees\Posting\RefundPaid;
 use App\Modules\Fees\RefundStatus;
 use App\Modules\Ledger\Contracts\Periods;
 use App\Modules\Ledger\Contracts\Poster;
+use App\Modules\Ledger\Contracts\SourceJournals;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Database\Transactions;
 use App\Platform\Http\FieldError;
@@ -20,7 +21,7 @@ use LogicException;
 
 /**
  * Voids a refund (design 3.14, 6.4), with a reason, in one transaction: one waiting or approved is withdrawn (nothing
- * had posted), and one paid has its journal (P10, `fees.refund`, its id, `paid`, found with Poster::posted()) reversed
+ * had posted), and one paid has its journal (P10, `fees.refund`, its id, `paid`, found with SourceJournals::journal()) reversed
  * under `voided`, landing on the day it was paid while that month is open, else today (design 3.14). Its part of the
  * line is the student's advance again. The void columns and the status go in one UPDATE (`void_complete`); the voucher
  * number is kept. fees.refund.request (the accountant's, decision C10b: the one who marks it paid corrects it; a new
@@ -38,7 +39,7 @@ final readonly class VoidRefund
     /** The source event of a paid refund's reversal. */
     public const string EVENT = 'voided';
 
-    public function __construct(private CurrentSchool $current, private Periods $periods, private Poster $poster) {}
+    public function __construct(private CurrentSchool $current, private Periods $periods, private Poster $poster, private SourceJournals $journals) {}
 
     public function handle(FeeRefund $refund, string $reason): void
     {
@@ -67,7 +68,7 @@ final readonly class VoidRefund
 
     private function reverse(FeeRefund $locked, string $reason): void
     {
-        $journal = $this->poster->posted(RefundPaid::SOURCE_TYPE, $locked->id, RefundPaid::EVENT)
+        $journal = $this->journals->journal(RefundPaid::SOURCE_TYPE, $locked->id, RefundPaid::EVENT)
             ?? throw new LogicException("The journal of fees.refund {$locked->id} paid is missing.");
         $on = $this->periods->reversalDay($journal->entryDate);
         $this->periods->lockOpen($on);

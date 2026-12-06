@@ -20,6 +20,7 @@ use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Contracts\PartyBalances;
 use App\Modules\Ledger\Contracts\PartyKind;
 use App\Modules\Ledger\Contracts\Poster;
+use App\Modules\Ledger\Contracts\SourceJournals;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\Models\Journal;
 use App\Platform\Audit\Models\AuditEvent;
@@ -313,7 +314,7 @@ it('support cannot void a payment', function (): void {
             ->and(app(VoidPayment::class)->allows($payment))->toBeFalse();
     }
     expect($payment->refresh()->voided_at)->toBeNull()
-        ->and(app(Poster::class)->posted('fees.payment', $payment->id, 'voided'))->toBeNull();
+        ->and(app(SourceJournals::class)->journal('fees.payment', $payment->id, 'voided'))->toBeNull();
 });
 
 it('voiding after a release and a new advance applied reverses all three', function (): void {

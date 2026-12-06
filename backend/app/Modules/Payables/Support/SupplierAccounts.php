@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Payables\Support;
 
+use App\Modules\Ledger\Contracts\AccountFilter;
 use App\Modules\Ledger\Contracts\AccountOption;
 use App\Modules\Ledger\Contracts\AccountType;
 use App\Modules\Ledger\Contracts\ChartAccounts;
@@ -21,7 +22,7 @@ final readonly class SupplierAccounts
      */
     public function expenseOptions(): array
     {
-        return self::options($this->accounts->postable(AccountType::Expense));
+        return self::options($this->accounts->postable(AccountFilter::type(AccountType::Expense)));
     }
 
     /**
@@ -29,7 +30,7 @@ final readonly class SupplierAccounts
      */
     public function billOptions(): array
     {
-        return self::options($this->accounts->purchaseAccounts());
+        return self::options($this->accounts->postable(AccountFilter::purchase()));
     }
 
     /**

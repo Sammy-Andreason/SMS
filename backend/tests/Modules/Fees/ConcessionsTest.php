@@ -17,7 +17,7 @@ use App\Modules\Fees\Posting\ConcessionApplied;
 use App\Modules\Fees\Queries\Outstanding;
 use App\Modules\Ledger\Contracts\PartyBalances;
 use App\Modules\Ledger\Contracts\PartyKind;
-use App\Modules\Ledger\Contracts\Poster;
+use App\Modules\Ledger\Contracts\SourceJournals;
 use App\Modules\Ledger\Models\JournalLine;
 use App\Modules\People\Models\Enrolment;
 use App\Platform\Approvals\ApprovalDecision;
@@ -93,7 +93,7 @@ it('a percent concession reduces each new charge', function (): void {
         ->and(app(PartyBalances::class)->balance('fees.receivable', PartyKind::Student, $pema->student_id)->format())->toBe('Nu. 35,000.00');
 
     // P3 from the books: the head's concession account debited, Fees receivable credited for the student, on the day.
-    $journal = app(Poster::class)->posted(ConcessionApplied::SOURCE_TYPE, $adjustments[0]->id ?? '', ConcessionApplied::EVENT);
+    $journal = app(SourceJournals::class)->journal(ConcessionApplied::SOURCE_TYPE, $adjustments[0]->id ?? '', ConcessionApplied::EVENT);
     expect($journal?->entryDate->toDateString())->toBe('2026-05-05')
         ->and(JournalLine::query()->where('journal_id', $journal?->id)->orderBy('line_no')->get()
             ->map(fn (JournalLine $line): array => [$line->account_id, $line->debit_amount->chhetrum, $line->credit_amount->chhetrum, $line->party_id])->all())

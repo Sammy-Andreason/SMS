@@ -7,7 +7,7 @@ use App\Modules\Fees\Models\FeeAllocation;
 use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\Posting\PaymentRecorded;
 use App\Modules\Ledger\Actions\ClosePeriod;
-use App\Modules\Ledger\Contracts\Poster;
+use App\Modules\Ledger\Contracts\SourceJournals;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\Models\Journal;
 use App\Platform\Audit\Models\AuditEvent;
@@ -45,7 +45,7 @@ it('a payment dated in a closed month is refused, then posts on today\'s date', 
 
     // "Post on today's date instead": the bank's date on the receipt, today's in the books.
     $payment = FeePayments::record([[$pema->student_id, 14_000]], postOnToday: true);
-    $journal = app(Poster::class)->posted(PaymentRecorded::SOURCE_TYPE, $payment->id, PaymentRecorded::EVENT);
+    $journal = app(SourceJournals::class)->journal(PaymentRecorded::SOURCE_TYPE, $payment->id, PaymentRecorded::EVENT);
 
     expect($payment->receipt_no)->toBe('RCT-2026-000001')
         ->and([$payment->received_on->toDateString(), $payment->entry_date->toDateString()])->toBe(['2026-03-12', '2026-11-15'])

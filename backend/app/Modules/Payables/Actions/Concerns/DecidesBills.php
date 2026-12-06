@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Payables\Actions\Concerns;
 
+use App\Modules\Ledger\Contracts\AccountFilter;
 use App\Modules\Ledger\Contracts\ChartAccounts;
 use App\Modules\Ledger\Contracts\Periods;
 use App\Modules\Ledger\Contracts\PostingRefused;
@@ -55,7 +56,7 @@ trait DecidesBills
     {
         $chart = app(ChartAccounts::class);
         foreach ($locked->lines as $line) {
-            if (! $chart->lockPurchaseAccount($line->expense_account_id)) {
+            if (! $chart->lockPostable($line->expense_account_id, AccountFilter::purchase())) {
                 throw new FieldError('lines', 'payables.bill.account_not_postable');
             }
         }

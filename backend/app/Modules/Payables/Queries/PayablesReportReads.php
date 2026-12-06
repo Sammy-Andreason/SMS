@@ -78,8 +78,8 @@ final readonly class PayablesReportReads
         $voided = array_values(Bill::query()->where('is_opening', false)->where('status', BillStatus::Void)->whereNotNull('entry_date')
             ->where('voided_at', '>=', $from->subDay()->toDateString())->orderBy('id')->get(['id'])->map(fn (Bill $bill): string => $bill->id)->all());
         $inRange = [];
-        foreach ($voided === [] ? [] : $this->journals->entryDates(BillApproved::SOURCE_TYPE, $voided, BillApproved::VOID_EVENT) as $id => $day) {
-            if ($day->betweenIncluded($from, $to)) {
+        foreach ($voided === [] ? [] : $this->journals->journals(BillApproved::SOURCE_TYPE, $voided, BillApproved::VOID_EVENT) as $id => $journal) {
+            if ($journal->entryDate->betweenIncluded($from, $to)) {
                 $inRange[] = (string) $id;
             }
         }

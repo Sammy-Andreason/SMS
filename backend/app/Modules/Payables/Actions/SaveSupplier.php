@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Payables\Actions;
 
+use App\Modules\Ledger\Contracts\AccountFilter;
 use App\Modules\Ledger\Contracts\AccountType;
 use App\Modules\Ledger\Contracts\ChartAccounts;
 use App\Modules\Payables\Models\Supplier;
@@ -102,7 +103,7 @@ final readonly class SaveSupplier
             if ($account === '') {
                 $account = null;
             }
-            if ($account !== null && (! is_string($account) || ! $this->accounts->isPostable($account, AccountType::Expense))) {
+            if ($account !== null && (! is_string($account) || ! $this->accounts->isPostable($account, AccountFilter::type(AccountType::Expense)))) {
                 throw self::accountInvalid();
             }
             $attributes['default_expense_account_id'] = $account;
@@ -122,7 +123,7 @@ final readonly class SaveSupplier
                 if ($archived !== null) {
                     $attributes['archived_at'] = $archived ? ($supplier->archived_at ?? now()) : null;
                 }
-                if (is_string($account) && $account !== $supplier->default_expense_account_id && ! $this->accounts->lockPostable($account, AccountType::Expense)) {
+                if (is_string($account) && $account !== $supplier->default_expense_account_id && ! $this->accounts->lockPostable($account, AccountFilter::type(AccountType::Expense))) {
                     throw self::accountInvalid();
                 }
 

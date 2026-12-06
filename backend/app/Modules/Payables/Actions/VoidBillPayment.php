@@ -6,6 +6,7 @@ namespace App\Modules\Payables\Actions;
 
 use App\Modules\Ledger\Contracts\Periods;
 use App\Modules\Ledger\Contracts\Poster;
+use App\Modules\Ledger\Contracts\SourceJournals;
 use App\Modules\Payables\Actions\Concerns\LocksBills;
 use App\Modules\Payables\Models\BillPayment;
 use App\Modules\Payables\Models\BillPaymentAllocation;
@@ -50,7 +51,7 @@ final readonly class VoidBillPayment
     /** The source event of a void's reversal. */
     public const string EVENT = 'voided';
 
-    public function __construct(private CurrentSchool $current, private SameDayRule $sameDay, private Periods $periods, private Poster $poster, private AuditWriter $audit) {}
+    public function __construct(private CurrentSchool $current, private SameDayRule $sameDay, private Periods $periods, private Poster $poster, private SourceJournals $journals, private AuditWriter $audit) {}
 
     /**
      * Whether the signed-in user may void $payment now (D20), and it still stands: the payment's page asks this before it
@@ -81,7 +82,7 @@ final readonly class VoidBillPayment
                 throw new FieldError('payment', 'payables.payment.void.supplier_archived');
             }
 
-            $journal = $this->poster->posted(BillPaymentRecorded::SOURCE_TYPE, $locked->id, BillPaymentRecorded::EVENT)
+            $journal = $this->journals->journal(BillPaymentRecorded::SOURCE_TYPE, $locked->id, BillPaymentRecorded::EVENT)
                 ?? throw new LogicException("The journal of payables.bill_payment {$locked->id} recorded is missing.");
             $on = $this->periods->reversalDay($journal->entryDate);
             $this->periods->lockOpen($on);

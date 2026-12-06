@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Payables\Actions;
 
+use App\Modules\Ledger\Contracts\AccountFilter;
 use App\Modules\Ledger\Contracts\ChartAccounts;
 use App\Modules\Payables\Actions\Concerns\LocksBills;
 use App\Modules\Payables\BillStatus;
@@ -72,7 +73,7 @@ final readonly class SaveBill
             }
             $supplier = Supplier::query()->whereKey($wanted)->first() ?? throw new FieldError('supplier_id', 'payables.bill.supplier_invalid');
             foreach ($rows as $row) {
-                if (! $this->chart->lockPurchaseAccount($row['expense_account_id'])) {
+                if (! $this->chart->lockPostable($row['expense_account_id'], AccountFilter::purchase())) {
                     throw new FieldError('lines', 'payables.bill.account_invalid');
                 }
             }

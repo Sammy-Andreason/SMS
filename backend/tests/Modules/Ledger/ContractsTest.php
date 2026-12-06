@@ -5,8 +5,10 @@ declare(strict_types=1);
 use App\Modules\Ledger\Actions\AddBankAccount;
 use App\Modules\Ledger\Actions\ArchiveAccount;
 use App\Modules\Ledger\Actions\ClosePeriod;
+use App\Modules\Ledger\Contracts\AccountFilter;
 use App\Modules\Ledger\Contracts\AccountType;
 use App\Modules\Ledger\Contracts\ChartAccounts;
+use App\Modules\Ledger\Contracts\JournalRef;
 use App\Modules\Ledger\Contracts\MoneyAccountOption;
 use App\Modules\Ledger\Contracts\MoneyAccounts;
 use App\Modules\Ledger\Contracts\MoneyKind;
@@ -165,14 +167,14 @@ it('counts the journals of a source type per document and event, for a module\'s
 });
 
 /**
- * SourceJournals::entryDates() of `tests.source` for $ids and $event, as days.
+ * SourceJournals::journals() of `tests.source` for $ids and $event, as days.
  *
  * @param  list<string>  $ids
  * @return array<string, string>
  */
 function ctDates(array $ids, string $event): array
 {
-    return array_map(fn (CarbonImmutable $day): string => $day->toDateString(), app(SourceJournals::class)->entryDates('tests.source', $ids, $event));
+    return array_map(fn (JournalRef $journal): string => $journal->entryDate->toDateString(), app(SourceJournals::class)->journals('tests.source', $ids, $event));
 }
 
 it('gives the day each document of a source type was posted on, for one event, as a statement dates its rows', function (): void {
@@ -249,7 +251,7 @@ it('locks a postable account for share for a module pointing at it', function ()
     DB::listen(function (QueryExecuted $query) use (&$locks): void {
         $locks += str_contains($query->sql, 'from "ledger_accounts"') && str_contains($query->sql, 'for share') ? 1 : 0;
     });
-    $locked = fn (string $id, ?AccountType $type = null): bool => DB::transaction(fn (): bool => $chart->lockPostable($id, $type));
+    $locked = fn (string $id, ?AccountType $type = null): bool => DB::transaction(fn (): bool => $chart->lockPostable($id, $type === null ? null : AccountFilter::type($type)));
 
     expect($locked($tuition))->toBeTrue()
         ->and($locked($tuition, AccountType::Income))->toBeTrue()
@@ -260,4 +262,37 @@ it('locks a postable account for share for a module pointing at it', function ()
 
     app(ArchiveAccount::class)->handle(LedgerChart::account('4060'));
     expect($locked(LedgerChart::account('4060')->id))->toBeFalse();
+});
+
+it('lets one account filter answer the picker, the check and the lock alike: any, a type, a purchase, a counter account (phase E review I5)', function (): void {
+    $school = School::factory()->create();
+    booksOf($school);
+    ActsInSchool::accountant($school);
+    $chart = app(ChartAccounts::class);
+    $codes = fn (AccountFilter $filter): array => array_map(fn ($option): string => $option->code, $chart->postable($filter));
+    $locks = fn (AccountFilter $filter): array => DB::transaction(fn (): array => array_values(array_filter(
+        ['1010', '1100', '1200', '1510', '2000', '2200', '3000', '4010', '5010', '1000'],
+        fn (string $code): bool => $chart->lockPostable(LedgerChart::account($code)->id, $filter),
+    )));
+    $checks = fn (AccountFilter $filter): array => array_values(array_filter(
+        ['1010', '1100', '1200', '1510', '2000', '2200', '3000', '4010', '5010', '1000'],
+        fn (string $code): bool => $chart->isPostable(LedgerChart::account($code)->id, $filter),
+    ));
+
+    // A purchase: every expense, and an asset that is neither money nor control; never income, a liability or equity.
+    expect($locks(AccountFilter::purchase()))->toBe(['1510', '5010'])
+        ->and($checks(AccountFilter::purchase()))->toBe(['1510', '5010'])
+        ->and(array_values(array_intersect($codes(AccountFilter::purchase()), ['1010', '1100', '1200', '1510', '2200', '4010', '5010'])))->toBe(['1510', '5010'])
+        // A counter account: any type, but neither money nor control (no group, as ever).
+        ->and($locks(AccountFilter::counter()))->toBe(['1510', '2200', '3000', '4010', '5010'])
+        ->and($checks(AccountFilter::counter()))->toBe(['1510', '2200', '3000', '4010', '5010'])
+        ->and(array_values(array_intersect($codes(AccountFilter::counter()), ['1010', '1020', '1100', '1200', '2000', '2100', '2200', '3000', '4010'])))->toBe(['2200', '3000', '4010'])
+        // Any live postable account, and one of a type.
+        ->and($checks(AccountFilter::any()))->toBe(['1010', '1100', '1200', '1510', '2000', '2200', '3000', '4010', '5010'])
+        ->and($checks(AccountFilter::type(AccountType::Liability)))->toBe(['2000', '2200'])
+        ->and($chart->isPostable('not-an-id', AccountFilter::counter()))->toBeFalse();
+
+    app(ArchiveAccount::class)->handle(LedgerChart::account('1510'));
+    expect($checks(AccountFilter::purchase()))->toBe(['5010'])
+        ->and($checks(AccountFilter::counter()))->toBe(['2200', '3000', '4010', '5010']);
 });

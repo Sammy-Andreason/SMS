@@ -17,6 +17,7 @@ use App\Modules\Fees\Posting\OpeningArrears;
 use App\Modules\Fees\Posting\OpeningCredit;
 use App\Modules\Fees\Posting\PaymentRecorded;
 use App\Modules\Fees\Posting\RefundPaid;
+use App\Modules\Ledger\Contracts\AccountFilter;
 use App\Modules\Ledger\Contracts\AccountType;
 use App\Modules\Ledger\Contracts\ChartAccounts;
 use App\Modules\Ledger\Contracts\MoneyAccounts;
@@ -161,7 +162,7 @@ final readonly class PostingExamplesPdf
     {
         $names = [];
         foreach (AccountType::cases() as $type) {
-            foreach ($this->chart->postable($type) as $option) {
+            foreach ($this->chart->postable(AccountFilter::type($type)) as $option) {
                 $names[$option->id] = "{$option->code} {$option->name}";
             }
         }

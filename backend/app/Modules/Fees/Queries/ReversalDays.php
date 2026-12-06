@@ -11,7 +11,7 @@ use Illuminate\Support\Facades\Log;
 
 /**
  * The day the books date each void of a source (a payment's, a paid refund's: their `voided` reversal journal, the
- * original's day while its month was open, else the day voided; SourceJournals::entryDates), the one statement of it
+ * original's day while its month was open, else the day voided; SourceJournals::journals), the one statement of it
  * for the statement and the reports (C14 simplify #2). Where the books give no reversal day, the school's day of the
  * void is used and $warning logged (C12 review M10).
  */
@@ -29,11 +29,11 @@ final class ReversalDays
             return [];
         }
         $clock = app(SchoolClock::class);
-        $dates = app(SourceJournals::class)->entryDates($sourceType, array_map(strval(...), array_keys($voidedAt)), 'voided');
+        $dates = app(SourceJournals::class)->journals($sourceType, array_map(strval(...), array_keys($voidedAt)), 'voided');
 
         $days = [];
         foreach ($voidedAt as $id => $at) {
-            $day = $dates[$id] ?? null;
+            $day = ($dates[$id] ?? null)?->entryDate;
             if ($day === null) {
                 Log::warning($warning, ['source_type' => $sourceType, 'source_id' => $id]);
                 $day = $clock->local($at);

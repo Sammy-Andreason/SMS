@@ -20,6 +20,7 @@ use App\Modules\Ledger\Actions\ArchiveAccount;
 use App\Modules\Ledger\Contracts\PartyBalances;
 use App\Modules\Ledger\Contracts\PartyKind;
 use App\Modules\Ledger\Contracts\Poster;
+use App\Modules\Ledger\Contracts\SourceJournals;
 use App\Modules\Ledger\Models\JournalLine;
 use App\Modules\People\Actions\EnrolStudent;
 use App\Modules\People\Models\Enrolment;
@@ -64,7 +65,7 @@ afterEach(function (): void {
  */
 function rpJournal(FeePayment $payment): array
 {
-    $journal = app(Poster::class)->posted(PaymentRecorded::SOURCE_TYPE, $payment->id, PaymentRecorded::EVENT);
+    $journal = app(SourceJournals::class)->journal(PaymentRecorded::SOURCE_TYPE, $payment->id, PaymentRecorded::EVENT);
 
     return array_values(JournalLine::query()->where('journal_id', $journal?->id)->with('account:id,code')->orderBy('line_no')->get()
         ->map(fn (JournalLine $line): array => [$line->account->code ?? '', $line->debit_amount->format(), $line->credit_amount->format(), $line->party_id])->all());

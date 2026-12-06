@@ -7,6 +7,7 @@ namespace App\Modules\Payables\Actions;
 use App\Modules\Ledger\Contracts\JournalRef;
 use App\Modules\Ledger\Contracts\Periods;
 use App\Modules\Ledger\Contracts\Poster;
+use App\Modules\Ledger\Contracts\SourceJournals;
 use App\Modules\Payables\Actions\Concerns\LocksBills;
 use App\Modules\Payables\BillStatus;
 use App\Modules\Payables\Models\Bill;
@@ -49,7 +50,7 @@ final readonly class VoidBill
     /** The source event of a void's reversal. */
     public const string EVENT = BillApproved::VOID_EVENT;
 
-    public function __construct(private CurrentSchool $current, private Periods $periods, private Poster $poster) {}
+    public function __construct(private CurrentSchool $current, private Periods $periods, private Poster $poster, private SourceJournals $journals) {}
 
     /**
      * Whether the signed-in user may void $bill as it stands now, and it would go through (review m4): decide() lets
@@ -144,7 +145,7 @@ final readonly class VoidBill
      */
     private function reversal(Bill $bill): array
     {
-        $journal = $this->poster->posted(BillApproved::SOURCE_TYPE, $bill->id, BillApproved::EVENT)
+        $journal = $this->journals->journal(BillApproved::SOURCE_TYPE, $bill->id, BillApproved::EVENT)
             ?? throw new LogicException("The journal of payables.bill {$bill->id} approved is missing.");
 
         return [$journal, $this->periods->reversalDay($journal->entryDate)];

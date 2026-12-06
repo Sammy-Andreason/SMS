@@ -16,7 +16,7 @@ use App\Modules\Fees\RefundStatus;
 use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Contracts\PartyBalances;
 use App\Modules\Ledger\Contracts\PartyKind;
-use App\Modules\Ledger\Contracts\Poster;
+use App\Modules\Ledger\Contracts\SourceJournals;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\Models\JournalLine;
 use App\Platform\Approvals\ApprovalRefused;
@@ -129,7 +129,7 @@ it('a refund posts when marked paid, not when approved', function (): void {
     // Marked paid by the accountant: its voucher (RF-, D28) and P10 on the day paid.
     FeeRefunds::markPaid($refund);
     $refund->refresh();
-    $journal = app(Poster::class)->posted('fees.refund', $refund->id, 'paid');
+    $journal = app(SourceJournals::class)->journal('fees.refund', $refund->id, 'paid');
     expect([$refund->status, $refund->method, $refund->paid_from_account_id, $refund->reference, $refund->voucher_no, $refund->paid_on?->toDateString()])
         ->toBe([RefundStatus::Paid, RefundMethod::BankTransfer, FeePayments::account('1100'), 'TR-5501', 'RF-2026-000001', '2026-11-15'])
         ->and($journal?->entryDate->toDateString())->toBe('2026-11-15')
@@ -242,8 +242,8 @@ it('voiding a paid refund reverses its journal and returns the advance', functio
     app(VoidRefund::class)->handle($refund, 'The transfer bounced back');
 
     // The reversal lands on the day it was paid (its month is open), under `voided`; the voucher number stays.
-    $paid = app(Poster::class)->posted('fees.refund', $refund->id, 'paid');
-    $reversal = app(Poster::class)->posted('fees.refund', $refund->id, 'voided');
+    $paid = app(SourceJournals::class)->journal('fees.refund', $refund->id, 'paid');
+    $reversal = app(SourceJournals::class)->journal('fees.refund', $refund->id, 'voided');
     expect([$refund->refresh()->status, $refund->voucher_no, $refund->void_reason])->toBe([RefundStatus::Void, 'RF-2026-000001', 'The transfer bounced back'])
         ->and($paid)->not->toBeNull()
         ->and($reversal?->entryDate->toDateString())->toBe('2026-11-15')
@@ -367,8 +367,8 @@ it('voiding a paid refund whose month has closed reverses it on today\'s date', 
     app(VoidRefund::class)->handle($refund->refresh(), 'The transfer bounced back');
 
     // October is closed: the reversal lands today (design 3.14), and the advance is back on the books.
-    expect(app(Poster::class)->posted('fees.refund', $refund->id, 'paid')?->entryDate->toDateString())->toBe('2026-10-20')
-        ->and(app(Poster::class)->posted('fees.refund', $refund->id, 'voided')?->entryDate->toDateString())->toBe('2026-11-15')
+    expect(app(SourceJournals::class)->journal('fees.refund', $refund->id, 'paid')?->entryDate->toDateString())->toBe('2026-10-20')
+        ->and(app(SourceJournals::class)->journal('fees.refund', $refund->id, 'voided')?->entryDate->toDateString())->toBe('2026-11-15')
         ->and($refund->refresh()->status)->toBe(RefundStatus::Void)
         ->and(rfAdvance($pema->student_id))->toBe(Outstanding::advancePerStudent(RefundStatus::booked())[$pema->student_id]->format());
 });

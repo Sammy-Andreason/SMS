@@ -10,7 +10,7 @@ use Carbon\CarbonImmutable;
 /**
  * What one account moved over a range of days, from the posted lines (nothing stored; C14): what a module's report
  * ties its own figures to (fee income by head to each income account, the collections to the deposit accounts' debits
- * of the fee payments' journals). Both ends of the range are included, read by the journals' entry dates. A plain read
+ * of the fee payments' journals, Payables' expenses by account) and what a petty cash float is checked against. Both ends of the range are included, read by the journals' entry dates. A plain read
  * of the current school's books.
  */
 interface AccountTotals
@@ -41,30 +41,16 @@ interface AccountTotals
     public function dailyMovements(string $accountId, CarbonImmutable $from, ?CarbonImmutable $to = null): DailyMovements;
 
     /**
-     * The account's debits from $from to $to (a reversal of a debit is a credit, so it stays in), as net() reads; with
+     * The debits of each of $accountIds from $from to $to (a reversal of a debit is a credit, so it stays in), read by
+     * the journals' entry dates, in one read, by account id; an account with no such debit reads nothing. With
      * $sourceTypes, only the debits of journals of those source types (`fees.payment`: what the fee payments and their
-     * voids put there, review I2), so a module ties to its own journals and prints the rest apart.
-     *
-     * @param  list<string>|null  $sourceTypes
-     */
-    public function debits(string $accountId, CarbonImmutable $from, CarbonImmutable $to, ?array $sourceTypes = null): Money;
-
-    /**
-     * debits() of each of $accountIds, in one read, by account id; an account with no such debit reads nothing (Payables'
-     * expenses by account ties every account it prints at once, E5 review m4). Ids that are no uuid are left out.
+     * voids put there, review I2), so a module ties to its own journals and prints the rest apart; an empty list reads
+     * nothing. Ids that are no uuid, or no account of the school, are left out (Payables' expenses by account ties every
+     * account it prints at once, E5 review m4).
      *
      * @param  list<string>  $accountIds
      * @param  list<string>|null  $sourceTypes
      * @return array<string, Money>
      */
     public function debitsByAccount(array $accountIds, CarbonImmutable $from, CarbonImmutable $to, ?array $sourceTypes = null): array;
-
-    /**
-     * Each of $accountIds' code and name (`1100 Bank account 1`), archived or not and of any type, by id; ids that are
-     * no account of the school are left out (review M7: a report names every account it prints).
-     *
-     * @param  list<string>  $accountIds
-     * @return array<string, string>
-     */
-    public function labels(array $accountIds): array;
 }

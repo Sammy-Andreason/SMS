@@ -208,7 +208,7 @@ it('expenses by account equal the expense accounts\' debits from bills', functio
     foreach (['5120', '5230', '5130'] as $code) {
         $account = LedgerChart::account($code);
         $row = prRow($rows, $account->code.' '.$account->name);
-        expect(prCell($row['charged']))->toBe($totals->debits($account->id, $from, $to, [BillApproved::SOURCE_TYPE])->format())
+        expect(prCell($row['charged']))->toBe($totals->debitsByAccount([$account->id], $from, $to, [BillApproved::SOURCE_TYPE])[$account->id]->format())
             ->and(prCell($row['books']))->toBe(prCell($row['charged']))
             ->and(prCell($row['difference']))->toBe('Nu. 0.00');
     }

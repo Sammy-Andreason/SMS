@@ -8,6 +8,7 @@ use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Models\FeeChargeAdjustment;
 use App\Modules\Fees\Posting\AdjustmentJournal;
 use App\Modules\Ledger\Contracts\Poster;
+use App\Modules\Ledger\Contracts\SourceJournals;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Database\Transactions;
 use Carbon\CarbonImmutable;
@@ -31,7 +32,7 @@ final readonly class ReverseAdjustment
     /** The source event of the reversed journal. */
     public const string EVENT = 'reversed';
 
-    public function __construct(private Poster $poster) {}
+    public function __construct(private Poster $poster, private SourceJournals $journals) {}
 
     public function handle(FeeChargeAdjustment $adjustment, CarbonImmutable $on, string $reason, string $userId): FeeChargeAdjustment
     {
@@ -46,7 +47,7 @@ final readonly class ReverseAdjustment
     {
         Transactions::requireTransaction('ReverseAdjustment::handle()');
         AccessContext::requireAny(FeesPermission::CHARGE_ADJUST, FeesPermission::CANCELLATION_APPROVE);
-        $journals = $this->poster->postedMany(AdjustmentJournal::SOURCE_TYPE, array_map(fn (FeeChargeAdjustment $adjustment): string => $adjustment->id, $adjustments), AdjustmentJournal::EVENT);
+        $journals = $this->journals->journals(AdjustmentJournal::SOURCE_TYPE, array_map(fn (FeeChargeAdjustment $adjustment): string => $adjustment->id, $adjustments), AdjustmentJournal::EVENT);
 
         $reversals = [];
         foreach ($adjustments as $adjustment) {

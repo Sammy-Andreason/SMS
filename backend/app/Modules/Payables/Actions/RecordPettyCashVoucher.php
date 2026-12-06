@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Payables\Actions;
 
+use App\Modules\Ledger\Contracts\AccountFilter;
 use App\Modules\Ledger\Contracts\AccountTotals;
 use App\Modules\Ledger\Contracts\BooksSetup;
 use App\Modules\Ledger\Contracts\ChartAccounts;
@@ -123,7 +124,7 @@ final readonly class RecordPettyCashVoucher
         }
         $this->accounts->assertTakes($in->accountId, MoneyKind::PettyCash,
             new FieldError('petty_cash_account_id', 'payables.petty_cash.account_invalid'), new FieldError('petty_cash_account_id', 'payables.petty_cash.account_kind'));
-        if (! $this->chart->lockPurchaseAccount($in->expenseAccountId)) {
+        if (! $this->chart->lockPostable($in->expenseAccountId, AccountFilter::purchase())) {
             throw new FieldError('expense_account_id', 'payables.petty_cash.expense_invalid');
         }
         $day = $in->spentOn->toDateString();

@@ -54,12 +54,9 @@ final class CollectionsByPeriod extends FeeReport
         yield ['name' => (string) __('fees.reports.total'), 'recorded' => $recorded, 'voided' => $voided, 'net' => $recorded->minusAllowingNegative($voided)];
 
         $books = app(AccountTotals::class);
-        $payments = Money::zero();
-        $all = Money::zero();
-        foreach (FeeCollections::depositAccountIds($from, $to) as $accountId) {
-            $payments = $payments->plus($books->debits($accountId, $from, $to, [PaymentRecorded::SOURCE_TYPE]));
-            $all = $all->plus($books->debits($accountId, $from, $to));
-        }
+        $accountIds = FeeCollections::depositAccountIds($from, $to);
+        $payments = Money::sum(array_values($books->debitsByAccount($accountIds, $from, $to, [PaymentRecorded::SOURCE_TYPE])));
+        $all = Money::sum(array_values($books->debitsByAccount($accountIds, $from, $to)));
         yield ['name' => (string) __('fees.reports.books_debits'), 'recorded' => $payments];
         yield ['name' => (string) __('fees.reports.difference'), 'recorded' => $recorded->minusAllowingNegative($payments)];
         yield ['name' => (string) __('fees.reports.other_debits'), 'recorded' => $all->minusAllowingNegative($payments)];

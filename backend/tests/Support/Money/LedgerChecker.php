@@ -145,12 +145,14 @@ final class LedgerChecker
 
         $opening = array_values(array_map(strval(...), $bills->where('is_opening', true)->modelKeys()));
         $switchOver = app(BooksSetup::class)->switchOverDate()?->toDateString();
-        foreach ($opening === [] ? [] : $journals->entryDates(BillApproved::SOURCE_TYPE, $opening, BillApproved::EVENT) as $id => $day) {
+        foreach ($opening === [] ? [] : $journals->journals(BillApproved::SOURCE_TYPE, $opening, BillApproved::EVENT) as $id => $journal) {
+            $day = $journal->entryDate;
             if ($day->toDateString() !== $switchOver) {
                 $problems[] = "Opening bill {$id} is posted on {$day->toDateString()}, not the switch-over date.";
             }
         }
-        foreach ($opening === [] ? [] : $journals->entryDates(BillApproved::SOURCE_TYPE, $opening, VoidBill::EVENT) as $id => $day) {
+        foreach ($opening === [] ? [] : $journals->journals(BillApproved::SOURCE_TYPE, $opening, VoidBill::EVENT) as $id => $journal) {
+            $day = $journal->entryDate;
             if ($day->toDateString() < (string) $switchOver) {
                 $problems[] = "Opening bill {$id}'s void is reversed on {$day->toDateString()}, before the switch-over date.";
             }

@@ -9,6 +9,7 @@ use App\Modules\Ledger\Actions\NameMoneyAccount;
 use App\Modules\Ledger\Actions\RestoreAccount;
 use App\Modules\Ledger\Actions\SaveAccount;
 use App\Modules\Ledger\Actions\SetMapping;
+use App\Modules\Ledger\Contracts\AccountFilter;
 use App\Modules\Ledger\Contracts\AccountOption;
 use App\Modules\Ledger\Contracts\AccountType;
 use App\Modules\Ledger\Contracts\AccountUsage;
@@ -249,22 +250,22 @@ it('answers which accounts are postable, for pickers and posting', function (): 
         app(ApplyChartTemplate::class)->handle();
         $chart = app(ChartAccounts::class);
 
-        $equity = $chart->postable(AccountType::Equity);
+        $equity = $chart->postable(AccountFilter::type(AccountType::Equity));
         expect(array_map(fn (AccountOption $option): string => $option->code.' '.$option->name, $equity))->toBe(["3000 Owner's capital", '3100 Accumulated surplus', '3900 Opening balance equity'])
             ->and($equity[0]->id)->toBe(LedgerChart::account('3000')->id)
             ->and($chart->idForMapping('fees.receivable'))->toBe(LedgerChart::account('1200')->id)
             ->and($chart->idForMapping('payroll.net_pay_payable'))->toBeNull()
             ->and($chart->idForSystemKey('fees.concessions'))->toBe(LedgerChart::account('4100')->id)
             ->and($chart->isPostable(LedgerChart::account('1200')->id))->toBeTrue()
-            ->and($chart->isPostable(LedgerChart::account('1200')->id, AccountType::Asset))->toBeTrue()
-            ->and($chart->isPostable(LedgerChart::account('1200')->id, AccountType::Liability))->toBeFalse()
+            ->and($chart->isPostable(LedgerChart::account('1200')->id, AccountFilter::type(AccountType::Asset)))->toBeTrue()
+            ->and($chart->isPostable(LedgerChart::account('1200')->id, AccountFilter::type(AccountType::Liability)))->toBeFalse()
             ->and($chart->isPostable(LedgerChart::account('1000')->id))->toBeFalse()
             ->and($chart->isPostable(LedgerChart::account('2310')->id))->toBeFalse()
             ->and($chart->isPostable('not-a-uuid'))->toBeFalse();
 
         app(ArchiveAccount::class)->handle(LedgerChart::account('1300'));
         expect($chart->isPostable(LedgerChart::account('1300')->id))->toBeFalse()
-            ->and(array_map(fn (AccountOption $option): string => $option->code, $chart->postable(AccountType::Asset)))->not->toContain('1300');
+            ->and(array_map(fn (AccountOption $option): string => $option->code, $chart->postable(AccountFilter::type(AccountType::Asset))))->not->toContain('1300');
     });
 });
 
@@ -284,7 +285,7 @@ it('keeps one school\'s chart from another', function (): void {
         expect(LedgerAccount::query()->count())->toBe(0)
             ->and($chart->idForMapping('fees.receivable'))->toBeNull()
             ->and($chart->isPostable($receivableOfA))->toBeFalse()
-            ->and($chart->postable(AccountType::Asset))->toBe([]);
+            ->and($chart->postable(AccountFilter::type(AccountType::Asset)))->toBe([]);
 
         // B's own chart is applied on its own, with the same codes, and answers with its own accounts.
         app(ApplyChartTemplate::class)->handle();
@@ -335,7 +336,7 @@ it('adds, renames, archives and restores an account', function (): void {
     $garden = saveAccount(null, '5250', ' Garden ', AccountType::Expense, $premises->id, true, CashFlowActivity::Operating);
     expect([$garden->code, $garden->name, $garden->type, $garden->parent_id, $garden->is_postable, $garden->cash_flow_activity])
         ->toBe(['5250', 'Garden', AccountType::Expense, $premises->id, true, CashFlowActivity::Operating])
-        ->and(app(ChartAccounts::class)->isPostable($garden->id, AccountType::Expense))->toBeTrue();
+        ->and(app(ChartAccounts::class)->isPostable($garden->id, AccountFilter::type(AccountType::Expense)))->toBeTrue();
 
     // Renamed, and given another code, while nothing is posted to it.
     $renamed = saveAccount($garden, code: '5260', name: 'Garden and grounds');
@@ -389,7 +390,7 @@ it('a group account cannot be posted to', function (): void {
 
     // Not offered to any picker, and refused by the database for any writer (sms_app, the default connection).
     expect(app(ChartAccounts::class)->isPostable(LedgerChart::account('5700')->id))->toBeFalse()
-        ->and(array_map(fn (AccountOption $option): string => $option->code, app(ChartAccounts::class)->postable(AccountType::Expense)))->not->toContain('5700');
+        ->and(array_map(fn (AccountOption $option): string => $option->code, app(ChartAccounts::class)->postable(AccountFilter::type(AccountType::Expense))))->not->toContain('5700');
     expectViolation(fn () => Postings::handWritten($january, [['5700', 100, 0], ['1010', 0, 100]]), 'journal_lines_account_postable');
     expect(JournalLine::query()->count())->toBe(0);
 });

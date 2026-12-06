@@ -10,7 +10,7 @@ use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Queries\Outstanding;
 use App\Modules\Ledger\Contracts\PartyBalances;
 use App\Modules\Ledger\Contracts\PartyKind;
-use App\Modules\Ledger\Contracts\Poster;
+use App\Modules\Ledger\Contracts\SourceJournals;
 use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Authorization\Role;
@@ -48,7 +48,7 @@ it('releases an allocation to advance and posts P9', function (): void {
     app(ReleaseAllocation::class)->handle($allocation, ' March was cancelled ');
 
     $release = FeeAllocation::query()->whereNotNull('releases_allocation_id')->sole();
-    $journal = app(Poster::class)->posted('fees.allocation', $release->id, 'released');
+    $journal = app(SourceJournals::class)->journal('fees.allocation', $release->id, 'released');
     $balances = app(PartyBalances::class);
     expect([$release->releases_allocation_id, $release->fee_charge_id, $release->fee_payment_line_id, $release->amount->format(), $release->allocated_on->toDateString(), $release->at_receipt, $release->by_user_id])
         ->toBe([$allocation->id, $march->id, $allocation->fee_payment_line_id, 'Nu. 14,000.00', '2026-11-15', false, $accountant->id])

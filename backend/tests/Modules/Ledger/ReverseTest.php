@@ -8,6 +8,7 @@ use App\Modules\Ledger\Contracts\PartyKind;
 use App\Modules\Ledger\Contracts\Poster;
 use App\Modules\Ledger\Contracts\PostingKind;
 use App\Modules\Ledger\Contracts\Side;
+use App\Modules\Ledger\Contracts\SourceJournals;
 use App\Modules\Ledger\JournalKind;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\Models\Journal;
@@ -117,16 +118,16 @@ it('finds a journal posted earlier by its source key alone, and reverses it afte
     http()->travelTo('2027-03-10 12:00:00');
 
     // A module keeps no journal id (its facts are insert-only, design 3.6): the source key is how it asks again.
-    $found = app(Poster::class)->posted('tests.source', $sourceId, 'recorded');
+    $found = app(SourceJournals::class)->journal('tests.source', $sourceId, 'recorded');
     expect($found)->toEqual($original)
-        ->and(app(Poster::class)->posted('tests.source', $sourceId, 'voided'))->toBeNull()
-        ->and(app(Poster::class)->posted('tests.other', $sourceId, 'recorded'))->toBeNull()
-        ->and(app(Poster::class)->posted('tests.source', (string) Str::uuid7(), 'recorded'))->toBeNull()
+        ->and(app(SourceJournals::class)->journal('tests.source', $sourceId, 'voided'))->toBeNull()
+        ->and(app(SourceJournals::class)->journal('tests.other', $sourceId, 'recorded'))->toBeNull()
+        ->and(app(SourceJournals::class)->journal('tests.source', (string) Str::uuid7(), 'recorded'))->toBeNull()
         // A replay of post() is refused once the month is closed; the reversal from the ref found goes to today.
         ->and(Postings::reverse($found ?? throw new LogicException('not found'))->entryDate->toDateString())->toBe('2027-03-10');
 
     // And the reversal is found by its own key.
-    expect(app(Poster::class)->posted('tests.source', $sourceId, 'voided')?->entryDate->toDateString())->toBe('2027-03-10');
+    expect(app(SourceJournals::class)->journal('tests.source', $sourceId, 'voided')?->entryDate->toDateString())->toBe('2027-03-10');
 });
 
 it('finds the journals of many sources of one type and event in one read', function (): void {
@@ -136,14 +137,14 @@ it('finds the journals of many sources of one type and event in one read', funct
     Postings::post(Postings::charge((string) Str::uuid7(), 200, '2027-01-21', $b));
     $third = Postings::post(Postings::charge((string) Str::uuid7(), 300, '2027-01-22', $c));
 
-    $found = app(Poster::class)->postedMany('tests.source', [$a, $c, (string) Str::uuid7()], 'recorded');
+    $found = app(SourceJournals::class)->journals('tests.source', [$a, $c, (string) Str::uuid7()], 'recorded');
     ksort($found);
     $expected = [$a => $first, $c => $third];
     ksort($expected);
     expect($found)->toEqual($expected)
-        ->and(app(Poster::class)->postedMany('tests.source', [$a], 'voided'))->toBe([])
-        ->and(app(Poster::class)->postedMany('tests.other', [$a], 'recorded'))->toBe([])
-        ->and(app(Poster::class)->postedMany('tests.source', [], 'recorded'))->toBe([]);
+        ->and(app(SourceJournals::class)->journals('tests.source', [$a], 'voided'))->toBe([])
+        ->and(app(SourceJournals::class)->journals('tests.other', [$a], 'recorded'))->toBe([])
+        ->and(app(SourceJournals::class)->journals('tests.source', [], 'recorded'))->toBe([]);
 });
 
 it('reverses a journal once and refuses a second reversal', function (): void {

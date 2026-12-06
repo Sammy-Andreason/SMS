@@ -9,6 +9,7 @@ use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Posting\ChargeIssued;
 use App\Modules\Fees\Support\ReceiptNumbers;
 use App\Modules\Ledger\Contracts\Poster;
+use App\Modules\Ledger\Contracts\SourceJournals;
 use App\Platform\Authorization\Role;
 use App\Platform\Database\Transactions;
 use App\Platform\Money\Money;
@@ -49,7 +50,7 @@ it('finds a fee journal without its document, and a document with a journal it h
     Transactions::run(function () use ($poster, $stray, $pema, $charge): void {
         $poster->post(ChargeIssued::request($stray, $pema->student_id, FeePayments::account('4010'), Money::ngultrum(100), CarbonImmutable::parse('2026-03-20'), 'Not a charge'));
         // The real charge's journal reversed as though voided: a charge is never voided.
-        $poster->reverse($poster->posted(ChargeIssued::SOURCE_TYPE, $charge->id, ChargeIssued::EVENT) ?? throw new LogicException('No P1.'), null, 'Entered twice', 'voided');
+        $poster->reverse(app(SourceJournals::class)->journal(ChargeIssued::SOURCE_TYPE, $charge->id, ChargeIssued::EVENT) ?? throw new LogicException('No P1.'), null, 'Entered twice', 'voided');
     });
 
     expect(FeeDocumentChecks::journalProblems())->toBe([

@@ -241,7 +241,7 @@ it('dates a void the day voided, and warns, when the books give no reversal day 
             return $this->books->counts($sourceType);
         }
 
-        public function entryDates(string $sourceType, array $sourceIds, string $sourceEvent): array
+        public function journals(string $sourceType, array $sourceIds, string $sourceEvent): array
         {
             return [];
         }

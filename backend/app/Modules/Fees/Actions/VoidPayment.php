@@ -18,6 +18,7 @@ use App\Modules\Fees\RefundStatus;
 use App\Modules\Ledger\Contracts\JournalRef;
 use App\Modules\Ledger\Contracts\Periods;
 use App\Modules\Ledger\Contracts\Poster;
+use App\Modules\Ledger\Contracts\SourceJournals;
 use App\Platform\Audit\AuditWriter;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Authorization\SameDayRule;
@@ -60,7 +61,7 @@ final readonly class VoidPayment
     /** The source event of every reversal a void posts. */
     public const string EVENT = 'voided';
 
-    public function __construct(private CurrentSchool $current, private SchoolClock $clock, private SameDayRule $sameDay, private Periods $periods, private Poster $poster, private AuditWriter $audit) {}
+    public function __construct(private CurrentSchool $current, private SchoolClock $clock, private SameDayRule $sameDay, private Periods $periods, private Poster $poster, private SourceJournals $journals, private AuditWriter $audit) {}
 
     /** Whether the signed-in user may void $payment now (D20): the screen asks this before it offers Void. */
     public function allows(FeePayment $payment): bool
@@ -131,7 +132,7 @@ final readonly class VoidPayment
      * Every journal of the payment, each with the day its reversal lands and the allocations it made (the releases
      * are dated with it), in the order to post them: by that day, then the original's date, then its number. The
      * payment's own (P6, its allocations at receipt), each later P8 of its lines and each P9 of a release made while
-     * it stood; read under the locks, before the void's own releases exist, in one read per kind (Poster::postedMany).
+     * it stood; read under the locks, before the void's own releases exist, in one read per kind (SourceJournals::journals).
      *
      * A reversal lands on the original's date while its month is open, else on today (design 3.14,
      * Periods::reversalDay()). Each landing
@@ -146,8 +147,8 @@ final readonly class VoidPayment
     {
         $applied = $allocations->filter(fn (FeeAllocation $a): bool => ! $a->at_receipt && $a->releases_allocation_id === null);
         $releases = $allocations->filter(fn (FeeAllocation $a): bool => $a->releases_allocation_id !== null);
-        $p8 = $this->poster->postedMany(AdvanceApplied::SOURCE_TYPE, self::ids($applied), AdvanceApplied::EVENT);
-        $p9 = $this->poster->postedMany(AllocationReleased::SOURCE_TYPE, self::ids($releases), AllocationReleased::EVENT);
+        $p8 = $this->journals->journals(AdvanceApplied::SOURCE_TYPE, self::ids($applied), AdvanceApplied::EVENT);
+        $p9 = $this->journals->journals(AllocationReleased::SOURCE_TYPE, self::ids($releases), AllocationReleased::EVENT);
 
         $found = [[$this->journal(PaymentRecorded::SOURCE_TYPE, $payment->id, PaymentRecorded::EVENT), self::ids($allocations->filter(fn (FeeAllocation $a): bool => $a->at_receipt))]];
         foreach ($applied as $allocation) {
@@ -187,6 +188,6 @@ final readonly class VoidPayment
 
     private function journal(string $sourceType, string $sourceId, string $event): JournalRef
     {
-        return $this->poster->posted($sourceType, $sourceId, $event) ?? throw new LogicException("The journal of {$sourceType} {$sourceId} {$event} is missing.");
+        return $this->journals->journal($sourceType, $sourceId, $event) ?? throw new LogicException("The journal of {$sourceType} {$sourceId} {$event} is missing.");
     }
 }

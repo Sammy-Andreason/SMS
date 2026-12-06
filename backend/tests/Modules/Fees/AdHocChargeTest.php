@@ -12,7 +12,7 @@ use App\Modules\Fees\Queries\Outstanding;
 use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Contracts\PartyBalances;
 use App\Modules\Ledger\Contracts\PartyKind;
-use App\Modules\Ledger\Contracts\Poster;
+use App\Modules\Ledger\Contracts\SourceJournals;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\Models\Journal;
 use App\Modules\Ledger\Models\JournalLine;
@@ -69,7 +69,7 @@ it('adds a one-off charge that posts like any other', function (): void {
         ->and(Outstanding::of([$charge])[$charge->id]->format())->toBe('Nu. 500.00');
 
     // P1: receivable debited for Pema, the head's income account credited, on the day it is added.
-    $journal = app(Poster::class)->posted('fees.charge', $charge->id, 'issued');
+    $journal = app(SourceJournals::class)->journal('fees.charge', $charge->id, 'issued');
     $lines = JournalLine::query()->where('journal_id', $journal?->id)->orderBy('line_no')->get()
         ->map(fn (JournalLine $line): array => [$line->account_id, $line->debit_amount->format(), $line->credit_amount->format(), $line->party_id])->all();
     expect($journal?->entryDate->toDateString())->toBe('2026-11-15')

@@ -19,7 +19,7 @@ use Illuminate\Support\LazyCollection;
 /**
  * The money collected (design 8.1, C14): the payments recorded, read by the day their journal is dated (the payment's
  * `entry_date`: P6, so a payment backdated or posted on today's date for a closed month is where the books put it),
- * and the voids, by the day their reversal is dated (SourceJournals::entryDates: the original's day while its month
+ * and the voids, by the day their reversal is dated (SourceJournals::journals: the original's day while its month
  * was open, else the day voided; carry 2). A payment counts gross on the day recorded, voided or not: its P6 debit
  * stays in the books and its reversal is a credit, so the deposit accounts' debits are what was recorded.
  *

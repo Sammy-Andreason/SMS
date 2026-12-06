@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-use App\Modules\Ledger\Contracts\AccountType;
+use App\Modules\Ledger\Contracts\AccountFilter;
 use App\Modules\Ledger\Contracts\ChartAccounts;
 use App\Modules\Ledger\Livewire\BooksSetup;
 use App\Modules\Payables\Actions\SwitchPayablesOn;
@@ -79,29 +79,19 @@ it('payables need the payable and tax mappings to switch on', function (): void 
             return array_diff_key($this->real->idsForMappings($keys), ['payables.tax_withheld' => true]);
         }
 
-        public function postable(AccountType $type): array
+        public function postable(AccountFilter $filter): array
         {
-            return $this->real->postable($type);
+            return $this->real->postable($filter);
         }
 
-        public function isPostable(string $accountId, ?AccountType $type = null): bool
+        public function isPostable(string $accountId, ?AccountFilter $filter = null): bool
         {
-            return $this->real->isPostable($accountId, $type);
+            return $this->real->isPostable($accountId, $filter);
         }
 
-        public function lockPostable(string $accountId, ?AccountType $type = null): bool
+        public function lockPostable(string $accountId, ?AccountFilter $filter = null): bool
         {
-            return $this->real->lockPostable($accountId, $type);
-        }
-
-        public function purchaseAccounts(): array
-        {
-            return $this->real->purchaseAccounts();
-        }
-
-        public function lockPurchaseAccount(string $accountId): bool
-        {
-            return $this->real->lockPurchaseAccount($accountId);
+            return $this->real->lockPostable($accountId, $filter);
         }
 
         public function labels(array $accountIds): array

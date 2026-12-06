@@ -28,11 +28,6 @@ final readonly class LedgerMoneyAccounts implements MoneyAccounts
         return Str::isUuid($accountId) && self::money($kind)->whereKey($accountId)->exists();
     }
 
-    public function names(?MoneyKind $kind = null): array
-    {
-        return array_column($this->list($kind), 'name', 'id');
-    }
-
     public function assertTakes(string $accountId, MoneyKind|array|null $kind, FieldError $invalid, FieldError $wrongKind): void
     {
         if (! $this->isMoneyAccount($accountId)) {

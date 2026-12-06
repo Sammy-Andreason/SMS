@@ -51,27 +51,12 @@ final readonly class LedgerAccountTotals implements AccountTotals
         return new DailyMovements($from, NormalSide::net($type, $before['debit'], $before['credit']), $days);
     }
 
-    public function debits(string $accountId, CarbonImmutable $from, CarbonImmutable $to, ?array $sourceTypes = null): Money
-    {
-        return self::totals($accountId, $from, $to, $sourceTypes)['debit'] ?? Money::zero();
-    }
-
     public function debitsByAccount(array $accountIds, CarbonImmutable $from, CarbonImmutable $to, ?array $sourceTypes = null): array
     {
         $ids = array_values(array_filter($accountIds, Str::isUuid(...)));
         $debits = BalanceQueries::debitsByAccount($ids, $from, $to, $sourceTypes);
 
         return array_combine($ids, array_map(fn (string $id): Money => $debits[$id] ?? Money::zero(), $ids));
-    }
-
-    public function labels(array $accountIds): array
-    {
-        $labels = [];
-        foreach (LedgerAccount::query()->whereIn('id', array_values(array_filter($accountIds, Str::isUuid(...))))->orderBy('code')->get(['id', 'code', 'name']) as $account) {
-            $labels[$account->id] = $account->label();
-        }
-
-        return $labels;
     }
 
     /**

@@ -7,6 +7,7 @@ namespace App\Modules\Fees\Reports;
 use App\Modules\Fees\Posting\PaymentRecorded;
 use App\Modules\Fees\Queries\FeeCollections;
 use App\Modules\Ledger\Contracts\AccountTotals;
+use App\Modules\Ledger\Contracts\ChartAccounts;
 use App\Platform\Money\Money;
 use App\Platform\Tenancy\SchoolClock;
 use App\Platform\Ui\Table\Column;
@@ -49,7 +50,10 @@ final class DailyCollection extends FeeReport
         $day = $this->day($params);
         $by = FeeCollections::recordedBy($day, $day);
         $books = app(AccountTotals::class);
-        $accounts = $books->labels(array_map(strval(...), array_keys($by['account'])));
+        $accountIds = array_map(strval(...), array_keys($by['account']));
+        $accounts = app(ChartAccounts::class)->labels($accountIds);
+        $paymentDebits = $books->debitsByAccount($accountIds, $day, $day, [PaymentRecorded::SOURCE_TYPE]);
+        $allDebits = $books->debitsByAccount($accountIds, $day, $day);
 
         $total = Money::zero();
         $voided = Money::zero();
@@ -62,13 +66,13 @@ final class DailyCollection extends FeeReport
 
         foreach ($by['account'] as $accountId => $figures) {
             $accountId = (string) $accountId;
-            $payments = $books->debits($accountId, $day, $day, [PaymentRecorded::SOURCE_TYPE]);
+            $payments = $paymentDebits[$accountId] ?? Money::zero();
             yield [
                 'name' => $accounts[$accountId] ?? '',
                 'amount' => $figures['amount'],
                 'books' => $payments,
                 'difference' => $figures['amount']->minusAllowingNegative($payments),
-                'other' => $books->debits($accountId, $day, $day)->minusAllowingNegative($payments),
+                'other' => ($allDebits[$accountId] ?? Money::zero())->minusAllowingNegative($payments),
             ];
         }
 

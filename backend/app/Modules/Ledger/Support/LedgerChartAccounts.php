@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Ledger\Support;
 
+use App\Modules\Ledger\Contracts\AccountFilter;
+use App\Modules\Ledger\Contracts\AccountFilterKind;
 use App\Modules\Ledger\Contracts\AccountOption;
 use App\Modules\Ledger\Contracts\AccountType;
 use App\Modules\Ledger\Contracts\ChartAccounts;
@@ -42,23 +44,23 @@ final readonly class LedgerChartAccounts implements ChartAccounts
         return $ids;
     }
 
-    public function postable(AccountType $type): array
+    public function postable(AccountFilter $filter): array
     {
-        return array_values(LedgerAccount::query()->postable()->where('type', $type)->orderBy('code')->get()
+        return array_values(self::filtered($filter)->orderBy('code')->get()
             ->map(fn (LedgerAccount $account): AccountOption => new AccountOption($account->id, $account->code, $account->name))
             ->all());
     }
 
-    public function isPostable(string $accountId, ?AccountType $type = null): bool
+    public function isPostable(string $accountId, ?AccountFilter $filter = null): bool
     {
-        return self::postableRow($accountId, $type)?->exists() ?? false;
+        return Str::isUuid($accountId) && self::filtered($filter ?? AccountFilter::any())->whereKey($accountId)->exists();
     }
 
-    public function lockPostable(string $accountId, ?AccountType $type = null): bool
+    public function lockPostable(string $accountId, ?AccountFilter $filter = null): bool
     {
         Transactions::requireTransaction('ChartAccounts::lockPostable()');
 
-        return self::postableRow($accountId, $type)?->sharedLock()->first() !== null;
+        return Str::isUuid($accountId) && self::filtered($filter ?? AccountFilter::any())->whereKey($accountId)->sharedLock()->first() !== null;
     }
 
     public function labels(array $accountIds): array
@@ -71,41 +73,32 @@ final readonly class LedgerChartAccounts implements ChartAccounts
         return $labels;
     }
 
-    public function purchaseAccounts(): array
-    {
-        return array_values(self::purchasable()->orderBy('code')->get()
-            ->map(fn (LedgerAccount $account): AccountOption => new AccountOption($account->id, $account->code, $account->name))
-            ->all());
-    }
-
-    public function lockPurchaseAccount(string $accountId): bool
-    {
-        Transactions::requireTransaction('ChartAccounts::lockPurchaseAccount()');
-
-        return Str::isUuid($accountId) && self::purchasable()->whereKey($accountId)->sharedLock()->first() !== null;
-    }
-
     /**
-     * The live postable accounts a bill may be charged to: an expense, or an asset that is neither money nor control.
+     * The live postable accounts $filter lets through: of a type; for a purchase, an expense or an asset that is
+     * neither money nor control; for a counter account, any type that is neither money nor control.
      *
      * @return Builder<LedgerAccount>
      */
-    private static function purchasable(): Builder
+    private static function filtered(AccountFilter $filter): Builder
     {
-        return LedgerAccount::query()->postable()->where(fn (Builder $query) => $query
-            ->where('type', AccountType::Expense)
-            ->orWhere(fn (Builder $asset) => $asset->where('type', AccountType::Asset)->whereNull('money_kind')->where('is_control', false)));
+        $query = LedgerAccount::query()->postable();
+
+        return match ($filter->kind) {
+            AccountFilterKind::Any => $query,
+            AccountFilterKind::Type => $query->where('type', $filter->type),
+            AccountFilterKind::Purchase => $query->where(fn (Builder $query) => $query
+                ->where('type', AccountType::Expense)
+                ->orWhere(fn (Builder $asset) => self::neitherMoneyNorControl($asset->where('type', AccountType::Asset)))),
+            AccountFilterKind::Counter => self::neitherMoneyNorControl($query),
+        };
     }
 
     /**
-     * The live postable account $accountId (of $type, when given); null for an id that is no uuid, which no row has.
-     *
-     * @return Builder<LedgerAccount>|null
+     * @param  Builder<LedgerAccount>  $query
+     * @return Builder<LedgerAccount>
      */
-    private static function postableRow(string $accountId, ?AccountType $type): ?Builder
+    private static function neitherMoneyNorControl(Builder $query): Builder
     {
-        return Str::isUuid($accountId)
-            ? LedgerAccount::query()->postable()->whereKey($accountId)->when($type !== null, fn (Builder $query) => $query->where('type', $type))
-            : null;
+        return $query->whereNull('money_kind')->where('is_control', false);
     }
 }
