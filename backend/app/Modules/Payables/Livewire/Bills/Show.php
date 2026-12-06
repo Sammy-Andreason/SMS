@@ -115,7 +115,7 @@ class Show extends Component
         $journal = BillReads::journal($bill->id);
         $lines = $bill->lines;
         $accounts = app(SupplierAccounts::class)->labels(array_values($lines->map(fn (BillLine $line): string => $line->expense_account_id)->all()));
-        $people = User::query()->whereKey(array_values(array_filter([$bill->submitted_by_user_id, $bill->decided_by_user_id, $bill->voided_by_user_id], is_string(...))))->pluck('display_name', 'id')->all();
+        $people = User::query()->whereKey(array_values(array_filter([$bill->submitted_by_user_id, $bill->decided_by_user_id, $bill->voided_by_user_id, $bill->confirmed_by_user_id], is_string(...))))->pluck('display_name', 'id')->all();
         $manages = $this->may(PayablesPermission::BILL_MANAGE);
 
         return view('payables::livewire.bills.show', [
@@ -136,6 +136,9 @@ class Show extends Component
             'submittedBy' => $bill->submitted_by_user_id === null ? null : ($people[$bill->submitted_by_user_id] ?? null),
             'decidedBy' => $bill->decided_by_user_id === null ? null : ($people[$bill->decided_by_user_id] ?? null),
             'voidedBy' => $bill->voided_by_user_id === null ? null : ($people[$bill->voided_by_user_id] ?? null),
+            // An opening bill above the limit: waiting to be confirmed before it is paid, or who confirmed it (review I1).
+            'awaitsConfirmation' => $bill->awaitsConfirmation(),
+            'confirmedBy' => $bill->confirmed_by_user_id === null ? null : ($people[$bill->confirmed_by_user_id] ?? null),
             'journal' => $journal,
             'journalUrl' => $journal !== null && app(RouteAccess::class)->mayOpen('ledger.journals.show') ? route('ledger.journals.show', ['school' => $school, 'journal' => $journal['id']]) : null,
             'editUrl' => $manages && $bill->status->isEditable() ? route('payables.bills.edit', ['school' => $school, 'bill' => $bill]) : null,

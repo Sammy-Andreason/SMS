@@ -90,7 +90,7 @@ class OpeningBills extends Component
         $school = app(CurrentSchool::class)->require();
         $lock = app(OpeningBillsLock::class);
         $switchOver = $lock->switchOver();
-        $bills = BillReads::withPaid(Bill::query()->where('is_opening', true)->with('supplier'))->orderBy('bill_date')->orderBy('id')->get();
+        $bills = BillReads::withPaid(Bill::query()->where('is_opening', true)->with(['supplier', 'confirmer']))->orderBy('bill_date')->orderBy('id')->get();
         $standing = $bills->filter(fn (Bill $bill): bool => $bill->status !== BillStatus::Void);
 
         return view('payables::livewire.opening-bills', [
@@ -108,6 +108,9 @@ class OpeningBills extends Component
                 'amount' => $bill->total_amount->format(),
                 'owed' => BillReads::owedOn($bill)?->format() ?? '',
                 'void' => $bill->status === BillStatus::Void,
+                // Above the limit: waiting to be confirmed before it is paid, or who confirmed it (review I1).
+                'waiting' => $bill->awaitsConfirmation(),
+                'confirmedBy' => $bill->confirmer?->display_name,
             ])->all()),
             'total' => Money::sum(array_values($standing->map(fn (Bill $bill): Money => $bill->total_amount)->all()))->format(),
         ])->title(__('payables.opening.title'));

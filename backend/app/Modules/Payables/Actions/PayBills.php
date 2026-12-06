@@ -39,7 +39,8 @@ use Illuminate\Support\Facades\DB;
  * source (D39: typed, no rate held), in one transaction: the payment, its allocations (adding up to its amount and the
  * tax deducted), its voucher number (PV-, gapless per financial year) and its journal (P13). Needs payables.bill.pay
  * (the accountant's). No approval step: neither the design nor the plan has one for a payment, and every bill it pays
- * was approved already (a bill not approved is refused here and by the database). Audited
+ * was approved already (a bill not approved is refused here and by the database), and an opening bill that needs
+ * confirming is paid only once confirmed (`bills|payables.payment.opening_unconfirmed`, ConfirmOpeningBill, review I1). Audited
  * `payables.bill_payment.recorded`. After the commit its voucher is rendered and stored (StoreVoucher; on failure
  * RenderVoucherJob).
  *
@@ -167,6 +168,10 @@ final readonly class PayBills
             $bill = $found->get($billId);
             if (! $bill instanceof Bill || $bill->supplier_id !== $in->supplierId || $bill->status !== BillStatus::Approved) {
                 throw new FieldError('bills', 'payables.payment.bill_not_payable');
+            }
+            // An opening bill above the limit is paid once someone other than its recorder has confirmed it (review I1).
+            if ($bill->awaitsConfirmation()) {
+                throw new FieldError('bills', 'payables.payment.opening_unconfirmed');
             }
         }
 

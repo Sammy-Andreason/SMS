@@ -13,11 +13,13 @@ use App\Modules\Payables\Models\Supplier;
 use App\Modules\Payables\PayablesPermission;
 use App\Modules\Payables\Posting\OpeningBill;
 use App\Modules\Payables\Support\OpeningBillsLock;
+use App\Platform\Approvals\ApprovalGuard;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Database\Transactions;
 use App\Platform\Http\FieldError;
 use App\Platform\Http\FieldInput;
 use App\Platform\Money\Money;
+use App\Platform\Settings\Settings;
 use App\Platform\Tenancy\CurrentSchool;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Str;
@@ -42,7 +44,12 @@ use InvalidArgumentException;
  * once that bill is void, `form|payables.opening.id_voided` (review m7: never "recorded" for a void bill).
  * payables.bill.manage. Auditable writes `payables.bill.created` and `payables.bill.approved`, by the recorder.
  *
- * Locks (plan lock order): the supplier FOR UPDATE, the switch-over month (OpeningBillsLock::lockOpen, taken before
+ * Above the school's approval limit, or recorded by the user who last changed that limit (M9; ApprovalGuard::needsApproval
+ * with its makers, as SubmitBill asks), it is marked `confirmation_required` (phase E review I1): it posts at once all the
+ * same, and PayBills refuses it until a holder of payables.bill.approve who is none of its makers has confirmed it
+ * (ConfirmOpeningBill).
+ *
+ * Locks (plan lock order): the settings (step 1, Settings::lockWrites), the supplier FOR UPDATE, the switch-over month (OpeningBillsLock::lockOpen, taken before
  * the other checks so a close that gets there first is `form|payables.opening.locked`, review m8), then the Poster's.
  */
 final readonly class RecordOpeningBill
@@ -54,6 +61,8 @@ final readonly class RecordOpeningBill
         private OpeningBillsLock $lock,
         private ChartAccounts $chart,
         private Poster $poster,
+        private Settings $settings,
+        private ApprovalGuard $guard,
     ) {}
 
     public function handle(string $supplierId, ?string $supplierBillNo, CarbonImmutable $billDate, CarbonImmutable $dueOn, Money $amount, string $description, ?string $id = null): Bill
@@ -73,6 +82,8 @@ final readonly class RecordOpeningBill
         $dueOn = CarbonImmutable::parse($dueOn->toDateString());
 
         return Transactions::run(function () use ($supplierId, $number, $billDate, $dueOn, $amount, $description, $id, $userId): Bill {
+            // Step 1: the approval limit (and who last changed it) cannot move while it is asked below.
+            $this->settings->lockWrites();
             $known = Str::isUuid($supplierId);
             self::lockSuppliers($known ? [$supplierId] : []);
             $supplier = ($known ? Supplier::query()->find($supplierId) : null) ?? throw new FieldError('supplier_id', 'payables.bill.supplier_invalid');
@@ -114,7 +125,11 @@ final readonly class RecordOpeningBill
                 'created_by_user_id' => $userId,
                 'updated_by_user_id' => $userId,
                 'editor_user_ids' => [$userId],
-            ])->save();
+            ]);
+            // Above the approval limit, or recorded by whoever last changed it (M9), it is paid only once confirmed by
+            // someone else (phase E review I1; ConfirmOpeningBill): the one rule of SubmitBill, asked the same way.
+            $bill->confirmation_required = $this->guard->needsApproval($bill, $bill->makers());
+            $bill->save();
             self::writeLines($bill, [['expense_account_id' => $equity, 'description' => $description, 'amount' => $amount]]);
             self::markApproved($bill, $userId, $switchOver);
 

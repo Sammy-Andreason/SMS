@@ -1,6 +1,7 @@
 {{--
     Suppliers' opening bills (OpeningBills): what the school owed each supplier at the switch-over ($switchOver), each
-    row opening its bill's page, with the total still standing; then the form to record another, shown only while the
+    row opening its bill's page (marked waiting for confirmation, or naming who confirmed it, review I1), with the total
+    still standing; then the form to record another, shown only while the
     switch-over month is open ($locked hides it).
 --}}
 <div class="flex flex-col gap-5">
@@ -43,6 +44,10 @@
                                 <a href="{{ $row['url'] }}" class="underline">{{ $row['description'] }}</a>
                                 @if ($row['void'])
                                     <span class="ui-pill">{{ __('payables.bill.status.void') }}</span>
+                                @elseif ($row['waiting'])
+                                    <span class="ui-pill">{{ __('payables.opening.waiting_confirmation') }}</span>
+                                @elseif ($row['confirmedBy'] !== null)
+                                    <span class="block text-sm text-muted">{{ __('payables.opening.confirmed_by', ['name' => $row['confirmedBy']]) }}</span>
                                 @endif
                             </td>
                             <td class="text-right tabular-nums">{{ $row['amount'] }}</td>

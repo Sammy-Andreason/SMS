@@ -2,7 +2,8 @@
     One bill (Bills\Show): its state, details, lines and photo; its journal once approved ($journal, linked by
     $journalUrl for whoever may open it); Edit and Submit while a draft ($editUrl); Copy to a new draft when rejected
     ($canCopy); Void, or Withdraw for a bill not yet approved, with its confirm dialog and reason ($canVoid, $voidLabel and $voidConfirm: Void for an approved bill, Withdraw otherwise); the photo
-    for the accountant and the approver ($canPhoto); the payments that stand on it ($payments, E3).
+    for the accountant and the approver ($canPhoto); the payments that stand on it ($payments, E3); an opening bill
+    waiting to be confirmed ($awaitsConfirmation) or who confirmed it ($confirmedBy, review I1).
 --}}
 @php($status = $bill->status)
 <x-ui::form-page :eyebrow="__('payables.eyebrow')" :title="$bill->description" :back-url="$backUrl" :back-label="$backLabel">
@@ -35,6 +36,12 @@
         @if ($bill->is_opening)
             <p class="m-0"><span class="ui-pill">{{ __('payables.bill.opening') }}</span></p>
         @endif
+        @if ($awaitsConfirmation)
+            <div class="ui-note ui-note-warn m-0" role="status">
+                <p class="m-0 font-semibold">{{ __('payables.opening.waiting_confirmation') }}</p>
+                <p class="m-0">{{ __('payables.opening.waiting_confirmation_hint') }}</p>
+            </div>
+        @endif
 
         <dl class="m-0 grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2">
             <div><dt class="text-muted">{{ __('payables.bill.supplier') }}</dt><dd class="m-0">{{ $bill->supplier->name }}</dd></div>
@@ -53,6 +60,9 @@
             @endif
             @if ($decidedBy !== null)
                 <div><dt class="text-muted">{{ $bill->is_opening ? __('payables.bill.recorded_by') : __('payables.bill.decided_by') }}</dt><dd class="m-0">{{ $decidedBy }}</dd></div>
+            @endif
+            @if ($confirmedBy !== null)
+                <div><dt class="text-muted">{{ __('payables.bill.confirmed') }}</dt><dd class="m-0">{{ __('payables.opening.confirmed_by', ['name' => $confirmedBy]) }}</dd></div>
             @endif
             <div>
                 <dt class="text-muted">{{ __('payables.bill.photo') }}</dt>

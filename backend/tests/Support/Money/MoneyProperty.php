@@ -184,6 +184,7 @@ final class MoneyProperty
         'opening bills voided' => 0,
         'bills withdrawn' => 0,
         'opening bills' => 0,
+        'opening bills confirmed' => 0,
         'bill payments of one bill' => 0,
         'bill payments of several bills' => 0,
         'bill part payments' => 0,
@@ -435,7 +436,7 @@ final class MoneyProperty
             DB::select('select id, account_id, debit_amount, credit_amount from ledger_opening_figures order by id'),
             DB::select('select id from ledger_opening_entries order by id'),
             // The bills (E2a): a replayed add makes no second bill, and a replayed decision decides nothing again.
-            DB::select('select id, status, entry_date from bills order by id'),
+            DB::select('select id, status, entry_date, confirmed_at from bills order by id'),
             DB::select('select id, amount from bill_lines order by id'),
             // The bill payments (E3): a replayed payment records nothing again, a replayed void voids nothing again.
             DB::select('select id, voucher_no, voided_at from bill_payments order by id'),

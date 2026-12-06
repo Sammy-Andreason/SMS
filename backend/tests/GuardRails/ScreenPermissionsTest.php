@@ -196,6 +196,7 @@ it('refuses every row action of every kit table to a role that may only view the
             'Approvals.approve_journal' => 'ledger.control.override',
             'Approvals.approve_refund' => 'fees.refund.approve',
             'Approvals.approve_request' => 'fees.cancellation.approve',
+            'Approvals.confirm_opening_bill' => 'payables.bill.approve',
             'Approvals.photo_bill' => 'payables.bill.approve',
             'Approvals.reject' => 'fees.concession.approve',
             'Approvals.reject_bill' => 'payables.bill.approve',

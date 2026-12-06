@@ -200,6 +200,13 @@ final class LedgerChecker
                     if ($bill->status !== BillStatus::Approved) {
                         $problems[] = "Bill {$bill->id} ({$bill->status->value}) has a payment that stands.";
                     }
+                    // Review I1: an opening bill that needs confirming is paid only once someone else confirmed it.
+                    if ($bill->confirmation_required && ($bill->confirmed_at === null || $bill->confirmed_at->greaterThan($payment->recorded_at))) {
+                        $problems[] = "Opening bill {$bill->id} was paid by {$payment->id} before it was confirmed.";
+                    }
+                    if ($bill->confirmed_by_user_id !== null && in_array($bill->confirmed_by_user_id, $bill->makers(), true)) {
+                        $problems[] = "Opening bill {$bill->id} was confirmed by one of its makers.";
+                    }
                 }
             }
         }

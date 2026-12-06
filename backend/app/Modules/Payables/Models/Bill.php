@@ -60,11 +60,16 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property CarbonImmutable|null $voided_at
  * @property string|null $voided_by_user_id
  * @property string|null $void_reason
+ * @property bool $confirmation_required an opening bill that is not paid until it is confirmed (phase E review I1)
+ * @property string|null $confirmed_by_user_id who confirmed it, a holder of payables.bill.approve none of its makers
+ * @property CarbonImmutable|null $confirmed_at
  * @property-read Collection<int, BillLine> $lines
  * @property-read Collection<int, BillPaymentAllocation> $allocations what payments put on it (E3), voided ones' too
  * @property-read Supplier $supplier
  * @property-read StoredFile|null $photo
  * @property-read User|null $maker the user who submitted it
+ * @property-read User|null $author the user who wrote it (an opening bill's recorder)
+ * @property-read User|null $confirmer the user who confirmed an opening bill
  */
 #[Fillable(['supplier_id', 'supplier_bill_no', 'bill_date', 'due_on', 'description', 'total_amount', 'photo_file_id', 'status'])]
 #[Classified(DataClass::Master)]
@@ -114,17 +119,30 @@ class Bill extends Model implements Approvable
     }
 
     /**
-     * The bills waiting for $userId's decision: submitted, and never one they made, as makers() counts them (its
-     * submitter, author, last editor or any editor; D34). The one query for the approvals screen and E5's approvals
-     * count. Whether $userId may decide at all (payables.bill.approve) is the caller's to ask.
+     * Whether it is an opening bill still waiting to be confirmed (phase E review I1): approved and posted, but not paid
+     * until a holder of payables.bill.approve who is none of its makers confirms it (ConfirmOpeningBill). PayBills
+     * refuses it; awaitingDecisionBy() lists it.
+     */
+    public function awaitsConfirmation(): bool
+    {
+        return $this->is_opening && $this->confirmation_required && $this->confirmed_at === null && $this->status === BillStatus::Approved;
+    }
+
+    /**
+     * The bills waiting for $userId: submitted and waiting for a decision, or an opening bill waiting to be confirmed
+     * (awaitsConfirmation(), phase E review I1); never one they made, as makers() counts them (its submitter, author,
+     * last editor or any editor; D34). The one query for the approvals screen and E5's approvals count. Whether
+     * $userId may decide at all (payables.bill.approve) is the caller's to ask.
      *
      * @param  Builder<self>  $query
      */
     #[Scope]
     protected function awaitingDecisionBy(Builder $query, string $userId): void
     {
-        $query->where('bills.status', BillStatus::Submitted)
-            ->where('bills.submitted_by_user_id', '!=', $userId)
+        $query->where(fn (Builder $waiting) => $waiting
+            ->where(fn (Builder $submitted) => $submitted->where('bills.status', BillStatus::Submitted)->where('bills.submitted_by_user_id', '!=', $userId))
+            ->orWhere(fn (Builder $opening) => $opening->where('bills.status', BillStatus::Approved)->where('bills.is_opening', true)
+                ->where('bills.confirmation_required', true)->whereNull('bills.confirmed_at')))
             ->where(fn (Builder $mine) => $mine->whereNull('bills.created_by_user_id')->orWhere('bills.created_by_user_id', '!=', $userId))
             ->where(fn (Builder $mine) => $mine->whereNull('bills.updated_by_user_id')->orWhere('bills.updated_by_user_id', '!=', $userId))
             ->whereJsonDoesntContain('bills.editor_user_ids', $userId);
@@ -164,6 +182,18 @@ class Bill extends Model implements Approvable
         return $this->belongsTo(User::class, 'submitted_by_user_id');
     }
 
+    /** @return BelongsTo<User, $this> */
+    public function author(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'created_by_user_id');
+    }
+
+    /** @return BelongsTo<User, $this> */
+    public function confirmer(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'confirmed_by_user_id');
+    }
+
     /** @return array<string, string> */
     protected function auditStatusVerbs(): array
     {
@@ -187,6 +217,8 @@ class Bill extends Model implements Approvable
             'status' => BillStatus::class,
             'entry_date' => 'immutable_date',
             'is_opening' => 'boolean',
+            'confirmation_required' => 'boolean',
+            'confirmed_at' => 'immutable_datetime',
             'editor_user_ids' => 'array',
             'submitted_at' => 'immutable_datetime',
             'decided_at' => 'immutable_datetime',

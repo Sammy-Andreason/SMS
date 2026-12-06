@@ -87,18 +87,19 @@ final class BillTriggers
 
     /**
      * Before a bill waiting for the principal changes: what it says stays as submitted (review m10), so the principal
-     * decides what was sent: its supplier, number, dates, description, total, photo and author. Its status, decision and
-     * void columns move on as the approval and freeze triggers allow.
+     * decides what was sent: its supplier, number, dates, description, total, photo and author, and any column added to
+     * bills later. Only what a decision, a withdrawal or the editors' list moves may change (the list is of what MAY
+     * move, phase E fix wave: a new column is held by default); the approval and freeze triggers guard those.
      */
     public static function submittedHeld(): void
     {
         $submitted = BillStatus::Submitted->value;
-        $held = ['supplier_id', 'supplier_bill_no', 'bill_date', 'due_on', 'description', 'total_amount', 'photo_file_id', 'is_opening', 'created_by_user_id', 'updated_by_user_id'];
-        $row = fn (string $side): string => '('.implode(', ', array_map(fn (string $column): string => "{$side}.{$column}", $held)).')';
+        $moves = ['status', 'entry_date', 'editor_user_ids', 'submitted_by_user_id', 'submitted_at', 'decided_by_user_id', 'decided_at', 'decision', 'decision_reason', 'voided_at', 'voided_by_user_id', 'void_reason', 'updated_at'];
+        $allowed = 'array['.implode(', ', array_map(BlueprintMacros::sqlLiteral(...), $moves)).']::text[]';
 
         Triggers::install('bills', self::SUBMITTED, 'before update', 'begin
                 '.Triggers::checks([[
-            "old.status = '{$submitted}' and {$row('new')} is distinct from {$row('old')}",
+            "old.status = '{$submitted}' and (to_jsonb(new) - {$allowed}) is distinct from (to_jsonb(old) - {$allowed})",
             self::SUBMITTED.': a bill waiting for a decision keeps what it says',
         ]]).'
                 return new;

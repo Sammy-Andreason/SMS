@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Payables\Livewire\Approvals;
 
 use App\Modules\Payables\Actions\ApproveBill;
+use App\Modules\Payables\Actions\ConfirmOpeningBill;
 use App\Modules\Payables\Actions\RejectBill;
 use App\Modules\Payables\Models\Bill;
 use App\Modules\Payables\Models\BillLine;
@@ -26,7 +27,8 @@ use Livewire\Component;
  * user's decision (payables.bill.approve; never one they submitted, D34): the supplier, their number, the bill date,
  * what it is for, its lines as `code name: amount (what for)`, the total and who asked; each with its photo (a link
  * signed when it is opened), Approve, and Reject with a reason, through ApproveBill and RejectBill, which ask
- * ApprovalGuard again. The principal holds no payables.bill.manage, so the bill is shown here in full. As the other
+ * ApprovalGuard again; and the opening bills above the limit waiting to be confirmed (review I1), each with Confirm
+ * (ConfirmOpeningBill). The principal holds no payables.bill.manage, so the bill is shown here in full. As the other
  * approvals screens: the route holds payables.bill.approve, each row action asks it again, and the list is empty
  * without it.
  */
@@ -41,7 +43,7 @@ class Bills extends Component
     /** @return Builder<Bill> */
     protected function query(): Builder
     {
-        return BillApprovals::waiting()->with(['supplier', 'lines', 'maker']);
+        return BillApprovals::waiting()->with(['supplier', 'lines', 'maker', 'author']);
     }
 
     /** @return list<Column> */
@@ -54,7 +56,8 @@ class Bills extends Component
             Column::make('description', 'payables.bill.description'),
             Column::make('lines', 'payables.bill.lines')->format(fn (Bill $row): string => implode('; ', $this->lines($row))),
             Column::make('total_amount', 'payables.bill.total')->format(fn (Bill $row): string => $row->total_amount->format()),
-            Column::make('maker', 'payables.bill.submitted_by')->format(fn (Bill $row): string => $row->maker->display_name ?? ''),
+            // An opening bill waiting to be confirmed was recorded, not submitted: its recorder is the one who asked.
+            Column::make('maker', 'payables.bill.submitted_by')->format(fn (Bill $row): string => ($row->is_opening ? $row->author : $row->maker)->display_name ?? ''),
         ];
     }
 
@@ -66,11 +69,18 @@ class Bills extends Component
                 ->visible(fn (Bill $row): bool => $row->photo_file_id !== null)
                 ->handle(fn (Bill $row) => $this->redirect(app(FileStore::class)->temporaryUrl($row->photo()->firstOrFail()))),
             RowAction::make('approve_bill', 'payables.approvals.approve')->permission(PayablesPermission::BILL_APPROVE)
+                ->visible(fn (Bill $row): bool => ! $row->is_opening)
                 ->confirm('payables.approvals.approve_confirm')
                 ->handle(fn (Bill $row) => app(ApproveBill::class)->handle($row)),
             RowAction::make('reject_bill', 'payables.approvals.reject')->permission(PayablesPermission::BILL_APPROVE)
+                ->visible(fn (Bill $row): bool => ! $row->is_opening)
                 ->confirm('payables.approvals.reject_confirm', reason: true)->tone('danger')
                 ->handle(fn (Bill $row, ?string $reason) => app(RejectBill::class)->handle($row, $reason)),
+            // An opening bill above the limit (review I1): confirmed, not decided; it is voided from its own page.
+            RowAction::make('confirm_opening_bill', 'payables.approvals.confirm')->permission(PayablesPermission::BILL_APPROVE)
+                ->visible(fn (Bill $row): bool => $row->is_opening)
+                ->confirm('payables.approvals.confirm_opening')
+                ->handle(fn (Bill $row) => app(ConfirmOpeningBill::class)->handle($row)),
         ];
     }
 

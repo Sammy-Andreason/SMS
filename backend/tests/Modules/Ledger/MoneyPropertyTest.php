@@ -112,7 +112,10 @@ function moneySeeds(): array
     // E4 added "spend petty cash" and "void a petty cash voucher": seeds 1 to 60 at 160 steps (each in its own process)
     // all pass. A split instalment is issued by 1 seed of the 60 (18), and no three seeds do every operation and count,
     // so the set is four: 18, 27, 29 and 36 (1, 136 and 148 no longer cover it).
-    return ['seed 18' => [18, 160], 'seed 27' => [27, 160], 'seed 29' => [29, 160], 'seed 36' => [36, 160]];
+    // Phase E fix wave item 5 added "confirm an opening bill", and payments of an opening bill above the limit wait
+    // for it, which moved every seed: seeds 1 to 240 at 160 steps (each in its own test) all pass; a payment posted on
+    // today's date is now rare (4 of the 240), and 97, 165, 172 and 209 between them do every operation and count.
+    return ['seed 97' => [97, 160], 'seed 165' => [165, 160], 'seed 172' => [172, 160], 'seed 209' => [209, 160]];
 }
 
 /**

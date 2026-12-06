@@ -76,6 +76,7 @@ use App\Modules\Ledger\Models\LedgerAccount;
 use App\Modules\Ledger\Models\OpeningEntry;
 use App\Modules\Ledger\PeriodStatus;
 use App\Modules\Payables\Actions\ApproveBill;
+use App\Modules\Payables\Actions\ConfirmOpeningBill;
 use App\Modules\Payables\Actions\PayBills;
 use App\Modules\Payables\Actions\RecordOpeningBill;
 use App\Modules\Payables\Actions\RecordPettyCashVoucher;
@@ -197,6 +198,7 @@ final class Operations
             new Operation('reject a bill', RejectBill::class, 1, self::rejectBill(...)),
             new Operation('void a bill', VoidBill::class, 2, self::voidBill(...)),
             new Operation('add an opening bill', RecordOpeningBill::class, 1, self::openingBill(...)),
+            new Operation('confirm an opening bill', ConfirmOpeningBill::class, 1, self::confirmOpeningBill(...)),
             new Operation('pay bills', PayBills::class, 3, self::payBills(...)),
             new Operation('void a bill payment', VoidBillPayment::class, 2, self::voidBillPayment(...)),
             new Operation('spend petty cash', RecordPettyCashVoucher::class, 2, self::spendPettyCash(...)),
@@ -1307,8 +1309,30 @@ final class Operations
             },
             // The paid day's month closed (without the ask); with it, today's month closed too (the books' own refusal).
             // Posted on today's date, the step touches today's month, not the paid day's: the whole school is checked.
-            [self::PERIOD_CLOSED, 'paid_on|'.PayBills::PERIOD_CLOSED],
+            // An opening bill above the limit not yet confirmed (review I1) is refused until the principal confirms it.
+            [self::PERIOD_CLOSED, 'paid_on|'.PayBills::PERIOD_CLOSED, 'bills|payables.payment.opening_unconfirmed'],
             $postToday ? null : $run->monthOf($on));
+    }
+
+    /**
+     * One of the run's opening bills waiting to be confirmed (review I1: above the limit, recorded by the accountant),
+     * confirmed by the principal, none of its makers: it posts nothing, and it can be paid from then on. None while no
+     * opening bill waits. Confirmed already (a replay) or voided meanwhile is a valid refusal.
+     */
+    private static function confirmOpeningBill(MoneyProperty $run): ?Step
+    {
+        $waiting = array_values(Bill::query()->whereKey(array_keys($run->bills))->where('is_opening', true)->where('status', BillStatus::Approved)
+            ->where('confirmation_required', true)->whereNull('confirmed_at')->orderBy('id')->get(['id'])->map(fn (Bill $bill): string => $bill->id)->all());
+        if ($waiting === []) {
+            return null;
+        }
+        $billId = $run->pick($waiting);
+
+        return new Step('confirm an opening bill', "confirm opening bill {$billId}", function () use ($run, $billId): void {
+            $run->signInPrincipal();
+            app(ConfirmOpeningBill::class)->handle(Bill::query()->findOrFail($billId));
+            $run->counts['opening bills confirmed']++;
+        }, ['form|payables.opening.not_awaiting_confirmation'], null);
     }
 
     /**

@@ -12,10 +12,13 @@ use App\Modules\Ledger\Models\Journal;
 use App\Modules\Ledger\Models\JournalLine;
 use App\Modules\Ledger\Models\LedgerAccount;
 use App\Modules\Payables\Actions\ArchiveSupplier;
+use App\Modules\Payables\Actions\ConfirmOpeningBill;
 use App\Modules\Payables\Actions\RecordOpeningBill;
 use App\Modules\Payables\Actions\VoidBill;
 use App\Modules\Payables\BillStatus;
 use App\Modules\Payables\DuplicateBillNumber;
+use App\Modules\Payables\Livewire\Approvals\Bills as ApprovalsBills;
+use App\Modules\Payables\Livewire\Bills\Show as BillShow;
 use App\Modules\Payables\Livewire\OpeningBills;
 use App\Modules\Payables\Models\Bill;
 use App\Modules\Payables\Models\BillLine;
@@ -25,6 +28,7 @@ use App\Modules\Payables\Queries\BillReads;
 use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Authorization\Role;
 use App\Platform\Money\Money;
+use App\Platform\Settings\Actions\SaveSetting;
 use App\Platform\Settings\Actions\SwitchModule;
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -34,6 +38,7 @@ use Illuminate\Support\Str;
 use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
 use Tests\Support\Bills;
+use Tests\Support\FeeConcessions;
 use Tests\Support\LedgerChart;
 
 /*
@@ -77,9 +82,10 @@ it('an opening bill posts to opening equity, not to an expense', function (): vo
     expect([$journal->source_event, $journal->kind->value, $journal->entry_date->toDateString()])->toBe(['approved', PostingKind::Opening->value, '2026-11-01'])
         ->and(array_values($journal->lines()->orderBy('line_no')->get()->map(fn (JournalLine $l): array => [$codes[$l->account_id] ?? '', $l->debit_amount->format(), $l->credit_amount->format(), $l->party_id])->all()))
         ->toBe([['3900', 'Nu. 30,000.00', 'Nu. 0.00', null], ['2000', 'Nu. 0.00', 'Nu. 30,000.00', $druk->id]])
-        // Owed to the supplier, never waiting for anyone, and audited as recorded and approved by the accountant.
+        // Owed to the supplier, waiting for no decision but, above the limit, for the principal's confirmation before
+        // it is paid (review I1), and audited as recorded and approved by the accountant.
         ->and(BillReads::owedBySupplier())->toEqual([$druk->id => Money::ngultrum(30_000)])
-        ->and(BillApprovals::waitingFor(Bills::principal($school)->id))->toBe([])
+        ->and(BillApprovals::waitingFor(Bills::principal($school)->id))->toBe([$bill->id])
         ->and(AuditEvent::query()->where('subject_id', $bill->id)->orderBy('occurred_at')->orderBy('id')->pluck('action')->all())->toBe(['payables.bill.created', 'payables.bill.approved'])
         ->and(AuditEvent::query()->where('subject_id', $bill->id)->pluck('actor_user_id')->unique()->values()->all())->toBe([$accountant->id]);
 
@@ -290,4 +296,89 @@ it('links the ledger opening check to the opening bills while Payables is on', f
     app(SwitchModule::class)->handle('payables', false);
     ActsInSchool::signedIn($a, $accountant);
     Livewire::test(LedgerOpeningBalances::class)->assertSee(__('ledger.opening.from_suppliers_off'))->assertDontSee($url, false);
+});
+
+it('an opening bill above the approval limit is paid only once a principal who did not record it confirms it (review I1)', function (): void {
+    [$school, $accountant] = Bills::books();
+    $druk = Bills::supplier();
+    // Nu. 30,000, above the default limit of Nu. 10,000: it posts at once, and waits to be confirmed before it is paid.
+    $bill = openingBill($druk);
+    expect($bill->status)->toBe(BillStatus::Approved)
+        ->and($bill->confirmation_required)->toBeTrue()
+        ->and($bill->confirmed_at)->toBeNull()
+        ->and(DB::table('journals')->where('source_id', $bill->id)->count())->toBe(1)
+        ->and(refusedWith(fn () => Bills::pay($druk, [$bill->id => 30_000])))->toBe('bills|payables.payment.opening_unconfirmed')
+        // The accountant may not confirm (no payables.bill.approve), and it is not waiting for them.
+        ->and(fn () => app(ConfirmOpeningBill::class)->handle($bill))->toThrow(AuthorizationException::class)
+        ->and(BillApprovals::waitingFor($accountant->id))->toBe([]);
+
+    $principal = Bills::principal($school);
+    expect(BillApprovals::waiting()->pluck('id')->all())->toBe([$bill->id]);
+    $confirmed = app(ConfirmOpeningBill::class)->handle($bill);
+    expect($confirmed->confirmed_by_user_id)->toBe($principal->id)
+        ->and($confirmed->confirmed_at)->not->toBeNull()
+        ->and(BillApprovals::waiting()->count())->toBe(0)
+        // Once is enough: a second confirmation is refused.
+        ->and(refusedWith(fn () => app(ConfirmOpeningBill::class)->handle($bill)))->toBe('form|payables.opening.not_awaiting_confirmation')
+        // Auditable writes the confirmation as the bill's update, naming who confirmed it.
+        ->and(AuditEvent::query()->where('action', 'payables.bill.updated')->where('subject_id', $bill->id)->sole()->after['confirmed_by_user_id'] ?? null)->toBe($principal->id);
+
+    ActsInSchool::signedIn($school, $accountant);
+    expect(Bills::pay($druk, [$bill->id => 30_000])->amount->format())->toBe('Nu. 30,000.00');
+});
+
+it('an opening bill at or below the limit needs no confirmation, unless its recorder last changed the limit (review I1, M9)', function (): void {
+    [$school] = Bills::books();
+    $druk = Bills::supplier();
+    $small = openingBill($druk, 10_000, 'OLD-1');
+    expect($small->confirmation_required)->toBeFalse()
+        ->and(Bills::pay($druk, [$small->id => 10_000])->amount->format())->toBe('Nu. 10,000.00');
+    Bills::principal($school);
+    expect(refusedWith(fn () => app(ConfirmOpeningBill::class)->handle($small)))->toBe('form|payables.opening.not_awaiting_confirmation');
+
+    // A colleague with both roles raises the limit, then records an opening bill under it: it still waits, for someone
+    // else (ApprovalGuard, M9), and they may not confirm it themselves.
+    $both = FeeConcessions::userWith($school, Role::Accountant, Role::Principal);
+    ActsInSchool::signedIn($school, $both);
+    app(SaveSetting::class)->handle('payables.bill.approval_limit', Money::ngultrum(50_000)->chhetrum);
+    $own = openingBill($druk, 20_000, 'OLD-2');
+    expect($own->confirmation_required)->toBeTrue()
+        ->and(BillApprovals::waiting()->count())->toBe(0)
+        ->and(refusedWith(fn () => app(ConfirmOpeningBill::class)->handle($own)))->toBe('decision|approvals.refused.maker');
+
+    Bills::principal($school);
+    expect(BillApprovals::waiting()->pluck('id')->all())->toBe([$own->id])
+        ->and(app(ConfirmOpeningBill::class)->handle($own)->confirmed_at)->not->toBeNull();
+});
+
+it('voids an unconfirmed opening bill as any opening bill, and it waits no more (review I1)', function (): void {
+    [$school] = Bills::books();
+    $druk = Bills::supplier();
+    $bill = openingBill($druk);
+    Bills::principal($school);
+    app(VoidBill::class)->handle($bill, 'Typed twice');
+
+    expect(BillApprovals::waiting()->count())->toBe(0)
+        ->and(refusedWith(fn () => app(ConfirmOpeningBill::class)->handle($bill)))->toBe('form|payables.opening.not_awaiting_confirmation');
+});
+
+it('shows an opening bill waiting for confirmation, and who confirmed it, on its page, the opening bills screen and the approvals page (review I1)', function (): void {
+    [$school, $accountant] = Bills::books();
+    $druk = Bills::supplier();
+    $bill = openingBill($druk);
+
+    Livewire::test(OpeningBills::class)->assertSee(__('payables.opening.waiting_confirmation'));
+    Livewire::test(BillShow::class, ['bill' => $bill])->assertSee(__('payables.opening.waiting_confirmation'));
+
+    $principal = Bills::principal($school);
+    Livewire::test(ApprovalsBills::class)
+        ->assertSee('Uniform cloth, unpaid at the switch-over')
+        ->call('runRowAction', 'confirm_opening_bill', $bill->id)
+        ->assertHasNoErrors();
+    expect(Bill::query()->findOrFail($bill->id)->confirmed_by_user_id)->toBe($principal->id);
+
+    ActsInSchool::signedIn($school, $accountant);
+    $shown = __('payables.opening.confirmed_by', ['name' => $principal->display_name]);
+    Livewire::test(OpeningBills::class)->assertSee($shown)->assertDontSee(__('payables.opening.waiting_confirmation'));
+    Livewire::test(BillShow::class, ['bill' => $bill])->assertSee($shown);
 });

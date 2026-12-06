@@ -8,6 +8,7 @@ use App\Modules\Ledger\Models\Journal;
 use App\Modules\Ledger\Models\JournalLine;
 use App\Modules\Ledger\Models\LedgerAccount;
 use App\Modules\Payables\Actions\ArchiveSupplier;
+use App\Modules\Payables\Actions\ConfirmOpeningBill;
 use App\Modules\Payables\Actions\PayBills;
 use App\Modules\Payables\Actions\RecordOpeningBill;
 use App\Modules\Payables\Actions\RestoreSupplier;
@@ -311,9 +312,13 @@ it('the accountant cannot void yesterday\'s payment', function (): void {
 });
 
 it('an opening bill is paid like any approved bill', function (): void {
-    Bills::books();
+    [$school, $accountant] = Bills::books();
     $druk = Bills::supplier();
     $opening = app(RecordOpeningBill::class)->handle($druk->id, 'OLD-7', CarbonImmutable::parse('2026-10-20'), CarbonImmutable::parse('2026-11-20'), Money::ngultrum(30_000), 'Owed in the old books');
+    // Above the approval limit: confirmed by the principal first (review I1).
+    Bills::principal($school);
+    app(ConfirmOpeningBill::class)->handle($opening);
+    ActsInSchool::signedIn($school, $accountant);
 
     // Paid in part, on or after the switch-over date its journal is dated.
     $payment = Bills::pay($druk, [$opening->id => 10_000], paidOn: '2026-11-01');
