@@ -183,7 +183,7 @@ it('the void of a top-up may not take the float below nothing, and a top-up void
     expect(refusedWith(fn () => app(VoidTransfer::class)->handle($topUp, 'Wrong amount')))->toBe('transfer|banking.transfer.void.float_overdrawn')
         ->and($topUp->fresh()?->voided_at)->toBeNull();
 
-    // A top-up into an empty float, voided the same day before anything was spent.
+    // A second top-up, voided the same day before any of it was spent, goes through.
     $second = Banking::transfer('1100', '1020', 2_000);
     app(VoidTransfer::class)->handle($second, 'Entered twice');
     expect(PettyCash::balance()->format())->toBe('Nu. 700.00');

@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\Banking\Actions\SaveBankAccount;
+use App\Modules\Banking\Actions\VoidBankAdjustment;
 use App\Modules\Banking\AdjustmentDirection;
 use App\Modules\Banking\Livewire\Accounts\Form as AccountForm;
 use App\Modules\Banking\Livewire\Accounts\Index as AccountIndex;
@@ -21,7 +22,10 @@ use App\Platform\Authorization\Role;
 use App\Platform\Settings\Actions\SwitchModule;
 use App\Platform\Settings\SchoolModules;
 use App\Platform\Ui\SourceLinks;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Str;
+use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
 use Tests\Support\Banking;
@@ -265,4 +269,76 @@ it('links a transfer\'s and an adjustment\'s journal to its list, filtered to it
     Livewire::withQueryParams(['transfer' => $transfer->id])->test(TransferIndex::class)
         ->assertSee('Nu. 1,000.00')->assertDontSee('Nu. 2,222.00');
     expect($other->amount->format())->toBe('Nu. 2,222.00');
+});
+
+it('refuses a tampered locked id on every Banking screen', function (): void {
+    Banking::books();
+    $bank = BankAccount::query()->sole();
+    $transfer = Banking::transfer('1010', '1100', 1_000);
+
+    expect(fn () => Livewire::test(TransferForm::class)->set('formId', (string) Str::uuid7()))->toThrow(CannotUpdateLockedPropertyException::class)
+        ->and(fn () => Livewire::test(AdjustmentForm::class)->set('formId', (string) Str::uuid7()))->toThrow(CannotUpdateLockedPropertyException::class)
+        ->and(fn () => Livewire::test(AccountForm::class, ['account' => $bank])->set('recordId', (string) Str::uuid7()))->toThrow(CannotUpdateLockedPropertyException::class)
+        ->and(fn () => Livewire::test(AccountForm::class, ['account' => $bank])->set('accountNoLast4', '0000'))->toThrow(CannotUpdateLockedPropertyException::class)
+        ->and(fn () => Livewire::test(TransferIndex::class)->set('askingAbout', $transfer->id))->toThrow(CannotUpdateLockedPropertyException::class)
+        ->and(fn () => Livewire::test(AdjustmentIndex::class)->set('asking', 'void'))->toThrow(CannotUpdateLockedPropertyException::class);
+});
+
+it('renders Void as a button for the row, asks with the amount and date, and shows a refusal above the list', function (): void {
+    Banking::books();
+    $topUp = Banking::transfer('1100', '1020', 1_000, description: 'Petty cash top-up');
+    PettyCash::spend(300);
+
+    $list = Livewire::test(TransferIndex::class);
+    $list->assertSeeHtml('wire:click="askVoidOf(\''.$topUp->id.'\')"');
+    $list->call('askVoidOf', $topUp->id)->assertSee(__('banking.transfers.void_confirm', ['amount' => 'Nu. 1,000.00', 'date' => '15 Nov 2026']));
+    $list->set('reason', 'Wrong amount')->call('void');
+    $list->assertHasErrors(['formError']);
+    $list->assertSet('asking', '')->assertSee(__('banking.transfer.void.float_overdrawn'));
+    expect($topUp->fresh()?->voided_at)->toBeNull();
+});
+
+it('fills the transfer form from every default its link may carry', function (): void {
+    Banking::books();
+
+    Livewire::withQueryParams([
+        'from' => LedgerChart::account('1010')->id, 'to' => LedgerChart::account('1100')->id,
+        'amount' => '2,500', 'date' => '2026-11-12', 'reference' => 'DEP 7',
+    ])->test(TransferForm::class)
+        ->assertSet('from', LedgerChart::account('1010')->id)
+        ->assertSet('to', LedgerChart::account('1100')->id)
+        ->assertSet('amount', '2,500')
+        ->assertSet('date', '2026-11-12')
+        ->assertSet('reference', 'DEP 7');
+
+    // With no date in the link the form opens on today.
+    Livewire::withQueryParams([])->test(TransferForm::class)->assertSet('date', '2026-11-15');
+});
+
+it('lets the accountant void an adjustment on its day and only the principal after, and never a reader', function (): void {
+    [$school] = Banking::books();
+    $adjustment = Banking::adjustment(AdjustmentDirection::MoneyOut, 150);
+    $accountant = ActsInSchool::userWithRole($school, Role::Accountant);
+    $admin = ActsInSchool::userWithRole($school, Role::SchoolAdmin);
+
+    // A dialog opened by the accountant and confirmed by the school admin is refused (resolved per request).
+    ActsInSchool::signedIn($school, $accountant);
+    $opened = Livewire::test(AdjustmentIndex::class)->call('askVoidOf', $adjustment->id)->set('reason', 'Refunded');
+    ActsInSchool::signedIn($school, $admin);
+    $opened->call('void')->assertForbidden();
+    expect($adjustment->fresh()?->voided_at)->toBeNull();
+
+    foreach ([Role::SchoolAdmin, Role::Support] as $role) {
+        ActsInSchool::signedIn($school, ActsInSchool::userWithRole($school, $role));
+        expect(fn () => Banking::adjustment(AdjustmentDirection::MoneyIn, 10))->toThrow(AuthorizationException::class)
+            ->and(fn () => app(VoidBankAdjustment::class)->handle($adjustment, 'No'))->toThrow(AuthorizationException::class);
+    }
+
+    Carbon::setTestNow('2026-11-16 10:00:00');
+    ActsInSchool::signedIn($school, $accountant);
+    expect(app(VoidBankAdjustment::class)->allows($adjustment))->toBeFalse()
+        ->and(fn () => app(VoidBankAdjustment::class)->handle($adjustment, 'Late'))->toThrow(AuthorizationException::class);
+    Bills::principal($school);
+    app(VoidBankAdjustment::class)->handle($adjustment, 'Refunded');
+    expect($adjustment->fresh()?->voided_at)->not->toBeNull();
 });
