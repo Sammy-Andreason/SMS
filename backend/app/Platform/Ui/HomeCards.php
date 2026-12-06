@@ -39,7 +39,7 @@ final readonly class HomeCards
         foreach ($classes as $class) {
             $card = app($class);
             if ($card instanceof HomeCard && $access->can($card->permission())) {
-                $items = $card->items();
+                $items = $card->items($access);
                 // A card with nothing to list (the inbox of a viewer with no queue) is not shown.
                 if ($items !== []) {
                     $cards[] = ['title' => $card->title(), 'items' => $items];

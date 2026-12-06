@@ -6,6 +6,7 @@ namespace App\Modules\Fees\Support;
 
 use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Queries\NeedsAttention;
+use App\Platform\Authorization\AccessContext;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Ui\Contracts\HomeCard;
 
@@ -27,7 +28,7 @@ final readonly class AttentionHomeCard implements HomeCard
         return FeesPermission::CHARGE_ADJUST;
     }
 
-    public function items(): array
+    public function items(AccessContext $access): array
     {
         $school = $this->school->require();
         $items = [];

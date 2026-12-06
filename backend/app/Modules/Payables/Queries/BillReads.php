@@ -43,6 +43,20 @@ final class BillReads
     }
 
     /**
+     * $bills narrowed, in SQL, to those still owing something: their total above what the payments that stand put on
+     * them (the same allocations withPaid() sums, E5 review m5), so a report of what is owed never loads a bill paid in
+     * full. Status is the caller's to ask (only an approved bill owes).
+     *
+     * @param  Builder<Bill>  $bills
+     * @return Builder<Bill>
+     */
+    public static function stillOwing(Builder $bills): Builder
+    {
+        return $bills->where('bills.total_amount', '>', BillPaymentAllocation::query()->selectRaw('coalesce(sum(amount), 0)')->whereColumn('bill_id', 'bills.id')
+            ->whereIn('bill_payment_id', BillPayment::query()->standing()->select('id')));
+    }
+
+    /**
      * What the payments that stand put on each of $billIds, by id (none for a bill with nothing on it): one grouped read.
      *
      * @param  list<string>  $billIds

@@ -7,14 +7,18 @@ use App\Modules\Fees\Livewire\Approvals\Adjustments as FeeAdjustmentsPage;
 use App\Modules\Fees\Livewire\Approvals\Index as FeeConcessionsPage;
 use App\Modules\Fees\Livewire\Approvals\Refunds as FeeRefundsPage;
 use App\Modules\Fees\Models\FeePaymentLine;
+use App\Modules\Ledger\Actions\DiscardJournalDraft;
 use App\Modules\Ledger\Actions\SubmitJournalDraft;
 use App\Modules\Ledger\Livewire\Approvals\Journals as JournalsPage;
 use App\Modules\Ledger\Models\JournalDraft;
+use App\Modules\Payables\Actions\RejectBill;
 use App\Modules\Payables\Actions\SwitchPayablesOn;
+use App\Modules\Payables\Approvals\BillsQueue;
 use App\Modules\Payables\Livewire\Approvals\Bills as BillsPage;
 use App\Modules\People\Models\Enrolment;
 use App\Platform\Approvals\ApprovalQueues;
 use App\Platform\Approvals\Contracts\ApprovalQueue;
+use App\Platform\Approvals\InboxHomeCard;
 use App\Platform\Approvals\Livewire\Inbox;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Authorization\PermissionRegistry;
@@ -32,6 +36,7 @@ use App\Platform\Ui\NavItem;
 use App\Platform\Ui\Table\TableView;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Exceptions;
 use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
 use Tests\Support\Bills;
@@ -84,6 +89,12 @@ function ibSchool(): array
     return ['school' => $school, 'accountant' => $accountant, 'principal' => $principal, 'both' => $both, 'karma' => $karma, 'line' => $line];
 }
 
+/** The request's own access (ActsInSchool::signedIn binds it). */
+function ibAccess(): AccessContext
+{
+    return AccessContext::current() ?? throw new LogicException('Nobody is signed in.');
+}
+
 /**
  * What the inbox counts for $user in $school, by queue key (a fresh read).
  *
@@ -94,8 +105,8 @@ function ibCounts(School $school, User $user): array
     ActsInSchool::signedIn($school, $user);
     app(ApprovalQueues::class)->forget();
     $counts = [];
-    foreach (app(ApprovalQueues::class)->for() as $queue) {
-        $counts[$queue->key()] = app(ApprovalQueues::class)->count($queue);
+    foreach (app(ApprovalQueues::class)->for(ibAccess()) as $queue) {
+        $counts[$queue->key()] = app(ApprovalQueues::class)->count(ibAccess(), $queue) ?? throw new LogicException("{$queue->key()} failed to count");
     }
 
     return $counts;
@@ -124,7 +135,7 @@ it('the inbox lists only what this user may approve', function (): void {
     // The principal decides every kind: one of each waits, as many as each module's own page shows them.
     expect(ibCounts($school, $principal))->toBe(['fees.concessions' => 1, 'fees.adjustments' => 1, 'fees.refunds' => 1, 'ledger.journals' => 1, 'payables.bills' => 1])
         ->and(ibCounts($school, $principal))->toEqualCanonicalizing(ibPageRows($school, $principal))
-        ->and(app(ApprovalQueues::class)->total())->toBe(5);
+        ->and(app(ApprovalQueues::class)->total(ibAccess()))->toBe(5);
 
     // The page: each queue with its count and a link to the module's own page.
     ActsInSchool::signedIn($school, $principal);
@@ -158,7 +169,7 @@ it('the inbox never counts the user\'s own request', function (): void {
     expect(array_values(ibCounts($school, $principal)))->toBe([2, 2, 2, 2, 2])
         ->and(ibCounts($school, $both))->toBe(['fees.concessions' => 1, 'fees.adjustments' => 1, 'fees.refunds' => 1, 'ledger.journals' => 1, 'payables.bills' => 1])
         ->and(ibCounts($school, $both))->toEqualCanonicalizing(ibPageRows($school, $both))
-        ->and(app(ApprovalQueues::class)->total())->toBe(5);
+        ->and(app(ApprovalQueues::class)->total(ibAccess()))->toBe(5);
 
     // The shell says so, and the home card lists each queue.
     ActsInSchool::signedIn($school, $both);
@@ -187,11 +198,16 @@ it('a user with nothing to approve has no inbox', function (): void {
         app(ApprovalQueues::class)->forget();
         DB::enableQueryLog();
         DB::flushQueryLog();
-        expect(app(ApprovalQueues::class)->total())->toBe(0)
+        expect(app(ApprovalQueues::class)->total(ibAccess()))->toBe(0)
             ->and(DB::getQueryLog())->toBe([]);
         DB::disableQueryLog();
         expect(collect(app(Navigation::class)->for(AccessContext::current() ?? throw new LogicException))->pluck('route')->all())->not->toContain('approvals.inbox');
     }
+
+    // The accountant's home: no inbox card (a card with nothing to list is left out), and the Fees card still there.
+    ActsInSchool::signedIn($school, $accountant);
+    $titles = array_column(app(HomeCards::class)->for(ibAccess()), 'title');
+    expect($titles)->not->toContain(__('approvals.home.title'))->toContain(__('fees.attention.home.title'));
 
     // A principal of a school where no module is on: no queue, so the inbox is not found, and nothing is counted.
     ActsInSchool::none();
@@ -201,7 +217,7 @@ it('a user with nothing to approve has no inbox', function (): void {
     app(SchoolModules::class)->row('ledger');
     DB::enableQueryLog();
     DB::flushQueryLog();
-    expect(app(ApprovalQueues::class)->total())->toBe(0)
+    expect(app(ApprovalQueues::class)->total(ibAccess()))->toBe(0)
         ->and(collect(DB::getQueryLog())->filter(fn (array $query): bool => str_contains($query['query'], 'count('))->all())->toBe([]);
     DB::disableQueryLog();
     Livewire::test(Inbox::class)->assertNotFound();
@@ -211,12 +227,12 @@ it('counts once per queue for a request, however often the shell, the card and t
     ['school' => $school, 'principal' => $principal] = ibSchool();
     ActsInSchool::signedIn($school, $principal);
     app(ApprovalQueues::class)->forget();
-    app(ApprovalQueues::class)->for();
+    app(ApprovalQueues::class)->for(ibAccess());
 
     DB::enableQueryLog();
     DB::flushQueryLog();
-    app(ApprovalQueues::class)->total();
-    app(ApprovalQueues::class)->total();
+    app(ApprovalQueues::class)->total(ibAccess());
+    app(ApprovalQueues::class)->total(ibAccess());
     $counts = collect(DB::getQueryLog())->filter(fn (array $query): bool => str_contains($query['query'], 'count('))->count();
     DB::disableQueryLog();
 
@@ -238,4 +254,81 @@ it('approvals.view is held by every role that may decide a queue, and by no othe
         $decides = array_filter($permissions, fn (string $permission): bool => $registry->allows($role, $permission)) !== [];
         expect($registry->allows($role, PermissionRegistry::APPROVALS_VIEW))->toBe($decides, "{$role->value} holds approvals.view: ".($decides ? 'it should' : 'it should not'));
     }
+});
+
+it('never counts another school\'s documents, nor a rejected or a discarded one', function (): void {
+    ['school' => $school, 'principal' => $principal, 'accountant' => $accountant] = ibSchool();
+    $before = ibCounts($school, $principal);
+
+    // Another school's accountant asks for a bill above the limit there.
+    ActsInSchool::none();
+    [$other] = Bills::books();
+    Bills::submitted(Bills::supplier(), 25_000, 'OTHER-1');
+
+    // Here: a bill rejected by the principal, and a journal the accountant discarded.
+    ActsInSchool::signedIn($school, $accountant);
+    $rejected = Bills::submitted(Bills::supplier('Norbu Traders'), 12_000, 'INV-9');
+    $discarded = app(SubmitJournalDraft::class)->handle(ManualJournals::stationery('2026-11-12', 300));
+    app(DiscardJournalDraft::class)->handle($discarded, 'Entered twice');
+    ActsInSchool::signedIn($school, $principal);
+    app(RejectBill::class)->handle($rejected, 'Not ours');
+
+    expect(ibCounts($school, $principal))->toBe($before)
+        ->and(ibCounts($school, $principal))->toEqualCanonicalizing(ibPageRows($school, $principal))
+        ->and($other->id)->not->toBe($school->id);
+});
+
+it('a queue whose count fails is reported and left out, and every page still opens', function (): void {
+    ['school' => $school, 'principal' => $principal] = ibSchool();
+    Exceptions::fake();
+    // The bills queue's table is unreadable, as mid-migration.
+    app()->bind(BillsQueue::class, fn (): ApprovalQueue => new class implements ApprovalQueue
+    {
+        public function key(): string
+        {
+            return 'payables.bills';
+        }
+
+        public function label(): string
+        {
+            return 'Supplier bills';
+        }
+
+        public function permission(): string
+        {
+            return 'payables.bill.approve';
+        }
+
+        public function count(): int
+        {
+            throw new RuntimeException('relation "bills" does not exist');
+        }
+
+        public function url(): string
+        {
+            return 'payables.approvals';
+        }
+    });
+
+    ActsInSchool::signedIn($school, $principal);
+    app(ApprovalQueues::class)->forget();
+    expect(array_column(app(ApprovalQueues::class)->items(ibAccess()), 'label'))->not->toContain('Supplier bills')->toHaveCount(4)
+        ->and(app(ApprovalQueues::class)->total(ibAccess()))->toBe(4)
+        ->and(array_map(fn (ApprovalQueue $queue): string => $queue->key(), app(ApprovalQueues::class)->for(ibAccess())))->not->toContain('payables.bills');
+    Exceptions::assertReported(RuntimeException::class);
+
+    ActsInSchool::none();
+    http()->actingAs($principal)->get("/s/{$school->slug}")->assertOk()->assertSee('Approvals (4)');
+    http()->actingAs($principal)->get("/s/{$school->slug}/approvals")->assertOk()->assertDontSee('Supplier bills');
+});
+
+it('counts only for the request\'s own access: the card given another viewer lists nothing', function (): void {
+    ['school' => $school, 'principal' => $principal, 'both' => $both] = ibSchool();
+    $other = ActsInSchool::signedIn($school, $both);
+    ActsInSchool::signedIn($school, $principal);
+    app(ApprovalQueues::class)->forget();
+
+    expect(app(InboxHomeCard::class)->items($other))->toBe([])
+        ->and(app(InboxHomeCard::class)->items(ibAccess()))->toHaveCount(5)
+        ->and(app(ApprovalQueues::class)->total($other))->toBe(0);
 });

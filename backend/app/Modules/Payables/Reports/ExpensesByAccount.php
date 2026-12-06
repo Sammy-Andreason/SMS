@@ -16,7 +16,8 @@ use App\Platform\Ui\Table\Column;
  * account the bills were charged to (an expense, or equipment, ruling 6), in code order: what bills charged it (by
  * entry date, a bill since voided too, since its journal stands on that day), what voids gave back (by the reversal's
  * day) and the net; beside what was charged, the debits the bills' journals put on the account in the range
- * (AccountTotals, source `payables.bill`) and the difference, which must be nothing. Then the total. An opening bill
+ * (AccountTotals::debitsByAccount, source `payables.bill`, one read for every account) and the difference, which must be
+ * nothing. Then the total, with the ledger's figure and the difference too. An opening bill
  * is no expense (it debits opening balance equity), so it is left out, and so is 3900.
  */
 final class ExpensesByAccount extends PayablesReport
@@ -48,23 +49,33 @@ final class ExpensesByAccount extends PayablesReport
         // In code order: the label starts with the code.
         uksort($groups, fn (string $a, string $b): int => strcmp($labels[$a] ?? $a, $labels[$b] ?? $b));
 
-        $totals = app(AccountTotals::class);
+        // The bills' debits on every account printed, in one ledger read.
+        $books = app(AccountTotals::class)->debitsByAccount(array_keys($groups), $from, $to, [BillApproved::SOURCE_TYPE]);
         $charged = Money::zero();
         $voided = Money::zero();
+        $debits = Money::zero();
         foreach ($groups as $accountId => $group) {
             $accountId = (string) $accountId;
-            $books = $totals->debits($accountId, $from, $to, [BillApproved::SOURCE_TYPE]);
+            $debit = $books[$accountId] ?? Money::zero();
             yield [
                 'name' => $labels[$accountId] ?? $accountId,
                 'charged' => $group['charged'],
                 'voided' => $group['voided'],
                 'net' => $group['charged']->minusAllowingNegative($group['voided']),
-                'books' => $books,
-                'difference' => $group['charged']->minusAllowingNegative($books),
+                'books' => $debit,
+                'difference' => $group['charged']->minusAllowingNegative($debit),
             ];
             $charged = $charged->plus($group['charged']);
             $voided = $voided->plus($group['voided']);
+            $debits = $debits->plus($debit);
         }
-        yield ['name' => (string) __('payables.reports.total'), 'charged' => $charged, 'voided' => $voided, 'net' => $charged->minusAllowingNegative($voided)];
+        yield [
+            'name' => (string) __('payables.reports.total'),
+            'charged' => $charged,
+            'voided' => $voided,
+            'net' => $charged->minusAllowingNegative($voided),
+            'books' => $debits,
+            'difference' => $charged->minusAllowingNegative($debits),
+        ];
     }
 }

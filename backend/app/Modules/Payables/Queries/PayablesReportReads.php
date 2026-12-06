@@ -28,7 +28,7 @@ final readonly class PayablesReportReads
 
     /**
      * Every approved bill that still owes something, with what it owes and its supplier loaded, oldest due first; with
-     * $dueBy, only those due on or before it. One read.
+     * $dueBy, only those due on or before it. One read, of the bills still owing only (BillReads::stillOwing).
      *
      * @return list<array{bill: Bill, owed: Money}>
      */
@@ -37,7 +37,7 @@ final readonly class PayablesReportReads
         $bills = Bill::query()->where('status', BillStatus::Approved)->with('supplier')
             ->when($dueBy !== null, fn (Builder $query) => $query->where('due_on', '<=', $dueBy?->toDateString()));
         $rows = [];
-        foreach (BillReads::withPaid($bills)->orderBy('due_on')->orderBy('bill_date')->orderBy('id')->get() as $bill) {
+        foreach (BillReads::withPaid(BillReads::stillOwing($bills))->orderBy('due_on')->orderBy('bill_date')->orderBy('id')->get() as $bill) {
             $owed = BillReads::owedOn($bill);
             if ($owed !== null) {
                 $rows[] = ['bill' => $bill, 'owed' => $owed];

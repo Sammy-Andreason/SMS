@@ -63,7 +63,8 @@ final readonly class PayablesCloseChecks implements CloseChecks
             if ($count === null && $movements->days === [] && $movements->before->isZero()) {
                 continue;
             }
-            $balance = $this->totals->balance($float->id, $lastDay);
+            // The ledger balance at the month's end is the movements' closing (one read, E4 re-review N3).
+            $balance = $movements->closing();
             if ($count === null) {
                 $problems[] = __('payables.close.petty_cash_not_counted', ['account' => $float->name, 'day' => $lastDay->format('j M Y')]);
             } elseif (! $count->counted_amount->equals($balance)) {

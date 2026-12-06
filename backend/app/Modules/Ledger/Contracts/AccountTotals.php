@@ -50,6 +50,16 @@ interface AccountTotals
     public function debits(string $accountId, CarbonImmutable $from, CarbonImmutable $to, ?array $sourceTypes = null): Money;
 
     /**
+     * debits() of each of $accountIds, in one read, by account id; an account with no such debit reads nothing (Payables'
+     * expenses by account ties every account it prints at once, E5 review m4). Ids that are no uuid are left out.
+     *
+     * @param  list<string>  $accountIds
+     * @param  list<string>|null  $sourceTypes
+     * @return array<string, Money>
+     */
+    public function debitsByAccount(array $accountIds, CarbonImmutable $from, CarbonImmutable $to, ?array $sourceTypes = null): array;
+
+    /**
      * Each of $accountIds' code and name (`1100 Bank account 1`), archived or not and of any type, by id; ids that are
      * no account of the school are left out (review M7: a report names every account it prints).
      *

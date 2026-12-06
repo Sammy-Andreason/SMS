@@ -14,8 +14,15 @@ use Carbon\CarbonImmutable;
  */
 final class Ageing
 {
-    /** The buckets, in order. */
-    public const array BUCKETS = AgeingBuckets::KEYS;
+    /**
+     * The buckets, in order, named from the shared bounds.
+     *
+     * @return list<string>
+     */
+    public static function buckets(): array
+    {
+        return AgeingBuckets::keys();
+    }
 
     public static function bucket(CarbonImmutable $dueOn, CarbonImmutable $asOf): string
     {

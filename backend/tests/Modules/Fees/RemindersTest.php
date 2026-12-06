@@ -34,6 +34,7 @@ use App\Modules\People\Models\GuardianStudent;
 use App\Modules\People\Models\Student;
 use App\Modules\School\Models\Section;
 use App\Platform\Audit\Models\AuditEvent;
+use App\Platform\Authorization\AccessContext;
 use App\Platform\Authorization\Role;
 use App\Platform\Database\ScrubbedFailure;
 use App\Platform\Http\FieldError;
@@ -228,7 +229,7 @@ it('stops at the cap and says so', function (): void {
     $listed = NeedsAttention::capStopped()->get();
     expect($listed->pluck('id')->all())->toBe([$stopped->id])
         ->and(NeedsAttention::counts()['cap'])->toBe(1)
-        ->and(collect(app(AttentionHomeCard::class)->items())->firstWhere('label', __('fees.attention.home.cap'))['count'] ?? null)->toBe(1);
+        ->and(collect(app(AttentionHomeCard::class)->items(AccessContext::current() ?? throw new LogicException('no access')))->firstWhere('label', __('fees.attention.home.cap'))['count'] ?? null)->toBe(1);
 
     // The next day, still at the cap: stopped again at the first owed (its step was not taken). The tab lists the
     // students of the latest stopped run only, not one row a day (review M5).

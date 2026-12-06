@@ -85,13 +85,12 @@ final readonly class Navigation
      */
     private static function inbox(AccessContext $access): ?NavItem
     {
-        // The queues count for the request's own access (ApprovalQueues), so only for that same user.
-        if (! $access->can(PermissionRegistry::APPROVALS_VIEW) || AccessContext::current()?->userId !== $access->userId) {
+        if (! $access->can(PermissionRegistry::APPROVALS_VIEW)) {
             return null;
         }
         $queues = app(ApprovalQueues::class);
 
-        return $queues->for() === [] ? null : new NavItem('approvals.inbox', 'ui.nav.approvals', 'list', PermissionRegistry::APPROVALS_VIEW, labelParams: ['count' => $queues->total()]);
+        return $queues->for($access) === [] ? null : new NavItem('approvals.inbox', 'ui.nav.approvals', 'list', PermissionRegistry::APPROVALS_VIEW, labelParams: ['count' => $queues->total($access)]);
     }
 
     /** @param  class-string<NavCondition>  $class */

@@ -40,18 +40,28 @@ final readonly class LedgerAccountTotals implements AccountTotals
         if (! Str::isUuid($accountId)) {
             return new DailyMovements($from, Money::zero(), []);
         }
+        // The account is looked up once, for its type, and the balance before $from read with it (E4 re-review N3).
         $type = self::account($accountId)->type;
         $days = [];
         foreach (BalanceQueries::dailyTotals($accountId, $from, $to) as $day => $totals) {
             $days[$day] = NormalSide::net($type, $totals['debit'], $totals['credit']);
         }
+        $before = BalanceQueries::accountTotals($accountId, null, $from->subDay());
 
-        return new DailyMovements($from, $this->balance($accountId, $from->subDay()), $days);
+        return new DailyMovements($from, NormalSide::net($type, $before['debit'], $before['credit']), $days);
     }
 
     public function debits(string $accountId, CarbonImmutable $from, CarbonImmutable $to, ?array $sourceTypes = null): Money
     {
         return self::totals($accountId, $from, $to, $sourceTypes)['debit'] ?? Money::zero();
+    }
+
+    public function debitsByAccount(array $accountIds, CarbonImmutable $from, CarbonImmutable $to, ?array $sourceTypes = null): array
+    {
+        $ids = array_values(array_filter($accountIds, Str::isUuid(...)));
+        $debits = BalanceQueries::debitsByAccount($ids, $from, $to, $sourceTypes);
+
+        return array_combine($ids, array_map(fn (string $id): Money => $debits[$id] ?? Money::zero(), $ids));
     }
 
     public function labels(array $accountIds): array

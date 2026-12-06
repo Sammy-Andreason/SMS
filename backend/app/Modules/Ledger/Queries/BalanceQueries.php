@@ -84,6 +84,36 @@ final class BalanceQueries
     }
 
     /**
+     * The debits of the lines on each of $accountIds from journals dated $from to $to, both included, of $sourceTypes'
+     * journals only when given, by account id, in one grouped read (an account with none is left out).
+     *
+     * @param  list<string>  $accountIds
+     * @param  list<string>|null  $sourceTypes
+     * @return array<string, Money>
+     */
+    public static function debitsByAccount(array $accountIds, CarbonImmutable $from, CarbonImmutable $to, ?array $sourceTypes = null): array
+    {
+        if ($accountIds === []) {
+            return [];
+        }
+        $rows = DB::table('journal_lines as l')
+            ->join('journals as j', fn (JoinClause $join) => $join->on('j.id', '=', 'l.journal_id')->on('j.school_id', '=', 'l.school_id'))
+            ->whereIn('l.account_id', $accountIds)
+            ->whereBetween('j.entry_date', [$from->toDateString(), $to->toDateString()])
+            ->when($sourceTypes !== null, fn (Builder $query) => $query->whereIn('j.source_type', $sourceTypes ?? []))
+            ->groupBy('l.account_id')
+            ->selectRaw('l.account_id::text as account_id, coalesce(sum(l.debit_amount), 0)::bigint as debit')
+            ->get();
+
+        $debits = [];
+        foreach ($rows as $row) {
+            $debits[is_string($row->account_id ?? null) ? $row->account_id : throw new LogicException('An account came back as no text.')] = self::chhetrum($row, 'debit');
+        }
+
+        return $debits;
+    }
+
+    /**
      * The debits and the credits of $accountId's lines per entry date from $from to $to (both included; no upper bound
      * when null), ascending: AccountTotals::dailyMovements().
      *

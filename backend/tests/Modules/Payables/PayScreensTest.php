@@ -299,6 +299,29 @@ it('drops a bill tick the pay screen never offered, though its key is a real id'
     expect(BillPayment::query()->count())->toBe(0);
 });
 
+it('never fails on a hand-made update of the whole bills list, or a plain value under an owing bill (E4 re-review N2)', function (): void {
+    [$a] = twoSchools();
+    Bills::books($a);
+    $druk = Bills::supplier();
+    $paper = Bills::submitted($druk, 4_500, 'INV-1');
+    $other = Bills::submitted(Bills::supplier('Tashi Hardware'), 2_000, 'T-1');
+
+    // The whole array at once: another supplier's bill and a broken row are dropped, the owing bill kept.
+    $pay = Livewire::test(Pay::class)->set('supplier', $druk->id)
+        ->set('bills', [$paper->id => ['pay' => true, 'amount' => '4500'], $other->id => ['pay' => true, 'amount' => '2000'], 'junk' => 'x']);
+    $pay->assertOk()->assertSet("bills.{$other->id}", null)->assertSet('bills.junk', null)->assertSet("bills.{$paper->id}.pay", true);
+
+    // A plain value where a row belongs: read as unticked and blank, so nothing is paid and nothing breaks.
+    $pay->set("bills.{$paper->id}", 'x')->assertOk()->assertSet("bills.{$paper->id}", ['pay' => false, 'amount' => '']);
+    $pay->set('method', 'bank_transfer')->set('account', LedgerChart::account('1100')->id)->set('reference', 'FT-1')->call('save');
+    $pay->assertOk()->assertHasErrors(['bills']);
+    expect(BillPayment::query()->count())->toBe(0);
+
+    // Ticked again by the screen, it pays.
+    $pay->set("bills.{$paper->id}.pay", true)->assertSet("bills.{$paper->id}.amount", '4,500')->call('save')->assertHasNoErrors();
+    expect(BillPayment::query()->count())->toBe(1);
+});
+
 it('does not say a voucher is being prepared when its payment was voided while it was opened', function (): void {
     [$a] = twoSchools();
     Bills::books($a);

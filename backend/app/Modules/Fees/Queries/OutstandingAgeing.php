@@ -22,7 +22,11 @@ final class OutstandingAgeing
     /** The upper bounds, in days past the due day plus grace, of the ageing columns before the last (shared with Payables). */
     public const array BOUNDS = AgeingBuckets::BOUNDS;
 
-    /** The ageing columns, in order: not due, then BOUNDS' buckets, then over the last. */
+    /**
+     * The ageing columns, in order: not due, then BOUNDS' buckets, then over the last: AgeingBuckets::keys() with "days_"
+     * before each bound's (a column name may not start with a digit). Literal, since they name SQL columns; AgeingTest
+     * holds that they are exactly the shared buckets, so they cannot drift from the bounds.
+     */
     public const array COLUMNS = ['not_due', 'days_1_30', 'days_31_60', 'days_61_90', 'over_90'];
 
     /**

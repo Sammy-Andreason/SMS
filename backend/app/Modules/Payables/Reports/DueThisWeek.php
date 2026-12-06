@@ -48,7 +48,7 @@ final class DueThisWeek extends PayablesReport
             yield [
                 'due_on' => self::dayText($bill->due_on),
                 'overdue' => $bill->due_on->lessThan($today),
-                'number' => $bill->supplier_bill_no ?? '',
+                'number' => $bill->supplier_bill_no ?? (string) __('payables.reports.no_number'),
                 'supplier' => $bill->supplier->name,
                 'description' => $bill->description,
                 'owed' => $owed,

@@ -10,10 +10,13 @@ use App\Modules\Payables\Actions\SaveSupplier;
 use App\Modules\Payables\Actions\SubmitBill;
 use App\Modules\Payables\Actions\VoidBill;
 use App\Modules\Payables\Actions\VoidPettyCashVoucher;
+use App\Modules\Payables\BillStatus;
 use App\Modules\Payables\Livewire\Reports as ReportsScreen;
 use App\Modules\Payables\Models\Bill;
 use App\Modules\Payables\Models\Supplier;
 use App\Modules\Payables\Posting\BillApproved;
+use App\Modules\Payables\Queries\BillReads;
+use App\Modules\Payables\Queries\PayablesReportReads;
 use App\Modules\Payables\Reports\PayablesReport;
 use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Authorization\Role;
@@ -165,6 +168,29 @@ it('lists what falls due this week, the overdue first, each linking to its bill'
         ->and(Bill::query()->whereKey($rows[1]['bill_id'])->value('supplier_bill_no'))->toBe('INV-1');
 });
 
+it('names a bill with no supplier\'s number so its row still opens it (review m3)', function (): void {
+    ['school' => $school, 'norbu' => $norbu] = prSchool();
+    $plain = app(SubmitBill::class)->handle(Bills::draft($norbu, [Bills::line('5130', 1_000, 'Chalk')], '2026-11-14', null, dueOn: '2026-11-16'));
+    $row = prRow(prRows(PayablesReport::DUE_THIS_WEEK), $plain->id, 'bill_id');
+
+    expect($row['number'])->toBe(__('payables.reports.no_number'));
+    ActsInSchool::none();
+    ActsInSchool::asSupport($school);
+    Livewire::withQueryParams(['report' => PayablesReport::DUE_THIS_WEEK])->test(ReportsScreen::class)
+        ->assertSeeHtml('<a href="'.route('payables.bills.show', ['school' => $school, 'bill' => $plain->id]).'">'.__('payables.reports.no_number').'</a>');
+});
+
+it('reads only the bills still owing for what is owed, never one paid in full (review m5)', function (): void {
+    ['druk' => $druk] = prSchool();
+    $paid = Bills::submitted($druk, 1_500, 'INV-PAID', '2026-11-12');
+    Bills::pay($druk, [$paid->id => 1_500], reference: 'FT-2002');
+
+    $owing = BillReads::stillOwing(Bill::query()->where('status', BillStatus::Approved))->orderBy('supplier_bill_no')->pluck('supplier_bill_no')->all();
+    expect($owing)->toBe(['INV-1', 'INV-2', 'INV-4', 'OB-1'])
+        ->and(array_map(fn (array $row): ?string => $row['bill']->supplier_bill_no, app(PayablesReportReads::class)->owing()))->not->toContain('INV-PAID')
+        ->and(prCell(prRow(prRows(PayablesReport::OWED_BY_SUPPLIER), 'Druk Stationers')['owed']))->toBe('Nu. 2,500.00');
+});
+
 it('expenses by account equal the expense accounts\' debits from bills', function (): void {
     prSchool();
     $from = CarbonImmutable::parse('2026-11-01');
@@ -188,6 +214,9 @@ it('expenses by account equal the expense accounts\' debits from bills', functio
     }
     expect(prCell(prRow($rows, __('payables.reports.total'))['charged']))->toBe('Nu. 17,500.00')
         ->and(prCell(prRow($rows, __('payables.reports.total'))['net']))->toBe('Nu. 14,500.00')
+        // The total ties too: every account's bill debits, read at once (review m4).
+        ->and(prCell(prRow($rows, __('payables.reports.total'))['books']))->toBe('Nu. 17,500.00')
+        ->and(prCell(prRow($rows, __('payables.reports.total'))['difference']))->toBe('Nu. 0.00')
         // October holds none of them.
         ->and(prRows(PayablesReport::EXPENSES_BY_ACCOUNT, ['from' => '2026-10-01', 'to' => '2026-10-31']))->toHaveCount(1);
 });

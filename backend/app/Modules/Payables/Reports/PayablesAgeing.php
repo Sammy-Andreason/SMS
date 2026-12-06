@@ -28,7 +28,7 @@ final class PayablesAgeing extends PayablesReport
     {
         return [
             Column::make('name', 'payables.reports.column.supplier'),
-            ...array_map(fn (string $bucket): Column => Column::make($bucket, 'payables.reports.column.age_'.$bucket), Ageing::BUCKETS),
+            ...array_map(fn (string $bucket): Column => Column::make($bucket, 'payables.reports.column.age_'.$bucket), Ageing::buckets()),
             Column::make('owed', 'payables.reports.column.owed'),
         ];
     }
@@ -36,7 +36,7 @@ final class PayablesAgeing extends PayablesReport
     public function rows(array $params): iterable
     {
         $today = self::today();
-        $empty = array_fill_keys([...Ageing::BUCKETS, 'owed'], Money::zero());
+        $empty = array_fill_keys([...Ageing::buckets(), 'owed'], Money::zero());
         /** @var array<string, string> $names */
         $names = [];
         /** @var array<string, array<string, Money>> $figures */

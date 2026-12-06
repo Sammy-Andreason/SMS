@@ -44,13 +44,14 @@ final readonly class LedgerMoneyAccounts implements MoneyAccounts
     }
 
     /**
-     * @param  MoneyKind|list<MoneyKind>|null  $kind  one kind, any of several, or any
+     * @param  MoneyKind|list<MoneyKind>|null  $kind  one kind, any of several, or any; an empty list is refused
      * @return Builder<LedgerAccount>
      */
     private static function money(MoneyKind|array|null $kind): Builder
     {
         $kinds = match (true) {
             $kind === null => null,
+            $kind === [] => throw new LogicException('A money account was asked for of an empty list of kinds: name a kind, or none for any.'),
             is_array($kind) => array_map(fn (MoneyKind $one): string => $one->value, $kind),
             default => [$kind->value],
         };

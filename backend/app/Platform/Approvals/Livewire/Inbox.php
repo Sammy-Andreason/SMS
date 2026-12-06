@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Platform\Approvals\Livewire;
 
 use App\Platform\Approvals\ApprovalQueues;
+use App\Platform\Authorization\AccessContext;
 use App\Platform\Authorization\PermissionRegistry;
 use App\Platform\Ui\Forms\RequiresPermission;
 use Illuminate\Contracts\View\View;
@@ -25,13 +26,18 @@ final class Inbox extends Component
     public function mount(): void
     {
         $this->requirePermission(PermissionRegistry::APPROVALS_VIEW);
-        abort_if(app(ApprovalQueues::class)->for() === [], 404);
+        abort_if(app(ApprovalQueues::class)->for(self::access()) === [], 404);
+    }
+
+    private static function access(): AccessContext
+    {
+        return AccessContext::current() ?? abort(403);
     }
 
     public function render(): View
     {
         $this->requirePermission(PermissionRegistry::APPROVALS_VIEW);
 
-        return view('approvals::livewire.inbox', ['queues' => app(ApprovalQueues::class)->items()])->title(__('approvals.title'));
+        return view('approvals::livewire.inbox', ['queues' => app(ApprovalQueues::class)->items(self::access())])->title(__('approvals.title'));
     }
 }

@@ -50,7 +50,12 @@ class Pay extends Component
 
     public string $supplier = '';
 
-    /** @var array<string, array{pay: bool, amount: string}> by bill id: ticked, and the amount to pay */
+    /**
+     * By bill id: ticked, and the amount to pay. The browser can send anything here, so it is read only through
+     * keepOfferedBills(), which keeps the rows the screen offers in this shape.
+     *
+     * @var array<array-key, mixed>
+     */
     public array $bills = [];
 
     public string $method = 'bank_transfer';
@@ -88,28 +93,25 @@ class Pay extends Component
         }
     }
 
-    /** A bill ticked with no amount yet is filled with what it owes; one unticked is cleared. */
-    public function updatedBills(mixed $value, string $key): void
+    /**
+     * A bill ticked with no amount yet is filled with what it owes; one unticked is cleared. An update to the whole
+     * array ($key null), sent by hand, keeps only what the screen offers (E4 re-review N2).
+     */
+    public function updatedBills(mixed $value, ?string $key = null): void
     {
-        [$billId, $field] = array_pad(explode('.', $key, 2), 2, '');
         // A key the screen never offered (sent by hand, a real id or not) is dropped: only the supplier's owing bills are.
-        if (! Str::isUuid($billId) || ! in_array($billId, array_map(fn (array $row): string => $row['bill']->id, $this->owing()), true)) {
-            unset($this->bills[$billId]);
-
-            return;
-        }
-        if ($field !== 'pay' || ! isset($this->bills[$billId])) {
+        $bills = $this->keepOfferedBills();
+        [$billId, $field] = array_pad(explode('.', (string) $key, 2), 2, '');
+        if ($field !== 'pay' || ! isset($bills[$billId])) {
             return;
         }
         if ($value !== true) {
-            $this->bills[$billId]['amount'] = '';
-
-            return;
-        }
-        if (trim($this->bills[$billId]['amount']) === '') {
+            $bills[$billId]['amount'] = '';
+        } elseif (trim($bills[$billId]['amount']) === '') {
             $owed = array_values(array_filter($this->owing(), fn (array $row): bool => $row['bill']->id === $billId))[0]['owed'] ?? null;
-            $this->bills[$billId]['amount'] = $owed?->formatShort() ?? '';
+            $bills[$billId]['amount'] = $owed?->formatShort() ?? '';
         }
+        $this->bills = $bills;
     }
 
     /** Another method: an account of another kind is no longer offered. */
@@ -129,12 +131,13 @@ class Pay extends Component
     {
         $this->requirePermission(PayablesPermission::BILL_PAY);
 
-        $payment = $this->handleFieldErrors(function (): BillPayment {
+        $bills = $this->keepOfferedBills();
+        $payment = $this->handleFieldErrors(function () use ($bills): BillPayment {
             if (! Str::isUuid($this->supplier)) {
                 throw new FieldError('supplier', 'payables.pay.choose_supplier');
             }
             $amounts = [];
-            foreach ($this->bills as $billId => $row) {
+            foreach ($bills as $billId => $row) {
                 if ($row['pay']) {
                     $amounts[(string) $billId] = $this->money("bills.{$billId}.amount");
                 }
@@ -159,8 +162,8 @@ class Pay extends Component
                 $this->postOnToday,
             );
         }, fields: fn (): array => ['paid_from_account_id' => 'account', ...array_combine(
-            array_map(fn (string $id): string => "bills.{$id}.amount", array_keys($this->bills)),
-            array_map(fn (string $id): string => "bills.{$id}.amount", array_keys($this->bills)),
+            array_map(fn (string $id): string => "bills.{$id}.amount", array_keys($bills)),
+            array_map(fn (string $id): string => "bills.{$id}.amount", array_keys($bills)),
         )]);
 
         if ($payment === null) {
@@ -178,6 +181,7 @@ class Pay extends Component
     public function render(): View
     {
         $this->requirePermission(PayablesPermission::BILL_PAY);
+        $bills = $this->keepOfferedBills();
         $method = PayMethod::tryFrom($this->method);
         $supplier = Str::isUuid($this->supplier) ? Supplier::query()->find($this->supplier) : null;
         $rows = [];
@@ -204,7 +208,7 @@ class Pay extends Component
             'methodOptions' => PayMethod::options(),
             'accountOptions' => $method === null ? [] : app(PaymentAccounts::class)->forMethod($method),
             'needsReference' => $method?->needsReference() ?? true,
-            'total' => $this->total(),
+            'total' => $this->total($bills),
             'backUrl' => route('payables.payments', ['school' => app(CurrentSchool::class)->require()]),
         ])->title(__('payables.pay.title'));
     }
@@ -224,12 +228,39 @@ class Pay extends Component
         return $this->owing[$this->supplier] ??= BillReads::owingOf($this->supplier);
     }
 
-    /** What leaves the account as typed so far: the ticked amounts less the tax deducted; blank while one cannot be read. */
-    private function total(): string
+    /**
+     * `bills` as the screen offers it, whatever a hand-made update sent (E4 re-review N2): only the chosen supplier's
+     * owing bills, each a row with a ticked flag and an amount as text; any other key or shape is dropped or read as
+     * unticked and blank.
+     */
+    /** @return array<string, array{pay: bool, amount: string}> */
+    private function keepOfferedBills(): array
+    {
+        $offered = array_map(fn (array $row): string => $row['bill']->id, $this->owing());
+        $kept = [];
+        foreach ($this->bills as $billId => $row) {
+            if (in_array((string) $billId, $offered, true)) {
+                $kept[(string) $billId] = [
+                    'pay' => is_array($row) && ($row['pay'] ?? null) === true,
+                    'amount' => is_array($row) && is_string($row['amount'] ?? null) ? $row['amount'] : '',
+                ];
+            }
+        }
+        $this->bills = $kept;
+
+        return $kept;
+    }
+
+    /**
+     * What leaves the account as typed so far: the ticked amounts less the tax deducted; blank while one cannot be read.
+     *
+     * @param  array<string, array{pay: bool, amount: string}>  $bills
+     */
+    private function total(array $bills): string
     {
         try {
             $sum = Money::zero();
-            foreach ($this->bills as $row) {
+            foreach ($bills as $row) {
                 if ($row['pay'] && trim($row['amount']) !== '') {
                     $sum = $sum->plus(Money::parse(trim($row['amount'])));
                 }

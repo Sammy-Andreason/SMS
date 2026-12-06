@@ -2886,5 +2886,6 @@
     "payables.reports.column.out": "Out",
     "payables.reports.column.in": "In",
     "payables.reports.column.balance": "Balance",
-    "payables.reports.column.voided_voucher": "Voided"
+    "payables.reports.column.voided_voucher": "Voided",
+    "payables.reports.no_number": "No number"
 }

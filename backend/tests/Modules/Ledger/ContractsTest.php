@@ -63,7 +63,11 @@ it('lists money accounts by kind for pickers', function (): void {
         ->and($accounts->isMoneyAccount(LedgerChart::account('1020')->id))->toBeFalse()
         ->and($accounts->isMoneyAccount(LedgerChart::account('1200')->id))->toBeFalse()
         ->and($accounts->isMoneyAccount(LedgerChart::account('1000')->id))->toBeFalse()
-        ->and($accounts->isMoneyAccount('not-an-id'))->toBeFalse();
+        ->and($accounts->isMoneyAccount('not-an-id'))->toBeFalse()
+        // Any of several kinds; an empty list names no kind, a programming error, never "no account" (E4 re-review N4).
+        ->and($accounts->isMoneyAccount(LedgerChart::account('1100')->id, [MoneyKind::Cash, MoneyKind::Bank]))->toBeTrue()
+        // @phpstan-ignore argument.type (the empty list the contract's type forbids, as a caller might still pass it)
+        ->and(fn () => $accounts->isMoneyAccount(LedgerChart::account('1100')->id, []))->toThrow(LogicException::class);
 
     // Another school's money accounts are not this school's.
     $other = LedgerChart::account('1100')->id;

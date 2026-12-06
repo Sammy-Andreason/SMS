@@ -42,7 +42,7 @@ it('every approvable model belongs to one inbox queue', function (): void {
         }
     }
 
-    $approvable = array_values(array_filter(ModelWalker::tenantModels(ModelWalker::APP), fn (string $class): bool => is_subclass_of($class, Approvable::class)));
+    $approvable = array_values(array_filter(ModelWalker::models(ModelWalker::APP), fn (string $class): bool => is_subclass_of($class, Approvable::class)));
     expect($approvable)->not->toBeEmpty();
     foreach ($approvable as $model) {
         expect($owners[$model] ?? [])->toHaveCount(1, "{$model} must belong to exactly one approvals queue");
