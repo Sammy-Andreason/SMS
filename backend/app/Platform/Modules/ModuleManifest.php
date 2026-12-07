@@ -29,7 +29,11 @@ use InvalidArgumentException;
  * screens for money settings that need more checks than a setting's rules (Fees' reminder schedule): the Money settings
  * page links them (Settings\SettingsLinks), each a route of the module's own (its name starts with "{key}.").
  * `approvals` are the module's queues of documents waiting for a decision, which the approvals inbox lists and the
- * shell counts (Approvals\ApprovalQueues, plan M5).
+ * shell counts (Approvals\ApprovalQueues, plan M5). `bankLineLinks` are the module's forms that record from a bank
+ * statement line what the books are missing (plan M4: Fees' Record payment for money in, Payables' Pay bills for money
+ * out), which Banking's Reconcile screen offers on an unmatched line: each a route of the module's own (its name starts
+ * with "{key}."), a label key, a permission of its own and the line's direction (`in` or `out`); the form reads the
+ * line's `amount`, `date`, `reference` and `account` from its query as starting values.
  *
  * `switch` is null for a module that is always on (every core module, and a feature module that declares none); a
  * switchable feature module declares one (ModuleSwitch). `path` is the module's directory (where its `module.php`,
@@ -57,6 +61,7 @@ final readonly class ModuleManifest
      * @param  list<class-string<PartyLabel>>  $partyLabels  the module's names for a control account's parties (Ui\PartyLabels)
      * @param  list<array{route: string, labelKey: string}>  $settingsLinks  the module's own money settings screens (Settings\SettingsLinks)
      * @param  list<class-string<ApprovalQueue>>  $approvals  the module's kinds of document waiting for a decision (Approvals\ApprovalQueues)
+     * @param  list<array{route: string, labelKey: string, permission: string, direction: 'in'|'out'}>  $bankLineLinks  the module's forms filled from a bank line
      */
     public function __construct(
         public string $key,
@@ -77,6 +82,7 @@ final readonly class ModuleManifest
         public array $partyLabels = [],
         public array $settingsLinks = [],
         public array $approvals = [],
+        public array $bankLineLinks = [],
     ) {}
 
     /** Whether a school switches this module on and off (school_modules); otherwise it is always on. */
@@ -137,6 +143,7 @@ final readonly class ModuleManifest
             partyLabels: self::classListOf($data['partyLabels'] ?? [], $key, 'partyLabels', 'party label', PartyLabel::class),
             settingsLinks: self::settingsLinksOf($data['settingsLinks'] ?? [], $key),
             approvals: self::classListOf($data['approvals'] ?? [], $key, 'approvals', 'approval queue', ApprovalQueue::class),
+            bankLineLinks: self::bankLineLinksOf($data['bankLineLinks'] ?? [], $key, $permissions),
         );
     }
 
@@ -291,6 +298,34 @@ final readonly class ModuleManifest
                 throw new InvalidArgumentException("Module [{$key}] settingsLinks entries need a route of its own (\"{$key}.<name>\") and a labelKey.");
             }
             $links[] = ['route' => $route, 'labelKey' => $labelKey];
+        }
+
+        return $links;
+    }
+
+    /**
+     * Each form of the module's own that records from a bank line (plan M4): a route named "{key}.<name>", a label key,
+     * a permission of its own and a direction, `in` or `out`.
+     *
+     * @param  array<string, string>  $permissions  the module's own permissions
+     * @return list<array{route: string, labelKey: string, permission: string, direction: 'in'|'out'}>
+     */
+    private static function bankLineLinksOf(mixed $value, string $key, array $permissions): array
+    {
+        if (! is_array($value) || ! array_is_list($value)) {
+            throw new InvalidArgumentException("Module [{$key}] bankLineLinks must be a list of entries.");
+        }
+
+        $links = [];
+        foreach ($value as $entry) {
+            $field = fn (string $name): string => is_array($entry) && is_string($entry[$name] ?? null) && $entry[$name] !== ''
+                ? $entry[$name]
+                : throw new InvalidArgumentException("Module [{$key}] bankLineLinks entries need a string route, labelKey, permission and direction.");
+            [$route, $labelKey, $permission, $direction] = [$field('route'), $field('labelKey'), $field('permission'), $field('direction')];
+            if (! str_starts_with($route, $key.'.') || ! array_key_exists($permission, $permissions) || ($direction !== 'in' && $direction !== 'out')) {
+                throw new InvalidArgumentException("Module [{$key}] bankLineLinks entries need a route of its own (\"{$key}.<name>\"), one of its permissions and the direction 'in' or 'out'.");
+            }
+            $links[] = ['route' => $route, 'labelKey' => $labelKey, 'permission' => $permission, 'direction' => $direction];
         }
 
         return $links;

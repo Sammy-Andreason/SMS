@@ -4,7 +4,8 @@
     amount each, `bills.<id>.pay` and `bills.<id>.amount`), then the method ($methodOptions), the account it leaves
     ($accountOptions, of the method's kind), the transfer or cheque number ($needsReference), tax deducted, the day paid
     and, after a refusal for a closed month, "Post on today's date instead". $total is what leaves the account. An opening bill waiting to be confirmed is not offered;
-    $waitingConfirmation counts them.
+    $waitingConfirmation counts them. $bankLineAmount is the amount of the bank line the form was opened from (plan M4), or
+    null.
 --}}
 <x-ui::form-page :eyebrow="__('payables.eyebrow')" :title="__('payables.pay.title')" :back-url="$backUrl" :back-label="__('payables.payments.back')">
     <x-ui::form submit="save" :submit-label="__('payables.pay.save')">
@@ -81,5 +82,8 @@
         <x-ui::field.post-on-today :offer="$offerPostOnToday" :label="__('payables.pay.post_on_today')" :hint="__('payables.pay.post_on_today_hint')" />
 
         <p class="m-0 font-semibold md:col-span-2" aria-live="polite">{{ __('payables.pay.total', ['total' => $total]) }}</p>
+        @if ($bankLineAmount !== null)
+            <p class="ui-hint m-0 md:col-span-2">{{ __('payables.pay.bank_line_amount', ['amount' => $bankLineAmount]) }}</p>
+        @endif
     </x-ui::form>
 </x-ui::form-page>

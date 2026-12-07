@@ -75,5 +75,9 @@ return [
     'sourceLinks' => [PayablesSourceLink::class],
     // The approvals inbox lists the bills waiting for the principal (plan M5).
     'approvals' => [BillsQueue::class],
+    // Banking's Reconcile screen offers Pay bills on a money-out bank line, filled from it (plan M4, F3b).
+    'bankLineLinks' => [
+        ['route' => 'payables.pay', 'labelKey' => 'payables.bank_line.pay_bills', 'permission' => 'payables.bill.pay', 'direction' => 'out'],
+    ],
     'provider' => PayablesServiceProvider::class,
 ];

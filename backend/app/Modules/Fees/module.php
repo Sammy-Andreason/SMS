@@ -152,6 +152,10 @@ return [
     'homeCards' => [AttentionHomeCard::class],
     // The journals screen's link from a fee journal to its receipt or the student's fees (plan M1).
     'sourceLinks' => [FeesSourceLink::class],
+    // Banking's Reconcile screen offers Record payment on a money-in bank line, filled from it (plan M4, F3b).
+    'bankLineLinks' => [
+        ['route' => 'fees.payments.record', 'labelKey' => 'fees.bank_line.record_payment', 'permission' => 'fees.payment.record', 'direction' => 'in'],
+    ],
     // The approvals inbox lists each tab of the Fees approvals screen (plan M5).
     'approvals' => [ConcessionsQueue::class, AdjustmentsQueue::class, RefundsQueue::class],
     'provider' => FeesServiceProvider::class,

@@ -67,6 +67,11 @@ it('refuses a malformed module manifest', function (array $change, string $messa
     'settingsLinks not a list' => [['settingsLinks' => 'x'], 'settingsLinks must be a list'],
     'settingsLink to another module\'s route' => [['settingsLinks' => [['route' => 'fees.reminders', 'labelKey' => 'probe.x']]], 'settingsLinks entries need a route of its own'],
     'settingsLink without a label' => [['settingsLinks' => [['route' => 'probe.x']]], 'settingsLinks entries need a route of its own'],
+    'bankLineLinks not a list' => [['bankLineLinks' => 'x'], 'bankLineLinks must be a list'],
+    'bankLineLink to another module\'s route' => [['permissions' => ['probe.pay' => 'x'], 'bankLineLinks' => [['route' => 'fees.payments.record', 'labelKey' => 'probe.x', 'permission' => 'probe.pay', 'direction' => 'in']]], 'bankLineLinks entries need a route of its own'],
+    'bankLineLink with another module\'s permission' => [['bankLineLinks' => [['route' => 'probe.pay', 'labelKey' => 'probe.x', 'permission' => 'fees.payment.record', 'direction' => 'in']]], 'bankLineLinks entries need a route of its own'],
+    'bankLineLink with no direction' => [['permissions' => ['probe.pay' => 'x'], 'bankLineLinks' => [['route' => 'probe.pay', 'labelKey' => 'probe.x', 'permission' => 'probe.pay', 'direction' => 'sideways']]], 'bankLineLinks entries need a route of its own'],
+    'bankLineLink without a label' => [['bankLineLinks' => [['route' => 'probe.pay']]], 'bankLineLinks entries need a string route'],
     'studentLink with another module\'s permission' => [['studentLinks' => [['route' => 'probe.show', 'labelKey' => 'probe.tab', 'permission' => 'people.student.view']]], 'studentLinks permission [people.student.view] is not one of its permissions'],
 ]);
 

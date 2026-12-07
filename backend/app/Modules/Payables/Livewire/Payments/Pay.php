@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Payables\Livewire\Payments;
 
+use App\Modules\Payables\Actions\Input\CheckedBillPayment;
 use App\Modules\Payables\Actions\PayBills;
 use App\Modules\Payables\Documents\VoucherPdf;
 use App\Modules\Payables\Models\Bill;
@@ -28,6 +29,7 @@ use Illuminate\Contracts\View\View;
 use Illuminate\Support\Str;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
+use Livewire\Attributes\Url;
 use Livewire\Component;
 
 /**
@@ -39,6 +41,12 @@ use Livewire\Component;
  * is refused, then "Post on today's date instead" is offered (design 5.4). The supplier's bank is shown by its account's
  * last four characters only. The form's id is made when it opens (design 5.3), so a double submit records one payment.
  * payables.bill.pay: the accountant's.
+ *
+ * Opened from a bank line (Banking's Reconcile screen, plan M4, through the `bankLineLinks` registry: Payables imports
+ * no Banking), the query may carry the line's `amount`, `date`, `reference` and `account` (the bank's ledger account
+ * id): the date, the reference and the account (on the first method that takes it) are starting values, each taken
+ * only if the form would take it; the amount is shown as a hint, as the bills ticked make the amount. Nothing is paid
+ * without the accountant's Save.
  */
 #[Layout('ui::layouts.school')]
 class Pay extends Component
@@ -70,6 +78,26 @@ class Pay extends Component
 
     public string $paidOn = '';
 
+    /** The bank line's amount, as the link carries it (plan M4): shown as a hint only. */
+    #[Locked]
+    #[Url(as: 'amount', except: '')]
+    public string $lineAmount = '';
+
+    /** The bank line's date, `Y-m-d`. */
+    #[Locked]
+    #[Url(as: 'date', except: '')]
+    public string $lineDate = '';
+
+    /** The bank line's reference. */
+    #[Locked]
+    #[Url(as: 'reference', except: '')]
+    public string $lineReference = '';
+
+    /** The bank's ledger account id. */
+    #[Locked]
+    #[Url(as: 'account', except: '')]
+    public string $lineAccount = '';
+
     /** @var array<string, list<array{bill: Bill, owed: Money}>> this request's owing bills, by supplier id (owing()) */
     private array $owing = [];
 
@@ -78,6 +106,43 @@ class Pay extends Component
         $this->requirePermission(PayablesPermission::BILL_PAY);
         $this->formId = (string) Str::uuid7();
         $this->paidOn = app(SchoolClock::class)->today()->toDateString();
+        $this->fromBankLine();
+    }
+
+    /**
+     * The bank line's values the link carried, each only if the form takes it (plan M4): the account on the first method
+     * that takes it, the date, and the reference for a method that has one; anything else is ignored.
+     */
+    private function fromBankLine(): void
+    {
+        if (Str::isUuid($this->lineAccount)) {
+            foreach (PayMethod::cases() as $method) {
+                if (array_key_exists($this->lineAccount, app(PaymentAccounts::class)->forMethod($method))) {
+                    $this->method = $method->value;
+                    $this->account = $this->lineAccount;
+                    break;
+                }
+            }
+        }
+        if (FieldInput::isDate($this->lineDate)) {
+            $this->paidOn = $this->lineDate;
+        }
+        $reference = trim($this->lineReference);
+        if ($reference !== '' && mb_strlen($reference) <= CheckedBillPayment::REFERENCE_MAX && (PayMethod::tryFrom($this->method)?->needsReference() ?? false)) {
+            $this->reference = $reference;
+        }
+    }
+
+    /** The bank line's amount, for the hint, when the link carried one above nothing. */
+    private function lineAmountShown(): ?string
+    {
+        try {
+            $amount = trim($this->lineAmount) === '' ? null : Money::parse(trim($this->lineAmount));
+        } catch (InvalidAmount) {
+            return null;
+        }
+
+        return $amount !== null && $amount->isPositive() ? $amount->format() : null;
     }
 
     /** Another supplier: their bills, none ticked. */
@@ -206,6 +271,7 @@ class Pay extends Component
             'accountOptions' => $method === null ? [] : app(PaymentAccounts::class)->forMethod($method),
             'needsReference' => $method?->needsReference() ?? true,
             'total' => $this->total($bills),
+            'bankLineAmount' => $this->lineAmountShown(),
             'backUrl' => route('payables.payments', ['school' => app(CurrentSchool::class)->require()]),
         ])->title(__('payables.pay.title'));
     }

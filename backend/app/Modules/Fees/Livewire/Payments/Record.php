@@ -36,6 +36,7 @@ use Illuminate\Contracts\View\View;
 use Illuminate\Support\Str;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
+use Livewire\Attributes\Url;
 use Livewire\Component;
 
 /**
@@ -59,6 +60,13 @@ use Livewire\Component;
  * field is left, so the allocation shown follows them; a save that arrives in the same request as a change to them
  * (Enter pressed inside the field), with several students or an allocation the clerk changed, records nothing and
  * shows the new figures to be checked and saved again, so what is saved is always what was on the screen.
+ *
+ * Opened from a bank line (Banking's Reconcile screen, plan M4, through the `bankLineLinks` registry: Fees imports no
+ * Banking), the query may carry the line's `amount`, `date`, `reference` and `account` (the bank's ledger account id).
+ * They are starting values only, each taken only if the form would take it (an account RecordPayment takes for a
+ * method, on a method that takes it; a real day; an amount above nothing; a reference of at most 255 characters), and
+ * the amount stays when the student is chosen. Nothing is recorded without the clerk's Save, and the next form is a
+ * clean one.
  */
 #[Layout('ui::layouts.school')]
 class Record extends Component
@@ -124,6 +132,26 @@ class Record extends Component
     #[Locked]
     public ?string $checkedFor = null;
 
+    /** The bank line's amount, as the link carries it (plan M4): a starting value only. */
+    #[Locked]
+    #[Url(as: 'amount', except: '')]
+    public string $lineAmount = '';
+
+    /** The bank line's date, `Y-m-d`. */
+    #[Locked]
+    #[Url(as: 'date', except: '')]
+    public string $lineDate = '';
+
+    /** The bank line's reference. */
+    #[Locked]
+    #[Url(as: 'reference', except: '')]
+    public string $lineReference = '';
+
+    /** The bank's ledger account id. */
+    #[Locked]
+    #[Url(as: 'account', except: '')]
+    public string $lineAccount = '';
+
     /** This request changed the amount or a part where that changes what a save records (not kept between requests). */
     private bool $figuresChanged = false;
 
@@ -140,6 +168,7 @@ class Record extends Component
     {
         $this->requirePermission(FeesPermission::PAYMENT_RECORD);
         $this->fresh();
+        $this->fromBankLine();
     }
 
     public function updatedSearch(): void
@@ -176,7 +205,13 @@ class Record extends Component
         $this->clearAllocation();
         $this->clearPostOnToday();
         $this->resetErrorBag();
-        $this->recompute(fromDues: true);
+        // A bank line's amount stays as the amount paid; otherwise it is what the students owe.
+        $fromLine = self::parsed($this->lineAmount);
+        if ($fromLine !== null && $fromLine->isPositive()) {
+            $this->amount = $fromLine->formatPlain();
+            $this->amountTyped = true;
+        }
+        $this->recompute(fromDues: ! $this->amountTyped);
         $this->dispatch('payment-student-chosen');
     }
 
@@ -326,6 +361,8 @@ class Record extends Component
 
         session()->put(Receipt::JUST_RECORDED, $payment->id);
 
+        // The bank line's values were for this payment only.
+        $this->reset('lineAmount', 'lineDate', 'lineReference', 'lineAccount');
         $this->fresh();
         $this->savedPaymentId = $payment->id;
         $this->showSaved(__('fees.payments.record.saved', ['receipt' => $payment->receipt_no]));
@@ -370,6 +407,40 @@ class Record extends Component
         // The account stays for the next payment while the method (the clerk's last) takes it.
         $this->keepAccountOfMethod();
         $this->resetErrorBag();
+    }
+
+    /**
+     * The bank line's values the link carried, each only if the form takes it (plan M4): the account on the first
+     * method that takes it when the clerk's own does not, the date, the reference (for a method that has one, then
+     * checked for a duplicate as if typed) and the amount; anything else is ignored.
+     */
+    private function fromBankLine(): void
+    {
+        if (Str::isUuid($this->lineAccount)) {
+            if (! array_key_exists($this->lineAccount, $this->accountOptions())) {
+                foreach (array_keys(PaymentMethod::options(receivedOnly: true)) as $method) {
+                    if (array_key_exists($this->lineAccount, app(DepositAccounts::class)->forMethod(PaymentMethod::from($method)))) {
+                        $this->method = $method;
+                        break;
+                    }
+                }
+            }
+            if (array_key_exists($this->lineAccount, $this->accountOptions())) {
+                $this->depositAccount = $this->lineAccount;
+            }
+        }
+        if (FieldInput::isDate($this->lineDate)) {
+            $this->receivedOn = $this->lineDate;
+        }
+        $reference = trim($this->lineReference);
+        if ($reference !== '' && mb_strlen($reference) <= FieldInput::MAX_TEXT && (PaymentMethod::tryFrom($this->method)?->needsReference() ?? false)) {
+            $this->bankRef = $reference;
+            $this->checkReference();
+        }
+        $amount = self::parsed($this->lineAmount);
+        if ($amount !== null && $amount->isPositive()) {
+            $this->amount = $amount->formatPlain();
+        }
     }
 
     /** The amount, the parts and the allocation, as they are before a student is chosen. */
