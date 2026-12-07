@@ -139,7 +139,10 @@ function moneySeeds(): array
     // seed again: seeds 1 to 120 at 160 steps, each its own test, all pass (14.6 s a seed on average, 20.8 s at most);
     // no three or four of them cover everything (a bill payment posted on today: 3 seeds of 120), and 1, 13, 25, 80 and
     // 91 do.
-    return ['seed 1' => [1, 160], 'seed 13' => [13, 160], 'seed 25' => [25, 160], 'seed 80' => [80, 160], 'seed 91' => [91, 160]];
+    // Phase F fix wave B added "record outstanding items at switch-over" and "void outstanding items" (review I-3),
+    // which moved every seed again: seeds 1 to 60 at 160 steps, each its own test, all pass; 1, 3, 22, 37 and 44
+    // between them do every operation and count (a bill payment void reversed on today is the rarest: 1 seed of the 60).
+    return ['seed 1' => [1, 160], 'seed 3' => [3, 160], 'seed 22' => [22, 160], 'seed 37' => [37, 160], 'seed 44' => [44, 160]];
 }
 
 /**
