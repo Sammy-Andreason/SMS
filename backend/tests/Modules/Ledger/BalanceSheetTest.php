@@ -13,12 +13,15 @@ use App\Modules\Ledger\OutstandingDirection;
 use App\Modules\Ledger\Reports\BalanceSheet;
 use App\Modules\Ledger\Reports\IncomeAndExpenditure;
 use App\Platform\Authorization\Role;
+use App\Platform\Authorization\SchoolAccess;
 use App\Platform\Money\Money;
 use App\Platform\Reporting\Actions\ExportReport;
 use App\Platform\Reporting\PdfRenderer;
 use App\Platform\Reporting\ReportFormat;
 use App\Platform\Reporting\ReportRegistry;
 use App\Platform\Tenancy\Models\School;
+use App\Platform\Ui\Navigation;
+use App\Platform\Ui\NavItem;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
@@ -263,6 +266,9 @@ it('shows the statements on the Reports page to whoever reads the books, never t
         ->assertOk()
         ->assertSet('compare', 'previous_period')
         ->assertSeeInOrder(['Tuition fees', 'Nu. 14,000.00', __('ledger.statement.total.expense'), __('ledger.statement.surplus'), 'Nu. 11,500.00']);
+    // The screen exports what it shows.
+    Livewire::withQueryParams(['report' => BalanceSheet::KEY, 'as_of' => '2026-12-20'])->test(Reports::class)
+        ->assertSee(__('ui.export.xlsx'))->call('export', 'xlsx')->assertOk()->call('export', 'pdf')->assertOk();
     // A compare the screen does not offer is none; a date it cannot read is today's.
     Livewire::withQueryParams(['report' => IncomeAndExpenditure::KEY, 'compare' => 'sideways', 'to' => '2026-13-45'])->test(Reports::class)
         ->assertSet('compare', 'none')->assertSet('to', '2026-12-20')->assertSet('from', '2026-12-01');
@@ -275,6 +281,10 @@ it('shows the statements on the Reports page to whoever reads the books, never t
     http()->actingAs($principal, 'web')->get("/s/{$school->slug}/books/reports")->assertOk()->assertSee(__('ledger.reports.balance_sheet.title'));
     http()->actingAs($support, 'web')->get("/s/{$school->slug}/books/reports?report=ledger.balance_sheet")->assertOk()->assertSee(__('ledger.statement.must_be_nothing'));
     http()->actingAs($principal, 'web')->get("/s/{$school->slug}/books/reports?report=ledger.nothing")->assertNotFound();
+
+    // The nav gives the page to whoever reads the books.
+    $routes = inSchool($school, fn (): array => array_map(fn (NavItem $item): string => $item->route, app(Navigation::class)->for(app(SchoolAccess::class)->resolve($principal, $school))));
+    expect($routes)->toContain('ledger.reports');
 });
 
 it('prints a statement as a PDF with its headings and totals marked', function (): void {

@@ -7,12 +7,18 @@ use App\Modules\Ledger\Contracts\AccountType;
 use App\Modules\Ledger\Contracts\Side;
 use App\Modules\Ledger\Queries\BalanceReads;
 use App\Modules\Ledger\Reports\IncomeAndExpenditure;
+use App\Platform\Authorization\Role;
 use App\Platform\Money\Money;
+use App\Platform\Reporting\Actions\ExportReport;
+use App\Platform\Reporting\ReportFormat;
 use App\Platform\Reporting\ReportRegistry;
 use App\Platform\Tenancy\Models\School;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
+use OpenSpout\Common\Entity\Cell;
+use OpenSpout\Common\Entity\Cell\NumericCell;
+use OpenSpout\Reader\XLSX\Reader;
 use Tests\Support\ActsInSchool;
 use Tests\Support\Postings;
 
@@ -224,4 +230,48 @@ it('income and expenditure for the year equals the income and expense lines of t
         ->and($income->formatShort())->toBe('19,000')
         ->and($expense->formatShort())->toBe('4,400')
         ->and(ieCell(ieRow($rows, 'Travel and transport')))->toBe('-100');
+});
+
+it('exports income and expenditure to Excel with a deduction as a negative number and headings without amounts', function (): void {
+    $school = ieBooks();
+    ActsInSchool::signedIn($school, ActsInSchool::userWithRole($school, Role::Accountant));
+    $pema = (string) Str::uuid7();
+    Postings::post(Postings::charge($pema, 1_000_000, '2028-02-05'));
+    Postings::post(Postings::request([Postings::line('4100', Side::Debit, 250_000), Postings::line('fees.receivable', Side::Credit, 250_000, $pema)], '2028-02-06'));
+
+    $report = app(ReportRegistry::class)->get(IncomeAndExpenditure::KEY);
+    $bytes = app(ExportReport::class)->now($report, ['from' => '2028-02-01', 'to' => '2028-02-29', 'compare' => 'none'], ReportFormat::Xlsx);
+    $path = (string) tempnam(sys_get_temp_dir(), 'income-and-expenditure-');
+    file_put_contents($path, $bytes);
+    $rows = [];
+    try {
+        $reader = new Reader;
+        $reader->open($path);
+        foreach ($reader->getSheetIterator() as $sheet) {
+            foreach ($sheet->getRowIterator() as $row) {
+                $rows[] = array_values($row->cells);
+            }
+            break;
+        }
+        $reader->close();
+    } finally {
+        @unlink($path);
+    }
+    $values = array_map(fn (array $cells): array => array_map(fn (Cell $cell): mixed => $cell->getValue(), $cells), $rows);
+    $byName = [];
+    foreach ($values as $i => $row) {
+        $name = $row[1] ?? null;
+        if (is_string($name)) {
+            $byName[$name] = $i;
+        }
+    }
+
+    $concession = $byName['Fee concessions and scholarships'];
+    $heading = $byName[__('ledger.statement.heading.income')];
+    expect($values[0])->toBe([__('ledger.books.code'), __('ledger.books.account'), __('ledger.statement.this_period'), __('ledger.statement.comparison')])
+        ->and($rows[$concession][2])->toBeInstanceOf(NumericCell::class)
+        ->and($values[$concession][2])->toEqual(-2500.0)
+        ->and($rows[$heading][2] ?? null)->not->toBeInstanceOf(NumericCell::class)
+        ->and($values[$heading][2] ?? '')->toBe('')
+        ->and($values[$byName[__('ledger.statement.surplus')]][2])->toEqual(7500.0);
 });
