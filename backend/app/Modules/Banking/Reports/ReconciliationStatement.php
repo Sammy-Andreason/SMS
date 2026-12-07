@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Banking\Reports;
 
+use App\Modules\Banking\Calculation\ReconciliationFigures;
 use App\Modules\Banking\Queries\ReconciliationReads;
 use App\Modules\Ledger\Contracts\Side;
 use App\Platform\Money\Money;
@@ -41,9 +42,9 @@ final class ReconciliationStatement extends BankingReport
         $reads = app(ReconciliationReads::class);
         $items = $reads->items($bank, $asOf);
         $statement = $reads->statementBalance($bank, $asOf);
-        $figures = $reads->figures($bank, $asOf, $statement ?? Money::zero(), $items);
+        $figures = ReconciliationFigures::lines($reads->figures($bank, $asOf, $statement ?? Money::zero(), $items));
 
-        yield self::figure('banking.reports.statement.books_balance', $figures['ledger']);
+        yield self::figure('banking.reports.statement.books_balance', $figures['banking.reports.statement.books_balance']);
         foreach ([['side' => Side::Debit, 'heading' => 'banking.reports.statement.less_receipts'], ['side' => Side::Credit, 'heading' => 'banking.reports.statement.add_payments']] as $group) {
             $listed = array_values(array_filter($items['uncleared'], fn (array $item): bool => $item['line']->side === $group['side']));
             if ($listed !== []) {
@@ -53,7 +54,7 @@ final class ReconciliationStatement extends BankingReport
                 yield ['item' => $line->description, 'date' => ReportDates::dayText($line->entryDate), 'reference' => $line->journalNo, 'amount' => $uncleared];
             }
         }
-        yield self::figure('banking.reports.statement.books_adjusted', $figures['adjusted_ledger']);
+        yield self::figure('banking.reports.statement.books_adjusted', $figures['banking.reports.statement.books_adjusted']);
 
         yield self::figure($statement === null ? 'banking.reports.statement.no_statement' : 'banking.reports.statement.statement_balance', $statement);
         foreach ([['in' => true, 'heading' => 'banking.reports.statement.less_statement_in'], ['in' => false, 'heading' => 'banking.reports.statement.add_statement_out']] as $group) {
@@ -66,10 +67,10 @@ final class ReconciliationStatement extends BankingReport
             }
         }
         if ($items['unmatched'] !== []) {
-            yield self::figure('banking.reports.statement.statement_adjusted', $figures['adjusted_statement']);
+            yield self::figure('banking.reports.statement.statement_adjusted', $figures['banking.reports.statement.statement_adjusted']);
         }
 
-        yield self::figure('banking.reports.statement.difference', $statement === null ? null : $figures['adjusted_ledger']->minusAllowingNegative($figures['adjusted_statement']));
+        yield self::figure('banking.reports.statement.difference', $statement === null ? null : $figures['banking.reports.statement.difference']);
     }
 
     /**

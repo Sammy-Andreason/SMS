@@ -20,7 +20,6 @@ use App\Modules\Ledger\Contracts\Side;
 use App\Platform\Database\IdChunks;
 use App\Platform\Money\Money;
 use Carbon\CarbonImmutable;
-use Illuminate\Database\Query\JoinClause;
 use Illuminate\Support\Facades\DB;
 use LogicException;
 
@@ -198,7 +197,7 @@ final readonly class ReconciliationReads
                 }
             }
             $pairs = $this->reads->pairsMatched($lines);
-            $cleared = self::clearedBy(array_keys($lines), $asOf);
+            $cleared = $this->reads->clearedAsOf(array_keys($lines), $asOf);
             foreach ($lines as $line) {
                 if ($line->cancelled && ! isset($pairs[$line->id])) {
                     // Cleared with its partner from the reversal's day; before it, an ordinary entry no match clears.
@@ -247,62 +246,23 @@ final readonly class ReconciliationReads
             $givenBack[$match->bank_statement_line_id] = ($givenBack[$match->bank_statement_line_id] ?? Money::zero())->plus($match->amount);
         }
 
-        $confirmed = DB::table('bank_matches')->where('bank_account_id', $bank->id)->whereNull('voided_at')->where('status', MatchStatus::Confirmed->value)
-            ->groupBy('bank_statement_line_id')->select('bank_statement_line_id')->selectRaw('sum(amount)::bigint as taken');
-        $query = BankStatementLine::query()
-            ->leftJoinSub($confirmed, 'c', fn (JoinClause $join) => $join->on('c.bank_statement_line_id', '=', 'bank_statement_lines.id'))
-            ->where('bank_statement_lines.bank_account_id', $bank->id)
+        $query = MatchReads::withTaken($bank, confirmedOnly: true)
             ->where('bank_statement_lines.txn_date', '<=', $day)
-            ->where(fn ($query) => $query->whereRaw('bank_statement_lines.money_in_amount + bank_statement_lines.money_out_amount > coalesce(c.taken, 0)')
-                ->orWhereIn('bank_statement_lines.id', array_keys($givenBack)));
+            ->where(fn ($query) => $query->whereRaw(MatchReads::NOT_WHOLLY_TAKEN)->orWhereIn('bank_statement_lines.id', array_keys($givenBack)));
         $this->inBooks->scope($query);
         $lines = $query
             ->orderBy('bank_statement_lines.txn_date')->orderBy('bank_statement_lines.line_no')->orderBy('bank_statement_lines.id')
-            ->select('bank_statement_lines.*')->selectRaw('coalesce(c.taken, 0)::bigint as taken_chhetrum')
             ->get();
 
         $open = [];
         foreach ($lines as $line) {
-            $taken = $line->getAttribute('taken_chhetrum');
-            $remaining = $line->amount()
-                ->minusAllowingNegative(Money::chhetrum(is_int($taken) ? $taken : throw new LogicException('A line came back without what was taken of it.')))
-                ->plus($givenBack[$line->id] ?? Money::zero());
+            $remaining = $line->amount()->minusAllowingNegative(MatchReads::takenOf($line))->plus($givenBack[$line->id] ?? Money::zero());
             if ($remaining->isPositive()) {
                 $open[] = ['line' => $line, 'remaining' => $remaining];
             }
         }
 
         return $open;
-    }
-
-    /**
-     * What confirmed, unvoided matches of statement lines dated up to $asOf take of each of $journalLineIds, by id; a
-     * line with none is left out.
-     *
-     * @param  list<string>  $journalLineIds
-     * @return array<string, Money>
-     */
-    private static function clearedBy(array $journalLineIds, CarbonImmutable $asOf): array
-    {
-        $sums = [];
-        foreach (IdChunks::of($journalLineIds) as $chunk) {
-            $rows = DB::table('bank_matches as m')
-                ->join('bank_statement_lines as s', 's.id', '=', 'm.bank_statement_line_id')
-                ->whereIn('m.journal_line_id', $chunk)->whereNull('m.voided_at')->where('m.status', MatchStatus::Confirmed->value)
-                ->where('s.txn_date', '<=', $asOf->toDateString())
-                ->groupBy('m.journal_line_id')->select('m.journal_line_id as id')->selectRaw('sum(m.amount)::bigint as total')->get();
-            foreach ($rows as $row) {
-                $fields = get_object_vars($row);
-                $id = $fields['id'] ?? null;
-                $total = $fields['total'] ?? null;
-                if (! is_string($id) || ! is_int($total)) {
-                    throw new LogicException('A match total came back without its id or sum.');
-                }
-                $sums[$id] = Money::chhetrum($total);
-            }
-        }
-
-        return $sums;
     }
 
     /** What $bank's statement lines dated $from to $to moved, money in less money out (signed). */

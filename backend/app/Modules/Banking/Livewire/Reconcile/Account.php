@@ -12,6 +12,7 @@ use App\Modules\Banking\Actions\SetLineAside;
 use App\Modules\Banking\Actions\VoidLineSetAside;
 use App\Modules\Banking\Actions\VoidMatch;
 use App\Modules\Banking\BankingPermission;
+use App\Modules\Banking\Calculation\ReconciliationFigures;
 use App\Modules\Banking\Models\BankAccount;
 use App\Modules\Banking\Models\BankLineSetAside;
 use App\Modules\Banking\Models\BankMatch;
@@ -352,17 +353,7 @@ class Account extends Component
 
         return [
             'day' => ReportDates::dayText($asOf),
-            'figures' => $figures === null ? null : [
-                'banking.reports.statement.books_balance' => $figures['ledger']->format(),
-                'banking.reports.statement.less_receipts' => $figures['uncleared_in']->format(),
-                'banking.reports.statement.add_payments' => $figures['uncleared_out']->format(),
-                'banking.reports.statement.books_adjusted' => $figures['adjusted_ledger']->format(),
-                'banking.reports.statement.statement_balance' => $figures['statement']->format(),
-                'banking.reports.statement.less_statement_in' => $figures['unmatched_in']->format(),
-                'banking.reports.statement.add_statement_out' => $figures['unmatched_out']->format(),
-                'banking.reports.statement.statement_adjusted' => $figures['adjusted_statement']->format(),
-                'banking.reports.statement.difference' => $figures['adjusted_ledger']->minusAllowingNegative($figures['adjusted_statement'])->format(),
-            ],
+            'figures' => $figures === null ? null : array_map(fn (Money $figure): string => $figure->format(), ReconciliationFigures::lines($figures)),
             'balanced' => $figures !== null && $figures['difference']->isZero(),
             'standing' => $standing === null ? null : (string) __('banking.reconcile.completed_by', [
                 'when' => ReportDates::dayText(ReportDates::calendarDay($standing->completed_at)),

@@ -106,13 +106,11 @@ final readonly class MatchReads
     {
         $lines = $this->openLines($bank)
             ->orderBy('bank_statement_lines.txn_date')->orderBy('bank_statement_lines.id')
-            ->select('bank_statement_lines.*')->selectRaw('coalesce(m.taken, 0)::bigint as taken_chhetrum')
             ->get();
 
         $open = [];
         foreach ($lines as $line) {
-            $taken = $line->getAttribute('taken_chhetrum');
-            $open[] = ['line' => $line, 'remaining' => $line->amount()->minus(Money::chhetrum(is_int($taken) ? $taken : throw new LogicException('A line came back without what was taken of it.')))];
+            $open[] = ['line' => $line, 'remaining' => $line->amount()->minus(self::takenOf($line))];
         }
 
         return $open;
@@ -157,17 +155,40 @@ final readonly class MatchReads
      */
     private function openLines(BankAccount $bank, bool $confirmedOnly = false): Builder
     {
+        $lines = self::withTaken($bank, $confirmedOnly)->whereRaw(self::NOT_WHOLLY_TAKEN);
+        $this->inBooks->scope($lines);
+
+        return $lines;
+    }
+
+    /** Of a line read through withTaken(): it is not wholly taken. */
+    public const string NOT_WHOLLY_TAKEN = 'bank_statement_lines.money_in_amount + bank_statement_lines.money_out_amount > coalesce(m.taken, 0)';
+
+    /**
+     * $bank's statement lines, each with what its unvoided matches (confirmed ones only when asked) take of it, as `m`
+     * (NOT_WHOLLY_TAKEN reads it); select `bank_statement_lines.*` and `taken_chhetrum` (takenOf()) to read them. The one
+     * spelling of "what is taken of a line" (phase F cleanup 12).
+     *
+     * @return Builder<BankStatementLine>
+     */
+    public static function withTaken(BankAccount $bank, bool $confirmedOnly): Builder
+    {
         $taken = DB::table('bank_matches')->where('bank_account_id', $bank->id)->whereNull('voided_at')
             ->when($confirmedOnly, fn (QueryBuilder $query) => $query->where('status', MatchStatus::Confirmed->value))
             ->groupBy('bank_statement_line_id')->select('bank_statement_line_id')->selectRaw('sum(amount)::bigint as taken');
 
-        $lines = BankStatementLine::query()
+        return BankStatementLine::query()
             ->leftJoinSub($taken, 'm', fn (JoinClause $join) => $join->on('m.bank_statement_line_id', '=', 'bank_statement_lines.id'))
             ->where('bank_statement_lines.bank_account_id', $bank->id)
-            ->whereRaw('bank_statement_lines.money_in_amount + bank_statement_lines.money_out_amount > coalesce(m.taken, 0)');
-        $this->inBooks->scope($lines);
+            ->select('bank_statement_lines.*')->selectRaw('coalesce(m.taken, 0)::bigint as taken_chhetrum');
+    }
 
-        return $lines;
+    /** What is taken of $line, read through withTaken(). */
+    public static function takenOf(BankStatementLine $line): Money
+    {
+        $taken = $line->getAttribute('taken_chhetrum');
+
+        return Money::chhetrum(is_int($taken) ? $taken : throw new LogicException('A line came back without what was taken of it.'));
     }
 
     /**
@@ -224,7 +245,7 @@ final readonly class MatchReads
 
     /**
      * The bank's unvoided matches, confirmed or proposed, on a journal line now cancelled (its document voided after
-     * the match: M3), oldest first; only those on statement lines dated up to $linesUpTo when given. Read a chunk of
+     * the match: M3), in no order; only those on statement lines dated up to $linesUpTo when given. Read a chunk of
      * matches at a time (plan F4).
      *
      * @return list<BankMatch>
@@ -240,18 +261,8 @@ final readonly class MatchReads
                     $stale[] = $match;
                 }
             });
-        // Oldest first, as the matches were made (a chunk is read in id order).
-        usort($stale, fn (BankMatch $a, BankMatch $b): int => [self::madeAt($a), $a->id] <=> [self::madeAt($b), $b->id]);
 
         return $stale;
-    }
-
-    /** When $match was made, as text that sorts in time order. */
-    private static function madeAt(BankMatch $match): string
-    {
-        $made = $match->getAttribute('created_at');
-
-        return $made instanceof \DateTimeInterface ? $made->format('Y-m-d H:i:s.u') : '';
     }
 
     /**
@@ -285,18 +296,14 @@ final readonly class MatchReads
         if ($this->anyOpenUpTo($bank, $asOf, confirmedOnly: true)) {
             return true;
         }
-        $voided = [];
-        $rows = DB::table('bank_matches as m')
+        $voided = self::strings(DB::table('bank_matches as m')
             ->join('bank_statement_lines as s', 's.id', '=', 'm.bank_statement_line_id')
             ->where('m.bank_account_id', $done->bank_account_id)
             ->where('m.status', MatchStatus::Confirmed->value)
             ->where('m.confirmed_at', '<=', $done->completed_at)
             ->where('m.voided_at', '>=', $done->completed_at)
             ->where('s.txn_date', '<=', $asOf->toDateString())
-            ->pluck('m.journal_line_id');
-        foreach ($rows as $id) {
-            $voided[] = is_string($id) ? $id : throw new LogicException('A match came back without its journal line.');
-        }
+            ->pluck('m.journal_line_id'));
         $stale ??= $this->staleMatches($bank, $asOf);
         $counted = array_values(array_filter($stale, fn (BankMatch $match): bool => $match->status === MatchStatus::Confirmed
             && $match->confirmed_at !== null && $match->confirmed_at->lessThanOrEqualTo($done->completed_at)));
@@ -320,13 +327,9 @@ final readonly class MatchReads
      */
     private function pairedSince(BankReconciliation $done): array
     {
-        $since = [];
-        $rows = DB::table('bank_matches')->where('bank_account_id', $done->bank_account_id)->whereNull('voided_at')
+        $since = self::strings(DB::table('bank_matches')->where('bank_account_id', $done->bank_account_id)->whereNull('voided_at')
             ->where('status', MatchStatus::Confirmed->value)->where('confirmed_at', '>=', $done->completed_at)
-            ->pluck('journal_line_id');
-        foreach ($rows as $id) {
-            $since[] = is_string($id) ? $id : throw new LogicException('A match came back without its journal line.');
-        }
+            ->pluck('journal_line_id'));
         $partners = [];
         foreach ($this->moneyLines->byIds(array_values(array_unique($since))) as $line) {
             if ($line->cancelled && $line->partnerId !== null) {
@@ -338,20 +341,33 @@ final readonly class MatchReads
         }
         $leaned = [];
         foreach (IdChunks::of($partners) as $chunk) {
-            $rows = DB::table('bank_matches as m')
+            $leaned = [...$leaned, ...self::strings(DB::table('bank_matches as m')
                 ->join('bank_statement_lines as s', 's.id', '=', 'm.bank_statement_line_id')
                 ->whereIn('m.journal_line_id', $chunk)
                 ->where('m.status', MatchStatus::Confirmed->value)
                 ->where('m.confirmed_at', '<=', $done->completed_at)
                 ->where(fn (QueryBuilder $query) => $query->whereNull('m.voided_at')->orWhere('m.voided_at', '>=', $done->completed_at))
                 ->where('s.txn_date', '<=', $done->as_of->toDateString())
-                ->distinct()->pluck('m.journal_line_id');
-            foreach ($rows as $id) {
-                $leaned[] = is_string($id) ? $id : throw new LogicException('A match came back without its journal line.');
-            }
+                ->distinct()->pluck('m.journal_line_id'))];
         }
 
         return $leaned;
+    }
+
+    /**
+     * $ids, journal line ids read from matches, as a list.
+     *
+     * @param  iterable<mixed>  $ids
+     * @return list<string>
+     */
+    private static function strings(iterable $ids): array
+    {
+        $strings = [];
+        foreach ($ids as $id) {
+            $strings[] = is_string($id) ? $id : throw new LogicException('A match came back without its journal line.');
+        }
+
+        return $strings;
     }
 
     /**
@@ -446,20 +462,34 @@ final readonly class MatchReads
     }
 
     /**
-     * Unvoided matches summed by $column over $ids, confirmed ones only when asked, in chunks; a sum of nothing is left
-     * out.
+     * What confirmed, unvoided matches of statement lines dated up to $asOf take of each of $journalLineIds, by id; a
+     * line with none is left out (ReconciliationReads, every figure as of the day).
+     *
+     * @param  list<string>  $journalLineIds
+     * @return array<string, Money>
+     */
+    public function clearedAsOf(array $journalLineIds, CarbonImmutable $asOf): array
+    {
+        return self::sums('journal_line_id', $journalLineIds, confirmedOnly: true, statementLinesUpTo: $asOf);
+    }
+
+    /**
+     * Unvoided matches summed by $column over $ids, confirmed ones only when asked, only those of statement lines dated
+     * up to $statementLinesUpTo when given, in chunks; a sum of nothing is left out.
      *
      * @param  'bank_statement_line_id'|'journal_line_id'  $column
      * @param  list<string>  $ids
      * @return array<string, Money>
      */
-    private static function sums(string $column, array $ids, bool $confirmedOnly): array
+    private static function sums(string $column, array $ids, bool $confirmedOnly, ?CarbonImmutable $statementLinesUpTo = null): array
     {
         $sums = [];
         foreach (IdChunks::of($ids) as $chunk) {
-            $rows = DB::table('bank_matches')->whereIn($column, $chunk)->whereNull('voided_at')
-                ->when($confirmedOnly, fn ($query) => $query->where('status', MatchStatus::Confirmed->value))
-                ->groupBy($column)->select($column.' as id')->selectRaw('sum(amount)::bigint as total')->get();
+            $rows = DB::table('bank_matches as m')->whereIn('m.'.$column, $chunk)->whereNull('m.voided_at')
+                ->when($confirmedOnly, fn (QueryBuilder $query) => $query->where('m.status', MatchStatus::Confirmed->value))
+                ->when($statementLinesUpTo !== null, fn (QueryBuilder $query) => $query->join('bank_statement_lines as s', 's.id', '=', 'm.bank_statement_line_id')
+                    ->where('s.txn_date', '<=', $statementLinesUpTo?->toDateString()))
+                ->groupBy('m.'.$column)->select('m.'.$column.' as id')->selectRaw('sum(m.amount)::bigint as total')->get();
             foreach ($rows as $row) {
                 $fields = get_object_vars($row);
                 $id = $fields['id'] ?? null;

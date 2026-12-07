@@ -36,4 +36,27 @@ final class ReconciliationFigures
             'difference_sign' => $difference->compare(Money::zero()),
         ];
     }
+
+    /**
+     * $figures (ReconciliationReads::figures()) as the Reconcile screen and the reconciliation statement show them, in
+     * order, by their words' key (`banking.reports.statement.*`); the difference signed: the books adjusted less the
+     * statement adjusted (phase F cleanup 9).
+     *
+     * @param  array{ledger: Money, uncleared_in: Money, uncleared_out: Money, adjusted_ledger: Money, statement: Money, unmatched_in: Money, unmatched_out: Money, adjusted_statement: Money}  $figures
+     * @return array<string, Money>
+     */
+    public static function lines(array $figures): array
+    {
+        return [
+            'banking.reports.statement.books_balance' => $figures['ledger'],
+            'banking.reports.statement.less_receipts' => $figures['uncleared_in'],
+            'banking.reports.statement.add_payments' => $figures['uncleared_out'],
+            'banking.reports.statement.books_adjusted' => $figures['adjusted_ledger'],
+            'banking.reports.statement.statement_balance' => $figures['statement'],
+            'banking.reports.statement.less_statement_in' => $figures['unmatched_in'],
+            'banking.reports.statement.add_statement_out' => $figures['unmatched_out'],
+            'banking.reports.statement.statement_adjusted' => $figures['adjusted_statement'],
+            'banking.reports.statement.difference' => $figures['adjusted_ledger']->minusAllowingNegative($figures['adjusted_statement']),
+        ];
+    }
 }
