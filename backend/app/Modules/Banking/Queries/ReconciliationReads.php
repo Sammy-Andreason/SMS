@@ -8,6 +8,7 @@ use App\Modules\Banking\BalanceSign;
 use App\Modules\Banking\Calculation\ReconciliationFigures;
 use App\Modules\Banking\MatchStatus;
 use App\Modules\Banking\Models\BankAccount;
+use App\Modules\Banking\Models\BankLineSetAside;
 use App\Modules\Banking\Models\BankMatch;
 use App\Modules\Banking\Models\BankReconciliation;
 use App\Modules\Banking\Models\BankStatement;
@@ -135,11 +136,27 @@ final readonly class ReconciliationReads
     /** Whether a statement line of $bank in the books (LinesInBooks) dated up to $day has something no unvoided match takes. */
     public function anyUnmatched(BankAccount $bank, CarbonImmutable $day): bool
     {
-        $lines = BankStatementLine::query()->where('bank_account_id', $bank->id)->where('txn_date', '<=', $day->toDateString())
-            ->whereRaw('money_in_amount + money_out_amount > (select coalesce(sum(m.amount), 0) from bank_matches m where m.bank_statement_line_id = bank_statement_lines.id and m.voided_at is null)');
-        $this->inBooks->scope($lines);
+        return $this->reads->anyOpenUpTo($bank, $day);
+    }
 
-        return $lines->exists();
+    /**
+     * The statement lines of $bank dated up to $asOf set aside now (LinesInBooks: out of the figures), earliest first,
+     * each with its set-aside (the unmatched items report lists them, so the principal sees every one).
+     *
+     * @return list<array{line: BankStatementLine, aside: BankLineSetAside}>
+     */
+    public function setAside(BankAccount $bank, CarbonImmutable $asOf): array
+    {
+        $lines = BankStatementLine::query()->where('bank_account_id', $bank->id)->where('txn_date', '<=', $asOf->toDateString())
+            ->whereIn('id', BankLineSetAside::query()->select('bank_statement_line_id')->where('bank_account_id', $bank->id)->whereNull('voided_at'))
+            ->orderBy('txn_date')->orderBy('line_no')->orderBy('id')->get()->all();
+        $asides = $this->inBooks->setAsideOf(array_values(array_map(fn (BankStatementLine $line): string => $line->id, $lines)));
+        $found = [];
+        foreach ($lines as $line) {
+            $found[] = ['line' => $line, 'aside' => $asides[$line->id] ?? throw new LogicException('A line set aside came back without its set-aside.')];
+        }
+
+        return $found;
     }
 
     /** Whether a proposal waits on a statement line of $bank dated up to $day. */

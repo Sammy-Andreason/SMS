@@ -134,6 +134,15 @@ final readonly class MatchReads
         ];
     }
 
+    /**
+     * Whether a statement line of $bank in the books dated up to $day has something no unvoided match takes (a
+     * proposal takes its share), or, when $confirmedOnly, something no confirmed unvoided match takes.
+     */
+    public function anyOpenUpTo(BankAccount $bank, CarbonImmutable $day, bool $confirmedOnly = false): bool
+    {
+        return $this->openLines($bank, $confirmedOnly)->where('bank_statement_lines.txn_date', '<=', $day->toDateString())->exists();
+    }
+
     /** How many of the bank's statement lines are not yet wholly taken (as unmatchedLines()), counted in the database. */
     public function unmatchedCount(BankAccount $bank): int
     {
@@ -141,14 +150,15 @@ final readonly class MatchReads
     }
 
     /**
-     * The bank's statement lines in the books (LinesInBooks) not wholly taken by unvoided matches, each with
-     * `taken_chhetrum`, in no order.
+     * The bank's statement lines in the books (LinesInBooks) not wholly taken by unvoided matches (confirmed ones only
+     * when asked), each with `taken_chhetrum`, in no order.
      *
      * @return Builder<BankStatementLine>
      */
-    private function openLines(BankAccount $bank): Builder
+    private function openLines(BankAccount $bank, bool $confirmedOnly = false): Builder
     {
         $taken = DB::table('bank_matches')->where('bank_account_id', $bank->id)->whereNull('voided_at')
+            ->when($confirmedOnly, fn (QueryBuilder $query) => $query->where('status', MatchStatus::Confirmed->value))
             ->groupBy('bank_statement_line_id')->select('bank_statement_line_id')->selectRaw('sum(amount)::bigint as taken');
 
         $lines = BankStatementLine::query()
@@ -260,7 +270,9 @@ final readonly class MatchReads
      * Whether the completed reconciliation $done is in doubt (plan F4, Review Focus 3): a match it counted, a confirmed
      * match (confirmed by the time it was completed) of a statement line dated up to its day against an entry dated up
      * to its day, has been voided since or is now stale (its entry voided), or its entry was voided and the pair settled
-     * only since (pairedSince(): a bounced cheque's bounce matched after completing). Its bank's stale matches up to its day
+     * only since (pairedSince(): a bounced cheque's bounce matched after completing); or a statement line in the books
+     * dated up to its day is not wholly matched by confirmed matches now (review minor 1: completing refused any, so one
+     * imported since, or whose set-aside was voided since, has changed the statement under it). Its bank's stale matches up to its day
      * ($stale, as staleMatches() reads them) are read here unless given. A void at the very moment of completing counts
      * as since: a void is never missed.
      *
@@ -269,6 +281,10 @@ final readonly class MatchReads
     public function inDoubt(BankReconciliation $done, ?array $stale = null): bool
     {
         $asOf = $done->as_of;
+        $bank = $done->bankAccount()->firstOrFail();
+        if ($this->anyOpenUpTo($bank, $asOf, confirmedOnly: true)) {
+            return true;
+        }
         $voided = [];
         $rows = DB::table('bank_matches as m')
             ->join('bank_statement_lines as s', 's.id', '=', 'm.bank_statement_line_id')
@@ -281,7 +297,7 @@ final readonly class MatchReads
         foreach ($rows as $id) {
             $voided[] = is_string($id) ? $id : throw new LogicException('A match came back without its journal line.');
         }
-        $stale ??= $this->staleMatches($done->bankAccount()->firstOrFail(), $asOf);
+        $stale ??= $this->staleMatches($bank, $asOf);
         $counted = array_values(array_filter($stale, fn (BankMatch $match): bool => $match->status === MatchStatus::Confirmed
             && $match->confirmed_at !== null && $match->confirmed_at->lessThanOrEqualTo($done->completed_at)));
         $entryIds = array_values(array_unique([...$voided, ...array_map(fn (BankMatch $match): string => $match->journal_line_id, $counted), ...$this->pairedSince($done)]));

@@ -7,6 +7,7 @@ namespace App\Modules\Banking\Support;
 use App\Modules\Banking\BankingPermission;
 use App\Modules\Banking\MatchStatus;
 use App\Modules\Banking\Models\BankAccount;
+use App\Modules\Banking\Models\BankLineSetAside;
 use App\Modules\Banking\Models\BankMatch;
 use App\Modules\Banking\Models\BankStatementLine;
 use App\Modules\Banking\Queries\LinesInBooks;
@@ -36,7 +37,7 @@ use Illuminate\Support\Str;
  * for is its amount less every unvoided match (proposals too), as MatchByHand counts it; the screen offers the second.
  *
  * @phpstan-type MatchRow array{id: string, entry: string, amount: string, proposed: bool, stale: bool, link: array{url: string, label: string}|null}
- * @phpstan-type LineRow array{id: string, date: string, description: string, reference: string, in: string, out: string, remaining: string, matches: list<MatchRow>, creates: list<array{url: string, label: string}>}
+ * @phpstan-type LineRow array{id: string, date: string, description: string, reference: string, in: string, out: string, remaining: string, matches: list<MatchRow>, creates: list<array{url: string, label: string}>, aside: array{id: string, note: string}|null, mayAside: bool}
  * @phpstan-type EntryRow array{id: string, date: string, journal: string, description: string, in: string, out: string, uncleared: string, available: string, pickable: bool, link: array{url: string, label: string}|null}
  */
 final readonly class ReconcileLines
@@ -53,13 +54,14 @@ final readonly class ReconcileLines
 
     /**
      * $bank's statement lines dated $from to $to, earliest first, grouped: before the books (dated before the switch-over:
-     * outside the books, LinesInBooks, shown apart with nothing to do), matched (wholly, by confirmed matches),
+     * outside the books, LinesInBooks, shown apart with nothing to do), set aside (with who, when and why, and its
+     * set-aside's id to undo it), matched (wholly, by confirmed matches),
      * proposed (a proposal waits on it), stale (matched to an entry voided since: M3, it stays out of matching until
      * that match is voided) and unmatched (something is left of it). An unmatched line carries the forms that create
      * its missing entry when $mayReconcile: Banking's bank charge or interest and transfer (matched after their Save),
-     * and the other modules' (BankLineLinks).
+     * and the other modules' (BankLineLinks), and may be set aside (`mayAside`) when nothing is matched to it.
      *
-     * @return array{matched: list<LineRow>, proposed: list<LineRow>, stale: list<LineRow>, unmatched: list<LineRow>, before_books: list<LineRow>}
+     * @return array{matched: list<LineRow>, proposed: list<LineRow>, stale: list<LineRow>, unmatched: list<LineRow>, before_books: list<LineRow>, set_aside: list<LineRow>}
      */
     public function statementLines(BankAccount $bank, CarbonImmutable $from, CarbonImmutable $to, bool $mayReconcile): array
     {
@@ -79,12 +81,14 @@ final readonly class ReconcileLines
         }
         $entries = $this->moneyLines->byIds(array_values(array_unique(array_map(fn (BankMatch $match): string => $match->journal_line_id, array_merge([], ...array_values($matches))))));
 
-        $groups = ['matched' => [], 'proposed' => [], 'stale' => [], 'unmatched' => [], 'before_books' => []];
+        $asides = $this->inBooks->setAsideOf(array_values(array_map(fn (BankStatementLine $line): string => $line->id, $lines)));
+        $groups = ['matched' => [], 'proposed' => [], 'stale' => [], 'unmatched' => [], 'before_books' => [], 'set_aside' => []];
         foreach ($lines as $line) {
             $on = $matches[$line->id] ?? [];
             $remaining = $line->amount()->minusAllowingNegative(Money::sum(array_map(fn (BankMatch $match): Money => $match->amount, $on)));
             $group = match (true) {
                 $this->inBooks->beforeBooks($line) => 'before_books',
+                isset($asides[$line->id]) => 'set_aside',
                 array_any($on, fn (BankMatch $match): bool => isset($stale[$match->id])) => 'stale',
                 array_any($on, fn (BankMatch $match): bool => $match->status === MatchStatus::Proposed) => 'proposed',
                 $remaining->isPositive() => 'unmatched',
@@ -100,10 +104,22 @@ final readonly class ReconcileLines
                 'remaining' => $remaining->format(),
                 'matches' => array_map(fn (BankMatch $match): array => $this->matchRow($match, $entries[$match->journal_line_id] ?? null, isset($stale[$match->id])), $on),
                 'creates' => $group === 'unmatched' && $mayReconcile ? $this->creates($bank, $line, $remaining) : [],
+                'aside' => isset($asides[$line->id]) ? ['id' => $asides[$line->id]->id, 'note' => self::asideNote($asides[$line->id])] : null,
+                'mayAside' => $group === 'unmatched' && $mayReconcile && $on === [],
             ];
         }
 
         return $groups;
+    }
+
+    /** Who set a line aside, when, and why, as the screen says it. */
+    private static function asideNote(BankLineSetAside $aside): string
+    {
+        return (string) __('banking.set_aside.note', [
+            'name' => $aside->setAsideBy->display_name,
+            'date' => ReportDates::dayText(ReportDates::calendarDay($aside->set_aside_at)),
+            'reason' => $aside->reason,
+        ]);
     }
 
     /**

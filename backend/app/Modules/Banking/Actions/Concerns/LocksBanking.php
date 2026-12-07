@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Modules\Banking\Actions\Concerns;
 
 use App\Modules\Banking\Actions\EnsureBankAccounts;
+use App\Modules\Banking\Models\BankAccount;
+use App\Modules\Banking\Models\BankLineSetAside;
 use App\Modules\Banking\Models\BankMatch;
 use App\Modules\Ledger\Contracts\MoneyAccounts;
 use App\Modules\Ledger\Contracts\MoneyKind;
@@ -16,9 +18,10 @@ use App\Modules\Ledger\Contracts\MoneyKind;
  * whole order down); an Action takes only the steps it needs, always in this order:
  * 4. the document's own row FOR UPDATE (a transfer or an adjustment being voided; a match being confirmed or voided,
  *    lockMatch(): a row lock that changes nothing yet, so an insert of the matcher waiting on no row lock never waits
- *    for it);
+ *    for it; a line set aside being voided, lockSetAside());
  * 5. the bank's details row FOR UPDATE, made when missing (EnsureBankAccounts::lockOne(): an adjustment, a statement
- *    import, every matching Action: RunMatcher, MatchByHand, ConfirmMatch, VoidMatch; from F4 a reconciliation). An
+ *    import, every matching Action: RunMatcher, MatchByHand, ConfirmMatch, VoidMatch; from F4 a reconciliation; a line set
+ *    aside, SetLineAside, and its void). An
  *    import and a matcher run take this one lock and no other row lock, and a match row is changed only after it, so
  *    no two of these Actions deadlock; the database's own match triggers take the same row again (MatchTriggers)
  *    before the Ledger's per journal line lock (MoneyLineGuard). A raw insert past the Actions takes the row's KEY
@@ -42,6 +45,18 @@ trait LocksBanking
     {
         $locked = BankMatch::query()->whereKey($match->id)->lockForUpdate()->firstOrFail();
         $details->lockOne($locked->ledger_account_id);
+
+        return $locked;
+    }
+
+    /**
+     * Steps 4 and 5 for a line set aside: its row FOR UPDATE, then its bank's details row (EnsureBankAccounts::lockOne()).
+     * The set-aside row, as locked.
+     */
+    private static function lockSetAside(EnsureBankAccounts $details, BankLineSetAside $aside): BankLineSetAside
+    {
+        $locked = BankLineSetAside::query()->whereKey($aside->id)->lockForUpdate()->firstOrFail();
+        $details->lockOne(BankAccount::query()->findOrFail($locked->bank_account_id)->ledger_account_id);
 
         return $locked;
     }

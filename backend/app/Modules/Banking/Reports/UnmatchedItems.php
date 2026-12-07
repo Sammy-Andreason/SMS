@@ -12,8 +12,9 @@ use App\Platform\Ui\Table\Column;
 /**
  * The items not yet matched (design 8.1; plan F4): for one bank as of a day, the statement lines not yet in the books
  * (earliest first), then the entries in the books not yet on the statement (in posting order), each with what is left
- * of it, money in or money out (Queries\ReconciliationReads::items(), as the reconciliation statement lists them). Read
- * only.
+ * of it, money in or money out (Queries\ReconciliationReads::items(), as the reconciliation statement lists them); then
+ * the statement lines dated up to the day set aside (review I-4: out of the figures, listed so the principal sees every
+ * one), each with why. Read only.
  */
 final class UnmatchedItems extends BankingReport
 {
@@ -49,6 +50,15 @@ final class UnmatchedItems extends BankingReport
         foreach ($items['uncleared'] as ['line' => $line, 'uncleared' => $uncleared]) {
             $in = $line->side === Side::Debit;
             yield ['side' => $books, 'date' => ReportDates::dayText($line->entryDate), 'reference' => $line->journalNo, 'description' => $line->description, 'money_in' => $in ? $uncleared : null, 'money_out' => $in ? null : $uncleared];
+        }
+        $setAside = (string) __('banking.reports.side.set_aside');
+        foreach (app(ReconciliationReads::class)->setAside($bank, $asOf) as ['line' => $line, 'aside' => $aside]) {
+            $in = $line->money_in_amount->isPositive();
+            yield [
+                'side' => $setAside, 'date' => ReportDates::dayText($line->txn_date), 'reference' => $line->reference ?? '',
+                'description' => (string) __('banking.reports.set_aside_description', ['description' => $line->description, 'reason' => $aside->reason]),
+                'money_in' => $in ? $line->money_in_amount : null, 'money_out' => $in ? null : $line->money_out_amount,
+            ];
         }
     }
 }

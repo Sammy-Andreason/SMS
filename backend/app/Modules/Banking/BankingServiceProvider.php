@@ -11,6 +11,7 @@ use App\Modules\Banking\Ledger\BankingSourceReferences;
 use App\Modules\Banking\Listeners\MatchImportedStatement;
 use App\Modules\Banking\Models\BankAccount;
 use App\Modules\Banking\Models\BankAdjustment;
+use App\Modules\Banking\Models\BankLineSetAside;
 use App\Modules\Banking\Models\BankMatch;
 use App\Modules\Banking\Models\BankReconciliation;
 use App\Modules\Banking\Models\BankStatement;
@@ -52,6 +53,7 @@ class BankingServiceProvider extends ServiceProvider
             'banking.statement' => BankStatement::class,
             'banking.match' => BankMatch::class,
             'banking.reconciliation' => BankReconciliation::class,
+            'banking.line_set_aside' => BankLineSetAside::class,
         ]);
     }
 }

@@ -8,11 +8,15 @@ use App\Modules\Banking\Actions\CompleteReconciliation;
 use App\Modules\Banking\Actions\ConfirmMatch;
 use App\Modules\Banking\Actions\MatchByHand;
 use App\Modules\Banking\Actions\RunMatcher;
+use App\Modules\Banking\Actions\SetLineAside;
+use App\Modules\Banking\Actions\VoidLineSetAside;
 use App\Modules\Banking\Actions\VoidMatch;
 use App\Modules\Banking\BankingPermission;
 use App\Modules\Banking\Models\BankAccount;
+use App\Modules\Banking\Models\BankLineSetAside;
 use App\Modules\Banking\Models\BankMatch;
 use App\Modules\Banking\Models\BankStatementLine;
+use App\Modules\Banking\Queries\LinesInBooks;
 use App\Modules\Banking\Queries\MatchReads;
 use App\Modules\Banking\Queries\ReconciliationReads;
 use App\Modules\Banking\Support\BankingAccounts;
@@ -27,6 +31,7 @@ use App\Platform\Ui\Forms\HandlesFieldErrors;
 use App\Platform\Ui\Forms\RequiresPermission;
 use App\Platform\Ui\Forms\VoidsFromDialog;
 use Carbon\CarbonImmutable;
+use Closure;
 use Illuminate\Contracts\View\View;
 use Illuminate\Support\Str;
 use Livewire\Attributes\Layout;
@@ -45,7 +50,9 @@ use Livewire\Component;
  * cleared by their pair (a bounced cheque). Lines picked on both sides show their totals and the difference; Match
  * matches ONE statement line to the entries picked, each for what is left of it, when the totals agree, or one entry
  * for a part amount typed (MatchByHand). "Match now" runs the matcher on the bank (RunMatcher). Not this and Void match
- * undo a match with a reason in the kit's void dialog (VoidMatch). Under the lists, the reconciliation as of the
+ * undo a match with a reason in the kit's void dialog (VoidMatch). An unmatched line with nothing matched to it may be
+ * set aside with a reason (SetLineAside, review I-4), and a line set aside put back (VoidLineSetAside), each in the
+ * kit's confirm dialog. Under the lists, the reconciliation as of the
  * range's last day (plan F4): its figures against the statement that ends on that day, the one completed for it (and
  * whether it is in doubt), and Complete (CompleteReconciliation).
  *
@@ -158,6 +165,71 @@ class Account extends Component
             $this->reset('statementPicks', 'entryPicks', 'part');
             $this->showSaved(trans_choice('banking.reconcile.matched', count($made), ['count' => count($made)]));
         }
+    }
+
+    /** Opens the Set aside dialog about the statement line $line of this bank: in the books, nothing matched to it. */
+    public function askSetAside(string $line): void
+    {
+        $this->requirePermission(BankingPermission::RECONCILE);
+        $found = Str::isUuid($line) ? BankStatementLine::query()->where('bank_account_id', $this->bankId)->find($line) : null;
+        $inBooks = app(LinesInBooks::class);
+        abort_if($found === null || $inBooks->beforeBooks($found) || $inBooks->setAside($found)
+            || BankMatch::query()->where('bank_statement_line_id', $found->id)->whereNull('voided_at')->exists(), 403);
+        $this->ask('set_aside', $found->id);
+    }
+
+    /** The Set aside dialog's confirm: SetLineAside with the reason typed, only while the dialog is open. */
+    public function setAside(): void
+    {
+        $this->requirePermission(BankingPermission::RECONCILE);
+        $id = $this->asked('set_aside');
+        if ($id === null) {
+            return;
+        }
+        $line = BankStatementLine::query()->where('bank_account_id', $this->bankId)->findOrFail($id);
+        $this->answer(fn () => app(SetLineAside::class)->handle($line, $this->reason), (string) __('banking.set_aside.done'));
+    }
+
+    /** Opens the Undo set aside dialog about the standing set-aside $aside of this bank. */
+    public function askUndoSetAside(string $aside): void
+    {
+        $this->requirePermission(BankingPermission::RECONCILE);
+        $found = $this->setAsideOf($aside);
+        abort_if($found === null || $found->voided_at !== null, 403);
+        $this->ask('undo_set_aside', $aside);
+    }
+
+    /** The Undo set aside dialog's confirm: VoidLineSetAside with the reason typed, only while the dialog is open. */
+    public function undoSetAside(): void
+    {
+        $this->requirePermission(BankingPermission::RECONCILE);
+        $id = $this->asked('undo_set_aside');
+        if ($id === null) {
+            return;
+        }
+        $aside = $this->setAsideOf($id) ?? abort(404);
+        $this->answer(fn () => app(VoidLineSetAside::class)->handle($aside, $this->reason), (string) __('banking.set_aside.undone'));
+    }
+
+    /**
+     * Runs a dialog's Action $run: once through, the dialog closes and $done shows; a refusal of the reason keeps the
+     * dialog open under it, any other closes it and shows above the lists.
+     */
+    private function answer(Closure $run, string $done): void
+    {
+        $ran = $this->attempt($run, fields: ['line' => 'formError', 'aside' => 'formError']);
+        if ($ran) {
+            $this->stopAsking();
+            $this->showSaved($done);
+        } elseif ($this->refusedField !== 'reason') {
+            $this->closeKeepingErrors();
+        }
+    }
+
+    /** The set-aside $id of this bank, or null. */
+    private function setAsideOf(string $id): ?BankLineSetAside
+    {
+        return Str::isUuid($id) ? BankLineSetAside::query()->where('bank_account_id', $this->bankId)->find($id) : null;
     }
 
     protected function requireVoidPage(): void

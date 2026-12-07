@@ -28,7 +28,8 @@ use App\Platform\Tenancy\CurrentSchool;
  * $journalLineAmounts is journal line id => how much of the statement line it takes, each above nothing
  * (`entries|banking.match.nothing`, also for none at all). Under the bank's details row FOR UPDATE
  * (EnsureBankAccounts::lockOne(), step 5): refused for a line dated before the books began (`line|banking.match.before_books`,
- * LinesInBooks: the opening balance holds it); refused while the line has a stale match (`line|banking.match.stale_first`,
+ * LinesInBooks: the opening balance holds it) or set aside (`line|banking.match.set_aside`); refused while the line has
+ * a stale match (`line|banking.match.stale_first`,
  * M3: void that match first); each journal line must be on the bank's ledger account and not of the opening journal
  * (`entries|banking.match.not_matchable`; a cancelled one may be matched here, as only a person does: a bounced
  * cheque's deposit to the voided receipt, its bounce to the reversal, plan F3b), on the line's side, a debit for money in
@@ -59,6 +60,9 @@ final readonly class MatchByHand
             $bank = $this->details->lockOne($line->bankAccount()->firstOrFail()->ledger_account_id);
             if ($this->inBooks->beforeBooks($line)) {
                 throw new FieldError('line', 'banking.match.before_books');
+            }
+            if ($this->inBooks->setAside($line)) {
+                throw new FieldError('line', 'banking.match.set_aside');
             }
             if ($this->reads->staleLines([$line->id]) !== []) {
                 throw new FieldError('line', 'banking.match.stale_first');

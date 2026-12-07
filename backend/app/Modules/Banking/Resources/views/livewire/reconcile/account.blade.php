@@ -2,10 +2,12 @@
     One bank's Reconcile screen (Reconcile\Account): the date range (`from`, and `to` chosen from the days its statements
     end on, $ends, or any day when it has none), Match now, and two lists side by side. Left, $sections of statement
     lines (matched, collapsed; proposed with Confirm and Not this; matched to a voided entry with Void match; unmatched
-    with a tick and "Create the missing entry" links, `creates`; before the books, greyed, with nothing to do). Right,
+    with a tick, "Create the missing entry" links, `creates`, and Set aside when `mayAside`; set aside, greyed, with who,
+    when and why and Undo set aside; before the books, greyed, with nothing to do). Right,
     $entries not yet cleared and $voided entries not cleared by their pair, each with its source link and a tick when
     something is left of it. Under them the picked totals ($picked), a part amount and Match. Ticks and buttons only
-    when $mayReconcile. The kit's void dialog asks the reason for Not this and Void match ($voidConfirm).
+    when $mayReconcile. The kit's void dialog asks the reason for Not this and Void match ($voidConfirm), its confirm
+    dialog the reason to set a line aside or put it back.
 --}}
 <div class="flex flex-col gap-5">
     <x-ui::page-header :eyebrow="__('banking.eyebrow')" :title="$bankName" :subtitle="__('banking.reconcile.intro')">
@@ -36,7 +38,7 @@
         <section class="flex flex-col gap-4" aria-labelledby="reconcile-statement">
             <h2 id="reconcile-statement" class="m-0 text-lg">{{ __('banking.reconcile.statement') }}</h2>
 
-            @foreach (['unmatched' => __('banking.reconcile.section.unmatched'), 'proposed' => __('banking.reconcile.section.proposed'), 'stale' => __('banking.reconcile.section.stale'), 'matched' => __('banking.reconcile.section.matched'), 'before_books' => __('banking.reconcile.section.before_books')] as $section => $heading)
+            @foreach (['unmatched' => __('banking.reconcile.section.unmatched'), 'proposed' => __('banking.reconcile.section.proposed'), 'stale' => __('banking.reconcile.section.stale'), 'matched' => __('banking.reconcile.section.matched'), 'set_aside' => __('banking.reconcile.section.set_aside'), 'before_books' => __('banking.reconcile.section.before_books')] as $section => $heading)
                 @php($rows = $sections[$section])
                 @if ($rows !== [])
                     <div class="flex flex-col gap-2">
@@ -45,7 +47,7 @@
                             <p class="m-0 text-muted">{{ __('banking.reconcile.section.before_books_hint') }}</p>
                         @endif
                         @foreach ($rows as $row)
-                            <div wire:key="line-{{ $row['id'] }}" @class(['ui-panel flex flex-col gap-2 p-3', 'text-muted opacity-70' => $section === 'before_books'])>
+                            <div wire:key="line-{{ $row['id'] }}" @class(['ui-panel flex flex-col gap-2 p-3', 'text-muted opacity-70' => in_array($section, ['before_books', 'set_aside'], true)])>
                                 @if ($section === 'matched')
                                     <details>
                                         <summary class="cursor-pointer">
@@ -64,6 +66,19 @@
                                         <p class="m-0 text-muted">{{ __('banking.reconcile.left', ['amount' => $row['remaining']]) }}</p>
                                     @endif
                                     @include('banking::livewire.reconcile.matches', ['row' => $row, 'mayReconcile' => $mayReconcile])
+                                    @if ($row['aside'] !== null)
+                                        <div class="flex flex-wrap items-center gap-2">
+                                            <span>{{ $row['aside']['note'] }}</span>
+                                            @if ($mayReconcile)
+                                                <button type="button" class="ui-btn ui-btn-sm" wire:click="askUndoSetAside('{{ $row['aside']['id'] }}')">{{ __('banking.set_aside.undo') }}</button>
+                                            @endif
+                                        </div>
+                                    @endif
+                                    @if ($row['mayAside'])
+                                        <div>
+                                            <button type="button" class="ui-btn ui-btn-sm" wire:click="askSetAside('{{ $row['id'] }}')">{{ __('banking.set_aside.action') }}</button>
+                                        </div>
+                                    @endif
                                     @if ($row['creates'] !== [])
                                         <div class="flex flex-wrap items-center gap-2">
                                             <span class="text-muted">{{ __('banking.reconcile.create_missing') }}</span>
@@ -135,4 +150,9 @@
     @endif
 
     <x-ui::void-dialog :asking="$asking" :message="$voidConfirm" :label="__('banking.reconcile.undo')" />
+    @if ($asking === 'set_aside')
+        <x-ui::confirm-dialog :message="__('banking.set_aside.confirm')" :reason="true" :max-reason="\App\Platform\Http\FieldInput::MAX_LONG_TEXT" confirm="setAside" cancel="stopAsking" :confirm-label="__('banking.set_aside.action')" />
+    @elseif ($asking === 'undo_set_aside')
+        <x-ui::confirm-dialog :message="__('banking.set_aside.undo_confirm')" :reason="true" :max-reason="\App\Platform\Http\FieldInput::MAX_LONG_TEXT" confirm="undoSetAside" cancel="stopAsking" :confirm-label="__('banking.set_aside.undo')" />
+    @endif
 </div>

@@ -297,3 +297,19 @@ it('the reconcile screen shows the figures as of the last day, completes it, and
     $screen()->assertSee(__('banking.reconcile.complete_title', ['day' => '30 Nov 2026']))->assertDontSee(__('banking.reconcile.complete'))
         ->call('complete')->assertForbidden();
 });
+
+it('a statement line dated up to the day and imported after completing puts the reconciliation in doubt while unmatched (review minor 1)', function (): void {
+    reconNovember();
+    $done = reconComplete();
+    expect(app(MatchReads::class)->inDoubt($done))->toBeFalse();
+
+    // An overlapping statement brings a charge of 25 Nov that the first did not have.
+    reconLater();
+    [, [$charge]] = BankMatches::statement('2026-11-20', '2026-11-30', 249_950, [[0, 50, '2026-11-25']], opening: 250_000);
+    expect(app(MatchReads::class)->inDoubt($done))->toBeTrue();
+
+    // Matched, the line no longer leaves the day in doubt (the stored figures are as they were: review minor 5).
+    $adjustment = Banking::adjustment(AdjustmentDirection::MoneyOut, 50, on: '2026-11-25');
+    reconMatch($charge, $adjustment->id, 50);
+    expect(app(MatchReads::class)->inDoubt($done))->toBeFalse();
+});
