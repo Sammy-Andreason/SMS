@@ -189,8 +189,10 @@ final class CancellationPlan
         $owing = $room->minus($paid);
         $putBack = [];
         foreach ($released as $release) {
+            // Once nothing is owed it stays so (owing only falls), so going on would put nothing back either: break
+            // only stops early.
             if (! $owing->isPositive()) {
-                break;
+                break; // @pest-mutate-ignore: BreakToContinue
             }
             $amount = $release->amount->min($owing);
             $putBack[] = new CancellationStep(CancellationStepKind::PutBack, $release->id, $amount);
