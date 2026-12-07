@@ -535,7 +535,7 @@ final readonly class MatchReads
                 ->when($confirmedOnly, fn (QueryBuilder $query) => $query->where('m.status', MatchStatus::Confirmed->value))
                 ->when($statementLinesUpTo !== null, fn (QueryBuilder $query) => $query->join('bank_statement_lines as s', 's.id', '=', 'm.bank_statement_line_id')
                     ->where('s.txn_date', '<=', $statementLinesUpTo?->toDateString()))
-                ->groupBy('m.'.$column)->select('m.'.$column.' as id')->selectRaw('sum(m.amount)::bigint as total')->get();
+                ->groupBy('m.'.$column)->orderBy('m.'.$column)->select('m.'.$column.' as id')->selectRaw('sum(m.amount)::bigint as total')->get();
             foreach ($rows as $row) {
                 $fields = get_object_vars($row);
                 $id = $fields['id'] ?? null;
@@ -546,6 +546,9 @@ final readonly class MatchReads
                 $sums[$id] = Money::chhetrum($total);
             }
         }
+
+        // Chunks come back in the caller's order and the database's order differs from PHP's: one order for every caller.
+        ksort($sums, SORT_STRING);
 
         return $sums;
     }
