@@ -3140,6 +3140,7 @@
     "banking.statement.period_to_hint": "Leave empty for the last line's date. Set the month's last day when the bank had no transaction on it.",
     "banking.statement.period_from_after_first_line": "The statement cannot start after its first line, on :day.",
     "banking.statement.period_to_before_last_line": "The statement cannot end before its last line, on :day.",
+    "banking.statement.period_to_over_lines": "The statement cannot end after :day: another statement already has lines on that day. End it on the day before, or import the statement that covers it.",
     "banking.statement.period_to_future": "The statement cannot end after today.",
     "banking.statement.agrees": "The opening balance, plus money in, less money out, comes to the closing balance.",
     "banking.statement.balance_mismatch": "The balances do not add up: the opening balance, plus money in, less money out, is not the closing balance. Check the file and the balances.",

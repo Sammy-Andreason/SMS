@@ -11,6 +11,7 @@ use App\Modules\Banking\Jobs\ImportBankStatementJob;
 use App\Modules\Banking\Models\BankAccount;
 use App\Modules\Banking\Models\BankStatement;
 use App\Modules\Banking\Models\BankStatementImport;
+use App\Modules\Banking\Models\BankStatementLine;
 use App\Modules\Banking\Parsers\ParsedLine;
 use App\Modules\Banking\Parsers\ParsedStatement;
 use App\Modules\Banking\Parsers\ParserRegistry;
@@ -33,6 +34,7 @@ use App\Platform\Files\Models\StoredFile;
 use App\Platform\Http\FieldError;
 use App\Platform\Identity\Models\User;
 use App\Platform\Money\Money;
+use App\Platform\Reporting\ReportDates;
 use App\Platform\Support\ReferenceKey;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
@@ -70,8 +72,9 @@ use RuntimeException;
  *
  * The statement's period is the one the accountant confirms (Support\StatementPeriod, review I-1): its first and last
  * line dates unless an end was moved, the end later (never earlier, never after today), the start earlier (never
- * later); refused on its field (`period_from|...`, `period_to|...`) in preview() and handle(), and checked again by the
- * job, which reads it from the waiting import.
+ * later), and an end moved later never over a day another statement already holds lines for (refuseEndOverLines());
+ * refused on its field (`period_from|...`, `period_to|...`) in preview() and handle() (that last one again under the
+ * bank's lock), and checked again by the job, which reads it from the waiting import.
  *
  * The write makes the statement and inserts its new lines ON CONFLICT DO NOTHING on their hash, so an overlapping
  * statement adds only its new lines and two identical genuine lines of one day both stay. Audited
@@ -106,7 +109,9 @@ final readonly class ImportStatement
         ['mime' => $mime, 'sha256' => $sha] = $this->files->checkSheet($file);
         [$statement, $mismatch, $disagrees] = $this->read($a, self::path($file), $mime, $balances);
         $firstLine = $statement->from;
+        $lastLine = $statement->to;
         $statement = StatementPeriod::apply($statement, $period, $this->clock->today());
+        self::refuseEndOverLines($a, $statement, $lastLine);
         $lines = new ReadLines($statement, $a);
         $agrees = self::balances($statement)->agree($statement->lines);
         // As handle() refuses: the closing balance first, then the order, then the first running balance off.
@@ -141,13 +146,15 @@ final readonly class ImportStatement
         ['mime' => $mime, 'sha256' => $sha] = $this->files->checkSheet($file);
         [$statement, $mismatch, $disagrees] = $this->read($a, self::path($file), $mime, $balances);
         self::assertAdds($statement, $mismatch, $disagrees);
+        $lastLine = $statement->to;
         $statement = StatementPeriod::apply($statement, $period, $this->clock->today());
 
-        $done = Transactions::run(function () use ($a, $file, $statement, $sha, $userId, $confirmed): BankStatement|BankStatementImport {
+        $done = Transactions::run(function () use ($a, $file, $statement, $lastLine, $sha, $userId, $confirmed): BankStatement|BankStatementImport {
             $bank = $this->details->lockOne($a->ledger_account_id);
             if ($bank->id !== $a->id) {
                 throw new LogicException('The bank details row is not the one the import was asked for.');
             }
+            self::refuseEndOverLines($bank, $statement, $lastLine);
             if (BankStatementImport::query()->where('bank_account_id', $bank->id)->where('file_sha256', $sha)->where('status', StatementImportStatus::Queued)->exists()) {
                 throw self::duplicate();
             }
@@ -249,12 +256,32 @@ final readonly class ImportStatement
             @unlink($path);
         }
         self::assertAdds($statement, $mismatch, $disagrees);
+        $lastLine = $statement->to;
         $statement = StatementPeriod::apply($statement, $import->period(), $this->clock->today());
+        self::refuseEndOverLines($bank, $statement, $lastLine);
         self::refuseImported($bank, $file->sha256);
         $lines = new ReadLines($statement, $bank);
         self::refuseOverlap($lines, $file->sha256, $import->overlap_confirmed_count === null ? null : new OverlapConfirmation($import->file_sha256, $import->overlap_confirmed_count));
 
         return $this->write($bank, $file, $statement, $lines, $userId);
+    }
+
+    /**
+     * Refuses a period end moved past the statement's last line ($lastLine) over a day the bank already holds lines for
+     * from another statement (phase F wave C): the closing balance typed would not be that day's, and endingOn() would
+     * take it as the day's statement (`period_to|banking.statement.period_to_over_lines`, naming the first such day).
+     */
+    private static function refuseEndOverLines(BankAccount $bank, ParsedStatement $statement, CarbonImmutable $lastLine): void
+    {
+        if ($statement->to->toDateString() <= $lastLine->toDateString()) {
+            return;
+        }
+        $held = BankStatementLine::query()->where('bank_account_id', $bank->id)
+            ->where('txn_date', '>', $lastLine->toDateString())->where('txn_date', '<=', $statement->to->toDateString())
+            ->min('txn_date');
+        if ($held !== null) {
+            throw new FieldError('period_to', 'banking.statement.period_to_over_lines', ['day' => ReportDates::dayText(CarbonImmutable::parse(is_string($held) ? $held : throw new LogicException('A statement line came back without its date.')))]);
+        }
     }
 
     /** Makes the statement of $file for $bank (its details row, held FOR UPDATE) as $userId, and adds its new lines. */

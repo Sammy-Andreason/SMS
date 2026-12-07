@@ -99,6 +99,21 @@ it('refuses an end before the last line or after today, and a start after the fi
     expect($import(spPeriod(to: '2026-12-05')))->toBeInstanceOf(BankStatement::class);
 });
 
+it('refuses an end moved over days another statement already holds lines for (wave C item 7)', function (): void {
+    Banking::books();
+    BankStatements::format(BankStatements::plainFormat());
+    BankStatements::import(BankStatements::upload(BankStatements::csv([['29/11/2026', 'Fee deposit', '', '', '700.00']])), BankStatements::balances(4_850, 5_550));
+    $import = fn (StatementPeriod $period) => BankStatements::import(BankStatements::upload(spNovember()), BankStatements::balances(0, 4_850), period: $period);
+
+    expect(spRefusal(fn () => $import(spPeriod(to: '2026-11-30'))))->toBe('period_to|banking.statement.period_to_over_lines')
+        ->and(spRefusal(fn () => app(ImportStatement::class)->preview(BankStatements::bank(), BankStatements::upload(spNovember()), BankStatements::balances(0, 4_850), spPeriod(to: '2026-11-29'))))
+        ->toBe('period_to|banking.statement.period_to_over_lines')
+        ->and(BankStatement::query()->count())->toBe(1);
+
+    // Up to the day before the other statement's line is the statement's own.
+    expect($import(spPeriod(to: '2026-11-28')))->toBeInstanceOf(BankStatement::class);
+});
+
 it('a background import carries the period the accountant set', function (): void {
     Banking::books();
     BankStatements::format(BankStatements::plainFormat());
