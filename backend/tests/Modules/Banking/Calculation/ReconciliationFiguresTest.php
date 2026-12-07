@@ -52,3 +52,22 @@ it('reads an overdrawn statement below nothing, against a ledger balance below n
         ->and($wrongSign['difference']->equals(rfNu(4_000)))->toBeTrue()
         ->and($wrongSign['difference_sign'])->toBe(-1);
 });
+
+it('lists every figure as the screen and the statement show it, in order, the difference signed', function (): void {
+    $lines = ReconciliationFigures::lines([
+        'ledger' => rfNu(250_000), 'uncleared_in' => rfNu(14_000), 'uncleared_out' => rfNu(6_000), 'adjusted_ledger' => rfNu(242_000),
+        'statement' => rfNu(242_700), 'unmatched_in' => rfNu(40), 'unmatched_out' => rfNu(150), 'adjusted_statement' => rfNu(242_810),
+    ]);
+
+    expect(array_map(fn (Money $amount): string => $amount->formatShort(), $lines))->toBe([
+        'banking.reports.statement.books_balance' => '250,000',
+        'banking.reports.statement.less_receipts' => '14,000',
+        'banking.reports.statement.add_payments' => '6,000',
+        'banking.reports.statement.books_adjusted' => '242,000',
+        'banking.reports.statement.statement_balance' => '242,700',
+        'banking.reports.statement.less_statement_in' => '40',
+        'banking.reports.statement.add_statement_out' => '150',
+        'banking.reports.statement.statement_adjusted' => '242,810',
+        'banking.reports.statement.difference' => '-810',
+    ]);
+});

@@ -227,7 +227,8 @@ final class CancellationPlan
             $coversTo = $fromMonth === null ? $charge->coversTo : min($charge->coversTo, CalendarDay::of($fromMonth)->subDay());
             $keptMonths = $charge->months === null ? null : count(MonthRange::monthsBetween($charge->coversFrom, $coversTo));
             $part = new ExpectedCharge($charge->headId, $charge->basis, $charge->coversFrom, $coversTo, $keptMonths, null, null, $kept, $kept, $charge->issuedOn, $charge->issuedOn);
-            $facts = array_values(array_filter(array_map(fn (string $id): ?FeeConcessionFacts => $charge->concessions[$id] ?? null, array_keys($was))));
+            // A list for its type only: withConcessions() walks it with foreach, so its keys are never read.
+            $facts = array_values(array_filter(array_map(fn (string $id): ?FeeConcessionFacts => $charge->concessions[$id] ?? null, array_keys($was)))); // @pest-mutate-ignore: UnwrapArrayValues
             foreach ($part->withConcessions($facts, $charge->rounding)->concessions as $concession) {
                 $generated[$concession->concessionId] = $concession->amount;
             }

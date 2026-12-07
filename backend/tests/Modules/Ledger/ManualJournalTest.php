@@ -36,6 +36,7 @@ use App\Modules\People\Models\Student;
 use App\Platform\Approvals\ApprovalDecision;
 use App\Platform\Approvals\ApprovalRefused;
 use App\Platform\Authorization\Role;
+use App\Platform\Database\NotInTransaction;
 use App\Platform\Identity\Models\User;
 use App\Platform\Money\Money;
 use App\Platform\Settings\Actions\SaveSetting;
@@ -515,6 +516,19 @@ it('hands the Poster the override only for an approved draft, so its control gua
         $read->setRawAttributes([...$read->getAttributes(), 'decided_by_user_id' => null], true);
     });
     expect(refusedWith(fn () => app(PostManualJournal::class)->handle($draft)))->toBe('form|ledger.manual.control_account')
+        ->and(Journal::query()->count())->toBe(0);
+});
+
+it('posts a manual journal only inside the caller\'s transaction, told before its control check', function (): void {
+    manualBooks();
+    $pema = new PartyRef(PartyKind::Student, Student::factory()->create()->id);
+    // A control line without the override: the Poster would refuse it, but the transaction is told about first.
+    $request = new PostingRequest(CarbonImmutable::parse('2027-01-20'), 'Outside', PostManualJournal::SOURCE_TYPE, (string) Str::uuid7(), PostManualJournal::EVENT, [
+        new PostingLine(AccountRef::id(LedgerChart::account('1200')->id), Side::Debit, Money::chhetrum(100), $pema),
+        new PostingLine(AccountRef::id(LedgerChart::account('4290')->id), Side::Credit, Money::chhetrum(100)),
+    ]);
+
+    expect(fn () => app(LedgerPoster::class)->postManual($request, false))->toThrow(NotInTransaction::class, 'LedgerPoster::postManual() runs only inside the transaction')
         ->and(Journal::query()->count())->toBe(0);
 });
 

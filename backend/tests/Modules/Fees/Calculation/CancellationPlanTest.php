@@ -269,3 +269,54 @@ it('writes again what one concession was written in all, of a concession not kno
             ['reverse_concession', 'a-c', 'Nu. 7,000.00'], ['cancel', null, 'Nu. 14,000.00'], ['concede', '7', 'Nu. 3,500.00'],
         ]);
 });
+
+/**
+ * A tuition charge of $ngultrum built as given, its months and cover not tied to each other as cpCharge ties them.
+ *
+ * @param  list<InForceAdjustment>  $adjustments
+ * @param  list<FeeConcessionFacts>  $concessions
+ */
+function cpFacts(int $ngultrum, ?int $months, ?string $from, ?string $to, array $adjustments = [], array $concessions = []): ChargeFacts
+{
+    $byId = [];
+    foreach ($concessions as $concession) {
+        $byId[$concession->id] = $concession;
+    }
+
+    return new ChargeFacts('tuition', FeeBasis::Plan, Money::ngultrum($ngultrum), $months, $from === null ? null : CarbonImmutable::parse($from), $to === null ? null : CarbonImmutable::parse($to),
+        CarbonImmutable::parse('2026-03-01'), CarbonImmutable::parse('2026-03-10'), $adjustments, [], $byId, RoundingMode::HalfUpNgultrum);
+}
+
+it('refuses by month a charge that covers months but counts none, and one with half a cover', function (): void {
+    $april = CarbonImmutable::parse('2026-04-01');
+
+    // A once-a-year charge covers its year but counts no months: none to drop.
+    expect(fn () => CancellationPlan::gross(cpFacts(5_000, null, '2026-03-01', '2027-02-28'), null, $april))->toThrow(InvalidArgumentException::class, 'A charge with no months has none to cancel from a month.')
+        // Half a cover (the database refuses one; the plan does too): no months to price either.
+        ->and(fn () => CancellationPlan::gross(cpFacts(5_000, 6, null, '2026-08-31'), null, $april))->toThrow(InvalidArgumentException::class, 'A charge with no months has none to cancel from a month.')
+        ->and(fn () => CancellationPlan::gross(cpFacts(5_000, 6, '2026-03-01', null), null, $april))->toThrow(InvalidArgumentException::class, 'A charge with no months has none to cancel from a month.');
+});
+
+it('takes all that is open, not the whole amount, when every month is dropped', function (): void {
+    // Nu. 4,000 written off: from the first month, or before it, what is open goes, and the write-off stays.
+    $writtenOff = cpCharge(84_000, 6, [new InForceAdjustment('w-1', AdjustmentKind::WriteOff, Money::ngultrum(4_000))]);
+
+    expect(CancellationPlan::gross($writtenOff, null, CarbonImmutable::parse('2026-03-01'))->format())->toBe('Nu. 80,000.00')
+        ->and(CancellationPlan::gross($writtenOff, null, CarbonImmutable::parse('2026-02-01'))->format())->toBe('Nu. 80,000.00')
+        ->and(cpSteps($writtenOff, fromMonth: '2026-03-01'))->toBe([['cancel', null, 'Nu. 80,000.00']]);
+});
+
+it('works no concession out again on a charge cancelled whole, whatever months it counts', function (): void {
+    // March and April covered but one month counted (a module's charge may): nothing is kept, so nothing is priced
+    // by month, and the fixed concession is only reversed.
+    $charge = cpFacts(2_000, 1, '2026-03-01', '2026-04-30', [cpConceded(1_000)], [cpFixed(1_000)]);
+
+    expect(cpSteps($charge))->toBe([['reverse_concession', 'a-c', 'Nu. 1,000.00'], ['cancel', null, 'Nu. 2,000.00']]);
+});
+
+it('writes a concession again by its share of the gross on a charge with half a cover', function (): void {
+    // A cover with a start and no end prices no months: 25% written as Nu. 2,500, half the gross kept, half of it again.
+    $charge = cpFacts(10_000, null, '2026-03-01', null, [cpConceded(2_500)], [cpPercent('0.25')]);
+
+    expect(cpSteps($charge, amount: 5_000))->toBe([['reverse_concession', 'a-c', 'Nu. 2,500.00'], ['cancel', null, 'Nu. 5,000.00'], ['concede', 'c-1', 'Nu. 1,250.00']]);
+});

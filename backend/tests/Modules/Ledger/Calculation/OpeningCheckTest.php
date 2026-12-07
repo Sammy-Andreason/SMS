@@ -21,6 +21,23 @@ function checkSides(int $debit, int $credit): array
     return ['debit' => Money::ngultrum($debit), 'credit' => Money::ngultrum($credit)];
 }
 
+/**
+ * Typed figures by account id, none control. PHP keys an id of digits as an int, which the declared type cannot say:
+ * the rows must still give it back as text.
+ *
+ * @param  list<array{string, int, int}>  $figures  [account id, debit, credit ngultrum]
+ * @return array<string, array{debit: Money, credit: Money, is_control: bool}>
+ */
+function checkTyped(array $figures): array
+{
+    $typed = [];
+    foreach ($figures as [$id, $debit, $credit]) {
+        $typed[$id] = [...checkSides($debit, $credit), 'is_control' => false];
+    }
+
+    return $typed;
+}
+
 it('typed receivable 50,000 against students opening 42,000 shows 8,000 still to enter', function (): void {
     $rows = OpeningCheck::rows(
         ['receivable' => [...checkSides(50_000, 0), 'is_control' => true], 'bank' => [...checkSides(120_000, 0), 'is_control' => false], 'unused' => [...checkSides(0, 0), 'is_control' => false]],
@@ -62,4 +79,14 @@ it('is settled only when every row agrees and nothing is left on opening equity'
         ->and(OpeningCheck::settled($agrees, Money::ngultrum(1)))->toBeFalse()
         ->and(OpeningCheck::differing($differs))->toBe(1)
         ->and(OpeningCheck::differing($agrees))->toBe(0);
+});
+
+it('goes on past an account with nothing on it, and keeps an account id that reads as a number as text', function (): void {
+    // Account ids are uuids, but the rows never take a key for a number: an id of digits stays a string.
+    $rows = OpeningCheck::rows(checkTyped([['empty', 0, 0], ['42', 700, 0]]), ['held' => checkSides(0, 0), 'payable' => checkSides(0, 300)]);
+
+    expect(array_map(fn (array $row): array => [$row['account_id'], $row['typed']->formatShort(), $row['system']->formatShort()], $rows))->toBe([
+        ['42', '700', '0'],
+        ['payable', '0', '-300'],
+    ]);
 });
