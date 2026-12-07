@@ -45,7 +45,7 @@ use LogicException;
  */
 final readonly class ReconciliationReads
 {
-    public function __construct(private MatchReads $reads, private MoneyLines $moneyLines, private AccountTotals $totals) {}
+    public function __construct(private MatchReads $reads, private MoneyLines $moneyLines, private AccountTotals $totals, private LinesInBooks $inBooks) {}
 
     /**
      * As of $asOf: the books' entries on $bank not yet cleared (each with what is not), in posting order, and the
@@ -132,12 +132,14 @@ final readonly class ReconciliationReads
         return $first->opening_sign->signed($first->opening_balance_amount)->plus(self::netOf($bank, $first->period_from, $day));
     }
 
-    /** Whether a statement line of $bank dated up to $day has something no unvoided match takes. */
+    /** Whether a statement line of $bank in the books (LinesInBooks) dated up to $day has something no unvoided match takes. */
     public function anyUnmatched(BankAccount $bank, CarbonImmutable $day): bool
     {
-        return BankStatementLine::query()->where('bank_account_id', $bank->id)->where('txn_date', '<=', $day->toDateString())
-            ->whereRaw('money_in_amount + money_out_amount > (select coalesce(sum(m.amount), 0) from bank_matches m where m.bank_statement_line_id = bank_statement_lines.id and m.voided_at is null)')
-            ->exists();
+        $lines = BankStatementLine::query()->where('bank_account_id', $bank->id)->where('txn_date', '<=', $day->toDateString())
+            ->whereRaw('money_in_amount + money_out_amount > (select coalesce(sum(m.amount), 0) from bank_matches m where m.bank_statement_line_id = bank_statement_lines.id and m.voided_at is null)');
+        $this->inBooks->scope($lines);
+
+        return $lines->exists();
     }
 
     /** Whether a proposal waits on a statement line of $bank dated up to $day. */
@@ -197,7 +199,8 @@ final readonly class ReconciliationReads
     }
 
     /**
-     * The statement lines of $bank dated up to $asOf not wholly in the books as of the day, earliest first. In the
+     * The statement lines of $bank in the books (LinesInBooks) dated up to $asOf not wholly matched as of the day,
+     * earliest first. In the
      * database: what confirmed, unvoided matches leave of each line; then what does not count of those matches as of
      * the day is given back to its line: a stale match, and a match to an entry dated after the day.
      *
@@ -229,12 +232,14 @@ final readonly class ReconciliationReads
 
         $confirmed = DB::table('bank_matches')->where('bank_account_id', $bank->id)->whereNull('voided_at')->where('status', MatchStatus::Confirmed->value)
             ->groupBy('bank_statement_line_id')->select('bank_statement_line_id')->selectRaw('sum(amount)::bigint as taken');
-        $lines = BankStatementLine::query()
+        $query = BankStatementLine::query()
             ->leftJoinSub($confirmed, 'c', fn (JoinClause $join) => $join->on('c.bank_statement_line_id', '=', 'bank_statement_lines.id'))
             ->where('bank_statement_lines.bank_account_id', $bank->id)
             ->where('bank_statement_lines.txn_date', '<=', $day)
             ->where(fn ($query) => $query->whereRaw('bank_statement_lines.money_in_amount + bank_statement_lines.money_out_amount > coalesce(c.taken, 0)')
-                ->orWhereIn('bank_statement_lines.id', array_keys($givenBack)))
+                ->orWhereIn('bank_statement_lines.id', array_keys($givenBack)));
+        $this->inBooks->scope($query);
+        $lines = $query
             ->orderBy('bank_statement_lines.txn_date')->orderBy('bank_statement_lines.line_no')->orderBy('bank_statement_lines.id')
             ->select('bank_statement_lines.*')->selectRaw('coalesce(c.taken, 0)::bigint as taken_chhetrum')
             ->get();

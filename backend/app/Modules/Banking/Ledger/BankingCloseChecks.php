@@ -6,6 +6,7 @@ namespace App\Modules\Banking\Ledger;
 
 use App\Modules\Banking\Models\BankAccount;
 use App\Modules\Banking\Models\BankStatementLine;
+use App\Modules\Banking\Queries\LinesInBooks;
 use App\Modules\Banking\Queries\MatchReads;
 use App\Modules\Banking\Queries\ReconciliationReads;
 use App\Modules\Ledger\Contracts\AccountTotals;
@@ -38,6 +39,7 @@ final readonly class BankingCloseChecks implements CloseChecks
         private BooksSetup $books,
         private ReconciliationReads $reads,
         private MatchReads $matches,
+        private LinesInBooks $inBooks,
     ) {}
 
     public function forMonth(CarbonImmutable $month): array
@@ -64,7 +66,7 @@ final readonly class BankingCloseChecks implements CloseChecks
         return [new CloseCheckResult(self::NAME, $problems === [], false, $problems === [] ? null : implode(' ', array_map(strval(...), $problems)))];
     }
 
-    /** Whether the bank has an entry in the books or a statement line up to $lastDay. */
+    /** Whether the bank has an entry in the books or a statement line in the books (LinesInBooks) up to $lastDay. */
     private function used(string $accountId, ?BankAccount $bank, CarbonImmutable $switchOver, CarbonImmutable $lastDay): bool
     {
         $movements = $this->totals->dailyMovements($accountId, $switchOver, $lastDay);
@@ -72,6 +74,12 @@ final readonly class BankingCloseChecks implements CloseChecks
             return true;
         }
 
-        return $bank !== null && BankStatementLine::query()->where('bank_account_id', $bank->id)->where('txn_date', '<=', $lastDay->toDateString())->exists();
+        if ($bank === null) {
+            return false;
+        }
+        $lines = BankStatementLine::query()->where('bank_account_id', $bank->id)->where('txn_date', '<=', $lastDay->toDateString());
+        $this->inBooks->scope($lines);
+
+        return $lines->exists();
     }
 }

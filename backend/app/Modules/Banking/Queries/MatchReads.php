@@ -50,7 +50,7 @@ final readonly class MatchReads
     /** How many matches staleMatches() reads at a time. */
     private const int MATCH_CHUNK = 1000;
 
-    public function __construct(private MoneyLines $moneyLines, private BooksSetup $books) {}
+    public function __construct(private MoneyLines $moneyLines, private BooksSetup $books, private LinesInBooks $inBooks) {}
 
     /**
      * What every unvoided match (stale ones and proposals included) takes of each of $statementLineIds, by line id;
@@ -104,7 +104,7 @@ final readonly class MatchReads
      */
     public function unmatchedLines(BankAccount $bank): array
     {
-        $lines = self::openLines($bank)
+        $lines = $this->openLines($bank)
             ->orderBy('bank_statement_lines.txn_date')->orderBy('bank_statement_lines.id')
             ->select('bank_statement_lines.*')->selectRaw('coalesce(m.taken, 0)::bigint as taken_chhetrum')
             ->get();
@@ -137,23 +137,27 @@ final readonly class MatchReads
     /** How many of the bank's statement lines are not yet wholly taken (as unmatchedLines()), counted in the database. */
     public function unmatchedCount(BankAccount $bank): int
     {
-        return self::openLines($bank)->count();
+        return $this->openLines($bank)->count();
     }
 
     /**
-     * The bank's statement lines not wholly taken by unvoided matches, each with `taken_chhetrum`, in no order.
+     * The bank's statement lines in the books (LinesInBooks) not wholly taken by unvoided matches, each with
+     * `taken_chhetrum`, in no order.
      *
      * @return Builder<BankStatementLine>
      */
-    private static function openLines(BankAccount $bank): Builder
+    private function openLines(BankAccount $bank): Builder
     {
         $taken = DB::table('bank_matches')->where('bank_account_id', $bank->id)->whereNull('voided_at')
             ->groupBy('bank_statement_line_id')->select('bank_statement_line_id')->selectRaw('sum(amount)::bigint as taken');
 
-        return BankStatementLine::query()
+        $lines = BankStatementLine::query()
             ->leftJoinSub($taken, 'm', fn (JoinClause $join) => $join->on('m.bank_statement_line_id', '=', 'bank_statement_lines.id'))
             ->where('bank_statement_lines.bank_account_id', $bank->id)
             ->whereRaw('bank_statement_lines.money_in_amount + bank_statement_lines.money_out_amount > coalesce(m.taken, 0)');
+        $this->inBooks->scope($lines);
+
+        return $lines;
     }
 
     /**

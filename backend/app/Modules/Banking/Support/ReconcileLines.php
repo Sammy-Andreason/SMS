@@ -9,6 +9,7 @@ use App\Modules\Banking\MatchStatus;
 use App\Modules\Banking\Models\BankAccount;
 use App\Modules\Banking\Models\BankMatch;
 use App\Modules\Banking\Models\BankStatementLine;
+use App\Modules\Banking\Queries\LinesInBooks;
 use App\Modules\Banking\Queries\MatchReads;
 use App\Modules\Ledger\Contracts\MoneyLine;
 use App\Modules\Ledger\Contracts\MoneyLines;
@@ -47,16 +48,18 @@ final readonly class ReconcileLines
         private BankLineLinks $bankLineLinks,
         private RouteAccess $routes,
         private CurrentSchool $current,
+        private LinesInBooks $inBooks,
     ) {}
 
     /**
-     * $bank's statement lines dated $from to $to, earliest first, grouped: matched (wholly, by confirmed matches),
+     * $bank's statement lines dated $from to $to, earliest first, grouped: before the books (dated before the switch-over:
+     * outside the books, LinesInBooks, shown apart with nothing to do), matched (wholly, by confirmed matches),
      * proposed (a proposal waits on it), stale (matched to an entry voided since: M3, it stays out of matching until
      * that match is voided) and unmatched (something is left of it). An unmatched line carries the forms that create
      * its missing entry when $mayReconcile: Banking's bank charge or interest and transfer (matched after their Save),
      * and the other modules' (BankLineLinks).
      *
-     * @return array{matched: list<LineRow>, proposed: list<LineRow>, stale: list<LineRow>, unmatched: list<LineRow>}
+     * @return array{matched: list<LineRow>, proposed: list<LineRow>, stale: list<LineRow>, unmatched: list<LineRow>, before_books: list<LineRow>}
      */
     public function statementLines(BankAccount $bank, CarbonImmutable $from, CarbonImmutable $to, bool $mayReconcile): array
     {
@@ -76,11 +79,12 @@ final readonly class ReconcileLines
         }
         $entries = $this->moneyLines->byIds(array_values(array_unique(array_map(fn (BankMatch $match): string => $match->journal_line_id, array_merge([], ...array_values($matches))))));
 
-        $groups = ['matched' => [], 'proposed' => [], 'stale' => [], 'unmatched' => []];
+        $groups = ['matched' => [], 'proposed' => [], 'stale' => [], 'unmatched' => [], 'before_books' => []];
         foreach ($lines as $line) {
             $on = $matches[$line->id] ?? [];
             $remaining = $line->amount()->minusAllowingNegative(Money::sum(array_map(fn (BankMatch $match): Money => $match->amount, $on)));
             $group = match (true) {
+                $this->inBooks->beforeBooks($line) => 'before_books',
                 array_any($on, fn (BankMatch $match): bool => isset($stale[$match->id])) => 'stale',
                 array_any($on, fn (BankMatch $match): bool => $match->status === MatchStatus::Proposed) => 'proposed',
                 $remaining->isPositive() => 'unmatched',
@@ -158,14 +162,17 @@ final readonly class ReconcileLines
     }
 
     /**
-     * What each of $lineIds that is a statement line of $bank has left to match, by id; any other id is left out.
+     * What each of $lineIds that is a statement line of $bank in the books (LinesInBooks) has left to match, by id; any
+     * other id is left out.
      *
      * @param  list<string>  $lineIds
      * @return array<string, Money>
      */
     public function linesLeft(BankAccount $bank, array $lineIds): array
     {
-        $lines = BankStatementLine::query()->where('bank_account_id', $bank->id)->whereKey(array_values(array_filter($lineIds, Str::isUuid(...))))->get()->values()->all();
+        $query = BankStatementLine::query()->where('bank_account_id', $bank->id)->whereKey(array_values(array_filter($lineIds, Str::isUuid(...))));
+        $this->inBooks->scope($query);
+        $lines = $query->get()->values()->all();
         $taken = $this->reads->matchedAmount(array_values(array_map(fn (BankStatementLine $line): string => $line->id, $lines)));
         $left = [];
         foreach ($lines as $line) {

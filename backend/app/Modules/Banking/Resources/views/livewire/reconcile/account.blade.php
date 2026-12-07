@@ -1,11 +1,11 @@
 {{--
     One bank's Reconcile screen (Reconcile\Account): the date range (`from`, and `to` chosen from the days its statements
-    end on, $ends, or any day when it has none), Match now, and two lists side by
-    side. Left, $sections of statement lines (matched, collapsed; proposed with Confirm and Not this; matched to a voided
-    entry with Void match; unmatched with a tick and "Create the missing entry" links, `creates`). Right, $entries not
-    yet cleared and $voided entries not cleared by their pair, each with its source link and a tick when something is
-    left of it. Under them the picked totals ($picked), a part amount and Match. Ticks and buttons only when
-    $mayReconcile. The kit's void dialog asks the reason for Not this and Void match ($voidConfirm).
+    end on, $ends, or any day when it has none), Match now, and two lists side by side. Left, $sections of statement
+    lines (matched, collapsed; proposed with Confirm and Not this; matched to a voided entry with Void match; unmatched
+    with a tick and "Create the missing entry" links, `creates`; before the books, greyed, with nothing to do). Right,
+    $entries not yet cleared and $voided entries not cleared by their pair, each with its source link and a tick when
+    something is left of it. Under them the picked totals ($picked), a part amount and Match. Ticks and buttons only
+    when $mayReconcile. The kit's void dialog asks the reason for Not this and Void match ($voidConfirm).
 --}}
 <div class="flex flex-col gap-5">
     <x-ui::page-header :eyebrow="__('banking.eyebrow')" :title="$bankName" :subtitle="__('banking.reconcile.intro')">
@@ -36,13 +36,16 @@
         <section class="flex flex-col gap-4" aria-labelledby="reconcile-statement">
             <h2 id="reconcile-statement" class="m-0 text-lg">{{ __('banking.reconcile.statement') }}</h2>
 
-            @foreach (['unmatched' => __('banking.reconcile.section.unmatched'), 'proposed' => __('banking.reconcile.section.proposed'), 'stale' => __('banking.reconcile.section.stale'), 'matched' => __('banking.reconcile.section.matched')] as $section => $heading)
+            @foreach (['unmatched' => __('banking.reconcile.section.unmatched'), 'proposed' => __('banking.reconcile.section.proposed'), 'stale' => __('banking.reconcile.section.stale'), 'matched' => __('banking.reconcile.section.matched'), 'before_books' => __('banking.reconcile.section.before_books')] as $section => $heading)
                 @php($rows = $sections[$section])
                 @if ($rows !== [])
                     <div class="flex flex-col gap-2">
                         <h3 class="m-0 text-base">{{ $heading }} ({{ count($rows) }})</h3>
+                        @if ($section === 'before_books')
+                            <p class="m-0 text-muted">{{ __('banking.reconcile.section.before_books_hint') }}</p>
+                        @endif
                         @foreach ($rows as $row)
-                            <div wire:key="line-{{ $row['id'] }}" class="ui-panel flex flex-col gap-2 p-3">
+                            <div wire:key="line-{{ $row['id'] }}" @class(['ui-panel flex flex-col gap-2 p-3', 'text-muted opacity-70' => $section === 'before_books'])>
                                 @if ($section === 'matched')
                                     <details>
                                         <summary class="cursor-pointer">
