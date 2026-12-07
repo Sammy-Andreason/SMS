@@ -281,6 +281,39 @@ it('an account cannot have a yearly line and monthly lines together', function (
     }, 'budget_lines_sum', atCommit: true);
 });
 
+it('keeps a draft budget\'s total equal to its lines at commit, whatever writes it', function (): void {
+    [$school, $accountant, $principal] = budgetBooks();
+    $budget = Budgets::usual();
+    $line = $budget->lines()->whereNull('fiscal_period_id')->orderBy('amount')->firstOrFail();
+    expect(DB::connection()->getConfig('username'))->toBe('sms_app');
+    // The save's own checks run now, as its commit would: what follows is checked as later writes to a saved draft.
+    runDeferredChecks();
+
+    // As sms_app, on a draft (its lines still open to change): each raw write that leaves the total apart from the
+    // lines is refused at commit, so a submitted budget's total is always its lines' sum.
+    expectViolation(fn () => DB::table('budgets')->where('id', $budget->id)->update(['total_amount' => 1]), 'budget_lines_sum', atCommit: true);
+    expectViolation(fn () => DB::table('budget_lines')->where('id', $line->id)->update(['amount' => 1]), 'budget_lines_sum', atCommit: true);
+    expectViolation(fn () => DB::table('budget_lines')->where('id', $line->id)->delete(), 'budget_lines_sum', atCommit: true);
+    // Every line gone: too few lines.
+    expectViolation(fn () => DB::table('budget_lines')->where('budget_id', $budget->id)->delete(), 'budget_lines_sum_count', atCommit: true);
+
+    // A write that keeps them together goes through.
+    DB::transaction(function () use ($budget, $line): void {
+        DB::table('budget_lines')->where('id', $line->id)->update(['amount' => $line->amount->plus(Money::chhetrum(5))->chhetrum]);
+        DB::table('budgets')->where('id', $budget->id)->update(['total_amount' => $budget->total_amount->plus(Money::chhetrum(5))->chhetrum]);
+        runDeferredChecks();
+    });
+
+    // SaveBudget's own edit (every line rewritten, the total with them) still passes, then submits and is approved.
+    Budgets::save([Budgets::yearly('4010', 900_000), Budgets::monthly('5120', '2027-05', 3_000)], budget: $budget->refresh());
+    runDeferredChecks();
+    app(SubmitBudget::class)->handle($budget);
+    ActsInSchool::signedIn($school, $principal);
+    app(ApproveBudget::class)->handle($budget);
+    runDeferredChecks();
+    expect($budget->refresh()->total_amount->formatShort())->toBe('903,000');
+});
+
 it('a yearly line spreads evenly with the remainder last', function (): void {
     [$school, $accountant, $principal] = budgetBooks();
     $budget = app(SubmitBudget::class)->handle(Budgets::save([

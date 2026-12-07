@@ -8,6 +8,9 @@ use App\Modules\Ledger\BudgetStatus;
 use App\Modules\Ledger\Contracts\AccountType;
 use App\Platform\Database\BlueprintMacros;
 use App\Platform\Database\Triggers;
+use Illuminate\Database\Schema\Grammars\PostgresGrammar;
+use Illuminate\Support\Facades\DB;
+use LogicException;
 
 /**
  * The triggers of budgets (plan G3, M8), installed by their migration through Platform\Database\Triggers.
@@ -25,6 +28,15 @@ final class BudgetTriggers
 
     /** The guard of a line's account, and the name its refusal carries. */
     public const string INCOME_OR_EXPENSE = 'budget_lines_income_or_expense';
+
+    /**
+     * linesSumTo()'s deferred check on budgets (BlueprintMacros::LINES_SUM_SUFFIX), kept under its name so
+     * `set constraints budget_lines_sum immediate` and its refusals stay as they were.
+     */
+    public const string LINES_SUM = 'budget_lines'.BlueprintMacros::LINES_SUM_SUFFIX;
+
+    /** The function the budget's sum check runs on every change (linesSumTo's own runs on inserts only). */
+    private const string LINES_SUM_ON_CHANGE = 'budget_lines_sum_on_change';
 
     /**
      * Before a budget's line is written, changed or removed: its budget (the old row's and the new row's) is still a
@@ -104,6 +116,71 @@ final class BudgetTriggers
         ]]).'
                 return new;
             end');
+    }
+
+    /**
+     * At commit (deferred), after any write to a budget or its lines: the budget keeps at least one line and its total
+     * is the sum of its lines' amounts (review I-1). linesSumTo() checks this on inserts only, for insert-only lines and
+     * a parent whose total never changes; a draft budget's lines are rewritten and its total moves with them, so here
+     * the same check, under the same name, runs on every insert, update and delete of a line (the old budget and the
+     * new) and on every insert and update of a budget. A submitted budget's total is then always its lines' sum, and so
+     * is the total the principal decides. A budget it cannot see (another school's) is left to RLS.
+     */
+    public static function linesAddUpOnEveryChange(): void
+    {
+        $grammar = DB::connection()->getSchemaGrammar();
+        if (! $grammar instanceof PostgresGrammar) {
+            throw new LogicException('Triggers are written for PostgreSQL.');
+        }
+        $name = $grammar->wrap(self::LINES_SUM);
+        $function = $grammar->wrap(self::LINES_SUM_ON_CHANGE);
+
+        DB::statement(BlueprintMacros::functionFor($grammar, self::LINES_SUM_ON_CHANGE, "declare
+                budget_ids uuid[];
+                one_budget uuid;
+                line_count bigint;
+                adds_up boolean;
+            begin
+                if tg_table_name = 'budgets' then
+                    budget_ids := array[new.id];
+                elsif tg_op = 'INSERT' then
+                    budget_ids := array[new.budget_id];
+                elsif tg_op = 'DELETE' then
+                    budget_ids := array[old.budget_id];
+                else
+                    budget_ids := array[new.budget_id, old.budget_id];
+                end if;
+                foreach one_budget in array budget_ids loop
+                    select count(l.id), coalesce(sum(l.amount), 0) = b.total_amount into line_count, adds_up
+                        from budgets b left join budget_lines l on l.budget_id = b.id
+                        where b.id = one_budget group by b.id, b.total_amount;
+                    if not found then
+                        continue;
+                    end if;
+                    if line_count < 1 then
+                        ".BlueprintMacros::raiseFor(self::LINES_SUM.'_count: a row of budgets needs at least 1 budget_lines', 'check_violation').'
+                    end if;
+                    if adds_up is not true then
+                        '.BlueprintMacros::raiseFor(self::LINES_SUM.': the amount of the budget_lines of a row of budgets do not each add up to its total_amount', 'check_violation').'
+                    end if;
+                end loop;
+                return null;
+            end'));
+        DB::statement("drop trigger if exists {$name} on budget_lines");
+        DB::statement("drop trigger if exists {$name} on budgets");
+        DB::statement("create constraint trigger {$name} after insert or update or delete on budget_lines deferrable initially deferred for each row execute function {$function}()");
+        DB::statement("create constraint trigger {$name} after insert or update on budgets deferrable initially deferred for each row execute function {$function}()");
+    }
+
+    /** linesAddUpOnEveryChange() undone: linesSumTo()'s own insert-only triggers, on its own function, again. */
+    public static function linesAddUpOnInsertOnly(): void
+    {
+        $name = DB::connection()->getQueryGrammar()->wrap(self::LINES_SUM);
+
+        DB::statement("drop trigger if exists {$name} on budget_lines");
+        DB::statement("drop trigger if exists {$name} on budgets");
+        DB::statement("create constraint trigger {$name} after insert on budget_lines deferrable initially deferred for each row execute function {$name}('budget_id')");
+        DB::statement("create constraint trigger {$name} after insert on budgets deferrable initially deferred for each row execute function {$name}('id')");
     }
 
     /** The check of one line row ($row: `old` or `new`): its budget, if this school's, is still a draft. */
