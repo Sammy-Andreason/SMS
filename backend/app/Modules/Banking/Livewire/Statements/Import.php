@@ -196,13 +196,16 @@ class Import extends Component
             : new StatementBalances($opening, BalanceSign::tryFrom($this->openingSign) ?? BalanceSign::Credit, $closing, BalanceSign::tryFrom($this->closingSign) ?? BalanceSign::Credit);
     }
 
-    /** The period typed, each end null when left empty or not a date (the lines' own date). */
+    /**
+     * The period typed, each end null when left empty (the lines' own date); an end that is not a date is refused on
+     * its field (re-review minor 8).
+     */
     private function period(): StatementPeriod
     {
-        return new StatementPeriod(
-            FieldInput::isDate($this->periodFrom) ? CarbonImmutable::parse($this->periodFrom) : null,
-            FieldInput::isDate($this->periodTo) ? CarbonImmutable::parse($this->periodTo) : null,
-        );
+        $from = FieldInput::date($this->periodFrom, new FieldError('period_from', 'banking.statement.period_from_invalid'));
+        $to = FieldInput::date($this->periodTo, new FieldError('period_to', 'banking.statement.period_to_invalid'));
+
+        return new StatementPeriod($from === null ? null : CarbonImmutable::parse($from), $to === null ? null : CarbonImmutable::parse($to));
     }
 
     /** @return array<string, string> */

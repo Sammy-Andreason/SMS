@@ -359,6 +359,25 @@ it('fills the period from the lines on Check, keeps an end moved to the month en
     $page->set('periodTo', '2026-11-28')->set('file', BankStatements::fixture('plain.xlsx'))->assertSet('periodTo', '')->assertSet('periodFrom', '');
 });
 
+it('refuses a period end that is not a date on its field, rather than reading the lines\' own date (re-review minor 8)', function (): void {
+    Banking::books();
+    BankStatements::format();
+    $bank = BankStatements::bank();
+
+    $page = Livewire::withQueryParams(['account' => $bank->id])->test(Import::class)
+        ->set('file', BankStatements::fixture('plain.csv'))
+        ->set('periodFrom', '2026-11-31')->set('periodTo', 'end of Nov');
+    $page->call('check')->assertSet('checked', false)->assertSet('periodTo', 'end of Nov')
+        ->assertHasErrors(['periodFrom' => __('banking.statement.period_from_invalid')]);
+    $page->set('periodFrom', '2026-11-03');
+    $page->call('check')->assertSet('checked', false)->assertSet('periodTo', 'end of Nov')
+        ->assertHasErrors(['periodTo' => __('banking.statement.period_to_invalid')]);
+
+    // Put right, it checks; the empty start takes the first line's date.
+    $page->set('periodFrom', '')->set('periodTo', '2026-11-28');
+    $page->call('check')->assertSet('checked', true)->assertSet('periodFrom', '2026-11-03')->assertHasNoErrors();
+});
+
 it('shows on the preview when the opening balance does not follow from the statements already imported (review minor 3)', function (): void {
     Banking::books();
     BankStatements::format();

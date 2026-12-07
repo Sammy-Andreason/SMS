@@ -3135,6 +3135,8 @@
     "banking.statement.period_label": "Period",
     "banking.statement.period": ":from to :to",
     "banking.statement.period_from": "Statement starts on",
+    "banking.statement.period_from_invalid": "Enter the day the statement starts on as a date, or leave it empty.",
+    "banking.statement.period_to_invalid": "Enter the day the statement ends on as a date, or leave it empty.",
     "banking.statement.period_from_hint": "Leave empty for the first line's date. It may be earlier, never later.",
     "banking.statement.period_to": "Statement ends on",
     "banking.statement.period_to_hint": "Leave empty for the last line's date. Set the month's last day when the bank had no transaction on it.",
