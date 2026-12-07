@@ -57,7 +57,7 @@ use Livewire\Component;
  * whether it is in doubt), and Complete (CompleteReconciliation).
  *
  * Whoever holds banking.report.view sees it (the route, and here); every write needs banking.reconcile, checked here
- * before each one (RunMatcher checks none itself) and again by each Action; without it no button or tick is shown.
+ * before each one and again by each Action (RunMatcher::handle() too); without it no button or tick is shown.
  * The picks name statement lines and entries the browser may change, so each is read back from this bank on the
  * server; the bank's id is #[Locked].
  */

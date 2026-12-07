@@ -40,7 +40,7 @@ final class MatchBankLinesJob extends SchoolJob
         }
         $bank = BankAccount::query()->find($this->bankAccountId);
         if ($bank !== null) {
-            $matcher->handle($bank);
+            $matcher->run($bank);
         }
     }
 }

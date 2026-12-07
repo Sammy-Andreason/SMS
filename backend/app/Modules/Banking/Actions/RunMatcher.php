@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Banking\Actions;
 
+use App\Modules\Banking\BankingPermission;
 use App\Modules\Banking\Calculation\Candidate;
 use App\Modules\Banking\Calculation\Matcher;
 use App\Modules\Banking\Calculation\StatementLineView;
@@ -17,6 +18,7 @@ use App\Modules\Ledger\Contracts\MoneyLines;
 use App\Modules\Ledger\Contracts\Side;
 use App\Modules\Ledger\Contracts\SourceReferences;
 use App\Platform\Audit\AuditWriter;
+use App\Platform\Authorization\AccessContext;
 use App\Platform\Database\Transactions;
 use App\Platform\Money\Money;
 use App\Platform\Settings\Settings;
@@ -30,11 +32,11 @@ use Throwable;
 
 /**
  * Runs the matcher on a bank (design 3.10, D45; plan F3a): proposes and confirms matches for its statement lines still
- * open (Calculation\Matcher). A system Action: it checks no permission, as it runs after an import (whoever imported,
- * MatchBankLinesJob) and nightly with nobody signed in; the Reconcile screen's "Match now" checks banking.reconcile
- * itself before calling it (F3b).
+ * open (Calculation\Matcher). handle() is a person's run of one bank (the Reconcile screen's "Match now") and needs
+ * banking.reconcile (phase F cleanup 14: the guard rail is the Action's, not only the screen's); run() and all() are the
+ * system's (MatchBankLinesJob, after an import as whoever imported and nightly with nobody signed in) and check none.
  *
- * handle() runs one bank, all() every live bank of the school; each bank in a transaction of its own, under its details
+ * handle() and run() run one bank, all() every live bank of the school; each bank in a transaction of its own, under its details
  * row FOR UPDATE (EnsureBankAccounts::lockOne(), lock order step 5, taken once; an import and every match take it too,
  * so two runs, or a run and a match by hand, never pair one line twice). A run reads only what is open: the statement
  * lines not wholly taken (worked out in the database), less a line with a stale match (M3, until the accountant voids
@@ -69,8 +71,24 @@ final readonly class RunMatcher
         private Container $container,
     ) {}
 
-    /** @return array{confirmed: int, proposed: int} */
+    /**
+     * A person's run of $account: banking.reconcile, then run().
+     *
+     * @return array{confirmed: int, proposed: int}
+     */
     public function handle(BankAccount $account): array
+    {
+        AccessContext::require(BankingPermission::RECONCILE);
+
+        return $this->run($account);
+    }
+
+    /**
+     * The system's run of $account: no permission checked (MatchBankLinesJob).
+     *
+     * @return array{confirmed: int, proposed: int}
+     */
+    public function run(BankAccount $account): array
     {
         $this->current->require();
 
@@ -78,7 +96,7 @@ final readonly class RunMatcher
     }
 
     /**
-     * handle() for every live bank of the school, in code order; a bank that fails is left and the rest run, then a
+     * run() for every live bank of the school, in code order; a bank that fails is left and the rest run, then a
      * RuntimeException naming how many failed, the first as its previous (each later one reported).
      *
      * @return array{confirmed: int, proposed: int}

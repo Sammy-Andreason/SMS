@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Banking\Actions\EnsureBankAccounts;
 use App\Modules\Banking\Actions\MatchByHand;
 use App\Modules\Banking\Actions\RunMatcher;
+use App\Modules\Banking\Jobs\MatchBankLinesJob;
 use App\Modules\Banking\Models\BankMatch;
 use App\Modules\Banking\Models\BankStatementLine;
 use App\Modules\Banking\Queries\MatchReads;
@@ -15,6 +16,7 @@ use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Authorization\Role;
 use App\Platform\Money\Money;
 use App\Platform\Settings\Actions\SaveSetting;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Exceptions;
 use Tests\Support\ActsInSchool;
@@ -209,4 +211,19 @@ it('a run over more ids than one chunk works', function (): void {
     expect(app(RunMatcher::class)->handle(BankStatements::bank()))->toBe(['confirmed' => 5, 'proposed' => 0])
         ->and(count(app(MatchReads::class)->matchedAmount(array_map(fn (BankMatch $m): string => $m->bank_statement_line_id, array_values(BankMatch::query()->get()->all())))))->toBe(5)
         ->and(count(app(MoneyLines::class)->byIds(array_map(fn (BankMatch $m): string => $m->journal_line_id, array_values(BankMatch::query()->get()->all())))))->toBe(5);
+});
+
+it('a run asked for by a person needs banking.reconcile; the queued run needs nobody (wave C item 3)', function (): void {
+    [$school] = Banking::books();
+    Banking::transfer('1010', '1100', 1_000, on: '2026-11-03', reference: 'DEP-1');
+    BankMatches::line(1_000, date: '2026-11-03', reference: 'DEP-1');
+
+    ActsInSchool::signedIn($school, ActsInSchool::userWithRole($school, Role::Principal));
+    expect(fn () => app(RunMatcher::class)->handle(BankStatements::bank()))->toThrow(AuthorizationException::class)
+        ->and(BankMatch::query()->count())->toBe(0);
+
+    // The job after an import runs as whoever imported (who may not reconcile), or as nobody at night: run() checks
+    // nothing.
+    app()->call([new MatchBankLinesJob(BankStatements::bank()->id), 'handle']);
+    expect(BankMatch::query()->count())->toBe(1);
 });
