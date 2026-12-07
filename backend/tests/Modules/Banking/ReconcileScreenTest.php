@@ -2,8 +2,11 @@
 
 declare(strict_types=1);
 
+use App\Modules\Banking\Actions\MatchByHand;
+use App\Modules\Banking\Actions\RecordBankAdjustment;
 use App\Modules\Banking\Actions\RunMatcher;
 use App\Modules\Banking\Actions\SwitchBankingOn;
+use App\Modules\Banking\AdjustmentDirection;
 use App\Modules\Banking\Livewire\Adjustments\Form as AdjustmentForm;
 use App\Modules\Banking\Livewire\Reconcile\Account;
 use App\Modules\Banking\Livewire\Reconcile\Index;
@@ -22,8 +25,11 @@ use App\Modules\Payables\Actions\SwitchPayablesOn;
 use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Authorization\Role;
 use App\Platform\Identity\Models\User;
+use App\Platform\Money\Money;
 use App\Platform\Settings\Actions\SwitchModule;
 use App\Platform\Tenancy\Models\School;
+use Carbon\CarbonImmutable;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
@@ -520,4 +526,41 @@ it('a form opened from a line whose amount is changed says how much of the line 
 
     expect(BankMatch::query()->sole()->amount->formatPlain())->toBe('100.00')
         ->and(session('status'))->toBe(__('banking.reconcile.created_matched_part', ['amount' => 'Nu. 100.00', 'left' => 'Nu. 50.00']));
+});
+
+it('a form saved again from a line whose proposal with its entry stands says the proposal waits (F3b review M3)', function (): void {
+    reconcileSchool();
+    $bank = BankStatements::bank();
+    $charge = BankMatches::line(0, 150, '2026-11-14', description: 'Service charge');
+    $form = Livewire::withQueryParams(['line' => $charge->id])->test(AdjustmentForm::class);
+
+    // The same adjustment recorded already (a double submit), and the matcher proposed it to the line meanwhile.
+    $adjustment = app(RecordBankAdjustment::class)->handle(is_string($form->get('formId')) ? $form->get('formId') : '', $bank->ledger_account_id, CarbonImmutable::parse('2026-11-14'),
+        AdjustmentDirection::MoneyOut, null, Money::ngultrum(150), 'Service charge');
+    BankMatches::raw($charge, BankMatches::ledgerLine($adjustment->id)->id, 150, ['method' => 'auto_amount', 'status' => 'proposed', 'confirmed_by_user_id' => null, 'confirmed_at' => null]);
+
+    $form->call('save')->assertHasNoErrors();
+    expect(BankMatch::query()->sole()->status)->toBe(MatchStatus::Proposed)
+        ->and(session('status'))->toBe(__('banking.reconcile.created_proposed', ['amount' => 'Nu. 150.00']));
+});
+
+it('a form whose viewer may no longer match records the document and says it was not matched (F3b review M3)', function (): void {
+    ['school' => $school] = reconcileSchool();
+    $bank = BankStatements::bank();
+    $charge = BankMatches::line(0, 150, '2026-11-14', description: 'Service charge');
+    $form = Livewire::withQueryParams(['line' => $charge->id])->test(AdjustmentForm::class);
+
+    // banking.reconcile taken away since the form opened: the match is refused, the adjustment is still recorded.
+    app()->bind(MatchByHand::class, fn () => new class
+    {
+        public function handle(): never
+        {
+            throw new AuthorizationException;
+        }
+    });
+
+    $form->call('save')->assertRedirect(route('banking.reconcile', ['school' => $school, 'account' => $bank]));
+    expect(BankAdjustment::query()->count())->toBe(1)
+        ->and(BankMatch::query()->count())->toBe(0)
+        ->and(session('status'))->toBe(__('banking.reconcile.created_not_matched', ['amount' => 'Nu. 150.00', 'reason' => __('banking.reconcile.may_not_match')]));
 });

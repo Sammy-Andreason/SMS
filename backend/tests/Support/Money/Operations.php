@@ -1637,8 +1637,8 @@ final class Operations
                 $run->bankAdjustments[$adjustment->id] = true;
                 $run->expectedJournals[BankAdjustmentRecorded::SOURCE_TYPE." {$adjustment->id} ".BankAdjustmentRecorded::EVENT] = 1;
                 $run->counts[$direction === AdjustmentDirection::MoneyOut ? 'bank charges' : 'bank interest']++;
-                // Counted, not required of the fixed seeds: none of them closes a month before such a step (F1 re-review m4;
-                // BankAdjustmentsTest voids one posted on today).
+                // Counted, not required of the fixed seeds: none of them reaches one (F1 re-review m4; BankAdjustmentsTest
+                // records and voids one posted on today).
                 $run->counts['bank adjustments posted on today'] += $adjustment->entry_date->equalTo($adjustment->adjusted_on) ? 0 : 1;
             },
             [self::PERIOD_CLOSED, 'adjusted_on|'.RecordBankAdjustment::PERIOD_CLOSED],
