@@ -789,7 +789,7 @@ it('imports a statement listed newest first as the same lines as one listed olde
     expect($again->new_line_count)->toBe(0);
 });
 
-it('hashes twin lines of a day alike whichever order the file lists them in', function (): void {
+it('stores twin lines of a day in time order whichever order the file lists them in, and knows them again', function (): void {
     Banking::books();
     BankStatements::format();
     $oldest = "Opening balance,100.00\nClosing balance,50.00\nTxn Date,Description,Reference,Withdrawal,Deposit,Balance\n"
@@ -798,6 +798,9 @@ it('hashes twin lines of a day alike whichever order the file lists them in', fu
         ."20/11/2026,ATM fee,,30.00,,50.00\n20/11/2026,ATM fee,,30.00,,80.00\n19/11/2026,Fee deposit,FT-1,,10.00,110.00\n";
 
     BankStatements::import(BankStatements::upload($newest));
+    // Stored in time order: the twin after which 80 stood is line 2, the one after which 50 stood is line 3.
+    $twins = BankStatementLine::query()->where('description', 'ATM fee')->orderBy('line_no')->get();
+    expect($twins->map(fn (BankStatementLine $l): array => [$l->line_no, $l->balance_amount?->chhetrum])->all())->toBe([[2, 8000], [3, 5000]]);
     $again = BankStatements::import(BankStatements::upload($oldest));
     assert($again instanceof BankStatement);
     expect($again->new_line_count)->toBe(0)
@@ -830,4 +833,43 @@ it('takes the tick only for the file and the count it was given for (F2 fix roun
 
     BankStatements::import(BankStatements::fixture('overlap.csv'), overlapConfirmed: new OverlapConfirmation($preview['sha256'], 1));
     expect(BankStatement::query()->count())->toBe(2);
+});
+
+it('reads a description formula with a long text result, and names a number cell that is too long (F2 fix round 3, I-C)', function (): void {
+    Banking::books();
+    BankStatements::format();
+    $long = 'Transfer from '.str_repeat('Thimphu Branch ', 12);
+    $path = siWorkbook([['02/11/2026', '=A1&"x"', 'FT-1', null, 50, 150]]);
+    XlsxFormulas::cacheResults($path, [$long]);
+    BankStatements::import(BankStatements::upload((string) file_get_contents($path), 's.xlsx'));
+    expect(BankStatementLine::query()->sole()->description)->toBe(trim($long));
+
+    $number = siWorkbook([['03/11/2026', 'Fee deposit', 'FT-2', null, 50, 150]]);
+    siRewrite($number, '<v>50</v>', '<v>'.str_repeat('5', 70).'</v>');
+    expect(siRefusal(fn () => BankStatements::import(BankStatements::upload((string) file_get_contents($number), 't.xlsx')))[1])
+        ->toBe('The file cannot be imported. Row 4: The number in column E is longer than any amount.');
+    @unlink($path);
+    @unlink($number);
+});
+
+it('refuses a statement whose dates run one way and whose running balances add up only the other way (F2 fix round 3, m3)', function (): void {
+    Banking::books();
+    BankStatements::format();
+    // Dated oldest first, but each printed balance follows only if the lines are read newest first.
+    $content = "Opening balance,100.00\nClosing balance,130.00\nTxn Date,Description,Reference,Withdrawal,Deposit,Balance\n"
+        ."02/11/2026,Fee deposit,FT-1,,50.00,130.00\n03/11/2026,Service charge,,20.00,,80.00\n";
+
+    expect(siRefusal(fn () => BankStatements::import(BankStatements::upload($content))))
+        ->toBe(['file|banking.statement.order_disagrees', 'The dates run one way and the printed balances add up only the other way. Check the file and the statement format.']);
+});
+
+it('names the row where the detected order stops: newest first, the row reading from the bottom (F2 fix round 3, m4)', function (): void {
+    Banking::books();
+    BankStatements::format();
+    // Newest first (rows 4, 5, 6 are 04, 03, 02 November). Read from the bottom: row 6 (150) follows, row 5 (140)
+    // should be 130. Read oldest first, row 4 would be the first to stop.
+    $content = "Opening balance,100.00\nClosing balance,120.00\nTxn Date,Description,Reference,Withdrawal,Deposit,Balance\n"
+        ."04/11/2026,Service charge,,10.00,,120.00\n03/11/2026,Service charge,,20.00,,140.00\n02/11/2026,Fee deposit,FT-1,,50.00,150.00\n";
+
+    expect(siRefusal(fn () => BankStatements::import(BankStatements::upload($content)))[1])->toContain('row 5');
 });

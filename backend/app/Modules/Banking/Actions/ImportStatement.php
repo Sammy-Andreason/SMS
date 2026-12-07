@@ -85,24 +85,26 @@ final readonly class ImportStatement
     ) {}
 
     /**
-     * @return array{statement: ParsedStatement, sha256: string, agrees: bool, mismatch_row: int|null, new: int, known: int, known_lines: list<bool>, overlap: int, gap: array{from: CarbonImmutable, to: CarbonImmutable}|null, before_switch_over: bool}
+     * @return array{statement: ParsedStatement, sha256: string, agrees: bool, order_disagrees: bool, mismatch_row: int|null, new: int, known: int, known_lines: list<bool>, overlap: int, gap: array{from: CarbonImmutable, to: CarbonImmutable}|null, before_switch_over: bool}
      */
     public function preview(BankAccount $a, UploadedFile $file, ?StatementBalances $balances): array
     {
         $this->current->require();
         AccessContext::require(BankingPermission::STATEMENT);
         ['mime' => $mime, 'sha256' => $sha] = $this->files->checkSheet($file);
-        [$statement, $mismatch] = $this->read($a, self::path($file), $mime, $balances);
+        [$statement, $mismatch, $disagrees] = $this->read($a, self::path($file), $mime, $balances);
         $lines = new ReadLines($statement, $a);
         $agrees = self::balances($statement)->agree($statement->lines);
-        // As handle() refuses: the closing balance first, then the first running balance off.
-        $mismatch = $agrees ? $mismatch : null;
+        // As handle() refuses: the closing balance first, then the order, then the first running balance off.
+        $disagrees = $agrees && $disagrees;
+        $mismatch = $agrees && ! $disagrees ? $mismatch : null;
         $switchOver = $this->books->switchOverDate();
 
         return [
             'statement' => $statement,
             'sha256' => $sha,
-            'agrees' => $agrees && $mismatch === null,
+            'agrees' => $agrees && ! $disagrees && $mismatch === null,
+            'order_disagrees' => $disagrees,
             'mismatch_row' => $mismatch?->row,
             'new' => count($lines->hashes) - count($lines->known),
             'known' => count($lines->known),
@@ -122,8 +124,8 @@ final readonly class ImportStatement
         $this->current->require();
         $userId = AccessContext::require(BankingPermission::STATEMENT)->userId;
         ['mime' => $mime, 'sha256' => $sha] = $this->files->checkSheet($file);
-        [$statement, $mismatch] = $this->read($a, self::path($file), $mime, $balances);
-        self::assertAdds($statement, $mismatch);
+        [$statement, $mismatch, $disagrees] = $this->read($a, self::path($file), $mime, $balances);
+        self::assertAdds($statement, $mismatch, $disagrees);
 
         $done = Transactions::run(function () use ($a, $file, $statement, $sha, $userId, $confirmed): BankStatement|BankStatementImport {
             $bank = $this->details->lockOne($a->ledger_account_id);
@@ -223,11 +225,11 @@ final readonly class ImportStatement
         $path = is_string($path) ? $path : throw new RuntimeException('Could not make a temporary file for the statement.');
         try {
             file_put_contents($path, $this->files->contents($file));
-            [$statement, $mismatch] = $this->read($bank, $path, $file->mime, $import->balances(), true);
+            [$statement, $mismatch, $disagrees] = $this->read($bank, $path, $file->mime, $import->balances(), true);
         } finally {
             @unlink($path);
         }
-        self::assertAdds($statement, $mismatch);
+        self::assertAdds($statement, $mismatch, $disagrees);
         self::refuseImported($bank, $file->sha256);
         $lines = new ReadLines($statement, $bank);
         self::refuseOverlap($lines, $file->sha256, $import->overlap_confirmed_count === null ? null : new OverlapConfirmation($import->file_sha256, $import->overlap_confirmed_count));
@@ -292,10 +294,10 @@ final readonly class ImportStatement
     /**
      * The statement in the file at $path as $a's format reads it, with $balances when the format reads none, its lines
      * in time order (StatementOrder: a file listed newest first is turned round), and the first line whose running
-     * balance does not follow, if any. A refusal of the reader is shown on the file field in words, with its row; $raw
+     * balance does not follow, if any, and whether the dates and the balances disagree on the order. A refusal of the reader is shown on the file field in words, with its row; $raw
      * keeps it a StatementRefused (the job reports it by row).
      *
-     * @return array{ParsedStatement, ParsedLine|null}
+     * @return array{ParsedStatement, ParsedLine|null, bool}
      */
     private function read(BankAccount $a, string $path, string $mime, ?StatementBalances $balances, bool $raw = false): array
     {
@@ -317,10 +319,13 @@ final readonly class ImportStatement
         return $statement->balances ?? throw new LogicException('A statement is read with its balances.');
     }
 
-    private static function assertAdds(ParsedStatement $statement, ?ParsedLine $mismatch): void
+    private static function assertAdds(ParsedStatement $statement, ?ParsedLine $mismatch, bool $disagrees): void
     {
         if (! self::balances($statement)->agree($statement->lines)) {
             throw new FieldError('file', 'banking.statement.balance_mismatch');
+        }
+        if ($disagrees) {
+            throw new FieldError('file', 'banking.statement.order_disagrees');
         }
         if ($mismatch !== null) {
             throw new FieldError('file', 'banking.statement.balance_mismatch_at', ['row' => (string) $mismatch->row]);

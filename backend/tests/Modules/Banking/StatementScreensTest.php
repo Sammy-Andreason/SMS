@@ -310,3 +310,26 @@ it('imports only what was checked, and forgets the tick when the file changes (F
         ->assertSet('overlapConfirmed', false)
         ->assertSet('checked', false);
 });
+
+it('clears the tick and shows the new count when more lines came to overlap after the check (F2 fix round 3, m5)', function (): void {
+    Banking::books();
+    BankStatements::format(['reference' => '']);
+    BankStatements::import(BankStatements::fixture('plain.csv'));
+    BankStatements::format();
+    $bank = BankStatements::bank();
+
+    $page = Livewire::withQueryParams(['account' => $bank->id])->test(Import::class)
+        ->set('file', BankStatements::fixture('overlap.csv'))->call('check')
+        ->assertSet('checkedOverlap', 1)->set('overlapConfirmed', true);
+    // Meanwhile a statement covering 15 and 18 November comes in: the two new lines of overlap.csv now overlap too.
+    BankStatements::format(BankStatements::plainFormat());
+    BankStatements::import(BankStatements::upload(BankStatements::csv([['14/11/2026', 'Service charge', '', '5.00', ''], ['19/11/2026', 'Service charge', '', '5.00', '']])), BankStatements::balances(100, 90));
+    BankStatements::format();
+
+    $page->call('importStatement')
+        ->assertSet('overlapConfirmed', false)
+        ->assertSet('checkedOverlap', 3)
+        ->assertSee(__('banking.statement.overlap_changed', ['count' => '3']));
+    $page->assertHasErrors('overlapConfirmed');
+    expect(BankStatement::query()->count())->toBe(2);
+});

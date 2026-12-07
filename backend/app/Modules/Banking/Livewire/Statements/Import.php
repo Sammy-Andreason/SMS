@@ -129,9 +129,13 @@ class Import extends Component
         }, fields: self::FIELDS);
 
         if ($this->refusedKey === 'banking.statement.overlap_unconfirmed') {
-            // Shown at the tick it asks for, not on the file.
-            $this->resetErrorBag();
-            $this->addError('overlapConfirmed', (string) $this->refusedMessage);
+            // The count changed since the check (or nothing was ticked): the tick is cleared, the preview made again
+            // with the new count, and the person asked at the tick to look and tick again knowingly.
+            $message = (string) $this->refusedMessage;
+            $ticked = $this->overlapConfirmed;
+            $this->overlapConfirmed = false;
+            $this->check();
+            $this->addError('overlapConfirmed', $ticked ? (string) __('banking.statement.overlap_changed', ['count' => (string) $this->checkedOverlap]) : $message);
         }
         if ($done !== null) {
             // Stored now; the Action has deleted Livewire's temporary copy.
@@ -202,6 +206,7 @@ class Import extends Component
             'closing' => $balances === null ? '' : $balances->closingSign->shown($balances->closing),
             'agrees' => $preview['agrees'],
             'mismatchRow' => $preview['mismatch_row'],
+            'orderDisagrees' => $preview['order_disagrees'],
             'new' => $preview['new'],
             'known' => $preview['known'],
             'overlap' => $preview['overlap'],

@@ -83,6 +83,7 @@ final readonly class MappedParser implements StatementParser
     {
         return match ($refused->reason) {
             SheetRefused::FORMULA_UNSAVED => new StatementRefused($refused->row(), 'banking.statement.formula_unsaved', ['column' => $refused->column()]),
+            SheetRefused::NUMBER_TOO_LONG => new StatementRefused($refused->row(), 'banking.statement.number_too_long', ['column' => $refused->column()]),
             SheetRefused::TOO_LARGE => new StatementRefused(0, 'banking.statement.too_large'),
             default => new StatementRefused(0, 'banking.statement.unreadable'),
         };

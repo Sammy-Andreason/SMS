@@ -36,6 +36,8 @@
             </dl>
             @if ($preview['agrees'])
                 <p class="ui-note ui-note-good m-0" role="status">{{ __('banking.statement.agrees') }}</p>
+            @elseif ($preview['orderDisagrees'])
+                <p class="ui-note ui-note-bad m-0" role="alert">{{ __('banking.statement.order_disagrees') }}</p>
             @elseif ($preview['mismatchRow'] !== null)
                 <p class="ui-note ui-note-bad m-0" role="alert">{{ __('banking.statement.balance_mismatch_at', ['row' => $preview['mismatchRow']]) }}</p>
             @else
