@@ -16,6 +16,7 @@ use App\Modules\Banking\StatementImportStatus;
 use App\Platform\Authorization\Role;
 use App\Platform\Files\FileStore;
 use App\Platform\Files\Models\StoredFile;
+use App\Platform\Money\Money;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
@@ -356,4 +357,22 @@ it('fills the period from the lines on Check, keeps an end moved to the month en
 
     // Another file: its period is read from its own lines again.
     $page->set('periodTo', '2026-11-28')->set('file', BankStatements::fixture('plain.xlsx'))->assertSet('periodTo', '')->assertSet('periodFrom', '');
+});
+
+it('shows on the preview when the opening balance does not follow from the statements already imported (review minor 3)', function (): void {
+    Banking::books();
+    BankStatements::format();
+    BankStatements::import(BankStatements::fixture('plain.csv'));
+
+    // plain.csv closes at 11,200 on 12 Nov; plain.xlsx opens at 11,200 on 20 Nov: it follows.
+    Livewire::withQueryParams(['account' => BankStatements::bank()->id])->test(Import::class)
+        ->set('file', BankStatements::fixture('plain.xlsx'))->call('check')
+        ->assertSet('checked', true)
+        ->assertDontSee('is not what the statements already imported give');
+
+    BankStatements::format(BankStatements::plainFormat());
+    Livewire::withQueryParams(['account' => BankStatements::bank()->id])->test(Import::class)
+        ->set('file', BankStatements::upload(BankStatements::csv([['20/11/2026', 'Fee deposit', 'FT-9', '', '100.00']])))
+        ->set('openingAmount', '11000.00')->set('closingAmount', '11100.00')->call('check')
+        ->assertSee(__('banking.statement.opening_differs', ['opening' => BalanceSign::Credit->shown(Money::ngultrum(11_000)), 'expected' => BalanceSign::Credit->shown(Money::ngultrum(11_200))]));
 });

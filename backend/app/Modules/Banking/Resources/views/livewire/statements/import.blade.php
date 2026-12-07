@@ -3,7 +3,8 @@
     is not saved yet), the file, the two balances when its format reads none ($needsBalances, $signs), the statement's
     period (empty for the first and last line dates; Check fills it in), Check, and once
     checked the $preview (period, balances and whether they add up, n new and m already imported, new lines inside a
-    period already imported with the tick that confirms them, a gap after the last statement, a start before the
+    period already imported with the tick that confirms them, a gap after the last statement, an opening balance that
+    does not follow from the statements already imported, a start before the
     switch-over date, the first lines each new or already imported) with Import (refused on the page without a Check first).
 --}}
 <x-ui::form-page :eyebrow="__('banking.eyebrow')" :title="__('banking.statement.import_title')" :back-url="$backUrl" :back-label="__('banking.statements.back')">
@@ -55,6 +56,9 @@
                     <p class="m-0">{{ trans_choice('banking.statement.overlap_warning', $preview['overlap'], ['count' => $preview['overlap']]) }}</p>
                     <x-ui::field.toggle name="overlapConfirmed" :label="__('banking.statement.overlap_confirm')" />
                 </div>
+            @endif
+            @if ($preview['openingDiffers'] !== null)
+                <p class="ui-note ui-note-warn m-0">{{ __('banking.statement.opening_differs', ['opening' => $preview['opening'], 'expected' => $preview['openingDiffers']]) }}</p>
             @endif
             @if ($preview['beforeSwitchOver'])
                 <p class="ui-note ui-note-warn m-0">{{ __('banking.statement.before_switch_over') }}</p>

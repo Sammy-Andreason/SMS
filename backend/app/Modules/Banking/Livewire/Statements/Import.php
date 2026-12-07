@@ -242,6 +242,7 @@ class Import extends Component
             'overlap' => $preview['overlap'],
             'gap' => $preview['gap'] === null ? null : ReportDates::rangeText($preview['gap']['from'], $preview['gap']['to'], 'banking.statement.period'),
             'beforeSwitchOver' => $preview['before_switch_over'],
+            'openingDiffers' => $preview['opening_differs'] === null ? null : BalanceSign::of($preview['opening_differs'])->shown($preview['opening_differs']->abs()),
             'count' => count($statement->lines),
             'rows' => $rows,
         ];

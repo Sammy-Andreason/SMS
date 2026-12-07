@@ -3145,6 +3145,7 @@
     "banking.statement.balance_mismatch": "The balances do not add up: the opening balance, plus money in, less money out, is not the closing balance. Check the file and the balances.",
     "banking.statement.counts": ":new new lines, :known already imported.",
     "banking.statement.gap": "No statement was imported for :period. Lines on those days may be missing.",
+    "banking.statement.opening_differs": "The opening balance, :opening, is not what the statements already imported give for the day before its first line, :expected. A line may be missing or doubled, or a balance mistyped.",
     "banking.statement.before_switch_over": "This statement starts before the books were started here. Its lines before that date are outside the books: they are shown apart and never matched.",
     "banking.statement.more_lines": "Showing the first :shown of :count lines.",
     "banking.statement.imported": "Statement imported: :new new lines, :known already imported.",

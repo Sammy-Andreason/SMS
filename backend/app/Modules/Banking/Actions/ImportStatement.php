@@ -17,6 +17,7 @@ use App\Modules\Banking\Parsers\ParserRegistry;
 use App\Modules\Banking\Parsers\StatementBalances;
 use App\Modules\Banking\Parsers\StatementOrder;
 use App\Modules\Banking\Parsers\StatementRefused;
+use App\Modules\Banking\Queries\ReconciliationReads;
 use App\Modules\Banking\Queries\StatementLines;
 use App\Modules\Banking\StatementImportStatus;
 use App\Modules\Banking\Support\OverlapConfirmation;
@@ -31,6 +32,7 @@ use App\Platform\Files\FileStore;
 use App\Platform\Files\Models\StoredFile;
 use App\Platform\Http\FieldError;
 use App\Platform\Identity\Models\User;
+use App\Platform\Money\Money;
 use App\Platform\Support\ReferenceKey;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
@@ -56,9 +58,10 @@ use RuntimeException;
  * preview() writes nothing: the statement as read, whether it adds up, which lines are new and which were already
  * imported (by their hash, Calculation\LineHash), how many new lines are dated inside a period an earlier statement of
  * the account already covers (`overlap`: lines that look new because the format or the bank's text changed would come
- * in twice, review I2), the gap after the account's last statement, and whether it starts before the books'
- * switch-over date (allowed: those lines never match). handle() reads the upload again (a preview is for the eye only);
- * then, under the bank's details row FOR UPDATE (EnsureBankAccounts::lockOne(), step 5, so two imports of one account
+ * in twice, review I2), the gap after the account's last statement, whether it starts before the books' switch-over
+ * date (allowed: those lines are outside the books, LinesInBooks), and an opening balance that is not what the
+ * statements already imported give for the day before (`opening_differs`, review minor 3). handle() reads the upload
+ * again (a preview is for the eye only); then, under the bank's details row FOR UPDATE (EnsureBankAccounts::lockOne(), step 5, so two imports of one account
  * run one after the other): the same file already imported or waiting (`file|banking.statement.duplicate_file`), new
  * lines inside an imported period without the form's tick (`file|banking.statement.overlap_unconfirmed`); stores the
  * file (FileStore::putSheet) and imports a statement of at most IN_REQUEST_MAX lines at once, or records a larger one,
@@ -90,10 +93,11 @@ final readonly class ImportStatement
         private AuditWriter $audit,
         private SchoolAccess $access,
         private SchoolClock $clock,
+        private ReconciliationReads $reconciliation,
     ) {}
 
     /**
-     * @return array{statement: ParsedStatement, sha256: string, agrees: bool, order_disagrees: bool, mismatch_row: int|null, new: int, known: int, known_lines: list<bool>, overlap: int, gap: array{from: CarbonImmutable, to: CarbonImmutable}|null, before_switch_over: bool}
+     * @return array{statement: ParsedStatement, sha256: string, agrees: bool, order_disagrees: bool, mismatch_row: int|null, new: int, known: int, known_lines: list<bool>, overlap: int, gap: array{from: CarbonImmutable, to: CarbonImmutable}|null, before_switch_over: bool, opening_differs: Money|null}
      */
     public function preview(BankAccount $a, UploadedFile $file, ?StatementBalances $balances, ?StatementPeriod $period = null): array
     {
@@ -122,6 +126,7 @@ final readonly class ImportStatement
             'overlap' => $lines->overlap(),
             'gap' => self::gap($a, $statement),
             'before_switch_over' => $switchOver !== null && $firstLine->lessThan($switchOver),
+            'opening_differs' => $this->openingDiffers($a, $statement, $firstLine),
         ];
     }
 
@@ -388,6 +393,20 @@ final readonly class ImportStatement
         $after = CarbonImmutable::parse($last)->addDay();
 
         return $statement->from->greaterThan($after) ? ['from' => $after, 'to' => $statement->from->subDay()] : null;
+    }
+
+    /**
+     * What the statements already imported for $a give as the balance at the end of the day before $firstLine (signed),
+     * when $statement's opening balance is not that (review minor 3: a dropped twin, a missing day or a mistyped balance
+     * shows here, at import, not weeks later as a difference); null when they agree or nothing was imported by then.
+     * A warning on the preview only, never a refusal.
+     */
+    private function openingDiffers(BankAccount $a, ParsedStatement $statement, CarbonImmutable $firstLine): ?Money
+    {
+        $expected = $this->reconciliation->statementBalance($a, $firstLine->subDay());
+        $balances = self::balances($statement);
+
+        return $expected === null || $expected->equals($balances->openingSign->signed($balances->opening)) ? null : $expected;
     }
 
     /** The upload's path on disk. */

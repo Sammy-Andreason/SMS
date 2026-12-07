@@ -873,3 +873,22 @@ it('names the row where the detected order stops: newest first, the row reading 
 
     expect(siRefusal(fn () => BankStatements::import(BankStatements::upload($content)))[1])->toContain('row 5');
 });
+
+it('warns on the preview when the opening balance is not what the statements already imported give for the day before (review minor 3)', function (): void {
+    Banking::books();
+    BankStatements::format(BankStatements::plainFormat());
+    $preview = fn (int $opening, int $closing) => app(ImportStatement::class)->preview(BankStatements::bank(), BankStatements::upload(BankStatements::csv([['10/11/2026', 'Fee deposit', 'FT-2', '', '50.00']])), BankStatements::balances($opening, $closing));
+
+    // Nothing imported before: nothing to compare.
+    expect($preview(90, 140)['opening_differs'])->toBeNull();
+
+    // 3 Nov: 100 in from nothing; the lines held give 100 on 9 Nov.
+    BankStatements::import(BankStatements::upload(BankStatements::csv([['03/11/2026', 'Fee deposit', 'FT-1', '', '100.00']])), BankStatements::balances(0, 100));
+    expect($preview(100, 150)['opening_differs'])->toBeNull();
+    $differs = $preview(90, 140)['opening_differs'];
+    expect($differs)->not->toBeNull()
+        ->and($differs?->equals(Money::ngultrum(100)))->toBeTrue();
+
+    // Only a warning: the statement still imports.
+    expect(BankStatements::import(BankStatements::upload(BankStatements::csv([['10/11/2026', 'Fee deposit', 'FT-2', '', '50.00']])), BankStatements::balances(90, 140)))->toBeInstanceOf(BankStatement::class);
+});
