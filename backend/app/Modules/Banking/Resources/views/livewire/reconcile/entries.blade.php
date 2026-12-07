@@ -29,7 +29,7 @@
                         @if ($mayReconcile)
                             <td>
                                 @if ($row['pickable'])
-                                    <input type="checkbox" class="size-4 accent-accent" aria-label="{{ __('banking.reconcile.pick_entry', ['journal' => $row['journal']]) }}" wire:model.live="entryPicks.{{ $row['id'] }}">
+                                    <input type="checkbox" class="size-4 accent-accent" aria-label="{{ __('banking.reconcile.pick_entry', ['journal' => $row['journal']]) }}" wire:model="entryPicks.{{ $row['id'] }}" x-on:change="$wire.pickTotals().then(totals => $dispatch('reconcile-picked', totals))">
                                 @endif
                             </td>
                         @endif

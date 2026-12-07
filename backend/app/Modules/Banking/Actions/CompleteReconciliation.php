@@ -55,17 +55,19 @@ final readonly class CompleteReconciliation
         return Transactions::run(function () use ($account, $day, $userId): BankReconciliation {
             $bank = $this->details->lockOne($account->ledger_account_id);
             $statement = $this->reads->endingOn($bank, $day) ?? throw new FieldError('as_of', 'banking.reconcile.no_statement');
+            // The stale matches up to the day, read once for the three questions that ask them (phase F cleanup 2).
+            $stale = $this->matches->staleMatches($bank, $day);
             $standing = $this->reads->standing($bank, $day);
-            if ($standing !== null && ! $this->matches->inDoubt($standing)) {
+            if ($standing !== null && ! $this->matches->inDoubt($standing, $stale)) {
                 throw new FieldError('form', 'banking.reconcile.already_completed');
             }
             if ($this->reads->anyUnmatched($bank, $day)) {
                 throw new FieldError('form', 'banking.reconcile.unmatched');
             }
-            if ($this->reads->anyProposed($bank, $day) || $this->matches->staleMatches($bank, $day) !== []) {
+            if ($this->reads->anyProposed($bank, $day) || $stale !== []) {
                 throw new FieldError('form', 'banking.reconcile.unsettled');
             }
-            $figures = $this->reads->figures($bank, $day, $statement->closing_sign->signed($statement->closing_balance_amount));
+            $figures = $this->reads->figures($bank, $day, $statement->closing_sign->signed($statement->closing_balance_amount), $this->reads->items($bank, $day, $stale));
             if (! $figures['difference']->isZero()) {
                 throw new FieldError('form', 'banking.reconcile.difference');
             }

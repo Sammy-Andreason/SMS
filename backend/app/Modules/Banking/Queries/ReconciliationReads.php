@@ -49,13 +49,30 @@ final readonly class ReconciliationReads
 
     /**
      * As of $asOf: the books' entries on $bank not yet cleared (each with what is not), in posting order, and the
-     * statement lines dated up to the day not yet in the books (each with what is left), earliest first.
+     * statement lines dated up to the day not yet in the books (each with what is left), earliest first. $stale is the
+     * bank's stale matches up to the day (MatchReads::staleMatches($bank, $asOf)) and $uncleared the entries, each read
+     * here unless given (a caller that has read them for something else passes them: phase F cleanup 2).
      *
+     * @param  list<BankMatch>|null  $stale
+     * @param  list<Uncleared>|null  $uncleared
      * @return array{uncleared: list<Uncleared>, unmatched: list<Unmatched>}
      */
-    public function items(BankAccount $bank, CarbonImmutable $asOf): array
+    public function items(BankAccount $bank, CarbonImmutable $asOf, ?array $stale = null, ?array $uncleared = null): array
     {
-        return ['uncleared' => $this->uncleared($bank, $asOf), 'unmatched' => $this->unmatched($bank, $asOf)];
+        return ['uncleared' => $uncleared ?? $this->uncleared($bank, $asOf)['as_of'], 'unmatched' => $this->unmatched($bank, $asOf, $stale)];
+    }
+
+    /**
+     * In one walk of the books (MatchReads::moneyLinesUpTo()): the entries on $bank dated up to $asOf not yet cleared as
+     * of the day (items()), and those not wholly cleared now, whatever day their matches' lines are of
+     * (MatchReads::unclearedLines(), what the Reconcile screen lists to match). The two differ only in the as-of rule
+     * (F4-1), so the screen asks both of one walk (phase F cleanup 2).
+     *
+     * @return array{as_of: list<Uncleared>, now: list<Uncleared>}
+     */
+    public function unclearedNowAndAsOf(BankAccount $bank, CarbonImmutable $asOf): array
+    {
+        return $this->uncleared($bank, $asOf, now: true);
     }
 
     /**
@@ -182,14 +199,19 @@ final readonly class ReconciliationReads
 
     /**
      * The books' entries on $bank dated up to $asOf not yet cleared as of the day, in posting order, a window of the
-     * books at a time (MatchReads::moneyLinesUpTo()).
+     * books at a time (MatchReads::moneyLinesUpTo()); and, when $now, of each window those not wholly cleared now too
+     * (MatchReads::unclearedOf()).
      *
-     * @return list<Uncleared>
+     * @return array{as_of: list<Uncleared>, now: list<Uncleared>}
      */
-    private function uncleared(BankAccount $bank, CarbonImmutable $asOf): array
+    private function uncleared(BankAccount $bank, CarbonImmutable $asOf, bool $now = false): array
     {
         $open = [];
+        $openNow = [];
         foreach ($this->reads->moneyLinesUpTo($bank, $asOf) as $window) {
+            if ($now) {
+                $openNow = [...$openNow, ...$this->reads->unclearedOf($window)];
+            }
             $lines = [];
             foreach ($window as $line) {
                 if (! $line->opening) {
@@ -211,22 +233,24 @@ final readonly class ReconciliationReads
             }
         }
 
-        return $open;
+        return ['as_of' => $open, 'now' => $openNow];
     }
 
     /**
      * The statement lines of $bank in the books (LinesInBooks) dated up to $asOf not wholly matched as of the day,
      * earliest first. In the
      * database: what confirmed, unvoided matches leave of each line; then what does not count of those matches as of
-     * the day is given back to its line: a stale match, and a match to an entry dated after the day.
+     * the day is given back to its line: a stale match ($stale, as items() takes it), and a match to an entry dated after
+     * the day.
      *
+     * @param  list<BankMatch>|null  $stale
      * @return list<Unmatched>
      */
-    private function unmatched(BankAccount $bank, CarbonImmutable $asOf): array
+    private function unmatched(BankAccount $bank, CarbonImmutable $asOf, ?array $stale): array
     {
         $day = $asOf->toDateString();
         $notCounted = [];
-        foreach ($this->reads->staleMatches($bank, $asOf) as $match) {
+        foreach ($stale ?? $this->reads->staleMatches($bank, $asOf) as $match) {
             if ($match->status === MatchStatus::Confirmed) {
                 $notCounted[$match->id] = $match;
             }

@@ -130,13 +130,21 @@ it('links many documents at once, with the same reads for three as for one (wave
         'fees.charge '.$charge->id => $links->for('fees.charge', $charge->id),
     ]);
 
-    $reads = function (array $sources) use ($links): int {
-        DB::flushQueryLog();
-        DB::enableQueryLog();
-        $links->forMany($sources);
-        DB::disableQueryLog();
-
-        return count(DB::getQueryLog());
-    };
-    expect($reads(array_map(fn ($payment): array => ['fees.payment', $payment->id], $payments)))->toBe($reads([['fees.payment', $payments[0]->id]]));
+    expect(sourceLinkReads($links, array_map(fn ($payment): array => ['fees.payment', $payment->id], $payments)))
+        ->toBe(sourceLinkReads($links, [['fees.payment', $payments[0]->id]]));
 });
+
+/**
+ * How many queries SourceLinks::forMany() makes for $sources.
+ *
+ * @param  list<array{string, string}>  $sources
+ */
+function sourceLinkReads(SourceLinks $links, array $sources): int
+{
+    DB::flushQueryLog();
+    DB::enableQueryLog();
+    $links->forMany($sources);
+    DB::disableQueryLog();
+
+    return count(DB::getQueryLog());
+}

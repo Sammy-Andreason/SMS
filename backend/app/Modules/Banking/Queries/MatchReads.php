@@ -202,14 +202,29 @@ final readonly class MatchReads
     {
         $open = [];
         foreach ($this->moneyLinesUpTo($bank, $asOf) as $window) {
-            $lines = array_values(array_filter($window, fn (MoneyLine $line): bool => ! $line->cancelled && ! $line->opening));
-            // None of these is cancelled, so what confirmed matches take of them is what clears them.
-            $cleared = self::sums('journal_line_id', array_map(fn (MoneyLine $line): string => $line->id, $lines), confirmedOnly: true);
-            foreach ($lines as $line) {
-                $uncleared = $line->amount->minusAllowingNegative($cleared[$line->id] ?? Money::zero());
-                if ($uncleared->isPositive()) {
-                    $open[] = ['line' => $line, 'uncleared' => $uncleared];
-                }
+            $open = [...$open, ...$this->unclearedOf($window)];
+        }
+
+        return $open;
+    }
+
+    /**
+     * Of $window (a window of moneyLinesUpTo()), the lines not wholly cleared now, as unclearedLines() lists them: a
+     * walk of the books that reads something else as well asks this of each window (ReconciliationReads).
+     *
+     * @param  list<MoneyLine>  $window
+     * @return list<array{line: MoneyLine, uncleared: Money}>
+     */
+    public function unclearedOf(array $window): array
+    {
+        $lines = array_values(array_filter($window, fn (MoneyLine $line): bool => ! $line->cancelled && ! $line->opening));
+        // None of these is cancelled, so what confirmed matches take of them is what clears them.
+        $cleared = self::sums('journal_line_id', array_map(fn (MoneyLine $line): string => $line->id, $lines), confirmedOnly: true);
+        $open = [];
+        foreach ($lines as $line) {
+            $uncleared = $line->amount->minusAllowingNegative($cleared[$line->id] ?? Money::zero());
+            if ($uncleared->isPositive()) {
+                $open[] = ['line' => $line, 'uncleared' => $uncleared];
             }
         }
 
@@ -257,7 +272,7 @@ final readonly class MatchReads
             ->when($linesUpTo !== null, fn (Builder $query) => $query->whereIn('bank_statement_line_id', BankStatementLine::query()
                 ->select('id')->where('bank_account_id', $bank->id)->where('txn_date', '<=', $linesUpTo?->toDateString())))
             ->chunkById(self::MATCH_CHUNK, function (Collection $chunk) use (&$stale): void {
-                foreach ($this->stale(array_values($chunk->all())) as $match) {
+                foreach ($this->stale(array_values($chunk->all()))['stale'] as $match) {
                     $stale[] = $match;
                 }
             });
@@ -267,10 +282,12 @@ final readonly class MatchReads
 
     /**
      * Of $matches (unvoided ones, already read), those that are stale, as staleMatches() reads them: what a screen that
-     * has loaded a range's matches asks, without reading the bank's whole history (plan F4, the F3b carry).
+     * has loaded a range's matches asks, without reading the bank's whole history (plan F4, the F3b carry). With the
+     * matches' journal lines as read for it (still read as money lines), by id, so the screen reads them once (phase F
+     * cleanup 7).
      *
      * @param  list<BankMatch>  $matches
-     * @return list<BankMatch>
+     * @return array{stale: list<BankMatch>, lines: array<string, MoneyLine>}
      */
     public function staleAmong(array $matches): array
     {
@@ -398,7 +415,7 @@ final readonly class MatchReads
             }
         }
         $stale = [];
-        foreach ($this->stale(array_values(array_filter($matches, fn (BankMatch $match): bool => $match->voided_at === null))) as $match) {
+        foreach ($this->stale(array_values(array_filter($matches, fn (BankMatch $match): bool => $match->voided_at === null)))['stale'] as $match) {
             $stale[$match->bank_statement_line_id] = true;
         }
 
@@ -413,21 +430,21 @@ final readonly class MatchReads
 
     /**
      * Of $matches, those on a journal line now cancelled whose pair is not wholly matched (pairsMatched()), or no
-     * longer read as a money line.
+     * longer read as a money line; with the matches' journal lines as read.
      *
      * @param  list<BankMatch>  $matches
-     * @return list<BankMatch>
+     * @return array{stale: list<BankMatch>, lines: array<string, MoneyLine>}
      */
     private function stale(array $matches): array
     {
         if ($matches === []) {
-            return [];
+            return ['stale' => [], 'lines' => []];
         }
-        $lines = $this->moneyLines->byIds(array_map(fn (BankMatch $match): string => $match->journal_line_id, $matches));
+        $lines = $this->moneyLines->byIds(array_values(array_unique(array_map(fn (BankMatch $match): string => $match->journal_line_id, $matches))));
         $pairs = $this->pairsMatched($lines);
 
-        return array_values(array_filter($matches, fn (BankMatch $match): bool => ! isset($lines[$match->journal_line_id])
-            || ($lines[$match->journal_line_id]->cancelled && ! isset($pairs[$match->journal_line_id]))));
+        return ['stale' => array_values(array_filter($matches, fn (BankMatch $match): bool => ! isset($lines[$match->journal_line_id])
+            || ($lines[$match->journal_line_id]->cancelled && ! isset($pairs[$match->journal_line_id])))), 'lines' => $lines];
     }
 
     /**

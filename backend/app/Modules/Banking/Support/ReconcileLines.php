@@ -36,9 +36,9 @@ use Illuminate\Support\Str;
  * Two different amounts (MatchReads): an entry is cleared by confirmed matches only, but what it can still be matched
  * for is its amount less every unvoided match (proposals too), as MatchByHand counts it; the screen offers the second.
  *
- * @phpstan-type MatchRow array{id: string, entry: string, amount: string, proposed: bool, stale: bool, link: array{url: string, label: string}|null}
+ * @phpstan-type MatchRow array{id: string, entry: string, amount: string, proposed: bool, stale: bool, waiting: bool, link: array{url: string, label: string}|null}
  * @phpstan-type LineRow array{id: string, date: string, description: string, reference: string, in: string, out: string, remaining: string, matches: list<MatchRow>, creates: list<array{url: string, label: string}>, aside: array{id: string, note: string}|null, mayAside: bool}
- * @phpstan-type EntryRow array{id: string, date: string, journal: string, description: string, in: string, out: string, uncleared: string, available: string, pickable: bool, link: array{url: string, label: string}|null}
+ * @phpstan-type EntryRow array{id: string, date: string, journal: string, description: string, in: string, out: string, uncleared: string, available: string, pickable: bool, inPlay: bool, link: array{url: string, label: string}|null}
  */
 final readonly class ReconcileLines
 {
@@ -75,12 +75,14 @@ final readonly class ReconcileLines
             }
         }
         $stale = [];
-        // Only the range's matches are asked about, never the bank's whole history (plan F4).
-        foreach ($this->reads->staleAmong(array_merge([], ...array_values($matches))) as $match) {
+        // Only the range's matches are asked about, never the bank's whole history (plan F4); their entries as that read
+        // them (phase F cleanup 7).
+        ['stale' => $staleMatches, 'lines' => $entries] = $this->reads->staleAmong(array_merge([], ...array_values($matches)));
+        foreach ($staleMatches as $match) {
             $stale[$match->id] = true;
         }
-        $entries = $this->moneyLines->byIds(array_values(array_unique(array_map(fn (BankMatch $match): string => $match->journal_line_id, array_merge([], ...array_values($matches))))));
         $links = $this->links($entries);
+        $waiting = $this->waitingForPair($staleMatches, $entries);
 
         $asides = $this->inBooks->setAsideOf(array_values(array_map(fn (BankStatementLine $line): string => $line->id, $lines)));
         $switchOver = $this->inBooks->switchOver();
@@ -104,7 +106,7 @@ final readonly class ReconcileLines
                 'in' => $line->money_in_amount->isZero() ? '' : $line->money_in_amount->format(),
                 'out' => $line->money_out_amount->isZero() ? '' : $line->money_out_amount->format(),
                 'remaining' => $remaining->format(),
-                'matches' => array_map(fn (BankMatch $match): array => self::matchRow($match, $entries[$match->journal_line_id] ?? null, isset($stale[$match->id]), $links), $on),
+                'matches' => array_map(fn (BankMatch $match): array => self::matchRow($match, $entries[$match->journal_line_id] ?? null, isset($stale[$match->id]), isset($waiting[$match->id]), $links), $on),
                 'creates' => $group === 'unmatched' && $mayReconcile ? $this->creates($bank, $line, $remaining) : [],
                 'aside' => isset($asides[$line->id]) ? ['id' => $asides[$line->id]->id, 'note' => self::asideNote($asides[$line->id])] : null,
                 'mayAside' => $group === 'unmatched' && $mayReconcile && $on === [],
@@ -112,6 +114,36 @@ final readonly class ReconcileLines
         }
 
         return $groups;
+    }
+
+    /**
+     * Of $stale (stale matches, with their entries $entries), those whose entry's pair still has something to match
+     * (F3b review M7): the match may be the right half of a bounced cheque, waiting for the other half to be matched,
+     * not one to undo. As a set of match ids.
+     *
+     * @param  list<BankMatch>  $stale
+     * @param  array<string, MoneyLine>  $entries
+     * @return array<string, true>
+     */
+    private function waitingForPair(array $stale, array $entries): array
+    {
+        $partners = [];
+        foreach ($stale as $match) {
+            $entry = $entries[$match->journal_line_id] ?? null;
+            if ($entry?->partnerId !== null) {
+                $partners[$match->id] = $entry;
+            }
+        }
+        $taken = $this->reads->takenAmount(array_values(array_unique(array_map(fn (MoneyLine $entry): string => (string) $entry->partnerId, $partners))));
+        $waiting = [];
+        foreach ($partners as $matchId => $entry) {
+            // A partner is its line's mirror, of the same amount.
+            if ($entry->amount->minusAllowingNegative($taken[(string) $entry->partnerId] ?? Money::zero())->isPositive()) {
+                $waiting[$matchId] = true;
+            }
+        }
+
+        return $waiting;
     }
 
     /** Who set a line aside, when, and why, as the screen says it. */
@@ -125,17 +157,20 @@ final readonly class ReconcileLines
     }
 
     /**
-     * The books' side for $bank: every entry dated up to $to not wholly cleared (`voided` false), and apart the voided
-     * entries dated $from to $to that their pair does not clear (`voided` true: a bounced cheque's deposit and bounce
-     * are matched to those), each with what it can still be matched for.
+     * The books' side for $bank: every entry dated up to $to not wholly cleared (`entries`; $uncleared, as
+     * MatchReads::unclearedLines($bank, $to) reads them, when a caller has read them already), and apart the voided
+     * entries dated $from to $to that their pair does not clear (`voided`: a bounced cheque's deposit and bounce are
+     * matched to those), each with what it can still be matched for. A voided entry is `inPlay` when it or its pair
+     * has a match standing; the screen folds the others away (F3b review M4: most voids never reached the bank).
      *
+     * @param  list<array{line: MoneyLine, uncleared: Money}>|null  $uncleared
      * @return array{entries: list<EntryRow>, voided: list<EntryRow>}
      */
-    public function entries(BankAccount $bank, CarbonImmutable $from, CarbonImmutable $to): array
+    public function entries(BankAccount $bank, CarbonImmutable $from, CarbonImmutable $to, ?array $uncleared = null): array
     {
         $open = [];
-        foreach ($this->reads->unclearedLines($bank, $to) as ['line' => $line, 'uncleared' => $uncleared]) {
-            $open[] = [$line, $uncleared];
+        foreach ($uncleared ?? $this->reads->unclearedLines($bank, $to) as ['line' => $line, 'uncleared' => $left]) {
+            $open[] = [$line, $left];
         }
         $cancelled = array_values(array_filter($this->moneyLines->on($bank->ledger_account_id, $from, $to), fn (MoneyLine $line): bool => $line->cancelled && ! $line->opening));
         $cleared = $this->reads->clearedAmount(array_map(fn (MoneyLine $line): string => $line->id, $cancelled));
@@ -147,7 +182,10 @@ final readonly class ReconcileLines
             }
         }
 
-        $taken = $this->reads->takenAmount(array_map(fn (array $pair): string => $pair[0]->id, [...$open, ...$voided]));
+        $taken = $this->reads->takenAmount(array_values(array_unique([
+            ...array_map(fn (array $pair): string => $pair[0]->id, [...$open, ...$voided]),
+            ...array_map(fn (array $pair): string => (string) $pair[0]->partnerId, array_filter($voided, fn (array $pair): bool => $pair[0]->partnerId !== null)),
+        ])));
         $links = $this->links(array_map(fn (array $pair): MoneyLine => $pair[0], [...$open, ...$voided]));
 
         return [
@@ -189,6 +227,7 @@ final readonly class ReconcileLines
             'uncleared' => $uncleared->format(),
             'available' => $available->isPositive() ? $available->format() : Money::zero()->format(),
             'pickable' => $available->isPositive(),
+            'inPlay' => isset($taken[$line->id]) || ($line->partnerId !== null && isset($taken[$line->partnerId])),
             'link' => $links[SourceLinks::key($line->sourceType, $line->sourceId)] ?? null,
         ];
     }
@@ -283,12 +322,13 @@ final readonly class ReconcileLines
 
     /**
      * A match as the screen lists it under its line: the entry (journal number, day, what it says), the amount, whether
-     * it is a proposal or stale, and the entry's source link (from $links, links()).
+     * it is a proposal or stale (and, stale, whether it waits for its entry's pair to be matched: waitingForPair()), and
+     * the entry's source link (from $links, links()).
      *
      * @param  array<string, array{url: string, label: string}>  $links
      * @return MatchRow
      */
-    private static function matchRow(BankMatch $match, ?MoneyLine $entry, bool $stale, array $links): array
+    private static function matchRow(BankMatch $match, ?MoneyLine $entry, bool $stale, bool $waiting, array $links): array
     {
         return [
             'id' => $match->id,
@@ -296,6 +336,7 @@ final readonly class ReconcileLines
             'amount' => $match->amount->format(),
             'proposed' => $match->status === MatchStatus::Proposed,
             'stale' => $stale,
+            'waiting' => $waiting,
             'link' => $entry === null ? null : $links[SourceLinks::key($entry->sourceType, $entry->sourceId)] ?? null,
         ];
     }

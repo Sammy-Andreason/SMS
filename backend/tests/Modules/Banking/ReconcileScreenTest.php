@@ -25,6 +25,7 @@ use App\Platform\Identity\Models\User;
 use App\Platform\Settings\Actions\SwitchModule;
 use App\Platform\Tenancy\Models\School;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Livewire\Component;
 use Livewire\Features\SupportTesting\Testable;
@@ -34,6 +35,8 @@ use Tests\Support\BankMatches;
 use Tests\Support\BankStatements;
 use Tests\Support\FeePayments;
 use Tests\Support\LedgerChart;
+use Tests\Support\MoneyLinesSpy;
+use Tests\Support\ScreenPermissions;
 
 /*
  * The Reconcile screen (design 3.10, 7.2; plan F3b, M3, M4): for a bank and a date range, the statement lines on the
@@ -361,7 +364,7 @@ it('support can see the screen but not match', function (): void {
         ->assertDontSee(__('banking.reconcile.confirm'))
         ->assertDontSee(__('banking.reconcile.not_this'))
         ->assertDontSee(__('banking.reconcile.create_charge'))
-        ->assertDontSeeHtml('wire:model.live="statementPicks');
+        ->assertDontSeeHtml('wire:model="statementPicks');
     expect(reconcileSection($screen, 'proposed'))->toBe([$line->id]);
 
     $screen->call('confirm', $proposal->id)->assertForbidden();
@@ -402,4 +405,109 @@ it('falls back to today for the last day when the bank has no statement', functi
         ->assertSet('to', '2026-11-20')
         ->assertSet('from', '2026-10-01')
         ->assertViewHas('ends', []);
+});
+
+it('a pick asks only for the picked totals: the books are not walked and nothing renders (wave C item 1)', function (): void {
+    ['pema' => $pema] = reconcileSchool();
+    $entry = reconcileEntry(reconcileReceipt($pema, 5_000, '2026-11-02', 'MB-1'));
+    $deposit = BankMatches::line(5_000, date: '2026-11-16');
+    $screen = reconcileScreen()
+        ->assertSeeHtml('wire:model="statementPicks.'.$deposit->id.'"')
+        ->assertSeeHtml('wire:model="entryPicks.'.$entry.'"')
+        ->assertDontSeeHtml('wire:model.live="statementPicks')
+        ->assertDontSeeHtml('wire:model.live="entryPicks');
+
+    $spy = MoneyLinesSpy::install();
+    $screen->update(calls: [['method' => 'pickTotals', 'params' => [], 'path' => '']], updates: ["statementPicks.{$deposit->id}" => true, "entryPicks.{$entry}" => true])
+        ->assertReturned(['statement' => 'Nu. 5,000.00', 'entries' => 'Nu. 5,000.00', 'difference' => 'Nu. 0.00', 'agree' => true, 'any' => true]);
+    // Only the picked entry is read back; the books are never walked.
+    expect($spy->on)->toBe([])->and($spy->byIds)->toBe([1]);
+});
+
+it('reads the reconciliation on mount, on a change of dates and after a write, not on any other render (wave C item 1)', function (): void {
+    reconcileSchool();
+    [, [$line]] = BankMatches::statement('2026-11-01', '2026-11-20', 800, [[800, 0, '2026-11-14']]);
+    $reads = function (Closure $run): int {
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $run();
+        DB::disableQueryLog();
+
+        return count(array_filter(DB::getQueryLog(), fn (array $query): bool => str_contains($query['query'], '"bank_reconciliations"')));
+    };
+
+    $screen = null;
+    expect($reads(function () use (&$screen): void {
+        $screen = reconcileScreen();
+    }))->toBeGreaterThan(0);
+    assert($screen instanceof Testable);
+    expect(data_get($screen->viewData('reconciliation'), 'figures'))->not->toBeNull()
+        // Opening a dialog renders, but reads no reconciliation; the panel stays as it was.
+        ->and($reads(fn () => $screen->call('askSetAside', $line->id)->assertSet('asking', 'set_aside')))->toBe(0)
+        ->and(data_get($screen->viewData('reconciliation'), 'figures'))->not->toBeNull()
+        ->and($reads(fn () => $screen->set('reason', 'Imported twice')->call('setAside')->assertHasNoErrors()))->toBeGreaterThan(0)
+        ->and($reads(fn () => $screen->set('to', '2026-11-15')))->toBeGreaterThan(0)
+        ->and(data_get($screen->viewData('reconciliation'), 'figures'))->toBeNull();
+});
+
+it('a change of dates drops the picks and the part amount (F3b review M6)', function (): void {
+    ['pema' => $pema] = reconcileSchool();
+    $entry = reconcileEntry(reconcileReceipt($pema, 5_000, '2026-11-02', 'MB-1'));
+    $deposit = BankMatches::line(5_000, date: '2026-11-16');
+
+    $screen = reconcileScreen()->set("statementPicks.{$deposit->id}", true)->set("entryPicks.{$entry}", true)->set('part', '100');
+    $screen->set('from', '2026-11-10')->assertSet('statementPicks', [])->assertSet('entryPicks', [])->assertSet('part', '');
+    $screen->set("statementPicks.{$deposit->id}", true)->set('to', '2026-11-18')->assertSet('statementPicks', []);
+});
+
+it('every role that sees the screen but may not reconcile is refused each write (F3b review M1)', function (): void {
+    ['school' => $school, 'pema' => $pema] = reconcileSchool();
+    $entry = reconcileEntry(reconcileReceipt($pema, 2_500, '2026-11-12', 'MB-2002'));
+    $line = BankMatches::line(2_500, date: '2026-11-13');
+    app(RunMatcher::class)->handle(BankStatements::bank());
+    $proposal = BankMatch::query()->sole();
+    $other = BankMatches::line(800, date: '2026-11-14');
+    $roles = ScreenPermissions::rolesWithout('banking.reconcile', 'banking.report.view');
+    expect($roles)->not->toBe([]);
+
+    foreach ($roles as $role) {
+        ActsInSchool::signedIn($school, ActsInSchool::userWithRole($school, $role));
+        reconcileScreen()->assertOk()->assertDontSee(__('banking.reconcile.match_now'))->assertDontSeeHtml('wire:model="statementPicks');
+        reconcileScreen()->call('confirm', $proposal->id)->assertForbidden();
+        reconcileScreen()->call('askVoidOf', $proposal->id)->assertForbidden();
+        reconcileScreen()->call('matchNow')->assertForbidden();
+        reconcileScreen()->call('askSetAside', $other->id)->assertForbidden();
+        reconcileScreen()->call('complete')->assertForbidden();
+        reconcileScreen()->set("statementPicks.{$other->id}", true)->set("entryPicks.{$entry}", true)->set('part', '800')->call('match')->assertForbidden();
+    }
+
+    expect($proposal->refresh()->status)->toBe(MatchStatus::Proposed)
+        ->and($proposal->voided_at)->toBeNull()
+        ->and(BankMatch::query()->count())->toBe(1)
+        ->and($line->id)->not->toBe($other->id);
+});
+
+it('folds away voided entries with nothing matched to their pair, and says a stale match waits for its pair (F3b review M4, M7)', function (): void {
+    ['pema' => $pema] = reconcileSchool();
+    $payment = FeePayments::record([[$pema, 14_000]], on: '2026-11-12', method: PaymentMethod::Cheque, ref: 'CHQ 552211');
+    $deposit = BankMatches::line(14_000, date: '2026-11-13', reference: 'CHQ-552211');
+    reconcileScreen()->call('matchNow');
+    app(VoidPayment::class)->handle($payment, 'The cheque bounced');
+    $mistake = reconcileReceipt($pema, 900, '2026-11-15', 'MB-9');
+    app(VoidPayment::class)->handle($mistake, 'Entered twice');
+
+    $screen = reconcileScreen();
+    $inPlay = array_combine(array_map(fn (mixed $id): string => is_string($id) ? $id : '', reconcileRows($screen, 'voided')), reconcileRows($screen, 'voided', 'inPlay'));
+    expect($inPlay)->toEqual([
+        BankMatches::ledgerLine($payment->id)->id => true,
+        BankMatches::ledgerLine($mistake->id)->id => false,
+        BankMatches::ledgerLine($payment->id, 'voided')->id => true,
+        BankMatches::ledgerLine($mistake->id, 'voided')->id => false,
+    ]);
+    $screen->assertSeeHtml('<details>')->assertSee(trans_choice('banking.reconcile.voided_others', 2, ['count' => 2]));
+
+    // The deposit's match is stale, and the bounce is still to be matched to the reversal: it waits for its pair.
+    expect(reconcileSection($screen, 'stale'))->toBe([$deposit->id])
+        ->and(data_get($screen->viewData('sections'), 'stale.0.matches.0.waiting'))->toBeTrue();
+    $screen->assertSee(__('banking.reconcile.waiting_pair'));
 });

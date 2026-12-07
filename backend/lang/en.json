@@ -3237,6 +3237,8 @@
     "banking.reconcile.no_lines": "No statement lines in these dates.",
     "banking.reconcile.no_entries": "Every entry in the books is cleared.",
     "banking.reconcile.voided_entries": "Voided entries",
+    "banking.reconcile.voided_others": "One other voided entry, with nothing matched to it or its pair|:count other voided entries, with nothing matched to them or their pairs",
+    "banking.reconcile.waiting_pair": "Its entry was voided, and the other half of the pair is still to be matched: if this is a bounced cheque, match the other half rather than undo this.",
     "banking.reconcile.voided_entries_hint": "A bounced cheque shows on the statement twice: match the deposit to the voided receipt and the bounce to its reversal.",
     "banking.reconcile.in": "In :amount",
     "banking.reconcile.out": "Out :amount",

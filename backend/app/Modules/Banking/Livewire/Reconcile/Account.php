@@ -37,6 +37,7 @@ use Illuminate\Contracts\View\View;
 use Illuminate\Support\Str;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
+use Livewire\Attributes\Renderless;
 use Livewire\Attributes\Url;
 use Livewire\Component;
 
@@ -57,10 +58,20 @@ use Livewire\Component;
  * range's last day (plan F4): its figures against the statement that ends on that day, the one completed for it (and
  * whether it is in doubt), and Complete (CompleteReconciliation).
  *
+ * What it reads, and when (Phase F review I-5): a tick sends nothing until something else asks; the totals bar asks
+ * pickTotals() (renderless: what is left of the lines and entries picked, two short reads), so a tick never reads the
+ * lists or the books again. The reconciliation (`reconciliation`) and the days `to` is chosen from (`ends`) are read on
+ * mount, on a change of dates, and after each write here (Confirm, Match, Match now, Not this or Void match, Set aside
+ * and its undo, Complete), in one read of the bank's stale matches and, with the right-hand list, one walk of the books;
+ * a render for anything else (a dialog opened) keeps them as they were. A change of dates also drops the picks and the
+ * part amount (F3b review M6), so nothing hidden is matched.
+ *
  * Whoever holds banking.report.view sees it (the route, and here); every write needs banking.reconcile, checked here
  * before each one and again by each Action (RunMatcher::handle() too); without it no button or tick is shown.
  * The picks name statement lines and entries the browser may change, so each is read back from this bank on the
  * server; the bank's id is #[Locked].
+ *
+ * @phpstan-import-type Uncleared from ReconciliationReads
  */
 #[Layout('ui::layouts.school')]
 class Account extends Component
@@ -88,14 +99,72 @@ class Account extends Component
     /** A part amount to match of one entry, as typed; '' to match what is left of each. */
     public string $part = '';
 
+    /**
+     * The reconciliation as of `to`, as shown (reconciliation()): read only when due ($readPanel).
+     *
+     * @var array{day: string, figures: array<string, string>|null, balanced: bool, standing: string|null, inDoubt: bool}
+     */
+    #[Locked]
+    public array $reconciliation = ['day' => '', 'figures' => null, 'balanced' => false, 'standing' => null, 'inDoubt' => false];
+
+    /**
+     * The days `to` is chosen from (ends()), read with the reconciliation.
+     *
+     * @var array<string, string>
+     */
+    #[Locked]
+    public array $ends = [];
+
+    /** This request reads the reconciliation and `ends` again before it renders (not kept between requests). */
+    private bool $readPanel = false;
+
+    /**
+     * The days the bank's statements end on, read once in this request (not kept between requests).
+     *
+     * @var list<CarbonImmutable>|null
+     */
+    private ?array $endDays = null;
+
     public function mount(BankAccount $account): void
     {
         $this->requirePermission(BankingPermission::REPORT_VIEW);
         // A bank archived in the chart is not reconciled here.
         abort_unless(array_key_exists($account->ledger_account_id, app(BankingAccounts::class)->banks()), 404);
         $this->bankId = $account->id;
-        $this->to = FieldInput::isDate($this->to) ? $this->to : self::defaultTo($account)->toDateString();
+        $this->to = FieldInput::isDate($this->to) ? $this->to : $this->defaultTo($account)->toDateString();
         $this->from = FieldInput::isDate($this->from) ? $this->from : self::defaultFrom(CarbonImmutable::parse($this->to))->toDateString();
+        $this->readPanel = true;
+    }
+
+    public function updatedFrom(): void
+    {
+        $this->datesChanged();
+    }
+
+    public function updatedTo(): void
+    {
+        $this->datesChanged();
+    }
+
+    /** A new range: the picks and the part amount go (F3b review M6), and the reconciliation is read again. */
+    private function datesChanged(): void
+    {
+        $this->reset('statementPicks', 'entryPicks', 'part');
+        $this->readPanel = true;
+    }
+
+    /**
+     * The totals bar's answer to a tick (renderless: nothing else is read or sent back): what is left of the statement
+     * lines and of the entries picked, each read back from this bank, and their difference.
+     *
+     * @return array{statement: string, entries: string, difference: string, agree: bool, any: bool}
+     */
+    #[Renderless]
+    public function pickTotals(): array
+    {
+        $this->requirePermission(BankingPermission::REPORT_VIEW);
+
+        return $this->picked($this->bank());
     }
 
     /** Confirms the proposal $match of this bank. */
@@ -104,6 +173,7 @@ class Account extends Component
         $this->requirePermission(BankingPermission::RECONCILE);
         $proposal = $this->matchOf($match) ?? abort(404);
         if ($this->attempt(fn () => app(ConfirmMatch::class)->handle($proposal), fields: ['match' => 'formError'])) {
+            $this->readPanel = true;
             $this->showSaved(__('banking.reconcile.confirmed', ['amount' => $proposal->amount->format()]));
         }
     }
@@ -115,9 +185,11 @@ class Account extends Component
     public function complete(): void
     {
         $this->requirePermission(BankingPermission::RECONCILE);
-        $asOf = self::day($this->to, self::defaultTo($this->bank()));
-        $done = $this->handleFieldErrors(fn () => app(CompleteReconciliation::class)->handle($this->bank(), $asOf), fields: ['form' => 'formError', 'as_of' => 'formError']);
+        $bank = $this->bank();
+        $asOf = $this->toDay($bank);
+        $done = $this->handleFieldErrors(fn () => app(CompleteReconciliation::class)->handle($bank, $asOf), fields: ['form' => 'formError', 'as_of' => 'formError']);
         if ($done !== null) {
+            $this->readPanel = true;
             $this->showSaved(__('banking.reconcile.completed', ['day' => ReportDates::dayText($done->as_of)]));
         }
     }
@@ -127,6 +199,7 @@ class Account extends Component
     {
         $this->requirePermission(BankingPermission::RECONCILE);
         $counts = app(RunMatcher::class)->handle($this->bank());
+        $this->readPanel = true;
         $this->showSaved(__('banking.reconcile.matched_now', $counts));
     }
 
@@ -141,11 +214,12 @@ class Account extends Component
         $this->requirePermission(BankingPermission::RECONCILE);
         $bank = $this->bank();
         $made = $this->handleFieldErrors(function () use ($bank): array {
-            $lines = app(ReconcileLines::class)->linesLeft($bank, self::picked($this->statementPicks));
-            if (count($lines) !== 1 || count(self::picked($this->statementPicks)) !== 1) {
+            $picked = self::pickedIds($this->statementPicks);
+            $lines = count($picked) === 1 ? app(ReconcileLines::class)->linesLeft($bank, $picked) : [];
+            if (count($lines) !== 1) {
                 throw new FieldError('picks', 'banking.reconcile.one_line');
             }
-            $entryIds = self::picked($this->entryPicks);
+            $entryIds = self::pickedIds($this->entryPicks);
             if ($entryIds === []) {
                 throw new FieldError('entries', 'banking.match.nothing');
             }
@@ -164,6 +238,7 @@ class Account extends Component
 
         if ($made !== null) {
             $this->reset('statementPicks', 'entryPicks', 'part');
+            $this->readPanel = true;
             $this->showSaved(trans_choice('banking.reconcile.matched', count($made), ['count' => count($made)]));
         }
     }
@@ -220,6 +295,7 @@ class Account extends Component
     {
         $ran = $this->attempt($run, fields: ['line' => 'formError', 'aside' => 'formError']);
         if ($ran) {
+            $this->readPanel = true;
             $this->stopAsking();
             $this->showSaved($done);
         } elseif ($this->refusedField !== 'reason') {
@@ -257,6 +333,7 @@ class Account extends Component
         $this->requirePermission(BankingPermission::RECONCILE);
         $match = $this->matchOf((string) $this->asked('void')) ?? abort(404);
         app(VoidMatch::class)->handle($match, $reason);
+        $this->readPanel = true;
 
         return (string) __('banking.reconcile.undone', ['amount' => $match->amount->format()]);
     }
@@ -288,17 +365,31 @@ class Account extends Component
      * @param  array<string, bool>  $picks
      * @return list<string>
      */
-    private static function picked(array $picks): array
+    private static function pickedIds(array $picks): array
     {
         return array_values(array_filter(array_map(strval(...), array_keys(array_filter($picks))), Str::isUuid(...)));
     }
 
     /** The range's last day when none is asked for: the latest day a statement of $bank ends on, else today. */
-    private static function defaultTo(BankAccount $bank): CarbonImmutable
+    private function defaultTo(BankAccount $bank): CarbonImmutable
     {
-        $latest = app(ReconciliationReads::class)->endDays($bank)[0] ?? null;
+        return $this->endDays($bank)[0] ?? app(SchoolClock::class)->today();
+    }
 
-        return $latest ?? app(SchoolClock::class)->today();
+    /** `to` as a day, or defaultTo() when it is not one. */
+    private function toDay(BankAccount $bank): CarbonImmutable
+    {
+        return FieldInput::isDate($this->to) ? CarbonImmutable::parse($this->to) : $this->defaultTo($bank);
+    }
+
+    /**
+     * The days $bank's statements end on, latest first, read once in this request.
+     *
+     * @return list<CarbonImmutable>
+     */
+    private function endDays(BankAccount $bank): array
+    {
+        return $this->endDays ??= app(ReconciliationReads::class)->endDays($bank);
     }
 
     /** The range's first day when none is asked for: the start of the month before $to's. */
@@ -314,10 +405,10 @@ class Account extends Component
      *
      * @return array<string, string>
      */
-    private static function ends(BankAccount $bank, CarbonImmutable $to): array
+    private function ends(BankAccount $bank, CarbonImmutable $to): array
     {
         $ends = [];
-        foreach (app(ReconciliationReads::class)->endDays($bank) as $day) {
+        foreach ($this->endDays($bank) as $day) {
             $ends[$day->toDateString()] = ReportDates::dayText($day);
         }
         if ($ends === []) {
@@ -331,27 +422,56 @@ class Account extends Component
         return $ends;
     }
 
-    /** $value as a day, or $default when it is not one. */
-    private static function day(string $value, CarbonImmutable $default): CarbonImmutable
+    /**
+     * What is left of the statement lines and the entries picked, each read back from this bank (none read when none is
+     * picked), as the totals bar shows it: the two totals, their difference, whether they agree, and whether anything is
+     * picked.
+     *
+     * @return array{statement: string, entries: string, difference: string, agree: bool, any: bool}
+     */
+    private function picked(BankAccount $bank): array
     {
-        return FieldInput::isDate($value) ? CarbonImmutable::parse($value) : $default;
+        $reads = app(ReconcileLines::class);
+        $lineIds = self::pickedIds($this->statementPicks);
+        $entryIds = self::pickedIds($this->entryPicks);
+        $linesLeft = $lineIds === [] ? [] : $reads->linesLeft($bank, $lineIds);
+        $entriesLeft = $entryIds === [] ? [] : $reads->entriesLeft($bank, $entryIds);
+        $statementTotal = Money::sum($linesLeft);
+        $entriesTotal = Money::sum($entriesLeft);
+        $difference = $statementTotal->minusAllowingNegative($entriesTotal);
+
+        return [
+            'statement' => $statementTotal->format(),
+            'entries' => $entriesTotal->format(),
+            'difference' => $difference->abs()->format(),
+            'agree' => $linesLeft !== [] && $entriesLeft !== [] && $difference->isZero(),
+            'any' => $linesLeft !== [] || $entriesLeft !== [],
+        ];
     }
 
     /**
      * The reconciliation as of $asOf, the range's last day: the day as shown; the figures against the statement that
      * ends on it (none when no statement does), each as shown; and the one completed for the day that stands, with who
-     * completed it and whether it is in doubt.
+     * completed it and whether it is in doubt. The bank's stale matches up to the day are read once for the figures and
+     * the doubt; with a statement, the books are walked once for the figures and for the entries the screen lists
+     * (ReconciliationReads::unclearedNowAndAsOf()), which come back second (null when not walked).
      *
-     * @return array{day: string, figures: array<string, string>|null, balanced: bool, standing: string|null, inDoubt: bool}
+     * @return array{array{day: string, figures: array<string, string>|null, balanced: bool, standing: string|null, inDoubt: bool}, list<Uncleared>|null}
      */
     private static function reconciliation(BankAccount $bank, CarbonImmutable $asOf): array
     {
         $reads = app(ReconciliationReads::class);
         $statement = $reads->endingOn($bank, $asOf);
-        $figures = $statement === null ? null : $reads->figures($bank, $asOf, $statement->closing_sign->signed($statement->closing_balance_amount));
         $standing = $reads->standing($bank, $asOf);
+        $stale = $statement === null && $standing === null ? [] : app(MatchReads::class)->staleMatches($bank, $asOf);
+        $figures = null;
+        $open = null;
+        if ($statement !== null) {
+            ['as_of' => $uncleared, 'now' => $open] = $reads->unclearedNowAndAsOf($bank, $asOf);
+            $figures = $reads->figures($bank, $asOf, $statement->closing_sign->signed($statement->closing_balance_amount), $reads->items($bank, $asOf, $stale, $uncleared));
+        }
 
-        return [
+        return [[
             'day' => ReportDates::dayText($asOf),
             'figures' => $figures === null ? null : array_map(fn (Money $figure): string => $figure->format(), ReconciliationFigures::lines($figures)),
             'balanced' => $figures !== null && $figures['difference']->isZero(),
@@ -359,8 +479,8 @@ class Account extends Component
                 'when' => ReportDates::dayText(ReportDates::calendarDay($standing->completed_at)),
                 'who' => $standing->completedBy->display_name,
             ]),
-            'inDoubt' => $standing !== null && app(MatchReads::class)->inDoubt($standing),
-        ];
+            'inDoubt' => $standing !== null && app(MatchReads::class)->inDoubt($standing, $stale),
+        ], $open];
     }
 
     public function render(): View
@@ -368,33 +488,24 @@ class Account extends Component
         $this->requirePermission(BankingPermission::REPORT_VIEW);
         $bank = $this->bank();
         $reads = app(ReconcileLines::class);
-        $to = self::day($this->to, self::defaultTo($bank));
-        $from = self::day($this->from, self::defaultFrom($to));
+        $to = $this->toDay($bank);
+        $from = FieldInput::isDate($this->from) ? CarbonImmutable::parse($this->from) : self::defaultFrom($to);
         $mayReconcile = $this->may(BankingPermission::RECONCILE);
-
-        // The picked totals, each pick read back from this bank.
-        $linesLeft = $reads->linesLeft($bank, self::picked($this->statementPicks));
-        $entriesLeft = $reads->entriesLeft($bank, self::picked($this->entryPicks));
-        $statementTotal = Money::sum($linesLeft);
-        $entriesTotal = Money::sum($entriesLeft);
-        $difference = $statementTotal->minusAllowingNegative($entriesTotal);
+        $open = null;
+        if ($this->readPanel) {
+            [$this->reconciliation, $open] = self::reconciliation($bank, ReportDates::calendarDay($to));
+            $this->ends = $this->ends($bank, $to);
+        }
         $voiding = ($asked = $this->asked('void')) === null ? null : $this->matchOf($asked);
-        $asOf = ReportDates::calendarDay($to);
 
         return view('banking::livewire.reconcile.account', [
             'bankName' => app(BankingAccounts::class)->labels([$bank->ledger_account_id])[$bank->ledger_account_id] ?? $bank->bank_name,
             'sections' => $reads->statementLines($bank, $from, $to, $mayReconcile),
-            ...$reads->entries($bank, $from, $to),
-            'picked' => [
-                'statement' => $statementTotal->format(),
-                'entries' => $entriesTotal->format(),
-                'difference' => $difference->abs()->format(),
-                'agree' => $linesLeft !== [] && $entriesLeft !== [] && $difference->isZero(),
-                'any' => $linesLeft !== [] || $entriesLeft !== [],
-            ],
+            ...$reads->entries($bank, $from, $to, $open),
+            'picked' => $this->picked($bank),
             'mayReconcile' => $mayReconcile,
-            'ends' => self::ends($bank, $to),
-            'reconciliation' => self::reconciliation($bank, $asOf),
+            'ends' => $this->ends,
+            'reconciliation' => $this->reconciliation,
             'voidConfirm' => $voiding === null ? '' : __('banking.reconcile.undo_confirm', ['amount' => $voiding->amount->format()]),
             'backUrl' => route('banking.reconcile.index', ['school' => app(CurrentSchool::class)->require()]),
         ])->title(__('banking.reconcile.title', ['bank' => $bank->bank_name]));

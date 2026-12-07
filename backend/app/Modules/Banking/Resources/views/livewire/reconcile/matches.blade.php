@@ -1,6 +1,7 @@
 {{--
     What a statement line is matched to on the Reconcile screen: each match's entry (its source link when there is one),
-    the amount, and for one who may reconcile Confirm and Not this on a proposal, Void match on any other.
+    the amount, a stale one's note when it waits for its entry's pair to be matched (a bounced cheque's half), and for
+    one who may reconcile Confirm and Not this on a proposal, Void match on any other.
 --}}
 @if ($row['matches'] !== [])
     <ul class="m-0 flex list-none flex-col gap-1 p-0">
@@ -12,6 +13,9 @@
                     <span class="ui-pill">{{ __('banking.reconcile.proposed') }}</span>
                 @endif
                 <span>{{ $match['entry'] }}</span>
+                @if ($match['waiting'])
+                    <span class="text-muted">{{ __('banking.reconcile.waiting_pair') }}</span>
+                @endif
                 <span class="tabular-nums">{{ $match['amount'] }}</span>
                 @if ($match['link'] !== null)
                     <a href="{{ $match['link']['url'] }}" class="underline">{{ $match['link']['label'] }}</a>
