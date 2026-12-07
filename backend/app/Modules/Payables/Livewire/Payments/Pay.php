@@ -98,7 +98,7 @@ class Pay extends Component
     #[Url(as: 'account', except: '')]
     public string $lineAccount = '';
 
-    /** @var array<string, list<array{bill: Bill, owed: Money}>> this request's owing bills, by supplier id (owing()) */
+    /** @var array<string, list<array{bill: Bill, owed: Money}>> this request's owing bills, waiting ones too, by supplier id (owingAll()) */
     private array $owing = [];
 
     public function mount(): void
@@ -284,19 +284,26 @@ class Pay extends Component
      */
     private function owing(): array
     {
-        if (! Str::isUuid($this->supplier)) {
-            return [];
-        }
-
         // An opening bill still waiting for another approver to confirm it is not offered (PayBills refuses it): the
         // page counts it instead (waitingConfirmation()).
-        return $this->owing[$this->supplier] ??= array_values(array_filter(BillReads::owingOf($this->supplier), fn (array $row): bool => ! $row['bill']->awaitsConfirmation()));
+        return array_values(array_filter($this->owingAll(), fn (array $row): bool => ! $row['bill']->awaitsConfirmation()));
     }
 
     /** How many of the chosen supplier's owing bills are opening bills waiting to be confirmed (not offered). */
     private function waitingConfirmation(): int
     {
-        return Str::isUuid($this->supplier) ? count(array_filter(BillReads::owingOf($this->supplier), fn (array $row): bool => $row['bill']->awaitsConfirmation())) : 0;
+        return count(array_filter($this->owingAll(), fn (array $row): bool => $row['bill']->awaitsConfirmation()));
+    }
+
+    /**
+     * Every bill of the chosen supplier that still owes something, waiting ones too (BillReads::owingOf), read once per
+     * request (F1 re-review m2).
+     *
+     * @return list<array{bill: Bill, owed: Money}>
+     */
+    private function owingAll(): array
+    {
+        return Str::isUuid($this->supplier) ? $this->owing[$this->supplier] ??= BillReads::owingOf($this->supplier) : [];
     }
 
     /**

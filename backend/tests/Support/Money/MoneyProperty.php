@@ -212,6 +212,7 @@ final class MoneyProperty
         'transfers out of petty cash' => 0,
         'bank charges' => 0,
         'bank interest' => 0,
+        'bank adjustments posted on today' => 0,
     ];
 
     /** @var array<string, array<string, true>> schedule lines seen per enrolment, instalment and head (the split count) */

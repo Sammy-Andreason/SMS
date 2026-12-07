@@ -71,6 +71,8 @@ class Form extends Component
     {
         $this->requirePermission(BankingPermission::ACCOUNT);
         $account = BankAccount::query()->findOrFail($this->recordId);
+        // Archived in the chart since the form opened: refused as mount() refuses it (F1 re-review m3).
+        abort_unless(array_key_exists($account->ledger_account_id, app(BankingAccounts::class)->banks()), 404);
 
         $saved = $this->handleFieldErrors(fn (): BankAccount => app(SaveBankAccount::class)->handle($account, [
             'bank_name' => $this->bankName,

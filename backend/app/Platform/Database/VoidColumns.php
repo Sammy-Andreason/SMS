@@ -35,8 +35,12 @@ trait VoidColumns
         if (! $voidedAt instanceof DateTimeInterface) {
             return null;
         }
-        // The voider as a list eager loaded them (`voidedBy`), or read now.
-        $by = $this->relationLoaded('voidedBy') ? $this->getRelation('voidedBy') : User::query()->find($this->getAttribute('voided_by_user_id'));
+        // The voider as a list eager loaded them (`voidedBy`), or read now and kept on the model, so a page that asks
+        // again reads it once (F1 re-review m6).
+        if (! $this->relationLoaded('voidedBy')) {
+            $this->setRelation('voidedBy', User::query()->find($this->getAttribute('voided_by_user_id')));
+        }
+        $by = $this->getRelation('voidedBy');
         $reason = $this->getAttribute('void_reason');
 
         return (new VoidedNote($clock))->of($voidedAt, $by instanceof User ? $by->display_name : null, is_string($reason) ? $reason : null, $this->voidedNoteKey());

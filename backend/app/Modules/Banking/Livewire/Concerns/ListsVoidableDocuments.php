@@ -22,7 +22,12 @@ use Illuminate\Support\Str;
  *
  * Not the kit's data table with a RowAction: a RowAction carries one permission, and ScreenPermissionsTest refuses one
  * whose permission is the screen's own view permission; a void here needs banking.transfer.create on the day it was
- * recorded and banking.transfer.void after (D20, SameDayRule), and neither alone lets both holders through.
+ * recorded and banking.transfer.void after (D20, SameDayRule), and neither alone lets both holders through. Two
+ * RowActions could say it (Void under the create permission, visible on the recording day to whoever holds it, and Void
+ * under the void permission, visible otherwise: `visible` only hides, the Action still decides), but the kit's data
+ * table pages by cursor and builds its rows from its own query, while these lists page by offset with their eager loads
+ * and keep the one-document filter the journals' source links open (`?transfer=`, `?adjustment=`, onlyOne()); moving
+ * them would change two screens to say the same rule (F1 re-review m1).
  */
 trait ListsVoidableDocuments
 {

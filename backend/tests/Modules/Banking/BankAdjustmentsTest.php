@@ -10,7 +10,9 @@ use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\Models\Journal;
 use App\Platform\Audit\Models\AuditEvent;
+use App\Platform\Authorization\Role;
 use App\Platform\Money\Money;
+use App\Platform\Tenancy\SchoolClock;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -75,7 +77,7 @@ it('is made on a bank only, on a day of an open month', function (): void {
 });
 
 it('an adjustment dated in a closed month is refused with the offer, and with post on today is posted today', function (): void {
-    Banking::books();
+    [$school] = Banking::books();
     Carbon::setTestNow('2026-12-02 10:00:00');
     app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole());
 
@@ -91,6 +93,12 @@ it('an adjustment dated in a closed month is refused with the offer, and with po
 
     // An open month's day is posted on its own date, asked or not.
     expect(Banking::adjustment(AdjustmentDirection::MoneyIn, 20, on: '2026-12-01', postToday: true)->entry_date->toDateString())->toBe('2026-12-01');
+
+    // Voided later, the one posted on today is reversed on the day it was posted, its month still open (F1 re-review m4).
+    Carbon::setTestNow('2026-12-04 10:00:00');
+    ActsInSchool::signedIn($school, ActsInSchool::userWithRole($school, Role::Principal));
+    app(VoidBankAdjustment::class)->handle($adjustment, 'Charged in error');
+    expect(Journal::query()->where('source_type', 'banking.adjustment')->where('source_id', $adjustment->id)->where('source_event', 'voided')->sole()->entry_date->toDateString())->toBe('2026-12-02');
 });
 
 it('a double submit records one adjustment, and a void reverses it', function (): void {
@@ -108,6 +116,22 @@ it('a double submit records one adjustment, and a void reverses it', function ()
         ->and(Banking::balance('1100')->isZero())->toBeTrue()
         ->and(refusedWith(fn () => app(VoidBankAdjustment::class)->handle($adjustment, 'Again')))->toBe('adjustment|banking.adjustment.void.already_voided')
         ->and(refusedWith(fn () => Banking::adjustment(AdjustmentDirection::MoneyOut, 150, id: $id)))->toBe('form|banking.adjustment.id_voided');
+});
+
+it('a voided adjustment reads its voider once, however often its note is asked (F1 re-review m6)', function (): void {
+    Banking::books();
+    $adjustment = Banking::adjustment(AdjustmentDirection::MoneyOut, 150);
+    app(VoidBankAdjustment::class)->handle($adjustment, 'The bank refunded the charge');
+    $voided = BankAdjustment::query()->findOrFail($adjustment->id);
+
+    DB::flushQueryLog();
+    DB::enableQueryLog();
+    $first = $voided->voidedNote(app(SchoolClock::class));
+    $second = $voided->voidedNote(app(SchoolClock::class));
+    DB::disableQueryLog();
+
+    expect($first)->toBe($second)->toContain('The bank refunded the charge')
+        ->and(count(DB::getQueryLog()))->toBe(1);
 });
 
 it('a recorded adjustment cannot be changed', function (): void {

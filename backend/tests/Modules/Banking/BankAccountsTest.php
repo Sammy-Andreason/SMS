@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Banking\Actions\EnsureBankAccounts;
 use App\Modules\Banking\Actions\SaveBankAccount;
 use App\Modules\Banking\AdjustmentDirection;
+use App\Modules\Banking\Livewire\Accounts\Form as AccountForm;
 use App\Modules\Banking\Models\BankAccount;
 use App\Modules\Ledger\Actions\AddBankAccount;
 use App\Modules\Ledger\Actions\ArchiveAccount;
@@ -14,6 +15,7 @@ use App\Platform\Authorization\Role;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
 use Tests\Support\Banking;
 use Tests\Support\LedgerChart;
@@ -127,4 +129,17 @@ it('does not open the details of a bank archived in the chart', function (): voi
     ActsInSchool::none();
 
     http()->actingAs($accountant)->get("/s/{$school->slug}/banking/accounts/{$details->id}/edit")->assertNotFound();
+});
+
+it('refuses the save of a details form opened before its bank was archived in the chart (F1 re-review m3)', function (): void {
+    [$school, $accountant] = Banking::books();
+    $spare = app(AddBankAccount::class)->handle('Spare account');
+    app(EnsureBankAccounts::class)->handle();
+    $details = BankAccount::query()->where('ledger_account_id', $spare->id)->sole();
+    ActsInSchool::signedIn($school, $accountant);
+    $form = Livewire::test(AccountForm::class, ['account' => $details])->set('branch', 'Thimphu');
+
+    app(ArchiveAccount::class)->handle(LedgerAccount::query()->findOrFail($spare->id));
+    $form->call('save')->assertNotFound();
+    expect($details->refresh()->branch)->toBeNull();
 });
