@@ -1,5 +1,6 @@
 {{--
-    One bank's Reconcile screen (Reconcile\Account): the date range (`from`, `to`), Match now, and two lists side by
+    One bank's Reconcile screen (Reconcile\Account): the date range (`from`, and `to` chosen from the days its statements
+    end on, $ends, or any day when it has none), Match now, and two lists side by
     side. Left, $sections of statement lines (matched, collapsed; proposed with Confirm and Not this; matched to a voided
     entry with Void match; unmatched with a tick and "Create the missing entry" links, `creates`). Right, $entries not
     yet cleared and $voided entries not cleared by their pair, each with its source link and a tick when something is
@@ -20,7 +21,11 @@
 
     <div class="flex flex-wrap items-end gap-4">
         <x-ui::field.date name="from" :label="__('banking.reconcile.from')" modifier=".live" />
-        <x-ui::field.date name="to" :label="__('banking.reconcile.to')" modifier=".live" />
+        @if ($ends !== [])
+            <x-ui::field.select name="to" :label="__('banking.reconcile.to')" :hint="__('banking.reconcile.to_hint')" :options="$ends" :placeholder="false" live />
+        @else
+            <x-ui::field.date name="to" :label="__('banking.reconcile.to')" modifier=".live" />
+        @endif
     </div>
 
     @error('formError')

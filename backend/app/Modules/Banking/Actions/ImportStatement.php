@@ -21,6 +21,7 @@ use App\Modules\Banking\Queries\StatementLines;
 use App\Modules\Banking\StatementImportStatus;
 use App\Modules\Banking\Support\OverlapConfirmation;
 use App\Modules\Banking\Support\ReadLines;
+use App\Modules\Banking\Support\StatementPeriod;
 use App\Modules\Ledger\Contracts\BooksSetup;
 use App\Platform\Audit\AuditWriter;
 use App\Platform\Authorization\AccessContext;
@@ -32,6 +33,7 @@ use App\Platform\Http\FieldError;
 use App\Platform\Identity\Models\User;
 use App\Platform\Support\ReferenceKey;
 use App\Platform\Tenancy\CurrentSchool;
+use App\Platform\Tenancy\SchoolClock;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
@@ -63,6 +65,11 @@ use RuntimeException;
  * with the tick, for ImportBankStatementJob, which calls runQueued(). A Livewire upload's temporary copy is deleted once
  * stored (kept after a refusal, so the screen can check it again).
  *
+ * The statement's period is the one the accountant confirms (Support\StatementPeriod, review I-1): its first and last
+ * line dates unless an end was moved, the end later (never earlier, never after today), the start earlier (never
+ * later); refused on its field (`period_from|...`, `period_to|...`) in preview() and handle(), and checked again by the
+ * job, which reads it from the waiting import.
+ *
  * The write makes the statement and inserts its new lines ON CONFLICT DO NOTHING on their hash, so an overlapping
  * statement adds only its new lines and two identical genuine lines of one day both stay. Audited
  * `banking.statement.imported` with the counts; StatementImported is dispatched once it commits (F3a's matcher hook).
@@ -82,17 +89,20 @@ final readonly class ImportStatement
         private BooksSetup $books,
         private AuditWriter $audit,
         private SchoolAccess $access,
+        private SchoolClock $clock,
     ) {}
 
     /**
      * @return array{statement: ParsedStatement, sha256: string, agrees: bool, order_disagrees: bool, mismatch_row: int|null, new: int, known: int, known_lines: list<bool>, overlap: int, gap: array{from: CarbonImmutable, to: CarbonImmutable}|null, before_switch_over: bool}
      */
-    public function preview(BankAccount $a, UploadedFile $file, ?StatementBalances $balances): array
+    public function preview(BankAccount $a, UploadedFile $file, ?StatementBalances $balances, ?StatementPeriod $period = null): array
     {
         $this->current->require();
         AccessContext::require(BankingPermission::STATEMENT);
         ['mime' => $mime, 'sha256' => $sha] = $this->files->checkSheet($file);
         [$statement, $mismatch, $disagrees] = $this->read($a, self::path($file), $mime, $balances);
+        $firstLine = $statement->from;
+        $statement = StatementPeriod::apply($statement, $period, $this->clock->today());
         $lines = new ReadLines($statement, $a);
         $agrees = self::balances($statement)->agree($statement->lines);
         // As handle() refuses: the closing balance first, then the order, then the first running balance off.
@@ -111,7 +121,7 @@ final readonly class ImportStatement
             'known_lines' => array_map(fn (string $hash): bool => isset($lines->known[$hash]), $lines->hashes),
             'overlap' => $lines->overlap(),
             'gap' => self::gap($a, $statement),
-            'before_switch_over' => $switchOver !== null && $statement->from->lessThan($switchOver),
+            'before_switch_over' => $switchOver !== null && $firstLine->lessThan($switchOver),
         ];
     }
 
@@ -119,13 +129,14 @@ final readonly class ImportStatement
      * $confirmed is the form's tick "these are new lines, import them", for new lines dated inside a period an earlier
      * statement already covers, tied to the file and the count the preview showed.
      */
-    public function handle(BankAccount $a, UploadedFile $file, ?StatementBalances $balances, ?OverlapConfirmation $confirmed = null): BankStatement|BankStatementImport
+    public function handle(BankAccount $a, UploadedFile $file, ?StatementBalances $balances, ?OverlapConfirmation $confirmed = null, ?StatementPeriod $period = null): BankStatement|BankStatementImport
     {
         $this->current->require();
         $userId = AccessContext::require(BankingPermission::STATEMENT)->userId;
         ['mime' => $mime, 'sha256' => $sha] = $this->files->checkSheet($file);
         [$statement, $mismatch, $disagrees] = $this->read($a, self::path($file), $mime, $balances);
         self::assertAdds($statement, $mismatch, $disagrees);
+        $statement = StatementPeriod::apply($statement, $period, $this->clock->today());
 
         $done = Transactions::run(function () use ($a, $file, $statement, $sha, $userId, $confirmed): BankStatement|BankStatementImport {
             $bank = $this->details->lockOne($a->ledger_account_id);
@@ -162,6 +173,9 @@ final readonly class ImportStatement
                 // The tick, with the count it confirmed, travels to the job only when there was something to confirm.
                 'overlap_confirmed' => $overlap > 0,
                 'overlap_confirmed_count' => $overlap > 0 ? $overlap : null,
+                // The period as confirmed (the lines' own dates when the accountant changed neither end).
+                'period_from' => $statement->from->toDateString(),
+                'period_to' => $statement->to->toDateString(),
             ]);
             ImportBankStatementJob::dispatch($import->id);
 
@@ -230,6 +244,7 @@ final readonly class ImportStatement
             @unlink($path);
         }
         self::assertAdds($statement, $mismatch, $disagrees);
+        $statement = StatementPeriod::apply($statement, $import->period(), $this->clock->today());
         self::refuseImported($bank, $file->sha256);
         $lines = new ReadLines($statement, $bank);
         self::refuseOverlap($lines, $file->sha256, $import->overlap_confirmed_count === null ? null : new OverlapConfirmation($import->file_sha256, $import->overlap_confirmed_count));

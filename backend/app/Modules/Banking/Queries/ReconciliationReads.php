@@ -95,6 +95,21 @@ final readonly class ReconciliationReads
     }
 
     /**
+     * The days $bank's statements end on, latest first, each once: the days a reconciliation can be completed as of.
+     *
+     * @return list<CarbonImmutable>
+     */
+    public function endDays(BankAccount $bank): array
+    {
+        $days = [];
+        foreach (DB::table('bank_statements')->where('bank_account_id', $bank->id)->distinct()->orderByDesc('period_to')->pluck('period_to') as $day) {
+            $days[] = CarbonImmutable::parse(is_string($day) ? $day : throw new LogicException('A statement came back without its last day.'), 'UTC');
+        }
+
+        return $days;
+    }
+
+    /**
      * $bank's statement balance at the end of $day, signed (below nothing when overdrawn): the closing balance of the
      * latest statement ending on or before the day, plus the lines dated after it up to the day; or, before any statement
      * ends, the opening balance of the first that has begun, plus its lines up to the day. Null when no statement has

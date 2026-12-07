@@ -376,3 +376,28 @@ it('support can see the screen but not match', function (): void {
         ->and(AuditEvent::query()->where('action', 'like', 'banking.%')->count())->toBe($events)
         ->and(BankStatementLine::query()->count())->toBe(2);
 });
+
+it('offers the statement end dates for the last day, the latest by default, not today (review minor 8)', function (): void {
+    reconcileSchool();
+    BankMatches::statement('2026-10-01', '2026-10-31', 0);
+    BankMatches::statement('2026-11-01', '2026-11-15', 0);
+
+    // With no range asked for: to the latest statement's end, from the start of the month before it.
+    $screen = Livewire::test(Account::class, ['account' => BankStatements::bank()])
+        ->assertSet('to', '2026-11-15')
+        ->assertSet('from', '2026-10-01')
+        ->assertDontSee(__('banking.reconcile.no_statement_on', ['day' => '20 Nov 2026']));
+    expect($screen->viewData('ends'))->toBe(['2026-11-15' => '15 Nov 2026', '2026-10-31' => '31 Oct 2026']);
+
+    // A day asked for that no statement ends on stays offered, so the page shows what was asked.
+    expect(reconcileScreen()->viewData('ends'))->toBe(['2026-11-15' => '15 Nov 2026', '2026-10-31' => '31 Oct 2026', '2026-11-20' => '20 Nov 2026']);
+});
+
+it('falls back to today for the last day when the bank has no statement', function (): void {
+    reconcileSchool();
+
+    Livewire::test(Account::class, ['account' => BankStatements::bank()])
+        ->assertSet('to', '2026-11-20')
+        ->assertSet('from', '2026-10-01')
+        ->assertViewHas('ends', []);
+});

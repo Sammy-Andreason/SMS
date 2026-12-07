@@ -14,11 +14,14 @@ use App\Modules\Banking\Parsers\StatementBalances;
 use App\Modules\Banking\Support\BankingAccounts;
 use App\Modules\Banking\Support\OverlapConfirmation;
 use App\Modules\Banking\Support\StatementLineTable;
+use App\Modules\Banking\Support\StatementPeriod;
 use App\Platform\Http\FieldError;
+use App\Platform\Http\FieldInput;
 use App\Platform\Reporting\ReportDates;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Ui\Forms\HandlesFieldErrors;
 use App\Platform\Ui\Forms\RequiresPermission;
+use Carbon\CarbonImmutable;
 use Illuminate\Contracts\View\View;
 use Illuminate\Support\Str;
 use Livewire\Attributes\Layout;
@@ -31,7 +34,9 @@ use Livewire\WithFileUploads;
 /**
  * `/banking/statements/import` (design 7.2 "Import statement"; plan F2): choose the bank account, upload its statement
  * (CSV or Excel, read with the account's saved format), and, when the format has no balance cells, type the opening
- * and closing balances. Check shows the preview (ImportStatement::preview(): the balance check, each line new or
+ * and closing balances. The statement's period (review I-1): left empty, Check fills it with the first and last line
+ * dates; the accountant may move the end later (to the month's last day) or the start earlier, and Checks again. A new
+ * account or file empties it. Check shows the preview (ImportStatement::preview(): the balance check, each line new or
  * already imported, "n new, m already imported", a gap after the last statement, a start before the books'
  * switch-over date, the first lines); when new lines are dated inside a period already imported it says how many and
  * asks for the tick "these are new lines, import them". Import imports it (ImportStatement::handle(), which reads the
@@ -51,7 +56,7 @@ class Import extends Component
     public const int PREVIEW_LINES = 50;
 
     /** Action fields shown under another name here. */
-    private const array FIELDS = ['opening' => 'openingAmount', 'bank_account' => 'account'];
+    private const array FIELDS = ['opening' => 'openingAmount', 'bank_account' => 'account', 'period_from' => 'periodFrom', 'period_to' => 'periodTo'];
 
     /** The bank account's details row id (`?account=` preselects it). */
     #[Url]
@@ -66,6 +71,12 @@ class Import extends Component
     public string $closingAmount = '';
 
     public string $closingSign = 'credit';
+
+    /** The statement's first day, `Y-m-d`; '' for the first line's date. */
+    public string $periodFrom = '';
+
+    /** The statement's last day, `Y-m-d`; '' for the last line's date. */
+    public string $periodTo = '';
 
     /** The tick "these are new lines, import them", for new lines inside a period already imported. */
     public bool $overlapConfirmed = false;
@@ -94,6 +105,11 @@ class Import extends Component
 
     public function updated(string $name): void
     {
+        if ($name === 'account' || $name === 'file') {
+            // Another statement: its period is read from its own lines again.
+            $this->periodFrom = '';
+            $this->periodTo = '';
+        }
         if ($name !== 'overlapConfirmed') {
             $this->checked = false;
             $this->overlapConfirmed = false;
@@ -110,6 +126,9 @@ class Import extends Component
             $this->preview = $this->makePreview();
             $this->checkedSha = is_string($this->preview['sha256']) ? $this->preview['sha256'] : '';
             $this->checkedOverlap = is_int($this->preview['overlap']) ? $this->preview['overlap'] : 0;
+            // An end left empty shows the lines' own date, for the accountant to keep or move.
+            $this->periodFrom = $this->periodFrom === '' && is_string($this->preview['from']) ? $this->preview['from'] : $this->periodFrom;
+            $this->periodTo = $this->periodTo === '' && is_string($this->preview['to']) ? $this->preview['to'] : $this->periodTo;
 
             return true;
         }, fields: self::FIELDS) === true;
@@ -125,7 +144,7 @@ class Import extends Component
             [$account, $file] = $this->chosen();
             $confirmed = $this->overlapConfirmed ? new OverlapConfirmation($this->checkedSha, $this->checkedOverlap) : null;
 
-            return app(ImportStatement::class)->handle($account, $file, $this->balances($account), $confirmed);
+            return app(ImportStatement::class)->handle($account, $file, $this->balances($account), $confirmed, $this->period());
         }, fields: self::FIELDS);
 
         if ($this->refusedKey === 'banking.statement.overlap_unconfirmed') {
@@ -177,6 +196,15 @@ class Import extends Component
             : new StatementBalances($opening, BalanceSign::tryFrom($this->openingSign) ?? BalanceSign::Credit, $closing, BalanceSign::tryFrom($this->closingSign) ?? BalanceSign::Credit);
     }
 
+    /** The period typed, each end null when left empty or not a date (the lines' own date). */
+    private function period(): StatementPeriod
+    {
+        return new StatementPeriod(
+            FieldInput::isDate($this->periodFrom) ? CarbonImmutable::parse($this->periodFrom) : null,
+            FieldInput::isDate($this->periodTo) ? CarbonImmutable::parse($this->periodTo) : null,
+        );
+    }
+
     /** @return array<string, string> */
     private function banks(): array
     {
@@ -191,7 +219,7 @@ class Import extends Component
     private function makePreview(): array
     {
         [$account, $file] = $this->chosen();
-        $preview = app(ImportStatement::class)->preview($account, $file, $this->balances($account));
+        $preview = app(ImportStatement::class)->preview($account, $file, $this->balances($account), $this->period());
         $statement = $preview['statement'];
         $balances = $statement->balances;
         $rows = [];
@@ -202,6 +230,8 @@ class Import extends Component
         return [
             'sha256' => $preview['sha256'],
             'period' => ReportDates::rangeText($statement->from, $statement->to, 'banking.statement.period'),
+            'from' => $statement->from->toDateString(),
+            'to' => $statement->to->toDateString(),
             'opening' => $balances === null ? '' : $balances->openingSign->shown($balances->opening),
             'closing' => $balances === null ? '' : $balances->closingSign->shown($balances->closing),
             'agrees' => $preview['agrees'],

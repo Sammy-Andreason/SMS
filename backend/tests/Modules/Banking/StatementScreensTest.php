@@ -333,3 +333,27 @@ it('clears the tick and shows the new count when more lines came to overlap afte
     $page->assertHasErrors('overlapConfirmed');
     expect(BankStatement::query()->count())->toBe(2);
 });
+
+it('fills the period from the lines on Check, keeps an end moved to the month end, and empties it for a new file (review I-1)', function (): void {
+    Banking::books();
+    BankStatements::format();
+    $bank = BankStatements::bank();
+
+    // plain.csv runs from 3 to 12 Nov; the clock reads 28 Nov.
+    $page = Livewire::withQueryParams(['account' => $bank->id])->test(Import::class)
+        ->set('file', BankStatements::fixture('plain.csv'))
+        ->call('check')
+        ->assertSet('periodFrom', '2026-11-03')
+        ->assertSet('periodTo', '2026-11-12');
+
+    // An end before the last line is refused on its field; one after today too.
+    $page->set('periodTo', '2026-11-11')->call('check')->assertHasErrors(['periodTo' => __('banking.statement.period_to_before_last_line', ['day' => '12 Nov 2026'])]);
+    $page->set('periodTo', '2026-11-29')->call('check')->assertHasErrors(['periodTo' => __('banking.statement.period_to_future')]);
+
+    $page->set('periodTo', '2026-11-28')->call('check')->assertSet('checked', true)->assertSet('periodTo', '2026-11-28')
+        ->call('importStatement')->assertHasNoErrors();
+    expect(BankStatement::query()->sole()->period_to->toDateString())->toBe('2026-11-28');
+
+    // Another file: its period is read from its own lines again.
+    $page->set('periodTo', '2026-11-28')->set('file', BankStatements::fixture('plain.xlsx'))->assertSet('periodTo', '')->assertSet('periodFrom', '');
+});

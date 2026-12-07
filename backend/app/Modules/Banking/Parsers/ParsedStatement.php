@@ -7,9 +7,9 @@ namespace App\Modules\Banking\Parsers;
 use Carbon\CarbonImmutable;
 
 /**
- * A bank statement as a parser read it: the period (its first and last line's dates), the balances when the file
- * gives them (a format with no balance cells reads none: the accountant's typed ones are put in by withBalances(),
- * ImportStatement), and its lines in the file's order.
+ * A bank statement as a parser read it: the period (its first and last line's dates, until the accountant confirms
+ * another on import: withPeriod()), the balances when the file gives them (a format with no balance cells reads none:
+ * the accountant's typed ones are put in by withBalances(), ImportStatement), and its lines in the file's order.
  */
 final readonly class ParsedStatement
 {
@@ -27,5 +27,11 @@ final readonly class ParsedStatement
     public function withBalances(StatementBalances $balances): self
     {
         return new self($this->from, $this->to, $balances, $this->lines);
+    }
+
+    /** This statement for the period $from to $to, as the accountant confirmed it (Support\StatementPeriod). */
+    public function withPeriod(CarbonImmutable $from, CarbonImmutable $to): self
+    {
+        return new self($from, $to, $this->balances, $this->lines);
     }
 }

@@ -36,7 +36,8 @@ use Livewire\Component;
 
 /**
  * `/banking/reconcile/{account}` (design 3.10, 7.2 "Reconcile"; plan F3b, M3, M4): one bank (its details row), for a
- * date range (`from`, `to`; by default the start of last month to today). Left, its statement lines of the range
+ * date range (`from`, `to`). `to` is chosen from the days the bank's statements end on (review minor 8), the latest by
+ * default, today when there is none; `from` by default the start of the month before it. Left, its statement lines of the range
  * (Support\ReconcileLines): matched (collapsed, with what they match), proposed (Confirm, or Not this), matched to a
  * voided entry (Void match), and unmatched (picked to match by hand, and "Create the missing entry": Banking's bank
  * charge or interest and transfer forms, matched after their Save, and the other modules' forms, M4). Right, the books'
@@ -85,9 +86,8 @@ class Account extends Component
         // A bank archived in the chart is not reconciled here.
         abort_unless(array_key_exists($account->ledger_account_id, app(BankingAccounts::class)->banks()), 404);
         $this->bankId = $account->id;
-        $today = app(SchoolClock::class)->today();
-        $this->from = FieldInput::isDate($this->from) ? $this->from : $today->subMonthNoOverflow()->startOfMonth()->toDateString();
-        $this->to = FieldInput::isDate($this->to) ? $this->to : $today->toDateString();
+        $this->to = FieldInput::isDate($this->to) ? $this->to : self::defaultTo($account)->toDateString();
+        $this->from = FieldInput::isDate($this->from) ? $this->from : self::defaultFrom(CarbonImmutable::parse($this->to))->toDateString();
     }
 
     /** Confirms the proposal $match of this bank. */
@@ -107,7 +107,7 @@ class Account extends Component
     public function complete(): void
     {
         $this->requirePermission(BankingPermission::RECONCILE);
-        $asOf = self::day($this->to, app(SchoolClock::class)->today());
+        $asOf = self::day($this->to, self::defaultTo($this->bank()));
         $done = $this->handleFieldErrors(fn () => app(CompleteReconciliation::class)->handle($this->bank(), $asOf), fields: ['form' => 'formError', 'as_of' => 'formError']);
         if ($done !== null) {
             $this->showSaved(__('banking.reconcile.completed', ['day' => ReportDates::dayText($done->as_of)]));
@@ -220,6 +220,39 @@ class Account extends Component
         return array_values(array_filter(array_map(strval(...), array_keys(array_filter($picks))), Str::isUuid(...)));
     }
 
+    /** The range's last day when none is asked for: the latest day a statement of $bank ends on, else today. */
+    private static function defaultTo(BankAccount $bank): CarbonImmutable
+    {
+        $latest = app(ReconciliationReads::class)->endDays($bank)[0] ?? null;
+
+        return $latest ?? app(SchoolClock::class)->today();
+    }
+
+    /** The range's first day when none is asked for: the start of the month before $to's. */
+    private static function defaultFrom(CarbonImmutable $to): CarbonImmutable
+    {
+        return $to->subMonthNoOverflow()->startOfMonth();
+    }
+
+    /**
+     * The days `to` is chosen from: each day a statement of $bank ends on, latest first, and $to when no statement ends
+     * on it (a day asked for in the address), each as shown.
+     *
+     * @return array<string, string>
+     */
+    private static function ends(BankAccount $bank, CarbonImmutable $to): array
+    {
+        $ends = [];
+        foreach (app(ReconciliationReads::class)->endDays($bank) as $day) {
+            $ends[$day->toDateString()] = ReportDates::dayText($day);
+        }
+        if ($ends !== [] && ! isset($ends[$to->toDateString()])) {
+            $ends[$to->toDateString()] = ReportDates::dayText($to);
+        }
+
+        return $ends;
+    }
+
     /** $value as a day, or $default when it is not one. */
     private static function day(string $value, CarbonImmutable $default): CarbonImmutable
     {
@@ -267,9 +300,8 @@ class Account extends Component
         $this->requirePermission(BankingPermission::REPORT_VIEW);
         $bank = $this->bank();
         $reads = app(ReconcileLines::class);
-        $today = app(SchoolClock::class)->today();
-        $from = self::day($this->from, $today->subMonthNoOverflow()->startOfMonth());
-        $to = self::day($this->to, $today);
+        $to = self::day($this->to, self::defaultTo($bank));
+        $from = self::day($this->from, self::defaultFrom($to));
         $mayReconcile = $this->may(BankingPermission::RECONCILE);
 
         // The picked totals, each pick read back from this bank.
@@ -293,6 +325,7 @@ class Account extends Component
                 'any' => $linesLeft !== [] || $entriesLeft !== [],
             ],
             'mayReconcile' => $mayReconcile,
+            'ends' => self::ends($bank, $to),
             'reconciliation' => self::reconciliation($bank, $asOf),
             'voidConfirm' => $voiding === null ? '' : __('banking.reconcile.undo_confirm', ['amount' => $voiding->amount->format()]),
             'backUrl' => route('banking.reconcile.index', ['school' => app(CurrentSchool::class)->require()]),

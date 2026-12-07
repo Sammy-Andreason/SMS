@@ -13,6 +13,7 @@ use App\Modules\Banking\Models\BankStatementImport;
 use App\Modules\Banking\Parsers\MappedParser;
 use App\Modules\Banking\Parsers\StatementBalances;
 use App\Modules\Banking\Support\OverlapConfirmation;
+use App\Modules\Banking\Support\StatementPeriod;
 use App\Platform\Money\Money;
 use Illuminate\Http\UploadedFile;
 
@@ -82,16 +83,17 @@ final class BankStatements
     /**
      * Imports $file for the bank (1100 by default) as whoever is signed in; $overlapConfirmed is the form's tick
      * "these are new lines, import them": true ticks it for what the preview shows now (the file and the count).
+     * $period is the period the accountant confirmed (the lines' first and last dates when null).
      */
-    public static function import(UploadedFile $file, ?StatementBalances $balances = null, ?BankAccount $bank = null, bool|OverlapConfirmation $overlapConfirmed = false): BankStatement|BankStatementImport
+    public static function import(UploadedFile $file, ?StatementBalances $balances = null, ?BankAccount $bank = null, bool|OverlapConfirmation $overlapConfirmed = false, ?StatementPeriod $period = null): BankStatement|BankStatementImport
     {
         $bank ??= self::bank();
         if ($overlapConfirmed === true) {
-            $preview = app(ImportStatement::class)->preview($bank, $file, $balances);
+            $preview = app(ImportStatement::class)->preview($bank, $file, $balances, $period);
             $overlapConfirmed = new OverlapConfirmation($preview['sha256'], $preview['overlap']);
         }
 
-        return app(ImportStatement::class)->handle($bank, $file, $balances, $overlapConfirmed === false ? null : $overlapConfirmed);
+        return app(ImportStatement::class)->handle($bank, $file, $balances, $overlapConfirmed === false ? null : $overlapConfirmed, $period);
     }
 
     /**

@@ -1,6 +1,7 @@
 {{--
     Import a bank statement (Statements\Import): the bank account ($accounts; $noFormat with $formatUrl when its format
-    is not saved yet), the file, the two balances when its format reads none ($needsBalances, $signs), Check, and once
+    is not saved yet), the file, the two balances when its format reads none ($needsBalances, $signs), the statement's
+    period (empty for the first and last line dates; Check fills it in), Check, and once
     checked the $preview (period, balances and whether they add up, n new and m already imported, new lines inside a
     period already imported with the tick that confirms them, a gap after the last statement, a start before the
     switch-over date, the first lines each new or already imported) with Import (refused on the page without a Check first).
@@ -24,6 +25,8 @@
             <x-ui::field.money name="closingAmount" :label="__('banking.statement.closing')" required />
             <x-ui::field.select name="closingSign" :label="__('banking.statement.closing_sign')" :options="$signs" :placeholder="false" />
         @endif
+        <x-ui::field.date name="periodFrom" :label="__('banking.statement.period_from')" :hint="__('banking.statement.period_from_hint')" />
+        <x-ui::field.date name="periodTo" :label="__('banking.statement.period_to')" :hint="__('banking.statement.period_to_hint')" />
     </x-ui::form>
 
     @if ($preview !== null)

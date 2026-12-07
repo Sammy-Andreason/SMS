@@ -8,11 +8,13 @@ use App\Modules\Banking\BalanceSign;
 use App\Modules\Banking\Database\Factories\BankStatementImportFactory;
 use App\Modules\Banking\Parsers\StatementBalances;
 use App\Modules\Banking\StatementImportStatus;
+use App\Modules\Banking\Support\StatementPeriod;
 use App\Platform\Database\Classified;
 use App\Platform\Database\DataClass;
 use App\Platform\Money\Money;
 use App\Platform\Money\MoneyCast;
 use App\Platform\Tenancy\BelongsToSchool;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\UseFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -42,10 +44,12 @@ use Illuminate\Support\Carbon;
  * @property string|null $bank_statement_id
  * @property bool $overlap_confirmed the form's tick: new lines dated inside a period already imported are meant
  * @property int|null $overlap_confirmed_count how many such lines the tick confirmed (the file is the import's own)
+ * @property CarbonImmutable|null $period_from the period confirmed on the form (Support\StatementPeriod)
+ * @property CarbonImmutable|null $period_to
  * @property Carbon|null $dismissed_at a refused import cleared from the list by the person who imported it
  * @property Carbon $created_at
  */
-#[Fillable(['bank_account_id', 'file_id', 'file_sha256', 'opening_balance_amount', 'opening_sign', 'closing_balance_amount', 'closing_sign', 'uploaded_by_user_id', 'status', 'errors', 'bank_statement_id', 'overlap_confirmed', 'overlap_confirmed_count', 'dismissed_at'])]
+#[Fillable(['bank_account_id', 'file_id', 'file_sha256', 'opening_balance_amount', 'opening_sign', 'closing_balance_amount', 'closing_sign', 'uploaded_by_user_id', 'status', 'errors', 'bank_statement_id', 'overlap_confirmed', 'overlap_confirmed_count', 'period_from', 'period_to', 'dismissed_at'])]
 #[Classified(DataClass::Draft)]
 #[UseFactory(BankStatementImportFactory::class)]
 class BankStatementImport extends Model
@@ -70,6 +74,12 @@ class BankStatementImport extends Model
         return $this->opening_balance_amount === null || $this->opening_sign === null || $this->closing_balance_amount === null || $this->closing_sign === null
             ? null
             : new StatementBalances($this->opening_balance_amount, $this->opening_sign, $this->closing_balance_amount, $this->closing_sign);
+    }
+
+    /** The period confirmed on the import form, or null (a row queued before it was kept: the lines' own dates). */
+    public function period(): ?StatementPeriod
+    {
+        return $this->period_from === null || $this->period_to === null ? null : new StatementPeriod($this->period_from, $this->period_to);
     }
 
     /**
@@ -115,6 +125,8 @@ class BankStatementImport extends Model
             'errors' => 'array',
             'overlap_confirmed' => 'boolean',
             'overlap_confirmed_count' => 'integer',
+            'period_from' => 'immutable_date',
+            'period_to' => 'immutable_date',
             'dismissed_at' => 'datetime',
         ];
     }
