@@ -342,7 +342,9 @@ final readonly class MatchReads
      * imported after it was completed (Phase F re-review I-A, controller's ruling). Matching such a line does not settle
      * it: the statement balance $done stood on (the closing balance of a statement ending on its day) may not hold the
      * line, so only completing the day again, which reads the figures afresh, does. Imports and completing both write
-     * under the bank's details row, so the times follow the order they were written in.
+     * under the bank's details row, so their times follow the order they were written in, to the second the columns
+     * keep: an import written in the very second after a completion is not seen here (its lines, if unmatched, still
+     * are, through anyOpenUpTo()).
      */
     private function anyImportedSince(BankReconciliation $done): bool
     {
