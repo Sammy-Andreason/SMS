@@ -17,6 +17,8 @@ use App\Platform\Money\Money;
  *    (`auto_reference`);
  * 2. else several free candidates share the line's key and add up to it (one deposit of several receipts; today only
  *    cheques can, since Fees keeps other bank references once per deposit account): one match each, confirmed;
+ *    in both, a reference match pairs a line with an entry at most $referenceWindowDays apart, either way (a key
+ *    match is confirmed with nobody checking it, so a number used again months later must not clear on its own);
  * then, of the lines matched by neither,
  * 3. a line with exactly one free candidate of its amount whose date is within $windowDays of its own, where that
  *    candidate fits no other such line either: proposed (`auto_amount`), for the accountant to confirm;
@@ -37,7 +39,7 @@ final class Matcher
      * @param  list<array{string, string}>  $excluded
      * @return list<MatchProposal>
      */
-    public static function propose(array $lines, array $candidates, int $windowDays, array $excluded = []): array
+    public static function propose(array $lines, array $candidates, int $windowDays, int $referenceWindowDays, array $excluded = []): array
     {
         $excludedSet = array_flip(array_map(fn (array $pair): string => $pair[0].' '.$pair[1], $excluded));
 
@@ -54,7 +56,7 @@ final class Matcher
         $proposals = [];
         $rest = [];
         foreach ($lines as $line) {
-            $matched = $keysShared[$line->side->value.' '.$line->referenceKey] === 1 ? self::byReference($line, $free, $excludedSet) : [];
+            $matched = $keysShared[$line->side->value.' '.$line->referenceKey] === 1 ? self::byReference($line, $free, $excludedSet, $referenceWindowDays) : [];
             if ($matched === []) {
                 $rest[] = $line;
             }
@@ -86,18 +88,19 @@ final class Matcher
     }
 
     /**
-     * Rules 1 and 2 for $line: the free candidates it is matched to by its reference key, or none.
+     * Rules 1 and 2 for $line: the free candidates it is matched to by its reference key, or none. A candidate dated
+     * more than $windowDays from the line, either way, is not one of them.
      *
      * @param  array<string, Candidate>  $free
      * @param  array<string, int>  $excluded  "line id journal line id" => anything
      * @return array<string, Candidate>
      */
-    private static function byReference(StatementLineView $line, array $free, array $excluded): array
+    private static function byReference(StatementLineView $line, array $free, array $excluded, int $windowDays): array
     {
         if ($line->referenceKey === null) {
             return [];
         }
-        $same = array_filter($free, fn (Candidate $candidate): bool => $candidate->referenceKey === $line->referenceKey && self::fits($line, $candidate, $excluded));
+        $same = array_filter($free, fn (Candidate $candidate): bool => $candidate->referenceKey === $line->referenceKey && self::fits($line, $candidate, $excluded) && $line->date->diffInDays($candidate->line->entryDate, true) <= $windowDays);
         $exact = array_filter($same, fn (Candidate $candidate): bool => $candidate->remaining->equals($line->remaining));
         if (count($exact) === 1) {
             return $exact;

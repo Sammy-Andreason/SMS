@@ -172,6 +172,32 @@ it('a cheque receipted thirty days before its statement line is matched by its n
         ->and(BankMatch::query()->sole()->amount->formatPlain())->toBe('4000.00');
 });
 
+it('a reference matches a line and an entry at most the reference window apart: ninety days, not ninety one', function (): void {
+    Banking::books();
+    // Both banked on the switch-over day; the clock moves on past the statement.
+    Banking::transfer('1010', '1100', 4_000, on: '2026-11-01', reference: 'CHQ-501');
+    Banking::transfer('1010', '1100', 4_500, on: '2026-11-01', reference: 'CHQ-502');
+    Carbon::setTestNow('2027-02-05 10:00:00');
+    BankMatches::line(4_000, date: '2027-01-30', reference: 'CHQ 501');
+    BankMatches::line(4_500, date: '2027-01-31', reference: 'CHQ 502');
+
+    // The second is 91 days from its entry: not matched by its number, and too far for the amount alone.
+    expect(app(RunMatcher::class)->handle(BankStatements::bank()))->toBe(['confirmed' => 1, 'proposed' => 0])
+        ->and(BankMatch::query()->sole()->amount->formatPlain())->toBe('4000.00');
+});
+
+it('an old open line widens the read but not the reach of a reference', function (): void {
+    Banking::books();
+    Banking::transfer('1010', '1100', 3_000, on: '2026-11-01', reference: 'CHQ-900');
+    Carbon::setTestNow('2027-02-15 10:00:00');
+    // Open since November, it keeps the read reaching back to August, past the cheque 101 days before the new line.
+    BankMatches::line(700, date: '2026-11-05');
+    BankMatches::line(3_000, date: '2027-02-10', reference: 'CHQ 900');
+
+    expect(app(RunMatcher::class)->handle(BankStatements::bank()))->toBe(['confirmed' => 0, 'proposed' => 0])
+        ->and(BankMatch::query()->count())->toBe(0);
+});
+
 it('a run over more ids than one chunk works', function (): void {
     Banking::books();
     config(['database.id_chunk_size' => 2]);

@@ -40,7 +40,8 @@ use Throwable;
  * lines not wholly taken (worked out in the database), less a line with a stale match (M3, until the accountant voids
  * that match); the bank's journal lines dated from the reference window before the earliest open line to the reference
  * window after the latest (setting `banking.match.reference_window_days`, 90 days: a cheque clears weeks after its
- * receipt, plan F3b), with what unvoided matches have not taken of them, and the reference keys of the documents
+ * receipt, plan F3b; that bounds the read, and the Matcher holds each reference match to a line and an entry at most
+ * that many days apart), with what unvoided matches have not taken of them, and the reference keys of the documents
  * behind those with something left (SourceReferences, one call per module); of those, a line with no key is offered
  * only within the date window of the open lines (setting `banking.match.date_window_days`), the only rule it can meet
  * (by amount; the Matcher holds each proposal to the window of its own line). Every pair
@@ -149,7 +150,8 @@ final readonly class RunMatcher
         }
 
         $window = $this->settings->int('banking.match.date_window_days');
-        $keyed = max($window, $this->settings->int('banking.match.reference_window_days'));
+        $reference = $this->settings->int('banking.match.reference_window_days');
+        $keyed = max($window, $reference);
         // The open lines come earliest first: candidates with a key within the reference window of the first and of the
         // last, those without one within the date window.
         $first = $lines[0]->date;
@@ -161,7 +163,7 @@ final readonly class RunMatcher
         ));
 
         $counts = ['confirmed' => 0, 'proposed' => 0];
-        foreach (Matcher::propose($lines, $candidates, $window, $onLines['pairs']) as $proposal) {
+        foreach (Matcher::propose($lines, $candidates, $window, $reference, $onLines['pairs']) as $proposal) {
             $match = BankMatch::pairing($bank, $proposal->statementLineId, $sides[$proposal->statementLineId], $proposal->journalLineId, $proposal->amount, $proposal->method, $proposal->status, null);
             try {
                 DB::transaction(fn () => $match->save());
