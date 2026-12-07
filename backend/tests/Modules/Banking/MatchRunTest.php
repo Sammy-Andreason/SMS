@@ -12,10 +12,12 @@ use App\Modules\Ledger\Actions\AddBankAccount;
 use App\Modules\Ledger\Contracts\MoneyLines;
 use App\Modules\Ledger\Contracts\SourceReferences;
 use App\Platform\Audit\Models\AuditEvent;
-use App\Platform\Database\IdChunks;
+use App\Platform\Authorization\Role;
 use App\Platform\Money\Money;
+use App\Platform\Settings\Actions\SaveSetting;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Exceptions;
+use Tests\Support\ActsInSchool;
 use Tests\Support\Banking;
 use Tests\Support\BankMatches;
 use Tests\Support\BankStatements;
@@ -35,7 +37,6 @@ beforeEach(function (): void {
 
 afterEach(function (): void {
     Carbon::setTestNow();
-    IdChunks::$size = IdChunks::SIZE;
 });
 
 it('a partial match by hand is not proposed again, the run does not fail, and other lines still match', function (): void {
@@ -103,9 +104,16 @@ it('one bank that fails does not stop or un-audit the others, and the run fails 
     });
     Exceptions::fake();
 
-    expect(fn () => app(RunMatcher::class)->all())->toThrow(RuntimeException::class);
+    $thrown = null;
+    try {
+        app(RunMatcher::class)->all();
+    } catch (RuntimeException $e) {
+        $thrown = $e;
+    }
 
-    Exceptions::assertReported(fn (RuntimeException $e): bool => $e->getMessage() === 'The second bank cannot be read.');
+    // The one failure goes out once, with the run's own failure (the queue reports that), not reported twice.
+    expect($thrown?->getPrevious()?->getMessage())->toBe('The second bank cannot be read.');
+    Exceptions::assertNothingReported();
     $matched = BankMatch::query()->pluck('ledger_account_id')->sort()->values()->all();
     expect($matched)->toBe(collect([LedgerChart::account('1100')->id, $third->id])->sort()->values()->all())
         ->and(AuditEvent::query()->where('action', 'banking.match.run')->get()->map(fn (AuditEvent $event): mixed => $event->after['bank_account_id'] ?? null)->sort()->values()->all())
@@ -129,7 +137,7 @@ it('a bank whose history is all matched reads none of it', function (): void {
 });
 
 it('a run reads the books only near its open lines', function (): void {
-    Banking::books();
+    [$school, $accountant] = Banking::books();
     Banking::transfer('1010', '1100', 1_000, on: '2026-11-03', reference: 'DEP-1');
     BankMatches::line(1_000, date: '2026-11-03', reference: 'DEP-1');
     app(RunMatcher::class)->handle(BankStatements::bank());
@@ -139,13 +147,34 @@ it('a run reads the books only near its open lines', function (): void {
     $spy = MoneyLinesSpy::install();
     app(RunMatcher::class)->handle(BankStatements::bank());
 
-    // The window is three days: from three days before the earliest open line to three after the latest.
-    expect($spy->on)->toBe([[LedgerChart::account('1100')->id, '2026-11-09', '2026-11-18']]);
+    // Keyed candidates are read from 90 days before the earliest open line to 90 after the latest (F3b); amount-only
+    // ones are kept to the three day window.
+    expect($spy->on)->toBe([[LedgerChart::account('1100')->id, '2026-08-14', '2027-02-13']]);
+
+    ActsInSchool::signedIn($school, ActsInSchool::userWithRole($school, Role::Principal));
+    app(SaveSetting::class)->handle('banking.match.reference_window_days', 10);
+    ActsInSchool::signedIn($school, $accountant);
+    $spy = MoneyLinesSpy::install();
+    app(RunMatcher::class)->handle(BankStatements::bank());
+    expect($spy->on)->toBe([[LedgerChart::account('1100')->id, '2026-11-02', '2026-11-25']]);
+});
+
+it('a cheque receipted thirty days before its statement line is matched by its number; an amount alone that far is not proposed', function (): void {
+    Banking::books();
+    // Both banked on 3 November, cleared on 3 December (the clock moves on a month).
+    Banking::transfer('1010', '1100', 4_000, on: '2026-11-03', reference: 'CHQ-7781');
+    Banking::transfer('1010', '1100', 2_500, on: '2026-11-03');
+    Carbon::setTestNow('2026-12-05 10:00:00');
+    BankMatches::line(4_000, date: '2026-12-03', reference: 'CHQ 7781');
+    BankMatches::line(2_500, date: '2026-12-03');
+
+    expect(app(RunMatcher::class)->handle(BankStatements::bank()))->toBe(['confirmed' => 1, 'proposed' => 0])
+        ->and(BankMatch::query()->sole()->amount->formatPlain())->toBe('4000.00');
 });
 
 it('a run over more ids than one chunk works', function (): void {
     Banking::books();
-    IdChunks::$size = 2;
+    config(['database.id_chunk_size' => 2]);
     foreach (range(1, 5) as $n) {
         Banking::transfer('1010', '1100', 100 * $n, on: '2026-11-1'.$n, reference: "DEP-{$n}");
         BankMatches::line(100 * $n, date: '2026-11-1'.$n, reference: "DEP-{$n}");

@@ -15,7 +15,8 @@ use App\Platform\Tenancy\Jobs\SchoolJob;
  * bank's details row after a statement is imported (MatchImportedStatement), or for every live bank of the school
  * nightly (routes/console.php, ForEachSchool for the schools with Banking on). Nothing is done when Banking was
  * switched off meanwhile, or the bank's row is gone. Safe to run twice: a run only adds matches for lines still
- * unmatched. Each run writes one audit event with its counts, none when it did nothing (RunMatcher).
+ * unmatched. Each bank's run that made anything writes one audit event with its counts, none when it did nothing
+ * (RunMatcher); a bank that fails stops no other, and the job then fails.
  */
 final class MatchBankLinesJob extends SchoolJob
 {

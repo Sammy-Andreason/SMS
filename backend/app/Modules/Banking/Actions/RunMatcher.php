@@ -38,16 +38,20 @@ use Throwable;
  * row FOR UPDATE (EnsureBankAccounts::lockOne(), lock order step 5, taken once; an import and every match take it too,
  * so two runs, or a run and a match by hand, never pair one line twice). A run reads only what is open: the statement
  * lines not wholly taken (worked out in the database), less a line with a stale match (M3, until the accountant voids
- * that match); the bank's journal lines dated from the window before the earliest open line to the window after the
- * latest (setting `banking.match.date_window_days`), with what unvoided matches have not taken of them, and the
- * reference keys of the documents behind those with something left (SourceReferences, one call per module). Every pair
+ * that match); the bank's journal lines dated from the reference window before the earliest open line to the reference
+ * window after the latest (setting `banking.match.reference_window_days`, 90 days: a cheque clears weeks after its
+ * receipt, plan F3b), with what unvoided matches have not taken of them, and the reference keys of the documents
+ * behind those with something left (SourceReferences, one call per module); of those, a line with no key is offered
+ * only within the date window of the open lines (setting `banking.match.date_window_days`), the only rule it can meet
+ * (by amount; the Matcher holds each proposal to the window of its own line). Every pair
  * matched on the open lines before, standing (even in part) or voided (turned down), is never proposed. It drops
  * nothing and changes no match, so running it twice adds nothing twice; a proposal that meets a match of its pair made
  * meanwhile (the unique index) is skipped in a savepoint of its own, not the run.
  *
  * Each bank's run that made anything writes one `banking.match.run` audit event, in its own transaction, with what it
- * confirmed and proposed and the bank; a run that made nothing writes none. In all() a bank that fails is reported and
- * left; the others still run and are audited, and all() fails at the end so the job shows failed.
+ * confirmed and proposed and the bank; a run that made nothing writes none. In all() a bank that fails is left and the
+ * others still run and are audited; all() then fails with the first failure (the queue reports it), the later ones
+ * reported as they happen, so each failure is reported once.
  */
 final readonly class RunMatcher
 {
@@ -73,8 +77,8 @@ final readonly class RunMatcher
     }
 
     /**
-     * handle() for every live bank of the school, in code order; each bank's failure reported, the rest run, then a
-     * RuntimeException naming how many failed.
+     * handle() for every live bank of the school, in code order; a bank that fails is left and the rest run, then a
+     * RuntimeException naming how many failed, the first as its previous (each later one reported).
      *
      * @return array{confirmed: int, proposed: int}
      */
@@ -89,8 +93,12 @@ final readonly class RunMatcher
                 $counts = $this->runOn($bank->id);
                 $total = ['confirmed' => $total['confirmed'] + $counts['confirmed'], 'proposed' => $total['proposed'] + $counts['proposed']];
             } catch (Throwable $e) {
-                report($e);
-                $failed ??= $e;
+                // The first goes out with the RuntimeException below; each later one is reported here, so none twice.
+                if ($failed === null) {
+                    $failed = $e;
+                } else {
+                    report($e);
+                }
                 $failures++;
             }
         }
@@ -141,12 +149,19 @@ final readonly class RunMatcher
         }
 
         $window = $this->settings->int('banking.match.date_window_days');
-        // The open lines come earliest first: candidates only within the window of the first and of the last.
-        $from = $lines[0]->date->subDays($window);
-        $to = $lines[count($lines) - 1]->date->addDays($window);
+        $keyed = max($window, $this->settings->int('banking.match.reference_window_days'));
+        // The open lines come earliest first: candidates with a key within the reference window of the first and of the
+        // last, those without one within the date window.
+        $first = $lines[0]->date;
+        $last = $lines[count($lines) - 1]->date;
+        $candidates = array_values(array_filter(
+            $this->candidates($bank, $first->subDays($keyed), $last->addDays($keyed)),
+            fn (Candidate $candidate): bool => $candidate->referenceKey !== null
+                || ($candidate->line->entryDate->greaterThanOrEqualTo($first->subDays($window)) && $candidate->line->entryDate->lessThanOrEqualTo($last->addDays($window))),
+        ));
 
         $counts = ['confirmed' => 0, 'proposed' => 0];
-        foreach (Matcher::propose($lines, $this->candidates($bank, $from, $to), $window, $onLines['pairs']) as $proposal) {
+        foreach (Matcher::propose($lines, $candidates, $window, $onLines['pairs']) as $proposal) {
             $match = BankMatch::pairing($bank, $proposal->statementLineId, $sides[$proposal->statementLineId], $proposal->journalLineId, $proposal->amount, $proposal->method, $proposal->status, null);
             try {
                 DB::transaction(fn () => $match->save());

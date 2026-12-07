@@ -45,6 +45,9 @@ return [
     'settings' => [
         // D45: a statement line and a ledger line of the same amount are proposed as a match within this many days (F3a).
         'banking.match.date_window_days' => ['type' => 'int', 'default' => 3, 'rules' => ['integer', 'between:0,31'], 'permission' => PermissionRegistry::SETTINGS_MONEY],
+        // F3b: a statement line and a ledger line that carry the same reference are matched within this many days (a
+        // cheque clears weeks after its receipt); the date window above still holds a match by amount alone.
+        'banking.match.reference_window_days' => ['type' => 'int', 'default' => 90, 'rules' => ['integer', 'between:0,366'], 'permission' => PermissionRegistry::SETTINGS_MONEY],
     ],
     'switch' => [
         'requires' => ['ledger'],
