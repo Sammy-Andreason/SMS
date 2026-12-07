@@ -185,6 +185,19 @@ it('a line set aside cannot be changed or removed, and only one stands per line'
         ])))->toThrow(QueryException::class);
 });
 
+it('a line set aside is refused a match by the database too, whatever writes it (wave C item 6)', function (): void {
+    ['twin' => $twin] = saNovember();
+    $other = BankMatches::ledgerLine(Banking::transfer('1010', '1100', 250_000, on: '2026-11-03')->id)->id;
+    $aside = app(SetLineAside::class)->handle($twin, 'Imported twice');
+
+    expectViolation(fn () => BankMatches::raw($twin, $other, 250_000), 'bank_matches_within_set_aside');
+
+    // Put back, it may be matched again.
+    app(VoidLineSetAside::class)->handle($aside, 'Real after all');
+    BankMatches::raw($twin, $other, 250_000);
+    expect(DB::table('bank_matches')->where('bank_statement_line_id', $twin->id)->whereNull('voided_at')->count())->toBe(1);
+});
+
 it('sets a line aside and undoes it from the Reconcile screen', function (): void {
     ['school' => $school, 'line' => $line, 'twin' => $twin] = saNovember();
     $screen = Livewire::withQueryParams(['from' => '2026-11-01', 'to' => '2026-11-30'])->test(Account::class, ['account' => BankStatements::bank()]);

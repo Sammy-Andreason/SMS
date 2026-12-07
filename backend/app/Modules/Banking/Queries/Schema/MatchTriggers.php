@@ -58,6 +58,28 @@ final class MatchTriggers
             end');
     }
 
+    /** The guard of a line set aside, and the name its refusal carries. */
+    public const string NOT_SET_ASIDE = 'bank_matches_within_set_aside';
+
+    /**
+     * After a match is written (phase F wave C, beside within(), whose name sorts first, so the bank's details row is
+     * already held FOR UPDATE, as SetLineAside and VoidLineSetAside hold it): refused while its statement line is set
+     * aside (a standing BankLineSetAside, review I-4), as MatchByHand refuses it, so a raw writer cannot match one either.
+     * Read with the match's own school.
+     */
+    public static function notSetAside(): void
+    {
+        $name = self::NOT_SET_ASIDE;
+
+        Triggers::install('bank_matches', $name, 'after insert', 'begin
+                if exists (select 1 from bank_line_set_asides sa where sa.bank_statement_line_id = new.bank_statement_line_id
+                        and sa.school_id = new.school_id and sa.voided_at is null) then
+                    '.Triggers::raise("{$name}: a statement line set aside is not matched").'
+                end if;
+                return null;
+            end');
+    }
+
     /** The guard of a voided match, and the name its refusal carries. */
     public const string VOID_FINAL = 'bank_matches_void_final';
 
