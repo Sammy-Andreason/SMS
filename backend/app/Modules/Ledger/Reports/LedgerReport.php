@@ -21,12 +21,13 @@ abstract class LedgerReport implements Report
     public const string KEY = '';
 
     /** The financial statements on the Ledger's Reports page (Livewire\Reports), in the order it lists them. */
-    public const array STATEMENTS = [IncomeAndExpenditure::KEY, BalanceSheet::KEY];
+    public const array STATEMENTS = [IncomeAndExpenditure::KEY, BalanceSheet::KEY, CashFlowStatement::KEY];
 
     /** The params each statement reads (the screen's filters; nothing else is passed to an export). */
     public const array PARAMS = [
         IncomeAndExpenditure::KEY => ['from', 'to', 'compare'],
         BalanceSheet::KEY => ['as_of'],
+        CashFlowStatement::KEY => ['from', 'to'],
     ];
 
     /**

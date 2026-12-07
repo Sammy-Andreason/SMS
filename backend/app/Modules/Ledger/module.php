@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Ledger\Approvals\JournalsQueue;
 use App\Modules\Ledger\LedgerServiceProvider;
 use App\Modules\Ledger\Reports\BalanceSheet;
+use App\Modules\Ledger\Reports\CashFlowStatement;
 use App\Modules\Ledger\Reports\GeneralLedger;
 use App\Modules\Ledger\Reports\IncomeAndExpenditure;
 use App\Modules\Ledger\Reports\JournalRegister;
@@ -77,7 +78,7 @@ return [
         'startRoute' => 'ledger.books.setup',
     ],
     // Exportable reports (ReportRegistry, design 8.1).
-    'reports' => [TrialBalance::class, GeneralLedger::class, JournalRegister::class, IncomeAndExpenditure::class, BalanceSheet::class],
+    'reports' => [TrialBalance::class, GeneralLedger::class, JournalRegister::class, IncomeAndExpenditure::class, BalanceSheet::class, CashFlowStatement::class],
     // The page of a manual journal's draft, and the opening balances, from their journals (plan M1).
     'sourceLinks' => [LedgerSourceLink::class],
     // The approvals inbox lists the manual journals waiting for the principal (plan M5).
