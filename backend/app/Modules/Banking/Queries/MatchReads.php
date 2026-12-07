@@ -23,8 +23,12 @@ use LogicException;
  * Two different sums: what a statement line or a journal line has TAKEN is every unvoided match on it, proposals and
  * stale matches included, as the two database triggers count them (MatchTriggers::within, MoneyLineGuard); what CLEARS
  * a journal line is only its confirmed unvoided matches, and nothing on a cancelled journal line (a document voided:
- * M3). A match is stale when it stands, confirmed or proposed, on a cancelled journal line: it no longer clears it, yet
- * still takes its statement line, which stays out of matching until the accountant voids that match.
+ * M3) unless the line and its partner (the mirror on the other side of the reversal) are both wholly matched by
+ * confirmed matches: a bounced cheque, its deposit matched to the voided receipt and its bounce to the reversal (plan
+ * F3b), which then clear each other as of the reversal's day (MoneyLine::$cancelledOn, F4's to use). A match is stale
+ * when it stands, confirmed or proposed, on a cancelled journal line whose pair is not so matched: it does not clear
+ * it, yet still takes its statement line, which stays out of matching until the accountant matches the partner or
+ * voids that match.
  *
  * Reads that grow with a bank's history work in SQL (what is left of each statement line) or in chunks of ids
  * (IdChunks), so none can pass PostgreSQL's limit on bound parameters (fix round 1).
@@ -59,7 +63,7 @@ final readonly class MatchReads
 
     /**
      * What confirmed, unvoided matches clear of each of $journalLineIds, by journal line id, none for a line now
-     * cancelled (M3); a line with none is left out.
+     * cancelled (M3) unless it and its partner are both wholly matched (F3b); a line with none is left out.
      *
      * @param  list<string>  $journalLineIds
      * @return array<string, Money>
@@ -67,10 +71,11 @@ final readonly class MatchReads
     public function clearedAmount(array $journalLineIds): array
     {
         $standing = $this->moneyLines->byIds($journalLineIds);
+        $pairs = $this->pairsMatched($standing);
 
         return array_filter(
             self::sums('journal_line_id', $journalLineIds, confirmedOnly: true),
-            fn (string $id): bool => isset($standing[$id]) && ! $standing[$id]->cancelled,
+            fn (string $id): bool => isset($standing[$id]) && (! $standing[$id]->cancelled || isset($pairs[$id])),
             ARRAY_FILTER_USE_KEY,
         );
     }
@@ -181,7 +186,8 @@ final readonly class MatchReads
     }
 
     /**
-     * Of $matches, those on a journal line now cancelled (or no longer read as a money line).
+     * Of $matches, those on a journal line now cancelled whose pair is not wholly matched (pairsMatched()), or no
+     * longer read as a money line.
      *
      * @param  list<BankMatch>  $matches
      * @return list<BankMatch>
@@ -192,8 +198,39 @@ final readonly class MatchReads
             return [];
         }
         $lines = $this->moneyLines->byIds(array_map(fn (BankMatch $match): string => $match->journal_line_id, $matches));
+        $pairs = $this->pairsMatched($lines);
 
-        return array_values(array_filter($matches, fn (BankMatch $match): bool => ! isset($lines[$match->journal_line_id]) || $lines[$match->journal_line_id]->cancelled));
+        return array_values(array_filter($matches, fn (BankMatch $match): bool => ! isset($lines[$match->journal_line_id])
+            || ($lines[$match->journal_line_id]->cancelled && ! isset($pairs[$match->journal_line_id]))));
+    }
+
+    /**
+     * Of $lines, the cancelled ones that clear with their partner (F3b, a bounced cheque): the line and its partner each
+     * wholly taken by confirmed, unvoided matches (a partner is its line's mirror, of the same amount), as a set of ids.
+     *
+     * @param  array<string, MoneyLine>  $lines
+     * @return array<string, true>
+     */
+    private function pairsMatched(array $lines): array
+    {
+        $cancelled = array_filter($lines, fn (MoneyLine $line): bool => $line->cancelled && $line->partnerId !== null);
+        if ($cancelled === []) {
+            return [];
+        }
+        $ids = [];
+        foreach ($cancelled as $line) {
+            $ids[] = $line->id;
+            $ids[] = (string) $line->partnerId;
+        }
+        $confirmed = self::sums('journal_line_id', $ids, confirmedOnly: true);
+        $pairs = [];
+        foreach ($cancelled as $line) {
+            if (($confirmed[$line->id] ?? null)?->compare($line->amount) === 0 && ($confirmed[(string) $line->partnerId] ?? null)?->compare($line->amount) === 0) {
+                $pairs[$line->id] = true;
+            }
+        }
+
+        return $pairs;
     }
 
     /**

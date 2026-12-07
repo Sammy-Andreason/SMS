@@ -20,7 +20,7 @@ use Tests\Support\LedgerChart;
  * are not over-matched"; Review Focus 3), tried as sms_app, the app's own role. Banking's own trigger
  * (bank_matches_within) keeps a line's unvoided matches within its amount, on its bank, its bank's ledger account and
  * its direction; the Ledger's (bank_matches_within_journal_line, MoneyLineGuard) keeps them on a journal line of the
- * same school, on that account and side, not cancelled, within its amount. Neither ever reaches another school. A
+ * same school, on that account and side, within its amount (a cancelled one too: a bounced cheque, F3b). Neither ever reaches another school. A
  * match is frozen from its insert: a proposal may move to confirmed, the void columns are set once, nothing else.
  */
 
@@ -84,14 +84,30 @@ it('a match goes the way of its line, on its bank and its journal line\'s accoun
     expect(DB::table('bank_matches')->count())->toBe(0);
 });
 
-it('a journal line of a voided document is not matched', function (): void {
-    Banking::books();
+it('a journal line of a voided document may be matched (a bounced cheque), still on its account and side, within its amount, in its school', function (): void {
+    [$ours] = Banking::books();
     $transfer = Banking::transfer('1010', '1100', 3_000, on: '2026-11-11');
     $receipt = BankMatches::ledgerLine($transfer->id)->id;
-    app(VoidTransfer::class)->handle($transfer, 'Wrong amount');
+    $cashSide = BankMatches::ledgerLine($transfer->id, code: '1010')->id;
+    app(VoidTransfer::class)->handle($transfer, 'The cheque bounced');
+    $reversal = BankMatches::ledgerLine($transfer->id, 'voided')->id;
 
-    expectViolation(fn () => BankMatches::raw(BankMatches::line(3_000), $receipt, 3_000), 'bank_matches_within_journal_line');
-    expectViolation(fn () => BankMatches::raw(BankMatches::line(0, 3_000), BankMatches::ledgerLine($transfer->id, 'voided')->id, 3_000), 'bank_matches_within_journal_line');
+    // Over its amount, on the cash side, the wrong way: refused as for any line.
+    expectViolation(fn () => BankMatches::raw(BankMatches::line(5_000), $receipt, 3_001), 'bank_matches_within_journal_line');
+    expectViolation(fn () => BankMatches::raw(BankMatches::line(3_000), $cashSide, 3_000), 'bank_matches_within_journal_line');
+    expectViolation(fn () => BankMatches::raw(BankMatches::line(3_000), $reversal, 3_000), 'bank_matches_within_journal_line');
+
+    // The deposit to the receipt, the bounce to its reversal.
+    BankMatches::raw(BankMatches::line(3_000), $receipt, 3_000);
+    BankMatches::raw(BankMatches::line(0, 3_000), $reversal, 3_000);
+    expect(DB::table('bank_matches')->count())->toBe(2);
+    expectViolation(fn () => BankMatches::raw(BankMatches::line(0, 3_000), $reversal, 1), 'bank_matches_within_journal_line');
+
+    // Another school never reaches our cancelled lines.
+    Banking::books();
+    expectViolation(fn () => BankMatches::raw(BankMatches::line(0, 3_000), $reversal, 1), 'bank_matches_within_journal_line');
+    app(CurrentSchool::class)->clear();
+    ActsInSchool::as($ours);
 });
 
 it('never reaches another school\'s journal line or statement line', function (): void {

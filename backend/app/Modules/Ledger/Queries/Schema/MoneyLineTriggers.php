@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Modules\Ledger\Queries\Schema;
 
 use App\Modules\Ledger\Contracts\Side;
-use App\Modules\Ledger\Queries\MoneyLineReads;
 use App\Platform\Database\Triggers;
 use Illuminate\Support\Facades\DB;
 
@@ -34,8 +33,7 @@ final class MoneyLineTriggers
             begin
                 perform pg_advisory_xact_lock(hashtext('ledger_money_line:' || new.{$line}::text));
                 select l.account_id, l.debit_amount + l.credit_amount as amount,
-                        case when l.debit_amount > 0 then '{$debit}' else '{$credit}' end as side,
-                        ".MoneyLineReads::CANCELLED." as cancelled
+                        case when l.debit_amount > 0 then '{$debit}' else '{$credit}' end as side
                     into entry
                     from journal_lines l join journals j on j.id = l.journal_id and j.school_id = l.school_id
                     where l.id = new.{$line} and l.school_id = new.school_id;
@@ -47,7 +45,6 @@ final class MoneyLineTriggers
                 '.Triggers::checks([
             ["entry.account_id is distinct from new.{$account}", "{$name}: a match is on its journal line's account"],
             ["entry.side is distinct from new.{$side}::text", "{$name}: a match is on its journal line's side"],
-            ['entry.cancelled', "{$name}: a journal line of a reversed journal or of a reversal is not matched"],
             ['taken > entry.amount', "{$name}: a journal line is never matched beyond its amount"],
         ]).'
                 return null;

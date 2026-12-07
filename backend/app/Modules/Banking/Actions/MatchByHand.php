@@ -27,8 +27,9 @@ use App\Platform\Tenancy\CurrentSchool;
  * $journalLineAmounts is journal line id => how much of the statement line it takes, each above nothing
  * (`entries|banking.match.nothing`, also for none at all). Under the bank's details row FOR UPDATE
  * (EnsureBankAccounts::lockOne(), step 5): refused while the line has a stale match (`line|banking.match.stale_first`,
- * M3: void that match first); each journal line must be on the bank's ledger account, not cancelled and not of the
- * opening journal (`entries|banking.match.not_matchable`), on the line's side, a debit for money in
+ * M3: void that match first); each journal line must be on the bank's ledger account and not of the opening journal
+ * (`entries|banking.match.not_matchable`; a cancelled one may be matched here, as only a person does: a bounced
+ * cheque's deposit to the voided receipt, its bounce to the reversal, plan F3b), on the line's side, a debit for money in
  * (`entries|banking.match.wrong_way`), not already standing matched to this line
  * (`entries|banking.match.already_matched`); the line's unvoided matches and these add up to no more than the line
  * (`amount|banking.match.over_line`), nor a journal line's unvoided matches and its share to more than it
@@ -62,7 +63,7 @@ final readonly class MatchByHand
             $entries = $this->moneyLines->byIds(array_map(strval(...), array_keys($journalLineAmounts)));
             foreach (array_keys($journalLineAmounts) as $id) {
                 $entry = $entries[(string) $id] ?? null;
-                if ($entry === null || $entry->accountId !== $bank->ledger_account_id || $entry->cancelled || $entry->opening) {
+                if ($entry === null || $entry->accountId !== $bank->ledger_account_id || $entry->opening) {
                     throw new FieldError('entries', 'banking.match.not_matchable');
                 }
                 if ($entry->side !== $side) {

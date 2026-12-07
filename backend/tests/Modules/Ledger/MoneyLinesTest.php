@@ -10,10 +10,12 @@ use App\Modules\Ledger\Actions\ReverseJournal;
 use App\Modules\Ledger\Actions\SaveOpeningFigures;
 use App\Modules\Ledger\Contracts\MoneyLine;
 use App\Modules\Ledger\Contracts\MoneyLines;
+use App\Modules\Ledger\Contracts\Poster;
 use App\Modules\Ledger\Contracts\Side;
 use App\Modules\Ledger\Models\Journal;
 use App\Modules\Ledger\Models\JournalLine;
 use App\Modules\Payables\Actions\VoidBillPayment;
+use App\Platform\Database\Transactions;
 use App\Platform\Money\Money;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Carbon;
@@ -165,4 +167,32 @@ it('marks a line of the opening journal as opening', function (): void {
     Banking::transfer('1010', '1100', 5_000, on: '2026-11-10');
 
     expect(moneyLinesOn('1100'))->toBe(['ledger.opening posted debit 250000.00 stands opening', 'banking.transfer recorded debit 5000.00 stands posted']);
+});
+
+it('names the partner of a cancelled line on the same account, line for line, and the day the reversal was posted', function (): void {
+    Banking::books();
+    // Two lines on the bank in one manual journal: each pairs with its own mirror, not the other.
+    $journal = app(PostManualJournal::class)->handle(ManualJournals::draft([
+        ManualJournals::line('5120', Side::Debit, 100_000),
+        ManualJournals::line('1100', Side::Credit, 60_000),
+        ManualJournals::line('1100', Side::Credit, 40_000),
+    ], '2026-11-10'));
+    // Reversed four days later (a reversal the Ledger dates itself sits on its original's day while that month is open).
+    Transactions::run(fn () => app(Poster::class)->reverse($journal, CarbonImmutable::parse('2026-11-14'), 'Entered twice', 'reversed'));
+    $standing = Banking::transfer('1010', '1100', 5_000, on: '2026-11-12');
+
+    $lines = app(MoneyLines::class)->on(LedgerChart::account('1100')->id, null, CarbonImmutable::parse('2026-11-30'));
+    $text = array_map(fn (MoneyLine $line): string => $line->amount->formatPlain().' '.$line->side->value.' '.($line->cancelledOn?->toDateString() ?? 'none'), $lines);
+    $byText = array_combine($text, $lines);
+
+    expect($text)->toBe(['600.00 credit 2026-11-14', '400.00 credit 2026-11-14', '5000.00 debit none', '600.00 debit 2026-11-14', '400.00 debit 2026-11-14'])
+        ->and($byText['600.00 credit 2026-11-14']->entryDate->toDateString())->toBe('2026-11-10')
+        ->and($byText['600.00 credit 2026-11-14']->partnerId)->toBe($byText['600.00 debit 2026-11-14']->id)
+        ->and($byText['600.00 debit 2026-11-14']->partnerId)->toBe($byText['600.00 credit 2026-11-14']->id)
+        ->and($byText['400.00 credit 2026-11-14']->partnerId)->toBe($byText['400.00 debit 2026-11-14']->id)
+        ->and($byText['400.00 debit 2026-11-14']->partnerId)->toBe($byText['400.00 credit 2026-11-14']->id)
+        ->and($byText['5000.00 debit none']->partnerId)->toBeNull()
+        ->and($byText['5000.00 debit none']->sourceId)->toBe($standing->id)
+        // byIds() reads the same.
+        ->and(app(MoneyLines::class)->byIds([$byText['600.00 credit 2026-11-14']->id])[$byText['600.00 credit 2026-11-14']->id]->partnerId)->toBe($byText['600.00 debit 2026-11-14']->id);
 });
