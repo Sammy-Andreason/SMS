@@ -24,6 +24,7 @@ use App\Modules\Ledger\Actions\ApplyChartTemplate;
 use App\Modules\Ledger\Livewire\Accounts\Form as AccountForm;
 use App\Modules\Ledger\Livewire\Accounts\Index as AccountIndex;
 use App\Modules\Ledger\Livewire\BooksSetup;
+use App\Modules\Ledger\Livewire\Budgets\Form as BudgetForm;
 use App\Modules\Ledger\Livewire\JournalDrafts\Form as JournalDraftForm;
 use App\Modules\Ledger\Livewire\Mappings as AccountMappings;
 use App\Modules\Ledger\Livewire\OpeningBalances as LedgerOpeningBalances;
@@ -199,6 +200,8 @@ it('refuses every row action of every kit table to a role that may only view the
             'Approvals.approve' => 'fees.concession.approve',
             // The bills waiting above the approval limit (E2a, D40); the route is payables.bill.approve's too.
             'Approvals.approve_bill' => 'payables.bill.approve',
+            // The budgets waiting for the principal (G3); the route is ledger.budget.approve's too.
+            'Approvals.approve_budget' => 'ledger.budget.approve',
             // The manual journals waiting for the principal (L3, D42); the route is ledger.control.override's too.
             'Approvals.approve_journal' => 'ledger.control.override',
             'Approvals.approve_refund' => 'fees.refund.approve',
@@ -207,9 +210,11 @@ it('refuses every row action of every kit table to a role that may only view the
             'Approvals.photo_bill' => 'payables.bill.approve',
             'Approvals.reject' => 'fees.concession.approve',
             'Approvals.reject_bill' => 'payables.bill.approve',
+            'Approvals.reject_budget' => 'ledger.budget.approve',
             'Approvals.reject_journal' => 'ledger.control.override',
             'Approvals.reject_refund' => 'fees.refund.approve',
             'Approvals.reject_request' => 'fees.cancellation.approve',
+            'Approvals.replace_budget' => 'ledger.budget.approve',
             'Classes.archive' => 'school.class.manage',
             'Classes.restore' => 'school.class.manage',
             'ConcessionTypes.archive' => 'fees.setup.manage',
@@ -302,6 +307,7 @@ it('refuses mount and save on every form screen without its permission', functio
         StartFees::class => 'fees.setup.manage',
         AccountForm::class => 'ledger.setup.manage',
         BooksSetup::class => 'ledger.setup.manage',
+        BudgetForm::class => 'ledger.budget.manage',
         JournalDraftForm::class => 'ledger.journal.post',
         AccountMappings::class => 'ledger.setup.manage',
         LedgerOpeningBalances::class => 'ledger.journal.post',

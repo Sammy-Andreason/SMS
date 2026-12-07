@@ -15,4 +15,10 @@ final class LedgerPermission
      * principal's). Also decides every manual journal while the school wants approval (D42).
      */
     public const string CONTROL_OVERRIDE = 'ledger.control.override';
+
+    /** Budgets: write, submit and copy them (the accountant's; design 6.1, D49). */
+    public const string BUDGET_MANAGE = 'ledger.budget.manage';
+
+    /** Budgets: approve or reject them, never one they made (the principal's; design 6.3). */
+    public const string BUDGET_APPROVE = 'ledger.budget.approve';
 }

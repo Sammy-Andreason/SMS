@@ -268,7 +268,7 @@ it('exports income and expenditure to Excel with a deduction as a negative numbe
 
     $concession = $byName['Fee concessions and scholarships'];
     $heading = $byName[__('ledger.statement.heading.income')];
-    expect($values[0])->toBe([__('ledger.books.code'), __('ledger.books.account'), __('ledger.statement.this_period'), __('ledger.statement.comparison')])
+    expect($values[0])->toBe([__('ledger.books.code'), __('ledger.books.account'), __('ledger.statement.this_period'), __('ledger.statement.comparison'), __('ledger.statement.budget'), __('ledger.statement.variance')])
         ->and($rows[$concession][2])->toBeInstanceOf(NumericCell::class)
         ->and($values[$concession][2])->toEqual(-2500.0)
         ->and($rows[$heading][2] ?? null)->not->toBeInstanceOf(NumericCell::class)

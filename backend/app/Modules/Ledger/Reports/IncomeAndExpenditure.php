@@ -7,6 +7,7 @@ namespace App\Modules\Ledger\Reports;
 use App\Modules\Ledger\Calculation\AccumulatedSurplus;
 use App\Modules\Ledger\Calculation\StatementRows;
 use App\Modules\Ledger\Contracts\AccountType;
+use App\Modules\Ledger\Queries\BudgetReads;
 use App\Modules\Ledger\Queries\StatementReads;
 use App\Modules\Ledger\Support\LedgerText;
 use App\Platform\Money\Money;
@@ -20,8 +21,10 @@ use Carbon\CarbonImmutable;
  * are income's deduction. Every journal in the range counts, whatever its kind. Each row carries its `row_kind`, which
  * the kit's table and the PDF style.
  *
- * The columns are fixed (Report::columns() takes no params): with no comparison its column is empty. G3 adds the
- * budget and the variance as further columns.
+ * The columns are fixed (Report::columns() takes no params): with no comparison its column is empty. Beside them the
+ * budget (plan G3): for every month of the books the range touches (a part month counts whole), each year's budget in
+ * force (BudgetReads::forRange), and the variance, actual less budget; both empty where no budget in force covers any
+ * of those months.
  *
  * @phpstan-import-type StatementRow from StatementRows
  */
@@ -51,6 +54,8 @@ final class IncomeAndExpenditure extends LedgerReport
             Column::make('name', 'ledger.books.account'),
             Column::make('amount', 'ledger.statement.this_period'),
             Column::make('comparison', 'ledger.statement.comparison'),
+            Column::make('budget', 'ledger.statement.budget'),
+            Column::make('variance', 'ledger.statement.variance'),
         ];
     }
 
@@ -60,19 +65,31 @@ final class IncomeAndExpenditure extends LedgerReport
         $from = self::from($params, $to);
         $earlier = self::comparison($from, $to, self::compare($params));
 
-        // One map of account id to figure per column: this period, then the comparison when asked for.
-        $columns = [StatementReads::movement($from, $to, self::TYPES)];
+        // One map of account id to figure per column, named: this period, the comparison when asked for, the budget and
+        // the variance when a budget in force covers the range.
+        $actual = StatementReads::movement($from, $to, self::TYPES);
+        $columns = ['amount' => $actual];
         if ($earlier !== null) {
-            $columns[] = StatementReads::movement($earlier['from'], $earlier['to'], self::TYPES);
+            $columns['comparison'] = StatementReads::movement($earlier['from'], $earlier['to'], self::TYPES);
         }
+        $budget = BudgetReads::forRange($from, $to);
+        if ($budget !== null) {
+            $columns['budget'] = $budget;
+            $variance = [];
+            foreach (array_keys($actual + $budget) as $accountId) {
+                $variance[$accountId] = ($actual[$accountId] ?? Money::zero())->minusAllowingNegative($budget[$accountId] ?? Money::zero());
+            }
+            $columns['variance'] = $variance;
+        }
+        $names = array_keys($columns);
 
         $accounts = StatementReads::accounts(self::TYPES);
         $types = array_column($accounts, 'type', 'id');
-        $rows = array_map(self::row(...), StatementRows::grouped($accounts, ...$columns));
+        $rows = array_map(fn (array $row): array => self::row($row, $names), StatementRows::grouped($accounts, ...array_values($columns)));
 
-        // Surplus (deficit): income less expenditure, per column.
-        $surplus = array_map(fn (array $column): Money => AccumulatedSurplus::forYear(self::total($column, $types, AccountType::Income), self::total($column, $types, AccountType::Expense)), $columns);
-        $rows[] = self::row(['row_kind' => 'total', 'code' => null, 'label' => (string) __('ledger.statement.surplus'), 'amounts' => $surplus]);
+        // Surplus (deficit): income less expenditure, per column (for the variance, the surplus's own variance).
+        $surplus = array_map(fn (array $column): Money => AccumulatedSurplus::forYear(self::total($column, $types, AccountType::Income), self::total($column, $types, AccountType::Expense)), array_values($columns));
+        $rows[] = self::row(['row_kind' => 'total', 'code' => null, 'label' => (string) __('ledger.statement.surplus'), 'amounts' => $surplus], $names);
 
         return $rows;
     }
@@ -117,23 +134,31 @@ final class IncomeAndExpenditure extends LedgerReport
     }
 
     /**
-     * A statement row as the report's row: its label in `name`, its figures in the columns.
+     * A statement row as the report's row: its label in `name`, its figures in the columns $names gives them in order;
+     * a column not given is empty.
      *
      * @param  StatementRow  $row
-     * @return array{row_kind: string, code: string|null, name: string, amount: Money|null, comparison: Money|null}
+     * @param  list<string>  $names
+     * @return array{row_kind: string, code: string|null, name: string, amount: Money|null, comparison: Money|null, budget: Money|null, variance: Money|null}
      */
-    private static function row(array $row): array
+    private static function row(array $row, array $names): array
     {
-        return ['row_kind' => $row['row_kind'], 'code' => $row['code'], 'name' => $row['label'], 'amount' => $row['amounts'][0] ?? null, 'comparison' => $row['amounts'][1] ?? null];
+        $figures = array_combine($names, array_slice(array_pad($row['amounts'], count($names), null), 0, count($names)));
+
+        return [
+            'row_kind' => $row['row_kind'], 'code' => $row['code'], 'name' => $row['label'],
+            'amount' => $figures['amount'] ?? null, 'comparison' => $figures['comparison'] ?? null,
+            'budget' => $figures['budget'] ?? null, 'variance' => $figures['variance'] ?? null,
+        ];
     }
 
     /**
-     * The total of $column's accounts of $type.
+     * The total of $column's accounts of $type (BudgetAgainstActual's too).
      *
      * @param  array<string, Money>  $column
      * @param  array<string, AccountType>  $types
      */
-    private static function total(array $column, array $types, AccountType $type): Money
+    public static function total(array $column, array $types, AccountType $type): Money
     {
         return Money::sum(array_filter($column, fn (Money $figure, string $id): bool => ($types[$id] ?? null) === $type, ARRAY_FILTER_USE_BOTH));
     }

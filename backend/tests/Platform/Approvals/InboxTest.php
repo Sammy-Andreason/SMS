@@ -8,8 +8,11 @@ use App\Modules\Fees\Livewire\Approvals\Index as FeeConcessionsPage;
 use App\Modules\Fees\Livewire\Approvals\Refunds as FeeRefundsPage;
 use App\Modules\Fees\Models\FeePaymentLine;
 use App\Modules\Ledger\Actions\DiscardJournalDraft;
+use App\Modules\Ledger\Actions\SubmitBudget;
 use App\Modules\Ledger\Actions\SubmitJournalDraft;
+use App\Modules\Ledger\Livewire\Approvals\Budgets as BudgetsPage;
 use App\Modules\Ledger\Livewire\Approvals\Journals as JournalsPage;
+use App\Modules\Ledger\Models\FiscalYear;
 use App\Modules\Ledger\Models\JournalDraft;
 use App\Modules\Payables\Actions\RejectBill;
 use App\Modules\Payables\Actions\SwitchPayablesOn;
@@ -39,6 +42,7 @@ use Illuminate\Support\Facades\Exceptions;
 use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
 use Tests\Support\Bills;
+use Tests\Support\Budgets;
 use Tests\Support\FeeCancellations;
 use Tests\Support\FeeConcessions;
 use Tests\Support\FeeDues;
@@ -62,7 +66,8 @@ afterEach(function (): void {
 
 /**
  * A school with Fees, Payables and the Ledger on, and one document of each kind waiting, each made by the accountant:
- * a concession, a write-off request, a refund, a bill above the limit and a manual journal (approval switched on). A
+ * a concession, a write-off request, a refund, a bill above the limit, a manual journal (approval switched on) and a
+ * budget. A
  * principal and a user who is both accountant and principal; nobody is left signed in.
  *
  * @return array{school: School, accountant: User, principal: User, both: User, karma: Enrolment, line: FeePaymentLine}
@@ -83,9 +88,17 @@ function ibSchool(): array
     FeeRefunds::request($line, 2_000);
     Bills::submitted(Bills::supplier(), 20_000, 'INV-1');
     app(SubmitJournalDraft::class)->handle(ManualJournals::stationery('2026-11-10'));
+    ibBudget('Budget 2026');
     ActsInSchool::none();
 
     return ['school' => $school, 'accountant' => $accountant, 'principal' => $principal, 'both' => $both, 'karma' => $karma, 'line' => $line];
+}
+
+/** A budget for the books' year with fees for the year, named $name, submitted by whoever is signed in. */
+function ibBudget(string $name): void
+{
+    $year = FiscalYear::query()->orderByDesc('starts_on')->firstOrFail();
+    app(SubmitBudget::class)->handle(Budgets::save([Budgets::yearly('4010', 1_200_000)], $year->starts_on->toDateString(), $name));
 }
 
 /** The request's own access (ActsInSchool::signedIn binds it). */
@@ -120,7 +133,7 @@ function ibPageRows(School $school, User $user): array
 {
     ActsInSchool::signedIn($school, $user);
     $rows = [];
-    foreach (['fees.concessions' => FeeConcessionsPage::class, 'fees.adjustments' => FeeAdjustmentsPage::class, 'fees.refunds' => FeeRefundsPage::class, 'payables.bills' => BillsPage::class, 'ledger.journals' => JournalsPage::class] as $key => $page) {
+    foreach (['fees.concessions' => FeeConcessionsPage::class, 'fees.adjustments' => FeeAdjustmentsPage::class, 'fees.refunds' => FeeRefundsPage::class, 'payables.bills' => BillsPage::class, 'ledger.journals' => JournalsPage::class, 'ledger.budgets' => BudgetsPage::class] as $key => $page) {
         $table = Livewire::test($page)->viewData('table');
         $rows[$key] = $table instanceof TableView ? count($table->rows) : throw new LogicException("{$page} shows no table");
     }
@@ -132,15 +145,15 @@ it('the inbox lists only what this user may approve', function (): void {
     ['school' => $school, 'principal' => $principal, 'accountant' => $accountant] = ibSchool();
 
     // The principal decides every kind: one of each waits, as many as each module's own page shows them.
-    expect(ibCounts($school, $principal))->toBe(['fees.concessions' => 1, 'fees.adjustments' => 1, 'fees.refunds' => 1, 'ledger.journals' => 1, 'payables.bills' => 1])
+    expect(ibCounts($school, $principal))->toBe(['fees.concessions' => 1, 'fees.adjustments' => 1, 'fees.refunds' => 1, 'ledger.journals' => 1, 'ledger.budgets' => 1, 'payables.bills' => 1])
         ->and(ibCounts($school, $principal))->toEqualCanonicalizing(ibPageRows($school, $principal))
-        ->and(app(ApprovalQueues::class)->total(ibAccess()))->toBe(5);
+        ->and(app(ApprovalQueues::class)->total(ibAccess()))->toBe(6);
 
     // The page: each queue with its count and a link to the module's own page.
     ActsInSchool::signedIn($school, $principal);
     Livewire::test(Inbox::class)->assertOk()
-        ->assertSee(__('approvals.queue.fees.concessions'))->assertSee(__('approvals.queue.payables.bills'))->assertSee(__('approvals.queue.ledger.journals'))
-        ->assertSee(route('payables.approvals', ['school' => $school]))->assertSee(route('ledger.approvals.journals', ['school' => $school]))
+        ->assertSee(__('approvals.queue.fees.concessions'))->assertSee(__('approvals.queue.payables.bills'))->assertSee(__('approvals.queue.ledger.journals'))->assertSee(__('approvals.queue.ledger.budgets'))
+        ->assertSee(route('payables.approvals', ['school' => $school]))->assertSee(route('ledger.approvals.journals', ['school' => $school]))->assertSee(route('ledger.approvals.budgets', ['school' => $school]))
         ->assertSee(route('fees.approvals.refunds', ['school' => $school]));
 
     // The accountant decides none of them.
@@ -163,12 +176,13 @@ it('the inbox never counts the user\'s own request', function (): void {
     FeeRefunds::request($line->refresh(), 1_000);
     Bills::submitted(Bills::supplier('Norbu Traders'), 15_000, 'INV-2');
     app(SubmitJournalDraft::class)->handle(ManualJournals::stationery('2026-11-11', 500));
+    ibBudget('Budget 2026 by both');
 
     // The principal sees two of each; the one who made them only the accountant's, as the modules' own pages do.
-    expect(array_values(ibCounts($school, $principal)))->toBe([2, 2, 2, 2, 2])
-        ->and(ibCounts($school, $both))->toBe(['fees.concessions' => 1, 'fees.adjustments' => 1, 'fees.refunds' => 1, 'ledger.journals' => 1, 'payables.bills' => 1])
+    expect(array_values(ibCounts($school, $principal)))->toBe([2, 2, 2, 2, 2, 2])
+        ->and(ibCounts($school, $both))->toBe(['fees.concessions' => 1, 'fees.adjustments' => 1, 'fees.refunds' => 1, 'ledger.journals' => 1, 'ledger.budgets' => 1, 'payables.bills' => 1])
         ->and(ibCounts($school, $both))->toEqualCanonicalizing(ibPageRows($school, $both))
-        ->and(app(ApprovalQueues::class)->total(ibAccess()))->toBe(5);
+        ->and(app(ApprovalQueues::class)->total(ibAccess()))->toBe(6);
 
     // The shell says so, and the home card lists each queue.
     ActsInSchool::signedIn($school, $both);
@@ -176,9 +190,9 @@ it('the inbox never counts the user\'s own request', function (): void {
     expect(collect(app(Navigation::class)->for(ibAccess()))->pluck('route')->all())->toContain('approvals.inbox');
     $card = collect(app(HomeCards::class)->for(ibAccess()))->firstWhere('title', __('approvals.home.title'));
     $items = is_array($card) ? $card['items'] : [];
-    expect($items)->toHaveCount(5)
-        ->and(array_sum(array_column($items, 'count')))->toBe(5);
-    http()->actingAs($both)->get("/s/{$school->slug}/approvals")->assertOk()->assertSee('Approvals (5)');
+    expect($items)->toHaveCount(6)
+        ->and(array_sum(array_column($items, 'count')))->toBe(6);
+    http()->actingAs($both)->get("/s/{$school->slug}/approvals")->assertOk()->assertSee('Approvals (6)');
 });
 
 it('a user with nothing to approve has no inbox', function (): void {
@@ -233,7 +247,7 @@ it('counts once per queue for a request, however often the shell, the card and t
     $counts = collect(DB::getQueryLog())->filter(fn (array $query): bool => str_contains($query['query'], 'count('))->count();
     DB::disableQueryLog();
 
-    expect($counts)->toBe(5);
+    expect($counts)->toBe(6);
 });
 
 it('approvals.view is held by every role that may decide a queue, and by no other', function (): void {
@@ -309,13 +323,13 @@ it('a queue whose count fails is reported and left out, and every page still ope
 
     ActsInSchool::signedIn($school, $principal);
     app(ApprovalQueues::class)->forget();
-    expect(array_column(app(ApprovalQueues::class)->items(ibAccess()), 'label'))->not->toContain('Supplier bills')->toHaveCount(4)
-        ->and(app(ApprovalQueues::class)->total(ibAccess()))->toBe(4)
+    expect(array_column(app(ApprovalQueues::class)->items(ibAccess()), 'label'))->not->toContain('Supplier bills')->toHaveCount(5)
+        ->and(app(ApprovalQueues::class)->total(ibAccess()))->toBe(5)
         ->and(array_map(fn (ApprovalQueue $queue): string => $queue->key(), app(ApprovalQueues::class)->for(ibAccess())))->not->toContain('payables.bills');
     Exceptions::assertReported(RuntimeException::class);
 
     ActsInSchool::none();
-    http()->actingAs($principal)->get("/s/{$school->slug}")->assertOk()->assertSee('Approvals (4)');
+    http()->actingAs($principal)->get("/s/{$school->slug}")->assertOk()->assertSee('Approvals (5)');
     http()->actingAs($principal)->get("/s/{$school->slug}/approvals")->assertOk()->assertDontSee('Supplier bills');
 });
 
@@ -326,6 +340,6 @@ it('counts only for the request\'s own access: the card given another viewer lis
     app(ApprovalQueues::class)->forget();
 
     expect(app(InboxHomeCard::class)->items($other))->toBe([])
-        ->and(app(InboxHomeCard::class)->items(ibAccess()))->toHaveCount(5)
+        ->and(app(InboxHomeCard::class)->items(ibAccess()))->toHaveCount(6)
         ->and(app(ApprovalQueues::class)->total($other))->toBe(0);
 });

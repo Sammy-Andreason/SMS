@@ -1,6 +1,6 @@
 {{--
     The Ledger's financial statements (Livewire\Reports): with none chosen, the list; with one, its params (a range and
-    a comparison, or a day), its rows whole in the kit's table look (headings and totals styled by row_kind), and Export.
+    a comparison, a day, or a financial year and month), its rows whole in the kit's table look (headings and totals styled by row_kind), and Export.
     Read only.
 --}}
 <div class="flex flex-col gap-5">
@@ -35,6 +35,22 @@
                     <select class="ui-input" wire:model.live="compare">
                         @foreach ($compares as $option => $label)
                             <option value="{{ $option }}">{{ $label }}</option>
+                        @endforeach
+                    </select>
+                </label>
+            @endif
+            @if (in_array('year', $params, true))
+                <label class="ui-label">{{ __('ledger.reports.param.year') }}
+                    <select class="ui-input" wire:model.live="year">
+                        @foreach ($years as $id => $name)
+                            <option value="{{ $id }}">{{ $name }}</option>
+                        @endforeach
+                    </select>
+                </label>
+                <label class="ui-label">{{ __('ledger.reports.param.month') }}
+                    <select class="ui-input" wire:model.live="month">
+                        @foreach ($months as $value => $label)
+                            <option value="{{ $value }}">{{ $label }}</option>
                         @endforeach
                     </select>
                 </label>

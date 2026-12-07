@@ -2,9 +2,11 @@
 
 declare(strict_types=1);
 
+use App\Modules\Ledger\Approvals\BudgetsQueue;
 use App\Modules\Ledger\Approvals\JournalsQueue;
 use App\Modules\Ledger\LedgerServiceProvider;
 use App\Modules\Ledger\Reports\BalanceSheet;
+use App\Modules\Ledger\Reports\BudgetAgainstActual;
 use App\Modules\Ledger\Reports\CashFlowStatement;
 use App\Modules\Ledger\Reports\GeneralLedger;
 use App\Modules\Ledger\Reports\IncomeAndExpenditure;
@@ -16,8 +18,8 @@ use App\Modules\Ledger\Support\LedgerSourceLink;
 use App\Platform\Numbering\NumberFormat;
 
 // The books (design 3.11, D33 for the grants). Depends on nothing but Platform; Fees reaches it through Contracts.
-// The setup and the two view permissions are in use (L1, L2), posting and the override too (L3); the rest are registered
-// now so the permission map is whole.
+// The setup and the two view permissions are in use (L1, L2), posting and the override too (L3), the budget ones (G3);
+// the rest are registered now so the permission map is whole.
 $view = ['ledger.journal.view', 'ledger.report.view'];
 
 return [
@@ -58,6 +60,9 @@ return [
         // The opening balances and their check (design 3.16, 7.2; D46).
         ['route' => 'ledger.opening', 'labelKey' => 'ledger.nav.opening', 'icon' => 'list', 'permission' => 'ledger.journal.post'],
         ['route' => 'ledger.approvals.journals', 'labelKey' => 'ledger.nav.journal_approvals', 'icon' => 'list', 'permission' => 'ledger.control.override', 'shownWhen' => JournalApprovalsShown::class],
+        // Budgets, current on a budget too; the principal's approvals of them (design 3.13, 7.2; D49; plan G3).
+        ['route' => 'ledger.budgets', 'labelKey' => 'ledger.nav.budgets', 'icon' => 'list', 'permission' => 'ledger.budget.manage', 'active' => ['ledger.budgets', 'ledger.budgets.*']],
+        ['route' => 'ledger.approvals.budgets', 'labelKey' => 'ledger.nav.budget_approvals', 'icon' => 'list', 'permission' => 'ledger.budget.approve'],
     ],
     'settings' => [
         // D28: the journal number pattern; only one NumberFormat can apply may be saved.
@@ -78,10 +83,10 @@ return [
         'startRoute' => 'ledger.books.setup',
     ],
     // Exportable reports (ReportRegistry, design 8.1).
-    'reports' => [TrialBalance::class, GeneralLedger::class, JournalRegister::class, IncomeAndExpenditure::class, BalanceSheet::class, CashFlowStatement::class],
+    'reports' => [TrialBalance::class, GeneralLedger::class, JournalRegister::class, IncomeAndExpenditure::class, BalanceSheet::class, CashFlowStatement::class, BudgetAgainstActual::class],
     // The page of a manual journal's draft, and the opening balances, from their journals (plan M1).
     'sourceLinks' => [LedgerSourceLink::class],
-    // The approvals inbox lists the manual journals waiting for the principal (plan M5).
-    'approvals' => [JournalsQueue::class],
+    // The approvals inbox lists the manual journals and the budgets waiting for the principal (plan M5, G3).
+    'approvals' => [JournalsQueue::class, BudgetsQueue::class],
     'provider' => LedgerServiceProvider::class,
 ];

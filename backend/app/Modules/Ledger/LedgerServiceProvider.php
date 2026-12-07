@@ -17,6 +17,7 @@ use App\Modules\Ledger\Contracts\Poster;
 use App\Modules\Ledger\Contracts\SourceJournals;
 use App\Modules\Ledger\Contracts\SourceReferences;
 use App\Modules\Ledger\Models\AccountMapping;
+use App\Modules\Ledger\Models\Budget;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\Models\FiscalYear;
 use App\Modules\Ledger\Models\JournalDraft;
@@ -84,6 +85,8 @@ class LedgerServiceProvider extends ServiceProvider
             // `ledger.period`, so its close and reopen audit as ledger.period.closed and ledger.period.reopened.
             'ledger.period' => FiscalPeriod::class,
             'ledger.journal_draft' => JournalDraft::class,
+            // `ledger.budget`, so its approval audits as ledger.budget.approved (design 6.4).
+            'ledger.budget' => Budget::class,
             'ledger.opening_figure' => OpeningFigure::class,
             'ledger.opening_entry' => OpeningEntry::class,
             'ledger.outstanding_list' => OutstandingList::class,

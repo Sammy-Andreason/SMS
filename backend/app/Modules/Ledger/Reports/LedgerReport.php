@@ -21,18 +21,20 @@ abstract class LedgerReport implements Report
     public const string KEY = '';
 
     /** The financial statements on the Ledger's Reports page (Livewire\Reports), in the order it lists them. */
-    public const array STATEMENTS = [IncomeAndExpenditure::KEY, BalanceSheet::KEY, CashFlowStatement::KEY];
+    public const array STATEMENTS = [IncomeAndExpenditure::KEY, BalanceSheet::KEY, CashFlowStatement::KEY, BudgetAgainstActual::KEY];
 
     /** The params each statement reads (the screen's filters; nothing else is passed to an export). */
     public const array PARAMS = [
         IncomeAndExpenditure::KEY => ['from', 'to', 'compare'],
         BalanceSheet::KEY => ['as_of'],
         CashFlowStatement::KEY => ['from', 'to'],
+        BudgetAgainstActual::KEY => ['year', 'month'],
     ];
 
     /**
      * $key's params (PARAMS) with every default filled in: `to` and `as_of` today, `from` the first of `to`'s month,
-     * `compare` none; a value a report cannot read becomes its default. What the screen shows and an export is given,
+     * `compare` none, `year` the financial year today falls in and `month` one of its months (BudgetAgainstActual; both
+     * empty before the books have a year); a value a report cannot read becomes its default. What the screen shows and an export is given,
      * so the audit names the period.
      *
      * @param  array<string, mixed>  $params
@@ -42,12 +44,15 @@ abstract class LedgerReport implements Report
     {
         $to = self::to($params);
         $resolved = [];
+        $year = in_array('year', self::PARAMS[$key] ?? [], true) ? BudgetAgainstActual::fiscalYear($params) : null;
         foreach (self::PARAMS[$key] ?? [] as $name) {
             $resolved[$name] = match ($name) {
                 'from' => self::from($params, $to)->toDateString(),
                 'to' => $to->toDateString(),
                 'compare' => IncomeAndExpenditure::compare($params),
                 'as_of' => self::asOf($params)->toDateString(),
+                'year' => $year->id ?? '',
+                'month' => $year === null ? '' : (BudgetAgainstActual::month($params, $year) ?? ''),
             };
         }
 

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Ledger\Livewire;
 
+use App\Modules\Ledger\Models\FiscalPeriod;
+use App\Modules\Ledger\Models\FiscalYear;
 use App\Modules\Ledger\Reports\IncomeAndExpenditure;
 use App\Modules\Ledger\Reports\LedgerReport;
 use App\Platform\Reporting\Contracts\Report;
@@ -20,7 +22,7 @@ use LogicException;
 
 /**
  * `/books/reports` (design 7.2, 8.1; plan G1): the Ledger's financial statements, and the one chosen (`?report=`) on
- * screen with its params (a range and a comparison, or a day: browser choices, which each Report checks again) and
+ * screen with its params (a range and a comparison, a day, or a financial year and month: browser choices, which each Report checks again) and
  * Export (Excel, PDF; WithExport, audited), as the payables reports' screen. A statement is shown whole, never a page
  * at a time, so its totals sit with their accounts; its headings and totals are styled by `row_kind`. Read only:
  * nothing here writes. ledger.report.view (D33: never a facilitator; support reads and exports).
@@ -45,6 +47,12 @@ class Reports extends Component
     #[Url]
     public string $as_of = '';
 
+    #[Url]
+    public string $year = '';
+
+    #[Url]
+    public string $month = '';
+
     public function mount(): void
     {
         $this->requirePermission(LedgerReport::PERMISSION);
@@ -68,7 +76,7 @@ class Reports extends Component
      */
     protected function reportParams(): array
     {
-        return LedgerReport::resolve($this->report, ['from' => $this->from, 'to' => $this->to, 'compare' => $this->compare, 'as_of' => $this->as_of]);
+        return LedgerReport::resolve($this->report, ['from' => $this->from, 'to' => $this->to, 'compare' => $this->compare, 'as_of' => $this->as_of, 'year' => $this->year, 'month' => $this->month]);
     }
 
     public function render(): View
@@ -83,6 +91,8 @@ class Reports extends Component
                 'to' => $this->to = $value,
                 'compare' => $this->compare = $value,
                 'as_of' => $this->as_of = $value,
+                'year' => $this->year = $value,
+                'month' => $this->month = $value,
                 default => throw new LogicException("LedgerReport::resolve() gave [{$param}], which the screen does not hold."),
             };
         }
@@ -103,6 +113,11 @@ class Reports extends Component
                 'previous_year' => __('ledger.reports.compare.previous_year'),
                 default => __('ledger.reports.compare.none'),
             }, IncomeAndExpenditure::COMPARE)),
+            // A financial year and its months, for budget against actual (plan G3).
+            'years' => in_array('year', LedgerReport::PARAMS[$this->report] ?? [], true) ? FiscalYear::query()->orderBy('starts_on')->pluck('name', 'id')->all() : [],
+            'months' => in_array('month', LedgerReport::PARAMS[$this->report] ?? [], true)
+                ? FiscalPeriod::query()->where('fiscal_year_id', $this->year)->orderBy('starts_on')->get()->mapWithKeys(fn (FiscalPeriod $period): array => [$period->starts_on->format('Y-m') => $period->starts_on->format('F Y')])->all()
+                : [],
             'period' => $chosen?->period($params),
             'columns' => $chosen?->columns() ?? [],
             'rows' => $rows,

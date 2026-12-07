@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Ledger\Livewire\Accounts;
 use App\Modules\Ledger\Livewire\Approvals;
 use App\Modules\Ledger\Livewire\BooksSetup;
+use App\Modules\Ledger\Livewire\Budgets;
 use App\Modules\Ledger\Livewire\GeneralLedger;
 use App\Modules\Ledger\Livewire\JournalDrafts;
 use App\Modules\Ledger\Livewire\Journals;
@@ -58,4 +59,17 @@ Route::prefix('books')->name('ledger.')->middleware(['can:ledger.journal.post', 
 // The manual journals waiting for the principal's decision, when the school wants approval (ledger.control.override).
 Route::prefix('books')->name('ledger.')->middleware(['can:ledger.control.override', 'module:ledger'])->group(function (): void {
     Route::livewire('/approvals/journals', Approvals\Journals::class)->name('approvals.journals');
+});
+
+// Budgets (design 3.13, 7.2; D49): the budgets by year and status, a new one and one budget (its grid, read only once it
+// is no longer a draft), the accountant's (ledger.budget.manage).
+Route::prefix('books')->name('ledger.')->middleware(['can:ledger.budget.manage', 'module:ledger'])->group(function (): void {
+    Route::livewire('/budgets', Budgets\Index::class)->name('budgets');
+    Route::livewire('/budgets/new', Budgets\Form::class)->name('budgets.create');
+    Route::livewire('/budgets/{budget}/edit', Budgets\Form::class)->name('budgets.edit');
+});
+
+// The budgets waiting for the principal's decision (ledger.budget.approve).
+Route::prefix('books')->name('ledger.')->middleware(['can:ledger.budget.approve', 'module:ledger'])->group(function (): void {
+    Route::livewire('/approvals/budgets', Approvals\Budgets::class)->name('approvals.budgets');
 });
