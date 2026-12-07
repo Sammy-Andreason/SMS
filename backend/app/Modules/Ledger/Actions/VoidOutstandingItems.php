@@ -26,7 +26,8 @@ use App\Platform\Tenancy\CurrentSchool;
  * ledger.journal.post, with a reason (`reason|ledger.outstanding.void.reason_required`). Refused once the switch-over
  * month is closed (`form|ledger.opening.month_closed`), as reversing the opening journal is, and twice
  * (`list|ledger.outstanding.void.already_voided`). Audited `ledger.opening.outstanding_voided` with the reason.
- * Locks: the opening lock, the switch-over month FOR SHARE, the list FOR UPDATE, then the Poster's.
+ * Locks, in the written order: the opening advisory lock (which every writer of a list takes first), the list FOR
+ * UPDATE (its own row, step 4), the switch-over month FOR SHARE (step 6), then the Poster's.
  */
 final readonly class VoidOutstandingItems
 {
@@ -45,10 +46,11 @@ final readonly class VoidOutstandingItems
 
         return Transactions::run(function () use ($school, $list, $userId, $reason): OutstandingList {
             OpeningReads::lock($school->id);
+            // The document's own row (step 4) before the entry month (step 6), as the written order puts them.
+            $locked = OutstandingList::query()->lockForUpdate()->findOrFail($list->id);
             if ($this->month->lockOpen() === null) {
                 throw new FieldError('form', 'ledger.opening.month_closed');
             }
-            $locked = OutstandingList::query()->lockForUpdate()->findOrFail($list->id);
             if ($locked->voided_at !== null) {
                 throw new FieldError('list', 'ledger.outstanding.void.already_voided');
             }

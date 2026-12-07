@@ -30,6 +30,7 @@ use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Carbon;
 use Tests\Support\ActsInSchool;
 use Tests\Support\LedgerChart;
+use Tests\Support\LockOrder;
 
 /*
  * A bank's outstanding items at switch-over (Phase F review I-3, controller's ruling). The old books' bank figure
@@ -256,4 +257,13 @@ it('voids a list by reversing every journal it posted; while it stands the bank 
     $retype(90_000);
     oiRecord(94_500);
     expect(OutstandingList::query()->whereNull('voided_at')->count())->toBe(1);
+});
+
+it('takes the list\'s own row before the switch-over month to void it, as the written lock order says (re-review minor 3)', function (): void {
+    oiBooks();
+    $list = oiRecord();
+
+    $locks = LockOrder::record(fn () => app(VoidOutstandingItems::class)->handle($list, 'Typed wrong'));
+
+    expect(array_slice($locks, 0, 2))->toBe(['ledger_outstanding_lists update', 'fiscal_periods share']);
 });
