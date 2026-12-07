@@ -93,7 +93,7 @@ it('shows the forms and the details to the accountant, the lists to whoever read
     $bank = BankAccount::query()->sole();
     ActsInSchool::none();
 
-    $read = ['banking/transfers', 'banking/adjustments', 'banking/reconcile', "banking/reconcile/{$bank->id}"];
+    $read = ['banking/transfers', 'banking/adjustments', 'banking/reconcile', "banking/reconcile/{$bank->id}", 'banking/reports', 'banking/reports?report=banking.reconciliation_statement', 'banking/reports?report=banking.unmatched_items'];
     $write = ['banking/accounts', "banking/accounts/{$bank->id}/edit", 'banking/transfers/new', 'banking/adjustments/new'];
     foreach ([...$read, ...$write] as $path) {
         http()->actingAs($accountant)->get("/s/{$a->slug}/{$path}")->assertOk();

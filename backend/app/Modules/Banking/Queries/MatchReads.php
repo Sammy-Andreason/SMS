@@ -7,13 +7,16 @@ namespace App\Modules\Banking\Queries;
 use App\Modules\Banking\MatchStatus;
 use App\Modules\Banking\Models\BankAccount;
 use App\Modules\Banking\Models\BankMatch;
+use App\Modules\Banking\Models\BankReconciliation;
 use App\Modules\Banking\Models\BankStatementLine;
+use App\Modules\Ledger\Contracts\BooksSetup;
 use App\Modules\Ledger\Contracts\MoneyLine;
 use App\Modules\Ledger\Contracts\MoneyLines;
 use App\Platform\Database\IdChunks;
 use App\Platform\Money\Money;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Query\JoinClause;
 use Illuminate\Support\Facades\DB;
 use LogicException;
@@ -31,12 +34,22 @@ use LogicException;
  * it, yet still takes its statement line, which stays out of matching until the accountant matches the partner or
  * voids that match.
  *
- * Reads that grow with a bank's history work in SQL (what is left of each statement line) or in chunks of ids
- * (IdChunks), so none can pass PostgreSQL's limit on bound parameters (fix round 1).
+ * Reads that grow with a bank's history work in SQL (what is left of each statement line), in chunks of ids
+ * (IdChunks), so none can pass PostgreSQL's limit on bound parameters (fix round 1), or a window of the books or a
+ * chunk of matches at a time (moneyLinesUpTo(), staleMatches(); plan F4, the F3a review's carry), so none holds a
+ * bank's whole history at once.
+ *
+ * A completed reconciliation (F4) is in doubt once a match it counted is voided or stale (inDoubt()).
  */
 final readonly class MatchReads
 {
-    public function __construct(private MoneyLines $moneyLines) {}
+    /** How many months of the books one read of moneyLinesUpTo() takes. */
+    private const int WINDOW_MONTHS = 3;
+
+    /** How many matches staleMatches() reads at a time. */
+    private const int MATCH_CHUNK = 1000;
+
+    public function __construct(private MoneyLines $moneyLines, private BooksSetup $books) {}
 
     /**
      * What every unvoided match (stale ones and proposals included) takes of each of $statementLineIds, by line id;
@@ -114,10 +127,16 @@ final readonly class MatchReads
     public function counts(BankAccount $bank): array
     {
         return [
-            'unmatched' => self::openLines($bank)->count(),
+            'unmatched' => $this->unmatchedCount($bank),
             'proposed' => BankMatch::query()->where('bank_account_id', $bank->id)->whereNull('voided_at')->where('status', MatchStatus::Proposed->value)->count(),
             'stale' => count($this->staleMatches($bank)),
         ];
+    }
+
+    /** How many of the bank's statement lines are not yet wholly taken (as unmatchedLines()), counted in the database. */
+    public function unmatchedCount(BankAccount $bank): int
+    {
+        return self::openLines($bank)->count();
     }
 
     /**
@@ -145,14 +164,16 @@ final readonly class MatchReads
      */
     public function unclearedLines(BankAccount $bank, CarbonImmutable $asOf): array
     {
-        $lines = array_values(array_filter($this->moneyLines->on($bank->ledger_account_id, null, $asOf), fn (MoneyLine $line): bool => ! $line->cancelled && ! $line->opening));
-        // None of these is cancelled, so what confirmed matches take of them is what clears them.
-        $cleared = self::sums('journal_line_id', array_map(fn (MoneyLine $line): string => $line->id, $lines), confirmedOnly: true);
         $open = [];
-        foreach ($lines as $line) {
-            $uncleared = $line->amount->minusAllowingNegative($cleared[$line->id] ?? Money::zero());
-            if ($uncleared->isPositive()) {
-                $open[] = ['line' => $line, 'uncleared' => $uncleared];
+        foreach ($this->moneyLinesUpTo($bank, $asOf) as $window) {
+            $lines = array_values(array_filter($window, fn (MoneyLine $line): bool => ! $line->cancelled && ! $line->opening));
+            // None of these is cancelled, so what confirmed matches take of them is what clears them.
+            $cleared = self::sums('journal_line_id', array_map(fn (MoneyLine $line): string => $line->id, $lines), confirmedOnly: true);
+            foreach ($lines as $line) {
+                $uncleared = $line->amount->minusAllowingNegative($cleared[$line->id] ?? Money::zero());
+                if ($uncleared->isPositive()) {
+                    $open[] = ['line' => $line, 'uncleared' => $uncleared];
+                }
             }
         }
 
@@ -160,16 +181,111 @@ final readonly class MatchReads
     }
 
     /**
+     * The money lines on $bank's ledger account dated up to $asOf, in posting order, a window of the books at a time
+     * (WINDOW_MONTHS from the switch-over day; the first window takes anything before it too), so a read of the books'
+     * whole history never holds it all at once.
+     *
+     * @return iterable<list<MoneyLine>>
+     */
+    public function moneyLinesUpTo(BankAccount $bank, CarbonImmutable $asOf): iterable
+    {
+        $start = $this->books->switchOverDate();
+        if ($start === null || $start->greaterThan($asOf)) {
+            yield $this->moneyLines->on($bank->ledger_account_id, null, $asOf);
+
+            return;
+        }
+        $from = null;
+        $to = $start->addMonthsNoOverflow(self::WINDOW_MONTHS)->subDay();
+        while (true) {
+            yield $this->moneyLines->on($bank->ledger_account_id, $from, $to->lessThan($asOf) ? $to : $asOf);
+            if (! $to->lessThan($asOf)) {
+                return;
+            }
+            $from = $to->addDay();
+            $to = $from->addMonthsNoOverflow(self::WINDOW_MONTHS)->subDay();
+        }
+    }
+
+    /**
      * The bank's unvoided matches, confirmed or proposed, on a journal line now cancelled (its document voided after
-     * the match: M3), oldest first.
+     * the match: M3), oldest first; only those on statement lines dated up to $linesUpTo when given. Read a chunk of
+     * matches at a time (plan F4).
      *
      * @return list<BankMatch>
      */
-    public function staleMatches(BankAccount $bank): array
+    public function staleMatches(BankAccount $bank, ?CarbonImmutable $linesUpTo = null): array
     {
-        $matches = array_values(BankMatch::query()->where('bank_account_id', $bank->id)->whereNull('voided_at')->orderBy('created_at')->orderBy('id')->get()->all());
+        $stale = [];
+        BankMatch::query()->where('bank_account_id', $bank->id)->whereNull('voided_at')
+            ->when($linesUpTo !== null, fn (Builder $query) => $query->whereIn('bank_statement_line_id', BankStatementLine::query()
+                ->select('id')->where('bank_account_id', $bank->id)->where('txn_date', '<=', $linesUpTo?->toDateString())))
+            ->chunkById(self::MATCH_CHUNK, function (Collection $chunk) use (&$stale): void {
+                foreach ($this->stale(array_values($chunk->all())) as $match) {
+                    $stale[] = $match;
+                }
+            });
+        // Oldest first, as the matches were made (a chunk is read in id order).
+        usort($stale, fn (BankMatch $a, BankMatch $b): int => [self::madeAt($a), $a->id] <=> [self::madeAt($b), $b->id]);
 
+        return $stale;
+    }
+
+    /** When $match was made, as text that sorts in time order. */
+    private static function madeAt(BankMatch $match): string
+    {
+        $made = $match->getAttribute('created_at');
+
+        return $made instanceof \DateTimeInterface ? $made->format('Y-m-d H:i:s.u') : '';
+    }
+
+    /**
+     * Of $matches (unvoided ones, already read), those that are stale, as staleMatches() reads them: what a screen that
+     * has loaded a range's matches asks, without reading the bank's whole history (plan F4, the F3b carry).
+     *
+     * @param  list<BankMatch>  $matches
+     * @return list<BankMatch>
+     */
+    public function staleAmong(array $matches): array
+    {
         return $this->stale($matches);
+    }
+
+    /**
+     * Whether the completed reconciliation $done is in doubt (plan F4, Review Focus 3): a match it counted, a confirmed
+     * match (confirmed by the time it was completed) of a statement line dated up to its day against an entry dated up
+     * to its day, has been voided since or is now stale (its entry voided). Its bank's stale matches up to its day
+     * ($stale, as staleMatches() reads them) are read here unless given. A void at the very moment of completing counts
+     * as since: a void is never missed.
+     *
+     * @param  list<BankMatch>|null  $stale
+     */
+    public function inDoubt(BankReconciliation $done, ?array $stale = null): bool
+    {
+        $asOf = $done->as_of;
+        $voided = [];
+        $rows = DB::table('bank_matches as m')
+            ->join('bank_statement_lines as s', 's.id', '=', 'm.bank_statement_line_id')
+            ->where('m.bank_account_id', $done->bank_account_id)
+            ->where('m.status', MatchStatus::Confirmed->value)
+            ->where('m.confirmed_at', '<=', $done->completed_at)
+            ->where('m.voided_at', '>=', $done->completed_at)
+            ->where('s.txn_date', '<=', $asOf->toDateString())
+            ->pluck('m.journal_line_id');
+        foreach ($rows as $id) {
+            $voided[] = is_string($id) ? $id : throw new LogicException('A match came back without its journal line.');
+        }
+        $stale ??= $this->staleMatches($done->bankAccount()->firstOrFail(), $asOf);
+        $counted = array_values(array_filter($stale, fn (BankMatch $match): bool => $match->status === MatchStatus::Confirmed
+            && $match->confirmed_at !== null && $match->confirmed_at->lessThanOrEqualTo($done->completed_at)));
+        $entryIds = array_values(array_unique([...$voided, ...array_map(fn (BankMatch $match): string => $match->journal_line_id, $counted)]));
+        if ($entryIds === []) {
+            return false;
+        }
+        $entries = $this->moneyLines->byIds($entryIds);
+
+        // An entry no longer read as a money line is counted as leaned on.
+        return array_any($entryIds, fn (string $id): bool => ! isset($entries[$id]) || $entries[$id]->entryDate->lessThanOrEqualTo($asOf));
     }
 
     /**
@@ -235,11 +351,13 @@ final readonly class MatchReads
     /**
      * Of $lines, the cancelled ones that clear with their partner (F3b, a bounced cheque): the line and its partner each
      * wholly taken by confirmed, unvoided matches (a partner is its line's mirror, of the same amount), as a set of ids.
+     * Such a line is cleared by its own matches, as a line not cancelled is; any other cancelled line clears with its
+     * partner (F4: as of the partner's day).
      *
      * @param  array<string, MoneyLine>  $lines
      * @return array<string, true>
      */
-    private function pairsMatched(array $lines): array
+    public function pairsMatched(array $lines): array
     {
         $cancelled = array_filter($lines, fn (MoneyLine $line): bool => $line->cancelled && $line->partnerId !== null);
         if ($cancelled === []) {

@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Banking\Livewire\Accounts;
 use App\Modules\Banking\Livewire\Adjustments;
 use App\Modules\Banking\Livewire\Reconcile;
+use App\Modules\Banking\Livewire\Reports;
 use App\Modules\Banking\Livewire\Start;
 use App\Modules\Banking\Livewire\Statements;
 use App\Modules\Banking\Livewire\Transfers;
@@ -32,6 +33,9 @@ Route::prefix('banking')->name('banking.')->middleware(['can:banking.report.view
     // creating a missing entry need banking.reconcile, checked by the screen and by each Action.
     Route::livewire('/reconcile', Reconcile\Index::class)->name('reconcile.index');
     Route::livewire('/reconcile/{account}', Reconcile\Account::class)->name('reconcile');
+    // The banking reports (F4): the reconciliation statement and the items not yet matched, read and exported by
+    // whoever sees the books.
+    Route::livewire('/reports', Reports::class)->name('reports');
 });
 
 Route::prefix('banking')->name('banking.')->middleware(['can:banking.transfer.create', 'module:banking'])->group(function (): void {

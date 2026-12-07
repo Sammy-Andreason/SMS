@@ -88,12 +88,38 @@
         </section>
     </div>
 
+    <section class="ui-panel flex flex-col gap-3 p-4" aria-labelledby="reconcile-complete">
+        <h2 id="reconcile-complete" class="m-0 text-lg">{{ __('banking.reconcile.complete_title', ['day' => $reconciliation['day']]) }}</h2>
+        @if ($reconciliation['figures'] === null)
+            <p class="m-0 text-muted">{{ __('banking.reconcile.no_statement_on', ['day' => $reconciliation['day']]) }}</p>
+        @else
+            <p class="m-0 text-muted">{{ __('banking.reconcile.complete_intro') }}</p>
+            <dl class="m-0 grid grid-cols-[max-content_max-content] gap-x-6 gap-y-1">
+                @foreach ($reconciliation['figures'] as $label => $amount)
+                    <dt @class(['text-muted' => ! in_array($label, ['banking.reports.statement.books_adjusted', 'banking.reports.statement.statement_adjusted', 'banking.reports.statement.difference'], true)])>{{ __($label) }}</dt>
+                    <dd class="m-0 text-right tabular-nums">{{ $amount }}</dd>
+                @endforeach
+            </dl>
+        @endif
+        @if ($reconciliation['standing'] !== null)
+            <p class="m-0">{{ $reconciliation['standing'] }}</p>
+            @if ($reconciliation['inDoubt'])
+                <p class="ui-note ui-note-bad m-0" role="alert">{{ __('banking.reconcile.in_doubt') }}</p>
+            @endif
+        @endif
+        @if ($mayReconcile && $reconciliation['figures'] !== null && ($reconciliation['standing'] === null || $reconciliation['inDoubt']))
+            <div>
+                <button type="button" class="ui-btn ui-btn-primary" wire:click="complete" @disabled(! $reconciliation['balanced'])>{{ __('banking.reconcile.complete') }}</button>
+            </div>
+        @endif
+    </section>
+
     @if ($mayReconcile)
         <div class="ui-panel sticky bottom-0 flex flex-wrap items-end gap-4 p-3" aria-live="polite">
             <dl class="m-0 grid grid-cols-[max-content_max-content] gap-x-3 gap-y-1">
                 <dt class="text-muted">{{ __('banking.reconcile.picked_statement') }}</dt><dd class="m-0 text-right tabular-nums">{{ $picked['statement'] }}</dd>
                 <dt class="text-muted">{{ __('banking.reconcile.picked_entries') }}</dt><dd class="m-0 text-right tabular-nums">{{ $picked['entries'] }}</dd>
-                <dt class="text-muted">{{ __('banking.reconcile.difference') }}</dt><dd class="m-0 text-right tabular-nums">{{ $picked['difference'] }}</dd>
+                <dt class="text-muted">{{ __('banking.reconcile.picked_difference') }}</dt><dd class="m-0 text-right tabular-nums">{{ $picked['difference'] }}</dd>
             </dl>
             <x-ui::field.money name="part" :label="__('banking.reconcile.part')" :hint="__('banking.reconcile.part_hint')" modifier=".live.blur" />
             <button type="button" class="ui-btn ui-btn-primary" wire:click="match" @disabled(! $picked['agree'] && trim($part) === '')>{{ __('banking.reconcile.match') }}</button>

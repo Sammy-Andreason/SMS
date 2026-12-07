@@ -3,14 +3,17 @@
 declare(strict_types=1);
 
 use App\Modules\Banking\BankingServiceProvider;
+use App\Modules\Banking\Reports\ReconciliationStatement;
+use App\Modules\Banking\Reports\UnmatchedItems;
+use App\Modules\Banking\Support\BankingHomeCard;
 use App\Modules\Banking\Support\BankingReady;
 use App\Modules\Banking\Support\BankingSourceLink;
 use App\Platform\Authorization\PermissionRegistry;
 
 // Banking (design 3.10; permissions and grants design 6.1, D33): the bank accounts' details, transfers between the
 // school's money accounts and bank adjustments (F1), bank statements imported with a saved column map (F2), their
-// lines matched to the books after each import and nightly (F3a), the Reconcile screen (F3b); reconciliation follows
-// (F4). Reaches
+// lines matched to the books after each import and nightly (F3a), the Reconcile screen (F3b), a reconciliation
+// completed as of a statement's last day, its close check, reports and home card (F4). Reaches
 // the ledger only through Ledger\Contracts and imports no other module. Switched on by its start page (/banking/start)
 // once Books setup is complete and the bank charges and bank interest mappings resolve.
 return [
@@ -43,6 +46,8 @@ return [
         ['route' => 'banking.transfers', 'labelKey' => 'banking.nav.transfers', 'icon' => 'list', 'permission' => 'banking.report.view', 'active' => ['banking.transfers', 'banking.transfers.*', 'banking.adjustments', 'banking.adjustments.*']],
         // Reconcile (F3b): the banks, then one bank's statement lines beside the books.
         ['route' => 'banking.reconcile.index', 'labelKey' => 'banking.nav.reconcile', 'icon' => 'list', 'permission' => 'banking.report.view', 'active' => ['banking.reconcile', 'banking.reconcile.*']],
+        // The banking reports (F4, design 8.1): whoever sees the books.
+        ['route' => 'banking.reports', 'labelKey' => 'banking.nav.reports', 'icon' => 'list', 'permission' => 'banking.report.view'],
     ],
     'settings' => [
         // D45: a statement line and a ledger line of the same amount are proposed as a match within this many days (F3a).
@@ -60,5 +65,10 @@ return [
     ],
     // A transfer's and an adjustment's journal links to its list, filtered to it (Ui\SourceLinks).
     'sourceLinks' => [BankingSourceLink::class],
+    // Exportable reports (ReportRegistry): the reconciliation statement and the items not yet matched (F4,
+    // BankingReport::KEYS, in that order; D52, the month-end pack names them by key).
+    'reports' => [ReconciliationStatement::class, UnmatchedItems::class],
+    // The accountant's home card (F4, M16): bank lines not matched and matches to confirm.
+    'homeCards' => [BankingHomeCard::class],
     'provider' => BankingServiceProvider::class,
 ];

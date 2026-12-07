@@ -70,7 +70,8 @@ final readonly class ReconcileLines
             }
         }
         $stale = [];
-        foreach ($this->reads->staleMatches($bank) as $match) {
+        // Only the range's matches are asked about, never the bank's whole history (plan F4).
+        foreach ($this->reads->staleAmong(array_merge([], ...array_values($matches))) as $match) {
             $stale[$match->id] = true;
         }
         $entries = $this->moneyLines->byIds(array_values(array_unique(array_map(fn (BankMatch $match): string => $match->journal_line_id, array_merge([], ...array_values($matches))))));

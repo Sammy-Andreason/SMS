@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Support;
 
+use App\Modules\Banking\BalanceSign;
 use App\Modules\Banking\Models\BankStatement;
 use App\Modules\Banking\Models\BankStatementLine;
 use App\Modules\Ledger\Contracts\MoneyLine;
@@ -40,6 +41,40 @@ final class BankMatches
             'money_in_amount' => Money::ngultrum($in),
             'money_out_amount' => Money::ngultrum($out),
         ]);
+    }
+
+    /**
+     * One statement of the bank with $code for $from to $to, opening at Nu. $opening and closing at Nu. $closing
+     * (negative for overdrawn), with $lines (each [money in, money out, date, reference]), by the factories (plan F4).
+     *
+     * @param  list<array{0: int, 1: int, 2: string, 3?: string|null}>  $lines
+     * @return array{0: BankStatement, 1: list<BankStatementLine>}
+     */
+    public static function statement(string $from, string $to, int $closing, array $lines = [], int $opening = 0, string $code = '1100'): array
+    {
+        $bank = BankStatements::bank($code);
+        $statement = BankStatement::factory()->create([
+            'bank_account_id' => $bank->id, 'period_from' => $from, 'period_to' => $to,
+            'opening_balance_amount' => Money::ngultrum(abs($opening)), 'opening_sign' => BalanceSign::of(Money::ngultrum($opening)),
+            'closing_balance_amount' => Money::ngultrum(abs($closing)), 'closing_sign' => BalanceSign::of(Money::ngultrum($closing)),
+            'line_count' => max(1, count($lines)), 'new_line_count' => count($lines),
+        ]);
+        $made = [];
+        foreach ($lines as $i => $line) {
+            $made[] = BankStatementLine::factory()->create([
+                'bank_statement_id' => $statement->id,
+                'bank_account_id' => $bank->id,
+                'line_no' => $i + 1,
+                'txn_date' => $line[2],
+                'description' => $line[0] > 0 ? 'Deposit' : 'Withdrawal',
+                'reference' => $line[3] ?? null,
+                'reference_key' => ReferenceKey::of($line[3] ?? null),
+                'money_in_amount' => Money::ngultrum($line[0]),
+                'money_out_amount' => Money::ngultrum($line[1]),
+            ]);
+        }
+
+        return [$statement, $made];
     }
 
     /**

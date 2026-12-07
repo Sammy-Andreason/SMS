@@ -6,14 +6,17 @@ namespace App\Modules\Banking;
 
 use App\Modules\Banking\Events\StatementImported;
 use App\Modules\Banking\Ledger\BankingAccountUsage;
+use App\Modules\Banking\Ledger\BankingCloseChecks;
 use App\Modules\Banking\Ledger\BankingSourceReferences;
 use App\Modules\Banking\Listeners\MatchImportedStatement;
 use App\Modules\Banking\Models\BankAccount;
 use App\Modules\Banking\Models\BankAdjustment;
 use App\Modules\Banking\Models\BankMatch;
+use App\Modules\Banking\Models\BankReconciliation;
 use App\Modules\Banking\Models\BankStatement;
 use App\Modules\Banking\Models\MoneyTransfer;
 use App\Modules\Ledger\Contracts\ChartAccounts;
+use App\Modules\Ledger\Contracts\CloseChecks;
 use App\Modules\Ledger\Contracts\SourceReferences;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\Facades\Event;
@@ -28,6 +31,8 @@ class BankingServiceProvider extends ServiceProvider
         $this->app->tag([BankingAccountUsage::class], ChartAccounts::USAGE_TAG);
         // A transfer's bank reference, for the matcher (F3a).
         $this->app->tag([BankingSourceReferences::class], SourceReferences::TAG);
+        // Every live bank reconciled as of the month's last day, a warning at the close (F4, D43).
+        $this->app->tag([BankingCloseChecks::class], CloseChecks::TAG);
     }
 
     public function boot(): void
@@ -46,6 +51,7 @@ class BankingServiceProvider extends ServiceProvider
             'banking.adjustment' => BankAdjustment::class,
             'banking.statement' => BankStatement::class,
             'banking.match' => BankMatch::class,
+            'banking.reconciliation' => BankReconciliation::class,
         ]);
     }
 }

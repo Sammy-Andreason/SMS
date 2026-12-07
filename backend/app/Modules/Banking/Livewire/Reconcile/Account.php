@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Banking\Livewire\Reconcile;
 
+use App\Modules\Banking\Actions\CompleteReconciliation;
 use App\Modules\Banking\Actions\ConfirmMatch;
 use App\Modules\Banking\Actions\MatchByHand;
 use App\Modules\Banking\Actions\RunMatcher;
@@ -12,11 +13,14 @@ use App\Modules\Banking\BankingPermission;
 use App\Modules\Banking\Models\BankAccount;
 use App\Modules\Banking\Models\BankMatch;
 use App\Modules\Banking\Models\BankStatementLine;
+use App\Modules\Banking\Queries\MatchReads;
+use App\Modules\Banking\Queries\ReconciliationReads;
 use App\Modules\Banking\Support\BankingAccounts;
 use App\Modules\Banking\Support\ReconcileLines;
 use App\Platform\Http\FieldError;
 use App\Platform\Http\FieldInput;
 use App\Platform\Money\Money;
+use App\Platform\Reporting\ReportDates;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
 use App\Platform\Ui\Forms\HandlesFieldErrors;
@@ -40,7 +44,9 @@ use Livewire\Component;
  * cleared by their pair (a bounced cheque). Lines picked on both sides show their totals and the difference; Match
  * matches ONE statement line to the entries picked, each for what is left of it, when the totals agree, or one entry
  * for a part amount typed (MatchByHand). "Match now" runs the matcher on the bank (RunMatcher). Not this and Void match
- * undo a match with a reason in the kit's void dialog (VoidMatch).
+ * undo a match with a reason in the kit's void dialog (VoidMatch). Under the lists, the reconciliation as of the
+ * range's last day (plan F4): its figures against the statement that ends on that day, the one completed for it (and
+ * whether it is in doubt), and Complete (CompleteReconciliation).
  *
  * Whoever holds banking.report.view sees it (the route, and here); every write needs banking.reconcile, checked here
  * before each one (RunMatcher checks none itself) and again by each Action; without it no button or tick is shown.
@@ -91,6 +97,20 @@ class Account extends Component
         $proposal = $this->matchOf($match) ?? abort(404);
         if ($this->attempt(fn () => app(ConfirmMatch::class)->handle($proposal), fields: ['match' => 'formError'])) {
             $this->showSaved(__('banking.reconcile.confirmed', ['amount' => $proposal->amount->format()]));
+        }
+    }
+
+    /**
+     * Completes the reconciliation of this bank as of the range's last day (`to`), the last day of a statement
+     * (CompleteReconciliation, which refuses what is not settled, and any difference).
+     */
+    public function complete(): void
+    {
+        $this->requirePermission(BankingPermission::RECONCILE);
+        $asOf = self::day($this->to, app(SchoolClock::class)->today());
+        $done = $this->handleFieldErrors(fn () => app(CompleteReconciliation::class)->handle($this->bank(), $asOf), fields: ['form' => 'formError', 'as_of' => 'formError']);
+        if ($done !== null) {
+            $this->showSaved(__('banking.reconcile.completed', ['day' => ReportDates::dayText($done->as_of)]));
         }
     }
 
@@ -206,6 +226,42 @@ class Account extends Component
         return FieldInput::isDate($value) ? CarbonImmutable::parse($value) : $default;
     }
 
+    /**
+     * The reconciliation as of $asOf, the range's last day: the day as shown; the figures against the statement that
+     * ends on it (none when no statement does), each as shown; and the one completed for the day that stands, with who
+     * completed it and whether it is in doubt.
+     *
+     * @return array{day: string, figures: array<string, string>|null, balanced: bool, standing: string|null, inDoubt: bool}
+     */
+    private static function reconciliation(BankAccount $bank, CarbonImmutable $asOf): array
+    {
+        $reads = app(ReconciliationReads::class);
+        $statement = $reads->endingOn($bank, $asOf);
+        $figures = $statement === null ? null : $reads->figures($bank, $asOf, $statement->closing_sign->signed($statement->closing_balance_amount));
+        $standing = $reads->standing($bank, $asOf);
+
+        return [
+            'day' => ReportDates::dayText($asOf),
+            'figures' => $figures === null ? null : [
+                'banking.reports.statement.books_balance' => $figures['ledger']->format(),
+                'banking.reports.statement.less_receipts' => $figures['uncleared_in']->format(),
+                'banking.reports.statement.add_payments' => $figures['uncleared_out']->format(),
+                'banking.reports.statement.books_adjusted' => $figures['adjusted_ledger']->format(),
+                'banking.reports.statement.statement_balance' => $figures['statement']->format(),
+                'banking.reports.statement.less_statement_in' => $figures['unmatched_in']->format(),
+                'banking.reports.statement.add_statement_out' => $figures['unmatched_out']->format(),
+                'banking.reports.statement.statement_adjusted' => $figures['adjusted_statement']->format(),
+                'banking.reports.statement.difference' => $figures['adjusted_ledger']->minusAllowingNegative($figures['adjusted_statement'])->format(),
+            ],
+            'balanced' => $figures !== null && $figures['difference']->isZero(),
+            'standing' => $standing === null ? null : (string) __('banking.reconcile.completed_by', [
+                'when' => ReportDates::dayText(ReportDates::calendarDay($standing->completed_at)),
+                'who' => $standing->completedBy->display_name,
+            ]),
+            'inDoubt' => $standing !== null && app(MatchReads::class)->inDoubt($standing),
+        ];
+    }
+
     public function render(): View
     {
         $this->requirePermission(BankingPermission::REPORT_VIEW);
@@ -223,6 +279,7 @@ class Account extends Component
         $entriesTotal = Money::sum($entriesLeft);
         $difference = $statementTotal->minusAllowingNegative($entriesTotal);
         $voiding = ($asked = $this->asked('void')) === null ? null : $this->matchOf($asked);
+        $asOf = ReportDates::calendarDay($to);
 
         return view('banking::livewire.reconcile.account', [
             'bankName' => app(BankingAccounts::class)->labels([$bank->ledger_account_id])[$bank->ledger_account_id] ?? $bank->bank_name,
@@ -236,6 +293,7 @@ class Account extends Component
                 'any' => $linesLeft !== [] || $entriesLeft !== [],
             ],
             'mayReconcile' => $mayReconcile,
+            'reconciliation' => self::reconciliation($bank, $asOf),
             'voidConfirm' => $voiding === null ? '' : __('banking.reconcile.undo_confirm', ['amount' => $voiding->amount->format()]),
             'backUrl' => route('banking.reconcile.index', ['school' => app(CurrentSchool::class)->require()]),
         ])->title(__('banking.reconcile.title', ['bank' => $bank->bank_name]));
