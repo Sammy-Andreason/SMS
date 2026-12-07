@@ -27,6 +27,7 @@ use App\Modules\Ledger\Livewire\BooksSetup;
 use App\Modules\Ledger\Livewire\JournalDrafts\Form as JournalDraftForm;
 use App\Modules\Ledger\Livewire\Mappings as AccountMappings;
 use App\Modules\Ledger\Livewire\OpeningBalances as LedgerOpeningBalances;
+use App\Modules\Ledger\Livewire\OutstandingItems;
 use App\Modules\Ledger\Models\LedgerAccount;
 use App\Modules\Payables\Livewire\Bills\Form as BillForm;
 use App\Modules\Payables\Livewire\OpeningBills;
@@ -304,6 +305,7 @@ it('refuses mount and save on every form screen without its permission', functio
         JournalDraftForm::class => 'ledger.journal.post',
         AccountMappings::class => 'ledger.setup.manage',
         LedgerOpeningBalances::class => 'ledger.journal.post',
+        OutstandingItems::class => 'ledger.journal.post',
         BillForm::class => 'payables.bill.manage',
         OpeningBills::class => 'payables.bill.manage',
         PayForm::class => 'payables.bill.pay',

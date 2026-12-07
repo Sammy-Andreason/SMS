@@ -43,6 +43,9 @@ class OutstandingItems extends Component
 {
     use AsksToConfirm, HandlesFieldErrors, RequiresPermission;
 
+    /** The methods it writes through, which the form guard rail walks (ScreenPermissionsTest; re-review minor 4). */
+    public const array SUBMITS = ['record', 'confirmVoid'];
+
     /** The bank's ledger account id. Named without `Id`: chosen from the list; the Action checks it is a bank. */
     #[Url]
     public string $bank = '';
