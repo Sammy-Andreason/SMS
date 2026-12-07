@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Banking\Actions\CompleteReconciliation;
 use App\Modules\Banking\Actions\MatchByHand;
+use App\Modules\Banking\Livewire\Reconcile\Account;
 use App\Modules\Banking\MatchMethod;
 use App\Modules\Banking\Models\BankMatch;
 use App\Modules\Banking\Models\BankStatement;
@@ -23,6 +24,7 @@ use App\Platform\Http\FieldError;
 use App\Platform\Money\Money;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Carbon;
+use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
 use Tests\Support\Banking;
 use Tests\Support\BankMatches;
@@ -126,4 +128,46 @@ it('carries an item not yet presented as uncleared, and the month completes with
         ->and($done->uncleared_out_amount->equals(Money::ngultrum(5_000)))->toBeTrue()
         ->and($done->statement_balance_amount->equals(Money::ngultrum(105_000)))->toBeTrue()
         ->and($done->difference_amount->isZero())->toBeTrue();
+});
+
+it('takes a list voided before any match and recorded again: only the new items are outstanding, and the month completes', function (): void {
+    $first = oasOpen();
+    app(VoidOutstandingItems::class)->handle($first, 'The deposit was credited before the switch-over');
+    // Recorded again: the cheque alone, the statement 105,000 (the deposit was in the bank's balance after all).
+    $list = app(RecordOutstandingItems::class)->handle(LedgerChart::account('1100')->id, Money::ngultrum(105_000), [
+        ['date' => CarbonImmutable::parse('2026-10-28'), 'reference' => 'CHQ-1001', 'description' => 'Cheque to a supplier', 'direction' => OutstandingDirection::Out, 'amount' => Money::ngultrum(5_000)],
+    ]);
+    $cheque = OutstandingItem::query()->where('outstanding_list_id', $list->id)->sole();
+
+    BankStatements::format(BankStatements::plainFormat());
+    $statement = BankStatements::import(BankStatements::upload(BankStatements::csv([
+        ['20/11/2026', 'Cheque paid', 'CHQ-1001', '5000.00', ''],
+    ])), BankStatements::balances(105_000, 100_000), period: new StatementPeriod(CarbonImmutable::parse('2026-11-01'), CarbonImmutable::parse('2026-11-30')));
+    assert($statement instanceof BankStatement);
+    $line = BankStatementLine::query()->where('bank_statement_id', $statement->id)->sole();
+
+    // The matcher took the new list's cheque, not the voided one's.
+    expect(BankMatch::query()->where('bank_statement_line_id', $line->id)->whereNull('voided_at')->sole()->journal_line_id)
+        ->toBe(BankMatches::ledgerLine($cheque->id, 'posted')->id);
+
+    $done = app(CompleteReconciliation::class)->handle(BankStatements::bank(), CarbonImmutable::parse('2026-11-30'));
+    expect($done->ledger_balance_amount->equals(Money::ngultrum(100_000)))->toBeTrue()
+        ->and($done->uncleared_in_amount->isZero())->toBeTrue()
+        ->and($done->uncleared_out_amount->isZero())->toBeTrue()
+        ->and($done->statement_balance_amount->equals(Money::ngultrum(100_000)))->toBeTrue()
+        ->and($done->difference_amount->isZero())->toBeTrue()
+        ->and(OpeningReads::settled())->toBeTrue();
+});
+
+it('lists an outstanding item not yet presented on the Reconcile screen as an entry of the books', function (): void {
+    oasOpen();
+    BankStatements::format(BankStatements::plainFormat());
+    BankStatements::import(BankStatements::upload(BankStatements::csv([
+        ['12/11/2026', 'Cash deposit', '', '', '500.00'],
+    ])), BankStatements::balances(104_500, 105_000), period: new StatementPeriod(CarbonImmutable::parse('2026-11-01'), CarbonImmutable::parse('2026-11-30')));
+
+    Livewire::withQueryParams(['from' => '2026-11-01', 'to' => '2026-11-30'])->test(Account::class, ['account' => BankStatements::bank()])
+        ->assertSee('Cheque to a supplier')
+        ->assertSee('Fees banked on the last day')
+        ->assertSee('/books/opening/outstanding', false);
 });

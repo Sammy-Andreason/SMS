@@ -32,7 +32,8 @@ use Illuminate\Support\Str;
 
 /**
  * Records a bank's outstanding items at switch-over (Phase F review I-3, controller's ruling): the bank's own statement
- * balance that day ($statementBalance, below zero when overdrawn) and the cheques written and not yet presented (out)
+ * balance at the start of the switch-over day, the closing balance of the day before ($statementBalance, below
+ * zero when overdrawn; a statement line dated on the switch-over day is in the books) and the cheques written and not yet presented (out)
  * and deposits not yet credited (in) that the old books' bank figure holds and the statement does not. The list must
  * tie: the statement balance, less the items out, plus the items in, is the bank's typed opening figure, debit less
  * credit, nothing when none is typed (`statement|ledger.outstanding.not_tied`); so the bank's book balance never moves.
@@ -48,7 +49,7 @@ use Illuminate\Support\Str;
  * Refused: a bank that is not one of the school's postable bank accounts (`account|ledger.outstanding.not_a_bank`),
  * once the switch-over month is closed (`form|ledger.opening.month_closed`), while a list stands on the bank
  * (`account|ledger.outstanding.already`: void it first), no items (`items|ledger.outstanding.none`), and an item
- * dated after the switch-over date, with no description or no amount (`items.N.date|...date_after_switch_over`,
+ * dated on or after the switch-over date (the old books end the day before), with no description or no amount (`items.N.date|...date_after_switch_over`,
  * `items.N.description|...description_required`, `items.N.amount|...amount_required`). While it stands,
  * SaveOpeningFigures refuses to change the bank's figure. ledger.journal.post, as the opening screen. Audited
  * `ledger.opening.outstanding_recorded` on the list. Locks: the opening lock, the switch-over month FOR SHARE, then the
@@ -144,7 +145,7 @@ final readonly class RecordOutstandingItems
         }
         $clean = [];
         foreach ($items as $index => $item) {
-            if ($item['date']->toDateString() > $switchOver->toDateString()) {
+            if ($item['date']->toDateString() >= $switchOver->toDateString()) {
                 throw new FieldError("items.{$index}.date", 'ledger.outstanding.date_after_switch_over', ['date' => $switchOver->format('j M Y')]);
             }
             $description = FieldInput::requiredText($item['description'], new FieldError("items.{$index}.description", 'ledger.outstanding.description_required'));

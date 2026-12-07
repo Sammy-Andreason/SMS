@@ -188,8 +188,10 @@ it('refuses a list that does not tie to the typed figure, and every other bad li
         ->and(refusedWith(fn () => oiRecord(code: '1010')))->toBe('account|ledger.outstanding.not_a_bank')
         ->and(refusedWith(fn () => app(RecordOutstandingItems::class)->handle('not-a-uuid', Money::ngultrum(1), [oiItem(OutstandingDirection::In, 1, 'x')])))->toBe('account|ledger.outstanding.not_a_bank')
         ->and(refusedWith(fn () => oiRecord(100_000, [])))->toBe('items|ledger.outstanding.none')
-        // An item is outstanding at switch-over: dated on or before it.
+        // An item is outstanding at switch-over: dated before it.
         ->and(refusedWith(fn () => oiRecord(105_000, [oiItem(OutstandingDirection::Out, 5_000, '1', date: '2027-01-02')])))->toBe('items.0.date|ledger.outstanding.date_after_switch_over')
+        // The old books end the day before the switch-over: an item of the switch-over day itself is in the new books.
+        ->and(refusedWith(fn () => oiRecord(105_000, [oiItem(OutstandingDirection::Out, 5_000, '1', date: '2027-01-01')])))->toBe('items.0.date|ledger.outstanding.date_after_switch_over')
         ->and(refusedWith(fn () => oiRecord(105_000, [oiItem(OutstandingDirection::Out, 5_000, '1', '  ')])))->toBe('items.0.description|ledger.outstanding.description_required')
         ->and(refusedWith(fn () => oiRecord(100_000, [oiItem(OutstandingDirection::Out, 0, '1')])))->toBe('items.0.amount|ledger.outstanding.amount_required');
     expect(OutstandingList::query()->count())->toBe(0)
