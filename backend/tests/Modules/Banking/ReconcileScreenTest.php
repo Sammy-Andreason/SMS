@@ -511,3 +511,13 @@ it('folds away voided entries with nothing matched to their pair, and says a sta
         ->and(data_get($screen->viewData('sections'), 'stale.0.matches.0.waiting'))->toBeTrue();
     $screen->assertSee(__('banking.reconcile.waiting_pair'));
 });
+
+it('a form opened from a line whose amount is changed says how much of the line is still to match (F3b review M3)', function (): void {
+    reconcileSchool();
+    $charge = BankMatches::line(0, 150, '2026-11-14', description: 'Service charge');
+
+    Livewire::withQueryParams(['line' => $charge->id])->test(AdjustmentForm::class)->set('amount', '100')->call('save')->assertHasNoErrors();
+
+    expect(BankMatch::query()->sole()->amount->formatPlain())->toBe('100.00')
+        ->and(session('status'))->toBe(__('banking.reconcile.created_matched_part', ['amount' => 'Nu. 100.00', 'left' => 'Nu. 50.00']));
+});

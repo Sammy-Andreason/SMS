@@ -297,11 +297,11 @@ final readonly class ReconcileLines
 
     /**
      * The entry on $line's bank of the document $sourceType $sourceId just recorded with entry date $entryDate, on the
-     * line's side: its id, the share of it to match to the line (the smaller of what is left of each), and whether a
-     * match of the two already stands (a double submit). Null when the document has no such entry (the clerk chose
-     * other accounts, or the other direction).
+     * line's side: its id, the share of it to match to the line (the smaller of what is left of each), what is left of
+     * the line, and the status of a match of the two that already stands (a double submit), null when none does. Null
+     * when the document has no such entry (the clerk chose other accounts, or the other direction).
      *
-     * @return array{id: string, share: Money, standing: bool}|null
+     * @return array{id: string, share: Money, lineLeft: Money, standing: MatchStatus|null}|null
      */
     public function newEntry(BankStatementLine $line, string $sourceType, string $sourceId, CarbonImmutable $entryDate): ?array
     {
@@ -317,7 +317,7 @@ final readonly class ReconcileLines
         $lineLeft = $this->linesLeft($bank, [$line->id])[$line->id] ?? Money::zero();
         $entryLeft = $this->entriesLeft($bank, [$entry->id])[$entry->id] ?? Money::zero();
 
-        return ['id' => $entry->id, 'share' => $lineLeft->compare($entryLeft) < 0 ? $lineLeft : $entryLeft, 'standing' => $this->reads->standing($line->id, $entry->id)];
+        return ['id' => $entry->id, 'share' => $lineLeft->compare($entryLeft) < 0 ? $lineLeft : $entryLeft, 'lineLeft' => $lineLeft, 'standing' => $this->reads->standingStatus($line->id, $entry->id)];
     }
 
     /**

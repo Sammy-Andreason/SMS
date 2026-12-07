@@ -425,7 +425,13 @@ final readonly class MatchReads
     /** Whether a match of $statementLineId and $journalLineId stands. */
     public function standing(string $statementLineId, string $journalLineId): bool
     {
-        return BankMatch::query()->where('bank_statement_line_id', $statementLineId)->where('journal_line_id', $journalLineId)->whereNull('voided_at')->exists();
+        return $this->standingStatus($statementLineId, $journalLineId) !== null;
+    }
+
+    /** The status of the match of $statementLineId and $journalLineId that stands; null when none does. */
+    public function standingStatus(string $statementLineId, string $journalLineId): ?MatchStatus
+    {
+        return BankMatch::query()->where('bank_statement_line_id', $statementLineId)->where('journal_line_id', $journalLineId)->whereNull('voided_at')->first()?->status;
     }
 
     /**
