@@ -11,6 +11,7 @@ use App\Modules\Ledger\Livewire\Journals;
 use App\Modules\Ledger\Livewire\Mappings;
 use App\Modules\Ledger\Livewire\OpeningBalances;
 use App\Modules\Ledger\Livewire\OutstandingItems;
+use App\Modules\Ledger\Livewire\Reports;
 use App\Modules\Ledger\Livewire\TrialBalance;
 use Illuminate\Support\Facades\Route;
 
@@ -38,6 +39,8 @@ Route::prefix('books')->name('ledger.')->middleware(['can:ledger.journal.view', 
 Route::prefix('books')->name('ledger.')->middleware(['can:ledger.report.view', 'module:ledger'])->group(function (): void {
     Route::livewire('/ledger', GeneralLedger::class)->name('general');
     Route::livewire('/trial-balance', TrialBalance::class)->name('trial');
+    // The financial statements (plan G1): income and expenditure and the balance sheet.
+    Route::livewire('/reports', Reports::class)->name('reports');
 });
 
 // Manual journals (design 3.11, 7.2; D42): the drafts by status, a new one and one draft (read only once it is no

@@ -1,7 +1,8 @@
 {{--
     A report as a PDF table (ReportOutput): $headers, a list of [label, numeric], and $rows, each a list of
-    [text, numeric] cells in the same order. Numeric cells (amounts, counts) are right-aligned. The header row
-    repeats on every page.
+    [text, numeric] cells in the same order, and optionally $kinds, each row's `row_kind` by index (a statement's
+    heading, line or total, plan M14), set on the row as its class. Numeric cells (amounts, counts) are right-aligned.
+    The header row repeats on every page.
 --}}
 @extends('reporting::pdf.layout')
 
@@ -15,8 +16,12 @@
             </tr>
         </thead>
         <tbody>
-            @foreach ($rows as $cells)
-                <tr>
+            @foreach ($rows as $i => $cells)
+                @if (isset($kinds[$i]))
+                    <tr class="{{ $kinds[$i] }}">
+                @else
+                    <tr>
+                @endif
                     @foreach ($cells as [$text, $numeric])
                         <td @class(['num' => $numeric])>{{ $text }}</td>
                     @endforeach

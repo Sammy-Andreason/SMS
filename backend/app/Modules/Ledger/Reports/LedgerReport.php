@@ -20,6 +20,49 @@ abstract class LedgerReport implements Report
 
     public const string KEY = '';
 
+    /** The financial statements on the Ledger's Reports page (Livewire\Reports), in the order it lists them. */
+    public const array STATEMENTS = [IncomeAndExpenditure::KEY, BalanceSheet::KEY];
+
+    /** The params each statement reads (the screen's filters; nothing else is passed to an export). */
+    public const array PARAMS = [
+        IncomeAndExpenditure::KEY => ['from', 'to', 'compare'],
+        BalanceSheet::KEY => ['as_of'],
+    ];
+
+    /**
+     * $key's params (PARAMS) with every default filled in: `to` and `as_of` today, `from` the first of `to`'s month,
+     * `compare` none; a value a report cannot read becomes its default. What the screen shows and an export is given,
+     * so the audit names the period.
+     *
+     * @param  array<string, mixed>  $params
+     * @return array<string, string>
+     */
+    public static function resolve(string $key, array $params): array
+    {
+        $to = self::to($params);
+        $resolved = [];
+        foreach (self::PARAMS[$key] ?? [] as $name) {
+            $resolved[$name] = match ($name) {
+                'from' => self::from($params, $to)->toDateString(),
+                'to' => $to->toDateString(),
+                'compare' => IncomeAndExpenditure::compare($params),
+                'as_of' => self::asOf($params)->toDateString(),
+            };
+        }
+
+        return $resolved;
+    }
+
+    /**
+     * The day of a statement as of a date ($params['as_of']): a date the report can read, else today.
+     *
+     * @param  array<string, mixed>  $params
+     */
+    public static function asOf(array $params): CarbonImmutable
+    {
+        return self::date($params['as_of'] ?? null) ?? app(SchoolClock::class)->today();
+    }
+
     public function key(): string
     {
         return static::KEY;

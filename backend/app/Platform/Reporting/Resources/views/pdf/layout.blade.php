@@ -25,6 +25,8 @@
         table.report th { text-align: left; font-weight: bold; border-bottom: 1px solid #9ca3af; padding: 3px 4px; background: #f3f4f6; }
         table.report td { border-bottom: 1px solid #e5e7eb; padding: 2px 4px; }
         table.report .num { text-align: right; white-space: nowrap; }
+        table.report tr.heading td { font-weight: bold; background: #f9fafb; }
+        table.report tr.total td { font-weight: bold; border-top: 1px solid #9ca3af; }
     </style>
 </head>
 <body>

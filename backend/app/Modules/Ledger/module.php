@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 use App\Modules\Ledger\Approvals\JournalsQueue;
 use App\Modules\Ledger\LedgerServiceProvider;
+use App\Modules\Ledger\Reports\BalanceSheet;
 use App\Modules\Ledger\Reports\GeneralLedger;
+use App\Modules\Ledger\Reports\IncomeAndExpenditure;
 use App\Modules\Ledger\Reports\JournalRegister;
 use App\Modules\Ledger\Reports\TrialBalance;
 use App\Modules\Ledger\Support\BooksReady;
@@ -47,6 +49,8 @@ return [
         ['route' => 'ledger.journals', 'labelKey' => 'ledger.nav.journals', 'icon' => 'list', 'permission' => 'ledger.journal.view', 'active' => ['ledger.journals', 'ledger.journals.*']],
         ['route' => 'ledger.general', 'labelKey' => 'ledger.nav.general', 'icon' => 'list', 'permission' => 'ledger.report.view'],
         ['route' => 'ledger.trial', 'labelKey' => 'ledger.nav.trial', 'icon' => 'list', 'permission' => 'ledger.report.view'],
+        // The financial statements: income and expenditure and the balance sheet (design 8.1; plan G1).
+        ['route' => 'ledger.reports', 'labelKey' => 'ledger.nav.reports', 'icon' => 'list', 'permission' => 'ledger.report.view'],
         // Manual journals, current on a draft too; the principal's approvals of them, while the school wants approval or one
         // waits (design 7.2, D42).
         ['route' => 'ledger.manual', 'labelKey' => 'ledger.nav.manual', 'icon' => 'list', 'permission' => 'ledger.journal.post', 'active' => ['ledger.manual', 'ledger.manual.*']],
@@ -73,7 +77,7 @@ return [
         'startRoute' => 'ledger.books.setup',
     ],
     // Exportable reports (ReportRegistry, design 8.1).
-    'reports' => [TrialBalance::class, GeneralLedger::class, JournalRegister::class],
+    'reports' => [TrialBalance::class, GeneralLedger::class, JournalRegister::class, IncomeAndExpenditure::class, BalanceSheet::class],
     // The page of a manual journal's draft, and the opening balances, from their journals (plan M1).
     'sourceLinks' => [LedgerSourceLink::class],
     // The approvals inbox lists the manual journals waiting for the principal (plan M5).

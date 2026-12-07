@@ -8,7 +8,8 @@
 {{--
     A report's rows in the kit's table look (the reports screens of Fees and Payables, and every later one): one column
     per Report column, numbers to the right (ReportValue), a row whose `voided` is true struck through, and a cell
-    linked when $links names it for that row (row index => ['column' => key, 'url' => ...]), and buttons in a last column
+    linked when $links names it for that row (row index => ['column' => key, 'url' => ...]), a statement's heading and
+    total rows (`row_kind`, plan M14) set apart, and buttons in a last column
     when $actions names any for a row (row index => list of ['label' => translated text, 'method' => the component's
     method, 'argument' => what it is called with, 'danger' => bool]: a list's Void, VoidsFromDialog::askVoidOf). Keyed
     by $page, so a new page replaces the rows.
@@ -27,7 +28,7 @@
         </thead>
         <tbody>
             @foreach ($rows as $i => $row)
-                <tr wire:key="report-row-{{ $page }}-{{ $i }}" @class(['line-through text-muted' => ($row['voided'] ?? false) === true])>
+                <tr wire:key="report-row-{{ $page }}-{{ $i }}" @class(['line-through text-muted' => ($row['voided'] ?? false) === true, 'ui-row-heading' => ($row['row_kind'] ?? null) === 'heading', 'ui-row-total' => ($row['row_kind'] ?? null) === 'total'])>
                     @foreach ($columns as $column)
                         @php($value = $row[$column->key] ?? null)
                         <td @class(['text-right tabular-nums' => \App\Platform\Reporting\ReportValue::isNumber($value)])>

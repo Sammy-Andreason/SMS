@@ -26,6 +26,9 @@ final readonly class ReportOutput
 {
     private const int PORTRAIT_COLUMNS = 6;
 
+    /** The kinds of a statement's rows the PDF styles (`row_kind`, plan M14); any other value is printed plain. */
+    private const array ROW_KINDS = ['heading', 'line', 'total'];
+
     public function __construct(private ExcelWriter $excel, private PdfRenderer $pdf) {}
 
     /**
@@ -89,9 +92,15 @@ final readonly class ReportOutput
         // Per column: whether its first value that is not null is a number. The rows are read in the snapshot; the
         // PDF is drawn after it.
         $numeric = [];
-        $rows = self::snapshot(function () use ($report, $params, $columns, &$numeric): array {
+        // Each row's `row_kind` (a statement's heading, line or total, plan M14), by row index, when it has one.
+        $kinds = [];
+        $rows = self::snapshot(function () use ($report, $params, $columns, &$numeric, &$kinds): array {
             $rows = [];
             foreach ($report->rows($params) as $row) {
+                $kind = $row['row_kind'] ?? null;
+                if (in_array($kind, self::ROW_KINDS, true)) {
+                    $kinds[count($rows)] = $kind;
+                }
                 $cells = [];
                 foreach ($columns as $i => $column) {
                     $value = $row[$column->key] ?? null;
@@ -118,6 +127,7 @@ final readonly class ReportOutput
             'landscape' => count($columns) > self::PORTRAIT_COLUMNS,
             'headers' => $headers,
             'rows' => $rows,
+            'kinds' => $kinds,
         ]);
     }
 }
