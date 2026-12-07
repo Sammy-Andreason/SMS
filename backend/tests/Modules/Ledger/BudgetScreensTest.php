@@ -12,6 +12,7 @@ use App\Modules\Ledger\Livewire\Budgets\Index as BudgetIndex;
 use App\Modules\Ledger\Livewire\Reports;
 use App\Modules\Ledger\Models\Budget;
 use App\Modules\Ledger\Models\BudgetLine;
+use App\Modules\Ledger\Models\FiscalYear;
 use App\Modules\Ledger\Queries\BudgetReads;
 use App\Modules\Ledger\Reports\BudgetAgainstActual;
 use App\Platform\Authorization\Role;
@@ -25,6 +26,7 @@ use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
 use Tests\Support\Budgets;
 use Tests\Support\LedgerChart;
+use Tests\Support\RouteWalker;
 
 /*
  * The budget screens (design 7.2, 3.13; D49; plan G3): the budgets by year and status, the grid of accounts by the
@@ -139,6 +141,12 @@ it('saves the grid by the year or by month, with row and column totals, and subm
         ->call('save')->assertHasErrors(['name']);
     expect($budget->lines()->count())->toBe(4);
 
+    // Another year chosen: its months are other months, so the month figures go and the year figures stay.
+    $next = FiscalYear::factory()->create();
+    Livewire::test(BudgetForm::class)->set("cells.{$fees}.year", '1,000')->set("cells.{$stationery}.{$march}", '5,000')
+        ->set('budgetYear', $next->id)
+        ->assertSet("cells.{$fees}", ['year' => '1,000'])->assertSet("cells.{$stationery}", []);
+
     // Submit saves and sends it; then the page is read only, with no Save or Submit.
     Livewire::test(BudgetForm::class, ['budget' => $budget])->call('submit')->assertHasNoErrors();
     expect($budget->refresh()->status)->toBe(BudgetStatus::Submitted);
@@ -211,4 +219,16 @@ it('refuses a rejection without a reason on the approvals page', function (): vo
     Livewire::test(BudgetApprovals::class)->call('runRowAction', 'reject_budget', $budget->id, ' ');
     expect($budget->refresh()->status)->toBe(BudgetStatus::Submitted)
         ->and(refusedWith(fn () => app(RejectBudget::class)->handle($budget, null)))->toBe('reason|ledger.budget.decision_reason_required');
+});
+
+it('opens budget against actual before the books have a financial year', function (): void {
+    $school = School::factory()->create();
+    $accountant = ActsInSchool::userWithRole($school, Role::Accountant);
+    ActsInSchool::signedIn($school, ActsInSchool::setupAdmin($school));
+    RouteWalker::switchModulesOn($school);
+    ActsInSchool::signedIn($school, $accountant);
+
+    Livewire::test(Reports::class, ['report' => BudgetAgainstActual::KEY])->assertOk()
+        ->assertSet('year', '')->assertSee(__('ledger.budget.no_year'));
+    Livewire::test(BudgetForm::class)->assertOk()->assertSet('budgetYear', '');
 });

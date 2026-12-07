@@ -84,6 +84,17 @@ class Form extends Component
         $this->budgetYear = BudgetAgainstActual::fiscalYear([])->id ?? FiscalYear::query()->orderByDesc('starts_on')->first()->id ?? '';
     }
 
+    /**
+     * Another year chosen: the month figures typed belong to the old year's months, which the grid no longer shows, so
+     * they are cleared (a figure for the year stays); otherwise Save would refuse figures the user cannot see.
+     */
+    public function updatedBudgetYear(): void
+    {
+        foreach ($this->cells as $accountId => $row) {
+            $this->cells[$accountId] = array_intersect_key($row, ['year' => true]);
+        }
+    }
+
     /** Saves the budget as it is, and opens it on its own page. */
     public function save(): void
     {

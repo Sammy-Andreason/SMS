@@ -173,6 +173,9 @@ it('an approved budget cannot be changed', function (): void {
     expect(DB::connection()->getConfig('username'))->toBe('sms_app');
     expectViolation(fn () => DB::table('budgets')->where('id', $budget->id)->update(['name' => 'Changed while waiting']), 'budgets_freeze');
     expectViolation(fn () => DB::table('budget_lines')->where('id', $line->id)->update(['amount' => 1]), 'budget_lines_draft');
+    expectViolation(fn () => DB::table('budgets')->where('id', $budget->id)->update(['total_amount' => 1]), 'budgets_freeze');
+    expectViolation(fn () => BudgetLine::factory()->create(['budget_id' => $budget->id, 'account_id' => LedgerChart::account('5220')->id]), 'budget_lines_draft');
+    expectViolation(fn () => DB::table('budgets')->where('id', $budget->id)->update(['status' => 'draft']), 'budgets_status_as_decided');
 
     ActsInSchool::signedIn($school, $principal);
     app(ApproveBudget::class)->handle($budget);

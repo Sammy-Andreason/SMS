@@ -15,6 +15,7 @@ use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Ui\Forms\RequiresPermission;
 use App\Platform\Ui\Table\WithExport;
 use Illuminate\Contracts\View\View;
+use Illuminate\Support\Str;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Url;
 use Livewire\Component;
@@ -115,7 +116,7 @@ class Reports extends Component
             }, IncomeAndExpenditure::COMPARE)),
             // A financial year and its months, for budget against actual (plan G3).
             'years' => in_array('year', LedgerReport::PARAMS[$this->report] ?? [], true) ? FiscalYear::query()->orderBy('starts_on')->pluck('name', 'id')->all() : [],
-            'months' => in_array('month', LedgerReport::PARAMS[$this->report] ?? [], true)
+            'months' => in_array('month', LedgerReport::PARAMS[$this->report] ?? [], true) && Str::isUuid($this->year)
                 ? FiscalPeriod::query()->where('fiscal_year_id', $this->year)->orderBy('starts_on')->get()->mapWithKeys(fn (FiscalPeriod $period): array => [$period->starts_on->format('Y-m') => $period->starts_on->format('F Y')])->all()
                 : [],
             'period' => $chosen?->period($params),
