@@ -22,6 +22,10 @@ use App\Modules\Ledger\Contracts\MoneyAccounts;
 use App\Modules\Ledger\Contracts\MoneyKind;
 use App\Modules\Ledger\Contracts\SourceJournals;
 use App\Modules\Ledger\Models\FiscalPeriod;
+use App\Modules\Ledger\Models\OpeningFigure;
+use App\Modules\Ledger\Models\OutstandingItem;
+use App\Modules\Ledger\Models\OutstandingList;
+use App\Modules\Ledger\OutstandingDirection;
 use App\Modules\Ledger\Verify\LedgerVerifier;
 use App\Modules\Payables\Actions\VoidBill;
 use App\Modules\Payables\Actions\VoidBillPayment;
@@ -84,7 +88,7 @@ final class LedgerChecker
             $problems[] = 'The journals per document and event are '.json_encode($posted).', not '.json_encode($expected).'.';
         }
 
-        return [...$problems, ...FeeDocumentChecks::problems(), ...self::chargeProblems(), ...self::openingProblems(), ...self::payablesProblems(), ...self::bankingProblems()];
+        return [...$problems, ...FeeDocumentChecks::problems(), ...self::chargeProblems(), ...self::openingProblems(), ...self::outstandingProblems(), ...self::payablesProblems(), ...self::bankingProblems()];
     }
 
     /**
@@ -110,6 +114,62 @@ final class LedgerChecker
             where j.source_type = 'ledger.opening' and a.is_control") as $row) {
             /** @var object{journal_no: string} $row */
             $problems[] = "Opening journal {$row->journal_no} has a line on a control account.";
+        }
+
+        return $problems;
+    }
+
+    /**
+     * The bank's outstanding items at switch-over (Phase F review I-3): every journal a list posted is dated the
+     * switch-over date and is reversed exactly when the list is voided; a list's journals put nothing on the bank or
+     * on 3900 between them; and a standing list ties: its statement balance, less the items out, plus the items in, is
+     * its bank's typed opening figure (SaveOpeningFigures keeps that figure while it stands).
+     *
+     * @return list<string>
+     */
+    private static function outstandingProblems(): array
+    {
+        $problems = [];
+        $switchOver = app(BooksSetup::class)->switchOverDate()?->toDateString();
+        foreach (OutstandingList::query()->with('items')->orderBy('id')->get() as $list) {
+            $sources = [[OutstandingList::SOURCE_TYPE, $list->id], ...$list->items->map(fn (OutstandingItem $item): array => [OutstandingItem::SOURCE_TYPE, $item->id])->all()];
+            $net = Money::zero();
+            foreach ($list->items as $item) {
+                $net = $item->direction === OutstandingDirection::In ? $net->plus($item->amount) : $net->minusAllowingNegative($item->amount);
+            }
+            $bank = 0;
+            $equity = 0;
+            foreach ($sources as [$type, $id]) {
+                $journals = DB::select('select j.source_event, j.entry_date::text as entry_date, sum(case when l.account_id = ? then l.debit_amount - l.credit_amount else 0 end)::bigint as bank,
+                    sum(case when l.account_id <> ? then l.debit_amount - l.credit_amount else 0 end)::bigint as other
+                    from journals j join journal_lines l on l.journal_id = j.id where j.source_type = ? and j.source_id = ? group by j.id, j.source_event, j.entry_date', [$list->account_id, $list->account_id, $type, $id]);
+                $events = [];
+                foreach ($journals as $journal) {
+                    /** @var object{source_event: string, entry_date: string, bank: int, other: int} $journal */
+                    $events[] = $journal->source_event;
+                    $bank += $journal->bank;
+                    $equity += $journal->other;
+                    if ($journal->entry_date !== $switchOver) {
+                        $problems[] = "Outstanding list {$list->id}'s {$type} journal is dated {$journal->entry_date}, not the switch-over date.";
+                    }
+                }
+                sort($events);
+                $posts = $type === OutstandingItem::SOURCE_TYPE || ! $net->isZero();
+                $expected = ! $posts ? [] : ($list->voided_at === null ? ['posted'] : ['posted', 'voided']);
+                if ($events !== $expected) {
+                    $problems[] = "Outstanding list {$list->id}'s {$type} {$id} has the journals ".json_encode($events).', not '.json_encode($expected).'.';
+                }
+            }
+            if ($bank !== 0 || $equity !== 0) {
+                $problems[] = "Outstanding list {$list->id}'s journals put {$bank} on the bank and {$equity} elsewhere, not nothing.";
+            }
+            if ($list->voided_at === null) {
+                $figure = OpeningFigure::query()->where('account_id', $list->account_id)->first();
+                $typed = $figure === null ? Money::zero() : $figure->debit_amount->minusAllowingNegative($figure->credit_amount);
+                if (! $list->statementBalance()->plus($net)->equals($typed)) {
+                    $problems[] = "Outstanding list {$list->id} does not tie to its bank's typed figure {$typed->format()}.";
+                }
+            }
         }
 
         return $problems;

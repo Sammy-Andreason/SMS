@@ -125,6 +125,9 @@ final class MoneyProperty
     /** @var array<string, string> the opening journals posted and not yet reversed (L4): journal id => its opening entry's id */
     public array $openingJournals = [];
 
+    /** @var array<string, true> the lists of outstanding items at switch-over recorded and not yet voided (I-3), by id */
+    public array $outstandingLists = [];
+
     /** @var list<string> the suppliers the payables operations write bills for (E2a) */
     public array $suppliers = [];
 
@@ -473,6 +476,9 @@ final class MoneyProperty
             // The opening figures and entries (L4): a replayed post saves the same figures and makes no second entry.
             DB::select('select id, account_id, debit_amount, credit_amount from ledger_opening_figures order by id'),
             DB::select('select id from ledger_opening_entries order by id'),
+            // The outstanding items at switch-over (I-3): a replayed list records nothing again, a replayed void voids nothing again.
+            DB::select('select id, voided_at from ledger_outstanding_lists order by id'),
+            DB::select('select id from ledger_outstanding_items order by id'),
             // The bills (E2a): a replayed add makes no second bill, and a replayed decision decides nothing again.
             DB::select('select id, status, entry_date, confirmed_at from bills order by id'),
             DB::select('select id, amount from bill_lines order by id'),

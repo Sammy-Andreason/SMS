@@ -72,10 +72,12 @@ use App\Modules\Fees\RefundStatus;
 use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Actions\PostManualJournal;
 use App\Modules\Ledger\Actions\PostOpeningJournal;
+use App\Modules\Ledger\Actions\RecordOutstandingItems;
 use App\Modules\Ledger\Actions\ReopenPeriod;
 use App\Modules\Ledger\Actions\ReverseJournal;
 use App\Modules\Ledger\Actions\SaveJournalDraft;
 use App\Modules\Ledger\Actions\SaveOpeningFigures;
+use App\Modules\Ledger\Actions\VoidOutstandingItems;
 use App\Modules\Ledger\Contracts\Periods;
 use App\Modules\Ledger\Contracts\Side;
 use App\Modules\Ledger\Models\FiscalPeriod;
@@ -83,6 +85,10 @@ use App\Modules\Ledger\Models\Journal;
 use App\Modules\Ledger\Models\JournalDraft;
 use App\Modules\Ledger\Models\LedgerAccount;
 use App\Modules\Ledger\Models\OpeningEntry;
+use App\Modules\Ledger\Models\OpeningFigure;
+use App\Modules\Ledger\Models\OutstandingItem;
+use App\Modules\Ledger\Models\OutstandingList;
+use App\Modules\Ledger\OutstandingDirection;
 use App\Modules\Ledger\PeriodStatus;
 use App\Modules\Payables\Actions\ApproveBill;
 use App\Modules\Payables\Actions\ConfirmOpeningBill;
@@ -137,7 +143,8 @@ use Tests\Support\Pdf;
  * C15 a student's opening arrears and opening credit, valid only while the switch-over month (January 2027) is open;
  * C16 a schedule published from a later fee month, a plan set (for one student or two), an opening charge cancelled,
  * and returns in the month left, the month after or later; L3 a manual journal posted and reversed; L4 the opening
- * journal posted from typed figures and reversed, valid only while the switch-over month is open; E2a a supplier's bill
+ * journal posted from typed figures and reversed, valid only while the switch-over month is open (with a bank's
+ * outstanding items at switch-over recorded and voided, Phase F review I-3); E2a a supplier's bill
  * added (saved and submitted: at, below or above the approval limit), approved by the principal or rejected; E2b a bill
  * voided (an approved one by the principal, its journal reversed; one waiting by the accountant who made it) and a
  * supplier's opening bill (P12), valid only while the switch-over month is open; E3 bills paid (one, several, a part,
@@ -230,6 +237,8 @@ final class Operations
                 new Operation('reverse a manual journal', ReverseJournal::class, 1, self::reverseManual(...)),
                 new Operation('post the opening journal', PostOpeningJournal::class, 1, self::openingJournal(...)),
                 new Operation('reverse the opening journal', ReverseJournal::class, 1, self::reverseOpening(...)),
+                new Operation('record outstanding items at switch-over', RecordOutstandingItems::class, 1, self::outstandingItems(...)),
+                new Operation('void outstanding items', VoidOutstandingItems::class, 1, self::voidOutstanding(...)),
                 new Operation('close a month', ClosePeriod::class, 1, self::close(...)),
                 new Operation('reopen a month', ReopenPeriod::class, 1, self::reopen(...)),
                 new Operation('replay the previous operation', null, 2, fn (MoneyProperty $run): ?Step => $run->last === null ? null
@@ -1130,7 +1139,84 @@ final class Operations
             $entryId = Journal::query()->findOrFail($ref->id)->source_id;
             $run->expectedJournals[OpeningEntry::SOURCE_TYPE." {$entryId} ".OpeningEntry::EVENT] = 1;
             $run->openingJournals[$ref->id] = $entryId;
-        }, ['form|ledger.opening.month_closed', 'form|ledger.opening.posted_locked', 'form|ledger.opening.already_posted'], $run->monthOf(CarbonImmutable::parse('2027-01-01')));
+        }, ['form|ledger.opening.month_closed', 'form|ledger.opening.posted_locked', 'form|ledger.opening.already_posted', 'figures|ledger.outstanding.figure_fixed'], $run->monthOf(CarbonImmutable::parse('2027-01-01')));
+    }
+
+    /**
+     * The bank's (1100) outstanding items at switch-over recorded by the accountant (Phase F review I-3): one to three
+     * cheques not yet presented and deposits not yet credited, up to Nu. 5,000 each, dated before the switch-over,
+     * with the statement balance worked out from the bank's typed figure as it then stands, so the list ties. Each item
+     * posts its own journal and, when they do not net to nothing, the list one more (kind opening). Valid only while the
+     * switch-over month is open, and once while a list stands on the bank (a replay is refused so).
+     */
+    private static function outstandingItems(MoneyProperty $run): Step
+    {
+        $items = [];
+        foreach (range(1, $run->rng->getInt(1, 3)) as $n) {
+            $items[] = [
+                'date' => CarbonImmutable::parse('2026-12-31')->subDays($run->rng->getInt(0, 20)),
+                'reference' => "CHQ-{$n}",
+                'description' => 'Outstanding at switch-over',
+                'direction' => $run->pick(OutstandingDirection::cases()),
+                'amount' => Money::chhetrum($run->rng->getInt(1, 500_000)),
+            ];
+        }
+
+        return new Step('record outstanding items at switch-over', count($items).' items outstanding on the bank', function () use ($run, $items): void {
+            $run->signInAccountant();
+            $bank = LedgerAccount::query()->where('code', '1100')->sole();
+            $figure = OpeningFigure::query()->where('account_id', $bank->id)->first();
+            $statement = $figure === null ? Money::zero() : $figure->debit_amount->minusAllowingNegative($figure->credit_amount);
+            foreach ($items as $item) {
+                $statement = $item['direction'] === OutstandingDirection::In ? $statement->minusAllowingNegative($item['amount']) : $statement->plus($item['amount']);
+            }
+            $list = app(RecordOutstandingItems::class)->handle($bank->id, $statement, $items);
+            foreach (self::outstandingSources($list) as $source) {
+                $run->expectedJournals["{$source} ".RecordOutstandingItems::EVENT] = 1;
+            }
+            $run->outstandingLists[$list->id] = true;
+        }, ['form|ledger.opening.month_closed', 'account|ledger.outstanding.already'], $run->monthOf(CarbonImmutable::parse('2027-01-01')));
+    }
+
+    /**
+     * A standing list of outstanding items voided by the accountant with a reason (Phase F review I-3): every journal
+     * it posted reversed, on the switch-over date, so valid only while that month is open. Voided already (a replay) is
+     * a valid refusal.
+     */
+    private static function voidOutstanding(MoneyProperty $run): ?Step
+    {
+        if ($run->outstandingLists === []) {
+            return null;
+        }
+        $listId = $run->pick(array_keys($run->outstandingLists));
+
+        return new Step('void outstanding items', "void outstanding list {$listId}", function () use ($run, $listId): void {
+            $run->signInAccountant();
+            $list = OutstandingList::query()->findOrFail($listId);
+            app(VoidOutstandingItems::class)->handle($list, 'Recorded wrong');
+            foreach (self::outstandingSources($list) as $source) {
+                $run->expectedJournals["{$source} ".VoidOutstandingItems::EVENT] = 1;
+            }
+            unset($run->outstandingLists[$listId]);
+        }, ['form|ledger.opening.month_closed', 'list|ledger.outstanding.void.already_voided'], $run->monthOf(CarbonImmutable::parse('2027-01-01')));
+    }
+
+    /**
+     * The sources a list posted under, as "source type source id": each item's, and the list's own when its items do
+     * not net to nothing.
+     *
+     * @return list<string>
+     */
+    private static function outstandingSources(OutstandingList $list): array
+    {
+        $sources = [];
+        $net = 0;
+        foreach (OutstandingItem::query()->where('outstanding_list_id', $list->id)->get() as $item) {
+            $sources[] = OutstandingItem::SOURCE_TYPE." {$item->id}";
+            $net += $item->direction === OutstandingDirection::In ? $item->amount->chhetrum : -$item->amount->chhetrum;
+        }
+
+        return $net === 0 ? $sources : [...$sources, OutstandingList::SOURCE_TYPE." {$list->id}"];
     }
 
     /**
