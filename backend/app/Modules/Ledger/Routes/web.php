@@ -10,6 +10,7 @@ use App\Modules\Ledger\Livewire\JournalDrafts;
 use App\Modules\Ledger\Livewire\Journals;
 use App\Modules\Ledger\Livewire\Mappings;
 use App\Modules\Ledger\Livewire\OpeningBalances;
+use App\Modules\Ledger\Livewire\OutstandingItems;
 use App\Modules\Ledger\Livewire\TrialBalance;
 use Illuminate\Support\Facades\Route;
 
@@ -47,6 +48,8 @@ Route::prefix('books')->name('ledger.')->middleware(['can:ledger.journal.post', 
     Route::livewire('/manual-journals/{draft}/edit', JournalDrafts\Form::class)->name('manual.edit');
     // The opening balances: the old books' trial balance, the opening journal and the opening check (design 3.16; L4).
     Route::livewire('/opening', OpeningBalances::class)->name('opening');
+    // A bank's cheques and deposits outstanding at switch-over (Phase F review I-3).
+    Route::livewire('/opening/outstanding', OutstandingItems::class)->name('outstanding');
 });
 
 // The manual journals waiting for the principal's decision, when the school wants approval (ledger.control.override).

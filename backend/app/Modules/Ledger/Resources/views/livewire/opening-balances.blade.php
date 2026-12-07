@@ -12,6 +12,7 @@
     <x-ui::flash />
 
     <p class="m-0 text-muted">{{ __('ledger.opening.intro', ['date' => $switchOver ?? '']) }}</p>
+    <p class="m-0"><a href="{{ route('ledger.outstanding', ['school' => $school]) }}" class="underline">{{ __('ledger.opening.outstanding_link') }}</a></p>
 
     @if ($locked)
         <p class="ui-note ui-note-warn m-0" role="status">{{ __('ledger.opening.locked') }}</p>

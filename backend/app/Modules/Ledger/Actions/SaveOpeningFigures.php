@@ -9,6 +9,7 @@ use App\Modules\Ledger\Contracts\Side;
 use App\Modules\Ledger\LedgerPermission;
 use App\Modules\Ledger\Models\LedgerAccount;
 use App\Modules\Ledger\Models\OpeningFigure;
+use App\Modules\Ledger\Models\OutstandingList;
 use App\Modules\Ledger\Queries\OpeningReads;
 use App\Modules\Ledger\Support\OpeningMonth;
 use App\Platform\Authorization\AccessContext;
@@ -27,8 +28,9 @@ use Illuminate\Support\Str;
  * which the system works out (`figures|ledger.opening.opening_equity_typed`), one given twice
  * (`figures|ledger.opening.account_twice`); once the switch-over month is closed (`form|ledger.opening.month_closed`),
  * and while the opening journal is in force (`form|ledger.opening.posted_locked`: reverse it, correct the figures,
- * post again; review 5a). Each figure written, changed or removed is audited (Auditable).
- * ledger.journal.post. Locks: the opening lock, then the switch-over month FOR SHARE.
+ * post again; review 5a); and a change to the figure of a bank whose list of outstanding items stands
+ * (`figures|ledger.outstanding.figure_fixed`, naming it: the list ties to it; void it first). Each figure written,
+ * changed or removed is audited (Auditable). ledger.journal.post. Locks: the opening lock, then the switch-over month FOR SHARE.
  */
 final readonly class SaveOpeningFigures
 {
@@ -75,6 +77,16 @@ final readonly class SaveOpeningFigures
                 }
                 if (! $account->takesPostings()) {
                     throw new FieldError('figures', 'ledger.opening.account_not_postable', ['account' => $account->label()]);
+                }
+            }
+
+            // A bank with a list of outstanding items standing keeps its figure: the list ties to it (Phase F review I-3).
+            foreach (OutstandingList::query()->whereNull('voided_at')->with('account')->get() as $list) {
+                $was = OpeningFigure::query()->where('account_id', $list->account_id)->first();
+                $given = $wanted[$list->account_id] ?? null;
+                $now = $given === null ? Money::zero() : ($given['side'] === Side::Debit ? $given['amount'] : Money::zero()->minusAllowingNegative($given['amount']));
+                if (! $now->equals($was === null ? Money::zero() : $was->debit_amount->minusAllowingNegative($was->credit_amount))) {
+                    throw new FieldError('figures', 'ledger.outstanding.figure_fixed', ['account' => $list->account->label()]);
                 }
             }
 
