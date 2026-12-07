@@ -21,8 +21,11 @@ use Illuminate\Support\Str;
  */
 final class BankMatches
 {
-    /** A statement line on the bank with $code: Nu. $in money in, or Nu. $out money out, on $date, with $reference. */
-    public static function line(int $in, int $out = 0, string $date = '2026-11-12', ?string $reference = null, string $code = '1100'): BankStatementLine
+    /**
+     * A statement line on the bank with $code: Nu. $in money in, or Nu. $out money out, on $date, with $reference, saying
+     * $description.
+     */
+    public static function line(int $in, int $out = 0, string $date = '2026-11-12', ?string $reference = null, string $code = '1100', string $description = 'Deposit'): BankStatementLine
     {
         $bank = BankStatements::bank($code);
         $statement = BankStatement::factory()->create(['bank_account_id' => $bank->id, 'period_from' => $date, 'period_to' => $date]);
@@ -31,6 +34,7 @@ final class BankMatches
             'bank_statement_id' => $statement->id,
             'bank_account_id' => $bank->id,
             'txn_date' => $date,
+            'description' => $description,
             'reference' => $reference,
             'reference_key' => ReferenceKey::of($reference),
             'money_in_amount' => Money::ngultrum($in),

@@ -6,10 +6,14 @@ namespace App\Modules\Banking\Livewire\Transfers;
 
 use App\Modules\Banking\Actions\RecordTransfer;
 use App\Modules\Banking\BankingPermission;
+use App\Modules\Banking\Livewire\Concerns\CreatesFromBankLine;
+use App\Modules\Banking\Models\BankStatementLine;
 use App\Modules\Banking\Models\MoneyTransfer;
+use App\Modules\Banking\Posting\TransferRecorded;
 use App\Modules\Banking\Support\BankingAccounts;
 use App\Platform\Http\FieldError;
 use App\Platform\Http\FieldInput;
+use App\Platform\Money\Money;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
 use App\Platform\Ui\Forms\HandlesFieldErrors;
@@ -31,11 +35,16 @@ use Livewire\Component;
  * closed month is refused, then "Post on today's date instead" is offered (design 5.4), forgotten when the date
  * changes. The form's id is made when it
  * opens (design 5.3), so a double submit records one transfer. banking.transfer.create: the accountant's.
+ *
+ * Opened from a statement line by the Reconcile screen (`line`, plan F3b, Concerns\CreatesFromBankLine): money out of
+ * the bank fills `from` with it, money in fills `to`; the day, what is left of the line, its reference and what it says
+ * fill the rest, and the accountant chooses the other account. After Save the transfer's entry on the bank is matched
+ * to the line and the Reconcile screen opens again.
  */
 #[Layout('ui::layouts.school')]
 class Form extends Component
 {
-    use HandlesFieldErrors, OffersPostOnToday, RequiresPermission;
+    use CreatesFromBankLine, HandlesFieldErrors, OffersPostOnToday, RequiresPermission;
 
     /** Action fields shown under another name here. */
     private const array FIELDS = ['from_account' => 'from', 'to_account' => 'to', 'transferred_on' => 'date'];
@@ -72,6 +81,19 @@ class Form extends Component
         if ($this->date === '') {
             $this->date = app(SchoolClock::class)->today()->toDateString();
         }
+        $this->fillFromLine(function (BankStatementLine $line, Money $left, string $bank): void {
+            if ($line->money_in_amount->isPositive()) {
+                $this->to = $bank;
+                $this->from = $this->from === $bank ? '' : $this->from;
+            } else {
+                $this->from = $bank;
+                $this->to = $this->to === $bank ? '' : $this->to;
+            }
+            $this->date = $line->txn_date->toDateString();
+            $this->amount = $left->formatPlain();
+            $this->reference = mb_substr($line->reference ?? '', 0, FieldInput::MAX_TEXT);
+            $this->description = mb_substr($line->description, 0, FieldInput::MAX_LONG_TEXT);
+        });
     }
 
     /** A new date: "post on today's date instead" is asked again only if that date's month is closed too. */
@@ -106,7 +128,8 @@ class Form extends Component
             return;
         }
 
-        $this->finishSave(__('banking.transfer.saved', ['amount' => $transfer->amount->format()]), 'banking.transfers');
+        $this->finishFromLine(__('banking.transfer.saved', ['amount' => $transfer->amount->format()]), 'banking.transfers',
+            TransferRecorded::SOURCE_TYPE, $transfer->id, $transfer->entry_date, $transfer->amount);
     }
 
     public function render(): View

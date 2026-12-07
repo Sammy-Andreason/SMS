@@ -9,8 +9,8 @@ use App\Platform\Authorization\PermissionRegistry;
 
 // Banking (design 3.10; permissions and grants design 6.1, D33): the bank accounts' details, transfers between the
 // school's money accounts and bank adjustments (F1), bank statements imported with a saved column map (F2), their
-// lines matched to the books after each import and nightly (F3a); the Reconcile screen and reconciliation follow (F3b,
-// F4). Reaches
+// lines matched to the books after each import and nightly (F3a), the Reconcile screen (F3b); reconciliation follows
+// (F4). Reaches
 // the ledger only through Ledger\Contracts and imports no other module. Switched on by its start page (/banking/start)
 // once Books setup is complete and the bank charges and bank interest mappings resolve.
 return [
@@ -41,6 +41,8 @@ return [
         ['route' => 'banking.statements', 'labelKey' => 'banking.nav.statements', 'icon' => 'list', 'permission' => 'banking.statement.import', 'active' => ['banking.statements', 'banking.statements.*']],
         // The transfers and adjustments lists: whoever sees the books (the principal voids there after the day).
         ['route' => 'banking.transfers', 'labelKey' => 'banking.nav.transfers', 'icon' => 'list', 'permission' => 'banking.report.view', 'active' => ['banking.transfers', 'banking.transfers.*', 'banking.adjustments', 'banking.adjustments.*']],
+        // Reconcile (F3b): the banks, then one bank's statement lines beside the books.
+        ['route' => 'banking.reconcile.index', 'labelKey' => 'banking.nav.reconcile', 'icon' => 'list', 'permission' => 'banking.report.view', 'active' => ['banking.reconcile', 'banking.reconcile.*']],
     ],
     'settings' => [
         // D45: a statement line and a ledger line of the same amount are proposed as a match within this many days (F3a).

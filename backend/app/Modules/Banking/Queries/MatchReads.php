@@ -13,6 +13,7 @@ use App\Modules\Ledger\Contracts\MoneyLines;
 use App\Platform\Database\IdChunks;
 use App\Platform\Money\Money;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Query\JoinClause;
 use Illuminate\Support\Facades\DB;
 use LogicException;
@@ -89,12 +90,7 @@ final readonly class MatchReads
      */
     public function unmatchedLines(BankAccount $bank): array
     {
-        $taken = DB::table('bank_matches')->where('bank_account_id', $bank->id)->whereNull('voided_at')
-            ->groupBy('bank_statement_line_id')->select('bank_statement_line_id')->selectRaw('sum(amount)::bigint as taken');
-        $lines = BankStatementLine::query()
-            ->leftJoinSub($taken, 'm', fn (JoinClause $join) => $join->on('m.bank_statement_line_id', '=', 'bank_statement_lines.id'))
-            ->where('bank_statement_lines.bank_account_id', $bank->id)
-            ->whereRaw('bank_statement_lines.money_in_amount + bank_statement_lines.money_out_amount > coalesce(m.taken, 0)')
+        $lines = self::openLines($bank)
             ->orderBy('bank_statement_lines.txn_date')->orderBy('bank_statement_lines.id')
             ->select('bank_statement_lines.*')->selectRaw('coalesce(m.taken, 0)::bigint as taken_chhetrum')
             ->get();
@@ -106,6 +102,38 @@ final readonly class MatchReads
         }
 
         return $open;
+    }
+
+    /**
+     * What the Reconcile list of banks shows of $bank (plan F3b): how many of its statement lines are not yet wholly
+     * taken (as unmatchedLines(), counted in the database), how many proposals wait to be confirmed, and how many
+     * matches are stale (on an entry voided since).
+     *
+     * @return array{unmatched: int, proposed: int, stale: int}
+     */
+    public function counts(BankAccount $bank): array
+    {
+        return [
+            'unmatched' => self::openLines($bank)->count(),
+            'proposed' => BankMatch::query()->where('bank_account_id', $bank->id)->whereNull('voided_at')->where('status', MatchStatus::Proposed->value)->count(),
+            'stale' => count($this->staleMatches($bank)),
+        ];
+    }
+
+    /**
+     * The bank's statement lines not wholly taken by unvoided matches, each with `taken_chhetrum`, in no order.
+     *
+     * @return Builder<BankStatementLine>
+     */
+    private static function openLines(BankAccount $bank): Builder
+    {
+        $taken = DB::table('bank_matches')->where('bank_account_id', $bank->id)->whereNull('voided_at')
+            ->groupBy('bank_statement_line_id')->select('bank_statement_line_id')->selectRaw('sum(amount)::bigint as taken');
+
+        return BankStatementLine::query()
+            ->leftJoinSub($taken, 'm', fn (JoinClause $join) => $join->on('m.bank_statement_line_id', '=', 'bank_statement_lines.id'))
+            ->where('bank_statement_lines.bank_account_id', $bank->id)
+            ->whereRaw('bank_statement_lines.money_in_amount + bank_statement_lines.money_out_amount > coalesce(m.taken, 0)');
     }
 
     /**

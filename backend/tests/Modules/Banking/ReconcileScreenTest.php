@@ -2,13 +2,36 @@
 
 declare(strict_types=1);
 
+use App\Modules\Banking\Actions\RunMatcher;
 use App\Modules\Banking\Actions\SwitchBankingOn;
+use App\Modules\Banking\Livewire\Adjustments\Form as AdjustmentForm;
+use App\Modules\Banking\Livewire\Reconcile\Account;
+use App\Modules\Banking\Livewire\Reconcile\Index;
+use App\Modules\Banking\Livewire\Transfers\Form as TransferForm;
+use App\Modules\Banking\MatchMethod;
+use App\Modules\Banking\MatchStatus;
+use App\Modules\Banking\Models\BankAdjustment;
+use App\Modules\Banking\Models\BankMatch;
+use App\Modules\Banking\Models\BankStatementLine;
+use App\Modules\Banking\Models\MoneyTransfer;
 use App\Modules\Banking\Support\BankLineLinks;
+use App\Modules\Fees\Actions\VoidPayment;
+use App\Modules\Fees\Models\FeePayment;
+use App\Modules\Fees\PaymentMethod;
 use App\Modules\Payables\Actions\SwitchPayablesOn;
+use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Authorization\Role;
+use App\Platform\Identity\Models\User;
 use App\Platform\Settings\Actions\SwitchModule;
+use App\Platform\Tenancy\Models\School;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Queue;
+use Livewire\Component;
+use Livewire\Features\SupportTesting\Testable;
+use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
+use Tests\Support\BankMatches;
+use Tests\Support\BankStatements;
 use Tests\Support\FeePayments;
 use Tests\Support\LedgerChart;
 
@@ -23,6 +46,7 @@ use Tests\Support\LedgerChart;
 
 beforeEach(function (): void {
     Carbon::setTestNow('2026-11-20 10:00:00');
+    Queue::fake();
 });
 
 afterEach(function (): void {
@@ -53,4 +77,302 @@ it('offers record payment for money in and pay bills for money out, only to some
     app(SwitchModule::class)->handle('payables', false);
     ActsInSchool::signedIn($school, $accountant);
     expect(app(BankLineLinks::class)->for('out', $line))->toBe([]);
+});
+
+/**
+ * A school with Pema's fees, Payables and Banking on, the accountant signed in.
+ *
+ * @return array{school: School, accountant: User, pema: string}
+ */
+function reconcileSchool(): array
+{
+    ['school' => $school, 'accountant' => $accountant, 'pema' => $pema] = FeePayments::school();
+    app(SwitchPayablesOn::class)->handle();
+    app(SwitchBankingOn::class)->handle();
+
+    return ['school' => $school, 'accountant' => $accountant, 'pema' => $pema->student_id];
+}
+
+/** A fee receipt for Pema of Nu. $ngultrum into the bank on $on, by mBoB with $ref. */
+function reconcileReceipt(string $pema, int $ngultrum, string $on, string $ref): FeePayment
+{
+    return FeePayments::record([[$pema, $ngultrum]], on: $on, ref: $ref);
+}
+
+/** The id of the bank's journal line of fee payment $payment. */
+function reconcileEntry(FeePayment $payment): string
+{
+    return BankMatches::ledgerLine($payment->id)->id;
+}
+
+/**
+ * The Reconcile screen of the bank 1100 for November 2026.
+ *
+ * @return Testable<Component>
+ */
+function reconcileScreen(): Testable
+{
+    return Livewire::withQueryParams(['from' => '2026-11-01', 'to' => '2026-11-20'])->test(Account::class, ['account' => BankStatements::bank()]);
+}
+
+/**
+ * @param  Testable<covariant Component>  $screen
+ * @return list<string> the ids of the rows of $section of the screen's statement lines
+ */
+function reconcileSection(Testable $screen, string $section): array
+{
+    $sections = $screen->viewData('sections');
+
+    return array_values(array_filter(reconcileColumn(is_array($sections) ? $sections[$section] ?? [] : []), is_string(...)));
+}
+
+/**
+ * @param  Testable<covariant Component>  $screen
+ * @return list<mixed> $column of each row of the screen's $key (`entries`, `voided`)
+ */
+function reconcileRows(Testable $screen, string $key, string $column = 'id'): array
+{
+    return reconcileColumn($screen->viewData($key), $column);
+}
+
+/** @return list<mixed> $column of each row of $rows */
+function reconcileColumn(mixed $rows, string $column = 'id'): array
+{
+    $values = [];
+    foreach (is_array($rows) ? $rows : [] as $row) {
+        $values[] = is_array($row) ? $row[$column] ?? null : null;
+    }
+
+    return $values;
+}
+
+it('shows matched, proposed, unmatched and uncleared lines for the account', function (): void {
+    ['school' => $school, 'pema' => $pema] = reconcileSchool();
+    $matched = reconcileReceipt($pema, 14_000, '2026-11-10', 'MB-1001');
+    $proposed = reconcileReceipt($pema, 2_500, '2026-11-12', 'MB-2002');
+    $uncleared = reconcileReceipt($pema, 900, '2026-11-15', 'MB-3003');
+    $byRef = BankMatches::line(14_000, date: '2026-11-10', reference: 'mb 1001');
+    $byAmount = BankMatches::line(2_500, date: '2026-11-13');
+    $charge = BankMatches::line(0, 150, '2026-11-14', description: 'Service charge');
+    BankMatches::line(700, date: '2026-10-02'); // before the range
+    app(RunMatcher::class)->handle(BankStatements::bank());
+
+    $screen = reconcileScreen()->assertOk();
+    expect(reconcileSection($screen, 'matched'))->toBe([$byRef->id])
+        ->and(reconcileSection($screen, 'proposed'))->toBe([$byAmount->id])
+        ->and(reconcileSection($screen, 'unmatched'))->toBe([$charge->id])
+        ->and(reconcileSection($screen, 'stale'))->toBe([])
+        // The books' side: what is not cleared; the proposed receipt is not cleared until it is confirmed.
+        ->and(reconcileRows($screen, 'entries'))->toBe([reconcileEntry($proposed), reconcileEntry($uncleared)]);
+    $screen->assertSee(BankMatches::ledgerLine($matched->id)->journalNo)
+        ->assertSee(BankMatches::ledgerLine($uncleared->id)->journalNo)
+        ->assertSee(__('banking.reconcile.confirm'))
+        ->assertSee(__('banking.reconcile.not_this'))
+        ->assertSee(__('banking.reconcile.match_now'))
+        ->assertSee('Nu. 900.00')
+        // The receipt's own page, through its source link.
+        ->assertSeeHtml(route('fees.payments.receipt', ['school' => $school, 'payment' => $uncleared->id]))
+        // Create the missing entry on the unmatched charge: Banking's own forms, and Pay bills for money out.
+        ->assertSeeHtml(e(route('banking.adjustments.create', ['school' => $school, 'line' => $charge->id])))
+        ->assertSeeHtml(e(route('banking.transfers.create', ['school' => $school, 'line' => $charge->id])))
+        ->assertSee(__('payables.bank_line.pay_bills'))
+        ->assertDontSee(__('fees.bank_line.record_payment'))
+        ->assertDontSee('Nu. 700.00');
+
+    // The list of banks: one line unmatched, one proposal waiting, none stale, never reconciled.
+    $index = Livewire::test(Index::class)->assertOk()->assertSee(BankStatements::bank()->bank_name)->assertSee(__('banking.reconcile.never'));
+    expect(reconcileRows($index, 'rows', 'unmatched'))->toBe([2])
+        ->and(reconcileRows($index, 'rows', 'proposed'))->toBe([1])
+        ->and(reconcileRows($index, 'rows', 'stale'))->toBe([0]);
+});
+
+it('confirms a proposal and rejects another', function (): void {
+    ['accountant' => $accountant, 'pema' => $pema] = reconcileSchool();
+    $first = reconcileReceipt($pema, 2_500, '2026-11-12', 'MB-2002');
+    $second = reconcileReceipt($pema, 1_200, '2026-11-12', 'MB-2003');
+    $lineA = BankMatches::line(2_500, date: '2026-11-13');
+    $lineB = BankMatches::line(1_200, date: '2026-11-14');
+
+    // Match now runs the matcher: two proposals.
+    $screen = reconcileScreen()->call('matchNow')->assertSee(__('banking.reconcile.matched_now', ['confirmed' => 0, 'proposed' => 2]));
+    $screen->assertHasNoErrors();
+    expect(reconcileSection($screen, 'proposed'))->toBe([$lineA->id, $lineB->id]);
+    $a = BankMatch::query()->where('bank_statement_line_id', $lineA->id)->sole();
+    $b = BankMatch::query()->where('bank_statement_line_id', $lineB->id)->sole();
+
+    $screen->call('confirm', $a->id)->assertHasNoErrors();
+    expect($a->refresh()->status)->toBe(MatchStatus::Confirmed)
+        ->and($a->confirmed_by_user_id)->toBe($accountant->id);
+
+    // Not this asks a reason.
+    $screen->call('askVoidOf', $b->id)->assertSet('asking', 'void')->call('void')->assertHasErrors(['reason']);
+    expect($b->refresh()->voided_at)->toBeNull();
+    $screen->set('reason', 'Not the same deposit')->call('void')->assertSet('asking', '')->assertHasNoErrors();
+    expect($b->refresh()->voided_at)->not->toBeNull()
+        ->and($b->void_reason)->toBe('Not the same deposit');
+
+    expect(reconcileSection($screen, 'matched'))->toBe([$lineA->id])
+        ->and(reconcileSection($screen, 'unmatched'))->toBe([$lineB->id])
+        ->and(reconcileRows($screen, 'entries'))->toBe([reconcileEntry($second)])
+        ->and(reconcileEntry($first))->not->toBe(reconcileEntry($second));
+});
+
+it('matches one deposit to three receipts by hand', function (): void {
+    ['pema' => $pema] = reconcileSchool();
+    $receipts = [
+        reconcileReceipt($pema, 5_000, '2026-11-02', 'MB-1'),
+        reconcileReceipt($pema, 4_000, '2026-11-03', 'MB-2'),
+        reconcileReceipt($pema, 3_000, '2026-11-04', 'MB-3'),
+    ];
+    $deposit = BankMatches::line(12_000, date: '2026-11-16', description: 'Cash deposit');
+    $entries = array_map(reconcileEntry(...), $receipts);
+
+    $screen = reconcileScreen()->set("statementPicks.{$deposit->id}", true);
+    foreach ($entries as $entry) {
+        $screen->set("entryPicks.{$entry}", true);
+    }
+    expect($screen->viewData('picked'))->toMatchArray(['statement' => 'Nu. 12,000.00', 'entries' => 'Nu. 12,000.00', 'agree' => true]);
+    $screen->call('match')->assertSet('statementPicks', [])->assertSet('entryPicks', [])->assertHasNoErrors();
+
+    $made = BankMatch::query()->where('bank_statement_line_id', $deposit->id)->orderBy('amount')->get();
+    expect($made->map(fn (BankMatch $match): string => $match->amount->formatPlain())->all())->toBe(['3000.00', '4000.00', '5000.00'])
+        ->and($made->every(fn (BankMatch $match): bool => $match->method === MatchMethod::Manual && $match->status === MatchStatus::Confirmed))->toBeTrue()
+        ->and(reconcileSection($screen, 'matched'))->toBe([$deposit->id])
+        ->and($screen->viewData('entries'))->toBe([]);
+});
+
+it('match is refused when the picked totals differ', function (): void {
+    ['pema' => $pema] = reconcileSchool();
+    $five = reconcileEntry(reconcileReceipt($pema, 5_000, '2026-11-02', 'MB-1'));
+    $four = reconcileEntry(reconcileReceipt($pema, 4_000, '2026-11-03', 'MB-2'));
+    $deposit = BankMatches::line(12_000, date: '2026-11-16');
+
+    $screen = reconcileScreen()->set("statementPicks.{$deposit->id}", true)->set("entryPicks.{$five}", true)->set("entryPicks.{$four}", true);
+    expect($screen->viewData('picked'))->toMatchArray(['difference' => 'Nu. 3,000.00', 'agree' => false]);
+    $screen->call('match')->assertHasErrors(['formError' => __('banking.reconcile.totals_differ')]);
+    expect(BankMatch::query()->count())->toBe(0);
+
+    // A part amount is for one entry only.
+    $screen->set('part', '5000')->call('match')->assertHasErrors(['part' => __('banking.reconcile.part_one_entry')]);
+    expect(BankMatch::query()->count())->toBe(0);
+
+    // One entry and a part typed: that much of the line is matched, the rest stays unmatched.
+    $screen->set("entryPicks.{$four}", false)->call('match')->assertHasNoErrors();
+    expect(BankMatch::query()->sole()->amount->formatPlain())->toBe('5000.00')
+        ->and(reconcileSection($screen, 'unmatched'))->toBe([$deposit->id]);
+    $screen->assertSee('Nu. 7,000.00');
+
+    // Two statement lines at once are refused: one line is matched at a time.
+    $other = BankMatches::line(4_000, date: '2026-11-17');
+    reconcileScreen()->set("statementPicks.{$deposit->id}", true)->set("statementPicks.{$other->id}", true)->set("entryPicks.{$four}", true)
+        ->call('match')->assertHasErrors(['formError' => __('banking.reconcile.one_line')]);
+    expect(BankMatch::query()->count())->toBe(1);
+});
+
+it('a bank charge found on the statement is created and matched from the line', function (): void {
+    ['school' => $school] = reconcileSchool();
+    $bank = BankStatements::bank();
+    $charge = BankMatches::line(0, 150, '2026-11-14', description: 'Service charge');
+
+    $form = Livewire::withQueryParams(['line' => $charge->id])->test(AdjustmentForm::class)
+        ->assertSet('bank', $bank->ledger_account_id)
+        ->assertSet('amount', '150.00')
+        ->assertSet('date', '2026-11-14')
+        ->assertSet('direction', 'money_out')
+        ->assertSet('description', 'Service charge');
+    expect(BankAdjustment::query()->count())->toBe(0);
+
+    $form->call('save')->assertRedirect(route('banking.reconcile', ['school' => $school, 'account' => $bank]));
+    $form->assertHasNoErrors();
+    $adjustment = BankAdjustment::query()->sole();
+    $match = BankMatch::query()->sole();
+    expect($match->bank_statement_line_id)->toBe($charge->id)
+        ->and($match->journal_line_id)->toBe(BankMatches::ledgerLine($adjustment->id)->id)
+        ->and($match->amount->formatPlain())->toBe('150.00')
+        ->and($match->method)->toBe(MatchMethod::Manual)
+        ->and($match->status)->toBe(MatchStatus::Confirmed)
+        ->and(session('status'))->toBe(__('banking.reconcile.created_matched', ['amount' => 'Nu. 150.00']));
+
+    // Cash banked, found on the statement: a transfer into the bank, the clerk choosing where it came from.
+    $deposit = BankMatches::line(3_000, date: '2026-11-15', reference: 'DEP-9', description: 'Cash deposit');
+    Livewire::withQueryParams(['line' => $deposit->id])->test(TransferForm::class)
+        ->assertSet('to', $bank->ledger_account_id)->assertSet('from', '')
+        ->assertSet('amount', '3000.00')->assertSet('date', '2026-11-15')->assertSet('reference', 'DEP-9')
+        ->set('from', LedgerChart::account('1010')->id)
+        ->call('save')->assertRedirect(route('banking.reconcile', ['school' => $school, 'account' => $bank]));
+    $transfer = MoneyTransfer::query()->sole();
+    expect(BankMatch::query()->where('bank_statement_line_id', $deposit->id)->sole()->journal_line_id)->toBe(BankMatches::ledgerLine($transfer->id)->id);
+});
+
+it('a form opened from a line the viewer may not match, or that is matched already, is a plain form', function (): void {
+    reconcileSchool();
+    $line = BankMatches::line(0, 150, '2026-11-14', description: 'Service charge');
+    Livewire::withQueryParams(['line' => $line->id])->test(AdjustmentForm::class)->call('save')->assertHasNoErrors();
+    expect(BankMatch::query()->count())->toBe(1);
+
+    // The line is matched now: the next form opened from it takes nothing from it and matches nothing.
+    Livewire::withQueryParams(['line' => $line->id])->test(AdjustmentForm::class)
+        ->assertSet('line', '')->assertSet('amount', '')->assertSet('date', '2026-11-20');
+    Livewire::withQueryParams(['line' => 'not an id'])->test(TransferForm::class)->assertSet('line', '')->assertSet('amount', '');
+});
+
+it('a bounced cheque is matched on the screen to the voided receipt and its reversal', function (): void {
+    ['pema' => $pema] = reconcileSchool();
+    $payment = FeePayments::record([[$pema, 14_000]], on: '2026-11-12', method: PaymentMethod::Cheque, ref: 'CHQ 552211');
+    $deposit = BankMatches::line(14_000, date: '2026-11-13', reference: 'CHQ-552211');
+    $bounce = BankMatches::line(0, 14_000, date: '2026-11-18', reference: 'RETURNED CHQ');
+    reconcileScreen()->call('matchNow');
+    app(VoidPayment::class)->handle($payment, 'The cheque bounced');
+    $reversal = BankMatches::ledgerLine($payment->id, 'voided')->id;
+
+    // The deposit's match now points to a voided entry; the voided receipt and its reversal are listed apart.
+    $screen = reconcileScreen()->assertSee(__('banking.reconcile.voided_entries'));
+    expect(reconcileSection($screen, 'stale'))->toBe([$deposit->id])
+        ->and(reconcileSection($screen, 'unmatched'))->toBe([$bounce->id])
+        ->and($screen->viewData('entries'))->toBe([])
+        ->and(reconcileRows($screen, 'voided'))->toBe([BankMatches::ledgerLine($payment->id)->id, $reversal])
+        ->and(reconcileRows($screen, 'voided', 'pickable'))->toBe([false, true]);
+
+    // The bounce to the reversal: both clear, nothing stale, nothing left.
+    $screen->set("statementPicks.{$bounce->id}", true)->set("entryPicks.{$reversal}", true)->call('match')->assertHasNoErrors();
+    expect(reconcileSection($screen, 'matched'))->toBe([$deposit->id, $bounce->id])
+        ->and(reconcileSection($screen, 'stale'))->toBe([])
+        ->and($screen->viewData('voided'))->toBe([]);
+});
+
+it('support can see the screen but not match', function (): void {
+    ['school' => $school, 'pema' => $pema] = reconcileSchool();
+    $entry = reconcileEntry(reconcileReceipt($pema, 2_500, '2026-11-12', 'MB-2002'));
+    $line = BankMatches::line(2_500, date: '2026-11-13');
+    app(RunMatcher::class)->handle(BankStatements::bank());
+    $proposal = BankMatch::query()->sole();
+    $other = BankMatches::line(800, date: '2026-11-14');
+    $events = AuditEvent::query()->where('action', 'like', 'banking.%')->count();
+
+    $support = ActsInSchool::asSupport($school);
+    $bank = BankStatements::bank();
+    http()->actingAs($support)->get(route('banking.reconcile.index', ['school' => $school]))->assertOk();
+    http()->actingAs($support)->get(route('banking.reconcile', ['school' => $school, 'account' => $bank]))->assertOk();
+    ActsInSchool::asSupport($school, $support);
+
+    $screen = reconcileScreen()->assertOk()
+        ->assertSee($bank->bank_name)
+        ->assertDontSee(__('banking.reconcile.match_now'))
+        ->assertDontSee(__('banking.reconcile.confirm'))
+        ->assertDontSee(__('banking.reconcile.not_this'))
+        ->assertDontSee(__('banking.reconcile.create_charge'))
+        ->assertDontSeeHtml('wire:model.live="statementPicks');
+    expect(reconcileSection($screen, 'proposed'))->toBe([$line->id]);
+
+    $screen->call('confirm', $proposal->id)->assertForbidden();
+    reconcileScreen()->call('askVoidOf', $proposal->id)->assertForbidden();
+    reconcileScreen()->call('matchNow')->assertForbidden();
+    reconcileScreen()->set("statementPicks.{$other->id}", true)->set("entryPicks.{$entry}", true)->set('part', '800')->call('match')->assertForbidden();
+
+    expect($proposal->refresh()->status)->toBe(MatchStatus::Proposed)
+        ->and($proposal->voided_at)->toBeNull()
+        ->and(BankMatch::query()->count())->toBe(1)
+        // Support's visit is audited as such; nothing of Banking's is.
+        ->and(AuditEvent::query()->where('action', 'like', 'banking.%')->count())->toBe($events)
+        ->and(BankStatementLine::query()->count())->toBe(2);
 });

@@ -7,10 +7,14 @@ namespace App\Modules\Banking\Livewire\Adjustments;
 use App\Modules\Banking\Actions\RecordBankAdjustment;
 use App\Modules\Banking\AdjustmentDirection;
 use App\Modules\Banking\BankingPermission;
+use App\Modules\Banking\Livewire\Concerns\CreatesFromBankLine;
 use App\Modules\Banking\Models\BankAdjustment;
+use App\Modules\Banking\Models\BankStatementLine;
+use App\Modules\Banking\Posting\BankAdjustmentRecorded;
 use App\Modules\Banking\Support\BankingAccounts;
 use App\Platform\Http\FieldError;
 use App\Platform\Http\FieldInput;
+use App\Platform\Money\Money;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
 use App\Platform\Ui\Forms\HandlesFieldErrors;
@@ -32,11 +36,15 @@ use Livewire\Component;
  * today's date instead" is offered (design 5.4; F1 fix round 1), forgotten when the date changes. The form's id is made
  * when it opens (design 5.3).
  * banking.transfer.create: the accountant's.
+ *
+ * Opened from a statement line by the Reconcile screen (`line`, plan F3b, Concerns\CreatesFromBankLine): the bank, the
+ * day, the direction, what is left of the line and what it says fill the form; after Save the adjustment is matched to
+ * the line and the Reconcile screen opens again.
  */
 #[Layout('ui::layouts.school')]
 class Form extends Component
 {
-    use HandlesFieldErrors, OffersPostOnToday, RequiresPermission;
+    use CreatesFromBankLine, HandlesFieldErrors, OffersPostOnToday, RequiresPermission;
 
     /** Action fields shown under another name here. */
     private const array FIELDS = ['bank_account' => 'bank', 'adjusted_on' => 'date', 'counter_account' => 'counter'];
@@ -73,6 +81,13 @@ class Form extends Component
         if ($this->bank === '') {
             $this->bank = (string) array_key_first($this->banks());
         }
+        $this->fillFromLine(function (BankStatementLine $line, Money $left, string $bank): void {
+            $this->bank = $bank;
+            $this->date = $line->txn_date->toDateString();
+            $this->direction = ($line->money_in_amount->isPositive() ? AdjustmentDirection::MoneyIn : AdjustmentDirection::MoneyOut)->value;
+            $this->amount = $left->formatPlain();
+            $this->description = mb_substr($line->description, 0, FieldInput::MAX_LONG_TEXT);
+        });
     }
 
     /** A new date: "post on today's date instead" is asked again only if that date's month is closed too. */
@@ -108,7 +123,8 @@ class Form extends Component
             return;
         }
 
-        $this->finishSave(__('banking.adjustment.saved', ['amount' => $adjustment->amount->format()]), 'banking.adjustments');
+        $this->finishFromLine(__('banking.adjustment.saved', ['amount' => $adjustment->amount->format()]), 'banking.adjustments',
+            BankAdjustmentRecorded::SOURCE_TYPE, $adjustment->id, $adjustment->entry_date, $adjustment->amount);
     }
 
     /** @var array<string, string>|null the banks offered, read once a request */

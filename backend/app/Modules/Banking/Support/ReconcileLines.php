@@ -1,0 +1,285 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Banking\Support;
+
+use App\Modules\Banking\BankingPermission;
+use App\Modules\Banking\MatchStatus;
+use App\Modules\Banking\Models\BankAccount;
+use App\Modules\Banking\Models\BankMatch;
+use App\Modules\Banking\Models\BankStatementLine;
+use App\Modules\Banking\Queries\MatchReads;
+use App\Modules\Ledger\Contracts\MoneyLine;
+use App\Modules\Ledger\Contracts\MoneyLines;
+use App\Modules\Ledger\Contracts\Side;
+use App\Platform\Authorization\AccessContext;
+use App\Platform\Database\IdChunks;
+use App\Platform\Money\Money;
+use App\Platform\Reporting\ReportDates;
+use App\Platform\Tenancy\CurrentSchool;
+use App\Platform\Ui\RouteAccess;
+use App\Platform\Ui\SourceLinks;
+use Carbon\CarbonImmutable;
+use Illuminate\Support\Str;
+
+/**
+ * What the Reconcile screen and the forms it opens read (design 3.10, 7.2; plan F3b, M3, M4), so no Banking screen
+ * reaches the Ledger's contracts itself: a bank's statement lines of a date range in four groups (matched, proposed,
+ * matched to a voided entry, unmatched) with what each is matched to; the books' entries on the bank not yet cleared,
+ * and apart the voided ones in the range not cleared by their pair (a bounced cheque is matched to those by hand); what
+ * is left of the lines and entries picked; and, for a form opened from a line, the line if it may still be matched and
+ * the new document's entry on the bank.
+ *
+ * Two different amounts (MatchReads): an entry is cleared by confirmed matches only, but what it can still be matched
+ * for is its amount less every unvoided match (proposals too), as MatchByHand counts it; the screen offers the second.
+ *
+ * @phpstan-type MatchRow array{id: string, entry: string, amount: string, proposed: bool, stale: bool, link: array{url: string, label: string}|null}
+ * @phpstan-type LineRow array{id: string, date: string, description: string, reference: string, in: string, out: string, remaining: string, matches: list<MatchRow>, creates: list<array{url: string, label: string}>}
+ * @phpstan-type EntryRow array{id: string, date: string, journal: string, description: string, in: string, out: string, uncleared: string, available: string, pickable: bool, link: array{url: string, label: string}|null}
+ */
+final readonly class ReconcileLines
+{
+    public function __construct(
+        private MatchReads $reads,
+        private MoneyLines $moneyLines,
+        private SourceLinks $sourceLinks,
+        private BankLineLinks $bankLineLinks,
+        private RouteAccess $routes,
+        private CurrentSchool $current,
+    ) {}
+
+    /**
+     * $bank's statement lines dated $from to $to, earliest first, grouped: matched (wholly, by confirmed matches),
+     * proposed (a proposal waits on it), stale (matched to an entry voided since: M3, it stays out of matching until
+     * that match is voided) and unmatched (something is left of it). An unmatched line carries the forms that create
+     * its missing entry when $mayReconcile: Banking's bank charge or interest and transfer (matched after their Save),
+     * and the other modules' (BankLineLinks).
+     *
+     * @return array{matched: list<LineRow>, proposed: list<LineRow>, stale: list<LineRow>, unmatched: list<LineRow>}
+     */
+    public function statementLines(BankAccount $bank, CarbonImmutable $from, CarbonImmutable $to, bool $mayReconcile): array
+    {
+        $lines = BankStatementLine::query()->where('bank_account_id', $bank->id)
+            ->whereBetween('txn_date', [$from->toDateString(), $to->toDateString()])
+            ->orderBy('txn_date')->orderBy('line_no')->orderBy('id')->get()->values()->all();
+        $matches = [];
+        foreach (IdChunks::of(array_values(array_map(fn (BankStatementLine $line): string => $line->id, $lines))) as $chunk) {
+            foreach (BankMatch::query()->whereIn('bank_statement_line_id', $chunk)->whereNull('voided_at')->orderBy('created_at')->orderBy('id')->get() as $match) {
+                $matches[$match->bank_statement_line_id][] = $match;
+            }
+        }
+        $stale = [];
+        foreach ($this->reads->staleMatches($bank) as $match) {
+            $stale[$match->id] = true;
+        }
+        $entries = $this->moneyLines->byIds(array_values(array_unique(array_map(fn (BankMatch $match): string => $match->journal_line_id, array_merge([], ...array_values($matches))))));
+
+        $groups = ['matched' => [], 'proposed' => [], 'stale' => [], 'unmatched' => []];
+        foreach ($lines as $line) {
+            $on = $matches[$line->id] ?? [];
+            $remaining = $line->amount()->minusAllowingNegative(Money::sum(array_map(fn (BankMatch $match): Money => $match->amount, $on)));
+            $group = match (true) {
+                array_any($on, fn (BankMatch $match): bool => isset($stale[$match->id])) => 'stale',
+                array_any($on, fn (BankMatch $match): bool => $match->status === MatchStatus::Proposed) => 'proposed',
+                $remaining->isPositive() => 'unmatched',
+                default => 'matched',
+            };
+            $groups[$group][] = [
+                'id' => $line->id,
+                'date' => ReportDates::dayText($line->txn_date),
+                'description' => $line->description,
+                'reference' => $line->reference ?? '',
+                'in' => $line->money_in_amount->isZero() ? '' : $line->money_in_amount->format(),
+                'out' => $line->money_out_amount->isZero() ? '' : $line->money_out_amount->format(),
+                'remaining' => $remaining->format(),
+                'matches' => array_map(fn (BankMatch $match): array => $this->matchRow($match, $entries[$match->journal_line_id] ?? null, isset($stale[$match->id])), $on),
+                'creates' => $group === 'unmatched' && $mayReconcile ? $this->creates($bank, $line, $remaining) : [],
+            ];
+        }
+
+        return $groups;
+    }
+
+    /**
+     * The books' side for $bank: every entry dated up to $to not wholly cleared (`voided` false), and apart the voided
+     * entries dated $from to $to that their pair does not clear (`voided` true: a bounced cheque's deposit and bounce
+     * are matched to those), each with what it can still be matched for.
+     *
+     * @return array{entries: list<EntryRow>, voided: list<EntryRow>}
+     */
+    public function entries(BankAccount $bank, CarbonImmutable $from, CarbonImmutable $to): array
+    {
+        $open = [];
+        foreach ($this->reads->unclearedLines($bank, $to) as ['line' => $line, 'uncleared' => $uncleared]) {
+            $open[] = [$line, $uncleared];
+        }
+        $cancelled = array_values(array_filter($this->moneyLines->on($bank->ledger_account_id, $from, $to), fn (MoneyLine $line): bool => $line->cancelled && ! $line->opening));
+        $cleared = $this->reads->clearedAmount(array_map(fn (MoneyLine $line): string => $line->id, $cancelled));
+        $voided = [];
+        foreach ($cancelled as $line) {
+            $uncleared = $line->amount->minusAllowingNegative($cleared[$line->id] ?? Money::zero());
+            if ($uncleared->isPositive()) {
+                $voided[] = [$line, $uncleared];
+            }
+        }
+
+        $taken = $this->reads->takenAmount(array_map(fn (array $pair): string => $pair[0]->id, [...$open, ...$voided]));
+
+        return [
+            'entries' => array_map(fn (array $pair): array => $this->entryRow($pair[0], $pair[1], $taken), $open),
+            'voided' => array_map(fn (array $pair): array => $this->entryRow($pair[0], $pair[1], $taken), $voided),
+        ];
+    }
+
+    /**
+     * An entry as the screen lists it: what it can still be matched for is its amount less $taken of it.
+     *
+     * @param  array<string, Money>  $taken
+     * @return EntryRow
+     */
+    private function entryRow(MoneyLine $line, Money $uncleared, array $taken): array
+    {
+        $available = $line->amount->minusAllowingNegative($taken[$line->id] ?? Money::zero());
+
+        return [
+            'id' => $line->id,
+            'date' => ReportDates::dayText($line->entryDate),
+            'journal' => $line->journalNo,
+            'description' => $line->description,
+            'in' => $line->side === Side::Debit ? $line->amount->format() : '',
+            'out' => $line->side === Side::Credit ? $line->amount->format() : '',
+            'uncleared' => $uncleared->format(),
+            'available' => $available->isPositive() ? $available->format() : Money::zero()->format(),
+            'pickable' => $available->isPositive(),
+            'link' => $this->sourceLinks->for($line->sourceType, $line->sourceId),
+        ];
+    }
+
+    /**
+     * What each of $lineIds that is a statement line of $bank has left to match, by id; any other id is left out.
+     *
+     * @param  list<string>  $lineIds
+     * @return array<string, Money>
+     */
+    public function linesLeft(BankAccount $bank, array $lineIds): array
+    {
+        $lines = BankStatementLine::query()->where('bank_account_id', $bank->id)->whereKey(array_values(array_filter($lineIds, Str::isUuid(...))))->get()->values()->all();
+        $taken = $this->reads->matchedAmount(array_values(array_map(fn (BankStatementLine $line): string => $line->id, $lines)));
+        $left = [];
+        foreach ($lines as $line) {
+            $left[$line->id] = $line->amount()->minusAllowingNegative($taken[$line->id] ?? Money::zero());
+        }
+
+        return $left;
+    }
+
+    /**
+     * What each of $entryIds that is an entry on $bank's ledger account (not the opening balance) can still be matched
+     * for, by id; any other id is left out.
+     *
+     * @param  list<string>  $entryIds
+     * @return array<string, Money>
+     */
+    public function entriesLeft(BankAccount $bank, array $entryIds): array
+    {
+        $entries = array_filter($this->moneyLines->byIds($entryIds), fn (MoneyLine $line): bool => $line->accountId === $bank->ledger_account_id && ! $line->opening);
+        $taken = $this->reads->takenAmount(array_keys($entries));
+        $left = [];
+        foreach ($entries as $id => $entry) {
+            $left[$id] = $entry->amount->minusAllowingNegative($taken[$id] ?? Money::zero());
+        }
+
+        return $left;
+    }
+
+    /**
+     * The statement line $id that a form opened from it ("Create the missing entry") may fill itself from and match
+     * after its Save: a line of a live bank of the school with something left and no stale match, for a signed-in user
+     * who may reconcile; null otherwise. With what is left of it and its bank's ledger account id.
+     *
+     * @param  array<string, string>  $liveBanks  ledger account id => name (BankingAccounts::banks())
+     * @return array{line: BankStatementLine, left: Money, bank: string}|null
+     */
+    public function openLine(string $id, array $liveBanks): ?array
+    {
+        if (! Str::isUuid($id) || AccessContext::current()?->can(BankingPermission::RECONCILE) !== true) {
+            return null;
+        }
+        $line = BankStatementLine::query()->with('bankAccount')->find($id);
+        $bank = $line?->bankAccount;
+        if ($line === null || $bank === null || ! array_key_exists($bank->ledger_account_id, $liveBanks) || $this->reads->staleLines([$line->id]) !== []) {
+            return null;
+        }
+        $left = $this->linesLeft($bank, [$line->id])[$line->id] ?? Money::zero();
+
+        return $left->isPositive() ? ['line' => $line, 'left' => $left, 'bank' => $bank->ledger_account_id] : null;
+    }
+
+    /**
+     * The entry on $line's bank of the document $sourceType $sourceId just recorded with entry date $entryDate, on the
+     * line's side: its id, the share of it to match to the line (the smaller of what is left of each), and whether a
+     * match of the two already stands (a double submit). Null when the document has no such entry (the clerk chose
+     * other accounts, or the other direction).
+     *
+     * @return array{id: string, share: Money, standing: bool}|null
+     */
+    public function newEntry(BankStatementLine $line, string $sourceType, string $sourceId, CarbonImmutable $entryDate): ?array
+    {
+        $bank = $line->bankAccount()->firstOrFail();
+        $found = array_values(array_filter(
+            $this->moneyLines->on($bank->ledger_account_id, $entryDate, $entryDate),
+            fn (MoneyLine $entry): bool => $entry->sourceType === $sourceType && $entry->sourceId === $sourceId && ! $entry->cancelled && $entry->side->value === $line->side(),
+        ));
+        if (count($found) !== 1) {
+            return null;
+        }
+        $entry = $found[0];
+        $lineLeft = $this->linesLeft($bank, [$line->id])[$line->id] ?? Money::zero();
+        $entryLeft = $this->entriesLeft($bank, [$entry->id])[$entry->id] ?? Money::zero();
+
+        return ['id' => $entry->id, 'share' => $lineLeft->compare($entryLeft) < 0 ? $lineLeft : $entryLeft, 'standing' => $this->reads->standing($line->id, $entry->id)];
+    }
+
+    /**
+     * A match as the screen lists it under its line: the entry (journal number, day, what it says), the amount, whether
+     * it is a proposal or stale, and the entry's source link.
+     *
+     * @return MatchRow
+     */
+    private function matchRow(BankMatch $match, ?MoneyLine $entry, bool $stale): array
+    {
+        return [
+            'id' => $match->id,
+            'entry' => $entry === null ? '' : $entry->journalNo.' · '.ReportDates::dayText($entry->entryDate).' · '.$entry->description,
+            'amount' => $match->amount->format(),
+            'proposed' => $match->status === MatchStatus::Proposed,
+            'stale' => $stale,
+            'link' => $entry === null ? null : $this->sourceLinks->for($entry->sourceType, $entry->sourceId),
+        ];
+    }
+
+    /**
+     * The forms that create $line's missing entry: Banking's bank charge or interest and transfer, each when the viewer
+     * may open it, then the other modules' for the line's direction (BankLineLinks), all filled from what is left of it.
+     *
+     * @return list<array{url: string, label: string}>
+     */
+    private function creates(BankAccount $bank, BankStatementLine $line, Money $left): array
+    {
+        $school = $this->current->require();
+        $links = [];
+        foreach (['banking.adjustments.create' => 'banking.reconcile.create_charge', 'banking.transfers.create' => 'banking.reconcile.create_transfer'] as $route => $label) {
+            if ($this->routes->mayOpen($route)) {
+                $links[] = ['url' => route($route, ['school' => $school, 'line' => $line->id]), 'label' => (string) __($label)];
+            }
+        }
+
+        return [...$links, ...$this->bankLineLinks->for($line->money_in_amount->isPositive() ? 'in' : 'out', [
+            'amount' => $left->formatPlain(),
+            'date' => $line->txn_date->toDateString(),
+            'reference' => $line->reference,
+            'account' => $bank->ledger_account_id,
+        ])];
+    }
+}

@@ -1,0 +1,104 @@
+{{--
+    One bank's Reconcile screen (Reconcile\Account): the date range (`from`, `to`), Match now, and two lists side by
+    side. Left, $sections of statement lines (matched, collapsed; proposed with Confirm and Not this; matched to a voided
+    entry with Void match; unmatched with a tick and "Create the missing entry" links, `creates`). Right, $entries not
+    yet cleared and $voided entries not cleared by their pair, each with its source link and a tick when something is
+    left of it. Under them the picked totals ($picked), a part amount and Match. Ticks and buttons only when
+    $mayReconcile. The kit's void dialog asks the reason for Not this and Void match ($voidConfirm).
+--}}
+<div class="flex flex-col gap-5">
+    <x-ui::page-header :eyebrow="__('banking.eyebrow')" :title="$bankName" :subtitle="__('banking.reconcile.intro')">
+        <x-slot:actions>
+            @if ($mayReconcile)
+                <button type="button" class="ui-btn" wire:click="matchNow">{{ __('banking.reconcile.match_now') }}</button>
+            @endif
+            <a href="{{ $backUrl }}" class="ui-btn">{{ __('banking.reconcile.back') }}</a>
+        </x-slot:actions>
+    </x-ui::page-header>
+
+    <x-ui::flash />
+
+    <div class="flex flex-wrap items-end gap-4">
+        <x-ui::field.date name="from" :label="__('banking.reconcile.from')" modifier=".live" />
+        <x-ui::field.date name="to" :label="__('banking.reconcile.to')" modifier=".live" />
+    </div>
+
+    @error('formError')
+        <p class="ui-note ui-note-bad m-0" role="alert">{{ $message }}</p>
+    @enderror
+
+    <div class="grid gap-5 lg:grid-cols-2">
+        <section class="flex flex-col gap-4" aria-labelledby="reconcile-statement">
+            <h2 id="reconcile-statement" class="m-0 text-lg">{{ __('banking.reconcile.statement') }}</h2>
+
+            @foreach (['unmatched' => __('banking.reconcile.section.unmatched'), 'proposed' => __('banking.reconcile.section.proposed'), 'stale' => __('banking.reconcile.section.stale'), 'matched' => __('banking.reconcile.section.matched')] as $section => $heading)
+                @php($rows = $sections[$section])
+                @if ($rows !== [])
+                    <div class="flex flex-col gap-2">
+                        <h3 class="m-0 text-base">{{ $heading }} ({{ count($rows) }})</h3>
+                        @foreach ($rows as $row)
+                            <div wire:key="line-{{ $row['id'] }}" class="ui-panel flex flex-col gap-2 p-3">
+                                @if ($section === 'matched')
+                                    <details>
+                                        <summary class="cursor-pointer">
+                                            @include('banking::livewire.reconcile.line', ['row' => $row])
+                                        </summary>
+                                        @include('banking::livewire.reconcile.matches', ['row' => $row, 'mayReconcile' => $mayReconcile])
+                                    </details>
+                                @else
+                                    <div class="flex items-start gap-3">
+                                        @if ($section === 'unmatched' && $mayReconcile)
+                                            <input type="checkbox" class="mt-1 size-4 accent-accent" aria-label="{{ __('banking.reconcile.pick_line', ['date' => $row['date'], 'description' => $row['description']]) }}" wire:model.live="statementPicks.{{ $row['id'] }}">
+                                        @endif
+                                        <div class="flex-1">@include('banking::livewire.reconcile.line', ['row' => $row])</div>
+                                    </div>
+                                    @if ($section === 'unmatched' && $row['matches'] !== [])
+                                        <p class="m-0 text-muted">{{ __('banking.reconcile.left', ['amount' => $row['remaining']]) }}</p>
+                                    @endif
+                                    @include('banking::livewire.reconcile.matches', ['row' => $row, 'mayReconcile' => $mayReconcile])
+                                    @if ($row['creates'] !== [])
+                                        <div class="flex flex-wrap items-center gap-2">
+                                            <span class="text-muted">{{ __('banking.reconcile.create_missing') }}</span>
+                                            @foreach ($row['creates'] as $create)
+                                                <a href="{{ $create['url'] }}" class="ui-btn ui-btn-sm">{{ $create['label'] }}</a>
+                                            @endforeach
+                                        </div>
+                                    @endif
+                                @endif
+                            </div>
+                        @endforeach
+                    </div>
+                @endif
+            @endforeach
+
+            @if (array_merge(...array_values($sections)) === [])
+                <x-ui::empty-state :title="__('banking.reconcile.no_lines')" />
+            @endif
+        </section>
+
+        <section class="flex flex-col gap-4" aria-labelledby="reconcile-books">
+            <h2 id="reconcile-books" class="m-0 text-lg">{{ __('banking.reconcile.books') }}</h2>
+            @include('banking::livewire.reconcile.entries', ['rows' => $entries, 'mayReconcile' => $mayReconcile, 'empty' => __('banking.reconcile.no_entries')])
+
+            @if ($voided !== [])
+                <h3 class="m-0 text-base">{{ __('banking.reconcile.voided_entries') }}</h3>
+                <p class="m-0 text-muted">{{ __('banking.reconcile.voided_entries_hint') }}</p>
+                @include('banking::livewire.reconcile.entries', ['rows' => $voided, 'mayReconcile' => $mayReconcile, 'empty' => ''])
+            @endif
+        </section>
+    </div>
+
+    @if ($mayReconcile)
+        <div class="ui-panel sticky bottom-0 flex flex-wrap items-end gap-4 p-3" aria-live="polite">
+            <dl class="m-0 grid grid-cols-[max-content_max-content] gap-x-3 gap-y-1">
+                <dt class="text-muted">{{ __('banking.reconcile.picked_statement') }}</dt><dd class="m-0 text-right tabular-nums">{{ $picked['statement'] }}</dd>
+                <dt class="text-muted">{{ __('banking.reconcile.picked_entries') }}</dt><dd class="m-0 text-right tabular-nums">{{ $picked['entries'] }}</dd>
+                <dt class="text-muted">{{ __('banking.reconcile.difference') }}</dt><dd class="m-0 text-right tabular-nums">{{ $picked['difference'] }}</dd>
+            </dl>
+            <x-ui::field.money name="part" :label="__('banking.reconcile.part')" :hint="__('banking.reconcile.part_hint')" modifier=".live.blur" />
+            <button type="button" class="ui-btn ui-btn-primary" wire:click="match" @disabled(! $picked['agree'] && trim($part) === '')>{{ __('banking.reconcile.match') }}</button>
+        </div>
+    @endif
+
+    <x-ui::void-dialog :asking="$asking" :message="$voidConfirm" :label="__('banking.reconcile.undo')" />
+</div>
