@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Banking\Actions\EnsureBankAccounts;
 use App\Modules\Banking\Actions\MatchByHand;
 use App\Modules\Banking\Models\BankMatch;
+use App\Modules\Banking\Models\BankStatementLine;
 use App\Platform\Money\Money;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
@@ -55,5 +56,54 @@ it('two people matching the same line at once match it once', function (): void 
             ->and($refused)->toBe('amount|banking.match.over_line')
             ->and(BankMatch::query()->count())->toBe(1)
             ->and(BankMatch::query()->sole()->journal_line_id)->toBe($first);
+    });
+});
+
+/**
+ * The holder's raw match of the whole of $c['journal_line'] to $c['line'], written past the Actions: it takes no lock
+ * itself, so only the triggers hold it (the bank row FOR UPDATE, then the journal line's lock).
+ */
+function rawWholeMatchHolder(BillRace $r, BankStatementLine $line, string $journalLine): RaceHolder
+{
+    return RaceHolder::start('banking_match_raw_holder', <<<'PHP'
+        $pdo->prepare("insert into bank_matches (id, school_id, bank_statement_line_id, bank_account_id, ledger_account_id, side, journal_line_id, amount, method, status, confirmed_by_user_id, confirmed_at, created_at, updated_at) values (?, ?, ?, ?, ?, 'debit', ?, 300000, 'manual', 'confirmed', ?, now(), now(), now())")
+            ->execute([$c['match'], $c['school'], $c['line'], $c['bank'], $c['ledger'], $c['journal_line'], $c['user']]);
+        echo 'matched';
+        PHP, [
+        'school' => $r->school->id, 'bank' => $line->bank_account_id, 'ledger' => LedgerChart::account('1100')->id,
+        'line' => $line->id, 'journal_line' => $journalLine, 'match' => (string) Str::uuid7(), 'user' => $r->other->id,
+    ]);
+}
+
+it('two statement lines matched at once to one journal line take no more than it', function (): void {
+    BillRace::run(function (BillRace $r): void {
+        app(EnsureBankAccounts::class)->handle();
+        $receipt = BankMatches::ledgerLine(Banking::transfer('1010', '1100', 3_000, on: '2026-11-11')->id)->id;
+        $first = BankMatches::line(3_000);
+        $second = BankMatches::line(1_000);
+
+        $holder = rawWholeMatchHolder($r, $first, $receipt);
+        $started = microtime(true);
+        $refused = refusedWith(fn () => app(MatchByHand::class)->handle($second, [$receipt => Money::ngultrum(1_000)]));
+
+        expect($holder->output())->toBe('matched')
+            ->and(microtime(true) - $started)->toBeGreaterThan(0.5)
+            ->and($refused)->toBe('amount|banking.match.over_entry')
+            ->and(BankMatch::query()->sole()->bank_statement_line_id)->toBe($first->id);
+    });
+});
+
+it('two raw matches at once onto one journal line are held to it by the triggers alone', function (): void {
+    BillRace::run(function (BillRace $r): void {
+        app(EnsureBankAccounts::class)->handle();
+        $receipt = BankMatches::ledgerLine(Banking::transfer('1010', '1100', 3_000, on: '2026-11-11')->id)->id;
+        $first = BankMatches::line(3_000);
+        $second = BankMatches::line(1_000);
+
+        $holder = rawWholeMatchHolder($r, $first, $receipt);
+        expectViolation(fn () => BankMatches::raw($second, $receipt, 1_000), 'bank_matches_within_journal_line');
+
+        expect($holder->output())->toBe('matched')
+            ->and(BankMatch::query()->sole()->bank_statement_line_id)->toBe($first->id);
     });
 });

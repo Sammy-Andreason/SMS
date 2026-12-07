@@ -37,14 +37,14 @@ final class MatchTriggers
             begin
                 select b.ledger_account_id into bank from bank_accounts b where b.id = new.bank_account_id and b.school_id = new.school_id for update;
                 if not found then
-                    '.Triggers::checks([['true', "{$name}: a match is on a bank account of its own school"]])."
+                    '.Triggers::raise("{$name}: a match is on a bank account of its own school")."
                 end if;
                 select l.bank_account_id, l.money_in_amount + l.money_out_amount as amount,
                         case when l.money_in_amount > 0 then '{$debit}' else '{$credit}' end as side
                     into line
                     from bank_statement_lines l where l.id = new.bank_statement_line_id and l.school_id = new.school_id;
                 if not found then
-                    ".Triggers::checks([['true', "{$name}: a match is of a statement line of its own school"]]).'
+                    ".Triggers::raise("{$name}: a match is of a statement line of its own school").'
                 end if;
                 select coalesce(sum(m.amount), 0) into taken from bank_matches m
                     where m.bank_statement_line_id = new.bank_statement_line_id and m.school_id = new.school_id and m.voided_at is null;
@@ -55,6 +55,24 @@ final class MatchTriggers
             ['taken > line.amount', "{$name}: a statement line is never matched beyond its amount"],
         ]).'
                 return null;
+            end');
+    }
+
+    /** The guard of a voided match, and the name its refusal carries. */
+    public const string VOID_FINAL = 'bank_matches_void_final';
+
+    /**
+     * Before a match changes (fix round 1, review minor 4): once voided, its status stays as it was, so a proposal
+     * turned down is never confirmed afterwards. The freeze trigger lets a proposal move to confirmed and the void
+     * columns be set; this closes moving after the void.
+     */
+    public static function voidFinal(): void
+    {
+        $name = self::VOID_FINAL;
+
+        Triggers::install('bank_matches', $name, 'before update', 'begin
+                '.Triggers::checks([['old.voided_at is not null and new.status is distinct from old.status', "{$name}: a voided match keeps its status"]]).'
+                return new;
             end');
     }
 }

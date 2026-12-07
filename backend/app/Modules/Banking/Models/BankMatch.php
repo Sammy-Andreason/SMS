@@ -56,6 +56,48 @@ class BankMatch extends Model
 
     protected $table = 'bank_matches';
 
+    /** A person confirmed a match: a proposal (ConfirmMatch) or one made by hand (MatchByHand), one event each. */
+    public const string CONFIRMED = 'banking.match.confirmed';
+
+    /**
+     * A new match of $amount of the statement line $lineId of $bank (its details row) against $journalLineId, on $side
+     * (the Ledger's Side value), made $method and standing $status: confirmed now, by $userId (none when the matcher
+     * confirms by reference), when $status is confirmed. Not saved.
+     */
+    public static function pairing(BankAccount $bank, string $lineId, string $side, string $journalLineId, Money $amount, MatchMethod $method, MatchStatus $status, ?string $userId): self
+    {
+        $confirmed = $status === MatchStatus::Confirmed;
+
+        return new self([
+            'bank_statement_line_id' => $lineId,
+            'bank_account_id' => $bank->id,
+            'ledger_account_id' => $bank->ledger_account_id,
+            'side' => $side,
+            'journal_line_id' => $journalLineId,
+            'amount' => $amount,
+            'method' => $method,
+            'status' => $status,
+            'confirmed_by_user_id' => $confirmed ? $userId : null,
+            'confirmed_at' => $confirmed ? now() : null,
+        ]);
+    }
+
+    /**
+     * What an audit event of the match says of it.
+     *
+     * @return array{method: string, status: string, amount: int, bank_statement_line_id: string, journal_line_id: string}
+     */
+    public function auditFacts(): array
+    {
+        return [
+            'method' => $this->method->value,
+            'status' => $this->status->value,
+            'amount' => $this->amount->chhetrum,
+            'bank_statement_line_id' => $this->bank_statement_line_id,
+            'journal_line_id' => $this->journal_line_id,
+        ];
+    }
+
     protected function voidedNoteKey(): string
     {
         return 'banking.voided_note';

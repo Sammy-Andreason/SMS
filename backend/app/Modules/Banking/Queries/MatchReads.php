@@ -10,8 +10,10 @@ use App\Modules\Banking\Models\BankMatch;
 use App\Modules\Banking\Models\BankStatementLine;
 use App\Modules\Ledger\Contracts\MoneyLine;
 use App\Modules\Ledger\Contracts\MoneyLines;
+use App\Platform\Database\IdChunks;
 use App\Platform\Money\Money;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Query\JoinClause;
 use Illuminate\Support\Facades\DB;
 use LogicException;
 
@@ -21,8 +23,11 @@ use LogicException;
  * Two different sums: what a statement line or a journal line has TAKEN is every unvoided match on it, proposals and
  * stale matches included, as the two database triggers count them (MatchTriggers::within, MoneyLineGuard); what CLEARS
  * a journal line is only its confirmed unvoided matches, and nothing on a cancelled journal line (a document voided:
- * M3). A match is stale when it stands on a cancelled journal line: it no longer clears it, yet still takes its
- * statement line, which stays out of matching until the accountant voids that match.
+ * M3). A match is stale when it stands, confirmed or proposed, on a cancelled journal line: it no longer clears it, yet
+ * still takes its statement line, which stays out of matching until the accountant voids that match.
+ *
+ * Reads that grow with a bank's history work in SQL (what is left of each statement line) or in chunks of ids
+ * (IdChunks), so none can pass PostgreSQL's limit on bound parameters (fix round 1).
  */
 final readonly class MatchReads
 {
@@ -72,20 +77,27 @@ final readonly class MatchReads
 
     /**
      * The bank's statement lines not yet wholly taken by unvoided matches (a proposal or a stale match takes its share;
-     * the screens show those apart), earliest first, each with what is left of it.
+     * the screens show those apart), earliest first, each with what is left of it. What is left is worked out in the
+     * database, so a line wholly matched is never read.
      *
      * @return list<array{line: BankStatementLine, remaining: Money}>
      */
     public function unmatchedLines(BankAccount $bank): array
     {
-        $lines = BankStatementLine::query()->where('bank_account_id', $bank->id)->orderBy('txn_date')->orderBy('id')->get();
-        $taken = $this->matchedAmount(array_values($lines->modelKeys()));
+        $taken = DB::table('bank_matches')->where('bank_account_id', $bank->id)->whereNull('voided_at')
+            ->groupBy('bank_statement_line_id')->select('bank_statement_line_id')->selectRaw('sum(amount)::bigint as taken');
+        $lines = BankStatementLine::query()
+            ->leftJoinSub($taken, 'm', fn (JoinClause $join) => $join->on('m.bank_statement_line_id', '=', 'bank_statement_lines.id'))
+            ->where('bank_statement_lines.bank_account_id', $bank->id)
+            ->whereRaw('bank_statement_lines.money_in_amount + bank_statement_lines.money_out_amount > coalesce(m.taken, 0)')
+            ->orderBy('bank_statement_lines.txn_date')->orderBy('bank_statement_lines.id')
+            ->select('bank_statement_lines.*')->selectRaw('coalesce(m.taken, 0)::bigint as taken_chhetrum')
+            ->get();
+
         $open = [];
         foreach ($lines as $line) {
-            $remaining = $line->money_in_amount->plus($line->money_out_amount)->minusAllowingNegative($taken[$line->id] ?? Money::zero());
-            if ($remaining->isPositive()) {
-                $open[] = ['line' => $line, 'remaining' => $remaining];
-            }
+            $taken = $line->getAttribute('taken_chhetrum');
+            $open[] = ['line' => $line, 'remaining' => $line->amount()->minus(Money::chhetrum(is_int($taken) ? $taken : throw new LogicException('A line came back without what was taken of it.')))];
         }
 
         return $open;
@@ -101,7 +113,8 @@ final readonly class MatchReads
     public function unclearedLines(BankAccount $bank, CarbonImmutable $asOf): array
     {
         $lines = array_values(array_filter($this->moneyLines->on($bank->ledger_account_id, null, $asOf), fn (MoneyLine $line): bool => ! $line->cancelled && ! $line->opening));
-        $cleared = $this->clearedAmount(array_map(fn (MoneyLine $line): string => $line->id, $lines));
+        // None of these is cancelled, so what confirmed matches take of them is what clears them.
+        $cleared = self::sums('journal_line_id', array_map(fn (MoneyLine $line): string => $line->id, $lines), confirmedOnly: true);
         $open = [];
         foreach ($lines as $line) {
             $uncleared = $line->amount->minusAllowingNegative($cleared[$line->id] ?? Money::zero());
@@ -122,9 +135,8 @@ final readonly class MatchReads
     public function staleMatches(BankAccount $bank): array
     {
         $matches = array_values(BankMatch::query()->where('bank_account_id', $bank->id)->whereNull('voided_at')->orderBy('created_at')->orderBy('id')->get()->all());
-        $cancelled = $this->cancelled($matches);
 
-        return array_values(array_filter($matches, fn (BankMatch $match): bool => isset($cancelled[$match->journal_line_id])));
+        return $this->stale($matches);
     }
 
     /**
@@ -135,56 +147,31 @@ final readonly class MatchReads
      */
     public function staleLines(array $statementLineIds): array
     {
-        if ($statementLineIds === []) {
-            return [];
-        }
-        $matches = array_values(BankMatch::query()->whereIn('bank_statement_line_id', $statementLineIds)->whereNull('voided_at')->get(['id', 'bank_statement_line_id', 'journal_line_id'])->all());
-        $cancelled = $this->cancelled($matches);
-        $stale = [];
-        foreach ($matches as $match) {
-            if (isset($cancelled[$match->journal_line_id])) {
-                $stale[$match->bank_statement_line_id] = true;
-            }
-        }
-
-        return $stale;
+        return $this->onLines($statementLineIds)['stale'];
     }
 
     /**
-     * Of the journal lines $matches stand on, those now cancelled (or no longer read as a money line), as a set.
-     *
-     * @param  list<BankMatch>  $matches
-     * @return array<string, true>
-     */
-    private function cancelled(array $matches): array
-    {
-        $ids = array_values(array_unique(array_map(fn (BankMatch $match): string => $match->journal_line_id, $matches)));
-        $lines = $this->moneyLines->byIds($ids);
-        $cancelled = [];
-        foreach ($ids as $id) {
-            if (! isset($lines[$id]) || $lines[$id]->cancelled) {
-                $cancelled[$id] = true;
-            }
-        }
-
-        return $cancelled;
-    }
-
-    /**
-     * The pairs [statement line id, journal line id] of $statementLineIds the accountant voided a match of: the
-     * matcher never makes them again (D45; a match by hand still can).
+     * What the matcher needs of the matches on $statementLineIds, in one read: every pair ever matched on them
+     * ([statement line id, journal line id]: one standing, even in part, is never proposed again; one voided was turned
+     * down, D45), and the lines with a stale match, as a set.
      *
      * @param  list<string>  $statementLineIds
-     * @return list<array{string, string}>
+     * @return array{pairs: list<array{string, string}>, stale: array<string, true>}
      */
-    public function declinedPairs(array $statementLineIds): array
+    public function onLines(array $statementLineIds): array
     {
-        if ($statementLineIds === []) {
-            return [];
+        $matches = [];
+        foreach (IdChunks::of($statementLineIds) as $chunk) {
+            foreach (BankMatch::query()->whereIn('bank_statement_line_id', $chunk)->get(['id', 'bank_statement_line_id', 'journal_line_id', 'voided_at']) as $match) {
+                $matches[] = $match;
+            }
+        }
+        $stale = [];
+        foreach ($this->stale(array_values(array_filter($matches, fn (BankMatch $match): bool => $match->voided_at === null))) as $match) {
+            $stale[$match->bank_statement_line_id] = true;
         }
 
-        return array_values(BankMatch::query()->whereIn('bank_statement_line_id', $statementLineIds)->whereNotNull('voided_at')->get(['bank_statement_line_id', 'journal_line_id'])
-            ->map(fn (BankMatch $match): array => [$match->bank_statement_line_id, $match->journal_line_id])->all());
+        return ['pairs' => array_map(fn (BankMatch $match): array => [$match->bank_statement_line_id, $match->journal_line_id], $matches), 'stale' => $stale];
     }
 
     /** Whether a match of $statementLineId and $journalLineId stands. */
@@ -194,7 +181,24 @@ final readonly class MatchReads
     }
 
     /**
-     * Unvoided matches summed by $column over $ids, confirmed ones only when asked; a sum of nothing is left out.
+     * Of $matches, those on a journal line now cancelled (or no longer read as a money line).
+     *
+     * @param  list<BankMatch>  $matches
+     * @return list<BankMatch>
+     */
+    private function stale(array $matches): array
+    {
+        if ($matches === []) {
+            return [];
+        }
+        $lines = $this->moneyLines->byIds(array_map(fn (BankMatch $match): string => $match->journal_line_id, $matches));
+
+        return array_values(array_filter($matches, fn (BankMatch $match): bool => ! isset($lines[$match->journal_line_id]) || $lines[$match->journal_line_id]->cancelled));
+    }
+
+    /**
+     * Unvoided matches summed by $column over $ids, confirmed ones only when asked, in chunks; a sum of nothing is left
+     * out.
      *
      * @param  'bank_statement_line_id'|'journal_line_id'  $column
      * @param  list<string>  $ids
@@ -202,21 +206,20 @@ final readonly class MatchReads
      */
     private static function sums(string $column, array $ids, bool $confirmedOnly): array
     {
-        if ($ids === []) {
-            return [];
-        }
-        $rows = DB::table('bank_matches')->whereIn($column, array_values(array_unique($ids)))->whereNull('voided_at')
-            ->when($confirmedOnly, fn ($query) => $query->where('status', MatchStatus::Confirmed->value))
-            ->groupBy($column)->select($column.' as id')->selectRaw('sum(amount)::bigint as total')->get();
         $sums = [];
-        foreach ($rows as $row) {
-            $fields = get_object_vars($row);
-            $id = $fields['id'] ?? null;
-            $total = $fields['total'] ?? null;
-            if (! is_string($id) || ! is_int($total)) {
-                throw new LogicException('A match total came back without its id or sum.');
+        foreach (IdChunks::of($ids) as $chunk) {
+            $rows = DB::table('bank_matches')->whereIn($column, $chunk)->whereNull('voided_at')
+                ->when($confirmedOnly, fn ($query) => $query->where('status', MatchStatus::Confirmed->value))
+                ->groupBy($column)->select($column.' as id')->selectRaw('sum(amount)::bigint as total')->get();
+            foreach ($rows as $row) {
+                $fields = get_object_vars($row);
+                $id = $fields['id'] ?? null;
+                $total = $fields['total'] ?? null;
+                if (! is_string($id) || ! is_int($total)) {
+                    throw new LogicException('A match total came back without its id or sum.');
+                }
+                $sums[$id] = Money::chhetrum($total);
             }
-            $sums[$id] = Money::chhetrum($total);
         }
 
         return $sums;

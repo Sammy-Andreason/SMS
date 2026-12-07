@@ -6,7 +6,6 @@ namespace App\Modules\Banking\Calculation;
 
 use App\Modules\Banking\MatchMethod;
 use App\Modules\Banking\MatchStatus;
-use App\Modules\Ledger\Contracts\Side;
 use App\Platform\Money\Money;
 
 /**
@@ -23,22 +22,24 @@ use App\Platform\Money\Money;
  *    candidate fits no other such line either: proposed (`auto_amount`), for the accountant to confirm;
  * 4. nothing else.
  *
- * A candidate goes the line's way (a debit on the bank is money in, a credit money out), and is used once a run. A
- * cancelled or opening journal line, or one with nothing left to clear, is never a candidate. A pair in $declined
- * ([statement line id, journal line id]: a match of the two the accountant voided) is never made again by any rule; it
- * can still be matched by hand.
+ * A candidate is on the line's side (a statement line's side is the bank's: a debit is money in, a credit money out),
+ * and is used once a run. A cancelled or opening journal line, or one with nothing left to clear, is never a
+ * candidate. A key that two of the run's lines going one way share (cheque numbers repeat across the drawers' banks)
+ * matches neither by rules 1 and 2: the accountant decides. A pair in $excluded ([statement line id, journal line id]:
+ * a match of the two the accountant voided, or one standing already, in part) is never made by any rule; a pair
+ * turned down can still be matched by hand.
  */
 final class Matcher
 {
     /**
      * @param  list<StatementLineView>  $lines
      * @param  list<Candidate>  $candidates
-     * @param  list<array{string, string}>  $declined
+     * @param  list<array{string, string}>  $excluded
      * @return list<MatchProposal>
      */
-    public static function propose(array $lines, array $candidates, int $windowDays, array $declined = []): array
+    public static function propose(array $lines, array $candidates, int $windowDays, array $excluded = []): array
     {
-        $turnedDown = array_map(fn (array $pair): string => $pair[0].' '.$pair[1], $declined);
+        $excludedSet = array_flip(array_map(fn (array $pair): string => $pair[0].' '.$pair[1], $excluded));
 
         $free = [];
         foreach ($candidates as $candidate) {
@@ -47,11 +48,13 @@ final class Matcher
             }
         }
         usort($lines, fn (StatementLineView $a, StatementLineView $b): int => [$a->date->toDateString(), $a->id] <=> [$b->date->toDateString(), $b->id]);
+        // How many of the run's lines going each way carry each key (a line with none is never matched by a key).
+        $keysShared = array_count_values(array_map(fn (StatementLineView $line): string => $line->side->value.' '.$line->referenceKey, $lines));
 
         $proposals = [];
         $rest = [];
         foreach ($lines as $line) {
-            $matched = self::byReference($line, $free, $turnedDown);
+            $matched = $keysShared[$line->side->value.' '.$line->referenceKey] === 1 ? self::byReference($line, $free, $excludedSet) : [];
             if ($matched === []) {
                 $rest[] = $line;
             }
@@ -61,9 +64,19 @@ final class Matcher
             }
         }
 
+        // Rule 3 looks only among the candidates and lines of one side and one amount.
+        $freeByAmount = [];
+        foreach ($free as $candidate) {
+            $freeByAmount[$candidate->line->side->value][$candidate->remaining->chhetrum][] = $candidate;
+        }
+        $restByAmount = [];
         foreach ($rest as $line) {
-            $only = array_values(array_filter($free, fn (Candidate $candidate): bool => self::near($line, $candidate, $turnedDown, $windowDays)));
-            if (count($only) !== 1 || count(array_filter($rest, fn (StatementLineView $other): bool => self::near($other, $only[0], $turnedDown, $windowDays))) !== 1) {
+            $restByAmount[$line->side->value][$line->remaining->chhetrum][] = $line;
+        }
+        foreach ($rest as $line) {
+            $sameAmount = $freeByAmount[$line->side->value][$line->remaining->chhetrum] ?? [];
+            $only = array_values(array_filter($sameAmount, fn (Candidate $candidate): bool => self::near($line, $candidate, $excludedSet, $windowDays)));
+            if (count($only) !== 1 || count(array_filter($restByAmount[$line->side->value][$line->remaining->chhetrum] ?? [], fn (StatementLineView $other): bool => self::near($other, $only[0], $excludedSet, $windowDays))) !== 1) {
                 continue;
             }
             $proposals[] = new MatchProposal($line->id, $only[0]->line->id, $line->remaining, MatchMethod::AutoAmount, MatchStatus::Proposed);
@@ -76,15 +89,15 @@ final class Matcher
      * Rules 1 and 2 for $line: the free candidates it is matched to by its reference key, or none.
      *
      * @param  array<string, Candidate>  $free
-     * @param  list<string>  $turnedDown
+     * @param  array<string, int>  $excluded  "line id journal line id" => anything
      * @return array<string, Candidate>
      */
-    private static function byReference(StatementLineView $line, array $free, array $turnedDown): array
+    private static function byReference(StatementLineView $line, array $free, array $excluded): array
     {
         if ($line->referenceKey === null) {
             return [];
         }
-        $same = array_filter($free, fn (Candidate $candidate): bool => $candidate->referenceKey === $line->referenceKey && self::fits($line, $candidate, $turnedDown));
+        $same = array_filter($free, fn (Candidate $candidate): bool => $candidate->referenceKey === $line->referenceKey && self::fits($line, $candidate, $excluded));
         $exact = array_filter($same, fn (Candidate $candidate): bool => $candidate->remaining->equals($line->remaining));
         if (count($exact) === 1) {
             return $exact;
@@ -95,29 +108,23 @@ final class Matcher
     }
 
     /**
-     * Whether $candidate goes $line's way and the pair was not turned down.
+     * Whether $candidate is on $line's side and the pair is not excluded.
      *
-     * @param  list<string>  $turnedDown  "line id journal line id"
+     * @param  array<string, int>  $excluded
      */
-    private static function fits(StatementLineView $line, Candidate $candidate, array $turnedDown): bool
+    private static function fits(StatementLineView $line, Candidate $candidate, array $excluded): bool
     {
-        return $line->direction === self::direction($candidate->line->side) && ! in_array($line->id.' '.$candidate->line->id, $turnedDown, true);
+        return $line->side === $candidate->line->side && ! isset($excluded[$line->id.' '.$candidate->line->id]);
     }
 
     /**
-     * fits(), of $line's amount and within $windowDays of its date, either way (rule 3).
+     * For rule 3, among a line and a candidate of one side and one amount: the pair is not excluded, and the
+     * candidate's date is within $windowDays of the line's, either way.
      *
-     * @param  list<string>  $turnedDown
+     * @param  array<string, int>  $excluded
      */
-    private static function near(StatementLineView $line, Candidate $candidate, array $turnedDown, int $windowDays): bool
+    private static function near(StatementLineView $line, Candidate $candidate, array $excluded, int $windowDays): bool
     {
-        return self::fits($line, $candidate, $turnedDown) && $candidate->remaining->equals($line->remaining)
-            && $line->date->diffInDays($candidate->line->entryDate, true) <= $windowDays;
-    }
-
-    /** The way money goes on the bank for a line on $side: a debit is money in, a credit money out. */
-    private static function direction(Side $side): string
-    {
-        return $side === Side::Debit ? 'in' : 'out';
+        return ! isset($excluded[$line->id.' '.$candidate->line->id]) && $line->date->diffInDays($candidate->line->entryDate, true) <= $windowDays;
     }
 }

@@ -25,7 +25,7 @@ final readonly class ConfirmMatch
 {
     use LocksBanking;
 
-    public const string AUDIT = 'banking.match.confirmed';
+    public const string AUDIT = BankMatch::CONFIRMED;
 
     public function __construct(private CurrentSchool $current, private EnsureBankAccounts $details, private MoneyLines $moneyLines, private AuditWriter $audit) {}
 
@@ -45,7 +45,7 @@ final readonly class ConfirmMatch
             }
 
             $locked->fill(['status' => MatchStatus::Confirmed, 'confirmed_by_user_id' => $userId, 'confirmed_at' => now()])->save();
-            $this->audit->record(self::AUDIT, $locked, after: ['method' => $locked->method->value, 'amount' => $locked->amount->chhetrum, 'bank_statement_line_id' => $locked->bank_statement_line_id, 'journal_line_id' => $locked->journal_line_id]);
+            $this->audit->record(self::AUDIT, $locked, after: $locked->auditFacts());
             $match->setRawAttributes($locked->getAttributes(), true);
 
             return $locked;

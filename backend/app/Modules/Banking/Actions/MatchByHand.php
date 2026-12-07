@@ -7,7 +7,6 @@ namespace App\Modules\Banking\Actions;
 use App\Modules\Banking\BankingPermission;
 use App\Modules\Banking\MatchMethod;
 use App\Modules\Banking\MatchStatus;
-use App\Modules\Banking\Models\BankAccount;
 use App\Modules\Banking\Models\BankMatch;
 use App\Modules\Banking\Models\BankStatementLine;
 use App\Modules\Banking\Queries\MatchReads;
@@ -19,7 +18,6 @@ use App\Platform\Database\Transactions;
 use App\Platform\Http\FieldError;
 use App\Platform\Money\Money;
 use App\Platform\Tenancy\CurrentSchool;
-use LogicException;
 
 /**
  * Matches a statement line to journal lines of its bank by hand (design 3.10; plan F3a): one deposit to several
@@ -38,7 +36,7 @@ use LogicException;
  */
 final readonly class MatchByHand
 {
-    public const string AUDIT = 'banking.match.confirmed';
+    public const string AUDIT = BankMatch::CONFIRMED;
 
     public function __construct(private CurrentSchool $current, private EnsureBankAccounts $details, private MoneyLines $moneyLines, private MatchReads $reads, private AuditWriter $audit) {}
 
@@ -55,15 +53,12 @@ final readonly class MatchByHand
         }
 
         return Transactions::run(function () use ($line, $journalLineAmounts, $userId): array {
-            $bank = $this->details->lockOne(BankAccount::query()->findOrFail($line->bank_account_id)->ledger_account_id);
-            if ($bank->id !== $line->bank_account_id) {
-                throw new LogicException('The bank details row is not the statement line\'s.');
-            }
+            $bank = $this->details->lockOne($line->bankAccount()->firstOrFail()->ledger_account_id);
             if ($this->reads->staleLines([$line->id]) !== []) {
                 throw new FieldError('line', 'banking.match.stale_first');
             }
 
-            $side = $line->money_in_amount->isPositive() ? Side::Debit : Side::Credit;
+            $side = Side::from($line->side());
             $entries = $this->moneyLines->byIds(array_map(strval(...), array_keys($journalLineAmounts)));
             foreach (array_keys($journalLineAmounts) as $id) {
                 $entry = $entries[(string) $id] ?? null;
@@ -79,7 +74,7 @@ final readonly class MatchByHand
             }
 
             $lineTaken = $this->reads->matchedAmount([$line->id])[$line->id] ?? Money::zero();
-            if ($lineTaken->plus(Money::sum($journalLineAmounts))->compare($line->money_in_amount->plus($line->money_out_amount)) > 0) {
+            if ($lineTaken->plus(Money::sum($journalLineAmounts))->compare($line->amount()) > 0) {
                 throw new FieldError('amount', 'banking.match.over_line');
             }
             $taken = $this->reads->takenAmount(array_keys($entries));
@@ -92,20 +87,9 @@ final readonly class MatchByHand
 
             $made = [];
             foreach ($journalLineAmounts as $id => $amount) {
-                $match = new BankMatch([
-                    'bank_statement_line_id' => $line->id,
-                    'bank_account_id' => $bank->id,
-                    'ledger_account_id' => $bank->ledger_account_id,
-                    'side' => $side->value,
-                    'journal_line_id' => (string) $id,
-                    'amount' => $amount,
-                    'method' => MatchMethod::Manual,
-                    'status' => MatchStatus::Confirmed,
-                    'confirmed_by_user_id' => $userId,
-                    'confirmed_at' => now(),
-                ]);
+                $match = BankMatch::pairing($bank, $line->id, $side->value, (string) $id, $amount, MatchMethod::Manual, MatchStatus::Confirmed, $userId);
                 $match->save();
-                $this->audit->record(self::AUDIT, $match, after: ['method' => MatchMethod::Manual->value, 'amount' => $amount->chhetrum, 'bank_statement_line_id' => $line->id, 'journal_line_id' => (string) $id]);
+                $this->audit->record(self::AUDIT, $match, after: $match->auditFacts());
                 $made[] = $match;
             }
 

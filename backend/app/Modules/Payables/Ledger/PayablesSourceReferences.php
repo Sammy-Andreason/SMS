@@ -7,7 +7,7 @@ namespace App\Modules\Payables\Ledger;
 use App\Modules\Ledger\Contracts\SourceReferences;
 use App\Modules\Payables\Models\BillPayment;
 use App\Modules\Payables\Posting\BillPaymentRecorded;
-use Illuminate\Support\Str;
+use App\Platform\Database\IdChunks;
 
 /**
  * The bank references of bill payments, for Banking's matcher (plan F3a, M2): the transfer or cheque number as the
@@ -16,17 +16,12 @@ use Illuminate\Support\Str;
  */
 final readonly class PayablesSourceReferences implements SourceReferences
 {
-    public function referenceKeys(string $sourceType, array $sourceIds): array
+    public function referenceKeys(array $idsByType): array
     {
-        $ids = array_values(array_filter($sourceIds, Str::isUuid(...)));
-        if ($sourceType !== BillPaymentRecorded::SOURCE_TYPE || $ids === []) {
-            return [];
-        }
-
         $keys = [];
-        foreach (BillPayment::query()->whereIn('id', $ids)->whereNotNull('reference_key')->get(['id', 'reference_key']) as $payment) {
-            if ($payment->reference_key !== null) {
-                $keys[$payment->id] = $payment->reference_key;
+        foreach (IdChunks::of($idsByType[BillPaymentRecorded::SOURCE_TYPE] ?? []) as $chunk) {
+            foreach (BillPayment::query()->whereIn('id', $chunk)->whereNotNull('reference_key')->get(['id', 'reference_key']) as $payment) {
+                $keys[BillPaymentRecorded::SOURCE_TYPE][$payment->id] = (string) $payment->reference_key;
             }
         }
 

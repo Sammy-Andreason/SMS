@@ -55,6 +55,29 @@ class BankStatementLine extends Model
         return $this->belongsTo(BankStatement::class, 'bank_statement_id');
     }
 
+    /** @return BelongsTo<BankAccount, $this> */
+    public function bankAccount(): BelongsTo
+    {
+        return $this->belongsTo(BankAccount::class, 'bank_account_id');
+    }
+
+    /**
+     * The line's side on its bank's ledger account, as the Ledger's Side value (a model imports no other module):
+     * `debit` for money in, `credit` for money out.
+     *
+     * @return 'debit'|'credit'
+     */
+    public function side(): string
+    {
+        return $this->money_in_amount->isPositive() ? 'debit' : 'credit';
+    }
+
+    /** What the line moved: its money in or its money out. */
+    public function amount(): Money
+    {
+        return $this->money_in_amount->plus($this->money_out_amount);
+    }
+
     /**
      * @return array<string, string>
      */

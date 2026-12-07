@@ -139,8 +139,10 @@ it('a fee payment and a bill payment are both found by their reference', functio
         ->and($match->side)->toBe(Side::Debit->value)
         ->and($match->ledger_account_id)->toBe(LedgerChart::account('1100')->id);
     // One run, one audit event with its counts.
-    $run = AuditEvent::query()->where('action', RunMatcher::AUDIT)->sole();
-    expect($run->after)->toMatchArray(['automatic' => true, 'confirmed' => 2, 'proposed' => 0]);
+    // One run, one audit event with its counts; a run confirms in no person's name (review minor 1).
+    $run = AuditEvent::query()->where('action', 'banking.match.run')->sole();
+    expect($run->after)->toMatchArray(['confirmed' => 2, 'proposed' => 0, 'bank_account_id' => BankStatements::bank()->id])
+        ->and(AuditEvent::query()->where('action', 'banking.match.confirmed')->count())->toBe(0);
 });
 
 it('each module answers for its own references only', function (): void {
@@ -154,12 +156,12 @@ it('each module answers for its own references only', function (): void {
     $cashBill = Bills::pay($supplier, [Bills::submitted($supplier, 100, 'INV-2')->id => 100], method: PayMethod::Cash, account: '1010', reference: null);
     $transfer = Banking::transfer('1010', '1100', 500, reference: 'dep-77');
 
-    expect(app(FeesSourceReferences::class)->referenceKeys('fees.payment', [$fee->id, $cash->id]))->toBe([$fee->id => 'MB1001'])
-        ->and(app(FeesSourceReferences::class)->referenceKeys('payables.bill_payment', [$bill->id]))->toBe([])
-        ->and(app(PayablesSourceReferences::class)->referenceKeys('payables.bill_payment', [$bill->id, $cashBill->id]))->toBe([$bill->id => 'FT1001'])
-        ->and(app(PayablesSourceReferences::class)->referenceKeys('fees.payment', [$fee->id]))->toBe([])
-        ->and(app(BankingSourceReferences::class)->referenceKeys('banking.transfer', [$transfer->id]))->toBe([$transfer->id => 'DEP77'])
-        ->and(app(BankingSourceReferences::class)->referenceKeys('fees.payment', [$fee->id]))->toBe([])
+    // One call each, ids grouped by source type; each answers its own types and leaves the rest out.
+    $ids = ['fees.payment' => [$fee->id, $cash->id], 'payables.bill_payment' => [$bill->id, $cashBill->id], 'banking.transfer' => [$transfer->id], 'banking.adjustment' => [$transfer->id]];
+    expect(app(FeesSourceReferences::class)->referenceKeys($ids))->toBe(['fees.payment' => [$fee->id => 'MB1001']])
+        ->and(app(PayablesSourceReferences::class)->referenceKeys($ids))->toBe(['payables.bill_payment' => [$bill->id => 'FT1001']])
+        ->and(app(BankingSourceReferences::class)->referenceKeys($ids))->toBe(['banking.transfer' => [$transfer->id => 'DEP77']])
+        ->and(app(FeesSourceReferences::class)->referenceKeys(['payables.bill_payment' => [$bill->id]]))->toBe([])
         // All three are tagged for the matcher.
         ->and(array_map(fn (mixed $references): string => is_object($references) ? $references::class : '', iterator_to_array(app()->tagged(SourceReferences::TAG), false)))
         ->toContain(FeesSourceReferences::class, PayablesSourceReferences::class, BankingSourceReferences::class);
@@ -278,7 +280,7 @@ it('running the matcher twice adds nothing twice', function (): void {
         ->and(app(RunMatcher::class)->handle(BankStatements::bank()))->toBe(['confirmed' => 0, 'proposed' => 0])
         ->and(BankMatch::query()->count())->toBe(2)
         // A run that did nothing is not audited.
-        ->and(AuditEvent::query()->where('action', RunMatcher::AUDIT)->count())->toBe(1);
+        ->and(AuditEvent::query()->where('action', 'banking.match.run')->count())->toBe(1);
 });
 
 it('a proposal the accountant turned down is not proposed again', function (): void {
@@ -405,6 +407,7 @@ it('runs nightly for each school with Banking on, every bank, one audit event a 
 
     app(CurrentSchool::class)->set($school);
     expect(BankMatch::query()->pluck('bank_statement_line_id')->sort()->values()->all())->toBe(collect([$first->id, $other->id])->sort()->values()->all())
-        ->and(AuditEvent::query()->where('action', RunMatcher::AUDIT)->sole()->after)->toMatchArray(['automatic' => true, 'confirmed' => 2, 'proposed' => 0]);
+        // One audit event for each bank the run matched on, in that bank's own transaction.
+        ->and(AuditEvent::query()->where('action', 'banking.match.run')->get()->map(fn (AuditEvent $event): mixed => $event->after['confirmed'] ?? null)->all())->toBe([1, 1]);
     app(CurrentSchool::class)->clear();
 });

@@ -9,8 +9,8 @@ use App\Modules\Fees\Models\FeeRefund;
 use App\Modules\Fees\Posting\PaymentRecorded;
 use App\Modules\Fees\Posting\RefundPaid;
 use App\Modules\Ledger\Contracts\SourceReferences;
+use App\Platform\Database\IdChunks;
 use App\Platform\Support\ReferenceKey;
-use Illuminate\Support\Str;
 
 /**
  * The bank references of fee payments and refunds, for Banking's matcher (plan F3a, M2): a payment's bank journal or
@@ -19,26 +19,19 @@ use Illuminate\Support\Str;
  */
 final readonly class FeesSourceReferences implements SourceReferences
 {
-    public function referenceKeys(string $sourceType, array $sourceIds): array
+    public function referenceKeys(array $idsByType): array
     {
-        $ids = array_values(array_filter($sourceIds, Str::isUuid(...)));
-        if ($ids === []) {
-            return [];
-        }
-
         $keys = [];
-        if ($sourceType === PaymentRecorded::SOURCE_TYPE) {
-            foreach (FeePayment::query()->whereIn('id', $ids)->whereNotNull('bank_ref_key')->get(['id', 'bank_ref_key']) as $payment) {
-                if ($payment->bank_ref_key !== null) {
-                    $keys[$payment->id] = $payment->bank_ref_key;
-                }
+        foreach (IdChunks::of($idsByType[PaymentRecorded::SOURCE_TYPE] ?? []) as $chunk) {
+            foreach (FeePayment::query()->whereIn('id', $chunk)->whereNotNull('bank_ref_key')->get(['id', 'bank_ref_key']) as $payment) {
+                $keys[PaymentRecorded::SOURCE_TYPE][$payment->id] = (string) $payment->bank_ref_key;
             }
         }
-        if ($sourceType === RefundPaid::SOURCE_TYPE) {
-            foreach (FeeRefund::query()->whereIn('id', $ids)->whereNotNull('reference')->get(['id', 'reference']) as $refund) {
+        foreach (IdChunks::of($idsByType[RefundPaid::SOURCE_TYPE] ?? []) as $chunk) {
+            foreach (FeeRefund::query()->whereIn('id', $chunk)->whereNotNull('reference')->get(['id', 'reference']) as $refund) {
                 $key = ReferenceKey::of($refund->reference);
                 if ($key !== null) {
-                    $keys[$refund->id] = $key;
+                    $keys[RefundPaid::SOURCE_TYPE][$refund->id] = $key;
                 }
             }
         }

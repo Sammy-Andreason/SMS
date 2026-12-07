@@ -1,0 +1,157 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Banking\Actions\EnsureBankAccounts;
+use App\Modules\Banking\Actions\MatchByHand;
+use App\Modules\Banking\Actions\RunMatcher;
+use App\Modules\Banking\Models\BankMatch;
+use App\Modules\Banking\Models\BankStatementLine;
+use App\Modules\Banking\Queries\MatchReads;
+use App\Modules\Ledger\Actions\AddBankAccount;
+use App\Modules\Ledger\Contracts\MoneyLines;
+use App\Modules\Ledger\Contracts\SourceReferences;
+use App\Platform\Audit\Models\AuditEvent;
+use App\Platform\Database\IdChunks;
+use App\Platform\Money\Money;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Exceptions;
+use Tests\Support\Banking;
+use Tests\Support\BankMatches;
+use Tests\Support\BankStatements;
+use Tests\Support\LedgerChart;
+use Tests\Support\MoneyLinesSpy;
+
+/*
+ * A matcher run as a whole (plan F3a, fix round 1): it never proposes a pair that already stands, and a proposal that
+ * loses a race to another match of its pair is skipped, not the run; in the nightly run one bank that fails stops
+ * neither the others nor their audit, and the run fails only after all were tried; and a run reads only what is still
+ * open, near the open lines' dates, in chunks of ids no query can overflow.
+ */
+
+beforeEach(function (): void {
+    Carbon::setTestNow('2026-11-20 10:00:00');
+});
+
+afterEach(function (): void {
+    Carbon::setTestNow();
+    IdChunks::$size = IdChunks::SIZE;
+});
+
+it('a partial match by hand is not proposed again, the run does not fail, and other lines still match', function (): void {
+    Banking::books();
+    $receipt = BankMatches::ledgerLine(Banking::transfer('1010', '1100', 1_000, on: '2026-11-12')->id)->id;
+    $line = BankMatches::line(1_000, date: '2026-11-12');
+    app(MatchByHand::class)->handle($line, [$receipt => Money::ngultrum(600)]);
+    Banking::transfer('1010', '1100', 2_000, on: '2026-11-13', reference: 'DEP-2');
+    BankMatches::line(2_000, date: '2026-11-13', reference: 'DEP 2');
+
+    expect(app(RunMatcher::class)->handle(BankStatements::bank()))->toBe(['confirmed' => 1, 'proposed' => 0])
+        ->and(app(RunMatcher::class)->handle(BankStatements::bank()))->toBe(['confirmed' => 0, 'proposed' => 0])
+        ->and(BankMatch::query()->where('bank_statement_line_id', $line->id)->count())->toBe(1);
+});
+
+it('a proposal that loses a race to another match of its pair is skipped, not the whole run', function (): void {
+    Banking::books();
+    $receipt = BankMatches::ledgerLine(Banking::transfer('1010', '1100', 1_000, on: '2026-11-12', reference: 'DEP-1')->id)->id;
+    $line = BankMatches::line(1_000, date: '2026-11-12', reference: 'DEP-1');
+    Banking::transfer('1010', '1100', 2_000, on: '2026-11-13', reference: 'DEP-2');
+    BankMatches::line(2_000, date: '2026-11-13', reference: 'DEP-2');
+
+    // Once the run has read the pairs and amounts, the same pair is matched behind its back (as a writer that skips
+    // the bank's lock could).
+    $race = new ArrayObject(['raced' => false]);
+    app()->bind('tests.racing_references', fn () => new class($line, $receipt, $race) implements SourceReferences
+    {
+        /** @param  ArrayObject<string, bool>  $race */
+        public function __construct(private BankStatementLine $line, private string $receipt, private ArrayObject $race) {}
+
+        public function referenceKeys(array $idsByType): array
+        {
+            if ($this->race['raced'] !== true) {
+                $this->race['raced'] = true;
+                BankMatches::raw($this->line, $this->receipt, 1_000);
+            }
+
+            return [];
+        }
+    });
+    app()->tag(['tests.racing_references'], SourceReferences::TAG);
+
+    expect(app(RunMatcher::class)->handle(BankStatements::bank()))->toBe(['confirmed' => 1, 'proposed' => 0])
+        ->and($race['raced'])->toBeTrue()
+        ->and(BankMatch::query()->where('bank_statement_line_id', $line->id)->count())->toBe(1)
+        ->and(BankMatch::query()->count())->toBe(2);
+});
+
+it('one bank that fails does not stop or un-audit the others, and the run fails after all were tried', function (): void {
+    Banking::books();
+    $second = app(AddBankAccount::class)->handle('Second bank');
+    $third = app(AddBankAccount::class)->handle('Third bank');
+    app(EnsureBankAccounts::class)->handle();
+    foreach (['1100' => 'DEP-1', (string) $second->code => 'DEP-2', (string) $third->code => 'DEP-3'] as $code => $reference) {
+        $code = (string) $code;
+        Banking::transfer('1010', $code, 1_000, on: '2026-11-11', reference: $reference);
+        BankMatches::line(1_000, reference: $reference, code: $code);
+    }
+    // Banks run in code order: the second is in the middle.
+    expect([LedgerChart::account('1100')->code, $second->code, $third->code])->toBe(collect([LedgerChart::account('1100')->code, $second->code, $third->code])->sort()->values()->all());
+    MoneyLinesSpy::install(function (string $accountId) use ($second): void {
+        if ($accountId === $second->id) {
+            throw new RuntimeException('The second bank cannot be read.');
+        }
+    });
+    Exceptions::fake();
+
+    expect(fn () => app(RunMatcher::class)->all())->toThrow(RuntimeException::class);
+
+    Exceptions::assertReported(fn (RuntimeException $e): bool => $e->getMessage() === 'The second bank cannot be read.');
+    $matched = BankMatch::query()->pluck('ledger_account_id')->sort()->values()->all();
+    expect($matched)->toBe(collect([LedgerChart::account('1100')->id, $third->id])->sort()->values()->all())
+        ->and(AuditEvent::query()->where('action', 'banking.match.run')->get()->map(fn (AuditEvent $event): mixed => $event->after['bank_account_id'] ?? null)->sort()->values()->all())
+        ->toBe(BankMatch::query()->pluck('bank_account_id')->sort()->values()->all());
+});
+
+it('a bank whose history is all matched reads none of it', function (): void {
+    Banking::books();
+    foreach (['DEP-1' => '2026-11-03', 'DEP-2' => '2026-11-04'] as $reference => $date) {
+        Banking::transfer('1010', '1100', 1_000, on: $date, reference: $reference);
+        BankMatches::line(1_000, date: $date, reference: $reference);
+    }
+    expect(app(RunMatcher::class)->handle(BankStatements::bank()))->toBe(['confirmed' => 2, 'proposed' => 0]);
+
+    $spy = MoneyLinesSpy::install();
+    expect(app(RunMatcher::class)->handle(BankStatements::bank()))->toBe(['confirmed' => 0, 'proposed' => 0])
+        ->and($spy->on)->toBe([])
+        ->and($spy->byIds)->toBe([])
+        // The open lines come from the database with what is left of them; matched ones never reach PHP.
+        ->and(app(MatchReads::class)->unmatchedLines(BankStatements::bank()))->toBe([]);
+});
+
+it('a run reads the books only near its open lines', function (): void {
+    Banking::books();
+    Banking::transfer('1010', '1100', 1_000, on: '2026-11-03', reference: 'DEP-1');
+    BankMatches::line(1_000, date: '2026-11-03', reference: 'DEP-1');
+    app(RunMatcher::class)->handle(BankStatements::bank());
+    BankMatches::line(700, date: '2026-11-12');
+    BankMatches::line(800, date: '2026-11-15');
+
+    $spy = MoneyLinesSpy::install();
+    app(RunMatcher::class)->handle(BankStatements::bank());
+
+    // The window is three days: from three days before the earliest open line to three after the latest.
+    expect($spy->on)->toBe([[LedgerChart::account('1100')->id, '2026-11-09', '2026-11-18']]);
+});
+
+it('a run over more ids than one chunk works', function (): void {
+    Banking::books();
+    IdChunks::$size = 2;
+    foreach (range(1, 5) as $n) {
+        Banking::transfer('1010', '1100', 100 * $n, on: '2026-11-1'.$n, reference: "DEP-{$n}");
+        BankMatches::line(100 * $n, date: '2026-11-1'.$n, reference: "DEP-{$n}");
+    }
+
+    expect(app(RunMatcher::class)->handle(BankStatements::bank()))->toBe(['confirmed' => 5, 'proposed' => 0])
+        ->and(count(app(MatchReads::class)->matchedAmount(array_map(fn (BankMatch $m): string => $m->bank_statement_line_id, array_values(BankMatch::query()->get()->all())))))->toBe(5)
+        ->and(count(app(MoneyLines::class)->byIds(array_map(fn (BankMatch $m): string => $m->journal_line_id, array_values(BankMatch::query()->get()->all())))))->toBe(5);
+});

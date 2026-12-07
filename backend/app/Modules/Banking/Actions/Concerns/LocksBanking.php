@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Modules\Banking\Actions\Concerns;
 
 use App\Modules\Banking\Actions\EnsureBankAccounts;
-use App\Modules\Banking\Models\BankAccount;
 use App\Modules\Banking\Models\BankMatch;
 use App\Modules\Ledger\Contracts\MoneyAccounts;
 use App\Modules\Ledger\Contracts\MoneyKind;
@@ -21,8 +20,10 @@ use App\Modules\Ledger\Contracts\MoneyKind;
  * 5. the bank's details row FOR UPDATE, made when missing (EnsureBankAccounts::lockOne(): an adjustment, a statement
  *    import, every matching Action: RunMatcher, MatchByHand, ConfirmMatch, VoidMatch; from F4 a reconciliation). An
  *    import and a matcher run take this one lock and no other row lock, and a match row is changed only after it, so
- *    the two never deadlock; the database's own match triggers take the same row again (MatchTriggers) before the
- *    Ledger's per journal line lock (MoneyLineGuard); and the balance lock of each petty cash float the document moves (MoneyAccounts::lockBalance(), in id order;
+ *    no two of these Actions deadlock; the database's own match triggers take the same row again (MatchTriggers)
+ *    before the Ledger's per journal line lock (MoneyLineGuard). A raw insert past the Actions takes the row's KEY
+ *    SHARE for its foreign key first and the trigger then raises it to FOR UPDATE, so two such writers (or one and an
+ *    Action, through the unique index) can deadlock: PostgreSQL aborts one, and the totals still hold; and the balance lock of each petty cash float the document moves (MoneyAccounts::lockBalance(), in id order;
  *    lockFloats()): a transfer out of a float, and the void of a transfer into one, is checked against the float's
  *    balance under it, so it never races a voucher, a cash count or another transfer of that float (ruling over plan
  *    note M7). Cash on hand and the bank are not guarded and take no lock;
@@ -40,7 +41,7 @@ trait LocksBanking
     private static function lockMatch(EnsureBankAccounts $details, BankMatch $match): BankMatch
     {
         $locked = BankMatch::query()->whereKey($match->id)->lockForUpdate()->firstOrFail();
-        $details->lockOne(BankAccount::query()->findOrFail($locked->bank_account_id)->ledger_account_id);
+        $details->lockOne($locked->ledger_account_id);
 
         return $locked;
     }

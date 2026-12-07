@@ -20,10 +20,10 @@ use Carbon\CarbonImmutable;
  * never proposed again; a cancelled or opening line is never a candidate.
  */
 
-/** A statement line as the matcher sees it: $direction 'in' or 'out', $ngultrum still to match. */
+/** A statement line as the matcher sees it: $direction 'in' (a debit on the bank) or 'out', $ngultrum still to match. */
 function matcherLine(string $id, string $date, string $direction, int $ngultrum, ?string $key = null): StatementLineView
 {
-    return new StatementLineView($id, CarbonImmutable::parse($date), $direction, Money::ngultrum($ngultrum), $key);
+    return new StatementLineView($id, CarbonImmutable::parse($date), $direction === 'in' ? Side::Debit : Side::Credit, Money::ngultrum($ngultrum), $key);
 }
 
 /** A journal line on the bank (a debit is money in), with $ngultrum still uncleared. */
@@ -151,16 +151,32 @@ it('a cancelled line is never a candidate', function (): void {
         ], 3)))->toBe(['L1 > C 14000.00 auto_amount proposed']);
 });
 
-it('uses a candidate once a run, the earliest line first, and by reference before by amount', function (): void {
-    // Two lines of one key and amount, one receipt: the earlier line has it (then by id on one day).
-    expect(matcherRead(Matcher::propose([
+it('leaves for the accountant a reference two open lines share', function (): void {
+    // Cheque numbers repeat across banks: two deposits keyed K1 going one way, one receipt. Which is it? Neither is
+    // confirmed by its key (review minor 5).
+    expect(Matcher::propose([
         matcherLine('L2', '2026-11-13', 'in', 1_000, 'K1'),
-        matcherLine('L1', '2026-11-14', 'in', 1_000, 'K1'),
-    ], [matcherCandidate('A', '2026-11-01', Side::Debit, 1_000, 'K1')], 3)))->toBe(['L2 > A 1000.00 auto_reference confirmed'])
+        matcherLine('L1', '2026-11-14', 'in', 2_000, 'K1'),
+    ], [matcherCandidate('A', '2026-11-01', Side::Debit, 1_000, 'K1')], 3))->toBe([])
+        // A line of that key going the other way does not count.
         ->and(matcherRead(Matcher::propose([
             matcherLine('L2', '2026-11-13', 'in', 1_000, 'K1'),
-            matcherLine('L1', '2026-11-13', 'in', 1_000, 'K1'),
-        ], [matcherCandidate('A', '2026-11-01', Side::Debit, 1_000, 'K1')], 3)))->toBe(['L1 > A 1000.00 auto_reference confirmed']);
+            matcherLine('L1', '2026-11-14', 'out', 1_000, 'K1'),
+        ], [matcherCandidate('A', '2026-11-01', Side::Debit, 1_000, 'K1')], 3)))->toBe(['L2 > A 1000.00 auto_reference confirmed']);
+});
+
+it('uses a candidate once a run, the earliest line first, and by reference before by amount', function (): void {
+    // Two lines of one amount, two receipts of one key each: the earlier line takes them first (then by id on one day).
+    expect(matcherRead(Matcher::propose([
+        matcherLine('L2', '2026-11-13', 'in', 1_000, 'K1'),
+        matcherLine('L1', '2026-11-14', 'in', 1_000, 'K2'),
+    ], [matcherCandidate('A', '2026-11-01', Side::Debit, 1_000, 'K2'), matcherCandidate('B', '2026-11-01', Side::Debit, 1_000, 'K1')], 3)))
+        ->toBe(['L2 > B 1000.00 auto_reference confirmed', 'L1 > A 1000.00 auto_reference confirmed'])
+        ->and(matcherRead(Matcher::propose([
+            matcherLine('L2', '2026-11-13', 'in', 1_000, 'K1'),
+            matcherLine('L1', '2026-11-13', 'in', 1_000, 'K2'),
+        ], [matcherCandidate('A', '2026-11-01', Side::Debit, 1_000, 'K2'), matcherCandidate('B', '2026-11-01', Side::Debit, 1_000, 'K1')], 3)))
+        ->toBe(['L1 > A 1000.00 auto_reference confirmed', 'L2 > B 1000.00 auto_reference confirmed']);
 
     // A, matched by its key, is no longer free for L2 by amount; B alone is, and fits L2 alone (L1 is taken).
     expect(matcherRead(Matcher::propose([
@@ -189,6 +205,12 @@ it('matches what is left of a line and of a journal line, not their whole amount
         ->toBe(['L1 > A 4000.00 auto_reference confirmed'])
         ->and(matcherRead(Matcher::propose([matcherLine('L1', '2026-11-12', 'in', 4_000)], [matcherCandidate('A', '2026-11-12', Side::Debit, 4_000, amount: 9_000)], 3)))
         ->toBe(['L1 > A 4000.00 auto_amount proposed']);
+});
+
+it('a pair already standing in part is not proposed again', function (): void {
+    // Nu. 600 of each was matched by hand; Nu. 400 of each is left, the same amount on the same day.
+    expect(Matcher::propose([matcherLine('L1', '2026-11-12', 'in', 400)], [matcherCandidate('A', '2026-11-12', Side::Debit, 400, amount: 1_000)], 3, [['L1', 'A']]))->toBe([])
+        ->and(Matcher::propose([matcherLine('L1', '2026-11-12', 'in', 400, 'K1')], [matcherCandidate('A', '2026-11-01', Side::Debit, 400, 'K1', amount: 1_000)], 3, [['L1', 'A']]))->toBe([]);
 });
 
 it('a proposal the accountant turned down is not proposed again', function (): void {

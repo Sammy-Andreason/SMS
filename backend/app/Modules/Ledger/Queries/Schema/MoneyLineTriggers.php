@@ -40,7 +40,7 @@ final class MoneyLineTriggers
                     from journal_lines l join journals j on j.id = l.journal_id and j.school_id = l.school_id
                     where l.id = new.{$line} and l.school_id = new.school_id;
                 if not found then
-                    ".self::raise($name, 'a match names a journal line of its own school').'
+                    ".Triggers::raise("{$name}: a match names a journal line of its own school").'
                 end if;
                 select coalesce(sum(t.'.$amount.'), 0) into taken from '.$grammar->wrapTable($table).' t
                     where t.'.$line.' = new.'.$line.' and t.school_id = new.school_id and t.'.$voided.' is null;
@@ -52,10 +52,5 @@ final class MoneyLineTriggers
         ]).'
                 return null;
             end');
-    }
-
-    private static function raise(string $name, string $message): string
-    {
-        return Triggers::checks([['true', "{$name}: {$message}"]]);
     }
 }

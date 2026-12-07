@@ -43,7 +43,7 @@ final readonly class VoidMatch
             }
 
             $locked->markVoided($userId, $reason)->save();
-            $this->audit->record(self::AUDIT, $locked, after: ['status' => $locked->status->value, 'amount' => $locked->amount->chhetrum, 'bank_statement_line_id' => $locked->bank_statement_line_id, 'journal_line_id' => $locked->journal_line_id], reason: $reason);
+            $this->audit->record(self::AUDIT, $locked, after: $locked->auditFacts(), reason: $reason);
             $match->setRawAttributes($locked->getAttributes(), true);
 
             return $locked;

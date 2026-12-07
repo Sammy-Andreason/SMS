@@ -143,3 +143,14 @@ it('a match is frozen: a proposal may be confirmed, a void is set once, nothing 
     expectViolation(fn () => BankMatches::raw(BankMatches::line(3_000), $receipt, 1, ['method' => 'manual', 'status' => 'proposed', 'confirmed_by_user_id' => null, 'confirmed_at' => null]), 'bank_matches_proposed_by_amount');
     expectViolation(fn () => BankMatches::raw(BankMatches::line(3_000), $receipt, 1, ['method' => 'manual', 'confirmed_by_user_id' => null]), 'bank_matches_confirmed_by_person');
 });
+
+it('a voided match keeps the status it had (review minor 4)', function (): void {
+    Banking::books();
+    $receipt = BankMatches::ledgerLine(Banking::transfer('1010', '1100', 3_000, on: '2026-11-11')->id)->id;
+    $proposal = BankMatches::raw(BankMatches::line(3_000), $receipt, 3_000, ['method' => 'auto_amount', 'status' => 'proposed', 'confirmed_by_user_id' => null, 'confirmed_at' => null]);
+    $row = fn () => DB::table('bank_matches')->where('id', $proposal);
+    $row()->update(['voided_at' => now(), 'voided_by_user_id' => auth()->id(), 'void_reason' => 'Not this one']);
+
+    // A proposal turned down is never confirmed afterwards, even back-dated.
+    expectViolation(fn () => $row()->update(['status' => 'confirmed', 'confirmed_by_user_id' => auth()->id(), 'confirmed_at' => now()->subHour()]), 'bank_matches_void_final');
+});

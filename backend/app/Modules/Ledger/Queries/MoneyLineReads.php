@@ -21,6 +21,12 @@ use LogicException;
  */
 final class MoneyLineReads
 {
+    /**
+     * The SQL of "the journal `j` is cancelled": a reversal (JournalKind::Reversal, written out so the SQL stays a
+     * literal; MoneyLinesTest reads a reversal's lines as cancelled), or reversed.
+     */
+    public const string CANCELLED = "(j.kind = 'reversal' or exists (select 1 from journals r where r.reverses_journal_id = j.id and r.school_id = j.school_id))";
+
     /** Whether $accountId is a money account of the school (archived or not). */
     public static function isMoneyAccount(string $accountId): bool
     {
@@ -44,12 +50,6 @@ final class MoneyLineReads
     {
         return self::read(self::lines()->whereIn('l.id', $lineIds));
     }
-
-    /**
-     * The SQL of "the journal `j` is cancelled": a reversal (JournalKind::Reversal, written out so the SQL stays a
-     * literal; MoneyLinesTest reads a reversal's lines as cancelled), or reversed.
-     */
-    public const string CANCELLED = "(j.kind = 'reversal' or exists (select 1 from journals r where r.reverses_journal_id = j.id and r.school_id = j.school_id))";
 
     private static function lines(): Builder
     {

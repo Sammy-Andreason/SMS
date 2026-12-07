@@ -7,7 +7,6 @@ namespace App\Modules\Banking\Actions;
 use App\Modules\Banking\Calculation\Candidate;
 use App\Modules\Banking\Calculation\Matcher;
 use App\Modules\Banking\Calculation\StatementLineView;
-use App\Modules\Banking\MatchStatus;
 use App\Modules\Banking\Models\BankAccount;
 use App\Modules\Banking\Models\BankMatch;
 use App\Modules\Banking\Queries\MatchReads;
@@ -22,31 +21,37 @@ use App\Platform\Database\Transactions;
 use App\Platform\Money\Money;
 use App\Platform\Settings\Settings;
 use App\Platform\Tenancy\CurrentSchool;
-use App\Platform\Tenancy\SchoolClock;
+use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Container\Container;
-use LogicException;
+use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Facades\DB;
+use RuntimeException;
+use Throwable;
 
 /**
  * Runs the matcher on a bank (design 3.10, D45; plan F3a): proposes and confirms matches for its statement lines still
- * unmatched (Calculation\Matcher). A system Action: it checks no permission, as it runs after an import (whoever
- * imported, MatchBankLinesJob) and nightly with nobody signed in; the Reconcile screen's "Match now" checks
- * banking.reconcile itself before calling it (F3b).
+ * open (Calculation\Matcher). A system Action: it checks no permission, as it runs after an import (whoever imported,
+ * MatchBankLinesJob) and nightly with nobody signed in; the Reconcile screen's "Match now" checks banking.reconcile
+ * itself before calling it (F3b).
  *
- * handle() runs one bank in one transaction, all() every live bank of the school, each in its own transaction. Under
- * the bank's details row FOR UPDATE (EnsureBankAccounts::lockOne(), lock order step 5, as an import and every match
- * take it, so two runs, or a run and a match by hand, never pair one line twice): the lines not wholly taken by
- * unvoided matches, leaving out a line with a stale match (M3: matched to a journal line now cancelled, until the
- * accountant voids that match); the candidates, the bank's journal lines with what unvoided matches have not taken
- * and their documents' reference keys (SourceReferences, each module its own); the pairs the accountant voided, never
- * made again; the date window (setting `banking.match.date_window_days`). It drops nothing and changes no match, so
- * running it twice adds nothing twice.
+ * handle() runs one bank, all() every live bank of the school; each bank in a transaction of its own, under its details
+ * row FOR UPDATE (EnsureBankAccounts::lockOne(), lock order step 5, taken once; an import and every match take it too,
+ * so two runs, or a run and a match by hand, never pair one line twice). A run reads only what is open: the statement
+ * lines not wholly taken (worked out in the database), less a line with a stale match (M3, until the accountant voids
+ * that match); the bank's journal lines dated from the window before the earliest open line to the window after the
+ * latest (setting `banking.match.date_window_days`), with what unvoided matches have not taken of them, and the
+ * reference keys of the documents behind those with something left (SourceReferences, one call per module). Every pair
+ * matched on the open lines before, standing (even in part) or voided (turned down), is never proposed. It drops
+ * nothing and changes no match, so running it twice adds nothing twice; a proposal that meets a match of its pair made
+ * meanwhile (the unique index) is skipped in a savepoint of its own, not the run.
  *
- * A run that made anything writes one `banking.match.confirmed` audit event (automatic: true) with what it confirmed
- * and proposed: per handle() call, and one for the whole of all(); a run that made nothing writes none.
+ * Each bank's run that made anything writes one `banking.match.run` audit event, in its own transaction, with what it
+ * confirmed and proposed and the bank; a run that made nothing writes none. In all() a bank that fails is reported and
+ * left; the others still run and are audited, and all() fails at the end so the job shows failed.
  */
 final readonly class RunMatcher
 {
-    public const string AUDIT = 'banking.match.confirmed';
+    public const string AUDIT = 'banking.match.run';
 
     public function __construct(
         private CurrentSchool $current,
@@ -55,7 +60,6 @@ final readonly class RunMatcher
         private MoneyLines $moneyLines,
         private MatchReads $reads,
         private Settings $settings,
-        private SchoolClock $clock,
         private AuditWriter $audit,
         private Container $container,
     ) {}
@@ -65,16 +69,12 @@ final readonly class RunMatcher
     {
         $this->current->require();
 
-        return Transactions::run(function () use ($account): array {
-            $counts = $this->match($account);
-            $this->audited($counts, ['bank_account_id' => $account->id]);
-
-            return $counts;
-        });
+        return $this->runOn($account->ledger_account_id);
     }
 
     /**
-     * handle() for every live bank of the school, each in a transaction of its own; one audit event for the run.
+     * handle() for every live bank of the school, in code order; each bank's failure reported, the rest run, then a
+     * RuntimeException naming how many failed.
      *
      * @return array{confirmed: int, proposed: int}
      */
@@ -82,115 +82,113 @@ final readonly class RunMatcher
     {
         $this->current->require();
         $total = ['confirmed' => 0, 'proposed' => 0];
-        $banks = 0;
+        $failed = null;
+        $failures = 0;
         foreach ($this->accounts->list(MoneyKind::Bank) as $bank) {
-            $counts = Transactions::run(fn (): array => $this->match($this->details->lockOne($bank->id)));
-            $total = ['confirmed' => $total['confirmed'] + $counts['confirmed'], 'proposed' => $total['proposed'] + $counts['proposed']];
-            $banks++;
+            try {
+                $counts = $this->runOn($bank->id);
+                $total = ['confirmed' => $total['confirmed'] + $counts['confirmed'], 'proposed' => $total['proposed'] + $counts['proposed']];
+            } catch (Throwable $e) {
+                report($e);
+                $failed ??= $e;
+                $failures++;
+            }
         }
-        $this->audited($total, ['bank_accounts' => $banks]);
+        if ($failed !== null) {
+            throw new RuntimeException("The matcher failed on {$failures} bank account(s); the others were matched.", previous: $failed);
+        }
 
         return $total;
     }
 
     /**
-     * The run on $account's bank, in the caller's transaction.
+     * One bank's run, in its own transaction, audited there.
      *
      * @return array{confirmed: int, proposed: int}
      */
-    private function match(BankAccount $account): array
+    private function runOn(string $ledgerAccountId): array
     {
-        $bank = $this->details->lockOne($account->ledger_account_id);
-        if ($bank->id !== $account->id) {
-            throw new LogicException('The bank details row is not the one the matcher was asked for.');
-        }
+        return Transactions::run(function () use ($ledgerAccountId): array {
+            $bank = $this->details->lockOne($ledgerAccountId);
+            $counts = $this->match($bank);
+            if ($counts['confirmed'] + $counts['proposed'] > 0) {
+                $this->audit->record(self::AUDIT, $bank, after: [...$counts, 'bank_account_id' => $bank->id]);
+            }
 
+            return $counts;
+        });
+    }
+
+    /**
+     * The run on $bank (its details row, locked by the caller).
+     *
+     * @return array{confirmed: int, proposed: int}
+     */
+    private function match(BankAccount $bank): array
+    {
         $open = $this->reads->unmatchedLines($bank);
-        $stale = $this->reads->staleLines(array_map(fn (array $row): string => $row['line']->id, $open));
+        $onLines = $this->reads->onLines(array_map(fn (array $row): string => $row['line']->id, $open));
         $lines = [];
+        $sides = [];
         foreach ($open as ['line' => $line, 'remaining' => $remaining]) {
-            if (! isset($stale[$line->id])) {
-                $lines[] = new StatementLineView($line->id, $line->txn_date, $line->money_in_amount->isPositive() ? 'in' : 'out', $remaining, $line->reference_key);
+            if (! isset($onLines['stale'][$line->id])) {
+                $lines[] = new StatementLineView($line->id, $line->txn_date, Side::from($line->side()), $remaining, $line->reference_key);
+                $sides[$line->id] = $line->side();
             }
         }
         if ($lines === []) {
             return ['confirmed' => 0, 'proposed' => 0];
         }
 
-        $proposals = Matcher::propose(
-            $lines,
-            $this->candidates($bank),
-            $this->settings->int('banking.match.date_window_days'),
-            $this->reads->declinedPairs(array_map(fn (StatementLineView $line): string => $line->id, $lines)),
-        );
+        $window = $this->settings->int('banking.match.date_window_days');
+        // The open lines come earliest first: candidates only within the window of the first and of the last.
+        $from = $lines[0]->date->subDays($window);
+        $to = $lines[count($lines) - 1]->date->addDays($window);
 
-        $directions = [];
-        foreach ($lines as $line) {
-            $directions[$line->id] = $line->direction;
-        }
         $counts = ['confirmed' => 0, 'proposed' => 0];
-        foreach ($proposals as $proposal) {
-            $confirmed = $proposal->status === MatchStatus::Confirmed;
-            (new BankMatch([
-                'bank_statement_line_id' => $proposal->statementLineId,
-                'bank_account_id' => $bank->id,
-                'ledger_account_id' => $bank->ledger_account_id,
-                'side' => ($directions[$proposal->statementLineId] === 'in' ? Side::Debit : Side::Credit)->value,
-                'journal_line_id' => $proposal->journalLineId,
-                'amount' => $proposal->amount,
-                'method' => $proposal->method,
-                'status' => $proposal->status,
-                'confirmed_at' => $confirmed ? now() : null,
-            ]))->save();
-            $counts[$confirmed ? 'confirmed' : 'proposed']++;
+        foreach (Matcher::propose($lines, $this->candidates($bank, $from, $to), $window, $onLines['pairs']) as $proposal) {
+            $match = BankMatch::pairing($bank, $proposal->statementLineId, $sides[$proposal->statementLineId], $proposal->journalLineId, $proposal->amount, $proposal->method, $proposal->status, null);
+            try {
+                DB::transaction(fn () => $match->save());
+            } catch (UniqueConstraintViolationException) {
+                continue;
+            }
+            $counts[$proposal->status->value]++;
         }
 
         return $counts;
     }
 
     /**
-     * The bank's journal lines up to today with what unvoided matches have not taken of them, and their documents'
-     * reference keys. Cancelled and opening lines go too: the matcher leaves them out itself.
+     * The bank's journal lines dated $from to $to with what unvoided matches have not taken of them, and the reference
+     * keys of the documents behind those still open. Cancelled and opening lines come too: the matcher leaves them out.
      *
      * @return list<Candidate>
      */
-    private function candidates(BankAccount $bank): array
+    private function candidates(BankAccount $bank, CarbonImmutable $from, CarbonImmutable $to): array
     {
-        $lines = $this->moneyLines->on($bank->ledger_account_id, null, $this->clock->today());
+        $lines = $this->moneyLines->on($bank->ledger_account_id, $from, $to);
         $taken = $this->reads->takenAmount(array_map(fn (MoneyLine $line): string => $line->id, $lines));
-
-        $bySource = [];
+        $remaining = [];
+        $idsByType = [];
         foreach ($lines as $line) {
-            $bySource[$line->sourceType][] = $line->sourceId;
+            $remaining[$line->id] = $line->amount->minusAllowingNegative($taken[$line->id] ?? Money::zero());
+            if ($remaining[$line->id]->isPositive() && ! $line->cancelled && ! $line->opening) {
+                $idsByType[$line->sourceType][] = $line->sourceId;
+            }
         }
+
         $keys = [];
-        foreach ($bySource as $sourceType => $sourceIds) {
-            foreach ($this->container->tagged(SourceReferences::TAG) as $references) {
-                if ($references instanceof SourceReferences) {
-                    foreach ($references->referenceKeys($sourceType, array_values(array_unique($sourceIds))) as $sourceId => $key) {
+        foreach ($idsByType === [] ? [] : $this->container->tagged(SourceReferences::TAG) as $references) {
+            if ($references instanceof SourceReferences) {
+                foreach ($references->referenceKeys($idsByType) as $sourceType => $bySource) {
+                    foreach ($bySource as $sourceId => $key) {
                         $keys[$sourceType.' '.$sourceId] = $key;
                     }
                 }
             }
         }
 
-        return array_map(fn (MoneyLine $line): Candidate => new Candidate(
-            $line,
-            $line->amount->minusAllowingNegative($taken[$line->id] ?? Money::zero()),
-            $keys[$line->sourceType.' '.$line->sourceId] ?? null,
-        ), $lines);
-    }
-
-    /**
-     * One audit event for a run that made anything.
-     *
-     * @param  array{confirmed: int, proposed: int}  $counts
-     * @param  array<string, string|int>  $about
-     */
-    private function audited(array $counts, array $about): void
-    {
-        if ($counts['confirmed'] + $counts['proposed'] > 0) {
-            $this->audit->record(self::AUDIT, after: ['automatic' => true, ...$counts, ...$about]);
-        }
+        return array_map(fn (MoneyLine $line): Candidate => new Candidate($line, $remaining[$line->id], $keys[$line->sourceType.' '.$line->sourceId] ?? null), $lines);
     }
 }
