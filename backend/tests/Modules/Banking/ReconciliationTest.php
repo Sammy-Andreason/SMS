@@ -10,6 +10,7 @@ use App\Modules\Banking\Actions\VoidMatch;
 use App\Modules\Banking\Actions\VoidTransfer;
 use App\Modules\Banking\AdjustmentDirection;
 use App\Modules\Banking\BalanceSign;
+use App\Modules\Banking\Ledger\BankingCloseChecks;
 use App\Modules\Banking\Livewire\Reconcile\Account as ReconcileAccount;
 use App\Modules\Banking\Livewire\Reconcile\Index as ReconcileIndex;
 use App\Modules\Banking\Models\BankMatch;
@@ -21,6 +22,7 @@ use App\Modules\Banking\Queries\ReconciliationReads;
 use App\Modules\Fees\Actions\VoidPayment;
 use App\Modules\Fees\PaymentMethod;
 use App\Modules\Ledger\Actions\ClosePeriod;
+use App\Modules\Ledger\Contracts\CloseCheckResult;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Payables\Actions\SwitchPayablesOn;
 use App\Platform\Audit\Models\AuditEvent;
@@ -89,6 +91,12 @@ function reconComplete(string $asOf = '2026-11-30'): BankReconciliation
 function reconLater(): void
 {
     Carbon::setTestNow(Carbon::now()->addMinute());
+}
+
+/** Banking's item of November's close checklist. */
+function reconCloseCheck(): CloseCheckResult
+{
+    return array_values(array_filter(app(BankingCloseChecks::class)->forMonth(CarbonImmutable::parse('2026-11-01')), fn (CloseCheckResult $r): bool => $r->name === BankingCloseChecks::NAME))[0];
 }
 
 it('ledger balance less uncleared items equals the statement balance', function (): void {
@@ -298,18 +306,59 @@ it('the reconcile screen shows the figures as of the last day, completes it, and
         ->call('complete')->assertForbidden();
 });
 
-it('a statement line dated up to the day and imported after completing puts the reconciliation in doubt while unmatched (review minor 1)', function (): void {
+it('a statement line dated up to the day and imported after completing keeps the reconciliation in doubt until it is completed again, matched or not (re-review I-A)', function (): void {
     reconNovember();
     $done = reconComplete();
     expect(app(MatchReads::class)->inDoubt($done))->toBeFalse();
 
-    // An overlapping statement brings a charge of 25 Nov that the first did not have.
+    // An overlapping statement that also ends on 30 Nov brings a charge of 25 Nov that the first did not have.
     reconLater();
     [, [$charge]] = BankMatches::statement('2026-11-20', '2026-11-30', 249_950, [[0, 50, '2026-11-25']], opening: 250_000);
     expect(app(MatchReads::class)->inDoubt($done))->toBeTrue();
 
-    // Matched, the line no longer leaves the day in doubt (the stored figures are as they were: review minor 5).
+    // Matched, the line still leaves the completed day in doubt: the stored figures did not count it.
+    reconLater();
     $adjustment = Banking::adjustment(AdjustmentDirection::MoneyOut, 50, on: '2026-11-25');
     reconMatch($charge, $adjustment->id, 50);
-    expect(app(MatchReads::class)->inDoubt($done))->toBeFalse();
+    expect(app(MatchReads::class)->inDoubt($done))->toBeTrue()
+        ->and(reconCloseCheck()->passed)->toBeFalse();
+
+    // Completed again, the new one counts the line and stands sound.
+    reconLater();
+    $again = reconComplete();
+    expect($again->ledger_balance_amount->equals(Money::ngultrum(257_950)))->toBeTrue()
+        ->and(app(MatchReads::class)->inDoubt($again))->toBeFalse()
+        ->and(reconCloseCheck()->passed)->toBeTrue();
+});
+
+it('a late line on a statement ending after the day, matched, keeps the month from passing the close until a statement ending on the day settles it (re-review I-A)', function (): void {
+    reconNovember();
+    $done = reconComplete();
+    expect(reconCloseCheck()->passed)->toBeTrue();
+
+    // The bank credits interest of Nu. 120 dated 30 Nov after November's export; it comes on December's statement,
+    // which starts on 28 Nov and ends on 31 Dec.
+    reconLater();
+    [, [$interest]] = BankMatches::statement('2026-11-28', '2026-12-31', 250_120, [[120, 0, '2026-11-30']], opening: 250_000);
+    expect(app(MatchReads::class)->inDoubt($done))->toBeTrue();
+
+    // The accountant enters it as of 30 Nov and matches it: the live figures as of 30 Nov no longer balance (the
+    // November statement's closing balance does not hold it), so the day stays in doubt and the close does not pass.
+    reconLater();
+    $adjustment = Banking::adjustment(AdjustmentDirection::MoneyIn, 120, on: '2026-11-30');
+    reconMatch($interest, $adjustment->id, 120);
+    expect(app(MatchReads::class)->inDoubt($done))->toBeTrue()
+        ->and(reconCloseCheck()->passed)->toBeFalse();
+
+    // Completing again shows the true difference.
+    reconLater();
+    expect(refusedWith(fn () => reconComplete()))->toBe('form|banking.reconcile.difference');
+
+    // The way out: a statement that really ends on 30 Nov, with the interest in its closing balance.
+    reconLater();
+    BankMatches::statement('2026-11-28', '2026-11-30', 250_120, [], opening: 250_000);
+    reconLater();
+    $again = reconComplete();
+    expect(app(MatchReads::class)->inDoubt($again))->toBeFalse()
+        ->and(reconCloseCheck()->passed)->toBeTrue();
 });

@@ -24,7 +24,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * statement's balance, the books' balance, the receipts and payments not yet on the statement, the statement's money in
  * and out not yet in the books, and the difference, always nothing. An insert-only Fact written by
  * CompleteReconciliation; the latest for a bank and day stands (Queries\ReconciliationReads::standing()). It is in doubt
- * once a match it counted is undone or its entry voided (Queries\MatchReads::inDoubt()).
+ * once a match it counted is undone or its entry voided, or a statement line up to its day is unmatched or was imported
+ * since (Queries\MatchReads::inDoubt()).
  *
  * @property string $id
  * @property string $school_id

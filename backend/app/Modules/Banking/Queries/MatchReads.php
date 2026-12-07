@@ -8,6 +8,7 @@ use App\Modules\Banking\MatchStatus;
 use App\Modules\Banking\Models\BankAccount;
 use App\Modules\Banking\Models\BankMatch;
 use App\Modules\Banking\Models\BankReconciliation;
+use App\Modules\Banking\Models\BankStatement;
 use App\Modules\Banking\Models\BankStatementLine;
 use App\Modules\Ledger\Contracts\BooksSetup;
 use App\Modules\Ledger\Contracts\MoneyLine;
@@ -40,7 +41,8 @@ use LogicException;
  * chunk of matches at a time (moneyLinesUpTo(), staleMatches(); plan F4, the F3a review's carry), so none holds a
  * bank's whole history at once.
  *
- * A completed reconciliation (F4) is in doubt once a match it counted is voided or stale (inDoubt()).
+ * A completed reconciliation (F4) is in doubt once a match it counted is voided or stale, or a statement line up to its
+ * day came in since (inDoubt()).
  */
 final readonly class MatchReads
 {
@@ -300,7 +302,8 @@ final readonly class MatchReads
      * to its day, has been voided since or is now stale (its entry voided), or its entry was voided and the pair settled
      * only since (pairedSince(): a bounced cheque's bounce matched after completing); or a statement line in the books
      * dated up to its day is not wholly matched by confirmed matches now (review minor 1: completing refused any, so one
-     * imported since, or whose set-aside was voided since, has changed the statement under it). Its bank's stale matches up to its day
+     * imported since, or whose set-aside was voided since, has changed the statement under it); or such a line came in on
+     * a statement imported since, matched or not (anyImportedSince(), re-review I-A). Its bank's stale matches up to its day
      * ($stale, as staleMatches() reads them) are read here unless given. A void at the very moment of completing counts
      * as since: a void is never missed.
      *
@@ -310,7 +313,7 @@ final readonly class MatchReads
     {
         $asOf = $done->as_of;
         $bank = $done->bankAccount()->firstOrFail();
-        if ($this->anyOpenUpTo($bank, $asOf, confirmedOnly: true)) {
+        if ($this->anyOpenUpTo($bank, $asOf, confirmedOnly: true) || $this->anyImportedSince($done)) {
             return true;
         }
         $voided = self::strings(DB::table('bank_matches as m')
@@ -332,6 +335,24 @@ final readonly class MatchReads
 
         // An entry no longer read as a money line is counted as leaned on.
         return array_any($entryIds, fn (string $id): bool => ! isset($entries[$id]) || $entries[$id]->entryDate->lessThanOrEqualTo($asOf));
+    }
+
+    /**
+     * Whether a statement line of $done's bank in the books (LinesInBooks), dated up to its day, came in on a statement
+     * imported after it was completed (Phase F re-review I-A, controller's ruling). Matching such a line does not settle
+     * it: the statement balance $done stood on (the closing balance of a statement ending on its day) may not hold the
+     * line, so only completing the day again, which reads the figures afresh, does. Imports and completing both write
+     * under the bank's details row, so the times follow the order they were written in.
+     */
+    private function anyImportedSince(BankReconciliation $done): bool
+    {
+        $lines = BankStatementLine::query()->where('bank_statement_lines.bank_account_id', $done->bank_account_id)
+            ->where('bank_statement_lines.txn_date', '<=', $done->as_of->toDateString())
+            ->whereIn('bank_statement_lines.bank_statement_id', BankStatement::query()->select('id')
+                ->where('bank_account_id', $done->bank_account_id)->where('imported_at', '>', $done->completed_at));
+        $this->inBooks->scope($lines);
+
+        return $lines->exists();
     }
 
     /**
