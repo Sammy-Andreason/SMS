@@ -1248,3 +1248,16 @@ it('refuses a workbook with a formula whose saved result is empty, naming its ce
     expect($import->status)->toBe(StudentImportStatus::Failed)
         ->and(importErrors($import))->toBe([1 => [__('people.import.error.formula_unsaved', ['cell' => 'A2'])]]);
 });
+
+it('reads a text formula with a long result as its text (F2 fix round 3, I-C)', function (): void {
+    [$a] = twoSchools();
+    importSetup($a);
+    $name = 'Karma '.str_repeat('Wangchuk ', 9).'Dorji';
+    $path = xlsxFile([importRow(['father_name' => '=PROPER("x")'])]);
+    XlsxFormulas::cacheResults($path, [$name]);
+
+    $user = User::factory()->create();
+    $import = inSchool($a, fn (): StudentImport => app(StartStudentImport::class)->handle(new UploadedFile($path, 'students.xlsx', null, null, true), $user->id)->refresh());
+    expect(strlen($name))->toBeGreaterThan(64)
+        ->and(importErrors($import))->toBe([]);
+});

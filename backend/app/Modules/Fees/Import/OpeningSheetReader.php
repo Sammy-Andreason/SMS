@@ -61,9 +61,12 @@ final class OpeningSheetReader
     /** SheetFile's refusal in this import's words. */
     private static function refused(SheetRefused $refused): string
     {
-        return $refused->reason === SheetRefused::FORMULA_UNSAVED
-            ? (string) __('fees.opening.import.error.formula_unsaved', ['cell' => (string) $refused->cell])
-            : (string) __('fees.opening.import.error.unreadable');
+        return match ($refused->reason) {
+            SheetRefused::FORMULA_UNSAVED => (string) __('fees.opening.import.error.formula_unsaved', ['cell' => (string) $refused->cell]),
+            SheetRefused::NUMBER_TOO_LONG => (string) __('fees.opening.import.error.number_too_long', ['cell' => (string) $refused->cell]),
+            SheetRefused::TOO_LARGE => (string) __('fees.opening.import.error.too_large'),
+            default => (string) __('fees.opening.import.error.unreadable'),
+        };
     }
 
     /** The template: the header row alone. */

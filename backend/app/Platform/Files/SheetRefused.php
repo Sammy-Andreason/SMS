@@ -8,8 +8,8 @@ use RuntimeException;
 
 /**
  * An uploaded sheet the import cannot read (SheetFile, XlsxCells::scan()): not a workbook or CSV it can open, past a
- * limit, or a formula saved with no result (`$cell`, its reference). Each import says it in its own words; none quotes
- * a cell's value.
+ * limit, a formula saved with no result or a number cell's text too long (`$cell`, its reference). Each import says
+ * it in its own words; none quotes a cell's value.
  */
 final class SheetRefused extends RuntimeException
 {
@@ -18,6 +18,8 @@ final class SheetRefused extends RuntimeException
     public const string TOO_LARGE = 'too_large';
 
     public const string FORMULA_UNSAVED = 'formula_unsaved';
+
+    public const string NUMBER_TOO_LONG = 'number_too_long';
 
     private function __construct(public readonly string $reason, public readonly ?string $cell = null)
     {
@@ -37,6 +39,11 @@ final class SheetRefused extends RuntimeException
     public static function formulaUnsaved(string $cell): self
     {
         return new self(self::FORMULA_UNSAVED, $cell);
+    }
+
+    public static function numberTooLong(string $cell): self
+    {
+        return new self(self::NUMBER_TOO_LONG, $cell);
     }
 
     /** The row of $cell (`E4` is 4), or 0 when the refusal is of the file as a whole. */

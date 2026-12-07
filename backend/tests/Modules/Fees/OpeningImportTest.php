@@ -636,3 +636,13 @@ it('refuses a workbook with a formula whose saved result is empty, naming its ce
     expect($import->status)->toBe(OpeningImportStatus::Failed)
         ->and(oiErrors($import))->toBe([1 => [__('fees.opening.import.error.formula_unsaved', ['cell' => 'B2'])]]);
 });
+
+it('reads a text formula with a long result as its text (F2 fix round 3, I-C)', function (): void {
+    ['karma' => $karma] = oiSchool();
+    // The admission number after 70 spaces, as a formula's text result: read trimmed, as typed text is.
+    $upload = oiUpload([['admission_no' => '=TRIM("x")', 'owed_amount' => 14000, 'original_due_on' => '2026-01-10']], formulaResults: [str_repeat(' ', 70).oiNo($karma)]);
+    $import = app(StartOpeningImport::class)->handle($upload)->refresh();
+
+    expect($import->errors)->toBe([])
+        ->and($import->summary['students'] ?? null)->toBe(1);
+});

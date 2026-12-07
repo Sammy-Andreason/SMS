@@ -50,7 +50,10 @@ final class XlsxFormulas
             throw new RuntimeException("Cannot open {$path}.");
         }
         $sheet = 'xl/worksheets/sheet1.xml';
-        $xml = (string) preg_replace('/(<c [^>]*><f>.*?<\/f>)(<\/c>)/s', '$1<v></v>$2', (string) $zip->getFromName($sheet));
+        $xml = (string) preg_replace('/(<c [^>]*><f>.*?<\/f>)(<\/c>)/s', '$1<v></v>$2', (string) $zip->getFromName($sheet), -1, $count);
+        if ($count === 0) {
+            throw new RuntimeException('No formula cell without a result to give an empty one.');
+        }
         $zip->addFromString($sheet, $xml);
         $zip->close();
     }

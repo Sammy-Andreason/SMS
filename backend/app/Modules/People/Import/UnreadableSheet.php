@@ -26,11 +26,14 @@ final class UnreadableSheet extends RuntimeException
         return new self([(string) __('people.import.error.unreadable')]);
     }
 
-    /** The sheet as SheetFile refused it: a formula saved with no result by its cell, anything else unreadable. */
+    /** The sheet as SheetFile refused it: a formula with no saved result or a number too long by its cell, too large, or unreadable. */
     public static function refused(SheetRefused $refused): self
     {
-        return $refused->reason === SheetRefused::FORMULA_UNSAVED
-            ? new self([(string) __('people.import.error.formula_unsaved', ['cell' => (string) $refused->cell])])
-            : self::unreadable();
+        return match ($refused->reason) {
+            SheetRefused::FORMULA_UNSAVED => new self([(string) __('people.import.error.formula_unsaved', ['cell' => (string) $refused->cell])]),
+            SheetRefused::NUMBER_TOO_LONG => new self([(string) __('people.import.error.number_too_long', ['cell' => (string) $refused->cell])]),
+            SheetRefused::TOO_LARGE => new self([(string) __('people.import.error.too_large')]),
+            default => self::unreadable(),
+        };
     }
 }

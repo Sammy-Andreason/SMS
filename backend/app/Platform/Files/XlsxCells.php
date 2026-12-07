@@ -72,14 +72,18 @@ final class XlsxCells
     /** The longest text a number cell may store (`<v>`): far more than any amount; a longer one is refused. */
     public const int MAX_NUMBER_TEXT = 64;
 
+    /** The most parts (zip entries) a workbook may hold; an Excel or LibreOffice file has a dozen or two. */
+    public const int MAX_PARTS = 1000;
+
     /**
      * Reads the workbook's first sheet (the one an import reads) as openspout cannot: streaming, with XMLReader, in
-     * bounded memory. Refused (SheetRefused) on anything it cannot read or that declares a DOCTYPE; before reading,
-     * when the first sheet is larger unzipped than files.sheet_xml_max_bytes or any other part than
-     * files.sheet_part_max_bytes (openspout holds the shared strings in memory); past MAX_CELLS or MAX_NUMBERS or a
-     * number cell's text past MAX_NUMBER_TEXT; and on the first formula saved with no result or an empty one (an `<f>`
-     * and no `<v>`, or a blank `<v>`, unless the formula is of type `str`, whose empty text is a real empty string:
-     * openspout reads the others as 0), naming its cell.
+     * bounded memory. Before anything is parsed, every part is inflated once and counted (inflatedSizes(): never the
+     * zip's own stated sizes) and refused past its limit or with a DOCTYPE; the first sheet is resolved exactly as
+     * openspout resolves it (firstSheet()). Then refused (SheetRefused) on anything it cannot read, past MAX_CELLS or
+     * MAX_NUMBERS, a number cell's text past MAX_NUMBER_TEXT (naming it), and the first formula saved with no result
+     * or an empty one (an `<f>` and no `<v>`, or a blank `<v>`, unless the formula is of type `str`, whose empty text
+     * is a real empty string: openspout reads the others as 0), naming its cell. Only a number cell's text is kept;
+     * any other formula result is only checked for being there, however long it is.
      * Returns whether the sheet holds any formula (openspout also reads a text cell that begins with `=` as a formula
      * with no result: in a sheet with no formula, every such cell is text) and each number cell's stored text.
      *
@@ -144,7 +148,8 @@ final class XlsxCells
                     $formulas = true;
                     $cell['f'] = true;
                 } elseif ($cell !== null && $name === 'v') {
-                    $cell['v'] = $reader->isEmptyElement ? '' : self::shortText($reader);
+                    // Only a number cell's text is kept, and capped; any other result is only checked for being there.
+                    $cell['v'] = $reader->isEmptyElement ? '' : (in_array($cell['type'], ['', 'n'], true) ? self::shortText($reader, $cell['ref']) : self::presence($reader));
                 }
             } elseif ($reader->nodeType === XMLReader::END_ELEMENT && $reader->localName === 'c' && $cell !== null) {
                 if ($cell['f'] && trim((string) $cell['v']) === '' && $cell['type'] !== 'str') {
@@ -164,10 +169,11 @@ final class XlsxCells
     }
 
     /**
-     * The text of the `<v>` element the reader is on, read node by node; refused once it passes MAX_NUMBER_TEXT bytes
+     * The text of a number cell's `<v>` element the reader is on, read node by node; refused, naming the cell, once it
+     * passes MAX_NUMBER_TEXT bytes
      * (only the cell's own text nodes are ever held, and libxml limits each to 10 MB).
      */
-    private static function shortText(XMLReader $reader): string
+    private static function shortText(XMLReader $reader, string $ref): string
     {
         $text = '';
         $depth = $reader->depth;
@@ -175,7 +181,7 @@ final class XlsxCells
             if (in_array($reader->nodeType, [XMLReader::TEXT, XMLReader::CDATA, XMLReader::WHITESPACE, XMLReader::SIGNIFICANT_WHITESPACE], true)) {
                 $text .= $reader->value;
                 if (strlen($text) > self::MAX_NUMBER_TEXT) {
-                    throw SheetRefused::tooLarge();
+                    throw SheetRefused::numberTooLong($ref);
                 }
             }
         }
@@ -184,12 +190,30 @@ final class XlsxCells
     }
 
     /**
+     * Whether the `<v>` element the reader is on holds any text but spaces ('x' when it does, '' when not), keeping
+     * none of it: a text or boolean formula's result, whose length is not the scan's to judge.
+     */
+    private static function presence(XMLReader $reader): string
+    {
+        $seen = '';
+        $depth = $reader->depth;
+        while (@$reader->read() && $reader->depth > $depth) {
+            if ($seen === '' && in_array($reader->nodeType, [XMLReader::TEXT, XMLReader::CDATA], true) && trim($reader->value) !== '') {
+                $seen = 'x';
+            }
+        }
+
+        return $seen;
+    }
+
+    /**
      * The zip entry of the workbook's first sheet, resolved exactly as openspout resolves it (SheetManager): the first
-     * `sheet` element of `xl/workbook.xml` by its literal `r:id` attribute, and the relationship with that `Id` in
-     * `xl/_rels/workbook.xml.rels`, its target under `/xl/`. Refused where the two could differ or the file is not a
-     * workbook that says so: no `r:id`, a prefixed or missing `sheet` element, not one relationship with the id, a
-     * target that leaves `xl/`. Refused too, before anything is read, when the sheet is larger unzipped than
-     * files.sheet_xml_max_bytes or any other part (the shared strings among them) than files.sheet_part_max_bytes.
+     * element named `sheet` (any prefix, as openspout matches the local name) of `xl/workbook.xml` by its literal
+     * `r:id` attribute, and the relationship with that `Id` in `xl/_rels/workbook.xml.rels`, its target under `/xl/`.
+     * Refused where the two could differ or the file is not a workbook that says so: no `sheet` element or no literal
+     * `r:id`, not exactly one relationship with the id, a target that leaves `xl/`. Every part is first inflated and
+     * counted (inflatedSizes()); the sheet may be up to files.sheet_xml_max_bytes and any other part (the shared
+     * strings among them) up to files.sheet_part_max_bytes, as they really inflate.
      *
      * @throws SheetRefused
      */
@@ -201,11 +225,12 @@ final class XlsxCells
         }
 
         try {
-            $workbook = self::smallXml($zip, 'xl/workbook.xml');
-            $rels = self::smallXml($zip, 'xl/_rels/workbook.xml.rels');
+            $sizes = self::inflatedSizes($zip);
+            $workbook = self::smallXml($zip, 'xl/workbook.xml', $sizes);
+            $rels = self::smallXml($zip, 'xl/_rels/workbook.xml.rels', $sizes);
             $sheets = $workbook->getElementsByTagNameNS('*', 'sheet');
             $first = $sheets->item(0);
-            if ($first === null || $first->nodeName !== 'sheet' || ! $first->hasAttribute('r:id')) {
+            if ($first === null || ! $first->hasAttribute('r:id')) {
                 throw SheetRefused::unreadable();
             }
             $id = $first->getAttribute('r:id');
@@ -223,7 +248,7 @@ final class XlsxCells
             if ($zip->locateName($entry) === false) {
                 throw SheetRefused::unreadable();
             }
-            self::refuseLargeParts($zip, $entry);
+            self::refuseLargeParts($sizes, $entry);
 
             return $entry;
         } finally {
@@ -231,24 +256,84 @@ final class XlsxCells
         }
     }
 
-    /** Refuses the workbook when $sheet, or any other part, is larger unzipped than its limit (the zip's own sizes). */
-    private static function refuseLargeParts(ZipArchive $zip, string $sheet): void
+    /**
+     * Refuses the workbook when $sheet, or any other part, is larger unzipped than its limit, by what each part really
+     * inflated to.
+     *
+     * @param  array<string, int>  $sizes
+     */
+    private static function refuseLargeParts(array $sizes, string $sheet): void
     {
-        $sheetMax = config()->integer('files.sheet_xml_max_bytes');
         $partMax = config()->integer('files.sheet_part_max_bytes');
-        for ($i = 0; $i < $zip->numFiles; $i++) {
-            $stat = $zip->statIndex($i);
-            if ($stat === false || $stat['size'] > ($stat['name'] === $sheet ? $sheetMax : $partMax)) {
+        foreach ($sizes as $name => $size) {
+            if ($name !== $sheet && $size > $partMax) {
                 throw SheetRefused::tooLarge();
             }
         }
     }
 
-    /** One of the workbook's small parts (at most 1 MB) as a DOM; refused when missing, larger, not XML or with a DOCTYPE. */
-    private static function smallXml(ZipArchive $zip, string $name): DOMDocument
+    /**
+     * What every part of the workbook really inflates to, by name, never what the zip states (a crafted file can state
+     * 1,000 bytes for a part that inflates to a gigabyte, and openspout keeps the shared strings in memory). Each part
+     * is streamed in 64 KB chunks and counted; refused as too large past files.sheet_xml_max_bytes for one part, past
+     * twice that for all of them, or past MAX_PARTS parts; refused as unreadable when a part cannot be read or declares
+     * a DOCTYPE (`<!DOCTYPE` anywhere in it: in XML text a `<` is always escaped, so only markup carries it).
+     *
+     * @return array<string, int>
+     *
+     * @throws SheetRefused
+     */
+    private static function inflatedSizes(ZipArchive $zip): array
     {
-        $stat = $zip->statName($name);
-        if ($stat === false || $stat['size'] > 1024 * 1024) {
+        $partMax = config()->integer('files.sheet_xml_max_bytes');
+        $totalMax = 2 * $partMax;
+        if ($zip->numFiles > self::MAX_PARTS) {
+            throw SheetRefused::tooLarge();
+        }
+        $sizes = [];
+        $total = 0;
+        for ($i = 0; $i < $zip->numFiles; $i++) {
+            $name = $zip->getNameIndex($i);
+            $stream = $name === false ? false : $zip->getStream($name);
+            if (! is_string($name) || ! is_resource($stream)) {
+                throw SheetRefused::unreadable();
+            }
+            $size = 0;
+            $tail = '';
+            try {
+                while (! feof($stream)) {
+                    $chunk = fread($stream, 65536);
+                    if ($chunk === false) {
+                        throw SheetRefused::unreadable();
+                    }
+                    $size += strlen($chunk);
+                    $total += strlen($chunk);
+                    if ($size > $partMax || $total > $totalMax) {
+                        throw SheetRefused::tooLarge();
+                    }
+                    if (stripos($tail.$chunk, '<!DOCTYPE') !== false) {
+                        throw SheetRefused::unreadable();
+                    }
+                    $tail = substr($chunk, -16);
+                }
+            } finally {
+                fclose($stream);
+            }
+            $sizes[$name] = $size;
+        }
+
+        return $sizes;
+    }
+
+    /**
+     * One of the workbook's small parts (at most 1 MB, as it really inflates) as a DOM; refused when missing, larger,
+     * not XML or with a DOCTYPE.
+     *
+     * @param  array<string, int>  $sizes
+     */
+    private static function smallXml(ZipArchive $zip, string $name, array $sizes): DOMDocument
+    {
+        if (($sizes[$name] ?? PHP_INT_MAX) > 1024 * 1024) {
             throw SheetRefused::unreadable();
         }
         $dom = new DOMDocument;
