@@ -17,6 +17,7 @@ use App\Platform\Money\Money;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Database\Query\JoinClause;
 use Illuminate\Support\Facades\DB;
 use LogicException;
@@ -254,7 +255,8 @@ final readonly class MatchReads
     /**
      * Whether the completed reconciliation $done is in doubt (plan F4, Review Focus 3): a match it counted, a confirmed
      * match (confirmed by the time it was completed) of a statement line dated up to its day against an entry dated up
-     * to its day, has been voided since or is now stale (its entry voided). Its bank's stale matches up to its day
+     * to its day, has been voided since or is now stale (its entry voided), or its entry was voided and the pair settled
+     * only since (pairedSince(): a bounced cheque's bounce matched after completing). Its bank's stale matches up to its day
      * ($stale, as staleMatches() reads them) are read here unless given. A void at the very moment of completing counts
      * as since: a void is never missed.
      *
@@ -278,7 +280,7 @@ final readonly class MatchReads
         $stale ??= $this->staleMatches($done->bankAccount()->firstOrFail(), $asOf);
         $counted = array_values(array_filter($stale, fn (BankMatch $match): bool => $match->status === MatchStatus::Confirmed
             && $match->confirmed_at !== null && $match->confirmed_at->lessThanOrEqualTo($done->completed_at)));
-        $entryIds = array_values(array_unique([...$voided, ...array_map(fn (BankMatch $match): string => $match->journal_line_id, $counted)]));
+        $entryIds = array_values(array_unique([...$voided, ...array_map(fn (BankMatch $match): string => $match->journal_line_id, $counted), ...$this->pairedSince($done)]));
         if ($entryIds === []) {
             return false;
         }
@@ -286,6 +288,50 @@ final readonly class MatchReads
 
         // An entry no longer read as a money line is counted as leaned on.
         return array_any($entryIds, fn (string $id): bool => ! isset($entries[$id]) || $entries[$id]->entryDate->lessThanOrEqualTo($asOf));
+    }
+
+    /**
+     * The entries $done counted whose voided pair was settled only after it was completed (inDoubt()): a match confirmed
+     * since then on a cancelled entry whose partner $done counted a match on. Such a pair was not wholly matched when
+     * $done was completed (completing refuses a stale match), so the books as of its day have changed under it. Reads
+     * only the matches confirmed since, never the bank's history. The partners' ids.
+     *
+     * @return list<string>
+     */
+    private function pairedSince(BankReconciliation $done): array
+    {
+        $since = [];
+        $rows = DB::table('bank_matches')->where('bank_account_id', $done->bank_account_id)->whereNull('voided_at')
+            ->where('status', MatchStatus::Confirmed->value)->where('confirmed_at', '>=', $done->completed_at)
+            ->pluck('journal_line_id');
+        foreach ($rows as $id) {
+            $since[] = is_string($id) ? $id : throw new LogicException('A match came back without its journal line.');
+        }
+        $partners = [];
+        foreach ($this->moneyLines->byIds(array_values(array_unique($since))) as $line) {
+            if ($line->cancelled && $line->partnerId !== null) {
+                $partners[] = $line->partnerId;
+            }
+        }
+        if ($partners === []) {
+            return [];
+        }
+        $leaned = [];
+        foreach (IdChunks::of($partners) as $chunk) {
+            $rows = DB::table('bank_matches as m')
+                ->join('bank_statement_lines as s', 's.id', '=', 'm.bank_statement_line_id')
+                ->whereIn('m.journal_line_id', $chunk)
+                ->where('m.status', MatchStatus::Confirmed->value)
+                ->where('m.confirmed_at', '<=', $done->completed_at)
+                ->where(fn (QueryBuilder $query) => $query->whereNull('m.voided_at')->orWhere('m.voided_at', '>=', $done->completed_at))
+                ->where('s.txn_date', '<=', $done->as_of->toDateString())
+                ->distinct()->pluck('m.journal_line_id');
+            foreach ($rows as $id) {
+                $leaned[] = is_string($id) ? $id : throw new LogicException('A match came back without its journal line.');
+            }
+        }
+
+        return $leaned;
     }
 
     /**

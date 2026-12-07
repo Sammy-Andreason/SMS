@@ -186,9 +186,42 @@ it('voiding a matched receipt puts a completed reconciliation in doubt', functio
     reconLater();
     app(VoidPayment::class)->handle($payment, 'The cheque bounced');
 
+    // The deposit's match is stale (its receipt voided): in doubt, and the day is not settled.
     expect(app(MatchReads::class)->inDoubt($done))->toBeTrue()
-        // Settled again (the stale match undone, the bounce matched to the reversal): still in doubt until completed again.
         ->and(refusedWith(fn () => reconComplete()))->toBe('form|banking.reconcile.unsettled');
+
+    // The bounce arrives on December's statement and is matched to the reversal: the pair clears, nothing is stale, yet
+    // the books as of 30 Nov changed under the reconciliation, so it stays in doubt until the day is completed again.
+    reconLater();
+    [, [$bounce]] = BankMatches::statement('2026-12-01', '2026-12-02', (int) ($books->chhetrum / 100) - 14_000, [[0, 14_000, '2026-12-02', 'RETURNED CHQ']], opening: (int) ($books->chhetrum / 100));
+    reconMatch($bounce, $payment->id, 14_000, 'voided');
+    expect(app(MatchReads::class)->staleMatches(BankStatements::bank()))->toBe([])
+        ->and(app(MatchReads::class)->inDoubt($done))->toBeTrue();
+
+    reconLater();
+    $again = reconComplete();
+    expect($again->uncleared_out_amount->equals(Money::ngultrum(14_000)))->toBeTrue()
+        ->and(app(MatchReads::class)->inDoubt($again))->toBeFalse();
+});
+
+it('a bounced cheque settled before completing leaves the reconciliation sound', function (): void {
+    ['pema' => $pema] = FeePayments::school();
+    app(SwitchPayablesOn::class)->handle();
+    app(SwitchBankingOn::class)->handle();
+    $payment = FeePayments::record([[$pema->student_id, 14_000]], on: '2026-11-12', method: PaymentMethod::Cheque, ref: 'CHQ 552211');
+    $books = (int) (Banking::balance('1100', '2026-11-30')->chhetrum / 100);
+    [, [$deposit, $bounce]] = BankMatches::statement('2026-11-01', '2026-11-30', $books - 14_000, [[14_000, 0, '2026-11-13'], [0, 14_000, '2026-11-18']], opening: $books - 14_000);
+    reconMatch($deposit, $payment->id, 14_000);
+    reconLater();
+    app(VoidPayment::class)->handle($payment, 'The cheque bounced');
+    reconLater();
+    reconMatch($bounce, $payment->id, 14_000, 'voided');
+    reconLater();
+
+    $done = reconComplete();
+    reconLater();
+
+    expect(app(MatchReads::class)->inDoubt($done))->toBeFalse();
 });
 
 it('a receipt matched to a statement line after the day is still not cleared as of the day', function (): void {
