@@ -80,6 +80,7 @@ final readonly class ReconcileLines
             $stale[$match->id] = true;
         }
         $entries = $this->moneyLines->byIds(array_values(array_unique(array_map(fn (BankMatch $match): string => $match->journal_line_id, array_merge([], ...array_values($matches))))));
+        $links = $this->links($entries);
 
         $asides = $this->inBooks->setAsideOf(array_values(array_map(fn (BankStatementLine $line): string => $line->id, $lines)));
         $switchOver = $this->inBooks->switchOver();
@@ -103,7 +104,7 @@ final readonly class ReconcileLines
                 'in' => $line->money_in_amount->isZero() ? '' : $line->money_in_amount->format(),
                 'out' => $line->money_out_amount->isZero() ? '' : $line->money_out_amount->format(),
                 'remaining' => $remaining->format(),
-                'matches' => array_map(fn (BankMatch $match): array => $this->matchRow($match, $entries[$match->journal_line_id] ?? null, isset($stale[$match->id])), $on),
+                'matches' => array_map(fn (BankMatch $match): array => self::matchRow($match, $entries[$match->journal_line_id] ?? null, isset($stale[$match->id]), $links), $on),
                 'creates' => $group === 'unmatched' && $mayReconcile ? $this->creates($bank, $line, $remaining) : [],
                 'aside' => isset($asides[$line->id]) ? ['id' => $asides[$line->id]->id, 'note' => self::asideNote($asides[$line->id])] : null,
                 'mayAside' => $group === 'unmatched' && $mayReconcile && $on === [],
@@ -147,20 +148,34 @@ final readonly class ReconcileLines
         }
 
         $taken = $this->reads->takenAmount(array_map(fn (array $pair): string => $pair[0]->id, [...$open, ...$voided]));
+        $links = $this->links(array_map(fn (array $pair): MoneyLine => $pair[0], [...$open, ...$voided]));
 
         return [
-            'entries' => array_map(fn (array $pair): array => $this->entryRow($pair[0], $pair[1], $taken), $open),
-            'voided' => array_map(fn (array $pair): array => $this->entryRow($pair[0], $pair[1], $taken), $voided),
+            'entries' => array_map(fn (array $pair): array => self::entryRow($pair[0], $pair[1], $taken, $links), $open),
+            'voided' => array_map(fn (array $pair): array => self::entryRow($pair[0], $pair[1], $taken, $links), $voided),
         ];
     }
 
     /**
-     * An entry as the screen lists it: what it can still be matched for is its amount less $taken of it.
+     * The source links of $entries' documents, in one pass (SourceLinks::forMany(), phase F cleanup 3).
+     *
+     * @param  array<array-key, MoneyLine>  $entries
+     * @return array<string, array{url: string, label: string}>
+     */
+    private function links(array $entries): array
+    {
+        return $this->sourceLinks->forMany(array_values(array_map(fn (MoneyLine $line): array => [$line->sourceType, $line->sourceId], $entries)));
+    }
+
+    /**
+     * An entry as the screen lists it: what it can still be matched for is its amount less $taken of it; its source
+     * link from $links (links()).
      *
      * @param  array<string, Money>  $taken
+     * @param  array<string, array{url: string, label: string}>  $links
      * @return EntryRow
      */
-    private function entryRow(MoneyLine $line, Money $uncleared, array $taken): array
+    private static function entryRow(MoneyLine $line, Money $uncleared, array $taken, array $links): array
     {
         $available = $line->amount->minusAllowingNegative($taken[$line->id] ?? Money::zero());
 
@@ -174,7 +189,7 @@ final readonly class ReconcileLines
             'uncleared' => $uncleared->format(),
             'available' => $available->isPositive() ? $available->format() : Money::zero()->format(),
             'pickable' => $available->isPositive(),
-            'link' => $this->sourceLinks->for($line->sourceType, $line->sourceId),
+            'link' => $links[SourceLinks::key($line->sourceType, $line->sourceId)] ?? null,
         ];
     }
 
@@ -268,11 +283,12 @@ final readonly class ReconcileLines
 
     /**
      * A match as the screen lists it under its line: the entry (journal number, day, what it says), the amount, whether
-     * it is a proposal or stale, and the entry's source link.
+     * it is a proposal or stale, and the entry's source link (from $links, links()).
      *
+     * @param  array<string, array{url: string, label: string}>  $links
      * @return MatchRow
      */
-    private function matchRow(BankMatch $match, ?MoneyLine $entry, bool $stale): array
+    private static function matchRow(BankMatch $match, ?MoneyLine $entry, bool $stale, array $links): array
     {
         return [
             'id' => $match->id,
@@ -280,7 +296,7 @@ final readonly class ReconcileLines
             'amount' => $match->amount->format(),
             'proposed' => $match->status === MatchStatus::Proposed,
             'stale' => $stale,
-            'link' => $entry === null ? null : $this->sourceLinks->for($entry->sourceType, $entry->sourceId),
+            'link' => $entry === null ? null : $links[SourceLinks::key($entry->sourceType, $entry->sourceId)] ?? null,
         ];
     }
 

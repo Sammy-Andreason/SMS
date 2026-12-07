@@ -11,7 +11,7 @@ use App\Modules\Ledger\Models\OutstandingItem;
 use App\Modules\Ledger\Models\OutstandingList;
 use App\Platform\Ui\Contracts\SourceLink;
 use App\Platform\Ui\LinkTarget;
-use Illuminate\Support\Str;
+use App\Platform\Ui\SourceIds;
 
 /**
  * Which Ledger page shows a manual journal's source (manifest `sourceLinks`, plan M1): its draft, read only once
@@ -20,18 +20,24 @@ use Illuminate\Support\Str;
  */
 final class LedgerSourceLink implements SourceLink
 {
-    public function link(string $sourceType, string $sourceId): ?LinkTarget
+    public function links(array $idsByType): array
     {
-        if (in_array($sourceType, [OutstandingItem::SOURCE_TYPE, OutstandingList::SOURCE_TYPE], true)) {
-            return new LinkTarget('ledger.outstanding', [], (string) __('ledger.source_link.outstanding'));
-        }
-        if ($sourceType === OpeningEntry::SOURCE_TYPE) {
-            return new LinkTarget('ledger.opening', [], (string) __('ledger.source_link.opening'));
-        }
-        if ($sourceType !== PostManualJournal::SOURCE_TYPE || ! Str::isUuid($sourceId) || ! JournalDraft::query()->whereKey($sourceId)->exists()) {
-            return null;
+        $links = [];
+        foreach ($idsByType as $type => $ids) {
+            $target = match ($type) {
+                OutstandingItem::SOURCE_TYPE, OutstandingList::SOURCE_TYPE => new LinkTarget('ledger.outstanding', [], (string) __('ledger.source_link.outstanding')),
+                OpeningEntry::SOURCE_TYPE => new LinkTarget('ledger.opening', [], (string) __('ledger.source_link.opening')),
+                default => null,
+            };
+            if ($target !== null) {
+                $links[$type] = array_fill_keys($ids, $target);
+            } elseif ($type === PostManualJournal::SOURCE_TYPE) {
+                foreach (SourceIds::pluck(JournalDraft::class, $ids) as $id => $draft) {
+                    $links[$type][$id] = new LinkTarget('ledger.manual.edit', ['draft' => $draft], (string) __('ledger.source_link.manual'));
+                }
+            }
         }
 
-        return new LinkTarget('ledger.manual.edit', ['draft' => $sourceId], (string) __('ledger.source_link.manual'));
+        return $links;
     }
 }

@@ -10,7 +10,7 @@ use App\Modules\Banking\Posting\BankAdjustmentRecorded;
 use App\Modules\Banking\Posting\TransferRecorded;
 use App\Platform\Ui\Contracts\SourceLink;
 use App\Platform\Ui\LinkTarget;
-use Illuminate\Support\Str;
+use App\Platform\Ui\SourceIds;
 
 /**
  * Which Banking page shows a journal's source (manifest `sourceLinks`, plan M1 as built): a transfer's journal opens the
@@ -19,18 +19,20 @@ use Illuminate\Support\Str;
  */
 final class BankingSourceLink implements SourceLink
 {
-    public function link(string $sourceType, string $sourceId): ?LinkTarget
+    public function links(array $idsByType): array
     {
-        if (! Str::isUuid($sourceId)) {
-            return null;
+        $links = [];
+        foreach ($idsByType as $type => $ids) {
+            [$model, $route, $parameter, $label] = match ($type) {
+                TransferRecorded::SOURCE_TYPE => [MoneyTransfer::class, 'banking.transfers', 'transfer', 'banking.source_link.transfer'],
+                BankAdjustmentRecorded::SOURCE_TYPE => [BankAdjustment::class, 'banking.adjustments', 'adjustment', 'banking.source_link.adjustment'],
+                default => [null, '', '', ''],
+            };
+            foreach ($model === null ? [] : SourceIds::pluck($model, $ids) as $id => $document) {
+                $links[$type][$id] = new LinkTarget($route, [$parameter => $document], (string) __($label));
+            }
         }
 
-        return match ($sourceType) {
-            TransferRecorded::SOURCE_TYPE => MoneyTransfer::query()->whereKey($sourceId)->exists()
-                ? new LinkTarget('banking.transfers', ['transfer' => $sourceId], (string) __('banking.source_link.transfer')) : null,
-            BankAdjustmentRecorded::SOURCE_TYPE => BankAdjustment::query()->whereKey($sourceId)->exists()
-                ? new LinkTarget('banking.adjustments', ['adjustment' => $sourceId], (string) __('banking.source_link.adjustment')) : null,
-            default => null,
-        };
+        return $links;
     }
 }

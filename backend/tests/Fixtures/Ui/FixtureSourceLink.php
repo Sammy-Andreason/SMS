@@ -14,14 +14,24 @@ use App\Platform\Ui\LinkTarget;
  */
 final class FixtureSourceLink implements SourceLink
 {
-    public function link(string $sourceType, string $sourceId): ?LinkTarget
+    public function links(array $idsByType): array
     {
-        return match ($sourceType) {
-            'probe.unguarded' => new LinkTarget('probe.unguarded', [], 'Unguarded'),
-            'probe.school' => new LinkTarget('probe.guarded', ['school' => 'another-school', 'thing' => $sourceId], 'Guarded'),
-            'probe.foreign' => new LinkTarget('fees.payments.receipt', ['payment' => $sourceId], 'Someone else\'s'),
-            'probe.own' => new LinkTarget('probe.guarded', ['thing' => $sourceId], 'Guarded'),
-            default => null,
-        };
+        $links = [];
+        foreach ($idsByType as $type => $ids) {
+            foreach ($ids as $id) {
+                $target = match ($type) {
+                    'probe.unguarded' => new LinkTarget('probe.unguarded', [], 'Unguarded'),
+                    'probe.school' => new LinkTarget('probe.guarded', ['school' => 'another-school', 'thing' => $id], 'Guarded'),
+                    'probe.foreign' => new LinkTarget('fees.payments.receipt', ['payment' => $id], 'Someone else\'s'),
+                    'probe.own' => new LinkTarget('probe.guarded', ['thing' => $id], 'Guarded'),
+                    default => null,
+                };
+                if ($target !== null) {
+                    $links[$type][$id] = $target;
+                }
+            }
+        }
+
+        return $links;
     }
 }

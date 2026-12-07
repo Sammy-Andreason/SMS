@@ -12,7 +12,7 @@ use App\Modules\Payables\Posting\BillPaymentRecorded;
 use App\Modules\Payables\Posting\PettyCashSpent;
 use App\Platform\Ui\Contracts\SourceLink;
 use App\Platform\Ui\LinkTarget;
-use Illuminate\Support\Str;
+use App\Platform\Ui\SourceIds;
 
 /**
  * Which Payables page shows a journal's source (manifest `sourceLinks`, plan M1 as built): a bill's journal opens the
@@ -21,20 +21,21 @@ use Illuminate\Support\Str;
  */
 final class PayablesSourceLink implements SourceLink
 {
-    public function link(string $sourceType, string $sourceId): ?LinkTarget
+    public function links(array $idsByType): array
     {
-        if (! Str::isUuid($sourceId)) {
-            return null;
+        $links = [];
+        foreach ($idsByType as $type => $ids) {
+            [$model, $route, $parameter, $label] = match ($type) {
+                BillApproved::SOURCE_TYPE => [Bill::class, 'payables.bills.show', 'bill', 'payables.source_link.bill'],
+                BillPaymentRecorded::SOURCE_TYPE => [BillPayment::class, 'payables.payments.show', 'payment', 'payables.source_link.payment'],
+                PettyCashSpent::SOURCE_TYPE => [PettyCashVoucher::class, 'payables.petty_cash.show', 'voucher', 'payables.source_link.petty_cash'],
+                default => [null, '', '', ''],
+            };
+            foreach ($model === null ? [] : SourceIds::pluck($model, $ids) as $id => $document) {
+                $links[$type][$id] = new LinkTarget($route, [$parameter => $document], (string) __($label));
+            }
         }
 
-        return match ($sourceType) {
-            BillApproved::SOURCE_TYPE => Bill::query()->whereKey($sourceId)->exists()
-                ? new LinkTarget('payables.bills.show', ['bill' => $sourceId], (string) __('payables.source_link.bill')) : null,
-            BillPaymentRecorded::SOURCE_TYPE => BillPayment::query()->whereKey($sourceId)->exists()
-                ? new LinkTarget('payables.payments.show', ['payment' => $sourceId], (string) __('payables.source_link.payment')) : null,
-            PettyCashSpent::SOURCE_TYPE => PettyCashVoucher::query()->whereKey($sourceId)->exists()
-                ? new LinkTarget('payables.petty_cash.show', ['voucher' => $sourceId], (string) __('payables.source_link.petty_cash')) : null,
-            default => null,
-        };
+        return $links;
     }
 }

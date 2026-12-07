@@ -12,6 +12,7 @@ use App\Platform\Settings\SchoolModules;
 use App\Platform\Tenancy\Models\School;
 use App\Platform\Ui\SourceLinks;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
 use Tests\Fixtures\Modules\Anchor\AnchorServiceProvider;
@@ -109,4 +110,33 @@ it('gives no link to a route of another module than the one that answered (phase
     // The accountant may open the receipt, but the probe module may not link to Fees' page.
     expect(app(SourceLinks::class)->for('probe.foreign', $payment->id))->toBeNull()
         ->and(app(SourceLinks::class)->for('fees.payment', $payment->id))->not->toBeNull();
+});
+
+it('links many documents at once, with the same reads for three as for one (wave C item 2)', function (): void {
+    ['school' => $school, 'pema' => $pema] = FeePayments::school();
+    $payments = [
+        FeePayments::record([[$pema->student_id, 1000]], ref: 'MB-1'),
+        FeePayments::record([[$pema->student_id, 1000]], ref: 'MB-2'),
+        FeePayments::record([[$pema->student_id, 1000]], ref: 'MB-3'),
+    ];
+    $charge = FeeCharge::query()->where('student_id', $pema->student_id)->firstOrFail();
+    $missing = (string) Str::uuid7();
+    $links = app(SourceLinks::class);
+
+    $many = $links->forMany([['fees.payment', $payments[0]->id], ['fees.payment', $payments[1]->id], ['fees.charge', $charge->id], ['fees.payment', $missing], ['tests.source', $missing]]);
+    expect($many)->toBe([
+        'fees.payment '.$payments[0]->id => $links->for('fees.payment', $payments[0]->id),
+        'fees.payment '.$payments[1]->id => $links->for('fees.payment', $payments[1]->id),
+        'fees.charge '.$charge->id => $links->for('fees.charge', $charge->id),
+    ]);
+
+    $reads = function (array $sources) use ($links): int {
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $links->forMany($sources);
+        DB::disableQueryLog();
+
+        return count(DB::getQueryLog());
+    };
+    expect($reads(array_map(fn ($payment): array => ['fees.payment', $payment->id], $payments)))->toBe($reads([['fees.payment', $payments[0]->id]]));
 });

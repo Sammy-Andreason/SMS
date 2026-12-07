@@ -16,36 +16,52 @@ use App\Modules\Fees\Posting\PaymentRecorded;
 use App\Modules\Fees\Posting\RefundPaid;
 use App\Platform\Ui\Contracts\SourceLink;
 use App\Platform\Ui\LinkTarget;
-use Illuminate\Support\Str;
+use App\Platform\Ui\SourceIds;
 
 /**
  * Which Fees page shows a fee journal's source document (manifest `sourceLinks`, plan M1): a payment (and an opening
  * credit, posted as one) its receipt; a charge, an adjustment (a concession, a cancellation, a write-off), an
- * allocation (advance applied or released) and a refund the student's fees. Each is one read in the current school;
- * an id that is not one of its documents has no page.
+ * allocation (advance applied or released) and a refund the student's fees. A few reads per type in the current
+ * school; an id that is not one of its documents has no page.
  */
 final class FeesSourceLink implements SourceLink
 {
-    public function link(string $sourceType, string $sourceId): ?LinkTarget
+    public function links(array $idsByType): array
     {
-        if (! Str::isUuid($sourceId)) {
-            return null;
+        $links = [];
+        foreach ($idsByType as $type => $ids) {
+            if ($type === PaymentRecorded::SOURCE_TYPE) {
+                foreach (SourceIds::pluck(FeePayment::class, $ids) as $id => $payment) {
+                    $links[$type][$id] = new LinkTarget('fees.payments.receipt', ['payment' => $payment], (string) __('fees.source_link.payment'));
+                }
+
+                continue;
+            }
+            $students = match ($type) {
+                ChargeIssued::SOURCE_TYPE => SourceIds::pluck(FeeCharge::class, $ids, 'student_id'),
+                AdjustmentJournal::SOURCE_TYPE => self::throughCharge(SourceIds::pluck(FeeChargeAdjustment::class, $ids, 'fee_charge_id')),
+                AdvanceApplied::SOURCE_TYPE => self::throughCharge(SourceIds::pluck(FeeAllocation::class, $ids, 'fee_charge_id')),
+                RefundPaid::SOURCE_TYPE => SourceIds::pluck(FeeRefund::class, $ids, 'student_id'),
+                default => [],
+            };
+            foreach ($students as $id => $student) {
+                $links[$type][$id] = new LinkTarget('fees.students.show', ['student' => $student], (string) __('fees.source_link.student'));
+            }
         }
 
-        if ($sourceType === PaymentRecorded::SOURCE_TYPE) {
-            return FeePayment::query()->whereKey($sourceId)->exists()
-                ? new LinkTarget('fees.payments.receipt', ['payment' => $sourceId], (string) __('fees.source_link.payment'))
-                : null;
-        }
+        return $links;
+    }
 
-        $student = match ($sourceType) {
-            ChargeIssued::SOURCE_TYPE => FeeCharge::query()->whereKey($sourceId)->value('student_id'),
-            AdjustmentJournal::SOURCE_TYPE => FeeCharge::query()->whereIn('id', FeeChargeAdjustment::query()->whereKey($sourceId)->select('fee_charge_id'))->value('student_id'),
-            AdvanceApplied::SOURCE_TYPE => FeeCharge::query()->whereIn('id', FeeAllocation::query()->whereKey($sourceId)->select('fee_charge_id'))->value('student_id'),
-            RefundPaid::SOURCE_TYPE => FeeRefund::query()->whereKey($sourceId)->value('student_id'),
-            default => null,
-        };
+    /**
+     * $charges (document id => its charge's id) as document id => the charge's student.
+     *
+     * @param  array<string, string>  $charges
+     * @return array<string, string>
+     */
+    private static function throughCharge(array $charges): array
+    {
+        $students = SourceIds::pluck(FeeCharge::class, array_values(array_unique($charges)), 'student_id');
 
-        return is_string($student) ? new LinkTarget('fees.students.show', ['student' => $student], (string) __('fees.source_link.student')) : null;
+        return array_filter(array_map(fn (string $charge): ?string => $students[$charge] ?? null, $charges), is_string(...));
     }
 }
