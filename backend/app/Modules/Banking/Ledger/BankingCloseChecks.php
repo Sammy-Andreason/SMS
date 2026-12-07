@@ -24,9 +24,9 @@ use Carbon\CarbonImmutable;
  * not a block (G4 lets the accountant pass it with a reason):
  * - `banking.reconciled`: every live bank account has a completed reconciliation as of the month's last day
  *   (the one that stands, ReconciliationReads::standing()) that is not in doubt (MatchReads::inDoubt()).
- * A bank with nothing to reconcile up to the month's end (no entry in the books and no statement line) passes, as a
- * petty cash float never used does (Payables' check); so does every bank of a school where Banking is off, which
- * cannot reconcile at all.
+ * A bank with nothing to reconcile up to the month's end (no entry in the books and no statement line since the
+ * switch-over, set aside or not) passes, as a petty cash float never used does (Payables' check); so does every bank
+ * of a school where Banking is off, which cannot reconcile at all.
  */
 final readonly class BankingCloseChecks implements CloseChecks
 {
@@ -66,7 +66,7 @@ final readonly class BankingCloseChecks implements CloseChecks
         return [new CloseCheckResult(self::NAME, $problems === [], false, $problems === [] ? null : implode(' ', array_map(strval(...), $problems)))];
     }
 
-    /** Whether the bank has an entry in the books or a statement line in the books (LinesInBooks) up to $lastDay. */
+    /** Whether the bank has an entry in the books, or a statement line dated from the switch-over (set aside or not), up to $lastDay. */
     private function used(string $accountId, ?BankAccount $bank, CarbonImmutable $switchOver, CarbonImmutable $lastDay): bool
     {
         $movements = $this->totals->dailyMovements($accountId, $switchOver, $lastDay);
@@ -78,7 +78,8 @@ final readonly class BankingCloseChecks implements CloseChecks
             return false;
         }
         $lines = BankStatementLine::query()->where('bank_account_id', $bank->id)->where('txn_date', '<=', $lastDay->toDateString());
-        $this->inBooks->scope($lines);
+        // A line set aside still counts: only a reconciliation shows it was rightly left out (re-review minor 6).
+        $this->inBooks->sinceSwitchOver($lines);
 
         return $lines->exists();
     }

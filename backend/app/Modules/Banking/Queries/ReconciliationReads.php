@@ -129,8 +129,8 @@ final readonly class ReconciliationReads
     /**
      * $bank's statement balance at the end of $day, signed (below nothing when overdrawn): the closing balance of the
      * latest statement ending on or before the day, plus the lines dated after it up to the day; or, before any statement
-     * ends, the opening balance of the first that has begun, plus its lines up to the day. Null when no statement has
-     * begun by then.
+     * ends, the opening balance of the first that has begun, plus its lines up to the day. The lines added leave out
+     * those set aside (re-review minor 1). Null when no statement has begun by then.
      */
     public function statementBalance(BankAccount $bank, CarbonImmutable $day): ?Money
     {
@@ -289,15 +289,17 @@ final readonly class ReconciliationReads
         return $open;
     }
 
-    /** What $bank's statement lines dated $from to $to moved, money in less money out (signed). */
+    /** What $bank's statement lines dated $from to $to moved, money in less money out (signed), the lines set aside left out. */
     private static function netOf(BankAccount $bank, CarbonImmutable $from, CarbonImmutable $to): Money
     {
         if ($from->greaterThan($to)) {
             return Money::zero();
         }
-        $net = DB::table('bank_statement_lines')->where('bank_account_id', $bank->id)
-            ->whereBetween('txn_date', [$from->toDateString(), $to->toDateString()])
-            ->selectRaw('coalesce(sum(money_in_amount - money_out_amount), 0)::bigint as net')->value('net');
+        $lines = DB::table('bank_statement_lines')->where('bank_account_id', $bank->id)
+            ->whereBetween('txn_date', [$from->toDateString(), $to->toDateString()]);
+        // A line set aside moved nothing (a doubled line); a line before the switch-over is still the bank's movement.
+        LinesInBooks::notSetAside($lines);
+        $net = $lines->selectRaw('coalesce(sum(money_in_amount - money_out_amount), 0)::bigint as net')->value('net');
 
         return Money::chhetrum(is_int($net) ? $net : throw new LogicException('The statement lines came back without their sum.'));
     }

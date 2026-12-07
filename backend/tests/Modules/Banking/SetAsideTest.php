@@ -31,6 +31,7 @@ use Tests\Support\ActsInSchool;
 use Tests\Support\Banking;
 use Tests\Support\BankMatches;
 use Tests\Support\BankStatements;
+use Tests\Support\LedgerChart;
 use Tests\Support\LockOrder;
 
 /*
@@ -163,6 +164,28 @@ it('undoing it is a void with a reason: the line is back, and a reconciliation t
     expect(app(MatchReads::class)->inDoubt($done))->toBeFalse()
         ->and(saCloseCheck()->passed)->toBeTrue()
         ->and(BankLineSetAside::query()->count())->toBe(2);
+});
+
+it('leaves a line set aside out of the statement balance between statement ends (re-review minor 1)', function (): void {
+    ['twin' => $twin] = saNovember();
+    $reads = app(ReconciliationReads::class);
+    $tenth = CarbonImmutable::parse('2026-11-10');
+    // Before any statement ends: the first statement's opening balance plus the lines to the day, the twin counted twice.
+    expect($reads->statementBalance(BankStatements::bank(), $tenth)?->equals(Money::ngultrum(500_000)))->toBeTrue();
+
+    app(SetLineAside::class)->handle($twin, 'Imported twice');
+
+    expect($reads->statementBalance(BankStatements::bank(), $tenth)?->equals(Money::ngultrum(250_000)))->toBeTrue();
+});
+
+it('counts a bank whose only lines in the month are set aside as used, so the close asks for its reconciliation (re-review minor 6)', function (): void {
+    Banking::books();
+    [, [$charge]] = BankMatches::statement('2026-11-01', '2026-11-30', -50, [[0, 50, '2026-11-10']]);
+    app(SetLineAside::class)->handle($charge, 'Not ours');
+
+    $check = saCloseCheck();
+    expect($check->passed)->toBeFalse()
+        ->and($check->message)->toContain(__('banking.close.not_reconciled', ['account' => LedgerChart::account('1100')->name, 'day' => '30 Nov 2026']));
 });
 
 it('takes the bank\'s details row to set aside, and the set-aside row then the bank\'s to undo it', function (): void {

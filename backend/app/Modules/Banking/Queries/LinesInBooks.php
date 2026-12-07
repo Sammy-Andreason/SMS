@@ -20,8 +20,11 @@ use Illuminate\Database\Query\Builder as QueryBuilder;
  *   import.
  * Such a line is never matched (MatchReads' open lines, the matcher, MatchByHand), never counted as unmatched (the
  * counts, the home card, completing a reconciliation, in doubt), never a statement item in the figures
- * (ReconciliationReads), and the Reconcile screen shows it apart. The statement's own balances still hold it: they are
- * the bank's figures (statementBalance()), so setting a genuine line aside hides nothing: the difference stays.
+ * (ReconciliationReads), and the Reconcile screen shows it apart. A statement's own opening and closing balances still
+ * hold it: they are the bank's figures, so setting a genuine line aside hides nothing: the difference stays. Between
+ * statement ends, statementBalance() counts the lines before the switch-over (the bank's movements) but not the lines
+ * set aside (notSetAside(): a doubled line moved nothing; re-review minor 1). A bank with a line since the switch-over,
+ * set aside or not, has something to reconcile (sinceSwitchOver(); re-review minor 6).
  */
 final readonly class LinesInBooks
 {
@@ -34,10 +37,33 @@ final readonly class LinesInBooks
      */
     public function scope(Builder|QueryBuilder $query, string $table = 'bank_statement_lines'): void
     {
+        $this->sinceSwitchOver($query, $table);
+        self::notSetAside($query, $table);
+    }
+
+    /**
+     * Keeps $query (over `bank_statement_lines`, or the alias $table) to the lines dated on or after the switch-over,
+     * set aside or not: a bank with such a line has something to reconcile (BankingCloseChecks, re-review minor 6).
+     *
+     * @param  Builder<BankStatementLine>|QueryBuilder  $query
+     */
+    public function sinceSwitchOver(Builder|QueryBuilder $query, string $table = 'bank_statement_lines'): void
+    {
         $switchOver = $this->switchOver();
         if ($switchOver !== null) {
             $query->where($table.'.txn_date', '>=', $switchOver->toDateString());
         }
+    }
+
+    /**
+     * Keeps $query (over `bank_statement_lines`, or the alias $table) to the lines not set aside, whatever their date:
+     * the bank's own movements, as the statement balance counts them (ReconciliationReads::statementBalance(),
+     * re-review minor 1).
+     *
+     * @param  Builder<BankStatementLine>|QueryBuilder  $query
+     */
+    public static function notSetAside(Builder|QueryBuilder $query, string $table = 'bank_statement_lines'): void
+    {
         $query->whereNotExists(fn (QueryBuilder $aside) => $aside->selectRaw('1')->from('bank_line_set_asides as sa')
             ->whereColumn('sa.bank_statement_line_id', $table.'.id')->whereNull('sa.voided_at'));
     }
