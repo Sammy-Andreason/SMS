@@ -58,6 +58,12 @@ final class Triggers
             end';
     }
 
+    /** A statement that always raises $message (check_violation): for a branch that has already decided to refuse. */
+    public static function raise(string $message): string
+    {
+        return BlueprintMacros::raiseFor($message, 'check_violation');
+    }
+
     /**
      * Each [condition, message] as `if <condition> then raise <message> (check_violation)`. A message starts with
      * the name Violation reports, and carries no value.
