@@ -387,10 +387,12 @@ it('offers the statement end dates for the last day, the latest by default, not 
         ->assertSet('to', '2026-11-15')
         ->assertSet('from', '2026-10-01')
         ->assertDontSee(__('banking.reconcile.no_statement_on', ['day' => '20 Nov 2026']));
-    expect($screen->viewData('ends'))->toBe(['2026-11-15' => '15 Nov 2026', '2026-10-31' => '31 Oct 2026']);
+    // Today is offered too, so entries after the last statement can still be listed and matched.
+    expect($screen->viewData('ends'))->toBe(['2026-11-20' => '20 Nov 2026', '2026-11-15' => '15 Nov 2026', '2026-10-31' => '31 Oct 2026']);
 
-    // A day asked for that no statement ends on stays offered, so the page shows what was asked.
-    expect(reconcileScreen()->viewData('ends'))->toBe(['2026-11-15' => '15 Nov 2026', '2026-10-31' => '31 Oct 2026', '2026-11-20' => '20 Nov 2026']);
+    // A day asked for that is neither stays offered, so the page shows what was asked.
+    expect(Livewire::withQueryParams(['from' => '2026-11-01', 'to' => '2026-11-18'])->test(Account::class, ['account' => BankStatements::bank()])->viewData('ends'))
+        ->toBe(['2026-11-20' => '20 Nov 2026', '2026-11-18' => '18 Nov 2026', '2026-11-15' => '15 Nov 2026', '2026-10-31' => '31 Oct 2026']);
 });
 
 it('falls back to today for the last day when the bank has no statement', function (): void {

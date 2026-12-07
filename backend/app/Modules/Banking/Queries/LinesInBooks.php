@@ -69,8 +69,12 @@ final readonly class LinesInBooks
     /** Whether $line is dated before the books began. */
     public function beforeBooks(BankStatementLine $line): bool
     {
-        $switchOver = $this->switchOver();
+        return self::before($line, $this->switchOver());
+    }
 
+    /** Whether $line is dated before $switchOver (switchOver(), read once by a caller that asks about many lines). */
+    public static function before(BankStatementLine $line, ?CarbonImmutable $switchOver): bool
+    {
         return $switchOver !== null && $line->txn_date->toDateString() < $switchOver->toDateString();
     }
 

@@ -307,8 +307,9 @@ class Account extends Component
     }
 
     /**
-     * The days `to` is chosen from: each day a statement of $bank ends on, latest first, and $to when no statement ends
-     * on it (a day asked for in the address), each as shown.
+     * The days `to` is chosen from, latest first, each as shown: each day a statement of $bank ends on; today, so the
+     * books' entries after the last statement can still be listed and matched (a line matched to a later entry, ruling
+     * F4-2); and $to when it is neither (a day asked for in the address). None when the bank has no statement.
      *
      * @return array<string, string>
      */
@@ -318,9 +319,13 @@ class Account extends Component
         foreach (app(ReconciliationReads::class)->endDays($bank) as $day) {
             $ends[$day->toDateString()] = ReportDates::dayText($day);
         }
-        if ($ends !== [] && ! isset($ends[$to->toDateString()])) {
-            $ends[$to->toDateString()] = ReportDates::dayText($to);
+        if ($ends === []) {
+            return [];
         }
+        foreach ([app(SchoolClock::class)->today(), $to] as $day) {
+            $ends[$day->toDateString()] ??= ReportDates::dayText($day);
+        }
+        krsort($ends);
 
         return $ends;
     }

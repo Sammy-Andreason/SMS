@@ -82,12 +82,13 @@ final readonly class ReconcileLines
         $entries = $this->moneyLines->byIds(array_values(array_unique(array_map(fn (BankMatch $match): string => $match->journal_line_id, array_merge([], ...array_values($matches))))));
 
         $asides = $this->inBooks->setAsideOf(array_values(array_map(fn (BankStatementLine $line): string => $line->id, $lines)));
+        $switchOver = $this->inBooks->switchOver();
         $groups = ['matched' => [], 'proposed' => [], 'stale' => [], 'unmatched' => [], 'before_books' => [], 'set_aside' => []];
         foreach ($lines as $line) {
             $on = $matches[$line->id] ?? [];
             $remaining = $line->amount()->minusAllowingNegative(Money::sum(array_map(fn (BankMatch $match): Money => $match->amount, $on)));
             $group = match (true) {
-                $this->inBooks->beforeBooks($line) => 'before_books',
+                LinesInBooks::before($line, $switchOver) => 'before_books',
                 isset($asides[$line->id]) => 'set_aside',
                 array_any($on, fn (BankMatch $match): bool => isset($stale[$match->id])) => 'stale',
                 array_any($on, fn (BankMatch $match): bool => $match->status === MatchStatus::Proposed) => 'proposed',
