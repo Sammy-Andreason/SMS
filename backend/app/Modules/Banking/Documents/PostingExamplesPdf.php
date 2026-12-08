@@ -8,12 +8,12 @@ use App\Modules\Banking\AdjustmentDirection;
 use App\Modules\Banking\Posting\BankAdjustmentRecorded;
 use App\Modules\Banking\Posting\TransferRecorded;
 use App\Modules\Ledger\Contracts\ChartAccounts;
+use App\Modules\Ledger\Contracts\ModulePostingExamples;
 use App\Modules\Ledger\Contracts\MoneyAccountOption;
 use App\Modules\Ledger\Contracts\MoneyAccounts;
 use App\Modules\Ledger\Contracts\MoneyKind;
 use App\Modules\Ledger\Contracts\PostingExample;
 use App\Modules\Ledger\Contracts\PostingExampleSheets;
-use App\Modules\Ledger\Contracts\PostingRequest;
 use App\Platform\Money\Money;
 use App\Platform\Settings\SchoolModules;
 use Carbon\CarbonImmutable;
@@ -26,22 +26,19 @@ use LogicException;
  * accounts, and the accounts the charges and interest mappings point at (the defaults a bank adjustment takes). No real
  * transfer or adjustment is read. Never stored.
  */
-final readonly class PostingExamplesPdf
+final readonly class PostingExamplesPdf extends ModulePostingExamples
 {
     /** The day of the examples: March after a switch-over on 1 January 2027, as the fee examples. */
     private const string ON = '2027-03-15';
 
-    public function __construct(private PostingExampleSheets $sheets, private ChartAccounts $chart, private MoneyAccounts $money, private SchoolModules $modules) {}
-
-    public function render(string $printedBy): string
+    public function __construct(PostingExampleSheets $sheets, private ChartAccounts $chart, private MoneyAccounts $money, private SchoolModules $modules)
     {
-        return $this->sheets->render(...$this->sheet($printedBy));
+        parent::__construct($sheets);
     }
 
-    /** @return array{title: string, intro: string, signOff: string, printedBy: string, examples: list<array{code: string, title: string, explanation: string, on: string, description: string, source: string, opening: bool, lines: list<array{account: string, party: string, debit: string, credit: string}>}>} */
-    public function contents(string $printedBy): array
+    protected function texts(): string
     {
-        return $this->sheets->contents(...$this->sheet($printedBy));
+        return 'banking.posting_examples';
     }
 
     /**
@@ -58,24 +55,12 @@ final readonly class PostingExamplesPdf
         };
     }
 
-    /** @return array{string, string, string, list<PostingExample>, string} the sheet's title, intro, sign-off, examples and printer */
-    private function sheet(string $printedBy): array
-    {
-        return [
-            (string) __('banking.posting_examples.title'),
-            (string) __('banking.posting_examples.intro'),
-            (string) __('banking.posting_examples.sign_off_text'),
-            $this->examples(),
-            $printedBy,
-        ];
-    }
-
     /**
      * P15: Nu. 25,000 of cash banked; P16: a bank charge of Nu. 150; P17: Nu. 420 of interest, both at the month's end.
      *
      * @return list<PostingExample>
      */
-    private function examples(): array
+    protected function examples(): array
     {
         $bank = $this->account(MoneyKind::Bank)->id ?? throw new LogicException('The school has no bank account.');
         $cash = $this->account(MoneyKind::Cash)->id ?? throw new LogicException('The school has no cash account.');
@@ -83,12 +68,11 @@ final readonly class PostingExamplesPdf
         $interest = $this->counter(AdjustmentDirection::MoneyIn) ?? throw new LogicException('No account for bank interest.');
         $on = CarbonImmutable::parse(self::ON);
         $monthEnd = $on->endOfMonth()->startOfDay();
-        $example = fn (string $code, string $key, PostingRequest $request): PostingExample => new PostingExample($code, (string) __("banking.posting_examples.{$key}.title"), (string) __("banking.posting_examples.{$key}.explanation"), $request);
 
         return [
-            $example('P15', 'p15', TransferRecorded::request('transfer', $cash, $bank, Money::ngultrum(25_000), $on, (string) __('banking.posting_examples.p15.description'))),
-            $example('P16', 'p16', BankAdjustmentRecorded::request('charge', $bank, AdjustmentDirection::MoneyOut, $charges, Money::ngultrum(150), $monthEnd, (string) __('banking.posting_examples.p16.description'))),
-            $example('P17', 'p17', BankAdjustmentRecorded::request('interest', $bank, AdjustmentDirection::MoneyIn, $interest, Money::ngultrum(420), $monthEnd, (string) __('banking.posting_examples.p17.description'))),
+            $this->example('P15', 'p15', TransferRecorded::request('transfer', $cash, $bank, Money::ngultrum(25_000), $on, $this->description('p15'))),
+            $this->example('P16', 'p16', BankAdjustmentRecorded::request('charge', $bank, AdjustmentDirection::MoneyOut, $charges, Money::ngultrum(150), $monthEnd, $this->description('p16'))),
+            $this->example('P17', 'p17', BankAdjustmentRecorded::request('interest', $bank, AdjustmentDirection::MoneyIn, $interest, Money::ngultrum(420), $monthEnd, $this->description('p17'))),
         ];
     }
 

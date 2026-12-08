@@ -7,12 +7,12 @@ namespace App\Modules\Payables\Documents;
 use App\Modules\Ledger\Contracts\AccountFilter;
 use App\Modules\Ledger\Contracts\AccountOption;
 use App\Modules\Ledger\Contracts\ChartAccounts;
+use App\Modules\Ledger\Contracts\ModulePostingExamples;
 use App\Modules\Ledger\Contracts\MoneyAccountOption;
 use App\Modules\Ledger\Contracts\MoneyAccounts;
 use App\Modules\Ledger\Contracts\MoneyKind;
 use App\Modules\Ledger\Contracts\PostingExample;
 use App\Modules\Ledger\Contracts\PostingExampleSheets;
-use App\Modules\Ledger\Contracts\PostingRequest;
 use App\Modules\Payables\Posting\BillApproved;
 use App\Modules\Payables\Posting\BillPaymentRecorded;
 use App\Modules\Payables\Posting\OpeningBill;
@@ -31,7 +31,7 @@ use LogicException;
  * when a bill may be charged to them, else its first such account, and the accounts its mappings point at. No real
  * bill or supplier is read. Never stored.
  */
-final readonly class PostingExamplesPdf
+final readonly class PostingExamplesPdf extends ModulePostingExamples
 {
     /** The made-up supplier of every example: the party shown as "the supplier". */
     private const string SUPPLIER = 'example-supplier';
@@ -45,17 +45,19 @@ final readonly class PostingExamplesPdf
     /** The accounts the bill is charged to when the school has them: stationery, and equipment. */
     private const array CHARGED_TO = ['5120', '1510'];
 
-    public function __construct(private PostingExampleSheets $sheets, private ChartAccounts $chart, private MoneyAccounts $money, private SchoolModules $modules) {}
-
-    public function render(string $printedBy): string
+    public function __construct(PostingExampleSheets $sheets, private ChartAccounts $chart, private MoneyAccounts $money, private SchoolModules $modules)
     {
-        return $this->sheets->render(...$this->sheet($printedBy));
+        parent::__construct($sheets);
     }
 
-    /** @return array{title: string, intro: string, signOff: string, printedBy: string, examples: list<array{code: string, title: string, explanation: string, on: string, description: string, source: string, opening: bool, lines: list<array{account: string, party: string, debit: string, credit: string}>}>} */
-    public function contents(string $printedBy): array
+    protected function texts(): string
     {
-        return $this->sheets->contents(...$this->sheet($printedBy));
+        return 'payables.posting_examples';
+    }
+
+    protected function party(): string
+    {
+        return (string) __('payables.posting_examples.the_supplier');
     }
 
     /**
@@ -72,18 +74,6 @@ final readonly class PostingExamplesPdf
         };
     }
 
-    /** @return array{string, string, string, list<PostingExample>, string} the sheet's title, intro, sign-off, examples and printer */
-    private function sheet(string $printedBy): array
-    {
-        return [
-            (string) __('payables.posting_examples.title'),
-            (string) __('payables.posting_examples.intro'),
-            (string) __('payables.posting_examples.sign_off_text'),
-            $this->examples(),
-            $printedBy,
-        ];
-    }
-
     /**
      * P11: a bill of Nu. 12,000 of stationery and Nu. 30,000 of equipment (when the school has both); P12: Nu. 8,000
      * owed in the old books; P13: the bill paid from the bank, Nu. 840 (2%) of tax deducted; P14: Nu. 1,500 of
@@ -91,7 +81,7 @@ final readonly class PostingExamplesPdf
      *
      * @return list<PostingExample>
      */
-    private function examples(): array
+    protected function examples(): array
     {
         $charged = $this->charged();
         $bank = $this->bank() ?? throw new LogicException('The school has no bank account.');
@@ -105,18 +95,16 @@ final readonly class PostingExamplesPdf
         }
         $total = Money::sum(array_column($lines, 'amount'));
         $withheld = Money::ngultrum(840);
-        $supplier = (string) __('payables.posting_examples.the_supplier');
-        $example = fn (string $code, string $key, PostingRequest $request): PostingExample => new PostingExample($code, (string) __("payables.posting_examples.{$key}.title"), (string) __("payables.posting_examples.{$key}.explanation"), $request, $supplier);
 
         return [
-            $example('P11', 'p11',
-                BillApproved::request('bill', self::SUPPLIER, $lines, $on, (string) __('payables.posting_examples.p11.description'))),
-            $example('P12', 'p12',
-                OpeningBill::request('opening-bill', self::SUPPLIER, Money::ngultrum(8_000), CarbonImmutable::parse(self::SWITCH_OVER), (string) __('payables.posting_examples.p12.description'))),
-            $example('P13', 'p13',
-                BillPaymentRecorded::request('payment', self::SUPPLIER, $total->minus($withheld), $withheld, $bank->id, $on->addDays(15), (string) __('payables.posting_examples.p13.description'))),
-            $example('P14', 'p14',
-                PettyCashSpent::request('voucher', $first->id, $float->id, Money::ngultrum(1_500), $on->addDays(18), (string) __('payables.posting_examples.p14.description'))),
+            $this->example('P11', 'p11',
+                BillApproved::request('bill', self::SUPPLIER, $lines, $on, $this->description('p11'))),
+            $this->example('P12', 'p12',
+                OpeningBill::request('opening-bill', self::SUPPLIER, Money::ngultrum(8_000), CarbonImmutable::parse(self::SWITCH_OVER), $this->description('p12'))),
+            $this->example('P13', 'p13',
+                BillPaymentRecorded::request('payment', self::SUPPLIER, $total->minus($withheld), $withheld, $bank->id, $on->addDays(15), $this->description('p13'))),
+            $this->example('P14', 'p14',
+                PettyCashSpent::request('voucher', $first->id, $float->id, Money::ngultrum(1_500), $on->addDays(18), $this->description('p14'))),
         ];
     }
 

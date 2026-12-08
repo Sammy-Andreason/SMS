@@ -1,7 +1,7 @@
 {{--
     The worked examples of a module's posting recipes (Documents\PostingExampleSheet), A4, in the PDF frame
-    (reporting::pdf.layout): each recipe's journal at the school's own accounts, then the accountant's sign-off. As
-    Fees' own sheet. dompdf reads this CSS: keep to CSS 2.1, no flex or grid.
+    (reporting::pdf.layout): each recipe's journal at the school's own accounts, then the accountant's sign-off.
+    dompdf reads this CSS: keep to CSS 2.1, no flex or grid.
 --}}
 @extends('reporting::pdf.layout')
 
