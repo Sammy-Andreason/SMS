@@ -38,6 +38,9 @@ class Journals extends Component
 {
     use RequiresPermission, WithDataTable;
 
+    /** @var array<string, string>|null the waiting drafts' makers' names by user id, read once per request */
+    private ?array $makerNames = null;
+
     /** @return Builder<JournalDraft> */
     protected function query(): Builder
     {
@@ -54,7 +57,7 @@ class Journals extends Component
             Column::make('lines', 'ledger.manual.lines')->format(fn (JournalDraft $row): string => implode('; ', self::lines($row))),
             Column::make('override_reason', 'ledger.manual.override_reason'),
             Column::make('maker', 'ledger.manual.asked_by')->format(fn (JournalDraft $row): string => $row->maker->display_name ?? ''),
-            Column::make('makers', 'ledger.manual.made_by')->format(fn (JournalDraft $row): string => implode(', ', self::makerNames($row))),
+            Column::make('makers', 'ledger.manual.made_by')->format(fn (JournalDraft $row): string => implode(', ', $this->makerNames($row))),
         ];
     }
 
@@ -101,18 +104,23 @@ class Journals extends Component
 
     /**
      * The names of everyone who made $row (JournalDraft::makers(): its author, editors and submitter), so the
-     * approver sees who wrote what they approve, not only who sent it (phase L review I3).
+     * approver sees who wrote what they approve, not only who sent it (phase L review I3). The names of every waiting
+     * draft's makers are read once for the page, not once per row.
      *
      * @return list<string>
      */
-    private static function makerNames(JournalDraft $row): array
+    private function makerNames(JournalDraft $row): array
     {
-        $names = [];
-        foreach (User::query()->whereKey($row->makers())->get(['id', 'display_name']) as $user) {
-            $names[$user->id] = $user->display_name;
+        if ($this->makerNames === null) {
+            $ids = [];
+            foreach (JournalApprovals::waiting()->get() as $draft) {
+                array_push($ids, ...$draft->makers());
+            }
+            $this->makerNames = User::query()->whereKey(array_values(array_unique($ids)))->get(['id', 'display_name'])
+                ->mapWithKeys(fn (User $user): array => [$user->id => (string) $user->display_name])->all();
         }
 
-        return array_values(array_filter(array_map(fn (string $id): ?string => $names[$id] ?? null, $row->makers()), is_string(...)));
+        return array_values(array_filter(array_map(fn (string $id): ?string => $this->makerNames[$id] ?? null, $row->makers()), is_string(...)));
     }
 
     public function render(): View
