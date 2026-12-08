@@ -85,3 +85,34 @@ Each is cheap to change unless marked.
 8. A rejected bill, journal or budget is final. It is corrected with "Copy to a new draft", which the principal then sees as a new request.
 9. A missing fee receipt or bill payment found on the bank statement is entered on that module's own form, filled in from the bank line.
 10. Cash on hand is a warning on the month close: the accountant closes over it with a reason saying what was counted and by whom, even when the count is recorded on the petty cash screen.
+
+## 7. Technical checks before go-live
+
+These are the technical jobs found while the accounting part was being built and set aside for go-live. Sam or whoever runs the server does them; the accountant is needed only where a line says so. Each line says what to do and why it matters.
+
+**Must be done before the school starts:**
+
+- [ ] **Walk through the new screens in a browser, with a real bank statement.** Sign in on the test copy, seed a demo school with its books, and use every screen in section 4 once, importing one real statement from the school's bank. *Why:* the automatic tests check what each screen does, but not that a person can see and press every button. No person has used the supplier, bank, budget or month close screens yet.
+- [ ] **Make the bank statement import safe against damaged files, using the real bank files.** Finish the import hardening left over from the bank statement work (the brief is ready, `task-F2-fix4.md`): a spreadsheet that lies about its own size must be refused in words before the system tries to read it. *Why:* such a file can stop the background worker that reads imports. Nothing is lost when it happens, but the import fails without a clear message. It is best done with the school's real bank files in hand.
+- [ ] **Run `ANALYZE` on the database after any restore, and again after the opening balances and first imports are loaded.** *Why:* the database plans its searches from statistics it gathers about the tables. Right after a restore or a large load it has none, and a cash flow statement or a month close that normally takes a moment was measured taking six minutes.
+- [ ] **Check that the scheduler and a worker for each queue are running** (default, imports, reports and notifications). *Why:* the nightly check of the books, the monthly fee generation, the opening of the next financial year, bank statement matching and the emailed notices all run in the background. If nothing runs them, they quietly stop happening.
+- [ ] **Clear the waiting jobs on the development copy.** Eight notice jobs from the blocked browser checks sit unsent in the development queue. Clear them, or let a worker send them on purpose. *Why:* otherwise they go out the next time a worker starts there.
+- [ ] **Confirm the choices made during the build.** Read and confirm the rulings that change what the accountant sees every day: a month closes only after its last day; cash on hand passes the close on a matching count, otherwise it is a warning; an opening bill above the limit needs a second person; a transfer out of petty cash, or the cancelling of a top-up, is refused if the float would go below nothing; only the principal cancels a transfer or a bank charge after its day; how cheques and deposits still outstanding at switch-over are recorded and corrected; a bank line is matched by its reference only within 90 days; any accountant may discard another's draft journal; a manual journal dated after today is refused. *Why:* each was decided on the owner's behalf so the work could go on. The full list, about twenty, is in the build notes.
+- [ ] **Answer the two open questions.** Should the principal get a weekly list of the bills approved under the limit without them? How should cheques still outstanding at switch-over be shown, and for how long may they be corrected? *Why:* both change how the accountant works in the first months.
+
+**In the first three months:**
+
+- [ ] **Time the slow screens on the school's real data.** Open the Reconcile screen, the Months and close screen and the cash flow statement once each after the first month, and again after three months, and note how long each takes. Re-check the search that finds the other side of a bank or cash entry. *Why:* these read the whole history of an account. They were fast on test data; real data is the only true test.
+- [ ] **Make the Reconcile screen read less as the books grow.** Plan one task, with its own review, before the books are a year old: stop re-reading matches from cancelled lines, start from the last sound reconciliation, and read later entries by number only. *Why:* the screen is correct today, but each tick reads the bank's whole history, so it slows down a little more every month.
+- [ ] **Small fixes and notes kept for the pilot's first weeks.** None gives a wrong figure:
+  - The command that resets the books setup stops with a database error, instead of a plain message, when opening figures, a draft journal or a draft budget exist. Nothing is changed when it fails.
+  - A cheque outstanding at switch-over that is never presented cannot be cleared once the switch-over month is closed. Ask the accountant how often old cheques go stale before choosing a fix.
+  - A manual journal on the petty cash account is not stopped from taking the float below nothing. Either add the same check the vouchers have, or record that this is the accountant's own risk.
+  - A set-up journal cancelled in a later month leaves no line on the cash flow statement saying why that month's start differs from the month before's end. The arithmetic is right.
+  - A bank account archived later disappears from an earlier month's pack.
+  - Income and expenditure, and budget against actual, over a range that touches a year with no approved budget show only part of a budget. A note on the statement is enough.
+  - Income and expenditure, and budget against actual, need a note for the switch-over month, since the months before it were kept in the old books.
+  - A refund paid out of the bank cannot yet be matched from the bank line itself; it is matched when the refund is recorded in Fees with its reference.
+- [ ] **Database backstops.** Add database rules so that a journal draft that needs approval can only post once approved, and a supplier bill can only become approved through a decision. *Why:* today the system's own actions enforce both, and they are the only way in. The database rule would stop a mistake in a future change. Each needs its own review.
+
+**Done in the final fix wave (8 December 2026), listed so nothing is lost:** a module switched off still has its blocking month close checks asked; archiving and restoring a supplier checks the user's permission itself; the budget screens label the added-up figure as the approvals screen does; three small test gaps closed.
