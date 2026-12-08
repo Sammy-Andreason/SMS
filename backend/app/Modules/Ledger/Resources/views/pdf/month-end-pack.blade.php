@@ -29,30 +29,7 @@
             <div style="page-break-before: always;">
                 <h2 style="font-size: 11pt; margin-bottom: 0;">{{ $section['title'] }}</h2>
                 <p class="meta" style="margin-top: 2px;">{{ $section['period'] }}</p>
-                <table class="report">
-                    <thead>
-                        <tr>
-                            @foreach ($section['table']['headers'] as [$label, $numeric])
-                                <th @class(['num' => $numeric])>{{ $label }}</th>
-                            @endforeach
-                        </tr>
-                    </thead>
-                    <tbody>
-                        @forelse ($section['table']['rows'] as $i => $cells)
-                            @if (isset($section['table']['kinds'][$i]))
-                                <tr class="{{ $section['table']['kinds'][$i] }}">
-                            @else
-                                <tr>
-                            @endif
-                                @foreach ($cells as [$text, $numeric])
-                                    <td @class(['num' => $numeric])>{{ $text }}</td>
-                                @endforeach
-                            </tr>
-                        @empty
-                            <tr><td colspan="{{ count($section['table']['headers']) }}">{{ __('ledger.pack.nothing') }}</td></tr>
-                        @endforelse
-                    </tbody>
-                </table>
+                @include('reporting::pdf.partials.table', ['headers' => $section['table']['headers'], 'rows' => $section['table']['rows'], 'kinds' => $section['table']['kinds'] ?? [], 'empty' => __('ledger.pack.nothing')])
             </div>
         @endif
     @endforeach
