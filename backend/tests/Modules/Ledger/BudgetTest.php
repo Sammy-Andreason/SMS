@@ -265,6 +265,10 @@ it('an account cannot have a yearly line and monthly lines together', function (
         ->and($budget->total_amount->chhetrum)->toBe(105_300_000)
         ->and(BudgetReads::byAccountAndMonth(Budgets::year()))->toBe([]);
 
+    // The save's own queued checks run now, as its commit would: each refusal at commit below is then the write's own,
+    // not a check the save queued (which would refuse the same state and hide a write that queues none).
+    runDeferredChecks();
+
     // As sms_app: the database refuses the same, past the Action.
     $open = $budget->lines()->whereNull('fiscal_period_id')->firstOrFail();
     $monthly = fn (string $month): array => ['budget_id' => $budget->id, 'account_id' => LedgerChart::account('5120')->id, 'fiscal_period_id' => Budgets::month($month)->id, 'amount' => Money::chhetrum(5)];
