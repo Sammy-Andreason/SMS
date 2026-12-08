@@ -469,6 +469,8 @@ it('says locked, not stopped, when the month is closed between the commit\'s che
             throw new PostingRefused('ledger.period_closed', 'entry_date');
         }
 
+        // Only lockOpen() is forced: the real lockOpenOrToday() calls its own lockOpen(), not this one, so a path that
+        // locks through lockOpenOrToday() is not refused by this double (Phase E3 re-review 5).
         public function lockOpenOrToday(CarbonImmutable $date, bool $postToday, string $dateField, string $closedKey, string $missingKey): array
         {
             return $this->periods->lockOpenOrToday($date, $postToday, $dateField, $closedKey, $missingKey);

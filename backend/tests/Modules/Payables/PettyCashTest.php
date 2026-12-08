@@ -296,6 +296,16 @@ it('passes the month close for a petty cash account that was never used', functi
         ->and(pettyCashCheck('2026-11-01')->passed)->toBeFalse();
 });
 
+it('passes the month close for a float first used after that month (E4 re-review N5)', function (): void {
+    Bills::books();
+    Carbon::setTestNow('2026-12-05 09:00:00');
+
+    // Books from 1 November; the float is first funded in December, so November has nothing to count.
+    PettyCash::fund(500, '2026-12-02');
+    expect(pettyCashCheck('2026-11-01')->passed)->toBeTrue()
+        ->and(pettyCashCheck('2026-12-01')->passed)->toBeFalse();
+});
+
 it('counts against a ledger below nothing', function (): void {
     Bills::books();
     // Cash on hand (1010) paid out more than it took in: the books hold -Nu. 300 there.

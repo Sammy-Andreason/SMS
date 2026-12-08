@@ -181,3 +181,11 @@ it('records a cash count against the ledger, and shows the last count on the flo
     Livewire::test(Index::class)->assertSee(__('payables.petty_cash.last_count'))->assertSee('Nu. 4,100.00');
     Livewire::test(Count::class)->set('countedOn', '2026-11-20')->set('counted', '1')->call('save')->assertHasErrors(['countedOn']);
 });
+
+it('says the school has no petty cash float when no account is one (E4 re-review N5)', function (): void {
+    Bills::books();
+    LedgerChart::account('1020')->forceFill(['archived_at' => now()])->save();
+
+    Livewire::test(Index::class)->assertOk()->assertSee(__('payables.petty_cash.no_float'))
+        ->assertDontSee(__('payables.petty_cash.none_this_month'));
+});
