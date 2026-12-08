@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use App\Modules\Banking\Actions\RunMatcher;
+use App\Modules\Banking\Jobs\MatchBankLinesJob;
 use App\Modules\Fees\AdjustmentKind;
 use App\Modules\Fees\Ledger\FeesSubledgerChecks;
 use App\Modules\Fees\Models\FeeAllocation;
@@ -145,16 +147,19 @@ it('seeds two usable schools', function (): void {
                 // The guardian in both schools: one record here, on one child.
                 ->and(Guardian::query()->where('phone', DemoSeeder::SHARED_PHONE)->withCount('students')->sole()->students_count)->toBe(1)
                 ->and(Student::query()->where('login_enabled', true)->count())->toBe($school->is($pilot) ? 1 : 0)
-                ->and(demoStaffWith(Role::Accountant))->toBe($school->is($pilot) ? 1 : 0)
+                // Both schools keep books (G6): an accountant and a principal each.
+                ->and(demoStaffWith(Role::Accountant))->toBe(1)
+                ->and(demoStaffWith(Role::Principal))->toBe(1)
                 ->and(app(SchoolModules::class)->isOn('fees'))->toBe($school->is($pilot));
         });
     }
 
     // One login, two schools: the shared guardian's phone finds a guardian in each (Task 17 shows them in the app).
     $guardianUser = app(IdentityBinder::class)->onVerified(Identifier::parse(DemoSeeder::SHARED_PHONE) ?? throw new LogicException('phone'));
-    // The seed's People rows are written by each school's admin: every audit row names who acted.
+    // The seed's rows are written by each school's admin, accountant and principal: every audit row names who acted,
+    // but the matcher each statement import queues (G6), which is the system's own run, as the nightly one is.
     foreach ([$pilot, $second] as $school) {
-        expect(inSchool($school, fn (): int => AuditEvent::query()->whereNull('actor_user_id')->count()))->toBe(0, $school->slug);
+        expect(inSchool($school, fn (): int => AuditEvent::query()->whereNull('actor_user_id')->where('action', '<>', RunMatcher::AUDIT)->count()))->toBe(0, $school->slug);
     }
     foreach ([$pilot, $second] as $school) {
         expect(inSchool($school, fn (): int => DB::table('school_logins')->where('user_id', $guardianUser->id)->where('subject_kind', 'guardian')->count()))->toBe(1, $school->slug);
@@ -170,8 +175,9 @@ it('sets up and ties the pilot\'s money side through the Actions, sends nothing,
     Queue::fake();
     [$pilot, $second] = demoSeed();
 
-    // Carry 3: nothing queued, so no text and no email leaves the seed.
-    Queue::assertNothingPushed();
+    // Carry 3: nothing that sends is queued, so no text and no email leaves the seed. Each statement import queues
+    // the matcher for its bank (G6), which sends nothing; the seeder runs the matcher itself.
+    expect(array_keys(Queue::pushedJobs()))->toBe([MatchBankLinesJob::class]);
     expect(Artisan::call('ledger:verify', ['--school' => DemoSeeder::PILOT]))->toBe(0, Artisan::output());
 
     inSchool($pilot, function (): void {
@@ -197,7 +203,7 @@ it('sets up and ties the pilot\'s money side through the Actions, sends nothing,
             ->and(FeeAllocation::query()->where('at_receipt', false)->count())->toBeGreaterThan(0);
         demoTies();
     });
-    // The second school has no books: nothing of Fees there to tie.
+    // The second school keeps books but not fees: nothing of Fees there to tie.
     expect(inSchool($second, fn (): int => FeeCharge::query()->count()))->toBe(0);
 });
 

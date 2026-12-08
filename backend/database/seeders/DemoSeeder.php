@@ -27,6 +27,8 @@ use App\Modules\Fees\PaymentMethod;
 use App\Modules\Fees\Queries\DuesContext;
 use App\Modules\Fees\Queries\Outstanding;
 use App\Modules\Ledger\Actions\CompleteBooksSetup;
+use App\Modules\Ledger\BudgetStatus;
+use App\Modules\Ledger\Models\Budget;
 use App\Modules\Ledger\Models\LedgerAccount;
 use App\Modules\People\Actions\EnrolStudent;
 use App\Modules\People\Actions\LinkGuardian;
@@ -40,19 +42,19 @@ use App\Modules\School\Actions\SaveAcademicYear;
 use App\Modules\School\Actions\SaveClass;
 use App\Modules\School\Actions\SaveSection;
 use App\Modules\School\Models\AcademicYear;
-use App\Platform\Authorization\AccessContext;
-use App\Platform\Authorization\SchoolAccess;
 use App\Platform\Identity\Identifier;
 use App\Platform\Identity\IdentityBinder;
 use App\Platform\Identity\Models\User;
 use App\Platform\Identity\Models\UserIdentifier;
 use App\Platform\Money\Money;
 use App\Platform\Owner\Actions\CreateSchool;
+use App\Platform\Settings\SchoolModules;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
 use App\Platform\Tenancy\SchoolClock;
 use Carbon\CarbonImmutable;
-use Closure;
+use Database\Seeders\Demo\ActsAs;
+use Database\Seeders\Demo\DemoBooks;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Auth;
@@ -64,26 +66,34 @@ use LogicException;
  * points here). Every row is written through the real Actions (audited, in their lock order, each as a signed-in
  * user: the school admin for People, the accountant and the principal for the money), each school inside its own
  * CurrentSchool::run, so the seeder never switches school inside a transaction. Every person is invented. Sends
- * nothing (no reminder runs, nothing is queued). Does nothing once seeded; refuses a half-finished seed, which it
- * cannot finish (the seed is many transactions, and nothing is ever deleted on `sms`).
+ * nothing (no reminder runs; the only job queued is the bank matcher each statement import asks for, which sends
+ * nothing). Does nothing once seeded, or on a demo seeded before its books (with a message); refuses a half-finished
+ * seed, which it cannot finish (the seed is many transactions, and nothing is ever deleted on `sms`).
  *
  *  - A platform owner (`sms:make-owner`, owner@demo-sms.example).
  *  - "Demo Pilot School" and "Second Demo School" (CreateSchool, as the owner), each with classes ELC, PP and I to VII,
  *    section A of each in the current academic year (March to mid-December), a school admin, three facilitators as
  *    the sections' class facilitators, and twenty students enrolled, each with a guardian (two pairs of siblings
  *    share one). One pilot student may sign in (login_enabled). One guardian's phone is on a child in both schools.
- *  - Demo Pilot School only (the money side, end to end; task 21 carry 1): an accountant and a principal; Books set up
+ *  - Each school also has an accountant and a principal.
+ *  - Demo Pilot School only (the fees side, end to end; task 21 carry 1): Books set up
  *    from 1 January (switched over on 1 March, two bank accounts); fees switched on from March; the default fee
  *    calendar; the template's schedule published (tuition Nu. 14,000 a month, no plan discount: Nu. 84,000 a
  *    half-year, Nu. 168,000 a year); three students half-yearly and two annual, the rest monthly; one 25%
  *    scholarship (proposed by the accountant, approved by the principal); one opening arrears and one opening
  *    credit; dues generated to today; payments by mBoB, MPay and cash, one shared by a sibling pair and one that
- *    leaves money in advance. Second Demo School stays People only (fees off).
+ *    leaves money in advance. Second Demo School has no fees (Books set up the same way, fees off).
+ *  - Both schools (accounting plan G6, Demo\DemoBooks): Payables and Banking on, the opening figures and journal, a
+ *    year of bills, payments, petty cash, transfers, bank charges and interest to today, a statement a month for
+ *    each bank built from the books and matched, every month but the latest two reconciled and closed, and the
+ *    year's budget approved. Each school's figures and suppliers are its own.
  *
  *     php artisan db:seed --class=DemoSeeder
  */
 class DemoSeeder extends Seeder
 {
+    use ActsAs;
+
     public const string PILOT = 'demo-pilot-school';
 
     public const string SECOND = 'second-demo-school';
@@ -96,8 +106,11 @@ class DemoSeeder extends Seeder
     /** @var list<string> */
     public const array CLASSES = ['ELC', 'PP', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII'];
 
-    /** The bank reference of the seed's last write: a pilot holding it is a finished seed. */
+    /** The bank reference of the pilot's last fee payment, written before the books. */
     public const string LAST_PAYMENT_REF = 'MP-DEMO-2002';
+
+    /** Each school's banks, named in Books setup: 1100 and 1110. */
+    public const array BANKS = ['Bank of Bhutan', 'Bhutan National Bank'];
 
     private const int STUDENTS = 20;
 
@@ -156,12 +169,25 @@ class DemoSeeder extends Seeder
         $principal = self::userFor('principal@demo-pilot-school.example');
         app(CurrentSchool::class)->run($pilot, fn () => $this->as($pilot, $accountant, fn () => $this->money($pilot, $pilotYear, $accountant, $principal)));
 
+        // A year of books for each school (accounting plan G6): the second school's Books set up first. The second
+        // school's budget is the seed's last write (seeded()).
+        $switchOver = CarbonImmutable::parse($pilotYear->starts_on->toDateString());
+        $secondAccountant = self::userFor('accounts@second-demo-school.example');
+        app(CurrentSchool::class)->run($second, fn () => $this->as($second, $secondAccountant, fn () => app(CompleteBooksSetup::class)->handle($switchOver->startOfYear(), $switchOver, self::BANKS)));
+        foreach ([$pilot, $second] as $school) {
+            $accountant = self::userFor("accounts@{$school->slug}.example");
+            $principal = self::userFor("principal@{$school->slug}.example");
+            app(CurrentSchool::class)->run($school, fn () => (new DemoBooks($school, $accountant, $principal, $switchOver, app(SchoolClock::class)->today()))->seed());
+        }
+
         $this->command?->info('Demo seeded: sign in at /s/'.self::PILOT.'/login as admin@demo-pilot-school.example or accounts@demo-pilot-school.example (the code is in storage/logs/laravel.log).');
     }
 
     /**
-     * Whether the demo is seeded already: false with neither school; true with both and the pilot holding the seed's
-     * last payment. Anything between is a seed that stopped midway, which this seeder cannot finish: refused.
+     * Whether the demo is seeded already: false with neither school; true with both and the second school's budget
+     * approved (the seed's last write). A demo seeded before its books (the pilot's last payment there, Payables never
+     * switched on in either school) is left as it is, with a message: the books cannot be added to it, as its months
+     * may hold other work. Anything else is a seed that stopped midway, which this seeder cannot finish: refused.
      */
     private function seeded(): bool
     {
@@ -170,9 +196,18 @@ class DemoSeeder extends Seeder
             return false;
         }
         $pilot = $schools->get(self::PILOT);
-        if ($schools->count() === 2 && $pilot !== null
-            && app(CurrentSchool::class)->run($pilot, fn (): bool => FeePayment::query()->where('bank_ref', self::LAST_PAYMENT_REF)->exists())) {
-            return true;
+        $second = $schools->get(self::SECOND);
+        if ($pilot !== null && $second !== null) {
+            if (app(CurrentSchool::class)->run($second, fn (): bool => Budget::query()->where('status', BudgetStatus::Approved)->exists())) {
+                return true;
+            }
+            $paid = app(CurrentSchool::class)->run($pilot, fn (): bool => FeePayment::query()->where('bank_ref', self::LAST_PAYMENT_REF)->exists());
+            $payables = fn (School $school): bool => app(CurrentSchool::class)->run($school, fn (): bool => app(SchoolModules::class)->isOn('payables'));
+            if ($paid && ! $payables($pilot) && ! $payables($second)) {
+                $this->command?->warn('The demo schools were seeded before their books: nothing done. Seed on a fresh scratch database for the books.');
+
+                return true;
+            }
         }
 
         throw new LogicException('A demo school exists but its seed did not finish. Seed on a fresh scratch database, or finish the school by hand; this seeder never deletes.');
@@ -209,10 +244,8 @@ class DemoSeeder extends Seeder
         foreach (range(1, 3) as $i) {
             $facilitators[] = app(SaveStaff::class)->handle(['name' => self::FIRST_NAMES[$i + 9].' Facilitator', 'email' => "facilitator{$i}@{$domain}", 'staff_no' => sprintf('F-%03d', $i), 'roles' => ['facilitator']]);
         }
-        if ($pilot) {
-            app(SaveStaff::class)->handle(['name' => 'Pema Accounts', 'email' => "accounts@{$domain}", 'staff_no' => 'A-001', 'roles' => ['accountant']]);
-            app(SaveStaff::class)->handle(['name' => 'Dorji Principal', 'email' => "principal@{$domain}", 'staff_no' => 'P-001', 'roles' => ['principal']]);
-        }
+        app(SaveStaff::class)->handle(['name' => $pilot ? 'Pema Accounts' : 'Tashi Accounts', 'email' => "accounts@{$domain}", 'staff_no' => 'A-001', 'roles' => ['accountant']]);
+        app(SaveStaff::class)->handle(['name' => $pilot ? 'Dorji Principal' : 'Yangzom Principal', 'email' => "principal@{$domain}", 'staff_no' => 'P-001', 'roles' => ['principal']]);
 
         $sections = [];
         foreach (self::CLASSES as $position => $name) {
@@ -253,7 +286,7 @@ class DemoSeeder extends Seeder
     {
         $start = CarbonImmutable::parse($year->starts_on->toDateString());
         $today = app(SchoolClock::class)->today();
-        app(CompleteBooksSetup::class)->handle($start->startOfYear(), $start, ['Bank of Bhutan', 'Bhutan National Bank']);
+        app(CompleteBooksSetup::class)->handle($start->startOfYear(), $start, self::BANKS);
         app(SwitchFeesOn::class)->handle($start);
         app(CreateFeeCalendar::class)->handle($year, null);
         $draft = FeeScheduleVersion::query()->where('academic_year_id', $year->id)->with(['lines', 'terms'])->sole();
@@ -299,31 +332,5 @@ class DemoSeeder extends Seeder
         $pay(PaymentMethod::Mbob, $bob, 'MB-DEMO-1002', [[$sibling, Money::ngultrum(14_000)], [$sibling + 1, Money::ngultrum(14_000)]]);
         // Everything owed and Nu. 4,000 more: held in advance. Written last: it marks the seed finished (seeded()).
         $pay(PaymentMethod::Mpay, $bnb, self::LAST_PAYMENT_REF, [[15, ($owed[$enrolments[15]->student_id] ?? Money::zero())->plus(Money::ngultrum(4_000))]]);
-    }
-
-    /**
-     * $work run with $user signed in for the Actions in $school (no session: the console), then nobody signed in.
-     *
-     * @template T
-     *
-     * @param  Closure(): T  $work
-     * @return T
-     */
-    private function as(School $school, User $user, Closure $work): mixed
-    {
-        $this->actAs($school, $user);
-        try {
-            return $work();
-        } finally {
-            app()->forgetInstance(AccessContext::class);
-            Auth::guard('web')->forgetUser();
-        }
-    }
-
-    /** Signs $user in for the Actions, with their access in $school bound. */
-    private function actAs(School $school, User $user): void
-    {
-        Auth::guard('web')->setUser($user);
-        app()->instance(AccessContext::class, app(SchoolAccess::class)->resolve($user, $school));
     }
 }
