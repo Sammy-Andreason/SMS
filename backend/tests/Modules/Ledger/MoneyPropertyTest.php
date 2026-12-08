@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Pest\Mutate\Plugins\Mutate;
 use PHPUnit\Framework\Assert;
 use Tests\Support\Money\ChecksBooksAfterEach;
 use Tests\Support\Money\MoneyProperty;
@@ -289,8 +290,8 @@ it('property: random operations keep the books right, seed by seed', function (i
 
 /*
  * Every operation done across the batch (ruling C16), and for the fixed seeds every count: read from what the seed
- * tests above added, so it runs last in this file. A run of part of the batch (a filter, one seed) cannot judge the
- * whole and is skipped; so is a batch with a seed that failed, which has failed the run already.
+ * tests above added, so it runs last in this file. A run that picked its tests (a filter, a mutant's run) cannot judge
+ * the whole and is skipped; any other run with a seed missing fails here (a seed that failed has failed already).
  */
 it('property: every operation is done across the batch', function () use ($batch, $nightly): void {
     $tally = moneyTally();
@@ -299,7 +300,12 @@ it('property: every operation is done across the batch', function () use ($batch
     sort($expected);
     sort($ran);
     if ($ran !== $expected) {
-        Assert::markTestSkipped('Judged only after every seed of the batch ran in this process (a filtered run, or a seed that failed).');
+        $argv = array_values(array_filter((array) ($_SERVER['argv'] ?? []), is_string(...)));
+        $mutating = getenv(Mutate::ENV_MUTATION_TESTING);
+        if (MoneyProperty::picksTests($argv, is_string($mutating) ? $mutating : null)) {
+            Assert::markTestSkipped('Judged only after every seed of the batch ran in this process (this run picked its tests).');
+        }
+        Assert::fail('The batch check needs every seed of the batch run before it in this process; missing: '.implode(', ', array_diff($expected, $ran)).' (a seed that failed, or a change of test order or distribution).');
     }
 
     expect(operationsMissed($tally['done']))->toBe([], 'operations not done across the '.count($expected).($nightly ? ' nightly' : ' fixed').' seeds');

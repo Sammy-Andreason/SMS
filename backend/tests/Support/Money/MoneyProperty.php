@@ -462,6 +462,23 @@ final class MoneyProperty
     }
 
     /**
+     * Whether this run picked its tests ($argv holds a `--filter`, or $mutating names the file a mutant's run mutates,
+     * which filters to the tests that cover it), so the batch check may see only part of the batch and skips (Phase E
+     * re-review m5). Any other run must have run every seed in this process: a partial batch there fails, so a change
+     * of order or distribution cannot turn the check into a silent skip.
+     *
+     * @param  list<string>  $argv
+     */
+    public static function picksTests(array $argv, ?string $mutating): bool
+    {
+        if ($mutating !== null && $mutating !== '') {
+            return true;
+        }
+
+        return array_any($argv, fn (string $argument): bool => $argument === '--filter' || str_starts_with($argument, '--filter='));
+    }
+
+    /**
      * What the books hold: every journal and line, every month's status and events, every charge and adjustment, every
      * payment, allocation and refund, and the schedule's versions, lines and terms and the plan rows.
      */

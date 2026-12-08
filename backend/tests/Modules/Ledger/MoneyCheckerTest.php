@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\DB;
 use Tests\Support\ActsInSchool;
 use Tests\Support\Money\ChecksBooksAfterEach;
 use Tests\Support\Money\LedgerChecker;
+use Tests\Support\Money\MoneyProperty;
 
 /*
  * The money property's checker reads apart what the database already refuses (plan G5): no bank statement line and no
@@ -48,4 +49,14 @@ it('finds no over-matched line in a match within its lines, and finds one writte
         ->and($found[0])->toEndWith('of 100000 is matched 100100.')
         ->and($found[1])->toStartWith('Journal line ')
         ->and($found[1])->toEndWith('of 100000 is matched 100100.');
+});
+
+it('judges the whole batch unless the run picked its tests (Phase E re-review m5)', function (): void {
+    // A filter, given either way, or a mutant's run (which filters to the tests that cover it): part of the batch.
+    expect(MoneyProperty::picksTests(['vendor/bin/pest', '--filter=seed 13'], null))->toBeTrue()
+        ->and(MoneyProperty::picksTests(['vendor/bin/pest', '--filter', 'seed 13'], null))->toBeTrue()
+        ->and(MoneyProperty::picksTests(['vendor/bin/pest', '--parallel'], '/app/Modules/Ledger/Posting/LedgerPoster.php'))->toBeTrue()
+        // A plain run, in any order or on any worker, must run every seed: a partial batch there fails, never skips.
+        ->and(MoneyProperty::picksTests(['vendor/bin/pest', '--parallel', '--order-by=random'], null))->toBeFalse()
+        ->and(MoneyProperty::picksTests(['vendor/bin/pest', 'tests/Modules/Ledger/MoneyPropertyTest.php'], null))->toBeFalse();
 });
