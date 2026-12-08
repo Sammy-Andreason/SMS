@@ -6,6 +6,12 @@ namespace Tests\Support;
 
 use App\Platform\Authorization\PermissionRegistry;
 use App\Platform\Authorization\Role;
+use App\Platform\Authorization\SchoolAccess;
+use App\Platform\Identity\Models\User;
+use App\Platform\Tenancy\CurrentSchool;
+use App\Platform\Tenancy\Models\School;
+use App\Platform\Ui\Navigation;
+use App\Platform\Ui\NavItem;
 use App\Platform\Ui\Table\RowAction;
 use Illuminate\Routing\Route;
 use Illuminate\Support\Facades\Route as RouteFacade;
@@ -19,6 +25,16 @@ use ReflectionMethod;
  */
 final class ScreenPermissions
 {
+    /**
+     * The route names of the nav entries $user sees in $school, in the nav's order.
+     *
+     * @return list<string>
+     */
+    public static function navRoutes(School $school, User $user): array
+    {
+        return app(CurrentSchool::class)->run($school, fn (): array => array_map(fn (NavItem $item): string => $item->route, app(Navigation::class)->for(app(SchoolAccess::class)->resolve($user, $school))));
+    }
+
     /**
      * The setup permissions whose screens, lists included, open to their holders only (Fees setup, design 7.1; the
      * Fees approvals screens, plan N5, C10a and C10b, whose decisions are their route's permission; the refunds list,

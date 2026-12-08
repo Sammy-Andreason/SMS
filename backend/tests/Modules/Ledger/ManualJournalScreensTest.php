@@ -20,11 +20,8 @@ use App\Modules\Ledger\Models\JournalDraft;
 use App\Modules\People\Models\Staff;
 use App\Modules\People\Models\Student;
 use App\Platform\Authorization\Role;
-use App\Platform\Authorization\SchoolAccess;
 use App\Platform\Identity\Models\User;
 use App\Platform\Settings\Actions\SaveSetting;
-use App\Platform\Ui\Navigation;
-use App\Platform\Ui\NavItem;
 use Illuminate\Support\Carbon;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Livewire;
@@ -33,6 +30,7 @@ use Tests\Support\LedgerChart;
 use Tests\Support\ManualJournals;
 use Tests\Support\Periods;
 use Tests\Support\Postings;
+use Tests\Support\ScreenPermissions;
 
 /*
  * The manual journal screens (design 7.2, 3.11): the drafts by status, the line grid with its running totals (Post is
@@ -82,7 +80,7 @@ it('shows the manual journals to the accountant and their approvals to the princ
     }
 
     // The nav gives each their own; the principal's approvals while the school wants approval or one waits (m6).
-    $nav = fn (User $user): array => inSchool($a, fn (): array => array_map(fn (NavItem $item): string => $item->route, app(Navigation::class)->for(app(SchoolAccess::class)->resolve($user, $a))));
+    $nav = fn (User $user): array => ScreenPermissions::navRoutes($a, $user);
     $accountantNav = $nav($accountant);
     expect(in_array('ledger.manual', $accountantNav, true))->toBeTrue()
         ->and(in_array('ledger.approvals.journals', $accountantNav, true))->toBeFalse()
@@ -290,7 +288,7 @@ it('sends a draft with a line on a control account to the principal, whose appro
 
     // The principal sees it in the nav and the inbox, with the reason, and approves.
     ActsInSchool::signedIn($a, $principal);
-    expect(in_array('ledger.approvals.journals', array_map(fn (NavItem $item): string => $item->route, app(Navigation::class)->for(app(SchoolAccess::class)->resolve($principal, $a))), true))->toBeTrue();
+    expect(in_array('ledger.approvals.journals', ScreenPermissions::navRoutes($a, $principal), true))->toBeTrue();
     Livewire::test(JournalApprovals::class)->assertSee('The old books carried it')->call('runRowAction', 'approve_journal', $draft->id);
 
     // The accountant posts; the reversal is the principal's alone, from the journal's page.

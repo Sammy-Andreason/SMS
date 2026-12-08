@@ -14,10 +14,7 @@ use App\Modules\Payables\Livewire\Bills\Show as BillShow;
 use App\Modules\Payables\Livewire\Suppliers\Index as SupplierIndex;
 use App\Modules\Payables\Models\Bill;
 use App\Platform\Authorization\Role;
-use App\Platform\Authorization\SchoolAccess;
 use App\Platform\Identity\Models\User;
-use App\Platform\Ui\Navigation;
-use App\Platform\Ui\NavItem;
 use App\Platform\Ui\SourceLinks;
 use Illuminate\Support\Carbon;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
@@ -26,6 +23,7 @@ use Tests\Support\ActsInSchool;
 use Tests\Support\Bills;
 use Tests\Support\FeeConcessions;
 use Tests\Support\LedgerChart;
+use Tests\Support\ScreenPermissions;
 
 /*
  * The bill screens (design 7.2; plan E2a): the bills by status, supplier and due date with what each still owes; the
@@ -71,7 +69,7 @@ it('shows the bills to the accountant and their approvals to the principal, and 
     }
 
     // The nav: the accountant's Payables entry is current on the bill pages; the principal has the approvals.
-    $nav = fn (User $user): array => inSchool($a, fn (): array => array_map(fn (NavItem $item): string => $item->route, app(Navigation::class)->for(app(SchoolAccess::class)->resolve($user, $a))));
+    $nav = fn (User $user): array => ScreenPermissions::navRoutes($a, $user);
     expect(in_array('payables.approvals', $nav($principal), true))->toBeTrue()
         ->and(in_array('payables.approvals', $nav($accountant), true))->toBeFalse()
         ->and(in_array('payables.start', $nav($accountant), true))->toBeTrue();

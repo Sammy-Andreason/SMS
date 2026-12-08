@@ -16,12 +16,9 @@ use App\Modules\Ledger\Models\FiscalYear;
 use App\Modules\Ledger\Queries\BudgetReads;
 use App\Modules\Ledger\Reports\BudgetAgainstActual;
 use App\Platform\Authorization\Role;
-use App\Platform\Authorization\SchoolAccess;
 use App\Platform\Identity\Models\User;
 use App\Platform\Money\Money;
 use App\Platform\Tenancy\Models\School;
-use App\Platform\Ui\Navigation;
-use App\Platform\Ui\NavItem;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Livewire\Livewire;
@@ -29,6 +26,7 @@ use Tests\Support\ActsInSchool;
 use Tests\Support\Budgets;
 use Tests\Support\LedgerChart;
 use Tests\Support\RouteWalker;
+use Tests\Support\ScreenPermissions;
 
 /*
  * The budget screens (design 7.2, 3.13; D49; plan G3): the budgets by year and status, the grid of accounts by the
@@ -67,7 +65,7 @@ function budgetScreens(): array
  */
 function budgetNav(School $school, User $user): array
 {
-    return inSchool($school, fn (): array => array_map(fn (NavItem $item): string => $item->route, app(Navigation::class)->for(app(SchoolAccess::class)->resolve($user, $school))));
+    return ScreenPermissions::navRoutes($school, $user);
 }
 
 /** A 2026 budget of fees and salaries for the year, saved by whoever is signed in. */

@@ -13,15 +13,12 @@ use App\Modules\Ledger\OutstandingDirection;
 use App\Modules\Ledger\Reports\BalanceSheet;
 use App\Modules\Ledger\Reports\IncomeAndExpenditure;
 use App\Platform\Authorization\Role;
-use App\Platform\Authorization\SchoolAccess;
 use App\Platform\Money\Money;
 use App\Platform\Reporting\Actions\ExportReport;
 use App\Platform\Reporting\PdfRenderer;
 use App\Platform\Reporting\ReportFormat;
 use App\Platform\Reporting\ReportRegistry;
 use App\Platform\Tenancy\Models\School;
-use App\Platform\Ui\Navigation;
-use App\Platform\Ui\NavItem;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
@@ -29,6 +26,7 @@ use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
 use Tests\Support\LedgerChart;
 use Tests\Support\Postings;
+use Tests\Support\ScreenPermissions;
 
 /*
  * The balance sheet (design 8.1; plan G1; D47): assets, liabilities, and equity with the accumulated surplus worked out
@@ -283,7 +281,7 @@ it('shows the statements on the Reports page to whoever reads the books, never t
     http()->actingAs($principal, 'web')->get("/s/{$school->slug}/books/reports?report=ledger.nothing")->assertNotFound();
 
     // The nav gives the page to whoever reads the books.
-    $routes = inSchool($school, fn (): array => array_map(fn (NavItem $item): string => $item->route, app(Navigation::class)->for(app(SchoolAccess::class)->resolve($principal, $school))));
+    $routes = ScreenPermissions::navRoutes($school, $principal);
     expect($routes)->toContain('ledger.reports');
 });
 

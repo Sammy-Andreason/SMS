@@ -12,13 +12,10 @@ use App\Modules\Ledger\Reports\JournalRegister;
 use App\Modules\Ledger\Support\VerifyStatus;
 use App\Platform\Audit\AuditWriter;
 use App\Platform\Authorization\Role;
-use App\Platform\Authorization\SchoolAccess;
 use App\Platform\Numbering\Numbering;
 use App\Platform\Reporting\Actions\ExportReport;
 use App\Platform\Reporting\ReportFormat;
 use App\Platform\Reporting\ReportRegistry;
-use App\Platform\Ui\Navigation;
-use App\Platform\Ui\NavItem;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Livewire\Livewire;
@@ -27,6 +24,7 @@ use Tests\Support\FeePayments;
 use Tests\Support\LedgerChart;
 use Tests\Support\Money\ChecksBooksAfterEach;
 use Tests\Support\Postings;
+use Tests\Support\ScreenPermissions;
 
 /*
  * The journals (design 7.2): the list with its filters and the nightly check's banner, one journal with its lines,
@@ -64,7 +62,7 @@ it('shows the journals and the books reports to whoever may see the books, and t
 
     // The nav gives the three screens once the ledger is on.
     $principal = ActsInSchool::userWithRole($a, Role::Principal);
-    $routes = inSchool($a, fn (): array => array_map(fn (NavItem $item): string => $item->route, app(Navigation::class)->for(app(SchoolAccess::class)->resolve($principal, $a))));
+    $routes = ScreenPermissions::navRoutes($a, $principal);
     expect($routes)->toContain('ledger.journals', 'ledger.general', 'ledger.trial')
         ->and(in_array('ledger.accounts', $routes, true))->toBeFalse();
 });

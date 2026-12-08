@@ -11,12 +11,9 @@ use App\Modules\Ledger\PeriodStatus;
 use App\Modules\Ledger\Support\CloseChecklist;
 use App\Modules\Ledger\Support\LedgerCloseChecks;
 use App\Platform\Authorization\Role;
-use App\Platform\Authorization\SchoolAccess;
 use App\Platform\Identity\Models\User;
 use App\Platform\Settings\Models\SchoolModule;
 use App\Platform\Tenancy\Models\School;
-use App\Platform\Ui\Navigation;
-use App\Platform\Ui\NavItem;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -24,6 +21,7 @@ use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
 use Tests\Support\Banking;
 use Tests\Support\ManualJournals;
+use Tests\Support\ScreenPermissions;
 
 /*
  * The Periods screen, `/books/periods` (design 3.12, 3.15, 7.2; plan G4; D43): each financial year's twelve months with
@@ -63,7 +61,7 @@ function periodsScreen(): array
 /** @return list<string> */
 function periodsNav(School $school, User $user): array
 {
-    return inSchool($school, fn (): array => array_map(fn (NavItem $item): string => $item->route, app(Navigation::class)->for(app(SchoolAccess::class)->resolve($user, $school))));
+    return ScreenPermissions::navRoutes($school, $user);
 }
 
 it('shows the months, the next month\'s checklist, and closes it for the accountant', function (): void {

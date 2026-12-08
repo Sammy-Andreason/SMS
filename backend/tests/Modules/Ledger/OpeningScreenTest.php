@@ -15,11 +15,8 @@ use App\Modules\Ledger\Models\OpeningEntry;
 use App\Modules\Ledger\Models\OpeningFigure;
 use App\Modules\People\Models\Student;
 use App\Platform\Authorization\Role;
-use App\Platform\Authorization\SchoolAccess;
 use App\Platform\Identity\Models\User;
 use App\Platform\Money\Money;
-use App\Platform\Ui\Navigation;
-use App\Platform\Ui\NavItem;
 use App\Platform\Ui\SourceLinks;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Carbon;
@@ -29,6 +26,7 @@ use Tests\Support\ActsInSchool;
 use Tests\Support\LedgerChart;
 use Tests\Support\Periods;
 use Tests\Support\Postings;
+use Tests\Support\ScreenPermissions;
 
 /*
  * The opening balances screen (design 3.16, 7.2; plan L4, M11): the old books' closing trial balance typed into a
@@ -56,7 +54,7 @@ it('shows the opening balances to the accountant, and to no one else', function 
         http()->actingAs(ActsInSchool::userWithRole($a, $role))->get("/s/{$a->slug}/books/opening")->assertForbidden();
     }
 
-    $nav = fn (User $user): array => inSchool($a, fn (): array => array_map(fn (NavItem $item): string => $item->route, app(Navigation::class)->for(app(SchoolAccess::class)->resolve($user, $a))));
+    $nav = fn (User $user): array => ScreenPermissions::navRoutes($a, $user);
     expect(in_array('ledger.opening', $nav($accountant), true))->toBeTrue()
         ->and(in_array('ledger.opening', $nav(ActsInSchool::userWithRole($a, Role::Principal)), true))->toBeFalse();
 });
