@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Payables\Actions\SwitchPayablesOn;
 use App\Platform\Authorization\Role;
+use App\Platform\Modules\ModuleList;
 use App\Platform\Money\Money;
 use App\Platform\Settings\Actions\SaveSetting;
 use App\Platform\Settings\Actions\SwitchModule;
@@ -12,6 +13,7 @@ use App\Platform\Settings\SchoolModules;
 use App\Platform\Settings\Settings;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Route;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
@@ -182,4 +184,16 @@ it('links each module\'s own money settings screen, while the module is on and t
     RouteWalker::switchModulesOn($a);
     app(SchoolModules::class)->forget();
     Livewire::test(MoneySettings::class)->assertSee(__('fees.reminders.settings_link'))->assertSee(route('fees.reminders', ['school' => $a]));
+});
+
+it('links only module routes that take the school alone, so a link never needs a parameter it lacks (Phase E review, end of plan)', function (): void {
+    $links = [];
+    foreach (app(ModuleList::class)->all as $manifest) {
+        foreach ($manifest->settingsLinks as $link) {
+            $links[$link['route']] = Route::getRoutes()->getByName($link['route'])?->parameterNames();
+        }
+    }
+
+    expect($links)->not->toBe([])
+        ->and(array_filter($links, fn (?array $parameters): bool => $parameters !== ['school']))->toBe([]);
 });
