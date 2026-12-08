@@ -12,7 +12,6 @@ use App\Platform\Money\Money;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\Query\JoinClause;
-use Illuminate\Support\Facades\DB;
 use LogicException;
 
 /**
@@ -150,8 +149,7 @@ final class BalanceReads
     /** The posted lines joined to their journals. */
     private static function lines(): Builder
     {
-        return DB::table('journal_lines as l')
-            ->join('journals as j', fn (JoinClause $join) => $join->on('j.id', '=', 'l.journal_id')->on('j.school_id', '=', 'l.school_id'));
+        return LedgerLines::withJournals();
     }
 
     /** A bigint column of a row as Money; anything else is a driver surprise. */

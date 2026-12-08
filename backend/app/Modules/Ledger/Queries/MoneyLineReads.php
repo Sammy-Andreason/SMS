@@ -58,9 +58,7 @@ final class MoneyLineReads
      */
     private static function lines(): Builder
     {
-        return DB::table('journal_lines as l')
-            ->join('journals as j', fn (JoinClause $join) => $join->on('j.id', '=', 'l.journal_id')->on('j.school_id', '=', 'l.school_id'))
-            ->join('ledger_accounts as a', fn (JoinClause $join) => $join->on('a.id', '=', 'l.account_id')->on('a.school_id', '=', 'l.school_id'))
+        return LedgerLines::joined()
             ->leftJoin('journals as o', fn (JoinClause $join) => $join->on('o.school_id', '=', 'j.school_id')
                 ->where(fn (JoinClause $pair) => $pair->whereColumn('o.id', 'j.reverses_journal_id')->orWhereColumn('o.reverses_journal_id', 'j.id')))
             ->leftJoin('journal_lines as p', fn (JoinClause $join) => $join->on('p.journal_id', '=', 'o.id')->on('p.school_id', '=', 'o.school_id')
