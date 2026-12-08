@@ -19,7 +19,6 @@ use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\Models\FiscalYear;
 use App\Modules\Ledger\Models\LedgerAccount;
 use App\Modules\Ledger\Queries\OpeningReads;
-use App\Modules\Ledger\Support\LedgerCloseChecks;
 use App\Modules\Payables\Actions\ApproveBill;
 use App\Modules\Payables\Actions\PayBills;
 use App\Modules\Payables\Actions\RecordCashCount;
@@ -55,8 +54,8 @@ use LogicException;
  *    month; the cash held at switch-over banked in the first month; bank charges and interest on the 28th; and once a
  *    month has ended, the float and cash on hand counted at its last day, agreeing with the books.
  *  - A statement a month for each bank, built from the books (DemoStatements), matched and confirmed; the months
- *    before the latest two reconciled and closed in order through ClosePeriod, the cash on hand warning closed over
- *    with the count; then the year's budget, submitted and approved. The budget is the school's last write.
+ *    before the latest two reconciled and closed in order through ClosePeriod (the cash on hand count agrees, so
+ *    no warning is closed over); then the year's budget, submitted and approved. The budget is the school's last write.
  *
  * Anything dated after today is not made, so a seed early in the year holds fewer months.
  */
@@ -154,7 +153,8 @@ final class DemoBooks
             (new DemoStatements($this->profile['unmatched'], $this->accounts, $this->today))->seed($this->switchOver, $closable);
             foreach ($closable as $month) {
                 $period = FiscalPeriod::query()->where('starts_on', $month->toDateString())->sole();
-                app(ClosePeriod::class)->handle($period, [LedgerCloseChecks::CASH_COUNTED => $this->cashCountReason($period->ends_on)]);
+                // The cash on hand count at the month's end agrees with the books, so nothing is closed over.
+                app(ClosePeriod::class)->handle($period);
             }
 
             $this->budget();
@@ -297,12 +297,6 @@ final class DemoBooks
         $budget = app(SubmitBudget::class)->handle(app(SaveBudget::class)->handle(null, $year->id, 'Budget '.$year->starts_on->format('Y'), $lines));
         $this->as($this->school, $this->principal, fn () => app(ApproveBudget::class)->handle($budget));
         $this->actAs($this->school, $this->accountant);
-    }
-
-    /** The reason the cash on hand warning is closed over: the count recorded at the month's last day. */
-    private function cashCountReason(CarbonImmutable $end): string
-    {
-        return "Cash on hand counted by {$this->profile['accountant']} on {$end->format('j M Y')} and recorded on the petty cash screen; it agrees with the books.";
     }
 
     /** Day $day of $month, or null when it is after today. */

@@ -28,6 +28,7 @@ use App\Modules\Ledger\PeriodStatus;
 use App\Modules\Ledger\Queries\OpeningReads;
 use App\Modules\Ledger\Support\CloseChecklist;
 use App\Modules\Ledger\Support\LedgerCloseChecks;
+use App\Modules\Payables\Actions\RecordCashCount;
 use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Authorization\Role;
@@ -371,6 +372,39 @@ it('a warning is closed over only with a reason, which is kept', function (): vo
     expect($audit->reason)->toContain('Counted Nu. 12,000 on 30 Nov by Sonam')
         ->and($audit->reason)->toContain('The match is being redone in December')
         ->and($audit->reason)->toContain(closeCheckLabel('banking.reconciled'));
+});
+
+it('cash on hand counted at the month\'s end and agreeing with the books passes; Payables fills the answer', function (): void {
+    Carbon::setTestNow('2026-12-05 10:00:00');
+    Banking::books();
+    $november = FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole();
+    // Nu. 5,000 drawn from the bank into cash on hand in November.
+    Banking::transfer('1100', '1010', 5_000, on: '2026-11-10');
+    $cash = fn (): CloseCheckResult => collect(app(CloseChecklist::class)->run($november))->firstWhere('name', LedgerCloseChecks::CASH_COUNTED) ?? throw new LogicException('No cash check.');
+
+    // No count: a warning, as before.
+    expect([$cash()->passed, $cash()->blocks])->toBe([false, false])
+        ->and($cash()->message)->toContain('has not been reported counted');
+
+    // A count on another day than the month's last is no count of the month's end.
+    app(RecordCashCount::class)->handle(LedgerChart::account('1010')->id, CarbonImmutable::parse('2026-11-29'), Money::ngultrum(5_000), null);
+    expect($cash()->passed)->toBeFalse();
+
+    // A count on the last day that differs from the books: still a warning, with both figures.
+    app(RecordCashCount::class)->handle(LedgerChart::account('1010')->id, CarbonImmutable::parse('2026-11-30'), Money::ngultrum(4_900), 'Short by a hundred');
+    expect($cash()->passed)->toBeFalse()
+        ->and($cash()->message)->toBe(__('ledger.close.cash_differs', ['account' => LedgerChart::account('1010')->name, 'counted' => 'Nu. 4,900.00', 'ledger' => 'Nu. 5,000.00', 'day' => '30 Nov 2026']));
+
+    // Counted again that day, agreeing: the latest count stands, and the check passes.
+    Carbon::setTestNow(Carbon::now()->addMinute());
+    app(RecordCashCount::class)->handle(LedgerChart::account('1010')->id, CarbonImmutable::parse('2026-11-30'), Money::ngultrum(5_000), 'Found the hundred');
+    expect([$cash()->passed, $cash()->message])->toBe([true, null]);
+
+    // With Payables off, its counts are not asked: the warning stands as it did.
+    SchoolModule::query()->where('module_key', 'payables')->update(['enabled_at' => null]);
+    app(SchoolModules::class)->forget();
+    expect($cash()->passed)->toBeFalse()
+        ->and($cash()->message)->toContain('has not been reported counted');
 });
 
 it('the first month closes only once the opening check is settled', function (): void {

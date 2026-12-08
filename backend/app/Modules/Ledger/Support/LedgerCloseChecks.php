@@ -6,6 +6,7 @@ namespace App\Modules\Ledger\Support;
 
 use App\Modules\Ledger\Contracts\AccountTotals;
 use App\Modules\Ledger\Contracts\BooksSetup;
+use App\Modules\Ledger\Contracts\CashCounts;
 use App\Modules\Ledger\Contracts\CloseCheckResult;
 use App\Modules\Ledger\Contracts\MoneyAccounts;
 use App\Modules\Ledger\Contracts\MoneyKind;
@@ -15,6 +16,7 @@ use App\Modules\Ledger\Models\JournalDraft;
 use App\Modules\Ledger\PeriodStatus;
 use App\Modules\Ledger\Queries\OpeningReads;
 use App\Modules\Ledger\Verify\LedgerVerifier;
+use App\Platform\Money\Money;
 use App\Platform\Reporting\ReportDates;
 use Carbon\CarbonImmutable;
 
@@ -29,10 +31,11 @@ use Carbon\CarbonImmutable;
  *   FOR SHARE first, so a reopen of the month before cannot commit under the close.
  * - `ledger.opening_settled` (blocks; the switch-over month only): the opening check is settled, every account's typed
  *   figure agreeing and Opening balance equity at nothing (OpeningReads::settled(), L4 ruling).
- * - `ledger.cash_counted` (a warning; G4 ruling): every live cash on hand account that moved in the month, or holds
- *   anything at its end, is reported counted. The Ledger keeps no count of its own (the counts on Payables' petty cash
- *   screen are Payables', which the Ledger may not read), so the warning stands until the accountant closes over it
- *   with a reason saying what was counted and by whom.
+ * - `ledger.cash_counted` (a warning; G4 ruling, Phase G fix wave A): every live cash on hand account that moved in the
+ *   month, or holds anything at its end, was counted on the month's last day and the count agrees with its balance in
+ *   the books then. The Ledger keeps no count of its own: it asks the CashCounts of the modules that are on (Payables'
+ *   counts on its petty cash screen). No count, or one that differs (both figures named), stays a warning the
+ *   accountant closes over with a reason; with no module keeping counts, the warning stands as before.
  */
 final readonly class LedgerCloseChecks
 {
@@ -49,7 +52,7 @@ final readonly class LedgerCloseChecks
     /** The statuses of a draft that still waits to be posted or decided. */
     private const array WAITING = [JournalDraftStatus::Draft, JournalDraftStatus::Submitted, JournalDraftStatus::Approved];
 
-    public function __construct(private LedgerVerifier $verifier, private BooksSetup $books, private MoneyAccounts $accounts, private AccountTotals $totals) {}
+    public function __construct(private LedgerVerifier $verifier, private BooksSetup $books, private MoneyAccounts $accounts, private AccountTotals $totals, private TaggedOnModules $tagged) {}
 
     /** @return list<CloseCheckResult> */
     public function forPeriod(FiscalPeriod $period): array
@@ -100,14 +103,39 @@ final readonly class LedgerCloseChecks
     private function cashCounted(FiscalPeriod $period): CloseCheckResult
     {
         $lastDay = ReportDates::calendarDay($period->ends_on);
-        $uncounted = [];
+        $counts = $this->tagged->of(CashCounts::TAG, CashCounts::class);
+        $problems = [];
         foreach ($this->accounts->list(MoneyKind::Cash) as $cash) {
             $movements = $this->totals->dailyMovements($cash->id, ReportDates::calendarDay($period->starts_on), $lastDay);
-            if ($movements->days !== [] || ! $movements->closing()->isZero()) {
-                $uncounted[] = __('ledger.close.cash_not_counted', ['account' => $cash->name, 'amount' => $movements->closing()->format(), 'day' => ReportDates::dayText($lastDay)]);
+            $balance = $movements->closing();
+            if ($movements->days === [] && $balance->isZero()) {
+                continue;
+            }
+            $counted = self::countOn($counts, $cash->id, $lastDay);
+            if ($counted === null) {
+                $problems[] = __('ledger.close.cash_not_counted', ['account' => $cash->name, 'amount' => $balance->format(), 'day' => ReportDates::dayText($lastDay)]);
+            } elseif (! $counted->equals($balance)) {
+                $problems[] = __('ledger.close.cash_differs', ['account' => $cash->name, 'counted' => $counted->format(), 'ledger' => $balance->format(), 'day' => ReportDates::dayText($lastDay)]);
             }
         }
 
-        return new CloseCheckResult(self::CASH_COUNTED, $uncounted === [], false, $uncounted === [] ? null : implode(' ', array_map(strval(...), $uncounted)));
+        return new CloseCheckResult(self::CASH_COUNTED, $problems === [], false, $problems === [] ? null : implode(' ', array_map(strval(...), $problems)));
+    }
+
+    /**
+     * The count of $accountId on $day in the first module that keeps one, or null.
+     *
+     * @param  list<CashCounts>  $counts
+     */
+    private static function countOn(array $counts, string $accountId, CarbonImmutable $day): ?Money
+    {
+        foreach ($counts as $source) {
+            $counted = $source->countedOn($accountId, $day);
+            if ($counted !== null) {
+                return $counted;
+            }
+        }
+
+        return null;
     }
 }

@@ -934,6 +934,7 @@
     "ledger.close.opening_not_settled": "The opening check is not settled: an account's opening figure differs from the books, or opening balance equity is not nothing.",
     "ledger.close.drafts_waiting": "{1} One manual journal draft dated in the month is still waiting.|[2,*] :count manual journal drafts dated in the month are still waiting.",
     "ledger.close.earlier_open": ":month is not closed yet.",
+    "ledger.close.cash_differs": "Cash on hand in :account was counted at :counted on :day, but the books hold :ledger. Close over this with what explains the difference.",
     "ledger.close.cash_not_counted": "Cash on hand in :account (:amount on :day) has not been reported counted. Close over this with the count and who counted it.",
     "ledger.nav.periods": "Months and close",
     "ledger.reports.month_end_pack.title": "Month-end pack",

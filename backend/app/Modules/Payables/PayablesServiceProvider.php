@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace App\Modules\Payables;
 
+use App\Modules\Ledger\Contracts\CashCounts;
 use App\Modules\Ledger\Contracts\ChartAccounts;
 use App\Modules\Ledger\Contracts\CloseChecks;
 use App\Modules\Ledger\Contracts\SourceReferences;
 use App\Modules\Ledger\Contracts\SubledgerChecks;
 use App\Modules\Payables\Console\PostingExamples;
 use App\Modules\Payables\Ledger\PayablesAccountUsage;
+use App\Modules\Payables\Ledger\PayablesCashCounts;
 use App\Modules\Payables\Ledger\PayablesCloseChecks;
 use App\Modules\Payables\Ledger\PayablesSourceReferences;
 use App\Modules\Payables\Ledger\PayablesSubledgerChecks;
@@ -31,6 +33,8 @@ class PayablesServiceProvider extends ServiceProvider
         // Accounts payable per supplier ties to the bills (ledger:verify), and the month close warns of bills waiting.
         $this->app->tag([PayablesSubledgerChecks::class], SubledgerChecks::TAG);
         $this->app->tag([PayablesCloseChecks::class], CloseChecks::TAG);
+        // The counts of cash on hand, for the month close's "cash on hand is counted" (G fix wave A).
+        $this->app->tag([PayablesCashCounts::class], CashCounts::TAG);
         // A bill payment's bank reference, for Banking's matcher (F3a).
         $this->app->tag([PayablesSourceReferences::class], SourceReferences::TAG);
     }
