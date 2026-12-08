@@ -209,3 +209,10 @@ it('income and expenditure shows the budget and the variance beside its range', 
     $rows = baaRows(IncomeAndExpenditure::KEY, ['from' => '2026-12-01', 'to' => '2026-12-31']);
     expect(array_filter(array_map(fn (array $row): mixed => $row['budget'] ?? $row['variance'] ?? null, $rows)))->toBe([]);
 });
+
+it('says which way the variance runs on every variance column (G3 review M-2)', function (): void {
+    // Actual less budget: above nothing is more income, or more spending, than planned.
+    foreach (['ledger.budget.column.month_variance', 'ledger.budget.column.ytd_variance', 'ledger.statement.variance'] as $key) {
+        expect(__($key))->toContain('actual less budget');
+    }
+});

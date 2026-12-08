@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Ledger\Models;
 
+use App\Modules\Ledger\BudgetStatus;
 use App\Modules\Ledger\Database\Factories\FiscalYearFactory;
 use App\Platform\Audit\Auditable;
 use App\Platform\Database\Classified;
@@ -15,6 +16,7 @@ use Illuminate\Database\Eloquent\Attributes\UseFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 /**
  * A financial year of the school's books (design 3.11): twelve months from a first of the month, made with its
@@ -40,6 +42,17 @@ class FiscalYear extends Model
     public function periods(): HasMany
     {
         return $this->hasMany(FiscalPeriod::class);
+    }
+
+    /**
+     * The year's budget in force: approved, and not replaced by a revision (the one BudgetReads::approved() reads), for
+     * a list to load with its rows.
+     *
+     * @return HasOne<Budget, $this>
+     */
+    public function inForceBudget(): HasOne
+    {
+        return $this->hasOne(Budget::class)->where('status', BudgetStatus::Approved)->whereNull('superseded_at');
     }
 
     /**

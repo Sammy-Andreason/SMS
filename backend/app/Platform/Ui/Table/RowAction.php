@@ -25,6 +25,8 @@ final class RowAction
 
     private ?Closure $visible = null;
 
+    private ?Closure $offered = null;
+
     private ?Closure $handler = null;
 
     private ?Closure $warning = null;
@@ -95,6 +97,18 @@ final class RowAction
     }
 
     /**
+     * Whether the action is offered (shown) on a row it applies to: a closure taking the table's own model. Unlike
+     * visible(), a click where it is no longer offered still runs, so a screen opened before the row changed gets the
+     * Action's own refusal in words, not a 403 (approving a budget once another was approved for its year).
+     */
+    public function offeredWhen(Closure $offered): self
+    {
+        $this->offered = $offered;
+
+        return $this;
+    }
+
+    /**
      * An extra warning in the confirm dialog for some rows: fn (Staff $row): ?string, returning the translated
      * text or null for none (archiving your own record, say). It only informs; the Action still decides.
      */
@@ -136,6 +150,12 @@ final class RowAction
     public function appliesTo(Model $row): bool
     {
         return $this->visible === null || ($this->visible)($row) === true;
+    }
+
+    /** Whether the action is shown on $row: it applies there and is offered there. */
+    public function isOfferedOn(Model $row): bool
+    {
+        return $this->appliesTo($row) && ($this->offered === null || ($this->offered)($row) === true);
     }
 
     public function warningFor(Model $row): ?string

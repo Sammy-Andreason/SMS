@@ -368,6 +368,30 @@ it('a rejected budget is final and is corrected by a copy that keeps its makers'
     expect(refusedWith(fn () => app(ApproveBudget::class)->handle($copy)))->toBe('decision|'.ApprovalRefused::MAKER);
 });
 
+it('refuses at approval an account that stopped taking postings after submit', function (): void {
+    [$school, , $principal] = budgetBooks();
+    $budget = app(SubmitBudget::class)->handle(Budgets::save([Budgets::yearly('5220', 10_000)]));
+    app(ArchiveAccount::class)->handle(LedgerChart::account('5220'));
+
+    ActsInSchool::signedIn($school, $principal);
+    expect(refusedWith(fn () => app(ApproveBudget::class)->handle($budget)))->toBe('lines|ledger.budget.account_not_postable')
+        ->and($budget->refresh()->status)->toBe(BudgetStatus::Submitted);
+});
+
+it('makes a factory budget with lines that add up to its total', function (): void {
+    budgetBooks();
+    $budget = Budget::factory()->create(['fiscal_year_id' => Budgets::year()->id]);
+    runDeferredChecks();
+
+    expect($budget->lines()->count())->toBe(1)
+        ->and(Money::sum($budget->lines()->get()->map(fn (BudgetLine $line): Money => $line->amount)->all())->equals($budget->total_amount))->toBeTrue();
+    // A line made on its own brings a budget of its size.
+    $line = BudgetLine::factory()->create();
+    runDeferredChecks();
+    expect($line->budget->total_amount->equals($line->amount))->toBeTrue()
+        ->and($line->budget->lines()->count())->toBe(1);
+});
+
 it('refuses at submit an account that no longer takes postings', function (): void {
     budgetBooks();
     $budget = Budgets::save([Budgets::yearly('5220', 10_000)]);

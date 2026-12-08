@@ -260,7 +260,7 @@ trait WithDataTable
             sort: $sort,
             direction: $direction,
             hasActions: $permitted !== [],
-            actionsFor: fn (Model $row): array => array_values(array_filter($permitted, fn (RowAction $action): bool => $action->appliesTo($row))),
+            actionsFor: fn (Model $row): array => array_values(array_filter($permitted, fn (RowAction $action): bool => $action->isOfferedOn($row))),
             confirming: $confirming,
             confirmingWarning: $warning,
             maxReason: self::maxReason(),

@@ -18,7 +18,8 @@ use App\Platform\Tenancy\CurrentSchool;
 /**
  * Approves a submitted budget (design 3.13, 6.3; D49; plan G3): by a holder of ledger.budget.approve who is none of its
  * makers (its author, an editor or its submitter), even one holding both roles (ApprovalGuard, D34). Refused unless it
- * still waits (`decision|ledger.budget.not_submitted`).
+ * still waits (`decision|ledger.budget.not_submitted`), and with a line on an account that no longer takes postings
+ * (`lines|ledger.budget.account_not_postable`, as at submit).
  *
  * One budget is in force a year. While its year has one, the approval is refused (`form|ledger.budget.already_approved`)
  * unless the principal approves it in that one's place ($replace): a revision. The one in force is frozen, so it only
@@ -42,6 +43,13 @@ final readonly class ApproveBudget
 
         return Transactions::run(function () use ($budget, $replace, $userId): Budget {
             $locked = self::lockDecidable($this->guard, $budget, $userId);
+            // An account archived or made a group since the submit (G3 review M-5): never approve what the reports
+            // cannot show, as SubmitBudget refuses it.
+            foreach ($locked->lines as $line) {
+                if (! $line->account->takesPostings()) {
+                    throw new FieldError('lines', 'ledger.budget.account_not_postable');
+                }
+            }
             BudgetReads::lockYear($locked->fiscal_year_id);
 
             $inForce = Budget::query()->where('fiscal_year_id', $locked->fiscal_year_id)->where('status', BudgetStatus::Approved)

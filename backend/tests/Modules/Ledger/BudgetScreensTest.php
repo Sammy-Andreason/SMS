@@ -18,10 +18,12 @@ use App\Modules\Ledger\Reports\BudgetAgainstActual;
 use App\Platform\Authorization\Role;
 use App\Platform\Authorization\SchoolAccess;
 use App\Platform\Identity\Models\User;
+use App\Platform\Money\Money;
 use App\Platform\Tenancy\Models\School;
 use App\Platform\Ui\Navigation;
 use App\Platform\Ui\NavItem;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
 use Tests\Support\Budgets;
@@ -174,7 +176,9 @@ it('lets the principal approve, approve in place of the one in force, or reject;
     // With one in force, the second is approved only in its place.
     $page = Livewire::test(BudgetApprovals::class)->assertDontSeeHtml("row-{$first->id}")->assertSee(__('ledger.budget.replaces', ['name' => 'First']));
     $page->assertDontSeeHtml("askRowAction('approve_budget'");
-    Livewire::test(BudgetApprovals::class)->call('runRowAction', 'approve_budget', $second->id, null)->assertForbidden();
+    // An Approve from a screen opened before the first was approved (G3 review M-4): refused in words, not a 403.
+    Livewire::test(BudgetApprovals::class)->call('runRowAction', 'approve_budget', $second->id, null)
+        ->assertHasErrors(['rowAction' => __('ledger.budget.already_approved')]);
     expect($second->refresh()->status)->toBe(BudgetStatus::Submitted);
     $page->call('runRowAction', 'replace_budget', $second->id, null);
     expect([$second->refresh()->status, $first->refresh()->superseded_at !== null])->toBe([BudgetStatus::Approved, true])
@@ -195,6 +199,43 @@ it('lets the principal approve, approve in place of the one in force, or reject;
     Livewire::test(BudgetForm::class, ['budget' => $second])->call('copy')->assertHasNoErrors();
     expect(Budget::query()->where('name', 'Second')->count())->toBe(2)
         ->and(BudgetLine::query()->count())->toBe(10);
+});
+
+it('shows the principal the income, the expenditure and the surplus planned, the total of the lines only as the check', function (): void {
+    [$school, , $principal] = budgetScreens();
+    app(SubmitBudget::class)->handle(Budgets::save([Budgets::yearly('4010', 1_200_000), ['account_id' => LedgerChart::account('4100')->id, 'fiscal_period_id' => null, 'amount' => Money::ngultrum(-60_000)], Budgets::yearly('5010', 600_000)], '2026-01-01', 'Budget 2026'));
+
+    ActsInSchool::signedIn($school, $principal);
+    Livewire::test(BudgetApprovals::class)
+        ->assertSeeInOrder([__('ledger.budget.income'), __('ledger.budget.expenditure'), __('ledger.budget.surplus'), __('ledger.budget.lines_check')])
+        // Income less the concessions; the salaries; what is left; and the lines' sizes added up, as decided.
+        ->assertSeeInOrder(['Nu. 1,140,000.00', 'Nu. 600,000.00', 'Nu. 540,000.00', 'Nu. 1,860,000.00']);
+});
+
+it('reads the approvals page in the same number of queries for one budget or several', function (): void {
+    [$school, $accountant, $principal] = budgetScreens();
+    $count = function () use ($school, $principal): int {
+        ActsInSchool::signedIn($school, $principal);
+        $queries = 0;
+        DB::listen(function () use (&$queries): void {
+            $queries++;
+        });
+        Livewire::test(BudgetApprovals::class);
+
+        return $queries;
+    };
+    $first = app(SubmitBudget::class)->handle(screenBudget('First'));
+    $one = $count();
+
+    // Two more waiting, one for a year whose budget is in force, each made by another hand too.
+    ActsInSchool::signedIn($school, $principal);
+    app(ApproveBudget::class)->handle($first);
+    ActsInSchool::signedIn($school, $accountant);
+    app(SubmitBudget::class)->handle(screenBudget('Second'));
+    app(SubmitBudget::class)->handle(screenBudget('Third'));
+    app(SubmitBudget::class)->handle(screenBudget('Fourth'));
+
+    expect($count())->toBe($one);
 });
 
 it('shows budget against actual on the reports page, by financial year and month', function (): void {

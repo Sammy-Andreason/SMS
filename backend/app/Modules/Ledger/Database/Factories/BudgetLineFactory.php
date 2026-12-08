@@ -25,7 +25,8 @@ class BudgetLineFactory extends Factory
     public function definition(): array
     {
         return [
-            'budget_id' => Budget::factory(),
+            // Its own budget without the line BudgetFactory adds: this line is its only one, of its total.
+            'budget_id' => Budget::factory()->withoutAfterCreating(),
             'account_id' => LedgerAccount::factory(),
             'fiscal_period_id' => null,
             'amount' => Money::ngultrum(1_000),
