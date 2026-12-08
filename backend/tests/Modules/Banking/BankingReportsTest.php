@@ -98,6 +98,27 @@ it('the reconciliation statement lists each uncleared item and ends at the state
     ])->and(brCell($december[count($december) - 1], 'amount'))->toBe('0.00');
 });
 
+it('says no statement covers a day inside a gap between statements, with no difference (Phase F review m4)', function (): void {
+    brSchool();
+    Carbon::setTestNow('2026-12-25 10:00:00');
+    // A statement from 10 Dec: 5 to 9 Dec are covered by none, so the bank's balance those days is not known.
+    BankMatches::statement('2026-12-10', '2026-12-12', 250_900, [], opening: 250_900);
+    $gap = brRows(BankingReport::RECONCILIATION_STATEMENT, ['account' => LedgerChart::account('1100')->id, 'as_of' => '2026-12-07']);
+    $last = $gap[count($gap) - 1];
+
+    $items = array_map(fn (array $row): string => brCell($row, 'item'), $gap);
+    expect($items)->toContain(__('banking.reports.statement.no_statement'))
+        ->and(in_array(__('banking.reports.statement.statement_balance'), $items, true))->toBeFalse()
+        ->and(brCell($last, 'item'))->toBe(__('banking.reports.statement.difference'))
+        ->and(brCell($last, 'amount'))->toBe('');
+
+    // A day a statement covers, and a day after the last one, still show the balance.
+    foreach (['2026-12-11', '2026-12-20'] as $day) {
+        $rows = brRows(BankingReport::RECONCILIATION_STATEMENT, ['account' => LedgerChart::account('1100')->id, 'as_of' => $day]);
+        expect(array_map(fn (array $row): string => brCell($row, 'item'), $rows))->toContain(__('banking.reports.statement.statement_balance'));
+    }
+});
+
 it('the unmatched items report lists the statement lines not in the books and the entries not on the statement', function (): void {
     brSchool();
     $rows = brRows(BankingReport::UNMATCHED_ITEMS, ['account' => LedgerChart::account('1100')->id, 'as_of' => '2026-12-04']);

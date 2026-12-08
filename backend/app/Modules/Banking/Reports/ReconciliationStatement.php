@@ -14,8 +14,9 @@ use App\Platform\Ui\Table\Column;
 /**
  * The bank reconciliation statement (design 8.1; plan F4, D52): for one bank as of a day, the balance in the books;
  * less each receipt not yet on the statement, add each payment not yet on it; the books adjusted; the balance on the
- * statement (Queries\ReconciliationReads::statementBalance()); less its money in and add its money out not yet in the
- * books, each listed, and the statement adjusted when there are any; then the difference, which must be nothing.
+ * statement (Queries\ReconciliationReads::statementBalance(); none, and no difference, inside a gap between
+ * statements); less its money in and add its money out not yet in the books, each listed, and the statement adjusted
+ * when there are any; then the difference, which must be nothing.
  * Every figure as of the day (ReconciliationReads). Read only.
  */
 final class ReconciliationStatement extends BankingReport
@@ -41,7 +42,8 @@ final class ReconciliationStatement extends BankingReport
         [$bank, $asOf] = $chosen;
         $reads = app(ReconciliationReads::class);
         $items = $reads->items($bank, $asOf);
-        $statement = $reads->statementBalance($bank, $asOf);
+        // Null too inside a gap between statements: no statement covers the day (Phase F review m4).
+        $statement = $reads->inGap($bank, $asOf) ? null : $reads->statementBalance($bank, $asOf);
         $figures = ReconciliationFigures::lines($reads->figures($bank, $asOf, $statement ?? Money::zero(), $items));
 
         yield self::figure('banking.reports.statement.books_balance', $figures['banking.reports.statement.books_balance']);

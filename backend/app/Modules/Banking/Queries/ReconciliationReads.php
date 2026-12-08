@@ -149,6 +149,20 @@ final readonly class ReconciliationReads
         return $first->opening_sign->signed($first->opening_balance_amount)->plus(self::netOf($bank, $first->period_from, $day));
     }
 
+    /**
+     * Whether $day falls in a gap between $bank's statements (Phase F review m4): none covers it, yet one begins after
+     * it. statementBalance() then gives the last closing balance before the gap, which says nothing of the gap's own
+     * movements, so a report says no statement covers the day instead. A day after the last statement is no gap.
+     */
+    public function inGap(BankAccount $bank, CarbonImmutable $day): bool
+    {
+        $statements = BankStatement::query()->where('bank_account_id', $bank->id);
+        $date = $day->toDateString();
+
+        return ! (clone $statements)->where('period_from', '<=', $date)->where('period_to', '>=', $date)->exists()
+            && (clone $statements)->where('period_from', '>', $date)->exists();
+    }
+
     /** Whether a statement line of $bank in the books (LinesInBooks) dated up to $day has something no unvoided match takes. */
     public function anyUnmatched(BankAccount $bank, CarbonImmutable $day): bool
     {
