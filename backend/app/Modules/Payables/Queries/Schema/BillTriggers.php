@@ -189,17 +189,26 @@ final class BillTriggers
      * Queries\BillReads::paidOn() in PHP (what a bill owes is its total less them): the two are changed together.
      * PayBills checks first, under the same lock order, for a clean message; this is the backstop. A bill or payment
      * it cannot see (another school's) is left to the foreign keys and RLS.
+     *
+     * With $confirmedOnly (migration 2027_01_03_000001, Phase E re-review m3), an opening bill that waits to be
+     * confirmed (`confirmation_required` and no `confirmed_at`) is not paid either, as PayBills refuses
+     * (`bills|payables.payment.opening_unconfirmed`). Without it, the trigger as first installed (before the
+     * confirmation columns existed), for that migration's down().
      */
-    public static function withinBill(): void
+    public static function withinBill(bool $confirmedOnly = false): void
     {
         $approved = BillStatus::Approved->value;
+        $unconfirmed = $confirmedOnly
+            ? [['bill.confirmation_required and bill.confirmed_at is null', self::WITHIN_BILL.': an opening bill is paid only once it is confirmed']]
+            : [];
+        $columns = $confirmedOnly ? ', b.confirmation_required, b.confirmed_at' : '';
 
         Triggers::install('bill_payment_allocations', self::WITHIN_BILL, 'after insert', 'declare
                 bill record;
                 payment record;
                 paid bigint;
             begin
-                select b.status, b.supplier_id, b.total_amount into bill from bills b where b.id = new.bill_id and b.school_id = new.school_id for update;
+                select b.status, b.supplier_id, b.total_amount'.$columns.' into bill from bills b where b.id = new.bill_id and b.school_id = new.school_id for update;
                 if not found then
                     return null;
                 end if;
@@ -214,6 +223,7 @@ final class BillTriggers
             ["bill.status is distinct from '{$approved}'", self::WITHIN_BILL.': only an approved bill is paid'],
             ['bill.supplier_id is distinct from payment.supplier_id', self::WITHIN_BILL.': a payment pays bills of its own supplier'],
             ['paid > bill.total_amount', self::WITHIN_BILL.': a bill is never paid beyond its total'],
+            ...$unconfirmed,
         ]).'
                 return null;
             end');

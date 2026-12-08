@@ -40,6 +40,7 @@ use Tests\Support\ActsInSchool;
 use Tests\Support\Bills;
 use Tests\Support\FeeConcessions;
 use Tests\Support\LedgerChart;
+use Tests\Support\Money\ChecksBooksAfterEach;
 use Tests\Support\Periods as TestPeriods;
 
 /*
@@ -326,6 +327,34 @@ it('an opening bill above the approval limit is paid only once a principal who d
 
     ActsInSchool::signedIn($school, $accountant);
     expect(Bills::pay($druk, [$bill->id => 30_000])->amount->format())->toBe('Nu. 30,000.00');
+});
+
+it('the database refuses a payment of an opening bill before it is confirmed, whatever writes it (re-review m3)', function (): void {
+    ChecksBooksAfterEach::leaveUnchecked('payments are written past the Action, so they have no journals');
+    [$school] = Bills::books();
+    $druk = Bills::supplier();
+    $bill = openingBill($druk);
+    $allocate = function () use ($druk, $bill): void {
+        $payment = (string) Str::uuid7();
+        DB::table('bill_payments')->insert([
+            'id' => $payment, 'school_id' => $druk->school_id, 'supplier_id' => $druk->id, 'voucher_no' => 'PV-X-'.substr($payment, -6),
+            'paid_on' => '2026-11-14', 'entry_date' => '2026-11-14', 'method' => 'bank_transfer', 'paid_from_account_id' => LedgerChart::account('1100')->id,
+            'reference' => 'FT-1', 'reference_key' => 'FT1', 'amount' => 1_000_00, 'withheld_amount' => 0,
+            'recorded_by_user_id' => $bill->created_by_user_id, 'recorded_at' => now(), 'payload_hash' => 'x', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        DB::table('bill_payment_allocations')->insert([
+            'id' => (string) Str::uuid7(), 'school_id' => $bill->school_id, 'bill_payment_id' => $payment, 'bill_id' => $bill->id, 'amount' => 1_000_00,
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+    };
+
+    expect($bill->confirmation_required)->toBeTrue();
+    expectViolation($allocate, 'bill_payment_allocations_within_bill');
+
+    Bills::principal($school);
+    app(ConfirmOpeningBill::class)->handle($bill);
+    $allocate();
+    expect(DB::table('bill_payment_allocations')->where('bill_id', $bill->id)->count())->toBe(1);
 });
 
 it('an opening bill at or below the limit needs no confirmation, unless its recorder last changed the limit (review I1, M9)', function (): void {
