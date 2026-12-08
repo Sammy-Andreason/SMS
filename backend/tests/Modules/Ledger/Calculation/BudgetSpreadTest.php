@@ -33,5 +33,6 @@ it('spreads an even amount evenly, a small one into the last month, and over ano
         // A deduction (below nothing) spreads the same way, below nothing.
         ->and(spreadChhetrum(BudgetSpread::monthly(Money::chhetrum(-10), 3)))->toBe([-3, -3, -4]);
 
-    expect(fn () => BudgetSpread::monthly(Money::chhetrum(10), 0))->toThrow(InvalidArgumentException::class);
+    expect(spreadChhetrum(BudgetSpread::monthly(Money::zero(), 3)))->toBe([0, 0, 0])
+        ->and(fn () => BudgetSpread::monthly(Money::chhetrum(10), 0))->toThrow(InvalidArgumentException::class, 'A year is spread over one month or more.');
 });

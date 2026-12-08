@@ -20,6 +20,7 @@
 
     @if ($chosen === null)
         <x-ui::empty-state :title="__('ledger.reports.choose')" />
+        <x-ledger::month-end-pack :pack="$pack" />
     @else
         <div class="flex flex-wrap items-end gap-2">
             @if (in_array('from', $params, true))

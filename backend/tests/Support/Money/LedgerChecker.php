@@ -27,6 +27,8 @@ use App\Modules\Ledger\Models\OutstandingItem;
 use App\Modules\Ledger\Models\OutstandingList;
 use App\Modules\Ledger\OutstandingDirection;
 use App\Modules\Ledger\Verify\LedgerVerifier;
+use App\Modules\Payables\Actions\PayBills;
+use App\Modules\Payables\Actions\RecordPettyCashVoucher;
 use App\Modules\Payables\Actions\VoidBill;
 use App\Modules\Payables\Actions\VoidBillPayment;
 use App\Modules\Payables\Actions\VoidPettyCashVoucher;
@@ -59,7 +61,7 @@ use LogicException;
  * time); 8 (a replay changes nothing) is MoneyProperty's. 4 (accounts payable per supplier equals what its bills owe:
  * Payables' own check, run by the verifier, E2b), and 5 for the bills, the bill payments (payablesProblems, E3), the
  * petty cash vouchers (E4, with the floats never below nothing: Review Focus 8), and Banking's transfers and
- * adjustments (bankingProblems, F1).
+ * adjustments (bankingProblems, F1); 6 for the payment and petty cash vouchers, and no over-matched line (G5).
  */
 final class LedgerChecker
 {
@@ -88,7 +90,7 @@ final class LedgerChecker
             $problems[] = 'The journals per document and event are '.json_encode($posted).', not '.json_encode($expected).'.';
         }
 
-        return [...$problems, ...FeeDocumentChecks::problems(), ...self::chargeProblems(), ...self::openingProblems(), ...self::outstandingProblems(), ...self::payablesProblems(), ...self::bankingProblems()];
+        return [...$problems, ...FeeDocumentChecks::problems(), ...self::chargeProblems(), ...self::openingProblems(), ...self::outstandingProblems(), ...self::payablesProblems(), ...self::bankingProblems(), ...self::matchProblems()];
     }
 
     /**
@@ -227,7 +229,7 @@ final class LedgerChecker
             }
         }
 
-        return [...$problems, ...self::archivedSupplierProblems(), ...self::billPaymentProblems(), ...self::pettyCashProblems()];
+        return [...$problems, ...self::archivedSupplierProblems(), ...self::billPaymentProblems(), ...self::pettyCashProblems(), ...self::voucherNumberProblems()];
     }
 
     /**
@@ -391,6 +393,49 @@ final class LedgerChecker
                     $problems[] = "A journal of {$type} {$id} has no document.";
                 }
             }
+        }
+
+        return $problems;
+    }
+
+    /**
+     * The payment vouchers (PV-) and petty cash vouchers (PC-) have no gaps (design 10.2, property 6; plan G5): each
+     * year's numbers are 1 to what its counter handed out, each once (FeeDocumentChecks::counted, as the refund
+     * vouchers).
+     *
+     * @return list<string>
+     */
+    private static function voucherNumberProblems(): array
+    {
+        return [
+            ...FeeDocumentChecks::counted('bill payment voucher', PayBills::COUNTER, PayBills::FORMAT, BillPayment::query()->pluck('voucher_no')->all()),
+            ...FeeDocumentChecks::counted('petty cash voucher', RecordPettyCashVoucher::COUNTER, RecordPettyCashVoucher::FORMAT, PettyCashVoucher::query()->pluck('voucher_no')->all()),
+        ];
+    }
+
+    /**
+     * No line over-matched (plan G5; Review Focus 3): the matches that stand on a bank statement line add up to no more
+     * than the line, and those on a journal line to no more than the journal line. The database already refuses both
+     * (Banking's `bank_matches_within`, the Ledger's MoneyLineGuard); this reads it apart. The random run makes no
+     * matches (statement import and matching post nothing and are not operations of design 10.2), so the read is
+     * exercised by MoneyPropertyTest's own test of it.
+     *
+     * @return list<string>
+     */
+    public static function matchProblems(): array
+    {
+        $problems = [];
+        foreach (DB::select('select l.id::text as id, (l.money_in_amount + l.money_out_amount)::bigint as amount, sum(m.amount)::bigint as matched
+            from bank_statement_lines l join bank_matches m on m.bank_statement_line_id = l.id and m.voided_at is null
+            group by l.id having sum(m.amount) > l.money_in_amount + l.money_out_amount') as $row) {
+            /** @var object{id: string, amount: int, matched: int} $row */
+            $problems[] = "Bank statement line {$row->id} of {$row->amount} is matched {$row->matched}.";
+        }
+        foreach (DB::select('select l.id::text as id, (l.debit_amount + l.credit_amount)::bigint as amount, sum(m.amount)::bigint as matched
+            from journal_lines l join bank_matches m on m.journal_line_id = l.id and m.voided_at is null
+            group by l.id having sum(m.amount) > l.debit_amount + l.credit_amount') as $row) {
+            /** @var object{id: string, amount: int, matched: int} $row */
+            $problems[] = "Journal line {$row->id} of {$row->amount} is matched {$row->matched}.";
         }
 
         return $problems;

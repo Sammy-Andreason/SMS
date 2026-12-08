@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Banking;
 
+use App\Modules\Banking\Console\PostingExamples;
 use App\Modules\Banking\Events\StatementImported;
 use App\Modules\Banking\Ledger\BankingAccountUsage;
 use App\Modules\Banking\Ledger\BankingCloseChecks;
@@ -38,6 +39,8 @@ class BankingServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
+        // The accountant's sign-off copy of the posting recipes' worked examples (design 10.5; plan G5).
+        $this->commands([PostingExamples::class]);
         // The Banking screens' views (`banking::livewire.*`), and Livewire's name for this module's screens.
         $this->loadViewsFrom(__DIR__.'/Resources/views', 'banking');
         Livewire::addNamespace('banking', classNamespace: 'App\\Modules\\Banking\\Livewire');

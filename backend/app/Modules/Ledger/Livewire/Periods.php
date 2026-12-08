@@ -8,6 +8,7 @@ use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Actions\ReopenPeriod;
 use App\Modules\Ledger\Contracts\BooksSetup;
 use App\Modules\Ledger\Contracts\CloseCheckResult;
+use App\Modules\Ledger\Livewire\Concerns\OffersMonthEndPack;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\Models\FiscalYear;
 use App\Modules\Ledger\Models\LedgerPeriodEvent;
@@ -32,12 +33,13 @@ use Livewire\Component;
  * ClosePeriod, which runs the checklist again after its lock); Reopen on the latest closed month (ledger.period.reopen,
  * with a reason, in a confirm dialog: ReopenPeriod); and the event log, newest first, with each close's reasons.
  * Seen by whoever may see the books (ledger.journal.view). A reason box is keyed by reasonField() (a check's name has
- * dots, which Livewire would read as a path).
+ * dots, which Livewire would read as a path). A closed month's month-end pack is queued from here too (OffersMonthEndPack,
+ * for ledger.report.view; plan G5).
  */
 #[Layout('ui::layouts.school')]
 class Periods extends Component
 {
-    use AsksToConfirm, HandlesFieldErrors, RequiresPermission;
+    use AsksToConfirm, HandlesFieldErrors, OffersMonthEndPack, RequiresPermission;
 
     public const string PERMISSION = 'ledger.journal.view';
 
@@ -150,6 +152,7 @@ class Periods extends Component
                 'reason' => $event->reason,
                 'overrides' => array_map(fn (string $name, string $reason): string => CloseChecklist::label($name).': '.$reason, array_keys($event->overrides ?? []), array_values($event->overrides ?? [])),
             ])->all(),
+            'pack' => $this->packState(),
         ])->title(__('ledger.periods.title'));
     }
 

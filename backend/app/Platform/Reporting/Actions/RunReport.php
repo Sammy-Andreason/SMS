@@ -58,11 +58,13 @@ final readonly class RunReport
         try {
             $report = $this->reports->get($run->report_key);
             $requester = User::query()->find($run->requested_by_user_id);
-            if ($requester === null || ! $this->access->resolve($requester, $this->school->require())->can($report->permission())) {
+            $access = $requester === null ? null : $this->access->resolve($requester, $this->school->require());
+            if ($requester === null || $access === null || ! $access->can($report->permission())) {
                 throw new AuthorizationException;
             }
 
-            $bytes = $this->output->bytes($report, $run->params, $run->format, $requester->display_name);
+            // The requester's access goes with it: a report that draws its own PDF (the month-end pack) holds what they may see.
+            $bytes = $this->output->bytes($report, $run->params, $run->format, $requester->display_name, $access);
 
             DB::transaction(function () use ($runId, $report, $bytes): void {
                 $locked = $this->lockPending($runId);

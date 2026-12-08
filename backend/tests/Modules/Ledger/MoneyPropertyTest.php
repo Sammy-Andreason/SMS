@@ -102,7 +102,18 @@ const MONEY_REQUIRED_COUNTS = [
     'bank interest' => 'bank interest',
     // The opening check settled before the switch-over month was closed (G4).
     'openings settled at the close' => 'opening settled at the close',
+    // G5: every operation of design 10.2 counted where it took effect, and a bank charge or interest for a closed month
+    // posted on today's date (the Phase F carry: F1 re-review m4).
+    'bills approved' => 'bill approved by the principal',
+    'transfers' => 'transfer recorded',
+    'bank adjustments' => 'bank charge or interest recorded',
+    'bank adjustments posted on today' => 'bank adjustment posted on today\'s date',
+    'manual journals reversed' => 'manual journal reversed',
+    'months closed' => 'month closed through the checklist',
 ];
+
+/** What explains a seed that closes no month (G4 review minor 1): a close refused as blocked, counted by its check. */
+const MONEY_CLOSE_BLOCKS = ['closes blocked by the opening', 'closes blocked by an earlier month open', 'closes blocked by another check'];
 
 /**
  * The fixed seeds: a few that together do every operation and count, in this order. When the generator changes,
@@ -150,7 +161,23 @@ function moneySeeds(): array
     // void and a bill payment void reversed on today). Seeds 1 to 160 at 160 steps, each its own test, all pass; no four
     // of them do every operation and count (a bill payment void reversed on today: 1 seed of the 160, 159; a bill
     // payment posted on today: 2), and 18, 37, 53, 141 and 159 do (an opening settled at the close too).
-    return ['seed 18' => [18, 160], 'seed 37' => [37, 160], 'seed 53' => [53, 160], 'seed 141' => [141, 160], 'seed 159' => [159, 160]];
+    // G5 added counts only (no draw changed, so every seed does what it did): bills approved, transfers, bank
+    // adjustments, manual journals reversed and months closed, which the five reach, and a bank adjustment posted on
+    // today, which none of them does; seed 2 does (a survey of seeds 1 to 44: 2, 9, 10 and 43 do), so it joins
+    // them as a sixth.
+    return ['seed 2' => [2, 160], 'seed 18' => [18, 160], 'seed 37' => [37, 160], 'seed 53' => [53, 160], 'seed 141' => [141, 160], 'seed 159' => [159, 160]];
+}
+
+/**
+ * The closes refused as blocked, by the check that held them, as the nightly run prints them.
+ *
+ * @param  array<string, int>  $counts
+ */
+function moneyCloseBlocks(array $counts): string
+{
+    $blocks = array_filter(array_intersect_key($counts, array_flip(MONEY_CLOSE_BLOCKS)));
+
+    return $blocks === [] ? 'no close blocked' : implode(', ', array_map(fn (string $why, int $times): string => "{$why}: {$times}", array_keys($blocks), $blocks));
 }
 
 /**
@@ -242,11 +269,17 @@ it('property: random operations keep the books right, seed by seed', function (i
     if ($nightly) {
         // A nightly seed is held to the invariants only (review N7); what it missed is printed for the batch.
         $missed = operationsMissed($ran);
-        fwrite(STDERR, "  seed {$seed}: {$summary['done']} of {$summary['taken']} steps done; missed: ".($missed === [] ? 'none' : implode('; ', $missed))."\n");
+        fwrite(STDERR, "  seed {$seed}: {$summary['done']} of {$summary['taken']} steps done; missed: ".($missed === [] ? 'none' : implode('; ', $missed))
+            ."; months closed: {$summary['counts']['months closed']} of {$summary['counts']['month closes tried']} tried; ".moneyCloseBlocks($summary['counts'])."\n");
     } else {
         expect($summary['taken'])->toBeGreaterThan(0, "seed {$seed}")
             ->and($summary['done'] * 2)->toBeGreaterThanOrEqual($summary['taken'], "seed {$seed}: fewer than half the steps were done")
             ->and($summary['charges'])->toBeGreaterThanOrEqual(MONEY_CHARGES_FLOOR, "seed {$seed}: dues generation made too few charges");
+    }
+    // A seed that tried to close a month and closed none says why (G4 review minor 1): each refusal is counted by the
+    // blocking check that held it; none counted would be a close refused for a reason the run cannot name.
+    if ($summary['counts']['month closes tried'] > 0 && $summary['counts']['months closed'] === 0) {
+        expect(array_sum(array_intersect_key($summary['counts'], array_flip(MONEY_CLOSE_BLOCKS))))->toBeGreaterThan(0, "seed {$seed}: no month closed, and no blocking check named");
     }
     moneyTally($seed, $ran);
 })->with($batch);

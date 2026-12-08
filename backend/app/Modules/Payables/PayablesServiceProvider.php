@@ -8,6 +8,7 @@ use App\Modules\Ledger\Contracts\ChartAccounts;
 use App\Modules\Ledger\Contracts\CloseChecks;
 use App\Modules\Ledger\Contracts\SourceReferences;
 use App\Modules\Ledger\Contracts\SubledgerChecks;
+use App\Modules\Payables\Console\PostingExamples;
 use App\Modules\Payables\Ledger\PayablesAccountUsage;
 use App\Modules\Payables\Ledger\PayablesCloseChecks;
 use App\Modules\Payables\Ledger\PayablesSourceReferences;
@@ -36,6 +37,8 @@ class PayablesServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
+        // The accountant's sign-off copy of the posting recipes' worked examples (design 10.5; plan G5).
+        $this->commands([PostingExamples::class]);
         // The Payables screens' views (`payables::livewire.*`), and Livewire's name for this module's screens.
         $this->loadViewsFrom(__DIR__.'/Resources/views', 'payables');
         Livewire::addNamespace('payables', classNamespace: 'App\\Modules\\Payables\\Livewire');

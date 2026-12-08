@@ -14,8 +14,10 @@ use App\Modules\Ledger\Contracts\MoneyLines;
 use App\Modules\Ledger\Contracts\PartyBalances;
 use App\Modules\Ledger\Contracts\Periods;
 use App\Modules\Ledger\Contracts\Poster;
+use App\Modules\Ledger\Contracts\PostingExampleSheets;
 use App\Modules\Ledger\Contracts\SourceJournals;
 use App\Modules\Ledger\Contracts\SourceReferences;
+use App\Modules\Ledger\Documents\PostingExampleSheet;
 use App\Modules\Ledger\Models\AccountMapping;
 use App\Modules\Ledger\Models\Budget;
 use App\Modules\Ledger\Models\FiscalPeriod;
@@ -61,6 +63,7 @@ class LedgerServiceProvider extends ServiceProvider
         $this->app->bind(AccountTotals::class, LedgerAccountTotals::class);
         // Whether Books setup is done; feature modules that need the ledger ask it in their readiness.
         $this->app->bind(BooksSetup::class, LedgerBooksSetup::class);
+        $this->app->bind(PostingExampleSheets::class, PostingExampleSheet::class);
         // An account with posted lines is in use, as a fee head's account is (ArchiveAccount asks every tagged usage);
         // so is one on a manual journal waiting for, or holding, the principal's approval (phase L review I2c).
         $this->app->tag([JournalAccountUsage::class, DraftAccountUsage::class], ChartAccounts::USAGE_TAG);

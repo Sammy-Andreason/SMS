@@ -2,7 +2,7 @@
     The months of the books and their close (Periods): the next month to close with its checklist (each line passed,
     blocking, or a warning with a box for the reason it is closed over) and Close; each financial year's months with
     their status and who closed them, Reopen on the latest closed month (with its confirm dialog and reason); the event
-    log with each close's reasons.
+    log with each close's reasons; the month-end pack of a closed month.
 --}}
 <div class="flex flex-col gap-5">
     <x-ui::page-header :eyebrow="__('ledger.books.eyebrow')" :title="__('ledger.periods.title')" :subtitle="__('ledger.periods.intro')" />
@@ -48,6 +48,8 @@
             @endif
         @endif
     </section>
+
+    <x-ledger::month-end-pack :pack="$pack" />
 
     @foreach ($years as $year)
         <div class="ui-table-wrap" wire:key="year-{{ $year['name'] }}">

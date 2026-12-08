@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Ledger\Livewire;
 
+use App\Modules\Ledger\Livewire\Concerns\OffersMonthEndPack;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\Models\FiscalYear;
 use App\Modules\Ledger\Reports\IncomeAndExpenditure;
@@ -26,12 +27,13 @@ use LogicException;
  * screen with its params (a range and a comparison, a day, or a financial year and month: browser choices, which each Report checks again) and
  * Export (Excel, PDF; WithExport, audited), as the payables reports' screen. A statement is shown whole, never a page
  * at a time, so its totals sit with their accounts; its headings and totals are styled by `row_kind`. Read only:
- * nothing here writes. ledger.report.view (D33: never a facilitator; support reads and exports).
+ * nothing here writes. ledger.report.view (D33: never a facilitator; support reads and exports). The month-end pack of
+ * a closed month is queued from here (OffersMonthEndPack; plan G5).
  */
 #[Layout('ui::layouts.school')]
 class Reports extends Component
 {
-    use RequiresPermission, WithExport;
+    use OffersMonthEndPack, RequiresPermission, WithExport;
 
     #[Url]
     public string $report = '';
@@ -123,6 +125,7 @@ class Reports extends Component
             'columns' => $chosen?->columns() ?? [],
             'rows' => $rows,
             'export' => $chosen === null ? null : $this->exportState(),
+            'pack' => $this->packState(),
         ])->title(__($chosen?->title() ?? 'ledger.reports.title'));
     }
 }

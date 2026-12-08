@@ -44,12 +44,14 @@ final class StatementRows
      */
     public static function withLines(array $accounts, array $lines, array ...$columns): array
     {
-        $columns = array_values($columns);
+        // Equivalent mutants marked in this method: the columns come as a list, the filtered accounts are only looped
+        // over, and a translated key is always text.
+        $columns = array_values($columns); // @pest-mutate-ignore: UnwrapArrayValues
         usort($accounts, fn (array $a, array $b): int => strcmp($a['code'], $b['code']));
 
         $rows = [];
         foreach (AccountType::cases() as $type) {
-            $ofType = array_values(array_filter($accounts, fn (array $account): bool => $account['type'] === $type));
+            $ofType = array_values(array_filter($accounts, fn (array $account): bool => $account['type'] === $type)); // @pest-mutate-ignore: UnwrapArrayValues
             $given = array_flip(array_column($ofType, 'id'));
             $children = [];
             $roots = [];
@@ -76,9 +78,9 @@ final class StatementRows
                 continue;
             }
 
-            $rows[] = self::row('heading', null, (string) __('ledger.statement.heading.'.$type->value), array_fill(0, count($columns), null));
+            $rows[] = self::row('heading', null, (string) __('ledger.statement.heading.'.$type->value), array_fill(0, count($columns), null)); // @pest-mutate-ignore: RemoveStringCast
             array_push($rows, ...$body);
-            $rows[] = self::row('total', null, (string) __('ledger.statement.total.'.$type->value), $total);
+            $rows[] = self::row('total', null, (string) __('ledger.statement.total.'.$type->value), $total); // @pest-mutate-ignore: RemoveStringCast
         }
 
         return $rows;
@@ -115,7 +117,7 @@ final class StatementRows
         return [[
             self::row('heading', $account['code'], $account['name'], array_fill(0, count($columns), null)),
             ...$body,
-            self::row('total', null, (string) __('ledger.statement.group_total', ['name' => $account['name']]), $amounts),
+            self::row('total', null, (string) __('ledger.statement.group_total', ['name' => $account['name']]), $amounts), // @pest-mutate-ignore: RemoveStringCast
         ], $amounts];
     }
 
@@ -132,7 +134,8 @@ final class StatementRows
     /** @return list<Money> */
     private static function nothing(int $width): array
     {
-        return array_fill(0, $width, Money::zero());
+        // Equivalent mutants marked: added() maps by position, so the start key never shows.
+        return array_fill(0, $width, Money::zero()); // @pest-mutate-ignore: IncrementInteger,DecrementInteger
     }
 
     /**
@@ -142,7 +145,8 @@ final class StatementRows
      */
     private static function added(array $a, array $b): array
     {
-        return array_map(fn (Money $x, ?Money $y): Money => $x->plus($y ?? Money::zero()), $a, array_pad($b, count($a), null));
+        // array_map fills a shorter $b with null.
+        return array_map(fn (Money $x, ?Money $y): Money => $x->plus($y ?? Money::zero()), $a, $b);
     }
 
     /** @param  list<Money>  $amounts */

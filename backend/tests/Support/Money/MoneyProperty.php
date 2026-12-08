@@ -214,6 +214,17 @@ final class MoneyProperty
         'bank charges' => 0,
         'bank interest' => 0,
         'bank adjustments posted on today' => 0,
+        'bills approved' => 0,
+        'transfers' => 0,
+        'bank adjustments' => 0,
+        'manual journals reversed' => 0,
+        'months closed' => 0,
+        'months reopened' => 0,
+        'month closes tried' => 0,
+        'closes blocked by the opening' => 0,
+        'closes blocked by an earlier month open' => 0,
+        'closes blocked by another check' => 0,
+        'opening settles given up' => 0,
     ];
 
     /** @var array<string, array<string, true>> schedule lines seen per enrolment, instalment and head (the split count) */

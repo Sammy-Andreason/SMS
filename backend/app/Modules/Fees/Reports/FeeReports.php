@@ -32,10 +32,12 @@ final class FeeReports
 
     public const string INCOME = 'fees.income';
 
+    public const string OUTSTANDING_AS_OF = 'fees.outstanding_as_of';
+
     /** @var list<string> */
     public const array KEYS = [
         self::DAILY_COLLECTION, self::COLLECTIONS, self::OUTSTANDING_BY_CLASS, self::DEFAULTERS,
-        self::ADJUSTMENTS, self::VOIDED_RECEIPTS, self::RECEIPT_REGISTER, self::INCOME,
+        self::ADJUSTMENTS, self::VOIDED_RECEIPTS, self::RECEIPT_REGISTER, self::INCOME, self::OUTSTANDING_AS_OF,
     ];
 
     /** The params each report reads (the screen's filters; nothing else is passed to an export). */
@@ -48,6 +50,7 @@ final class FeeReports
         self::VOIDED_RECEIPTS => ['from', 'to'],
         self::RECEIPT_REGISTER => ['year'],
         self::INCOME => ['from', 'to'],
+        self::OUTSTANDING_AS_OF => ['day'],
     ];
 
     /**

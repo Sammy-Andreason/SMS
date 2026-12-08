@@ -91,6 +91,7 @@ use App\Modules\Ledger\Models\OutstandingList;
 use App\Modules\Ledger\OutstandingDirection;
 use App\Modules\Ledger\PeriodStatus;
 use App\Modules\Ledger\Queries\OpeningReads;
+use App\Modules\Ledger\Support\CloseChecklist;
 use App\Modules\Payables\Actions\ApproveBill;
 use App\Modules\Payables\Actions\ConfirmOpeningBill;
 use App\Modules\Payables\Actions\PayBills;
@@ -121,6 +122,7 @@ use App\Modules\People\StudentStatus;
 use App\Modules\School\Models\AcademicYear;
 use App\Modules\School\Models\Section;
 use App\Platform\Database\Transactions;
+use App\Platform\Http\FieldError;
 use App\Platform\Money\Money;
 use App\Platform\Settings\Settings;
 use App\Platform\Tenancy\SchoolClock;
@@ -1088,8 +1090,38 @@ final class Operations
             if ($month->starts_on->toDateString() === self::SWITCH_OVER && $month->fresh()?->status === PeriodStatus::Open && ! OpeningReads::settled()) {
                 self::settleOpening($run);
             }
-            app(ClosePeriod::class)->handle($month, array_fill_keys(self::CLOSE_WARNINGS, 'Checked by the accountant at the close'));
+            $run->counts['month closes tried']++;
+            try {
+                app(ClosePeriod::class)->handle($month, array_fill_keys(self::CLOSE_WARNINGS, 'Checked by the accountant at the close'));
+            } catch (FieldError $refused) {
+                self::closeBlocked($run, $month, $refused);
+
+                throw $refused;
+            }
+            $run->counts['months closed']++;
         }, ['period|ledger.period.already_closed', 'form|ledger.close.blocked'], $month);
+    }
+
+    /**
+     * Why a close was refused as blocked (G4 review minor 1), counted, so a seed that never closes a month says why:
+     * by each blocking check that failed, read again from the checklist (which writes nothing): the opening check not
+     * settled (and settleOpening() counts when it gave up on it), an earlier month still open (a month picked out of
+     * order), or another check (dues still to generate, a draft waiting, months away to settle).
+     */
+    private static function closeBlocked(MoneyProperty $run, FiscalPeriod $month, FieldError $refused): void
+    {
+        if ($refused->messageKey !== 'ledger.close.blocked') {
+            return;
+        }
+        foreach (app(CloseChecklist::class)->run($month) as $result) {
+            if ($result->blocks && ! $result->passed) {
+                $run->counts[match ($result->name) {
+                    'ledger.opening_settled' => 'closes blocked by the opening',
+                    'ledger.earlier_closed' => 'closes blocked by an earlier month open',
+                    default => 'closes blocked by another check',
+                }]++;
+            }
+        }
     }
 
     /**
@@ -1138,6 +1170,7 @@ final class Operations
             app(ReverseJournal::class)->handle($journalId, 'Entered twice');
             $run->expectedJournals[PostManualJournal::SOURCE_TYPE." {$draftId} ".ReverseJournal::EVENT] = 1;
             unset($run->manualJournals[$journalId]);
+            $run->counts['manual journals reversed']++;
         }, [self::PERIOD_CLOSED, 'journal|ledger.reverse.already_reversed'], null);
     }
 
@@ -1602,6 +1635,7 @@ final class Operations
                 $run->signInAccountant();
                 $transfer = app(RecordTransfer::class)->handle($id, $from, $to, $on, $amount, null, 'Moved between accounts', $postToday);
                 $run->transfers[$transfer->id] = true;
+                $run->counts['transfers']++;
                 $run->expectedJournals[TransferRecorded::SOURCE_TYPE." {$transfer->id} ".TransferRecorded::EVENT] = 1;
                 $run->counts['petty cash top-ups'] += $to === $run->pettyCashAccountId ? 1 : 0;
                 $run->counts['transfers out of petty cash'] += $from === $run->pettyCashAccountId ? 1 : 0;
@@ -1656,10 +1690,10 @@ final class Operations
                 $adjustment = app(RecordBankAdjustment::class)->handle($id, $run->bankAccountId, $on, $direction,
                     $counter === null ? null : LedgerAccount::query()->where('code', $counter)->sole()->id, $amount, 'As the statement shows', $postToday);
                 $run->bankAdjustments[$adjustment->id] = true;
+                $run->counts['bank adjustments']++;
                 $run->expectedJournals[BankAdjustmentRecorded::SOURCE_TYPE." {$adjustment->id} ".BankAdjustmentRecorded::EVENT] = 1;
                 $run->counts[$direction === AdjustmentDirection::MoneyOut ? 'bank charges' : 'bank interest']++;
-                // Counted, not required of the fixed seeds: none of them reaches one (F1 re-review m4; BankAdjustmentsTest
-                // records and voids one posted on today).
+                // Required of the fixed seeds from G5 (the Phase F carry: F1 re-review m4).
                 $run->counts['bank adjustments posted on today'] += $adjustment->entry_date->equalTo($adjustment->adjusted_on) ? 0 : 1;
             },
             [self::PERIOD_CLOSED, 'adjusted_on|'.RecordBankAdjustment::PERIOD_CLOSED],
@@ -1710,6 +1744,7 @@ final class Operations
         $run->payables->billPosted($bill);
         $run->expectedJournals[BillApproved::SOURCE_TYPE." {$bill->id} ".BillApproved::EVENT] = 1;
         $run->counts['bills posted on today'] += $bill->entry_date?->equalTo($bill->bill_date) === false ? 1 : 0;
+        $run->counts['bills approved']++;
     }
 
     /**
@@ -1741,6 +1776,8 @@ final class Operations
             }
             $held = isset($system[$account->id]) ? self::openingBalance($system[$account->id]) : 0;
             if (! $account->is_control && $held !== 0) {
+                $run->counts['opening settles given up']++;
+
                 return;
             }
             $amount = $account->is_control ? $held : (isset($typed[$account->id]) ? self::openingBalance($typed[$account->id]) : 0);
@@ -1789,6 +1826,7 @@ final class Operations
         return new Step('reopen a month', "reopen {$month->starts_on->format('M Y')}", function () use ($run, $month): void {
             $run->signInPrincipal();
             app(ReopenPeriod::class)->handle($month, 'A late entry');
+            $run->counts['months reopened']++;
         }, ['period|ledger.period.not_closed', 'form|ledger.reopen.not_latest'], $month);
     }
 }

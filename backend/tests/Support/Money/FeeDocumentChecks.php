@@ -176,7 +176,7 @@ final class FeeDocumentChecks
      * @param  array<array-key, mixed>  $numbers
      * @return list<string>
      */
-    private static function counted(string $what, string $counter, string $formatKey, array $numbers): array
+    public static function counted(string $what, string $counter, string $formatKey, array $numbers): array
     {
         $numbering = app(Numbering::class);
         $format = app(Settings::class)->string($formatKey);

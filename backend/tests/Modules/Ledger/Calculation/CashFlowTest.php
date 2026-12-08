@@ -37,6 +37,14 @@ function cfText(array $rows): array
     return $text;
 }
 
+it('keeps an account named by digits as a text label', function (): void {
+    // PHP reads a numeric array key as a number; the label stays text.
+    $flow = CashFlow::statement([cfLine('2026', null, 0, 700)]);
+
+    expect($flow['operating'])->toHaveCount(1)
+        ->and($flow['operating'][0]['label'])->toBe('2026');
+});
+
 it('reads credits less debits as money in, and groups by activity with none as operating', function (): void {
     $flow = CashFlow::statement([
         cfLine('Tuition fees', null, 0, 5_000),

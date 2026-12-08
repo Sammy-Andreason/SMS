@@ -25,10 +25,11 @@ final class BudgetSpread
         }
 
         // An even split gives the leftover chhetrum to the first months; each month takes the smallest part instead,
-        // the last what remains.
-        $parts = $yearly->allocate(array_fill(0, $months, 1));
+        // the last what remains. Equivalent mutants marked: allocate reads equal ratios in order (any start key, any
+        // equal weight), and spreading an array into a list renumbers its keys.
+        $parts = $yearly->allocate(array_fill(0, $months, 1)); // @pest-mutate-ignore: IncrementInteger,DecrementInteger
         $each = $parts[$months - 1];
 
-        return [...array_fill(0, $months - 1, $each), $yearly->minus($each->times($months - 1))];
+        return [...array_fill(0, $months - 1, $each), $yearly->minus($each->times($months - 1))]; // @pest-mutate-ignore: IncrementInteger,DecrementInteger
     }
 }

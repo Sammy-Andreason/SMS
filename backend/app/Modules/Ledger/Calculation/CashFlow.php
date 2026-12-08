@@ -57,9 +57,10 @@ final class CashFlow
     /** @param  CashFlowLine  $line */
     private static function label(array $line): string
     {
+        // The cast is an equivalent mutant (marked): a key of LABELS always translates to text.
         foreach ($line['mapping_keys'] as $key) {
             if (isset(self::LABELS[$key])) {
-                return (string) __(self::LABELS[$key]);
+                return (string) __(self::LABELS[$key]); // @pest-mutate-ignore: RemoveStringCast
             }
         }
 
