@@ -292,7 +292,9 @@ it('never counts another school\'s documents, nor a rejected or a discarded one'
 it('a queue whose count fails is reported and left out, and every page still opens', function (): void {
     ['school' => $school, 'principal' => $principal] = ibSchool();
     Exceptions::fake();
-    // The bills queue's table is unreadable, as mid-migration.
+    // The bills queue's table is unreadable, as mid-migration. Faked with a plain RuntimeException: in a test the page
+    // runs inside the test's transaction, where a real SQL failure would abort it; in production page loads are not
+    // wrapped in one (the school is set per session), so a real failure is caught the same way.
     app()->bind(BillsQueue::class, fn (): ApprovalQueue => new class implements ApprovalQueue
     {
         public function key(): string
@@ -331,6 +333,56 @@ it('a queue whose count fails is reported and left out, and every page still ope
     ActsInSchool::none();
     http()->actingAs($principal)->get("/s/{$school->slug}")->assertOk()->assertSee('Approvals (5)');
     http()->actingAs($principal)->get("/s/{$school->slug}/approvals")->assertOk()->assertDontSee('Supplier bills');
+});
+
+it('a user whose every queue fails to count sees no inbox entry, and the inbox is not found (Phase E review m10)', function (): void {
+    ['school' => $school, 'principal' => $principal] = ibSchool();
+    Exceptions::fake();
+    // Every queue's table is unreadable, as mid-migration; each keeps its key, permission and page.
+    foreach (app(ModuleList::class)->all as $manifest) {
+        foreach ($manifest->approvals as $class) {
+            $real = app($class);
+            if (! $real instanceof ApprovalQueue) {
+                throw new LogicException("{$class} is no ApprovalQueue");
+            }
+            app()->bind($class, fn (): ApprovalQueue => new class($real) implements ApprovalQueue
+            {
+                public function __construct(private ApprovalQueue $real) {}
+
+                public function key(): string
+                {
+                    return $this->real->key();
+                }
+
+                public function label(): string
+                {
+                    return $this->real->label();
+                }
+
+                public function permission(): string
+                {
+                    return $this->real->permission();
+                }
+
+                public function count(): int
+                {
+                    throw new RuntimeException('relation does not exist');
+                }
+
+                public function url(): string
+                {
+                    return $this->real->url();
+                }
+            });
+        }
+    }
+
+    ActsInSchool::signedIn($school, $principal);
+    app(ApprovalQueues::class)->forget();
+    expect(collect(app(Navigation::class)->for(ibAccess()))->pluck('route')->all())->not->toContain('approvals.inbox');
+
+    ActsInSchool::none();
+    http()->actingAs($principal)->get("/s/{$school->slug}/approvals")->assertNotFound();
 });
 
 it('counts only for the request\'s own access: the card given another viewer lists nothing', function (): void {

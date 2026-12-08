@@ -16,6 +16,7 @@ final readonly class InboxShown implements NavCondition
     {
         $access = AccessContext::current();
 
-        return $access !== null && $this->queues->for($access) !== [];
+        // Counted first: a queue whose count failed is left out, so a user whose every queue failed sees no entry.
+        return $access !== null && $this->queues->items($access) !== [];
     }
 }

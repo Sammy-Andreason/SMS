@@ -29,7 +29,7 @@ final class Inbox extends Component
     public function mount(): void
     {
         $this->requirePermission(PermissionRegistry::APPROVALS_VIEW);
-        abort_if(app(ApprovalQueues::class)->for(self::access()) === [], 404);
+        abort_if(app(ApprovalQueues::class)->items(self::access()) === [], 404);
     }
 
     private static function access(): AccessContext
