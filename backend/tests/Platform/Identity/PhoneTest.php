@@ -31,5 +31,15 @@ it('takes a landline only where landlines are asked for (a supplier: E1 review M
         ->and(preg_match('/'.Phone::STORED_WITH_LANDLINE_PATTERN.'/', '+97517123456'))->toBe(1);
 });
 
+it('reads 77 and five digits as a mobile missing a digit, not a landline, unless its 0 is typed (Phase E review, end of plan)', function () {
+    expect(Phone::normalizeWithLandline('7712345'))->toBeNull()
+        ->and(Phone::normalizeWithLandline('77 123 45'))->toBeNull()
+        ->and(Phone::normalizeWithLandline('+975 7712345'))->toBeNull()
+        // An area 07 landline is still taken with its leading 0, and other areas as before.
+        ->and(Phone::normalizeWithLandline('07-712345'))->toBe('+9757712345')
+        ->and(Phone::normalizeWithLandline('7212345'))->toBe('+9757212345')
+        ->and(Phone::normalizeWithLandline('2322456'))->toBe('+9752322456');
+});
+
 it('refuses what is neither a mobile nor a landline', fn (string|int|null $in) => expect(Phone::normalizeWithLandline($in))->toBeNull())
     ->with(['01-322456', '2322', '232245678', '09-322456', 'abc', '', null, '+16123456']);

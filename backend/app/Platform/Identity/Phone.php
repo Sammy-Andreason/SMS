@@ -28,7 +28,8 @@ final class Phone
 
     /**
      * A mobile as normalize() takes it, or a landline typed with or without its leading 0 (`02-322456`, `2322456`,
-     * `+975 2 322456`): `+975` and the digits, or null when it is neither. Never throws.
+     * `+975 2 322456`): `+975` and the digits, or null when it is neither. Never throws. `77` and five digits with no
+     * leading 0 is refused as a mobile missing a digit.
      */
     public static function normalizeWithLandline(string|int|float|null $raw): ?string
     {
@@ -39,7 +40,13 @@ final class Phone
 
         $digits = self::national($raw);
 
-        return $digits !== null && preg_match('/^0?([2-8]\d{6})$/', $digits, $match) === 1 ? '+975'.$match[1] : null;
+        // 77 and five digits, with no leading 0, is a mobile missing a digit far more often than an area 07 landline
+        // starting with 7; that landline is taken with its 0 (07-712345).
+        if ($digits === null || preg_match('/^77\d{5}$/', $digits) === 1) {
+            return null;
+        }
+
+        return preg_match('/^0?([2-8]\d{6})$/', $digits, $match) === 1 ? '+975'.$match[1] : null;
     }
 
     /** The number without separators, country code or a spreadsheet's ".0": its national digits, or null. */
