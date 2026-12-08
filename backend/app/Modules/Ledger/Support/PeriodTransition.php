@@ -8,7 +8,6 @@ use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\Models\LedgerPeriodEvent;
 use App\Modules\Ledger\PeriodAction;
 use App\Modules\Ledger\PeriodStatus;
-use App\Platform\Database\Transactions;
 use App\Platform\Http\FieldError;
 
 /**
@@ -17,16 +16,10 @@ use App\Platform\Http\FieldError;
  * row; the caller runs what must follow the lock (the close's checklist, the reopen's order rule), so nothing slips in
  * between; record() moves it and writes a ledger_period_events row at the same instant, with the warnings closed over.
  * The model's audit event is named for the move (`ledger.period.closed` / `.reopened`) and carries the reason given. It
- * takes no number. apply() is the two in one transaction with nothing between: tests that close a month only as setup
- * call it (Tests\Support\Periods), past the checklist.
+ * takes no number.
  */
 final readonly class PeriodTransition
 {
-    public static function apply(FiscalPeriod $period, PeriodAction $action, string $userId, ?string $reason = null): FiscalPeriod
-    {
-        return Transactions::run(fn (): FiscalPeriod => self::record(self::lock($period, $action), $action, $userId, $reason));
-    }
-
     /**
      * $period re-read FOR UPDATE; refused when it is already where $action would move it
      * (`period|ledger.period.already_closed`, `period|ledger.period.not_closed`). Call inside a transaction.
