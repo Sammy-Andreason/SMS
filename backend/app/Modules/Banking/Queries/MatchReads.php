@@ -342,16 +342,21 @@ final readonly class MatchReads
      * imported after it was completed (Phase F re-review I-A, controller's ruling). Matching such a line does not settle
      * it: the statement balance $done stood on (the closing balance of a statement ending on its day) may not hold the
      * line, so only completing the day again, which reads the figures afresh, does. Imports and completing both write
-     * under the bank's details row, so their times follow the order they were written in, to the second the columns
-     * keep: an import written in the very second after a completion is not seen here (its lines, if unmatched, still
-     * are, through anyOpenUpTo()).
+     * under the bank's details row, so the database's clock at each write (`written_at`, to the microsecond) follows the
+     * order they were written in, even within one second (I-A, the same second). A statement or reconciliation written
+     * before that column was kept (null) is ordered by `imported_at` and `completed_at`, to the second.
      */
     private function anyImportedSince(BankReconciliation $done): bool
     {
         $lines = BankStatementLine::query()->where('bank_statement_lines.bank_account_id', $done->bank_account_id)
             ->where('bank_statement_lines.txn_date', '<=', $done->as_of->toDateString())
             ->whereIn('bank_statement_lines.bank_statement_id', BankStatement::query()->select('id')
-                ->where('bank_account_id', $done->bank_account_id)->where('imported_at', '>', $done->completed_at));
+                ->where('bank_account_id', $done->bank_account_id)->where(fn (Builder $query) => $query
+                    // Both written since the database clock was kept: by it, to the microsecond.
+                ->whereRaw('written_at > (select r.written_at from bank_reconciliations r where r.id = ?)', [$done->id])
+                    // Either written before: by the application's times, to the second.
+                ->orWhere(fn (Builder $query) => $query->where('imported_at', '>', $done->completed_at)->where(fn (Builder $query) => $query
+                    ->whereNull('written_at')->orWhereRaw('(select r.written_at from bank_reconciliations r where r.id = ?) is null', [$done->id])))));
         $this->inBooks->scope($lines);
 
         return $lines->exists();

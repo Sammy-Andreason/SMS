@@ -15,6 +15,7 @@ use App\Modules\Banking\Livewire\Reconcile\Account as ReconcileAccount;
 use App\Modules\Banking\Livewire\Reconcile\Index as ReconcileIndex;
 use App\Modules\Banking\Models\BankMatch;
 use App\Modules\Banking\Models\BankReconciliation;
+use App\Modules\Banking\Models\BankStatement;
 use App\Modules\Banking\Models\BankStatementLine;
 use App\Modules\Banking\Models\MoneyTransfer;
 use App\Modules\Banking\Queries\MatchReads;
@@ -329,6 +330,20 @@ it('a statement line dated up to the day and imported after completing keeps the
     expect($again->ledger_balance_amount->equals(Money::ngultrum(257_950)))->toBeTrue()
         ->and(app(MatchReads::class)->inDoubt($again))->toBeFalse()
         ->and(reconCloseCheck()->passed)->toBeTrue();
+});
+
+it('a statement imported in the same second as the completion, after it, still counts as imported since (I-A, same second)', function (): void {
+    reconNovember();
+    $done = reconComplete();
+
+    // No reconLater(): the clock has not moved, so the import's time equals the completion's to the second.
+    [, [$interest]] = BankMatches::statement('2026-11-28', '2026-12-31', 250_120, [[120, 0, '2026-11-30']], opening: 250_000);
+    expect(BankStatement::query()->latest('imported_at')->firstOrFail()->imported_at->equalTo($done->completed_at))->toBeTrue();
+    $adjustment = Banking::adjustment(AdjustmentDirection::MoneyIn, 120, on: '2026-11-30');
+    reconMatch($interest, $adjustment->id, 120);
+
+    expect(app(MatchReads::class)->inDoubt($done))->toBeTrue()
+        ->and(reconCloseCheck()->passed)->toBeFalse();
 });
 
 it('a late line on a statement ending after the day, matched, keeps the month from passing the close until a statement ending on the day settles it (re-review I-A)', function (): void {
