@@ -2,7 +2,6 @@
 
 declare(strict_types=1);
 
-use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\Models\Journal;
 use App\Modules\Ledger\Models\JournalLine;
@@ -28,6 +27,7 @@ use Tests\Support\ActsInSchool;
 use Tests\Support\Bills;
 use Tests\Support\FeeConcessions;
 use Tests\Support\Money\ChecksBooksAfterEach;
+use Tests\Support\Periods;
 
 /*
  * Voiding a supplier's bill (design 3.14; plan E2b, A4): an approved bill is voided by a holder of
@@ -170,7 +170,7 @@ it('a void of a bill whose month is closed is reversed on today, and refused whe
     $other = Bills::submitted($druk, 3_000, 'INV-2', '2026-11-21');
 
     Carbon::setTestNow('2026-12-15 10:00:00');
-    app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole());
+    Periods::close(FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole());
     Bills::principal($school);
     app(VoidBill::class)->handle($bill, 'Paid twice by mistake');
 
@@ -178,7 +178,7 @@ it('a void of a bill whose month is closed is reversed on today, and refused whe
 
     // Today's month closed as well: there is no open month for the reversal, and the bill stays approved.
     ActsInSchool::signedIn($school, $accountant);
-    app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2026-12-01')->sole());
+    Periods::close(FiscalPeriod::query()->where('starts_on', '2026-12-01')->sole());
     Bills::principal($school);
     expect(refusedWith(fn () => app(VoidBill::class)->handle($other, 'Wrong')))->toBe('entry_date|ledger.period_closed')
         ->and($other->fresh()?->status)->toBe(BillStatus::Approved)

@@ -33,7 +33,6 @@ use App\Modules\Fees\Models\FeeScheduleVersion;
 use App\Modules\Fees\Queries\NeedsAttention as Worklist;
 use App\Modules\Fees\Queries\Outstanding;
 use App\Modules\Fees\Support\MonthLabels;
-use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Contracts\PartyBalances;
 use App\Modules\Ledger\Contracts\PartyKind;
 use App\Modules\Ledger\Models\FiscalPeriod;
@@ -67,6 +66,7 @@ use Tests\Support\FeeEnrolments;
 use Tests\Support\FeePayments;
 use Tests\Support\FeeRefunds;
 use Tests\Support\LockOrder;
+use Tests\Support\Periods;
 
 /*
  * The Needs attention worklist (design 4.3, 7.1): leavers to settle, re-admitted students to re-issue, class
@@ -549,7 +549,7 @@ it('applies all it can and says how many when a refusal stops it (review M1)', f
     FeeDues::generate($pema, '2026-04-01');
     FeeConcessions::decideAs($school, $principal, $accountant, fn () => app(RejectRefund::class)->handle($refund, 'Keep it'));
     // Today's month closed: the advance cannot be applied today.
-    app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole());
+    Periods::close(FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole());
 
     $page = naPage('advance');
     $page->call('applyAllAdvance');

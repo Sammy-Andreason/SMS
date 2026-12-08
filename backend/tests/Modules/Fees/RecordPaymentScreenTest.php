@@ -9,7 +9,6 @@ use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\PaymentMethod;
 use App\Modules\Ledger\Actions\AddBankAccount;
-use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\People\Models\Guardian;
 use App\Modules\People\Models\GuardianStudent;
@@ -26,6 +25,7 @@ use Tests\Support\FeeDues;
 use Tests\Support\FeeEnrolments;
 use Tests\Support\FeePayments;
 use Tests\Support\LivewireHttp;
+use Tests\Support\Periods;
 
 /*
  * The Record payment screen (design 7.4): keyboard first, for the 30-second target. Search (name, admission number,
@@ -333,7 +333,7 @@ it('offers the deposit accounts of the method only', function (): void {
 
 it('offers to post on today\'s date only for a closed month, and shows today\'s closed month over the form', function (): void {
     ['pema' => $pema] = FeePayments::school();
-    app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2026-03-01')->sole());
+    Periods::close(FiscalPeriod::query()->where('starts_on', '2026-03-01')->sole());
 
     $screen = Livewire::test(Record::class);
     $screen->assertDontSeeHtml('wire:model="postOnToday"');
@@ -350,9 +350,9 @@ it('offers to post on today\'s date only for a closed month, and shows today\'s 
     expect(FeePayment::query()->sole()->entry_date->toDateString())->toBe('2026-11-15');
 
     // Today's month closed too: the ledger's refusal, over the form (not under a field).
-    app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2026-04-01')->sole());
+    Periods::close(FiscalPeriod::query()->where('starts_on', '2026-04-01')->sole());
     foreach (['2026-05-01', '2026-06-01', '2026-07-01', '2026-08-01', '2026-09-01', '2026-10-01', '2026-11-01'] as $month) {
-        app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', $month)->sole());
+        Periods::close(FiscalPeriod::query()->where('starts_on', $month)->sole());
     }
     $screen->call('choose', $pema->student_id)
         // Nothing is owed now: the amount is typed (it is held in advance).

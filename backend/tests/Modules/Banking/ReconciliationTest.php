@@ -21,7 +21,6 @@ use App\Modules\Banking\Queries\MatchReads;
 use App\Modules\Banking\Queries\ReconciliationReads;
 use App\Modules\Fees\Actions\VoidPayment;
 use App\Modules\Fees\PaymentMethod;
-use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Contracts\CloseCheckResult;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Payables\Actions\SwitchPayablesOn;
@@ -39,6 +38,7 @@ use Tests\Support\BankMatches;
 use Tests\Support\BankStatements;
 use Tests\Support\Bills;
 use Tests\Support\FeePayments;
+use Tests\Support\Periods;
 
 /*
  * Completing a bank reconciliation (plan F4, D43; Review Focus 3): as of the last day of a statement, the books' balance
@@ -260,7 +260,7 @@ it('a statement line matched to an entry dated after the day is the statement\'s
 it('a receipt voided after the day was still in the books on the day, and its pair clears once both are in', function (): void {
     ['receipt' => $receipt] = reconNovember();
     // November is closed, so the receipt's void is dated today (5 Dec).
-    app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole());
+    Periods::close(FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole());
     app(VoidTransfer::class)->handle($receipt, 'Never banked');
     $items = app(ReconciliationReads::class);
 

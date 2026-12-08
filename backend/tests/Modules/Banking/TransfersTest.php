@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 use App\Modules\Banking\Actions\VoidTransfer;
 use App\Modules\Banking\Models\MoneyTransfer;
-use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Contracts\Side;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\Models\Journal;
@@ -20,6 +19,7 @@ use Tests\Support\ActsInSchool;
 use Tests\Support\Banking;
 use Tests\Support\Bills;
 use Tests\Support\LedgerChart;
+use Tests\Support\Periods;
 use Tests\Support\PettyCash;
 use Tests\Support\Postings;
 
@@ -147,7 +147,7 @@ it('lets the accountant void on the day it was recorded and only the principal a
 it('a transfer in a closed month is refused, then posted on today when asked', function (): void {
     Banking::books();
     Carbon::setTestNow('2026-12-10 10:00:00');
-    app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole());
+    Periods::close(FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole());
 
     expect(refusedWith(fn () => Banking::transfer('1010', '1100', 500, '2026-11-20')))->toBe('transferred_on|banking.transfer.period_closed');
 
@@ -208,7 +208,7 @@ it('checks the void of a top-up whose month is closed from today, the day its re
     PettyCash::spend(800, '2026-11-06');
     PettyCash::fund(800, '2026-11-07');
     Carbon::setTestNow('2026-12-03 10:00:00');
-    app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole());
+    Periods::close(FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole());
 
     Bills::principal($school);
     // Dated today, the reversal finds Nu. 1,000 in the float; dated 5 November it would have dipped on the 6th.

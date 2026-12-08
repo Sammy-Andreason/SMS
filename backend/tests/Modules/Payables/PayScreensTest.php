@@ -2,7 +2,6 @@
 
 declare(strict_types=1);
 
-use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Payables\Actions\ArchiveSupplier;
 use App\Modules\Payables\Actions\SaveSupplier;
@@ -27,6 +26,7 @@ use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
 use Tests\Support\Bills;
 use Tests\Support\LedgerChart;
+use Tests\Support\Periods;
 
 /*
  * The payment screens (design 7.2; plan E3): Pay bills (pick a supplier, its bills with what each owes and when it is
@@ -243,7 +243,7 @@ it('offers "post on today\'s date instead" after a closed month, and posts on to
     $druk = Bills::supplier();
     $paper = Bills::submitted($druk, 4_500, 'INV-1');
     Carbon::setTestNow('2026-12-10 10:00:00');
-    app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole());
+    Periods::close(FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole());
 
     $pay = Livewire::test(Pay::class);
     $pay->set('supplier', $druk->id)->set("bills.{$paper->id}.pay", true)

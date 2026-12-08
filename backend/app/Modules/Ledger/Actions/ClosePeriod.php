@@ -4,21 +4,93 @@ declare(strict_types=1);
 
 namespace App\Modules\Ledger\Actions;
 
+use App\Modules\Ledger\Contracts\BooksSetup;
+use App\Modules\Ledger\Contracts\CloseCheckResult;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\PeriodAction;
+use App\Modules\Ledger\Queries\PeriodQueries;
+use App\Modules\Ledger\Support\CloseChecklist;
+use App\Modules\Ledger\Support\LedgerCloseChecks;
 use App\Modules\Ledger\Support\PeriodTransition;
+use App\Platform\Audit\AuditReason;
 use App\Platform\Authorization\AccessContext;
+use App\Platform\Database\Transactions;
+use App\Platform\Http\FieldError;
 
 /**
- * Closes a month (design 3.12), minimal (plan N10: no checklist, order rule or screen until G4). Needs
- * `ledger.period.close` on the request's own access. Returns the period as closed.
+ * Closes a month (design 3.12, 3.15; plan G4, M13; D43; Review Focus 4). Needs `ledger.period.close` (the
+ * accountant's) on the request's own access. In one transaction: the month re-read and locked FOR UPDATE
+ * (PeriodTransition::lock()), a month already closed refused (`period|ledger.period.already_closed`); then the earlier
+ * months from the switch-over month read FOR SHARE; then the whole checklist (CloseChecklist) run on what is committed
+ * by then, so nothing posted or saved before the lock is missed and nothing can post into the month after it. A failed
+ * blocking check refuses (`form|ledger.close.blocked`, :checks naming them); a reason given for one changes nothing. A
+ * failed warning needs a reason in $overrides (check name => reason, at least ten characters once trimmed), else the
+ * close is refused (`form|ledger.close.needs_reason`, :checks naming those without one). The reasons of the warnings
+ * that failed, and only those, are kept on the close's ledger_period_events row and written as the reason of its
+ * `ledger.period.closed` audit event (PeriodTransition::record()). Returns the period as closed.
  */
 final readonly class ClosePeriod
 {
     public const string PERMISSION = 'ledger.period.close';
 
-    public function handle(FiscalPeriod $period): FiscalPeriod
+    /** The shortest reason a warning is closed over with. */
+    public const int REASON_MIN = 10;
+
+    public function __construct(private CloseChecklist $checklist, private BooksSetup $books) {}
+
+    /** @param  array<string, string>  $overrides  check name => the reason a failed warning is closed over */
+    public function handle(FiscalPeriod $period, array $overrides = []): FiscalPeriod
     {
-        return PeriodTransition::apply($period, PeriodAction::Closed, AccessContext::require(self::PERMISSION)->userId);
+        $userId = AccessContext::require(self::PERMISSION)->userId;
+
+        return Transactions::run(function () use ($period, $overrides, $userId): FiscalPeriod {
+            $locked = PeriodTransition::lock($period, PeriodAction::Closed);
+            PeriodQueries::lockEarlier($locked, LedgerCloseChecks::firstMonth($this->books->switchOverDate()));
+            [$kept, $reason] = self::decide($this->checklist->run($locked), $overrides);
+
+            return PeriodTransition::record($locked, PeriodAction::Closed, $userId, $reason, $kept);
+        });
+    }
+
+    /**
+     * The overrides kept and the audit's reason, for $results closed over with $overrides; refuses as handle() says.
+     *
+     * @param  list<CloseCheckResult>  $results
+     * @param  array<string, string>  $overrides
+     * @return array{array<string, string>, ?string}
+     */
+    private static function decide(array $results, array $overrides): array
+    {
+        $blocked = array_values(array_filter($results, fn (CloseCheckResult $result): bool => ! $result->passed && $result->blocks));
+        if ($blocked !== []) {
+            throw new FieldError('form', 'ledger.close.blocked', ['checks' => self::labels($blocked)]);
+        }
+
+        $kept = [];
+        $missing = [];
+        foreach ($results as $result) {
+            if ($result->passed) {
+                continue;
+            }
+            $reason = AuditReason::normalise($overrides[$result->name] ?? null);
+            if ($reason === null || mb_strlen($reason) < self::REASON_MIN) {
+                $missing[] = $result;
+            } else {
+                $kept[$result->name] = $reason;
+            }
+        }
+        if ($missing !== []) {
+            throw new FieldError('form', 'ledger.close.needs_reason', ['checks' => self::labels($missing)]);
+        }
+
+        $audit = array_map(fn (string $name, string $reason): string => CloseChecklist::label($name).': '.$reason, array_keys($kept), array_values($kept));
+
+        return [$kept, $audit === [] ? null : implode('; ', $audit)];
+    }
+
+    /** @param  list<CloseCheckResult>  $results */
+    private static function labels(array $results): string
+    {
+        return implode(', ', array_map(fn (CloseCheckResult $result): string => CloseChecklist::label($result->name), $results));
     }
 }

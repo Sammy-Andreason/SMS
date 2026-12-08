@@ -22,8 +22,15 @@ final class VerifyQueries
     /** The month a run is limited to, or null: `scope.period_id`, joined by every query. */
     private const string SCOPE = 'with scope as (select ?::uuid as period_id) ';
 
-    /** A journal `j` inside the run's month (any, with none). */
-    private const string IN_SCOPE = '(scope.period_id is null or j.fiscal_period_id = scope.period_id)';
+    /**
+     * A journal `j` inside the run's month: with one, `j.fiscal_period_id` compared to it alone, so a month's run (the
+     * close's checklist, inside its lock) reads that month through the period index; with none, every journal (phase E
+     * review I6 e: the one `is null or` form could use no index).
+     */
+    private static function inScope(?string $periodId): string
+    {
+        return $periodId === null ? 'true' : 'j.fiscal_period_id = scope.period_id';
+    }
 
     /**
      * Journals whose lines do not balance or do not add up to the journal's total, or that have fewer than two lines.
@@ -37,7 +44,7 @@ final class VerifyQueries
                 coalesce(sum(l.credit_amount), 0)::bigint as credit, j.total_amount as total
             from scope, journals j
             left join journal_lines l on l.journal_id = j.id and l.school_id = j.school_id
-            where '.self::IN_SCOPE.'
+            where '.self::inScope($periodId).'
             group by j.id
             having count(l.id) < 2 or coalesce(sum(l.debit_amount), 0) <> coalesce(sum(l.credit_amount), 0)
                 or coalesce(sum(l.debit_amount), 0) <> j.total_amount
@@ -55,7 +62,7 @@ final class VerifyQueries
             select coalesce(sum(l.debit_amount), 0)::bigint as debit, coalesce(sum(l.credit_amount), 0)::bigint as credit
             from scope, journal_lines l
             join journals j on j.id = l.journal_id and j.school_id = l.school_id
-            where '.self::IN_SCOPE, $periodId, ['debit', 'credit'])[0] ?? throw new LogicException('ledger:verify read no totals.');
+            where '.self::inScope($periodId), $periodId, ['debit', 'credit'])[0] ?? throw new LogicException('ledger:verify read no totals.');
     }
 
     /**
@@ -73,7 +80,7 @@ final class VerifyQueries
             from scope, journal_lines l
             join journals j on j.id = l.journal_id and j.school_id = l.school_id
             join ledger_accounts a on a.id = l.account_id and a.school_id = l.school_id
-            where '.self::IN_SCOPE.'
+            where '.self::inScope($periodId).'
                 and (a.is_postable is not true or a.archived_at is not null
                     or (a.party_kind is null and (l.party_kind is not null or l.party_id is not null))
                     or (a.party_kind is not null and (l.party_id is null or l.party_kind is distinct from a.party_kind)))
@@ -119,7 +126,7 @@ final class VerifyQueries
         return self::rows('
             select j.journal_no as journal
             from scope, journals j
-            where '.self::IN_SCOPE."
+            where '.self::inScope($periodId)."
                 and (select e.action from ledger_period_events e
                     where e.school_id = j.school_id and e.fiscal_period_id = j.fiscal_period_id
                         and (e.at < j.posted_at or (e.at = j.posted_at and e.action = 'reopened'))
@@ -139,7 +146,7 @@ final class VerifyQueries
             select j.journal_no as journal, to_char(j.entry_date, 'YYYY-MM-DD') as date, to_char(p.starts_on, 'YYYY-MM-DD') as month
             from scope, journals j
             join fiscal_periods p on p.id = j.fiscal_period_id and p.school_id = j.school_id
-            where ".self::IN_SCOPE.'
+            where ".self::inScope($periodId).'
                 and (j.entry_date < p.starts_on or j.entry_date > p.ends_on or p.fiscal_year_id <> j.fiscal_year_id)
             order by j.journal_no', $periodId);
     }
@@ -159,7 +166,7 @@ final class VerifyQueries
             join journals j on j.id = l.journal_id and j.school_id = l.school_id
             join ledger_accounts a on a.id = l.account_id and a.school_id = l.school_id
             left join journals o on o.id = j.reverses_journal_id and o.school_id = j.school_id
-            where '.self::IN_SCOPE."
+            where '.self::inScope($periodId)."
                 and a.system_key = ?
                 and not (j.kind = 'opening' or (j.kind = 'reversal' and o.kind is not distinct from 'opening'))
             order by j.journal_no, l.line_no", $periodId, ['line'], [JournalTriggers::ACCUMULATED_SURPLUS]);
@@ -176,7 +183,7 @@ final class VerifyQueries
         return self::rows("
             select j.journal_no as journal, to_char(j.entry_date, 'YYYY-MM-DD') as date
             from scope, journals j
-            where ".self::IN_SCOPE."
+            where ".self::inScope($periodId)."
                 and j.entry_date < coalesce(?::date, 'infinity'::date)
             order by j.journal_no", $periodId, bindings: [$switchOver]);
     }
@@ -198,7 +205,7 @@ final class VerifyQueries
             select j.journal_no as journal, o.journal_no as reverses
             from scope, journals j
             join journals o on o.id = j.reverses_journal_id and o.school_id = j.school_id
-            where '.self::IN_SCOPE."
+            where '.self::inScope($periodId)."
                 and (o.kind = 'reversal' or j.total_amount <> o.total_amount
                     or exists (".sprintf($mirror, 'j', 'o').') or exists ('.sprintf($mirror, 'o', 'j').'))
             order by j.journal_no', $periodId);

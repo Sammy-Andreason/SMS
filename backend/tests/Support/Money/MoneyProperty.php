@@ -190,6 +190,7 @@ final class MoneyProperty
         'bills approved on submit' => 0,
         'bills sent to the principal' => 0,
         'bills posted on today' => 0,
+        'openings settled at the close' => 0,
         'approved bills voided' => 0,
         'opening bills voided' => 0,
         'bills withdrawn' => 0,

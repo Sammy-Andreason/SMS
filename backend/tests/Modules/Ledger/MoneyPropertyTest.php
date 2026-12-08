@@ -142,7 +142,12 @@ function moneySeeds(): array
     // Phase F fix wave B added "record outstanding items at switch-over" and "void outstanding items" (review I-3),
     // which moved every seed again: seeds 1 to 60 at 160 steps, each its own test, all pass; 1, 3, 22, 37 and 44
     // between them do every operation and count (a bill payment void reversed on today is the rarest: 1 seed of the 60).
-    return ['seed 1' => [1, 160], 'seed 3' => [3, 160], 'seed 22' => [22, 160], 'seed 37' => [37, 160], 'seed 44' => [44, 160]];
+    // G4 closes and reopens through the checklist, in order (the next month mostly, the latest closed to reopen), and
+    // settles the opening check before the switch-over month is closed; ordered closes move every seed from the first
+    // close on (1, 3, 22, 37 and 44 no longer reach a bill payment posted on today). Seeds 1 to 160 at 160 steps, each
+    // its own test, all pass; no four of them do every operation and count (a bill payment void reversed on today: 1
+    // seed of the 160, 159; a bill payment posted on today: 2), and 18, 37, 53, 141 and 159 do.
+    return ['seed 18' => [18, 160], 'seed 37' => [37, 160], 'seed 53' => [53, 160], 'seed 141' => [141, 160], 'seed 159' => [159, 160]];
 }
 
 /**

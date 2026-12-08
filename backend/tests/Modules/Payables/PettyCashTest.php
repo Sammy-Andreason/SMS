@@ -2,7 +2,6 @@
 
 declare(strict_types=1);
 
-use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Contracts\AccountTotals;
 use App\Modules\Ledger\Contracts\CloseCheckResult;
 use App\Modules\Ledger\Contracts\Side;
@@ -26,6 +25,7 @@ use Illuminate\Support\Str;
 use Tests\Support\ActsInSchool;
 use Tests\Support\Bills;
 use Tests\Support\LedgerChart;
+use Tests\Support\Periods;
 use Tests\Support\PettyCash;
 use Tests\Support\Postings;
 
@@ -115,7 +115,7 @@ it('a voucher dated in a closed month is refused, or posted on today when asked'
     Bills::books();
     PettyCash::fund(10_000);
     Carbon::setTestNow('2026-12-10 10:00:00');
-    app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole());
+    Periods::close(FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole());
 
     expect(refusedWith(fn () => PettyCash::spend(300, '2026-11-28')))->toBe('spent_on|payables.petty_cash.period_closed');
     $voucher = PettyCash::spend(300, '2026-11-28', postToday: true);
@@ -152,7 +152,7 @@ it('the running balance is the ledger balance', function (): void {
 
     // A void after the month closed lands on today: December's book starts where November's ended and gets it back.
     Carbon::setTestNow('2026-12-10 10:00:00');
-    app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole());
+    Periods::close(FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole());
     Bills::principal($school);
     app(VoidPettyCashVoucher::class)->handle($bulbs, 'Returned to the shop');
     $december = app(PettyCashReads::class)->book(PettyCash::account(), CarbonImmutable::parse('2026-12-01'), CarbonImmutable::parse('2026-12-10'));

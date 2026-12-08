@@ -3,7 +3,6 @@
 declare(strict_types=1);
 
 use App\Modules\Ledger\Actions\ApproveJournalDraft;
-use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Actions\PostManualJournal;
 use App\Modules\Ledger\Actions\SubmitJournalDraft;
 use App\Modules\Ledger\Contracts\PartyKind;
@@ -32,6 +31,7 @@ use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
 use Tests\Support\LedgerChart;
 use Tests\Support\ManualJournals;
+use Tests\Support\Periods;
 use Tests\Support\Postings;
 
 /*
@@ -415,7 +415,7 @@ it('shows on the read-only draft page why an approved draft cannot be posted onc
     ActsInSchool::signedIn($a, $principal);
     app(ApproveJournalDraft::class)->handle($draft->refresh());
     ActsInSchool::signedIn($a, $accountant);
-    app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2026-12-01')->sole());
+    Periods::close(FiscalPeriod::query()->where('starts_on', '2026-12-01')->sole());
 
     // Post is offered on the read-only page; its refusal shows there, above the buttons, never on a field it lacks.
     $page = Livewire::test(DraftForm::class, ['draft' => $draft])->call('post');

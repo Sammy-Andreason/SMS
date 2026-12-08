@@ -13,7 +13,6 @@ use App\Modules\Fees\Models\FeeRefund;
 use App\Modules\Fees\Queries\Outstanding;
 use App\Modules\Fees\RefundMethod;
 use App\Modules\Fees\RefundStatus;
-use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Contracts\PartyBalances;
 use App\Modules\Ledger\Contracts\PartyKind;
 use App\Modules\Ledger\Contracts\SourceJournals;
@@ -37,6 +36,7 @@ use Tests\Support\FeePayments;
 use Tests\Support\FeeRefunds;
 use Tests\Support\LedgerChart;
 use Tests\Support\LockOrder;
+use Tests\Support\Periods;
 
 /*
  * Refunds of advance (design 3.6, 4.4 P10, 6.3; D25, D28, D34): only money held in advance is paid back, always
@@ -156,7 +156,7 @@ it('refuses to mark a refund paid on a closed, future or early day, from an acco
     Carbon::setTestNow('2026-03-15 10:00:00');
     $refund = FeeRefunds::approve($school, FeeRefunds::request($line), $principal, $accountant);
     Carbon::setTestNow('2026-11-15 10:00:00');
-    app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2026-03-01')->sole());
+    Periods::close(FiscalPeriod::query()->where('starts_on', '2026-03-01')->sole());
 
     expect(refusedWith(fn () => FeeRefunds::markPaid($refund, on: '2026-03-20')))->toBe('paid_on|fees.refund.period_closed')
         ->and(refusedWith(fn () => FeeRefunds::markPaid($refund, on: '2026-11-16')))->toBe('paid_on|fees.refund.paid_on_future')
@@ -361,7 +361,7 @@ it('voiding a paid refund whose month has closed reverses it on today\'s date', 
     Carbon::setTestNow('2026-11-15 10:00:00');
     FeeDues::generate($pema, '2026-11-01');
     foreach (FiscalPeriod::query()->where('starts_on', '>=', '2026-03-01')->where('starts_on', '<=', '2026-10-01')->orderBy('starts_on')->get() as $month) {
-        app(ClosePeriod::class)->handle($month);
+        Periods::close($month);
     }
 
     app(VoidRefund::class)->handle($refund->refresh(), 'The transfer bounced back');

@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 use App\Modules\Ledger\Actions\ApproveJournalDraft;
 use App\Modules\Ledger\Actions\ArchiveAccount;
-use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Actions\CopyJournalDraft;
 use App\Modules\Ledger\Actions\DiscardJournalDraft;
 use App\Modules\Ledger\Actions\PostManualJournal;
@@ -53,6 +52,7 @@ use Tests\Support\FeeConcessions;
 use Tests\Support\FeePayments;
 use Tests\Support\LedgerChart;
 use Tests\Support\ManualJournals;
+use Tests\Support\Periods;
 use Tests\Support\Postings;
 
 /*
@@ -337,7 +337,7 @@ it('reversing twice is refused', function (): void {
 
     // A journal whose month is closed is reversed on today's date.
     $late = app(PostManualJournal::class)->handle(ManualJournals::stationery('2027-01-25'));
-    app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2027-01-01')->sole());
+    Periods::close(FiscalPeriod::query()->where('starts_on', '2027-01-01')->sole());
     expect(app(ReverseJournal::class)->handle($late->id, 'Entered twice')->entryDate->toDateString())->toBe('2027-02-10');
 });
 
@@ -471,7 +471,7 @@ it('with approval switched on, the maker cannot approve and an unapproved draft 
 
 it('a manual journal dated in a closed month is refused', function (): void {
     manualBooks();
-    app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2027-01-01')->sole());
+    Periods::close(FiscalPeriod::query()->where('starts_on', '2027-01-01')->sole());
     $draft = ManualJournals::stationery('2027-01-20');
 
     expect(refusedWith(fn () => app(PostManualJournal::class)->handle($draft)))->toBe('entry_date|ledger.period_closed')
@@ -542,7 +542,7 @@ it('refuses at submit what the Poster would refuse at post, so an approved draft
     expect(refusedWith(fn () => app(SubmitJournalDraft::class)->handle($draft)))->toBe('entry_date|ledger.before_switch_over');
 
     // Dated in a closed month.
-    app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2027-01-01')->sole());
+    Periods::close(FiscalPeriod::query()->where('starts_on', '2027-01-01')->sole());
     $draft = $control('2027-01-20', $draft);
     expect(refusedWith(fn () => app(SubmitJournalDraft::class)->handle($draft)))->toBe('entry_date|ledger.period_closed');
 

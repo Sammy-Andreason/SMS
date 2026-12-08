@@ -1,0 +1,146 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Ledger\Actions\DiscardJournalDraft;
+use App\Modules\Ledger\Livewire\Periods;
+use App\Modules\Ledger\Models\FiscalPeriod;
+use App\Modules\Ledger\Models\LedgerPeriodEvent;
+use App\Modules\Ledger\PeriodStatus;
+use App\Modules\Ledger\Support\LedgerCloseChecks;
+use App\Platform\Authorization\Role;
+use App\Platform\Authorization\SchoolAccess;
+use App\Platform\Identity\Models\User;
+use App\Platform\Settings\Models\SchoolModule;
+use App\Platform\Tenancy\Models\School;
+use App\Platform\Ui\Navigation;
+use App\Platform\Ui\NavItem;
+use Illuminate\Support\Carbon;
+use Livewire\Livewire;
+use Tests\Support\ActsInSchool;
+use Tests\Support\Banking;
+use Tests\Support\ManualJournals;
+
+/*
+ * The Periods screen, `/books/periods` (design 3.12, 3.15, 7.2; plan G4; D43): each financial year's twelve months with
+ * their status and who closed them; the next month to close with its checklist, each line passed, blocking or a warning
+ * with a reason box; Close (the accountant's, ledger.period.close); Reopen on the latest closed month (the principal's,
+ * ledger.period.reopen, with a reason); the event log. Seen by whoever may see the books (ledger.journal.view).
+ */
+
+beforeEach(function (): void {
+    Carbon::setTestNow('2027-03-10 10:00:00');
+});
+
+afterEach(function (): void {
+    Carbon::setTestNow();
+    ActsInSchool::none();
+});
+
+/**
+ * A school with its 2027 books (switched over on 1 January), its principal and school admin, and its accountant
+ * (Sonam Wangmo) signed in.
+ *
+ * @return array{School, User, User, User}
+ */
+function periodsScreen(): array
+{
+    $school = School::factory()->create();
+    $accountant = ActsInSchool::userWithRole($school, Role::Accountant);
+    $accountant->forceFill(['display_name' => 'Sonam Wangmo'])->save();
+    $principal = ActsInSchool::userWithRole($school, Role::Principal);
+    $admin = ActsInSchool::userWithRole($school, Role::SchoolAdmin);
+    booksOf($school);
+    ActsInSchool::signedIn($school, $accountant);
+
+    return [$school, $accountant, $principal, $admin];
+}
+
+/** @return list<string> */
+function periodsNav(School $school, User $user): array
+{
+    return inSchool($school, fn (): array => array_map(fn (NavItem $item): string => $item->route, app(Navigation::class)->for(app(SchoolAccess::class)->resolve($user, $school))));
+}
+
+it('shows the months, the next month\'s checklist, and closes it for the accountant', function (): void {
+    [$school, $accountant, $principal, $admin] = periodsScreen();
+
+    $screen = Livewire::test(Periods::class);
+    $screen->assertSee('2027')
+        ->assertSeeInOrder(['January 2027', 'February 2027', 'December 2027'])
+        ->assertSee(__('ledger.periods.next', ['month' => 'January 2027']))
+        ->assertSee(__('ledger.close.check.'.LedgerCloseChecks::VERIFIED))
+        ->assertSee(__('ledger.close.check.'.LedgerCloseChecks::OPENING_SETTLED))
+        ->assertSee(__('ledger.periods.close'))
+        ->assertDontSee(__('ledger.periods.reopen'));
+
+    // A draft waiting in January: the line says it blocks, and Close is refused in words.
+    $draft = ManualJournals::stationery('2027-01-20');
+    $screen->call('$refresh')->assertSee(__('ledger.periods.blocks'));
+    $screen->call('close')->assertHasErrors('formError');
+    $screen->assertSee(__('ledger.close.check.'.LedgerCloseChecks::NO_DRAFTS));
+    expect(FiscalPeriod::query()->where('starts_on', '2027-01-01')->sole()->status)->toBe(PeriodStatus::Open);
+
+    app(DiscardJournalDraft::class)->handle($draft, 'Not needed now');
+    $screen->call('close')->assertHasNoErrors();
+    $screen->assertSee(__('ledger.periods.closed_by', ['who' => 'Sonam Wangmo', 'when' => '10 Mar 2027']))
+        ->assertSee(__('ledger.periods.next', ['month' => 'February 2027']))
+        ->assertSee(__('ledger.periods.event.closed'));
+    expect(FiscalPeriod::query()->where('starts_on', '2027-01-01')->sole()->status)->toBe(PeriodStatus::Closed);
+
+    // The nav shows it to whoever may see the books, with the ledger on.
+    inSchool($school, fn () => SchoolModule::query()->create(['module_key' => 'ledger', 'enabled_at' => now()]));
+    expect(periodsNav($school, $accountant))->toContain('ledger.periods')
+        ->and(periodsNav($school, $principal))->toContain('ledger.periods')
+        ->and(periodsNav($school, $admin))->toContain('ledger.periods');
+});
+
+it('a warning on the screen takes a reason, kept with the close', function (): void {
+    Carbon::setTestNow('2026-12-05 10:00:00');
+    Banking::books();
+    Banking::transfer('1010', '1100', 5_000, on: '2026-11-10');
+
+    $field = Periods::reasonField(LedgerCloseChecks::CASH_COUNTED);
+    $screen = Livewire::test(Periods::class);
+    $screen->assertSee(__('ledger.periods.warning'))
+        ->call('close')->assertHasErrors('formError');
+
+    $screen->set("reasons.{$field}", 'Counted Nu. 12,000 on 30 Nov by Sonam')
+        ->set('reasons.'.Periods::reasonField('banking.reconciled'), 'The statement comes in December')
+        ->call('close')->assertHasNoErrors();
+
+    expect(LedgerPeriodEvent::query()->sole()->overrides)->toEqual([
+        LedgerCloseChecks::CASH_COUNTED => 'Counted Nu. 12,000 on 30 Nov by Sonam',
+        'banking.reconciled' => 'The statement comes in December',
+    ]);
+    $screen->assertSee('Counted Nu. 12,000 on 30 Nov by Sonam');
+});
+
+it('the principal reopens the latest closed month with a reason; no one else may', function (): void {
+    [$school, , $principal, $admin] = periodsScreen();
+    Livewire::test(Periods::class)->call('close');
+    Livewire::test(Periods::class)->call('close');
+    $january = FiscalPeriod::query()->where('starts_on', '2027-01-01')->sole();
+    $february = FiscalPeriod::query()->where('starts_on', '2027-02-01')->sole();
+
+    // The accountant may not reopen.
+    Livewire::test(Periods::class)->assertDontSee(__('ledger.periods.reopen'))->call('askReopen', $february->id)->assertForbidden();
+
+    ActsInSchool::signedIn($school, $principal);
+    // Only the latest closed month is offered.
+    Livewire::test(Periods::class)->call('askReopen', $january->id)->assertForbidden();
+    $screen = Livewire::test(Periods::class);
+    $screen->assertSee(__('ledger.periods.reopen'))->assertDontSee(__('ledger.periods.close'));
+    $screen->call('askReopen', $february->id)->call('confirmReopen')->assertHasErrors('reason');
+    $screen->set('reason', 'A receipt was missed')->call('confirmReopen')->assertHasNoErrors();
+    $screen->assertSee('A receipt was missed')
+        ->assertSee(__('ledger.periods.event.reopened'));
+    expect($february->fresh()?->status)->toBe(PeriodStatus::Open)
+        ->and($january->fresh()?->status)->toBe(PeriodStatus::Closed);
+
+    // The school admin sees the books, closes and reopens nothing.
+    ActsInSchool::signedIn($school, $admin);
+    Livewire::test(Periods::class)->assertDontSee(__('ledger.periods.reopen'))->assertDontSee(__('ledger.periods.close'))
+        ->call('close')->assertForbidden();
+    Livewire::test(Periods::class)->call('askReopen', $january->id)->assertForbidden();
+});

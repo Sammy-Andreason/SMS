@@ -7,7 +7,6 @@ use App\Modules\Fees\Posting\OpeningArrears;
 use App\Modules\Fees\Posting\OpeningCredit;
 use App\Modules\Ledger\Actions\ApproveJournalDraft;
 use App\Modules\Ledger\Actions\ArchiveAccount;
-use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Actions\PostManualJournal;
 use App\Modules\Ledger\Actions\PostOpeningJournal;
 use App\Modules\Ledger\Actions\ReverseJournal;
@@ -39,6 +38,7 @@ use Illuminate\Support\Str;
 use Tests\Support\ActsInSchool;
 use Tests\Support\LedgerChart;
 use Tests\Support\ManualJournals;
+use Tests\Support\Periods;
 use Tests\Support\Postings;
 
 /*
@@ -277,7 +277,7 @@ it('the figures are locked once the switch-over month is closed', function (): v
     [, , $january] = openingBooks();
     openingFigures(['1100' => [Side::Debit, 100_000], '3100' => [Side::Credit, 100_000]]);
     $ref = app(PostOpeningJournal::class)->handle();
-    app(ClosePeriod::class)->handle($january);
+    Periods::close($january);
 
     expect(refusedWith(fn () => openingFigures(['1100' => [Side::Debit, 1]])))->toBe('form|ledger.opening.month_closed')
         ->and(refusedWith(fn () => app(ReverseJournal::class)->handle($ref->id, 'Too late')))->toBe('journal|ledger.opening.month_closed')
@@ -290,7 +290,7 @@ it('the figures are locked once the switch-over month is closed', function (): v
 it('refuses to post once the switch-over month is closed', function (): void {
     [, , $january] = openingBooks();
     openingFigures(['1100' => [Side::Debit, 100_000], '3100' => [Side::Credit, 100_000]]);
-    app(ClosePeriod::class)->handle($january);
+    Periods::close($january);
 
     expect(refusedWith(fn () => app(PostOpeningJournal::class)->handle()))->toBe('form|ledger.opening.month_closed')
         ->and(Journal::query()->count())->toBe(0)

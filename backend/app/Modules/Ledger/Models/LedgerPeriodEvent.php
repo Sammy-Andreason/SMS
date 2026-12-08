@@ -16,7 +16,8 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
 
 /**
- * A month closed or reopened, by whom and when (insert-only; ClosePeriod and ReopenPeriod write it).
+ * A month closed or reopened, by whom and when, and the warnings a close was passed over with their reasons (insert-only;
+ * ClosePeriod and ReopenPeriod write it).
  *
  * @property string $id
  * @property string $school_id
@@ -25,8 +26,9 @@ use Illuminate\Support\Carbon;
  * @property string|null $reason
  * @property string $by_user_id
  * @property Carbon $at
+ * @property array<string, string>|null $overrides the warnings a close passed over, check name => reason
  */
-#[Fillable(['fiscal_period_id', 'action', 'reason', 'by_user_id', 'at'])]
+#[Fillable(['fiscal_period_id', 'action', 'reason', 'by_user_id', 'at', 'overrides'])]
 #[Classified(DataClass::Fact)]
 #[UseFactory(LedgerPeriodEventFactory::class)]
 class LedgerPeriodEvent extends Model
@@ -42,6 +44,6 @@ class LedgerPeriodEvent extends Model
      */
     protected function casts(): array
     {
-        return ['action' => PeriodAction::class, 'at' => 'datetime'];
+        return ['action' => PeriodAction::class, 'at' => 'datetime', 'overrides' => 'array'];
     }
 }

@@ -28,6 +28,30 @@ final class PeriodQueries
         return self::covering(FiscalYear::query(), $date)->first();
     }
 
+    /**
+     * The months before $period from the first day $from on (every earlier one with none), held FOR SHARE until the
+     * transaction ends, in date order (ClosePeriod: a reopen of the month before, which takes it FOR UPDATE, then
+     * commits wholly before the close reads it or waits for the close).
+     */
+    public static function lockEarlier(FiscalPeriod $period, ?string $from): void
+    {
+        FiscalPeriod::query()->where('starts_on', '<', $period->starts_on->toDateString())
+            ->when($from !== null, fn (Builder $query) => $query->where('starts_on', '>=', $from))
+            ->orderBy('starts_on')->sharedLock()->pluck('id');
+    }
+
+    /** Whether a month after $period is closed (ReopenPeriod: only the latest closed month reopens). */
+    public static function laterClosed(FiscalPeriod $period): bool
+    {
+        return FiscalPeriod::query()->where('status', PeriodStatus::Closed)->where('starts_on', '>', $period->starts_on->toDateString())->exists();
+    }
+
+    /** The latest closed month, if any. */
+    public static function latestClosed(): ?FiscalPeriod
+    {
+        return FiscalPeriod::query()->where('status', PeriodStatus::Closed)->orderByDesc('starts_on')->first();
+    }
+
     /** The earliest open month. */
     public static function earliestOpen(): ?FiscalPeriod
     {

@@ -2,7 +2,6 @@
 
 declare(strict_types=1);
 
-use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\Models\Journal;
 use App\Modules\Ledger\Models\JournalLine;
@@ -36,6 +35,7 @@ use Illuminate\Support\Str;
 use Tests\Support\ActsInSchool;
 use Tests\Support\Bills;
 use Tests\Support\LedgerChart;
+use Tests\Support\Periods;
 
 /*
  * Paying supplier bills (design 3.9, 4.4 P13; plan E3; D39, D28, D20): one payment of one supplier settles one or
@@ -263,7 +263,7 @@ it('a payment dated in a closed month is refused, then posts on today', function
     $paper = Bills::submitted($druk, 4_500, 'INV-1');
 
     Carbon::setTestNow('2026-12-10 10:00:00');
-    app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole());
+    Periods::close(FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole());
 
     expect(refusedWith(fn () => Bills::pay($druk, [$paper->id => 4_500], paidOn: '2026-11-28')))->toBe('paid_on|payables.payment.period_closed')
         ->and(BillPayment::query()->count())->toBe(0);
@@ -281,7 +281,7 @@ it('a void of a payment whose month is closed is reversed on today', function ()
     $payment = Bills::pay($druk, [$paper->id => 4_500], paidOn: '2026-11-14');
 
     Carbon::setTestNow('2026-12-10 10:00:00');
-    app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole());
+    Periods::close(FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole());
     Bills::principal($school);
     app(VoidBillPayment::class)->handle($payment, 'Cheque bounced');
 

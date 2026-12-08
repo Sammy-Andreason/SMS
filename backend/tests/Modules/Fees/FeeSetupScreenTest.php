@@ -11,7 +11,6 @@ use App\Modules\Fees\Models\FeeEnrolment;
 use App\Modules\Fees\Models\FeeEnrolmentHead;
 use App\Modules\Fees\Models\FeeHead;
 use App\Modules\Fees\Support\FeesStartState;
-use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\People\Actions\VoidEnrolment;
 use App\Modules\People\Models\Enrolment;
@@ -28,6 +27,7 @@ use Tests\Support\ActsInSchool;
 use Tests\Support\FeeConcessions;
 use Tests\Support\FeeDues;
 use Tests\Support\FeeEnrolments;
+use Tests\Support\Periods;
 
 beforeEach(function (): void {
     Carbon::setTestNow('2026-11-15 10:00:00');
@@ -225,7 +225,7 @@ it('says why a student was not charged, and offers "Generate now" only once the 
 
     // Published, but today's month closed: nothing is charged, and the screen says why.
     FeeDues::publish($year);
-    app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole());
+    Periods::close(FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole());
     Livewire::test(FeeSetup::class)->set('section', $section->id)->call('generateNow')
         ->assertSee(__('fees.setup.generated_nothing'))
         ->assertSee(trans_choice('fees.setup.generated_month_closed', 1, ['count' => 1]));

@@ -3,12 +3,12 @@
 declare(strict_types=1);
 
 use App\Modules\Fees\Support\ReceiptNumbers;
-use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Platform\Settings\Models\SchoolSetting;
 use Illuminate\Support\Carbon;
 use Tests\Support\ActsInSchool;
 use Tests\Support\FeePayments;
+use Tests\Support\Periods;
 
 /*
  * Receipt numbers (D28; moved here from C8, plan N10): taken from the school's gapless counter in the payment's own
@@ -30,7 +30,7 @@ it('receipt numbers are gapless per financial year', function (): void {
     $numbers = [FeePayments::record([[$s, 14_000]], on: '2026-12-01', ref: 'MB-1')->receipt_no];
     // Refusals take no number: a duplicate journal number, a date in a closed month.
     expect(refusedWith(fn () => FeePayments::record([[$s, 1]], on: '2026-12-02', ref: 'MB-1')))->toBe('bank_ref|fees.payment.duplicate_reference');
-    app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole());
+    Periods::close(FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole());
     expect(refusedWith(fn () => FeePayments::record([[$s, 1]], on: '2026-11-30', ref: 'MB-2')))->toBe('received_on|fees.payment.period_closed');
     $numbers[] = FeePayments::record([[$s, 1]], on: '2026-12-31', ref: 'MB-3')->receipt_no;
     // The new year starts again from one, by its own name; the old year carries on where it was.

@@ -3,7 +3,6 @@
 declare(strict_types=1);
 
 use App\Modules\Ledger\Actions\ArchiveAccount;
-use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Contracts\Poster;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\Models\Journal;
@@ -36,6 +35,7 @@ use Tests\Support\ActsInSchool;
 use Tests\Support\Bills;
 use Tests\Support\FeeConcessions;
 use Tests\Support\LedgerChart;
+use Tests\Support\Periods;
 
 /*
  * Supplier bills (design 3.9, 6.3; D37, D38, D40; plan E2a, M8, M9): a draft with its lines and photo, submitted, and
@@ -332,7 +332,7 @@ it('a bill dated in a closed month posts on today and keeps its bill date', func
     [$school] = Bills::books();
     $druk = Bills::supplier();
     Carbon::setTestNow('2026-12-15 10:00:00');
-    app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole());
+    Periods::close(FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole());
 
     $bill = Bills::submitted($druk, 4_500, billDate: '2026-11-20');
 

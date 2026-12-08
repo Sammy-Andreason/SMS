@@ -12,6 +12,7 @@ use App\Modules\Ledger\Livewire\Journals;
 use App\Modules\Ledger\Livewire\Mappings;
 use App\Modules\Ledger\Livewire\OpeningBalances;
 use App\Modules\Ledger\Livewire\OutstandingItems;
+use App\Modules\Ledger\Livewire\Periods;
 use App\Modules\Ledger\Livewire\Reports;
 use App\Modules\Ledger\Livewire\TrialBalance;
 use Illuminate\Support\Facades\Route;
@@ -34,6 +35,8 @@ Route::prefix('books')->name('ledger.')->middleware(['can:ledger.setup.manage', 
 Route::prefix('books')->name('ledger.')->middleware(['can:ledger.journal.view', 'module:ledger'])->group(function (): void {
     Route::livewire('/journals', Journals\Index::class)->name('journals');
     Route::livewire('/journals/{journal}', Journals\Show::class)->name('journals.show');
+    // The months and their close (design 3.12, 3.15; plan G4): Close and Reopen by permission, on the screen and in the Actions.
+    Route::livewire('/periods', Periods::class)->name('periods');
 });
 
 // The general ledger and the trial balance (design 7.2, 8.1), read only with Export (ledger.report.view).

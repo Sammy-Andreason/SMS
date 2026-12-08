@@ -16,7 +16,6 @@ use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\PaymentMethod;
 use App\Modules\Fees\Queries\DuplicateReference;
 use App\Modules\Fees\Queries\Outstanding;
-use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Contracts\PartyBalances;
 use App\Modules\Ledger\Contracts\PartyKind;
 use App\Modules\Ledger\Contracts\Poster;
@@ -39,6 +38,7 @@ use Tests\Support\ActsInSchool;
 use Tests\Support\FeeDues;
 use Tests\Support\FeePayments;
 use Tests\Support\LockOrder;
+use Tests\Support\Periods;
 
 /*
  * Voiding a payment (design 3.14, 4.4 notes, 5.2; D20, D51: a bounced cheque is a voided payment): every allocation
@@ -183,7 +183,7 @@ it('the principal can void a payment of an earlier day', function (): void {
 it('a payment of a closed month is reversed on today\'s date', function (): void {
     ['school' => $school, 'pema' => $pema] = FeePayments::school();
     $payment = FeePayments::record([[$pema->student_id, 14_000]]);
-    app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2026-03-01')->sole());
+    Periods::close(FiscalPeriod::query()->where('starts_on', '2026-03-01')->sole());
 
     vpPrincipal($school);
     app(VoidPayment::class)->handle($payment, 'The cheque bounced');
@@ -228,7 +228,7 @@ it('voiding reverses every later advance-applied journal of the payment', functi
         ->and(vpBooks($pema->student_id))->toBe(['Nu. 12,000.00', 'Nu. 0.00']);
 
     // April's month is closed meanwhile: its P8 is reversed on today's date, May's on its own.
-    app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2026-04-01')->sole());
+    Periods::close(FiscalPeriod::query()->where('starts_on', '2026-04-01')->sole());
     app(VoidPayment::class)->handle($payment, 'The transfer was for another school');
 
     expect(vpJournals('fees.payment', $payment->id))->toBe([['recorded', '2026-03-12', 'normal'], ['voided', '2026-03-12', 'reversal']])
@@ -349,7 +349,7 @@ it('locks the months of its reversals in date order, today\'s last', function ()
     $payment = FeePayments::record([[$pema->student_id, 30_000]]);
     FeeDues::generate($pema, '2026-04-01');
     FeeDues::generate($pema, '2026-05-01');
-    app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2026-04-01')->sole());
+    Periods::close(FiscalPeriod::query()->where('starts_on', '2026-04-01')->sole());
 
     // The day each share lock on a month asks for, in the order taken (design 5.5 step 7, before step 8; carry C7b N2).
     $days = [];

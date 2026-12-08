@@ -6,7 +6,6 @@ use App\Modules\Banking\Actions\RecordBankAdjustment;
 use App\Modules\Banking\Actions\VoidBankAdjustment;
 use App\Modules\Banking\AdjustmentDirection;
 use App\Modules\Banking\Models\BankAdjustment;
-use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\Models\Journal;
 use App\Platform\Audit\Models\AuditEvent;
@@ -20,6 +19,7 @@ use Illuminate\Support\Str;
 use Tests\Support\ActsInSchool;
 use Tests\Support\Banking;
 use Tests\Support\LedgerChart;
+use Tests\Support\Periods;
 
 /*
  * Bank adjustments (design 3.10, 4.4 P16 and P17; plan F1): what the bank did on its own and the statement shows, a
@@ -79,7 +79,7 @@ it('is made on a bank only, on a day of an open month', function (): void {
 it('an adjustment dated in a closed month is refused with the offer, and with post on today is posted today', function (): void {
     [$school] = Banking::books();
     Carbon::setTestNow('2026-12-02 10:00:00');
-    app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole());
+    Periods::close(FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole());
 
     // Found at reconciliation after the month closed: refused, then posted on today's date, keeping the bank's date.
     expect(refusedWith(fn () => Banking::adjustment(AdjustmentDirection::MoneyOut, 10, on: '2026-11-30')))->toBe('adjusted_on|banking.adjustment.period_closed')

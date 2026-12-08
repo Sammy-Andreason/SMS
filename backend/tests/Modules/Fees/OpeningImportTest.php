@@ -19,7 +19,6 @@ use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\OpeningImportStatus;
 use App\Modules\Fees\PaymentMethod;
 use App\Modules\Fees\PeriodKind;
-use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Contracts\Periods;
 use App\Modules\Ledger\Contracts\PostingRefused;
 use App\Modules\Ledger\Models\FiscalPeriod;
@@ -52,6 +51,7 @@ use Tests\Support\ActsInSchool;
 use Tests\Support\FeeEnrolments;
 use Tests\Support\FeePayments;
 use Tests\Support\LockOrder;
+use Tests\Support\Periods as TestPeriods;
 use Tests\Support\XlsxFormulas;
 
 /*
@@ -308,7 +308,7 @@ it('commits nothing when the switch-over month is closed before the commit', fun
         ['admission_no' => oiNo($sonam), 'credit_amount' => 600],
         ['admission_no' => oiNo($karma), 'owed_amount' => 1000, 'original_due_on' => '2026-02-10'],
     ]);
-    app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2026-03-01')->sole());
+    TestPeriods::close(FiscalPeriod::query()->where('starts_on', '2026-03-01')->sole());
 
     $import = oiCommit($import);
 

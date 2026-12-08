@@ -2,9 +2,7 @@
 
 declare(strict_types=1);
 
-use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Actions\CreateFiscalYear;
-use App\Modules\Ledger\Actions\ReopenPeriod;
 use App\Modules\Ledger\Contracts\Finding;
 use App\Modules\Ledger\Contracts\PartyKind;
 use App\Modules\Ledger\Contracts\PostingKind;
@@ -42,6 +40,7 @@ use Tests\Fixtures\Modules\FixturePosting\FixtureSubledger;
 use Tests\Support\ActsInSchool;
 use Tests\Support\LedgerChart;
 use Tests\Support\Money\ChecksBooksAfterEach;
+use Tests\Support\Periods;
 use Tests\Support\Postings;
 
 /*
@@ -100,9 +99,9 @@ it('verify passes on an empty school', function (): void {
     Postings::post(Postings::charge($student, 500_000, '2027-02-03'));
     Postings::reverse($charge);
     $january = monthOf('2027-01-01');
-    app(ClosePeriod::class)->handle($january);
+    Periods::close($january);
     ActsInSchool::signedIn($school, $principal);
-    app(ReopenPeriod::class)->handle($january, 'A late receipt');
+    Periods::reopen($january, 'A late receipt');
     Postings::post(Postings::charge($student, 300_000, '2027-01-25'));
 
     $result = app(LedgerVerifier::class)->run();
@@ -263,7 +262,7 @@ it('keeps the created and updated times of journals and period events to the mic
     verifyBooks();
     Carbon::setTestNow(CarbonImmutable::parse('2027-03-01 10:00:00.987654'));
     $journal = Postings::post(Postings::charge((string) Str::uuid7(), 100_000));
-    app(ClosePeriod::class)->handle(monthOf('2027-02-01'));
+    Periods::close(monthOf('2027-02-01'));
 
     $times = fn (string $table): array => dbRows("select to_char(created_at at time zone 'UTC', 'HH24:MI:SS.US') as created, to_char(updated_at at time zone 'UTC', 'HH24:MI:SS.US') as updated from {$table}");
     $kept = [['created' => '10:00:00.987654', 'updated' => '10:00:00.987654']];
@@ -277,7 +276,7 @@ it('keeps posting and close times to the microsecond', function (): void {
     verifyBooks();
     Carbon::setTestNow(CarbonImmutable::parse('2027-03-01 10:00:00.123456'));
     $journal = Postings::post(Postings::charge((string) Str::uuid7(), 100_000));
-    app(ClosePeriod::class)->handle(monthOf('2027-02-01'));
+    Periods::close(monthOf('2027-02-01'));
 
     expect(Journal::query()->findOrFail($journal->id)->posted_at->format('H:i:s.u'))->toBe('10:00:00.123456')
         ->and(LedgerPeriodEvent::query()->sole()->at->format('H:i:s.u'))->toBe('10:00:00.123456');

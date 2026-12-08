@@ -10,7 +10,6 @@ use App\Modules\Fees\Jobs\GenerateDuesJob;
 use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeeEnrolment;
 use App\Modules\Fees\Support\FeesStartState;
-use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Models\AccountMapping;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\Models\LedgerAccount;
@@ -41,6 +40,7 @@ use Tests\Support\ActsInSchool;
 use Tests\Support\FeeDues;
 use Tests\Support\FeeEnrolments;
 use Tests\Support\Money\ChecksBooksAfterEach;
+use Tests\Support\Periods;
 
 beforeEach(function (): void {
     Carbon::setTestNow('2026-11-15 10:00:00');
@@ -128,7 +128,7 @@ it('counts the enrolments whose day is in no open month, and those the books ref
     FeeEnrolments::enrol($section, 'Karma');
 
     // 5 March, with March closed: nothing is dated in it, and both are counted.
-    app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2026-03-01')->sole());
+    Periods::close(FiscalPeriod::query()->where('starts_on', '2026-03-01')->sole());
     Carbon::setTestNow('2026-03-04 20:00:00');
     GenerateDuesJob::dispatchSync();
     expect(FeeCharge::query()->count())->toBe(0)

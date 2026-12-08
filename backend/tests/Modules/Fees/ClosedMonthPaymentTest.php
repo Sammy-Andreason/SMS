@@ -6,7 +6,6 @@ use App\Modules\Fees\Actions\RecordPayment;
 use App\Modules\Fees\Models\FeeAllocation;
 use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\Posting\PaymentRecorded;
-use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Contracts\SourceJournals;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\Models\Journal;
@@ -14,6 +13,7 @@ use App\Platform\Audit\Models\AuditEvent;
 use Illuminate\Support\Carbon;
 use Tests\Support\ActsInSchool;
 use Tests\Support\FeePayments;
+use Tests\Support\Periods;
 
 /*
  * A payment whose bank date falls in a closed month (design 5.4, D19): refused on its date, and, when the clerk asks,
@@ -32,7 +32,7 @@ afterEach(function (): void {
 
 function cmClose(string $month): void
 {
-    app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', $month)->sole());
+    Periods::close(FiscalPeriod::query()->where('starts_on', $month)->sole());
 }
 
 it('a payment dated in a closed month is refused, then posts on today\'s date', function (): void {
@@ -101,7 +101,7 @@ it('refuses a date in no month of the books as not yet in them, on the bank\'s d
         ->and(refusedWith(fn () => FeePayments::record([[$s, 100]], on: '2028-01-01', ref: 'MB-1', postOnToday: true)))->toBe('received_on|fees.payment.period_missing');
 
     // The bank's month closed and today's not in the books: refused on the entry date, saying so.
-    app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2026-03-01')->sole());
+    Periods::close(FiscalPeriod::query()->where('starts_on', '2026-03-01')->sole());
     expect(refusedWith(fn () => FeePayments::record([[$s, 100]], on: '2026-03-12', ref: 'MB-2', postOnToday: true)))->toBe('entry_date|fees.payment.period_missing')
         ->and(FeePayment::query()->count())->toBe(0);
 });

@@ -22,7 +22,6 @@ use App\Modules\Fees\Queries\Defaulters;
 use App\Modules\Fees\RefundStatus;
 use App\Modules\Fees\ReminderOutcome;
 use App\Modules\Fees\Reports\FeeReports;
-use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Contracts\AccountTotals;
 use App\Modules\Ledger\Contracts\PartyBalances;
 use App\Modules\Ledger\Contracts\PartyKind;
@@ -61,6 +60,7 @@ use Tests\Support\FeeEnrolments;
 use Tests\Support\FeePayments;
 use Tests\Support\FeeRefunds;
 use Tests\Support\LedgerChart;
+use Tests\Support\Periods;
 use Tests\Support\Postings;
 
 /*
@@ -690,7 +690,7 @@ it('reads one page of a long report on screen', function (): void {
 it('places a void where the books place it: a payment of a closed month is voided on today\'s date', function (): void {
     ['school' => $school, 'pema' => $pema] = FeePayments::school();
     $payment = FeePayments::record([[$pema->student_id, 14_000]]);
-    app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2026-03-01')->sole());
+    Periods::close(FiscalPeriod::query()->where('starts_on', '2026-03-01')->sole());
     ActsInSchool::signedIn($school, FeeConcessions::userWith($school, Role::Principal));
     app(VoidPayment::class)->handle($payment, 'The cheque bounced');
 

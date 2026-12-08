@@ -12,7 +12,6 @@ use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\Queries\Statement;
 use App\Modules\Fees\Queries\StatementRow;
 use App\Modules\Fees\Queries\StudentStatement;
-use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Contracts\JournalRef;
 use App\Modules\Ledger\Contracts\PartyBalances;
 use App\Modules\Ledger\Contracts\PartyKind;
@@ -31,6 +30,7 @@ use Tests\Support\FeeDues;
 use Tests\Support\FeeEnrolments;
 use Tests\Support\FeePayments;
 use Tests\Support\FeeRefunds;
+use Tests\Support\Periods;
 
 beforeEach(function (): void {
     Carbon::setTestNow('2026-11-15 10:00:00');
@@ -73,7 +73,7 @@ it('the statement\'s closing balance equals the party balance', function (): voi
     // student's position truthfully every day, and ties to the books every day.
     $payment = FeePayments::record([[$pema->student_id, 30_000]]);
     FeeDues::generate($pema, '2026-04-01');
-    app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2026-04-01')->sole());
+    Periods::close(FiscalPeriod::query()->where('starts_on', '2026-04-01')->sole());
     ActsInSchool::signedIn($school, $principal);
     app(VoidPayment::class)->handle($payment, 'The transfer was for another school');
     ActsInSchool::signedIn($school, $accountant);

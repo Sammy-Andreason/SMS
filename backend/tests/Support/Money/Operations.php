@@ -90,6 +90,7 @@ use App\Modules\Ledger\Models\OutstandingItem;
 use App\Modules\Ledger\Models\OutstandingList;
 use App\Modules\Ledger\OutstandingDirection;
 use App\Modules\Ledger\PeriodStatus;
+use App\Modules\Ledger\Queries\OpeningReads;
 use App\Modules\Payables\Actions\ApproveBill;
 use App\Modules\Payables\Actions\ConfirmOpeningBill;
 use App\Modules\Payables\Actions\PayBills;
@@ -160,6 +161,12 @@ final class Operations
 {
     /** The refusals of an opening balance: the switch-over month closed, or the student's entry made already. */
     public const array OPENING_REFUSED = ['form|fees.opening.locked', 'student_id|fees.opening.already_entered'];
+
+    /** The run's switch-over date (MoneyProperty::setUp()). */
+    private const string SWITCH_OVER = '2027-01-01';
+
+    /** The warnings of the close checklist the run's accountant closes over with a reason (G4). */
+    private const array CLOSE_WARNINGS = ['ledger.cash_counted', 'fees.approvals_waiting', 'payables.bills_waiting', 'payables.petty_cash_counted', 'banking.reconciled'];
 
     /** A posting dated in a closed month: a valid refusal of every posting operation. */
     public const string PERIOD_CLOSED = 'entry_date|ledger.period_closed';
@@ -1060,15 +1067,29 @@ final class Operations
         return array_values(Outstanding::allocationsInForce()->where('fee_allocations.fee_charge_id', $chargeId)->get()->map(fn (FeeAllocation $allocation): string => $allocation->id)->all());
     }
 
-    /** A month of the year's first seven closed, by the accountant. */
+    /**
+     * A month closed by the accountant through the checklist (G4): mostly the next one in order (the earliest open month
+     * of the run), now and then any of the seven, which is refused as out of order or closed already when it is not
+     * the next. One draw, as before G4. Every warning is given a reason (kept only for those that fail); a blocking
+     * check that fails (dues still to generate, a draft left waiting, months away to settle) is a valid refusal. Before
+     * closing the switch-over month the accountant settles the opening check when it is not (settleOpening()), as the
+     * close requires; the run's own opening operations rarely leave it settled. CLOSE_WARNINGS is the run's list of the
+     * warnings: a new warning would be refused as needing a reason, an unlisted refusal, and fail the run loudly.
+     */
     private static function close(MoneyProperty $run): Step
     {
-        $month = $run->pick($run->months);
+        $count = count($run->months);
+        $roll = $run->rng->getInt(0, 3 * $count - 1);
+        $next = array_values(array_filter($run->months, fn (FiscalPeriod $month): bool => $month->fresh()?->status === PeriodStatus::Open))[0] ?? null;
+        $month = $roll < $count || $next === null ? $run->months[$roll % $count] : $next;
 
         return new Step('close a month', "close {$month->starts_on->format('M Y')}", function () use ($run, $month): void {
             $run->signInAccountant();
-            app(ClosePeriod::class)->handle($month);
-        }, ['period|ledger.period.already_closed'], $month);
+            if ($month->starts_on->toDateString() === self::SWITCH_OVER && $month->fresh()?->status === PeriodStatus::Open && ! OpeningReads::settled()) {
+                self::settleOpening($run);
+            }
+            app(ClosePeriod::class)->handle($month, array_fill_keys(self::CLOSE_WARNINGS, 'Checked by the accountant at the close'));
+        }, ['period|ledger.period.already_closed', 'form|ledger.close.blocked'], $month);
     }
 
     /**
@@ -1691,15 +1712,83 @@ final class Operations
         $run->counts['bills posted on today'] += $bill->entry_date?->equalTo($bill->bill_date) === false ? 1 : 0;
     }
 
-    /** A closed month reopened by the principal, mostly; now and then an open one, which is refused. */
+    /**
+     * The opening check settled by the accountant before the switch-over month is closed (G4), through the real Actions:
+     * the opening journal in force reversed; then the figures saved again, each control account's at what the books
+     * hold of it (receivable, advance and payable come in through their modules' opening documents) and each other
+     * account's as typed, with Accumulated surplus (3100) typed at what leaves nothing on Opening balance equity once
+     * they post; and the opening journal posted. Left as it is when another account already holds an opening amount the
+     * figures cannot agree with (the close is then refused as blocked).
+     */
+    private static function settleOpening(MoneyProperty $run): void
+    {
+        $inForce = OpeningReads::inForce();
+        if ($inForce !== null) {
+            app(ReverseJournal::class)->handle($inForce['journal_id'], 'Settling the opening before the close');
+            $run->expectedJournals[OpeningEntry::SOURCE_TYPE." {$inForce['entry_id']} ".ReverseJournal::EVENT] = 1;
+            unset($run->openingJournals[$inForce['journal_id']]);
+        }
+
+        $surplus = LedgerAccount::query()->where('code', '3100')->sole();
+        $typed = OpeningReads::figures();
+        $system = OpeningReads::system();
+        $figures = [];
+        $net = 0;
+        $posted = false;
+        foreach (LedgerAccount::query()->whereKey([...array_keys($typed), ...array_keys($system)])->get() as $account) {
+            if ($account->id === $surplus->id) {
+                continue;
+            }
+            $held = isset($system[$account->id]) ? self::openingBalance($system[$account->id]) : 0;
+            if (! $account->is_control && $held !== 0) {
+                return;
+            }
+            $amount = $account->is_control ? $held : (isset($typed[$account->id]) ? self::openingBalance($typed[$account->id]) : 0);
+            if ($amount !== 0) {
+                $figures[] = ['account_id' => $account->id, 'side' => $amount > 0 ? Side::Debit : Side::Credit, 'amount' => Money::chhetrum(abs($amount))];
+                $net += $account->is_control ? 0 : $amount;
+                $posted = $posted || ! $account->is_control;
+            }
+        }
+        // The journal puts what its figures differ by on Opening balance equity: they must differ by minus what it holds.
+        $rest = -OpeningReads::openingEquity()->chhetrum - $net;
+        if ($rest !== 0) {
+            $figures[] = ['account_id' => $surplus->id, 'side' => $rest > 0 ? Side::Debit : Side::Credit, 'amount' => Money::chhetrum(abs($rest))];
+        }
+
+        app(SaveOpeningFigures::class)->handle($figures);
+        // Posted when a figure is on an account that is not a control account (only those post).
+        if ($rest !== 0 || $posted) {
+            $ref = app(PostOpeningJournal::class)->handle();
+            $entryId = Journal::query()->findOrFail($ref->id)->source_id;
+            $run->expectedJournals[OpeningEntry::SOURCE_TYPE." {$entryId} ".OpeningEntry::EVENT] = 1;
+            $run->openingJournals[$ref->id] = $entryId;
+        }
+        $run->counts['openings settled at the close']++;
+    }
+
+    /**
+     * Debits less credits, in chhetrum.
+     *
+     * @param  array{debit: Money, credit: Money}  $sides
+     */
+    private static function openingBalance(array $sides): int
+    {
+        return $sides['debit']->chhetrum - $sides['credit']->chhetrum;
+    }
+
+    /**
+     * The latest closed month reopened by the principal, mostly (G4: months reopen in reverse order); now and then any of
+     * the seven, which is refused when it is open or a later month is closed.
+     */
     private static function reopen(MoneyProperty $run): Step
     {
         $closed = array_values(array_filter($run->months, fn (FiscalPeriod $month): bool => $month->fresh()?->status === PeriodStatus::Closed));
-        $month = $run->pick($closed === [] || $run->rng->getInt(1, 4) === 1 ? $run->months : $closed);
+        $month = $closed === [] || $run->rng->getInt(1, 4) === 1 ? $run->pick($run->months) : $closed[count($closed) - 1];
 
         return new Step('reopen a month', "reopen {$month->starts_on->format('M Y')}", function () use ($run, $month): void {
             $run->signInPrincipal();
             app(ReopenPeriod::class)->handle($month, 'A late entry');
-        }, ['period|ledger.period.not_closed'], $month);
+        }, ['period|ledger.period.not_closed', 'form|ledger.reopen.not_latest'], $month);
     }
 }

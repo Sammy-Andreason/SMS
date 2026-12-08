@@ -2,7 +2,6 @@
 
 declare(strict_types=1);
 
-use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Actions\PostOpeningJournal;
 use App\Modules\Ledger\Actions\RecordOutstandingItems;
 use App\Modules\Ledger\Actions\ReverseJournal;
@@ -31,6 +30,7 @@ use Illuminate\Support\Carbon;
 use Tests\Support\ActsInSchool;
 use Tests\Support\LedgerChart;
 use Tests\Support\LockOrder;
+use Tests\Support\Periods;
 
 /*
  * A bank's outstanding items at switch-over (Phase F review I-3, controller's ruling). The old books' bank figure
@@ -218,7 +218,7 @@ it('is the accountant\'s, and is refused once the switch-over month is closed', 
 
     ActsInSchool::signedIn($school, ActsInSchool::userWithRole($school, Role::Accountant));
     $list = oiRecord();
-    app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2027-01-01')->firstOrFail());
+    Periods::close(FiscalPeriod::query()->where('starts_on', '2027-01-01')->firstOrFail());
     expect(refusedWith(fn () => app(VoidOutstandingItems::class)->handle($list, 'Typed wrong')))->toBe('form|ledger.opening.month_closed')
         ->and(refusedWith(fn () => oiRecord(code: '1100')))->toBe('form|ledger.opening.month_closed');
 });

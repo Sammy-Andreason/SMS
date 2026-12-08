@@ -2,7 +2,6 @@
 
 declare(strict_types=1);
 
-use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Contracts\PartyBalances;
 use App\Modules\Ledger\Contracts\PartyKind;
 use App\Modules\Ledger\Contracts\Poster;
@@ -19,6 +18,7 @@ use App\Platform\Tenancy\Models\School;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Tests\Support\ActsInSchool;
+use Tests\Support\Periods;
 use Tests\Support\Postings;
 
 /*
@@ -91,7 +91,7 @@ it('reverse dates into the open period when the original\'s is closed', function
     $january = Postings::post(Postings::charge((string) Str::uuid7(), 100, '2027-01-20'));
     $another = Postings::post(Postings::charge((string) Str::uuid7(), 100, '2027-01-21'));
     $third = Postings::post(Postings::charge((string) Str::uuid7(), 100, '2027-01-22'));
-    app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2027-01-01')->firstOrFail());
+    Periods::close(FiscalPeriod::query()->where('starts_on', '2027-01-01')->firstOrFail());
     http()->travelTo('2027-03-10 12:00:00');
 
     // No date given: the school's today, since January is closed.
@@ -116,7 +116,7 @@ it('finds a journal posted earlier by its source key alone, and reverses it afte
     reverseBooks();
     $sourceId = (string) Str::uuid7();
     $original = Postings::post(Postings::charge((string) Str::uuid7(), 100, '2027-01-20', $sourceId));
-    app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2027-01-01')->firstOrFail());
+    Periods::close(FiscalPeriod::query()->where('starts_on', '2027-01-01')->firstOrFail());
     http()->travelTo('2027-03-10 12:00:00');
 
     // A module keeps no journal id (its facts are insert-only, design 3.6): the source key is how it asks again.
@@ -210,7 +210,7 @@ it('reverses the journal of a source key in one call, on the reversal day the mo
 
     $later = (string) Str::uuid7();
     Postings::post(Postings::charge((string) Str::uuid7(), 100, '2027-01-21', $later));
-    app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2027-01-01')->firstOrFail());
+    Periods::close(FiscalPeriod::query()->where('starts_on', '2027-01-01')->firstOrFail());
     $reversal = DB::transaction(fn () => $poster->reverseSource('tests.source', $later, 'recorded', 'Entered twice', 'voided'));
     expect($reversal->entryDate->toDateString())->toBe('2027-03-10')
         ->and(app(SourceJournals::class)->journal('tests.source', $later, 'voided'))->toEqual($reversal)

@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 use App\Modules\Ledger\Actions\AddBankAccount;
 use App\Modules\Ledger\Actions\ArchiveAccount;
-use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Contracts\AccountFilter;
 use App\Modules\Ledger\Contracts\AccountType;
 use App\Modules\Ledger\Contracts\ChartAccounts;
@@ -29,6 +28,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Tests\Support\ActsInSchool;
 use Tests\Support\LedgerChart;
+use Tests\Support\Periods as TestPeriods;
 use Tests\Support\Postings;
 
 /*
@@ -208,7 +208,7 @@ it('says whether a date is open and which is the earliest open date', function (
         ->and(array_map(fn (CarbonImmutable $day): string => $day->toDateString(), $periods->fiscalYearRange('2027') ?? []))->toBe(['2027-01-01', '2027-12-31'])
         ->and($periods->fiscalYearRange('2028'))->toBeNull();
 
-    app(ClosePeriod::class)->handle($january);
+    TestPeriods::close($january);
     expect($periods->isOpen($date('2027-01-31')))->toBeFalse()
         ->and($periods->isOpen($date('2027-02-01')))->toBeTrue()
         ->and($periods->earliestOpenDate()?->toDateString())->toBe('2027-02-01')
@@ -228,7 +228,7 @@ it('says whether a date is open and which is the earliest open date', function (
         ->and(refusedWith(fn () => DB::transaction(fn (): string => $periods->lockOpen($date('2027-01-14')))))->toBe('entry_date|ledger.period_closed')
         ->and(refusedWith(fn () => DB::transaction(fn (): string => $periods->lockOpen($date('2030-01-01')))))->toBe('entry_date|ledger.period_closed');
 
-    app(ClosePeriod::class)->handle($february);
+    TestPeriods::close($february);
     expect($periods->earliestOpenDate()?->toDateString())->toBe('2027-03-01');
 });
 

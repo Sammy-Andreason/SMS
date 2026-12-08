@@ -18,8 +18,8 @@ use App\Modules\Ledger\Support\LedgerSourceLink;
 use App\Platform\Numbering\NumberFormat;
 
 // The books (design 3.11, D33 for the grants). Depends on nothing but Platform; Fees reaches it through Contracts.
-// The setup and the two view permissions are in use (L1, L2), posting and the override too (L3), the budget ones (G3);
-// the rest are registered now so the permission map is whole.
+// The setup and the two view permissions are in use (L1, L2), posting and the override too (L3), the budget ones (G3),
+// the close and the reopen (G4).
 $view = ['ledger.journal.view', 'ledger.report.view'];
 
 return [
@@ -54,6 +54,9 @@ return [
         ['route' => 'ledger.trial', 'labelKey' => 'ledger.nav.trial', 'icon' => 'list', 'permission' => 'ledger.report.view'],
         // The financial statements: income and expenditure and the balance sheet (design 8.1; plan G1).
         ['route' => 'ledger.reports', 'labelKey' => 'ledger.nav.reports', 'icon' => 'list', 'permission' => 'ledger.report.view'],
+        // The months and the month close (design 3.12, 7.2; plan G4): seen by whoever sees the books; Close and Reopen by
+        // permission on the screen.
+        ['route' => 'ledger.periods', 'labelKey' => 'ledger.nav.periods', 'icon' => 'list', 'permission' => 'ledger.journal.view'],
         // Manual journals, current on a draft too; the principal's approvals of them, while the school wants approval or one
         // waits (design 7.2, D42).
         ['route' => 'ledger.manual', 'labelKey' => 'ledger.nav.manual', 'icon' => 'list', 'permission' => 'ledger.journal.post', 'active' => ['ledger.manual', 'ledger.manual.*']],

@@ -15,7 +15,6 @@ use App\Modules\Banking\Livewire\Transfers\Index as TransferIndex;
 use App\Modules\Banking\Models\BankAccount;
 use App\Modules\Banking\Models\BankAdjustment;
 use App\Modules\Banking\Models\MoneyTransfer;
-use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Payables\Livewire\PettyCash\Index as PettyCashIndex;
 use App\Platform\Authorization\Role;
@@ -32,6 +31,7 @@ use Tests\Support\ActsInSchool;
 use Tests\Support\Banking;
 use Tests\Support\Bills;
 use Tests\Support\LedgerChart;
+use Tests\Support\Periods;
 use Tests\Support\PettyCash;
 
 /*
@@ -169,7 +169,7 @@ it('records a transfer from its form, then once only, and offers post on today a
         ->call('save')->assertHasErrors(['to']);
 
     Carbon::setTestNow('2026-12-02 10:00:00');
-    app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole());
+    Periods::close(FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole());
     $late = Livewire::test(TransferForm::class)
         ->set('from', LedgerChart::account('1010')->id)->set('to', LedgerChart::account('1100')->id)->set('amount', '5')->set('description', 'Late')
         ->set('date', '2026-11-30')
@@ -347,7 +347,7 @@ it('lets the accountant void an adjustment on its day and only the principal aft
 it('offers post on today on the adjustment form after a closed month, and forgets it when the date changes', function (): void {
     Banking::books();
     Carbon::setTestNow('2026-12-02 10:00:00');
-    app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole());
+    Periods::close(FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole());
 
     $form = Livewire::test(AdjustmentForm::class)->set('amount', '150')->set('description', 'Service charge')->set('date', '2026-11-30')->call('save');
     $form->assertHasErrors(['date']);

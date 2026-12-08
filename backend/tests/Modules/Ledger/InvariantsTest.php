@@ -3,9 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\Ledger\Actions\ArchiveAccount;
-use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Actions\CreateFiscalYear;
-use App\Modules\Ledger\Actions\ReopenPeriod;
 use App\Modules\Ledger\Contracts\AccountType;
 use App\Modules\Ledger\Contracts\PartyKind;
 use App\Modules\Ledger\Contracts\Side;
@@ -29,6 +27,7 @@ use Illuminate\Support\Str;
 use Tests\Support\ActsInSchool;
 use Tests\Support\LedgerChart;
 use Tests\Support\Money\ChecksBooksAfterEach;
+use Tests\Support\Periods;
 use Tests\Support\Postings;
 use Tests\Support\RaceConnection;
 use Tests\Support\RaceHolder;
@@ -205,7 +204,7 @@ it('rejects a journal dated in a closed period', function (): void {
     $principal = ActsInSchool::userWithRole($school, Role::Principal);
 
     ActsInSchool::signedIn($school, $accountant);
-    $january = app(ClosePeriod::class)->handle($january);
+    $january = Periods::close($january);
 
     expectViolation(fn () => balancedJournalIn($january), 'journals_period_closed');
 
@@ -219,7 +218,7 @@ it('rejects a journal dated in a closed period', function (): void {
 
     // Reopened, the month takes journals again.
     ActsInSchool::signedIn($school, $principal);
-    $january = app(ReopenPeriod::class)->handle($january, 'A receipt was missed');
+    $january = Periods::reopen($january, 'A receipt was missed');
     balancedJournalIn($january);
 
     expect(Journal::query()->count())->toBe(2);

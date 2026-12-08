@@ -2,7 +2,6 @@
 
 declare(strict_types=1);
 
-use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Contracts\Periods;
 use App\Modules\Ledger\Contracts\PostingKind;
 use App\Modules\Ledger\Contracts\PostingRefused;
@@ -41,6 +40,7 @@ use Tests\Support\ActsInSchool;
 use Tests\Support\Bills;
 use Tests\Support\FeeConcessions;
 use Tests\Support\LedgerChart;
+use Tests\Support\Periods as TestPeriods;
 
 /*
  * Suppliers' opening bills (design 3.16, 4.4 P12; D46; plan E2b): what the school owed each supplier in the old books
@@ -101,7 +101,7 @@ it('an opening bill is refused once the switch-over month is closed', function (
     $bill = openingBill($druk);
 
     Carbon::setTestNow('2026-12-15 10:00:00');
-    app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole());
+    TestPeriods::close(FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole());
 
     expect(refusedWith(fn () => openingBill($druk, number: 'OLD-10')))->toBe('form|payables.opening.locked')
         ->and(Bill::query()->count())->toBe(1);
@@ -276,7 +276,7 @@ it('lists and records opening bills on their screen, read only once the switch-o
 
     // Closed: the form is gone and nothing is saved.
     Carbon::setTestNow('2026-12-15 10:00:00');
-    app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole());
+    TestPeriods::close(FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole());
     Livewire::test(OpeningBills::class)->assertSee(__('payables.opening.locked'))->assertDontSee(__('payables.opening.save'))
         ->set('supplier', $druk->id)->set('billDate', '2026-10-20')->set('dueOn', '2026-11-20')->set('amount', '1')->set('description', 'X')
         ->call('save')->assertHasErrors(['formError']);

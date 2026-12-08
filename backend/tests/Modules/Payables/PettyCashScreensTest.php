@@ -2,7 +2,6 @@
 
 declare(strict_types=1);
 
-use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Payables\Livewire\PettyCash\Count;
 use App\Modules\Payables\Livewire\PettyCash\Index;
@@ -18,6 +17,7 @@ use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
 use Tests\Support\Bills;
 use Tests\Support\LedgerChart;
+use Tests\Support\Periods;
 use Tests\Support\PettyCash;
 
 /*
@@ -150,7 +150,7 @@ it('says why a voucher is refused, under its field, and offers posting on today 
     expect(PettyCashVoucher::query()->count())->toBe(0);
 
     Carbon::setTestNow('2026-12-10 10:00:00');
-    app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole());
+    Periods::close(FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole());
     $late = $form()->set('amount', '100')->set('spentOn', '2026-11-28')->call('save');
     $late->assertHasErrors(['spentOn']);
     $late->assertSet('offerPostOnToday', true);

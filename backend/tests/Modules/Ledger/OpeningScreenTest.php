@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 use App\Modules\Fees\Posting\OpeningArrears;
 use App\Modules\Ledger\Actions\ArchiveAccount;
-use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Contracts\PostingKind;
 use App\Modules\Ledger\Contracts\Side;
 use App\Modules\Ledger\JournalKind;
@@ -28,6 +27,7 @@ use Illuminate\Support\Str;
 use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
 use Tests\Support\LedgerChart;
+use Tests\Support\Periods;
 use Tests\Support\Postings;
 
 /*
@@ -108,7 +108,7 @@ it('is read only once the switch-over month is closed', function (): void {
     feesBooksOf($a);
     $bank = LedgerChart::account('1100')->id;
     Livewire::test(OpeningBalances::class)->set("figures.{$bank}.debit", '100')->call('save')->assertHasNoErrors();
-    app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole());
+    Periods::close(FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole());
 
     Livewire::test(OpeningBalances::class)
         ->assertSee(__('ledger.opening.locked'))
@@ -178,7 +178,7 @@ it('hides Reverse on the opening journal\'s page once the switch-over month is c
     feesBooksOf($a);
     Livewire::test(OpeningBalances::class)->set('figures.'.LedgerChart::account('1100')->id.'.debit', '100')->call('post')->assertHasNoErrors();
     $journal = Journal::query()->where('source_type', OpeningEntry::SOURCE_TYPE)->sole();
-    app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole());
+    Periods::close(FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole());
 
     Livewire::test(JournalShow::class, ['journal' => $journal])->assertDontSee(__('ledger.reverse.button'))->call('askReverse')->assertForbidden();
 });

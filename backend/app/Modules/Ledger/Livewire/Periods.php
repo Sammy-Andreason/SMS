@@ -1,0 +1,168 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Ledger\Livewire;
+
+use App\Modules\Ledger\Actions\ClosePeriod;
+use App\Modules\Ledger\Actions\ReopenPeriod;
+use App\Modules\Ledger\Contracts\BooksSetup;
+use App\Modules\Ledger\Contracts\CloseCheckResult;
+use App\Modules\Ledger\Models\FiscalPeriod;
+use App\Modules\Ledger\Models\FiscalYear;
+use App\Modules\Ledger\Models\LedgerPeriodEvent;
+use App\Modules\Ledger\PeriodStatus;
+use App\Modules\Ledger\Queries\PeriodQueries;
+use App\Modules\Ledger\Support\CloseChecklist;
+use App\Modules\Ledger\Support\LedgerCloseChecks;
+use App\Platform\Identity\Models\User;
+use App\Platform\Tenancy\CurrentSchool;
+use App\Platform\Ui\Forms\AsksToConfirm;
+use App\Platform\Ui\Forms\HandlesFieldErrors;
+use App\Platform\Ui\Forms\RequiresPermission;
+use Illuminate\Contracts\View\View;
+use Livewire\Attributes\Layout;
+use Livewire\Component;
+
+/**
+ * `/books/periods` (design 3.12, 3.15, 7.2; plan G4; D43): each financial year's twelve months with their status and
+ * who closed them; the next month to close (the earliest open one from the switch-over month on) with its checklist,
+ * each line passed, blocking, or a warning with a box for the reason it is closed over; Close (ledger.period.close:
+ * ClosePeriod, which runs the checklist again after its lock); Reopen on the latest closed month (ledger.period.reopen,
+ * with a reason, in a confirm dialog: ReopenPeriod); and the event log, newest first, with each close's reasons.
+ * Seen by whoever may see the books (ledger.journal.view). A reason box is keyed by reasonField() (a check's name has
+ * dots, which Livewire would read as a path).
+ */
+#[Layout('ui::layouts.school')]
+class Periods extends Component
+{
+    use AsksToConfirm, HandlesFieldErrors, RequiresPermission;
+
+    public const string PERMISSION = 'ledger.journal.view';
+
+    /** How many events the log shows. */
+    private const int EVENTS = 50;
+
+    /** @var array<string, string> reasonField(check name) => the reason typed */
+    public array $reasons = [];
+
+    public function mount(): void
+    {
+        $this->requirePermission(self::PERMISSION);
+    }
+
+    /** The key of $name's reason box in $reasons. */
+    public static function reasonField(string $name): string
+    {
+        return str_replace('.', '__', $name);
+    }
+
+    /** Closes the next month, with the reasons typed for its warnings. */
+    public function close(): void
+    {
+        $this->requirePermission(ClosePeriod::PERMISSION);
+        $next = $this->nextToClose();
+        if ($next === null) {
+            return;
+        }
+
+        $overrides = [];
+        foreach ($this->reasons as $field => $reason) {
+            $overrides[str_replace('__', '.', $field)] = $reason;
+        }
+        if ($this->attempt(fn () => app(ClosePeriod::class)->handle($next, $overrides))) {
+            $this->reasons = [];
+            $this->showSaved(__('ledger.periods.closed_done', ['month' => self::month($next)]));
+        }
+    }
+
+    /** Opens the Reopen dialog for the latest closed month, to the principal. */
+    public function askReopen(string $periodId): void
+    {
+        $this->requirePermission(ReopenPeriod::PERMISSION);
+        abort_unless(PeriodQueries::latestClosed()?->id === $periodId, 403);
+        $this->ask('reopen', $periodId);
+    }
+
+    /** The dialog's confirm: reopens the month with the reason typed. */
+    public function confirmReopen(): void
+    {
+        $this->requirePermission(ReopenPeriod::PERMISSION);
+        $periodId = $this->asked('reopen');
+        $period = $periodId === null ? null : FiscalPeriod::query()->find($periodId);
+        if ($period === null) {
+            return;
+        }
+
+        if ($this->attempt(fn () => app(ReopenPeriod::class)->handle($period, $this->reason))) {
+            $this->stopAsking();
+            $this->showSaved(__('ledger.periods.reopened_done', ['month' => self::month($period)]));
+        } elseif ($this->refusedField !== 'reason') {
+            $this->closeKeepingErrors();
+        }
+    }
+
+    public function render(): View
+    {
+        $this->requirePermission(self::PERMISSION);
+        $school = app(CurrentSchool::class)->require();
+        $next = $this->nextToClose();
+        $latest = PeriodQueries::latestClosed();
+        $events = LedgerPeriodEvent::query()->latest('at')->orderByDesc('id')->limit(self::EVENTS)->get();
+        $periods = FiscalPeriod::query()->orderBy('starts_on')->get();
+        $userIds = array_unique([...$periods->map(fn (FiscalPeriod $period): string => (string) $period->closed_by_user_id)->all(), ...$events->map(fn (LedgerPeriodEvent $event): string => $event->by_user_id)->all()]);
+        $names = User::query()->whereKey(array_values(array_filter($userIds, fn (string $id): bool => $id !== '')))->get(['id', 'display_name'])
+            ->mapWithKeys(fn (User $user): array => [$user->id => (string) $user->display_name])->all();
+
+        return view('ledger::livewire.periods', [
+            'years' => FiscalYear::query()->orderBy('starts_on')->get()->map(fn (FiscalYear $year): array => [
+                'name' => $year->name,
+                'months' => $periods->where('fiscal_year_id', $year->id)->values()->map(fn (FiscalPeriod $period): array => [
+                    'id' => $period->id,
+                    'month' => self::month($period),
+                    'closed' => $period->status === PeriodStatus::Closed,
+                    'closedBy' => $period->status === PeriodStatus::Closed ? __('ledger.periods.closed_by', [
+                        'who' => $names[(string) $period->closed_by_user_id] ?? '',
+                        'when' => $period->closed_at?->setTimezone($school->timezone)->format('j M Y') ?? '',
+                    ]) : null,
+                ])->all(),
+            ])->all(),
+            'next' => $next === null ? null : self::month($next),
+            'checks' => $next === null ? [] : array_map(fn (CloseCheckResult $result): array => [
+                'name' => $result->name,
+                'field' => self::reasonField($result->name),
+                'label' => CloseChecklist::label($result->name),
+                'passed' => $result->passed,
+                'blocks' => $result->blocks,
+                'message' => $result->message,
+            ], app(CloseChecklist::class)->run($next)),
+            'mayClose' => $next !== null && $this->may(ClosePeriod::PERMISSION),
+            'reopenable' => $latest !== null && $this->may(ReopenPeriod::PERMISSION) ? $latest->id : null,
+            'reopenMonth' => $latest === null ? null : self::month($latest),
+            'events' => $events->map(fn (LedgerPeriodEvent $event): array => [
+                'id' => $event->id,
+                'month' => self::month($periods->firstWhere('id', $event->fiscal_period_id)),
+                'action' => __('ledger.periods.event.'.$event->action->value),
+                'who' => $names[$event->by_user_id] ?? '',
+                'when' => $event->at->setTimezone($school->timezone)->format('j M Y, H:i'),
+                'reason' => $event->reason,
+                'overrides' => array_map(fn (string $name, string $reason): string => CloseChecklist::label($name).': '.$reason, array_keys($event->overrides ?? []), array_values($event->overrides ?? [])),
+            ])->all(),
+        ])->title(__('ledger.periods.title'));
+    }
+
+    /** The next month to close: the earliest open one from the switch-over month on, if any. */
+    private function nextToClose(): ?FiscalPeriod
+    {
+        $from = LedgerCloseChecks::firstMonth(app(BooksSetup::class)->switchOverDate());
+
+        return FiscalPeriod::query()->where('status', PeriodStatus::Open)
+            ->when($from !== null, fn ($query) => $query->where('starts_on', '>=', $from))
+            ->orderBy('starts_on')->first();
+    }
+
+    private static function month(?FiscalPeriod $period): string
+    {
+        return $period?->starts_on->translatedFormat('F Y') ?? '';
+    }
+}

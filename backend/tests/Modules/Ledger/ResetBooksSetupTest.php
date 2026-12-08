@@ -3,7 +3,6 @@
 declare(strict_types=1);
 
 use App\Modules\Ledger\Actions\ApplyChartTemplate;
-use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Actions\CompleteBooksSetup;
 use App\Modules\Ledger\Actions\ResetBooksSetup;
 use App\Modules\Ledger\Contracts\AccountUsage;
@@ -37,6 +36,7 @@ use Symfony\Component\Console\Exception\InvalidOptionException;
 use Tests\Support\ActsInSchool;
 use Tests\Support\Fixtures;
 use Tests\Support\Money\ChecksBooksAfterEach;
+use Tests\Support\Periods;
 use Tests\Support\Postings;
 use Tests\Support\RaceConnection;
 use Tests\Support\RaceHolder;
@@ -164,7 +164,7 @@ it('refuses a reset once anything is posted, a journal number taken or a month c
     // A month closed (and reopened): its events are insert-only, so its months stay.
     [$closed, $accountant] = setUpSchool();
     ActsInSchool::signedIn($closed, $accountant);
-    app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2026-01-01')->sole());
+    Periods::close(FiscalPeriod::query()->where('starts_on', '2026-01-01')->sole());
     expect(resetRefusal($closed))->toBe('form|ledger.books.reset.months_closed');
 
     foreach ([$posted, $numbered, $closed] as $school) {

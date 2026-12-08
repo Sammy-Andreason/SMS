@@ -102,6 +102,6 @@ final readonly class BillRace
             $owner->table('bills')->delete();
             $owner->table('suppliers')->delete();
         });
-        ActsInSchool::purgeFacts($school, ['files', 'journal_lines', 'journals', 'document_counters', 'ledger_period_events', 'ledger_account_mappings', 'fiscal_periods', 'fiscal_years', 'ledger_accounts', 'school_settings']);
+        ActsInSchool::purgeFacts($school, ['files', 'journal_draft_lines', 'journal_drafts', 'journal_lines', 'journals', 'document_counters', 'ledger_period_events', 'ledger_account_mappings', 'fiscal_periods', 'fiscal_years', 'ledger_accounts', 'school_settings']);
     }
 }

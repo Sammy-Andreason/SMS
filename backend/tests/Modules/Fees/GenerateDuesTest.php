@@ -16,7 +16,6 @@ use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeeChargeAdjustment;
 use App\Modules\Fees\Models\FeeEnrolment;
 use App\Modules\Fees\Posting\ChargeIssued;
-use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Contracts\Finding;
 use App\Modules\Ledger\Contracts\PartyBalances;
 use App\Modules\Ledger\Contracts\PartyKind;
@@ -44,6 +43,7 @@ use Tests\Support\FeeEnrolments;
 use Tests\Support\LedgerChart;
 use Tests\Support\LockOrder;
 use Tests\Support\Money\ChecksBooksAfterEach;
+use Tests\Support\Periods;
 use Tests\Support\Postings;
 
 beforeEach(function (): void {
@@ -108,7 +108,7 @@ it('the charge posts receivable against the head\'s income', function (): void {
 it('dates a late charge the day it is made, never back in an earlier open month (ruling R-c)', function (): void {
     ['section' => $section] = FeeDues::school();
     $enrolment = FeeEnrolments::enrol($section);
-    app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2026-03-01')->sole());
+    Periods::close(FiscalPeriod::query()->where('starts_on', '2026-03-01')->sole());
 
     // First run on 5 April: March's and April's charges are made today and dated today, both due ten days on.
     FeeDues::generate($enrolment, '2026-04-05');
@@ -122,7 +122,7 @@ it('dates a late charge the day it is made, never back in an earlier open month 
 it('writes nothing when the day it would date the charges is in a closed month, an earlier one open or not', function (): void {
     ['section' => $section] = FeeDues::school();
     $enrolment = FeeEnrolments::enrol($section);
-    app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2026-04-01')->sole());
+    Periods::close(FiscalPeriod::query()->where('starts_on', '2026-04-01')->sole());
 
     // March is open, April closed: the charges would be dated 5 April, which the books refuse; all or nothing.
     $result = FeeDues::generate($enrolment, '2026-04-05');

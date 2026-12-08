@@ -38,7 +38,6 @@ use App\Modules\Fees\Queries\StatementRow;
 use App\Modules\Fees\Queries\StudentsInArrears;
 use App\Modules\Fees\Queries\StudentStatement;
 use App\Modules\Fees\Reports\FeeReports;
-use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Contracts\PartyBalances;
 use App\Modules\Ledger\Contracts\PartyKind;
 use App\Modules\Ledger\Contracts\SourceJournals;
@@ -71,6 +70,7 @@ use Tests\Support\FeeEnrolments;
 use Tests\Support\FeePayments;
 use Tests\Support\LedgerChart;
 use Tests\Support\LockOrder;
+use Tests\Support\Periods;
 
 /*
  * Student opening balances (design 3.16, D46, D53; C15): what each student owed, or held in credit, in the old books
@@ -225,7 +225,7 @@ it('opening credit becomes advance', function (): void {
 
 it('is locked once the first month is closed', function (): void {
     ['karma' => $karma, 'sonam' => $sonam] = obSchool();
-    app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2026-03-01')->sole());
+    Periods::close(FiscalPeriod::query()->where('starts_on', '2026-03-01')->sole());
 
     expect(refusedWith(fn () => obArrears($karma->student_id)))->toBe('form|fees.opening.locked')
         ->and(refusedWith(fn () => obCredit($sonam->student_id)))->toBe('form|fees.opening.locked')

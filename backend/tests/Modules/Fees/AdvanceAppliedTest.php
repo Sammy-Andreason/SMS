@@ -12,7 +12,6 @@ use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\Models\FeePaymentLine;
 use App\Modules\Fees\Posting\AdvanceApplied;
 use App\Modules\Fees\Queries\Outstanding;
-use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Contracts\PartyBalances;
 use App\Modules\Ledger\Contracts\PartyKind;
 use App\Modules\Ledger\Contracts\SourceJournals;
@@ -36,6 +35,7 @@ use Tests\Support\FeeEnrolments;
 use Tests\Support\FeePayments;
 use Tests\Support\FeeRefunds;
 use Tests\Support\LockOrder;
+use Tests\Support\Periods;
 
 /*
  * Advance applied (design 3.8, 4.4 P8; D16): money a student holds in advance is used automatically for the next
@@ -177,7 +177,7 @@ it('applies advance in a closed month only to be refused, and with nothing to ap
     FeeDues::generate($pema, '2026-04-01');
     $march = FeeCharge::query()->where('description', 'Tuition, March 2026')->sole();
     $apply = fn (string $on): int => app(ApplyAdvance::class)->handle($pema->student_id, CarbonImmutable::parse($on));
-    app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2026-04-01')->sole());
+    Periods::close(FiscalPeriod::query()->where('starts_on', '2026-04-01')->sole());
 
     // Nothing held: nothing to do, even in a closed month.
     expect($apply('2026-04-10'))->toBe(0);
@@ -216,7 +216,7 @@ it('with advance held and nothing open asks nothing of the books, even in a clos
     ['pema' => $pema] = FeePayments::school();
     // Nu. 20,000 for March's Nu. 14,000: Nu. 6,000 held, and nothing else owed.
     FeePayments::record([[$pema->student_id, 20_000]]);
-    app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2026-04-01')->sole());
+    Periods::close(FiscalPeriod::query()->where('starts_on', '2026-04-01')->sole());
 
     expect(app(ApplyAdvance::class)->handle($pema->student_id, CarbonImmutable::parse('2026-04-10')))->toBe(0)
         ->and(Outstanding::advancePerStudent())->toEqual([$pema->student_id => Money::ngultrum(6_000)]);

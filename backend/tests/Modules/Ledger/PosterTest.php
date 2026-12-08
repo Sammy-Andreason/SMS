@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 use App\Modules\Ledger\Actions\ApplyChartTemplate;
 use App\Modules\Ledger\Actions\ArchiveAccount;
-use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Actions\CreateFiscalYear;
 use App\Modules\Ledger\Contracts\AccountRef;
 use App\Modules\Ledger\Contracts\JournalRef;
@@ -40,6 +39,7 @@ use Illuminate\Support\Str;
 use Tests\Support\ActsInSchool;
 use Tests\Support\LedgerChart;
 use Tests\Support\Money\ChecksBooksAfterEach;
+use Tests\Support\Periods;
 use Tests\Support\Postings;
 use Tests\Support\RaceConnection;
 use Tests\Support\RaceHolder;
@@ -392,7 +392,7 @@ it('refuses a posting with a missing mapping', function (): void {
 
 it('refuses a posting dated in a closed month as a field error on the date', function (): void {
     [$school, $january, , $accountant] = posterBooks();
-    app(ClosePeriod::class)->handle($january);
+    Periods::close($january);
 
     $refused = null;
     try {
@@ -477,7 +477,7 @@ it('replays a posting only while its month is open', function (): void {
     Postings::post($request);
 
     // The refusals come before the look for the source: after the close, the same request is refused, not replayed.
-    app(ClosePeriod::class)->handle($january);
+    Periods::close($january);
     expect(refusedWith(fn () => Postings::post($request)))->toBe('entry_date|ledger.period_closed');
 });
 

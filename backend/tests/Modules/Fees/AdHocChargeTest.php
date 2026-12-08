@@ -9,7 +9,6 @@ use App\Modules\Fees\Models\FeeAllocation;
 use App\Modules\Fees\Models\FeeCharge;
 use App\Modules\Fees\Models\FeeHead;
 use App\Modules\Fees\Queries\Outstanding;
-use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Contracts\PartyBalances;
 use App\Modules\Ledger\Contracts\PartyKind;
 use App\Modules\Ledger\Contracts\SourceJournals;
@@ -33,6 +32,7 @@ use Tests\Support\FeeRace;
 use Tests\Support\LedgerChart;
 use Tests\Support\LockOrder;
 use Tests\Support\Money\ChecksBooksAfterEach;
+use Tests\Support\Periods;
 use Tests\Support\RaceHolder;
 
 /*
@@ -137,7 +137,7 @@ it('refuses what it cannot charge', function (): void {
         ->and(FeeCharge::query()->where('source', ChargeSource::AdHoc)->count())->toBe(0);
 
     // Today's month closed: the books refuse it, and nothing is written.
-    app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole());
+    Periods::close(FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole());
     expect(refusedWith($add($pema->student_id, $pema->id, $mis)))->toBe('entry_date|ledger.period_closed')
         ->and(FeeCharge::query()->where('source', ChargeSource::AdHoc)->count())->toBe(0);
 });

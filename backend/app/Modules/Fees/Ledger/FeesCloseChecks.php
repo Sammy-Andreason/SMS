@@ -4,20 +4,37 @@ declare(strict_types=1);
 
 namespace App\Modules\Fees\Ledger;
 
+use App\Modules\Fees\AdjustmentRequestStatus;
+use App\Modules\Fees\ConcessionStatus;
 use App\Modules\Fees\Jobs\GenerateDuesJob;
+use App\Modules\Fees\Models\FeeAdjustmentRequest;
+use App\Modules\Fees\Models\FeeConcession;
+use App\Modules\Fees\Models\FeeRefund;
 use App\Modules\Fees\Queries\DuesContext;
 use App\Modules\Fees\Queries\DuesInputs;
 use App\Modules\Fees\Queries\DuesScope;
+use App\Modules\Fees\Queries\NeedsAttention;
+use App\Modules\Fees\RefundStatus;
 use App\Modules\Ledger\Contracts\CloseCheckResult;
 use App\Modules\Ledger\Contracts\CloseChecks;
+use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 
 /**
- * Fees' item of a month's close checklist (tagged `ledger.close_checks`, design 3.12, 3.15): "nothing is waiting to
- * be generated as of the month's last day". It blocks the close: a charge generated after the close is dated the
- * day it is made (design 3.7, D27), in a later month, and the month's income would be short of what fell due in it.
+ * Fees' items of a month's close checklist (tagged `ledger.close_checks`, design 3.12, 3.15; plan G4), asked only while
+ * Fees is on:
+ * - `fees.approvals_waiting` (a warning): no concession, request to cancel or write off a charge, or refund dated in
+ *   the month (submitted that day, in the school's time) is still waiting for a decision. Each posts when decided, on
+ *   that day, so the month may be short of it. Counted whoever asks: not FeeApprovals (the current user's own queue).
+ * - `fees.away_waiting` (blocks; Phase L ruling): no returned student's months away are waiting to be settled
+ *   (NeedsAttention::away()) for a student who left on or before the month's last day. Until settled their months away
+ *   stay charged (a re-issue after a second leaving charges the gap again), so the income from the month they left on
+ *   is overstated; months before they left are not held.
+ * - `fees.dues_generated`: "nothing is waiting to be generated as of the month's last day". It blocks the close: a
+ *   charge generated after the close is dated the day it is made (design 3.7, D27), in a later month, and the month's income would be short of what fell due in it.
  * Read-only, over the enrolments the nightly job looks at as of that day (Queries\DuesScope), a chunk at a time with
  * one run's DuesContext (the defaults for an enrolment with no fee enrolment yet). Asked before the month's last
  * day, it still blocks for charges that fall due later in the month, and says how many cannot be generated yet.
@@ -26,11 +43,44 @@ final readonly class FeesCloseChecks implements CloseChecks
 {
     public const string NAME = 'fees.dues_generated';
 
+    public const string APPROVALS_WAITING = 'fees.approvals_waiting';
+
+    public const string AWAY_WAITING = 'fees.away_waiting';
+
     private const int CHUNK = 200;
 
-    public function __construct(private SchoolClock $clock) {}
+    public function __construct(private SchoolClock $clock, private CurrentSchool $school) {}
 
     public function forMonth(CarbonImmutable $month): array
+    {
+        return [$this->duesGenerated($month), $this->approvalsWaiting($month), $this->awayWaiting($month)];
+    }
+
+    private function approvalsWaiting(CarbonImmutable $month): CloseCheckResult
+    {
+        $zone = $this->school->require()->timezone;
+        $from = CarbonImmutable::parse($month->startOfMonth()->toDateString(), $zone)->utc();
+        $to = $from->setTimezone($zone)->addMonth()->utc();
+        $dated = fn (Builder $query): Builder => $query->where('submitted_at', '>=', $from)->where('submitted_at', '<', $to);
+        $waiting = $dated(FeeConcession::query()->where('status', ConcessionStatus::Submitted))->count()
+            + $dated(FeeAdjustmentRequest::query()->where('status', AdjustmentRequestStatus::Submitted))->count()
+            + $dated(FeeRefund::query()->where('status', RefundStatus::Submitted))->count();
+
+        return new CloseCheckResult(self::APPROVALS_WAITING, $waiting === 0, false, $waiting === 0 ? null : trans_choice('fees.close.approvals_waiting', $waiting, ['count' => $waiting]));
+    }
+
+    private function awayWaiting(CarbonImmutable $month): CloseCheckResult
+    {
+        $lastDay = $month->endOfMonth()->toDateString();
+        $waiting = 0;
+        foreach (NeedsAttention::away() as $gaps) {
+            $waiting += array_any($gaps, fn (array $gap): bool => $gap['left']->toDateString() <= $lastDay) ? 1 : 0;
+        }
+
+        return new CloseCheckResult(self::AWAY_WAITING, $waiting === 0, true, $waiting === 0 ? null : trans_choice('fees.close.away_waiting', $waiting, ['count' => $waiting]));
+    }
+
+    private function duesGenerated(CarbonImmutable $month): CloseCheckResult
     {
         $lastDay = CarbonImmutable::parse($month->endOfMonth()->toDateString());
         $today = CarbonImmutable::parse($this->clock->today()->toDateString());
@@ -49,7 +99,7 @@ final readonly class FeesCloseChecks implements CloseChecks
         // Asked before the month's last day, some may fall due later in it and cannot be generated yet (re-review N3).
         $later = $today->lessThan($lastDay) ? $waiting - $now : 0;
 
-        return [new CloseCheckResult(
+        return new CloseCheckResult(
             self::NAME,
             $waiting === 0,
             true,
@@ -58,6 +108,6 @@ final readonly class FeesCloseChecks implements CloseChecks
                 $later > 0 => trans_choice('fees.close.dues_waiting_later', $waiting, ['count' => $waiting, 'later' => $later]),
                 default => trans_choice('fees.close.dues_waiting', $waiting, ['count' => $waiting]),
             },
-        )];
+        );
     }
 }
