@@ -7,6 +7,7 @@ namespace App\Modules\Ledger\Reports;
 use App\Modules\Ledger\Documents\MonthEndPack;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\PeriodStatus;
+use App\Modules\Ledger\Support\LedgerText;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Reporting\Contracts\RendersOwnPdf;
 use App\Platform\Tenancy\SchoolClock;
@@ -26,7 +27,7 @@ final class MonthEndPackReport extends LedgerReport implements RendersOwnPdf
 
     public function period(array $params): string
     {
-        return MonthEndPack::monthText(self::month($params));
+        return LedgerText::month(self::month($params)->starts_on);
     }
 
     public function columns(): array

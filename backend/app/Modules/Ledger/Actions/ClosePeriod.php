@@ -11,6 +11,7 @@ use App\Modules\Ledger\PeriodAction;
 use App\Modules\Ledger\Queries\PeriodQueries;
 use App\Modules\Ledger\Support\CloseChecklist;
 use App\Modules\Ledger\Support\LedgerCloseChecks;
+use App\Modules\Ledger\Support\LedgerText;
 use App\Modules\Ledger\Support\PeriodTransition;
 use App\Platform\Audit\AuditReason;
 use App\Platform\Authorization\AccessContext;
@@ -66,9 +67,9 @@ final readonly class ClosePeriod
      */
     private function assertMayClose(FiscalPeriod $period, ?string $from): void
     {
-        $month = $period->starts_on->translatedFormat('F Y');
+        $month = LedgerText::month($period->starts_on);
         if ($from !== null && $period->starts_on->toDateString() < $from) {
-            throw new FieldError('form', 'ledger.close.before_books', ['month' => $month, 'first' => CarbonImmutable::parse($from)->translatedFormat('F Y')]);
+            throw new FieldError('form', 'ledger.close.before_books', ['month' => $month, 'first' => LedgerText::month(CarbonImmutable::parse($from))]);
         }
         if ($period->ends_on->toDateString() >= $this->clock->today()->toDateString()) {
             throw new FieldError('form', 'ledger.close.not_ended', ['month' => $month, 'day' => ReportDates::dayText(self::firstDayToClose($period))]);

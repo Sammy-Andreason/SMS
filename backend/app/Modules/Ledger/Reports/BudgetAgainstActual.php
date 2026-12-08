@@ -10,6 +10,7 @@ use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\Models\FiscalYear;
 use App\Modules\Ledger\Queries\BudgetReads;
 use App\Modules\Ledger\Queries\StatementReads;
+use App\Modules\Ledger\Support\LedgerText;
 use App\Platform\Money\Money;
 use App\Platform\Tenancy\SchoolClock;
 use App\Platform\Ui\Table\Column;
@@ -44,7 +45,7 @@ final class BudgetAgainstActual extends LedgerReport
         $month = self::monthOf($params, $year);
 
         return (string) __('ledger.budget.against_period', [
-            'month' => $month === null ? '' : $month->starts_on->format('F Y'),
+            'month' => $month === null ? '' : LedgerText::month($month->starts_on),
             'year' => $year->name,
             'budget' => BudgetReads::approved($year)->name ?? __('ledger.budget.none_approved'),
         ]);

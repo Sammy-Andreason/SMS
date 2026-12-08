@@ -10,6 +10,7 @@ use App\Platform\Money\Money;
 use App\Platform\Ui\PartyLabels;
 use App\Platform\Ui\Table\Column;
 use Carbon\CarbonImmutable;
+use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\Lang;
 
 /** How the ledger's screens and reports put a journal's facts into words. */
@@ -32,6 +33,12 @@ final class LedgerText
     public static function balance(Money $balance): string
     {
         return $balance->chhetrum < 0 ? '('.Money::zero()->minusAllowingNegative($balance)->format().')' : $balance->format();
+    }
+
+    /** A month as the close, the pack and the reports name it: March 2026. */
+    public static function month(CarbonInterface $day): string
+    {
+        return $day->translatedFormat('F Y');
     }
 
     /** A day as every list shows it: 3 Dec 2026. */

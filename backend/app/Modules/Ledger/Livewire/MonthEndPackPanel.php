@@ -8,6 +8,7 @@ use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\PeriodStatus;
 use App\Modules\Ledger\Reports\LedgerReport;
 use App\Modules\Ledger\Reports\MonthEndPackReport;
+use App\Modules\Ledger\Support\LedgerText;
 use App\Platform\Files\FileStore;
 use App\Platform\Reporting\Actions\ExportReport;
 use App\Platform\Reporting\Models\ReportRun;
@@ -83,7 +84,7 @@ class MonthEndPackPanel extends Component
         $this->requirePermission(LedgerReport::PERMISSION);
         $months = [];
         foreach (FiscalPeriod::query()->where('status', PeriodStatus::Closed)->orderByDesc('starts_on')->get() as $month) {
-            $months[$month->id] = $month->starts_on->translatedFormat('F Y');
+            $months[$month->id] = LedgerText::month($month->starts_on);
         }
 
         return view('ledger::livewire.month-end-pack-panel', ['months' => $months, 'status' => $this->packRun()?->status->value]);

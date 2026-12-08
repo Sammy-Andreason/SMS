@@ -16,6 +16,7 @@ use App\Modules\Ledger\Queries\PeriodQueries;
 use App\Modules\Ledger\Reports\LedgerReport;
 use App\Modules\Ledger\Support\CloseChecklist;
 use App\Modules\Ledger\Support\LedgerCloseChecks;
+use App\Modules\Ledger\Support\LedgerText;
 use App\Platform\Http\FieldError;
 use App\Platform\Identity\Models\User;
 use App\Platform\Reporting\ReportDates;
@@ -214,6 +215,6 @@ class Periods extends Component
 
     private static function month(?FiscalPeriod $period): string
     {
-        return $period?->starts_on->translatedFormat('F Y') ?? '';
+        return $period === null ? '' : LedgerText::month($period->starts_on);
     }
 }

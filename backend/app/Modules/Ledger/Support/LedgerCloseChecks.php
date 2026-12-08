@@ -97,7 +97,7 @@ final readonly class LedgerCloseChecks
             ->when($from !== null, fn ($query) => $query->where('starts_on', '>=', $from))
             ->orderBy('starts_on')->first();
 
-        return new CloseCheckResult(self::EARLIER_CLOSED, $open === null, true, $open === null ? null : (string) __('ledger.close.earlier_open', ['month' => $open->starts_on->translatedFormat('F Y')]));
+        return new CloseCheckResult(self::EARLIER_CLOSED, $open === null, true, $open === null ? null : (string) __('ledger.close.earlier_open', ['month' => LedgerText::month($open->starts_on)]));
     }
 
     private function cashCounted(FiscalPeriod $period): CloseCheckResult

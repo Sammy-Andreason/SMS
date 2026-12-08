@@ -11,6 +11,7 @@ use App\Modules\Ledger\Reports\BalanceSheet;
 use App\Modules\Ledger\Reports\CashFlowStatement;
 use App\Modules\Ledger\Reports\IncomeAndExpenditure;
 use App\Modules\Ledger\Reports\TrialBalance;
+use App\Modules\Ledger\Support\LedgerText;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Reporting\PdfRenderer;
 use App\Platform\Reporting\ReportOutput;
@@ -114,16 +115,10 @@ final readonly class MonthEndPack
     {
         return $this->pdf->render(self::VIEW, [
             'title' => (string) __('ledger.pack.title'),
-            'period' => self::monthText($month),
+            'period' => LedgerText::month($month->starts_on),
             'printedBy' => $printedBy,
             'sections' => $this->sections($month, $access),
         ]);
-    }
-
-    /** "March 2026". */
-    public static function monthText(FiscalPeriod $month): string
-    {
-        return $month->starts_on->translatedFormat('F Y');
     }
 
     /** Whether the module that registers $key (its first part, ReportRegistry's rule) is on in the school. */

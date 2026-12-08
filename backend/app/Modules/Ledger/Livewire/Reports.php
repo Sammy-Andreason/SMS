@@ -8,6 +8,7 @@ use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\Models\FiscalYear;
 use App\Modules\Ledger\Reports\IncomeAndExpenditure;
 use App\Modules\Ledger\Reports\LedgerReport;
+use App\Modules\Ledger\Support\LedgerText;
 use App\Platform\Reporting\Contracts\Report;
 use App\Platform\Reporting\ReportOutput;
 use App\Platform\Reporting\ReportRegistry;
@@ -118,7 +119,7 @@ class Reports extends Component
             // A financial year and its months, for budget against actual (plan G3).
             'years' => in_array('year', LedgerReport::PARAMS[$this->report] ?? [], true) ? FiscalYear::query()->orderBy('starts_on')->pluck('name', 'id')->all() : [],
             'months' => in_array('month', LedgerReport::PARAMS[$this->report] ?? [], true) && Str::isUuid($this->year)
-                ? FiscalPeriod::query()->where('fiscal_year_id', $this->year)->orderBy('starts_on')->get()->mapWithKeys(fn (FiscalPeriod $period): array => [$period->starts_on->format('Y-m') => $period->starts_on->format('F Y')])->all()
+                ? FiscalPeriod::query()->where('fiscal_year_id', $this->year)->orderBy('starts_on')->get()->mapWithKeys(fn (FiscalPeriod $period): array => [$period->starts_on->format('Y-m') => LedgerText::month($period->starts_on)])->all()
                 : [],
             'period' => $chosen?->period($params),
             'columns' => $chosen?->columns() ?? [],
