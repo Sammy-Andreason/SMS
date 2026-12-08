@@ -77,16 +77,21 @@ it('shows the months, the next month\'s checklist, and closes it for the account
     // A draft waiting in January: the line says it blocks, and Close is refused in words.
     $draft = ManualJournals::stationery('2027-01-20');
     $screen->call('$refresh')->assertSee(__('ledger.periods.blocks'));
-    $screen->call('close')->assertHasErrors('formError');
+    $screen->call('close', FiscalPeriod::query()->where('starts_on', '2027-01-01')->sole()->id)->assertHasErrors('formError');
     $screen->assertSee(__('ledger.close.check.'.LedgerCloseChecks::NO_DRAFTS));
     expect(FiscalPeriod::query()->where('starts_on', '2027-01-01')->sole()->status)->toBe(PeriodStatus::Open);
 
     app(DiscardJournalDraft::class)->handle($draft, 'Not needed now');
-    $screen->call('close')->assertHasNoErrors();
+    $screen->call('close', FiscalPeriod::query()->where('starts_on', '2027-01-01')->sole()->id)->assertHasNoErrors();
     $screen->assertSee(__('ledger.periods.closed_by', ['who' => 'Sonam Wangmo', 'when' => '10 Mar 2027']))
         ->assertSee(__('ledger.periods.next', ['month' => 'February 2027']))
         ->assertSee(__('ledger.periods.event.closed'));
     expect(FiscalPeriod::query()->where('starts_on', '2027-01-01')->sole()->status)->toBe(PeriodStatus::Closed);
+
+    // A Close for the month the screen showed, sent after that month was closed: refused, the next month left open
+    // (the reasons typed were for the month shown).
+    $screen->call('close', FiscalPeriod::query()->where('starts_on', '2027-01-01')->sole()->id)->assertHasErrors(['formError' => __('ledger.periods.moved_on')]);
+    expect(FiscalPeriod::query()->where('starts_on', '2027-02-01')->sole()->status)->toBe(PeriodStatus::Open);
 
     // The nav shows it to whoever may see the books, with the ledger on.
     inSchool($school, fn () => SchoolModule::query()->create(['module_key' => 'ledger', 'enabled_at' => now()]));
@@ -103,11 +108,11 @@ it('a warning on the screen takes a reason, kept with the close', function (): v
     $field = Periods::reasonField(LedgerCloseChecks::CASH_COUNTED);
     $screen = Livewire::test(Periods::class);
     $screen->assertSee(__('ledger.periods.warning'))
-        ->call('close')->assertHasErrors('formError');
+        ->call('close', FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole()->id)->assertHasErrors('formError');
 
     $screen->set("reasons.{$field}", 'Counted Nu. 12,000 on 30 Nov by Sonam')
         ->set('reasons.'.Periods::reasonField('banking.reconciled'), 'The statement comes in December')
-        ->call('close')->assertHasNoErrors();
+        ->call('close', FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole()->id)->assertHasNoErrors();
 
     expect(LedgerPeriodEvent::query()->sole()->overrides)->toEqual([
         LedgerCloseChecks::CASH_COUNTED => 'Counted Nu. 12,000 on 30 Nov by Sonam',
@@ -118,10 +123,10 @@ it('a warning on the screen takes a reason, kept with the close', function (): v
 
 it('the principal reopens the latest closed month with a reason; no one else may', function (): void {
     [$school, , $principal, $admin] = periodsScreen();
-    Livewire::test(Periods::class)->call('close');
-    Livewire::test(Periods::class)->call('close');
     $january = FiscalPeriod::query()->where('starts_on', '2027-01-01')->sole();
     $february = FiscalPeriod::query()->where('starts_on', '2027-02-01')->sole();
+    Livewire::test(Periods::class)->call('close', $january->id);
+    Livewire::test(Periods::class)->call('close', $february->id);
 
     // The accountant may not reopen.
     Livewire::test(Periods::class)->assertDontSee(__('ledger.periods.reopen'))->call('askReopen', $february->id)->assertForbidden();
@@ -141,6 +146,6 @@ it('the principal reopens the latest closed month with a reason; no one else may
     // The school admin sees the books, closes and reopens nothing.
     ActsInSchool::signedIn($school, $admin);
     Livewire::test(Periods::class)->assertDontSee(__('ledger.periods.reopen'))->assertDontSee(__('ledger.periods.close'))
-        ->call('close')->assertForbidden();
+        ->call('close', $february->id)->assertForbidden();
     Livewire::test(Periods::class)->call('askReopen', $january->id)->assertForbidden();
 });

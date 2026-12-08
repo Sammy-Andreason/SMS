@@ -15,6 +15,7 @@ use App\Modules\Ledger\PeriodStatus;
 use App\Modules\Ledger\Queries\PeriodQueries;
 use App\Modules\Ledger\Support\CloseChecklist;
 use App\Modules\Ledger\Support\LedgerCloseChecks;
+use App\Platform\Http\FieldError;
 use App\Platform\Identity\Models\User;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Ui\Forms\AsksToConfirm;
@@ -57,20 +58,20 @@ class Periods extends Component
         return str_replace('.', '__', $name);
     }
 
-    /** Closes the next month, with the reasons typed for its warnings. */
-    public function close(): void
+    /**
+     * Closes the month the screen showed ($periodId), with the reasons typed for its warnings; refused in words when it
+     * is no longer the next to close (closed or reopened meanwhile: the reasons were typed for it).
+     */
+    public function close(string $periodId): void
     {
         $this->requirePermission(ClosePeriod::PERMISSION);
         $next = $this->nextToClose();
-        if ($next === null) {
-            return;
-        }
 
         $overrides = [];
         foreach ($this->reasons as $field => $reason) {
             $overrides[str_replace('__', '.', $field)] = $reason;
         }
-        if ($this->attempt(fn () => app(ClosePeriod::class)->handle($next, $overrides))) {
+        if ($this->attempt(fn () => app(ClosePeriod::class)->handle($next?->id === $periodId ? $next : throw new FieldError('form', 'ledger.periods.moved_on'), $overrides))) {
             $this->reasons = [];
             $this->showSaved(__('ledger.periods.closed_done', ['month' => self::month($next)]));
         }
@@ -128,6 +129,7 @@ class Periods extends Component
                 ])->all(),
             ])->all(),
             'next' => $next === null ? null : self::month($next),
+            'nextId' => $next?->id,
             'checks' => $next === null ? [] : array_map(fn (CloseCheckResult $result): array => [
                 'name' => $result->name,
                 'field' => self::reasonField($result->name),

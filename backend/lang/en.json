@@ -943,6 +943,7 @@
     "ledger.periods.reopen_confirm": "Reopen :month?",
     "ledger.periods.reopen_warning": "Entries can be posted into it again until it is closed again.",
     "ledger.periods.closed_done": ":month is closed.",
+    "ledger.periods.moved_on": "The month shown was closed or reopened meanwhile. Check the next month's list and close again.",
     "ledger.periods.reopened_done": ":month is open again.",
     "ledger.periods.closed_by": "Closed by :who on :when",
     "ledger.periods.year": "Financial year :year",

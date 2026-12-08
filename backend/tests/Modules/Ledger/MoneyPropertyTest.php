@@ -100,6 +100,8 @@ const MONEY_REQUIRED_COUNTS = [
     'transfers out of petty cash' => 'transfer out of petty cash',
     'bank charges' => 'bank charge',
     'bank interest' => 'bank interest',
+    // The opening check settled before the switch-over month was closed (G4).
+    'openings settled at the close' => 'opening settled at the close',
 ];
 
 /**
@@ -144,9 +146,10 @@ function moneySeeds(): array
     // between them do every operation and count (a bill payment void reversed on today is the rarest: 1 seed of the 60).
     // G4 closes and reopens through the checklist, in order (the next month mostly, the latest closed to reopen), and
     // settles the opening check before the switch-over month is closed; ordered closes move every seed from the first
-    // close on (1, 3, 22, 37 and 44 no longer reach a bill payment posted on today). Seeds 1 to 160 at 160 steps, each
-    // its own test, all pass; no four of them do every operation and count (a bill payment void reversed on today: 1
-    // seed of the 160, 159; a bill payment posted on today: 2), and 18, 37, 53, 141 and 159 do.
+    // close on (1, 3, 22, 37 and 44 now miss a split instalment, a petty cash voucher posted on today, and a petty cash
+    // void and a bill payment void reversed on today). Seeds 1 to 160 at 160 steps, each its own test, all pass; no four
+    // of them do every operation and count (a bill payment void reversed on today: 1 seed of the 160, 159; a bill
+    // payment posted on today: 2), and 18, 37, 53, 141 and 159 do (an opening settled at the close too).
     return ['seed 18' => [18, 160], 'seed 37' => [37, 160], 'seed 53' => [53, 160], 'seed 141' => [141, 160], 'seed 159' => [159, 160]];
 }
 

@@ -43,7 +43,7 @@
             </ul>
             @if ($mayClose)
                 <div>
-                    <button type="button" class="ui-btn ui-btn-primary" wire:click="close">{{ __('ledger.periods.close') }}</button>
+                    <button type="button" class="ui-btn ui-btn-primary" wire:click="close('{{ $nextId }}')">{{ __('ledger.periods.close') }}</button>
                 </div>
             @endif
         @endif
