@@ -172,6 +172,23 @@ it('only payables.supplier.manage keeps suppliers', function (): void {
     }
 });
 
+it('archiving and restoring a supplier each check payables.supplier.manage themselves (final review M-4)', function (): void {
+    [$school, $accountant] = payablesBooks();
+    $druk = supplier();
+    $mason = supplier(['name' => 'Mason Traders']);
+    app(ArchiveSupplier::class)->handle($mason);
+
+    foreach ([Role::Principal, Role::SchoolAdmin, Role::Facilitator] as $role) {
+        ActsInSchool::signedIn($school, ActsInSchool::userWithRole($school, $role));
+        expect(fn () => app(ArchiveSupplier::class)->handle($druk))->toThrow(AuthorizationException::class)
+            ->and(fn () => app(RestoreSupplier::class)->handle($mason))->toThrow(AuthorizationException::class);
+    }
+
+    ActsInSchool::signedIn($school, $accountant);
+    expect($druk->fresh()?->archived_at)->toBeNull()
+        ->and($mason->fresh()?->archived_at)->not->toBeNull();
+});
+
 it('keeps an account a supplier names from being archived', function (): void {
     payablesBooks();
     $druk = supplier(['default_expense_account_id' => LedgerChart::account('5120')->id]);
