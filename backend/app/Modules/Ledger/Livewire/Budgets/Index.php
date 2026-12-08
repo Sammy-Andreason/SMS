@@ -49,7 +49,7 @@ class Index extends Component
                 ->link(fn (Budget $row): string => route('ledger.budgets.edit', ['school' => $school, 'budget' => $row])),
             Column::make('total_amount', 'ledger.budget.total')->format(fn (Budget $row): string => $row->total_amount->format()),
             Column::make('status', 'ledger.budget.status')
-                ->format(fn (Budget $row): string => (string) __($row->superseded_at !== null ? 'ledger.budget.status.superseded' : 'ledger.budget.status.'.$row->status->value))
+                ->format(fn (Budget $row): string => (string) __('ledger.budget.status.'.$row->displayStatus()))
                 ->badge(fn (Budget $row): string => match (true) {
                     $row->inForce() => 'good',
                     $row->status === BudgetStatus::Draft, $row->status === BudgetStatus::Submitted => 'warn',

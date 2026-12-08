@@ -140,8 +140,8 @@ class Form extends Component
         return view('ledger::livewire.budgets.form', [
             'title' => $title,
             'budget' => $budget,
-            'status' => $budget === null ? null : ($budget->superseded_at !== null ? 'superseded' : $status->value),
-            'statusLabel' => $budget === null ? null : (string) __($budget->superseded_at !== null ? 'ledger.budget.status.superseded' : 'ledger.budget.status.'.$status->value),
+            'status' => $budget?->displayStatus(),
+            'statusLabel' => $budget === null ? null : (string) __('ledger.budget.status.'.$budget->displayStatus()),
             'editable' => $status->isEditable(),
             'offerCopy' => $budget !== null && $status->isCopyable(),
             'years' => FiscalYear::query()->orderBy('starts_on')->pluck('name', 'id')->all(),
