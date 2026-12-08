@@ -21,6 +21,9 @@ use App\Platform\Ui\Table\Column;
  * what it settles, the tax deducted and the amount paid, in figures and words; and who recorded it, also named as who
  * printed it, so a copy the retry job renders reads the same. A voided payment's copy (rendered on demand from the
  * payment's page, never stored) carries the void line and VOID across the page; the payment's page shows contents().
+ * The supplier's name, tax number and bank ending are read from the supplier as it is now (Phase E review m9): the
+ * stored original is rendered right after the payment commits, but a copy the retry job renders after a supplier edit,
+ * and every VOID copy, shows the details as edited.
  */
 final readonly class VoucherPdf
 {

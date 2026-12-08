@@ -45,7 +45,8 @@ trait LocksBills
     /**
      * The suppliers $supplierIds FOR UPDATE in id order (lock order step 2: all payables work for one supplier is
      * serialised), then $bill FOR UPDATE with its lines and supplier (step 3). Its supplier is among those locked, or
-     * locked after when a draft was moved to another supplier meanwhile (a draft's work only).
+     * locked after when a draft was moved to another supplier meanwhile (a draft's work only). That one lock out of
+     * order is accepted (Phase E review m8): it is a draft's, and Postgres breaks a deadlock with an error, never a hang.
      *
      * @param  list<string>  $supplierIds  others to lock with the bill's own (a draft moved to another supplier)
      */
