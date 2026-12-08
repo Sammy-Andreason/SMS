@@ -19,7 +19,8 @@ use WeakMap;
  *
  * A budget asked for in another status (wave A re-review m2) is made as the Actions make it: inserted as a draft, given
  * its line while it still takes lines (budget_lines_draft refuses a line on any other status), then moved to the status
- * and decision fields it was asked for (the caller gives those the status needs, such as the submitter).
+ * and decision fields it was asked for (the caller gives those the status needs, such as the submitter). Only create()
+ * moves it on: make(), or create() with withoutAfterCreating(), gives such a budget back as a draft.
  *
  * @extends Factory<Budget>
  */
