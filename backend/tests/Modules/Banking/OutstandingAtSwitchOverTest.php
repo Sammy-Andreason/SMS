@@ -4,12 +4,15 @@ declare(strict_types=1);
 
 use App\Modules\Banking\Actions\CompleteReconciliation;
 use App\Modules\Banking\Actions\MatchByHand;
+use App\Modules\Banking\Actions\SetLineAside;
+use App\Modules\Banking\Actions\VoidMatch;
 use App\Modules\Banking\Livewire\Reconcile\Account;
 use App\Modules\Banking\MatchMethod;
 use App\Modules\Banking\Models\BankMatch;
 use App\Modules\Banking\Models\BankStatement;
 use App\Modules\Banking\Models\BankStatementLine;
 use App\Modules\Banking\Queries\MatchReads;
+use App\Modules\Banking\Queries\ReconciliationReads;
 use App\Modules\Banking\Support\StatementPeriod;
 use App\Modules\Ledger\Actions\PostOpeningJournal;
 use App\Modules\Ledger\Actions\RecordOutstandingItems;
@@ -128,6 +131,27 @@ it('carries an item not yet presented as uncleared, and the month completes with
         ->and($done->uncleared_out_amount->equals(Money::ngultrum(5_000)))->toBeTrue()
         ->and($done->statement_balance_amount->equals(Money::ngultrum(105_000)))->toBeTrue()
         ->and($done->difference_amount->isZero())->toBeTrue();
+});
+
+it('leaves an outstanding cheque uncleared, and the difference standing, when the line that presents it is set aside (A+B re-review m7)', function (): void {
+    $list = oasOpen();
+    [, $cheque] = oasNovember();
+    $chequeItem = OutstandingItem::query()->where('outstanding_list_id', $list->id)->where('direction', OutstandingDirection::Out->value)->sole();
+    $chequeLine = BankMatches::ledgerLine($chequeItem->id, 'posted');
+
+    // The matcher took the cheque; undone and the line set aside, the cheque is outstanding again.
+    app(VoidMatch::class)->handle(BankMatch::query()->where('bank_statement_line_id', $cheque->id)->whereNull('voided_at')->sole(), 'Checking it');
+    app(SetLineAside::class)->handle($cheque, 'Not ours');
+    $reads = app(ReconciliationReads::class);
+    $bank = BankStatements::bank();
+    $day = CarbonImmutable::parse('2026-11-30');
+    $uncleared = array_map(fn (array $item): string => $item['line']->id, $reads->items($bank, $day)['uncleared']);
+    $figures = $reads->figures($bank, $day, Money::ngultrum(100_000));
+
+    // The statement still holds the cheque's 5,000, so the difference is the cheque's.
+    expect($uncleared)->toContain($chequeLine->id)
+        ->and($figures['uncleared_out']->equals(Money::ngultrum(5_000)))->toBeTrue()
+        ->and($figures['difference']->equals(Money::ngultrum(5_000)))->toBeTrue();
 });
 
 it('takes a list voided before any match and recorded again: only the new items are outstanding, and the month completes', function (): void {

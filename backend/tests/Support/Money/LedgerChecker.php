@@ -142,13 +142,25 @@ final class LedgerChecker
             $bank = 0;
             $equity = 0;
             foreach ($sources as [$type, $id]) {
-                $journals = DB::select('select j.source_event, j.entry_date::text as entry_date, sum(case when l.account_id = ? then l.debit_amount - l.credit_amount else 0 end)::bigint as bank,
+                $journals = DB::select('select j.source_event, j.kind, j.entry_date::text as entry_date, sum(case when l.account_id = ? then l.debit_amount - l.credit_amount else 0 end)::bigint as bank,
                     sum(case when l.account_id <> ? then l.debit_amount - l.credit_amount else 0 end)::bigint as other
-                    from journals j join journal_lines l on l.journal_id = j.id where j.source_type = ? and j.source_id = ? group by j.id, j.source_event, j.entry_date', [$list->account_id, $list->account_id, $type, $id]);
+                    from journals j join journal_lines l on l.journal_id = j.id where j.source_type = ? and j.source_id = ? group by j.id, j.source_event, j.kind, j.entry_date', [$list->account_id, $list->account_id, $type, $id]);
                 $events = [];
                 foreach ($journals as $journal) {
-                    /** @var object{source_event: string, entry_date: string, bank: int, other: int} $journal */
+                    /** @var object{source_event: string, kind: string, entry_date: string, bank: int, other: int} $journal */
                     $events[] = $journal->source_event;
+                    if ($journal->source_event === 'posted') {
+                        // Each item a normal journal with its bank line on its own side; the net back an opening one
+                        // (Phase F waves A+B re-review m2: a net back posted as normal would be an uncleared entry).
+                        $item = $type === OutstandingItem::SOURCE_TYPE ? $list->items->firstWhere('id', $id) : null;
+                        $kind = $item === null ? 'opening' : 'normal';
+                        if ($journal->kind !== $kind) {
+                            $problems[] = "Outstanding list {$list->id}'s {$type} {$id} journal is of kind {$journal->kind}, not {$kind}.";
+                        }
+                        if ($item !== null && ($journal->bank > 0) !== ($item->direction === OutstandingDirection::In)) {
+                            $problems[] = "Outstanding item {$id}'s bank line is not on its own side.";
+                        }
+                    }
                     $bank += $journal->bank;
                     $equity += $journal->other;
                     if ($journal->entry_date !== $switchOver) {
