@@ -133,3 +133,18 @@ it('adds lines worked out by the report at the end of their type, always shown a
     ])
         ->and(StatementRows::grouped($accounts, []))->toBe([]);
 });
+
+it('gives every row its amounts as a list, even when the columns come by name', function (): void {
+    $accounts = [srAccount('5100', 'Teaching and learning', AccountType::Expense), srAccount('5110', 'Books and learning materials', AccountType::Expense, '5100')];
+    // A spread of named columns arrives keyed by name (PHP collects named arguments under their names).
+    $rows = StatementRows::grouped($accounts, ...['actual' => ['id-5110' => Money::ngultrum(70)], 'budget' => ['id-5110' => Money::ngultrum(100)]]);
+
+    expect(array_map(fn (array $row): array => array_keys($row['amounts']), $rows))->toBe(array_fill(0, 5, [0, 1]))
+        ->and(srText($rows))->toBe([
+            ['heading', null, __('ledger.statement.heading.expense'), [null, null]],
+            ['heading', '5100', 'Teaching and learning', [null, null]],
+            ['line', '5110', 'Books and learning materials', ['70', '100']],
+            ['total', null, __('ledger.statement.group_total', ['name' => 'Teaching and learning']), ['70', '100']],
+            ['total', null, __('ledger.statement.total.expense'), ['70', '100']],
+        ]);
+});

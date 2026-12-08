@@ -44,9 +44,10 @@ final class StatementRows
      */
     public static function withLines(array $accounts, array $lines, array ...$columns): array
     {
-        // Equivalent mutants marked in this method: the columns come as a list, the filtered accounts are only looped
-        // over, and a translated key is always text.
-        $columns = array_values($columns); // @pest-mutate-ignore: UnwrapArrayValues
+        // A spread of named columns arrives keyed by name; each row's amounts are a list, in the columns' order.
+        // Equivalent mutants marked in this method: the filtered accounts are only looped over, and a translated key
+        // is always text.
+        $columns = array_values($columns);
         usort($accounts, fn (array $a, array $b): int => strcmp($a['code'], $b['code']));
 
         $rows = [];
