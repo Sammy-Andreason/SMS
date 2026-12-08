@@ -51,7 +51,15 @@ class MoneySettings extends Component
     public function mount(): void
     {
         $this->requirePermission(PermissionRegistry::SETTINGS_MONEY);
+        $this->load();
+    }
 
+    /**
+     * Every field from the values in force, and $loaded from the same: on mount, and after a save, so the form then
+     * shows another holder's change made while it was open (Phase E review, end of plan).
+     */
+    private function load(): void
+    {
         $settings = app(Settings::class);
         foreach ($this->definitions() as $definition) {
             $this->loaded[self::field($definition->key)] = $settings->get($definition->key);
@@ -71,7 +79,7 @@ class MoneySettings extends Component
         $definitions = $this->definitions();
         $fields = [];
         foreach ($definitions as $definition) {
-            // A setting's refusal (SaveSetting) names its key; a money field's own (moneyOrNull) names the field.
+            // A setting's refusal (SaveSetting) names its key; a money field's own (money()) names the field.
             $field = 'values.'.self::field($definition->key);
             $fields[$definition->key] = $field;
             $fields[$field] = $field;
@@ -94,9 +102,7 @@ class MoneySettings extends Component
         }, fields: $fields);
 
         if ($saved) {
-            foreach ($changed as $key => $value) {
-                $this->loaded[self::field($key)] = $value;
-            }
+            $this->load();
             $this->showSaved(__('settings.money.saved'));
         }
     }
@@ -164,7 +170,7 @@ class MoneySettings extends Component
 
         return match ($definition->type) {
             SettingType::Bool => $value === true,
-            SettingType::Money => $this->moneyOrNull('values.'.self::field($definition->key))?->chhetrum,
+            SettingType::Money => $this->money('values.'.self::field($definition->key))->chhetrum,
             SettingType::Int => is_string($value) && preg_match('/^\d{1,9}$/', trim($value)) === 1 ? (int) trim($value) : $value,
             default => is_string($value) ? trim($value) : $value,
         };

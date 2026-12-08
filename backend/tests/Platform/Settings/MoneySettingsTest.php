@@ -147,6 +147,26 @@ it('a form opened before another holder saved does not undo their change (E1 rev
 
     // The values it loaded are the server's own: the browser cannot rewrite them.
     expect(fn () => $principalsForm->set('loaded.payables_bill_approval_limit', 1))->toThrow(CannotUpdateLockedPropertyException::class);
+
+    // Once saved, the form shows what is in force now, the school admin's limit too, and a second save keeps it.
+    $principalsForm->assertSet('values.payables_bill_approval_limit', Money::ngultrum(20_000)->formatShort())
+        ->assertSet('loaded.payables_bill_approval_limit', Money::ngultrum(20_000)->chhetrum)
+        ->set('values.payables_petty_cash_float', '13,000')->call('save')->assertHasNoErrors();
+    expect(app(Settings::class)->fresh('payables.bill.approval_limit')->money('payables.bill.approval_limit')->equals(Money::ngultrum(20_000)))->toBeTrue();
+});
+
+it('a money field left blank says an amount is needed (Phase E review, end of plan)', function (): void {
+    [$a] = twoSchools();
+    feesBooksOf($a);
+    app(SwitchPayablesOn::class)->handle();
+    ActsInSchool::signedIn($a, ActsInSchool::userWithRole($a, Role::Principal));
+
+    Livewire::test(MoneySettings::class)
+        ->set('values.payables_petty_cash_float', '  ')
+        ->call('save')
+        ->assertHasErrors(['values.payables_petty_cash_float' => __('ui.money.required')]);
+
+    expect(app(Settings::class)->fresh('payables.petty_cash.float')->money('payables.petty_cash.float')->equals(Money::ngultrum(10_000)))->toBeTrue();
 });
 
 it('links each module\'s own money settings screen, while the module is on and the viewer may open it (E1 review I2)', function (): void {
