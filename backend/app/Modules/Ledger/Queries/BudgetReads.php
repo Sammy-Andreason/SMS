@@ -41,11 +41,19 @@ final class BudgetReads
     public static function byAccountAndMonth(FiscalYear $year): array
     {
         $budget = self::approved($year);
-        if ($budget === null) {
-            return [];
-        }
 
-        $months = self::ids(FiscalPeriod::query()->where('fiscal_year_id', $year->id)->orderBy('starts_on')->get());
+        return $budget === null ? [] : self::figures($budget);
+    }
+
+    /**
+     * $budget's figures by account and month, as byAccountAndMonth() reads them for its year's budget in force: for a
+     * caller that has already read the budget.
+     *
+     * @return array<string, array<string, Money>>
+     */
+    public static function figures(Budget $budget): array
+    {
+        $months = self::ids(FiscalPeriod::query()->where('fiscal_year_id', $budget->fiscal_year_id)->orderBy('starts_on')->get());
         $figures = [];
         foreach (BudgetLine::query()->where('budget_id', $budget->id)->get() as $line) {
             if ($line->fiscal_period_id !== null) {
@@ -70,16 +78,16 @@ final class BudgetReads
      */
     public static function forRange(CarbonImmutable $from, CarbonImmutable $to): ?array
     {
-        $years = FiscalYear::query()->where('starts_on', '<=', $to->toDateString())->where('ends_on', '>=', $from->toDateString())->get();
+        $budgets = Budget::query()
+            ->whereIn('fiscal_year_id', FiscalYear::query()->where('starts_on', '<=', $to->toDateString())->where('ends_on', '>=', $from->toDateString())->select('id'))
+            ->where('status', BudgetStatus::Approved)->whereNull('superseded_at')
+            ->get();
         $months = self::ids(FiscalPeriod::query()->where('starts_on', '<=', $to->toDateString())->where('ends_on', '>=', $from->toDateString())->get());
 
         $total = null;
-        foreach ($years as $year) {
-            if (self::approved($year) === null) {
-                continue;
-            }
+        foreach ($budgets as $budget) {
             $total ??= [];
-            foreach (self::byAccountAndMonth($year) as $accountId => $byMonth) {
+            foreach (self::figures($budget) as $accountId => $byMonth) {
                 $inRange = array_intersect_key($byMonth, array_flip($months));
                 if ($inRange !== []) {
                     $total[$accountId] = ($total[$accountId] ?? Money::zero())->plus(Money::sum($inRange));

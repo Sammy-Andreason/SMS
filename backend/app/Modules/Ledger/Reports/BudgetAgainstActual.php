@@ -68,8 +68,9 @@ final class BudgetAgainstActual extends LedgerReport
             return [];
         }
 
-        $hasBudget = BudgetReads::approved($year) !== null;
-        $byMonth = BudgetReads::byAccountAndMonth($year);
+        $budget = BudgetReads::approved($year);
+        $hasBudget = $budget !== null;
+        $byMonth = $budget === null ? [] : BudgetReads::figures($budget);
         $toDate = array_flip(BudgetReads::ids(FiscalPeriod::query()->where('fiscal_year_id', $year->id)->where('starts_on', '<=', $month->starts_on->toDateString())->get()));
         $monthBudget = $ytdBudget = [];
         foreach ($byMonth as $accountId => $figures) {
