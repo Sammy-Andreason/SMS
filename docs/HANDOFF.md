@@ -36,7 +36,7 @@ The mobile app (the plan's Tasks 17–20) is Stage 2 now, with attendance and st
 ## 2. Decisions already made (don't re-ask)
 
 - **Execution method:** subagent-driven (`superpowers:subagent-driven-development`):
-  - one implementer per task, then a task review, fix rounds and a scoped re-review;
+  - one implementer per task, then a task review, fix rounds and a scoped re-review (changed on 2026-12-07 to a faster loop: see "Build workflow" in the root `CLAUDE.md`, which wins where the two differ);
   - opus for security-heavy work, sonnet for the rest;
   - rulings go in the dispatch and in the ledger.
 - **Owner's extra rule:** after a batch of tasks, **Claude Fable** (`model: fable`) does a whole-branch review, then a fixer fixes all its findings.
@@ -99,7 +99,7 @@ The Task 14 carries were taken up in Task 14; anything deferred is in the ledger
 
 - **Stage 1, on the critical path now (O26):** fee rules (PRD §8a), the accountant's answers (PRD §8b; letter in `docs/questions-for-accountant.md`), and who pays for SMS. The fees and accounting design drafts defaults for each, for the owner to confirm.
 - **Stage 1A:** hosting provider, whether data must stay in Bhutan, the SMS provider, and when to upgrade local Postgres to 18.
-- **Stage 2:** leave rules (PRD §8b). **Stage 3:** payroll rates and one real month of payroll.
+- **Stage 2:** leave rules (PRD §8b). **Stage 6 (payroll; Stage 3 before the 2026-12-06 reorder):** payroll rates and one real month of payroll.
 - Which school is the pilot (one is assumed; the docs don't name it).
 
 ## 6. Useful context

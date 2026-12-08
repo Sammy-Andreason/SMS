@@ -1,25 +1,28 @@
 # Roadmap — School Management System
 
-**Status:** Draft v3, 2026-11-15, after owner decision O26: the mobile app moves to Stage 2, and fees, the ledger and full accounting move into Stage 1. Payroll alone stays in Stage 3. v2 (2026-11-12) added Accounting, HR and the Class diary and reordered the stages. The stage order is the owner's; the timings are estimates, not yet approved.
-**Source:** `docs/PRD.md` v2. **Architecture:** `docs/ARCHITECTURE.md` v1 (approved 2026-11-12); every stage follows it. Code is written by Claude; the owner reviews, decides, tests on real devices, deploys and works with the school. No hard deadline.
+**Status:** Draft v4, 2026-12-06. v4 follows the proposal to the pilot school (`docs/PROPOSAL.md`, owner decisions of 2026-12-05 and 2026-12-06): the teaching work moves ahead of payroll and is split in two, payroll moves to the end, three stages are promised for 31 January 2027, and a payment gateway is out of scope. **Stage numbers changed in v4:** old Stage 3 (Payroll) is now Stage 6; old Stage 4a and 4b (Timetable, Assignments, Class diary) are now Stage 3; old Stage 4c (Results) is now Stage 4; Stage 5 is unchanged; old Stage 6 (Wider rollout) is now Stage 7. Older specs, plans and code comments still use the old numbers. Draft v3, 2026-11-15, after owner decision O26: the mobile app moves to Stage 2, and fees, the ledger and full accounting move into Stage 1. Payroll alone stays in its own stage (Stage 3 in v3, Stage 6 from v4). v2 (2026-11-12) added Accounting, HR and the Class diary and reordered the stages. The stage order is the owner's. The dates in the "Promised to the pilot" column are the owner's, from the proposal; the other timings are estimates from v3.
+**Source:** `docs/PRD.md` v2. **Architecture:** `docs/ARCHITECTURE.md` v1 (approved 2026-11-12); every stage follows it. Code is written by Claude; the owner reviews, decides, tests on real devices, deploys and works with the school. From v4 there are dates promised to the pilot school; see the overview.
 
 Each stage gets its own detailed design (where needed) and implementation plan in `docs/superpowers/plans/` when its turn comes. A stage is finished only when the pilot school is using it for real, not when the code is merged.
 
 ## Overview
 
-| Stage | Name | Main outcome | Code written | In real use by |
-|-------|------|--------------|--------------|----------------|
-| 1 | Foundation, Fees and Accounting | Schools, logins, setup, staff, students, import, tenancy and safety guard rails (`docs/ARCHITECTURE.md`); then fees, the ledger and full accounting on the staff web. The pilot drops the fee Excel sheet, and the books, bank reconciliation and month-end reports come from the system | 10–13 weeks: the foundation plan 4–5 weeks (17 tasks, ~20 build days; **Tasks 1–14 done 2026-11-14**), then the fees and accounting plan about 6–8 weeks | foundation: go-live in 1A; fees and accounts ~month 4½–5½ |
-| 1A | Go-live | Hosted, backed up with point-in-time recovery, real email and SMS, pilot onboarded on the staff web | a few days | ~week 7–8 |
-| 2 | Attendance, Staff leave and the Mobile app | Pilot drops the paper registers and the leave register; parents, students and facilitators use the app; parents send payment proof in the app | 4–6 weeks | ~month 7–8, after app-store review |
-| 3 | Payroll | Payroll comes from the system | 2–3 weeks | ~month 10–11, after its parallel run |
-| 4 | Timetable, Assignments, Diary, Results | Teaching workflow, the paper diary replaced, term report cards | 4–5 weeks | ~month 10–11 |
-| 5 | Library, Admissions, Enrichment, Appraisal | Barcode lending, online applications, after-school programs, staff appraisal and hiring | 3 weeks | ~month 12–13 |
-| 6 | Wider rollout | More schools, government schools, Dzongkha | ongoing | — |
+| Stage | Name | Main outcome | Code written | In real use by | Promised to the pilot (proposal) |
+|-------|------|--------------|--------------|----------------|----------------|
+| 1 | Foundation, Fees and Accounting | Schools, logins, setup, staff, students, import, tenancy and safety guard rails (`docs/ARCHITECTURE.md`); then fees, the ledger and full accounting on the staff web. The pilot drops the fee Excel sheet, and the books, bank reconciliation and month-end reports come from the system | 10–13 weeks: the foundation plan 4–5 weeks (17 tasks, ~20 build days; **Tasks 1–14 done 2026-11-14**), then the fees and accounting plan about 6–8 weeks | foundation: go-live in 1A; fees and accounts ~month 4½–5½ | 31 January 2027 |
+| 1A | Go-live | Hosted, backed up with point-in-time recovery, real email (no SMS for the pilot), pilot onboarded on the staff web | a few days | ~week 7–8 | before 31 January 2027 |
+| 2 | Attendance, Staff leave and the Mobile app | Pilot drops the paper registers and the leave register; parents, students and facilitators use the app; parents send payment proof in the app | 4–6 weeks | ~month 7–8, after app-store review | 31 January 2027, with the app released on the app stores |
+| 3 | Timetable, Assignments, Class diary | Timetable built by the system with substitutes, assignments, the paper diary replaced | about 3 weeks (part of the old 4–5 week teaching stage) | from the first weeks of the school year | 31 January 2027 |
+| 4 | Results, rubrics and performance | Term report cards and growth views from the system | about 2 weeks (the rest of the old teaching stage) | after the first exams of the year | 31 March 2027 |
+| 5 | Library, Admissions, Enrichment, Appraisal | Barcode lending, online applications, after-school programs, staff appraisal and hiring | 3 weeks | ~month 12–13 | 30 April 2027 |
+| 6 | Payroll | Payroll comes from the system | 2–3 weeks | after its parallel run of two to three months | 31 May 2027 |
+| 7 | Wider rollout | More schools, government schools | ongoing | n/a | not part of the proposal |
+
+**About the promised dates (v4).** The "Promised to the pilot" column is what `docs/PROPOSAL.md` tells the school, and it overrides the two estimate columns where they disagree. The estimate columns are from v3 and were made before any of the fees or accounting code was written; the building has since run far ahead of them, which is why the owner chose these dates. The 31 January 2027 date carries the rest of the accounting plan, go-live, the mobile app with attendance and leave, and the timetable, assignments and class diary, with app-store review inside it. There is no slack. What can move it: the app-store accounts (open them in December; Apple's enrolment and Google's testing rules for new accounts can each take weeks), the school's inputs (fee rules, student lists, the accountant's answers, and for the timetable the periods per day, subjects per class and who teaches what), and the owner's review and device-testing time. The proposal's dates for Stages 4 to 6 were suggested by Claude and not separately confirmed by the owner. Open point, raised with the owner on 2026-12-06: the proposal says a stage is delivered when the school is using it for real work, but several exit criteria below need a full month or a full term of use, and payroll needs a two to three month parallel run, so a promised date cannot mean "exit criteria met". Until the owner decides, read a promised date as "ready for the school to use". The price and what the school has been promised are summarised in PRD §8c. The proposal ties 30% of the price to approval, 40% to the app being available to install and the last 30% to all six stages being delivered.
 
 **About the timings.** Estimates first made on 2026-11-12 and redone on 2026-11-15 for O26, counted from the start of Stage 1. They assume the owner spends about 2–3 hours a day starting sessions, answering questions and reviewing, five days a week; less time stretches them proportionally. "Code written" is building time. "In real use by" adds review, owner and school decisions, pilot use until each stage's exit criteria are met, and fixes from pilot feedback. The foundation plan is running ahead of its estimate; the dates above do not count on that. O26 adds money work to Stage 1, so Stage 1 grows and Stage 2 shrinks. Because Stage 2 now waits for Stage 1's fee and month-close exit criteria, the app and attendance arrive about two to three months later than in v2, and Stages 3–5 about two months later. The biggest risks to the dates: fee rules and the accountant's answers arriving late (PRD §8a, §8b), which are now on Stage 1's critical path; report-card variation between schools; and app-store review, now in Stage 2.
 
-Order rule: a stage starts only after the previous stage's exit criteria are met, with three exceptions. Design work for the next stage can run while the pilot tries the current one. Stage 1A go-live can follow the foundation plan, while the fees and accounting plan is still being built; fees and accounting go live when they are built (controller ruling, 2026-11-15). Stage 4 can start while Stage 3's payroll is in its parallel run, because that run is waiting time, not build time.
+Order rule: a stage starts only after the previous stage's exit criteria are met, with three exceptions. Design work for the next stage can run while the pilot tries the current one. Stage 1A go-live can follow the foundation plan, while the fees and accounting plan is still being built; fees and accounting go live when they are built (controller ruling, 2026-11-15). From v4, to meet the promised dates, Stages 2 and 3 are built as soon as the Stage 1 build is finished, while the pilot is still trying Stage 1; each stage's exit criteria are still judged in order. Stage 6 payroll can be built and start its parallel run while earlier stages are still in pilot use, because that run is waiting time, not build time.
 
 ---
 
@@ -72,7 +75,7 @@ Order (O26, then the owner's 2026-11-15 goal): finish the foundation plan's Task
 - Petty cash float and running balance; amounts owed to each supplier.
 
 **Delivers — Bank reconciliation (PRD §7.10)**
-- Import statements from the school's banks; automatic matching to receipts and payments; the accountant confirms or fixes. Payroll payments join the matching when payroll arrives (Stage 3).
+- Import statements from the school's banks; automatic matching to receipts and payments; the accountant confirms or fixes. Payroll payments join the matching when payroll arrives (Stage 6).
 - mBoB/MPay fee payments recorded with their journal number arrive already matched; unmatched items stay listed until resolved.
 
 **Delivers — Financial reports and month-end close (PRD §7.10)**
@@ -86,7 +89,7 @@ Order (O26, then the owner's 2026-11-15 goal): finish the foundation plan's Task
 - Partial payments, mid-year joiners and leavers, arrears into next year, refunds.
 - Receipt numbering rules.
 - Enrichment fees are monthly (decided). Open: whether joining or leaving mid-month is charged in full, in part, or not at all.
-- Who pays for SMS, and whether there's a per-school cap.
+- Who pays for SMS, and whether there's a per-school cap. Not a question for the pilot: on 2026-12-07 the owner decided the pilot uses email only, no SMS (PRD §8a). Still open for other schools.
 - Chart of accounts and financial year, from the school's accountant.
 - Banks and sample statements; what the auditor and board expect; approval rules and limits.
 
@@ -109,14 +112,15 @@ Short stage. It can follow the foundation plan, so the pilot uses setup, staff a
 **Delivers**
 - Production hosting on a single cloud server (Docker Compose), HTTPS, continuous database backup with point-in-time recovery, versioned file storage, and a scheduled automated restore drill (ARCHITECTURE §11).
 - Real email delivery for login codes.
-- SMS provider chosen and integrated behind the existing `SmsSender` interface, verified on Bhutan Telecom and TashiCell numbers.
+- No SMS for the pilot (owner, 2026-12-07): the SMS provider is not needed for this go-live. Instead, fee reminders must go out by email (they are built for SMS today), and a way to sign in is needed for anyone without an email address. For other schools: SMS provider chosen and integrated behind the existing `SmsSender` interface, verified on Bhutan Telecom and TashiCell numbers.
 - Error monitoring and basic uptime alerts.
 - Onboarding pack for the pilot: the Excel template and a short guide for staff to sign in.
 - The app's distribution and the parents' sign-in guide move to Stage 2 (O26).
 
 **Decisions needed from the owner**
-- Hosting provider, and whether data must be hosted in Bhutan.
-- SMS provider budget.
+- Hosting provider, and whether data must be hosted in Bhutan. The pilot's yearly running cost (Nu. 53,000 from the second year, PRD §8c; the Nu. 53,700 yearly maintenance is separate) was estimated on a DigitalOcean 4 GB server with backups and file storage; the provider is not formally chosen.
+- SMS provider. Not needed for the pilot, which uses email only (owner, 2026-12-07; this replaces the 2026-12-06 plan for YDF to hold the provider account). Open instead: how a parent or staff member without an email address signs in.
+- The web address. YDF buys and renews it in its own name (2026-12-06); go-live needs it bought and pointed at the server.
 
 **Exit criteria**
 - The pilot uses the live system daily for setup and sign-ins for two weeks with no data loss and no unexplained sign-in failures.
@@ -131,6 +135,7 @@ The pain the product was started for. Attendance needs the app, so the app arriv
 - Mobile API: the signed-in user and their schools (`/me`), a parent's children, a facilitator's sections, a student's own record. The general API throttle.
 - Flutter app: skeleton, sign-in, school switcher, simple parent, facilitator and student home screens.
 - Android build distributed to the pilot (Play Store internal testing or direct APK); iOS via TestFlight if pilot parents use iPhones. A one-page guide for parents to sign in.
+- From v4: the owner wants the app released on the Play Store and the App Store by 31 January 2027, so the store accounts are opened in December and the first release is submitted by mid-January. The first release carries sign-in, attendance and absence alerts, fees and payment proof, staff attendance and leave, and notifications; later stages arrive as app updates.
 - The foundation plan's checks that need the mobile API (the shared guardian sees one child in each school through `/me` and `/children`) run here, with Task 17.
 - Carried from Task 22: the children list reads only parent links that are not ended. A guardian with no linked child at a school must not be offered that school in the switcher, nor counted as an active user there.
 
@@ -141,7 +146,7 @@ The pain the product was started for. Attendance needs the app, so the app arriv
 
 **Delivers — Student attendance (PRD §7.3)**
 - Morning roll call by the class facilitator in the app: everyone present by default, tap exceptions (absent, on leave).
-- Period attendance by subject facilitators, switchable per school. Mid-day departures with the period recorded. Until timetables exist (Stage 4), the facilitator picks the class and period by hand.
+- Period attendance by subject facilitators, switchable per school. Mid-day departures with the period recorded. Until timetables exist (Stage 3), the facilitator picks the class and period by hand.
 - Offline marking with later sync. Later-recorded mark wins, changes logged.
 - Parents notified when their child is marked absent.
 - Automatic reports: student days present, class percentages, absentee lists, leave summaries, by day, month and term. Facilitator, principal and parent views.
@@ -164,49 +169,44 @@ The pain the product was started for. Attendance needs the app, so the app arriv
 
 ---
 
-## Stage 3 — Payroll
+## Stage 3 — Timetable, Assignments, Class diary
 
-Moves payroll in. Needs a design document before planning, reviewed by the school's accountant. Payroll must be right to the ngultrum before anyone relies on it.
+What facilitators and parents use from the first day of the school year. Until v4 this was the first two parts of one teaching stage with Results; the owner moved it ahead of payroll and promised it for 31 January 2027. Ships in this order, because each one feeds the next: timetable (feeds period attendance), then assignments and diary (feed results in Stage 4).
 
-**Delivers — Payroll (PRD §7.11)**
-- Salary structures, allowances and deductions; every rate, slab and ceiling set in settings with an effective date.
-- Monthly run: calculate, review, approve, lock; unpaid leave from Stage 2; prorating for joiners and leavers.
-- Payslips in the app, bank transfer list, deduction reports for the accountant to file; the approved payroll posts to the ledger, and its bank payments join Stage 1's reconciliation.
-
-**Must be answered before the Stage 3 design** (PRD §8b)
-- Current deduction rates and slabs, how often they change, and one real month of payroll to test against.
-- Who approves payroll, and above what amounts.
-
-**Exit criteria**
-- Payroll matches the school's existing payroll to the ngultrum for two to three months in parallel, then replaces it.
-
----
-
-## Stage 4 — Timetable, Assignments, Class diary, Results
-
-The largest teaching stage. Could ship in releases in this order, because each one feeds the next: timetable (feeds period attendance), assignments and diary (feed results), results.
-
-**4a — Timetable (PRD §7.4)**
+**3a — Timetable (PRD §7.4)**
 - Inputs: periods per day, days per week, subject period counts per class, facilitator-subject-section assignments.
 - Clash-free generator with practical constraints (facilitator availability, same-subject-per-day limit) and an explanation when no timetable is possible.
-- Manual editing with clash warnings; daily substitutes.
+- Manual editing with clash warnings; daily substitutes. Every period shows its subject and facilitator.
 - Published timetables in the app; period attendance now prompts the right facilitator for the right class.
 - Facilitators now see every section they teach, not only their class-facilitator section.
-- Approved staff leave (Stage 2) shows as gaps that need a substitute.
+- Approved staff leave (Stage 2) shows as gaps that need a substitute. So does a facilitator marked absent in the day's staff attendance with no leave request.
+- The chosen substitute's name replaces the absent facilitator's in that day's timetable for facilitators, students and parents; the substitute is notified, and period attendance for that period is asked of the substitute and recorded under them. The cover is for that day only (owner requirement, 2026-12-06; PRD §7.4).
 
-**4b — Assignments (PRD §7.5)**
+**3b — Assignments (PRD §7.5)**
 - Facilitators create assignments for a class or section with attachment and due date.
 - Notifications to students with logins and to parents.
 - Photo or file submissions, compressed on the phone; late submissions flagged.
 - Submission tracking, marks with optional comment, visible to student and parent.
 - A "tick when done" hand-in option, where the parent ticks the work off instead of uploading (PRD §7.5, [Call]).
 
-**Class diary (PRD §7.9)**, ships with Assignments in 4b
+**Class diary (PRD §7.9)**, ships with Assignments in 3b
 - Daily diary per section: homework, classwork and notes from each subject facilitator; private notes to one family.
 - Parents read and sign in the app with an optional reply; missed days can be signed late.
 - Sign-off list and push reminders for the class facilitator; signing rates by class for the principal.
 
-**4c — Results, rubrics and performance (PRD §7.6)**
+**Needs a design document before planning.** Needed from the school first: periods per day and days per week, subjects and weekly period counts per class, and which facilitator teaches what.
+
+**Exit criteria**
+- Most parents sign the class diary on a typical day, and the paper diary is dropped.
+- Pilot uses the generated timetable, with manual edits, for a full term.
+
+---
+
+## Stage 4 — Results, rubrics and performance
+
+Split from the teaching stage in v4. The school does not need it until the first exams of the year, and its design waits on the school's real report card, so it follows Stage 3 instead of shipping with it.
+
+**Results, rubrics and performance (PRD §7.6)**
 - Per-school assessment structure: terms, exams, continuous assessments, weightings.
 - Per-school rubrics with criteria and levels.
 - Mark and rubric entry on web and app; optional inclusion of assignment marks.
@@ -217,9 +217,7 @@ The largest teaching stage. Could ship in releases in this order, because each o
 **Needs a design document before planning.** Likely owner questions: the pilot's actual report card and rubrics (bring real examples), grading scales, how exams are weighted.
 
 **Exit criteria**
-- Most parents sign the class diary on a typical day, and the paper diary is dropped.
 - Pilot publishes a term's report cards entirely from the system.
-- Pilot uses the generated timetable, with manual edits, for a full term.
 
 ---
 
@@ -232,6 +230,7 @@ The largest teaching stage. Could ship in releases in this order, because each o
 - Overdue list and reminders; borrowed books visible to students and parents.
 
 **Admissions (PRD §7.1)**
+- The pilot's 2027 intake is taken on paper and comes in with the Stage 1 import or is typed in by the office; online admissions are first used for the 2028 intake (confirmed with the owner, 2026-12-06).
 - Online application by link or in the parent app, with document photos; required fields and documents per school.
 - Status workflow (submitted, documents missing, approved, rejected, waitlisted) with parent notifications.
 - Office entry of paper applications.
@@ -255,13 +254,37 @@ The largest teaching stage. Could ship in releases in this order, because each o
 
 ---
 
-## Stage 6 — Wider rollout (ongoing)
+## Stage 6 — Payroll
+
+Moves payroll in. Last of the pilot's stages from v4 (owner decision, 2026-12-06): nothing in Stages 3 to 5 depends on payroll, and it needs the accountant's rates and a parallel run before anyone relies on it. Needs a design document before planning, reviewed by the school's accountant. Payroll must be right to the ngultrum before anyone relies on it.
+
+**Delivers — Payroll (PRD §7.11)**
+- Salary structures, allowances and deductions; every rate, slab and ceiling set in settings with an effective date.
+- Monthly run: calculate, review, approve, lock; unpaid leave from Stage 2; prorating for joiners and leavers.
+- Payslips in the app, bank transfer list, deduction reports for the accountant to file; the approved payroll posts to the ledger, and its bank payments join Stage 1's reconciliation.
+
+**Not in this stage any more — Dzongkha interface (PRD §6.4).** The owner took it out of the proposal on 2026-12-07, so it is not promised to the pilot and goes back to Wider rollout (Stage 7). What it would take, kept for later:
+- A language choice per person on the website and in the app; every interface string translated (all text is already in translation files).
+- Check that Dzongkha script displays correctly on the website, in the app, on printed receipts, payslips and report cards, and in SMS.
+- Still to be agreed: who supplies and checks the Dzongkha wording. Machine translation alone is not good enough to ship.
+
+**Must be answered before the Stage 6 design** (PRD §8b)
+- Current deduction rates and slabs, how often they change, and one real month of payroll to test against.
+- Who approves payroll, and above what amounts.
+
+**Exit criteria**
+- Payroll matches the school's existing payroll to the ngultrum for two to three months in parallel, then replaces it.
+
+---
+
+## Stage 7 — Wider rollout (ongoing)
 
 - Onboard the next private schools, then government schools; check that configurable fee heads cover government charges.
 - Performance and cost check at 1,500 students per school and many schools.
-- Dzongkha interface (all text already in translation files).
+- Not here: AI integration. Out of scope (owner decision, 2026-12-06; PRD §3).
 - Billing schools through the platform, if wanted.
-- Later list from PRD §9: fixed assets and depreciation, online filing of returns, inventory, custom roles, advanced timetable constraints, mBoB/MPay integration if their APIs allow automatic matching.
+- Later list from PRD §9: fixed assets and depreciation, online filing of returns, inventory, custom roles, advanced timetable constraints.
+- Not here: a payment gateway (paying fees inside the app, or direct mBoB/MPay integration). The owner ruled it out of scope on 2026-12-06; it can be built only as separately priced work if a school asks (PRD §3).
 
 ---
 
