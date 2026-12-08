@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Banking\Actions\CompleteReconciliation;
 use App\Modules\Banking\Actions\MatchByHand;
 use App\Modules\Banking\Actions\VoidMatch;
+use App\Modules\Banking\AdjustmentDirection;
 use App\Modules\Banking\Models\BankMatch;
 use App\Modules\Fees\Ledger\FeesCloseChecks;
 use App\Modules\Ledger\Actions\ApproveJournalDraft;
@@ -206,7 +207,7 @@ it('a month closes only after its last day, by the school\'s clock', function ()
 
     // Half past midnight on 1 April in Thimphu (still 31 March in UTC): March has ended and closes.
     Carbon::setTestNow(CarbonImmutable::parse('2027-04-01 00:30', 'Asia/Thimphu'));
-    expect(Carbon::now('UTC')->toDateString())->toBe('2027-03-31')
+    expect(Carbon::now('UTC')->format('Y-m-d'))->toBe('2027-03-31')
         ->and(app(ClosePeriod::class)->handle($march)->status)->toBe(PeriodStatus::Closed);
 });
 
@@ -405,6 +406,30 @@ it('cash on hand counted at the month\'s end and agreeing with the books passes;
     app(SchoolModules::class)->forget();
     expect($cash()->passed)->toBeFalse()
         ->and($cash()->message)->toContain('has not been reported counted');
+});
+
+it('a statement imported after a completion holds the month in doubt at the close, through Banking\'s check', function (): void {
+    Carbon::setTestNow('2026-12-05 10:00:00');
+    Banking::books();
+    $november = FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole();
+    // Bank interest of Nu. 5,000 in November, on the statement, matched and the month reconciled: the check passes.
+    $interest = Banking::adjustment(AdjustmentDirection::MoneyIn, 5_000, on: '2026-11-10', description: 'Interest');
+    [, [$line]] = BankMatches::statement('2026-11-01', '2026-11-30', 5_000, [[5_000, 0, '2026-11-10']]);
+    app(MatchByHand::class)->handle($line, [BankMatches::ledgerLine($interest->id)->id => Money::ngultrum(5_000)]);
+    app(CompleteReconciliation::class)->handle(BankStatements::bank(), CarbonImmutable::parse('2026-11-30'));
+    expect(checklistOf($november)['banking.reconciled'])->toBe([true, false]);
+
+    // Then another statement ending on 30 Nov brings a charge of 25 Nov the first did not have: in doubt again.
+    Carbon::setTestNow(Carbon::now()->addMinute());
+    BankMatches::statement('2026-11-20', '2026-11-30', 4_950, [[0, 50, '2026-11-25']], opening: 5_000);
+    expect(checklistOf($november)['banking.reconciled'])->toBe([false, false]);
+
+    // A warning, as Banking declares it: refused without a reason, closed over with one, which is kept.
+    [$refusal, $replace] = closeRefusal(fn () => app(ClosePeriod::class)->handle($november));
+    expect($refusal)->toBe('form|ledger.close.needs_reason')
+        ->and($replace['checks'])->toBe(closeCheckLabel('banking.reconciled'));
+    app(ClosePeriod::class)->handle($november, ['banking.reconciled' => 'The late charge is entered in December']);
+    expect(LedgerPeriodEvent::query()->sole()->overrides)->toBe(['banking.reconciled' => 'The late charge is entered in December']);
 });
 
 it('the first month closes only once the opening check is settled', function (): void {

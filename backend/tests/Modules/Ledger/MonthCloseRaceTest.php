@@ -9,7 +9,9 @@ use App\Modules\Ledger\Models\Journal;
 use App\Modules\Ledger\Models\LedgerPeriodEvent;
 use App\Modules\Ledger\PeriodAction;
 use App\Modules\Ledger\PeriodStatus;
+use App\Modules\Ledger\Support\LedgerCloseChecks;
 use App\Modules\Ledger\Verify\LedgerVerifier;
+use App\Platform\Http\FieldError;
 use App\Platform\Numbering\Numbering;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
@@ -124,5 +126,35 @@ it('a close waits for a reopen of the month before, and is refused once it commi
             ->and($refused)->toBe('form|ledger.close.blocked')
             ->and($december->fresh()?->status)->toBe(PeriodStatus::Open)
             ->and(LedgerPeriodEvent::query()->where('action', PeriodAction::Closed)->count())->toBe(1);
+    });
+});
+
+it('the close\'s checklist sees a draft committed while the close waited for its lock', function (): void {
+    BillRace::run(function (BillRace $r): void {
+        $november = FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole();
+
+        // The other process holds November FOR SHARE (as a posting would) and saves a manual journal draft dated in it,
+        // committing a second later. The close waits at its FOR UPDATE; its checklist, run after the lock, sees the
+        // draft and blocks. A checklist run before the lock would have read nothing waiting and closed November.
+        $holder = RaceHolder::start('ledger_close_draft_holder', <<<'PHP'
+            $pdo->prepare('select id from fiscal_periods where id = ? for share')->execute([$c['period']]);
+            $pdo->prepare("insert into journal_drafts (id, school_id, entry_date, description, total_amount, status, created_at, updated_at) values (?, ?, '2026-11-20', 'Late draft', 100000, 'draft', now(), now())")
+                ->execute([$c['journal'], $c['school']]);
+            echo 'saved';
+            PHP, ['school' => $r->school->id] + closeRaceIds($november));
+
+        $started = microtime(true);
+        $refused = null;
+        try {
+            app(ClosePeriod::class)->handle($november);
+        } catch (FieldError $e) {
+            $refused = [$e->field.'|'.$e->messageKey, $e->replace['checks'] ?? null];
+        }
+        $waited = microtime(true) - $started;
+
+        expect($holder->output())->toBe('saved')
+            ->and($waited)->toBeGreaterThan(0.5)
+            ->and($refused)->toBe(['form|ledger.close.blocked', (string) __('ledger.close.check.'.LedgerCloseChecks::NO_DRAFTS)])
+            ->and($november->fresh()?->status)->toBe(PeriodStatus::Open);
     });
 });
