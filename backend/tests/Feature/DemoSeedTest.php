@@ -50,6 +50,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Tests\Support\ActsInSchool;
+use Tests\Support\DemoSeed;
 use Tests\Support\ModelWalker;
 
 /*
@@ -65,18 +66,6 @@ afterEach(function (): void {
     Carbon::setTestNow();
     ActsInSchool::none();
 });
-
-/**
- * Runs the seeder as `php artisan db:seed --class=DemoSeeder` does; returns the two schools.
- *
- * @return array{School, School}
- */
-function demoSeed(): array
-{
-    expect(Artisan::call('db:seed', ['--class' => DemoSeeder::class]))->toBe(0);
-
-    return [School::query()->where('slug', DemoSeeder::PILOT)->sole(), School::query()->where('slug', DemoSeeder::SECOND)->sole()];
-}
 
 /**
  * @param  array<string, Money>  $money
@@ -114,9 +103,9 @@ function demoStaffWith(Role $role): int
     return StaffRole::query()->where('role', $role)->count();
 }
 
-it('seeds two usable schools', function (): void {
-    [$pilot, $second] = demoSeed();
-
+/** Two usable schools, nobody left signed in, every audit row naming who acted. */
+function demoUsableSchools(School $pilot, School $second): void
+{
     // The seeder signs everyone out again: nobody is left signed in, and no school access is left bound.
     expect(Auth::guard('web')->user())->toBeNull()
         ->and(app()->bound(AccessContext::class))->toBeFalse();
@@ -165,16 +154,22 @@ it('seeds two usable schools', function (): void {
         expect(inSchool($school, fn (): int => DB::table('school_logins')->where('user_id', $guardianUser->id)->where('subject_kind', 'guardian')->count()))->toBe(1, $school->slug);
     }
 
-    // Seeded once: a second run finds the schools and adds nothing.
+}
+
+/** Seeded once: a second run finds the schools and adds nothing. */
+function demoSeedsOnce(): void
+{
     $counts = [School::query()->count(), User::query()->count()];
-    demoSeed();
+    DemoSeed::run();
     expect([School::query()->count(), User::query()->count()])->toBe($counts);
-});
+}
 
-it('sets up and ties the pilot\'s money side through the Actions, sends nothing, and leaves the second school without fees', function (): void {
-    Queue::fake();
-    [$pilot, $second] = demoSeed();
-
+/**
+ * The pilot's money side set up and tied through the Actions, nothing sent (the queue is faked before the seed), and
+ * the second school without fees.
+ */
+function demoMoneySide(School $pilot, School $second): void
+{
     // Carry 3: nothing that sends is queued, so no text and no email leaves the seed. Each statement import queues
     // the matcher for its bank (G6), which sends nothing; the seeder runs the matcher itself.
     expect(array_keys(Queue::pushedJobs()))->toBe([MatchBankLinesJob::class]);
@@ -205,31 +200,31 @@ it('sets up and ties the pilot\'s money side through the Actions, sends nothing,
     });
     // The second school keeps books but not fees: nothing of Fees there to tie.
     expect(inSchool($second, fn (): int => FeeCharge::query()->count()))->toBe(0);
-});
+}
 
-it('seeds a tied pilot on another day of the year: in January, and on the first day of the year (review M4)', function (string $today): void {
-    Carbon::setTestNow($today);
-    [$pilot] = demoSeed();
+/** Exactly the five definer functions, and sms_app cannot bypass RLS. */
+function demoDefinersAndRls(): void
+{
+    $names = dbStrings("select proname::text from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and prosecdef and proname not like 'fixture\\_%'");
+    $allowed = DefinerFunctions::ALLOWED;
+    sort($names);
+    sort($allowed);
+    $role = DB::table('pg_roles')->where('rolname', 'sms_app');
 
-    expect(Artisan::call('ledger:verify', ['--school' => DemoSeeder::PILOT]))->toBe(0, Artisan::output());
-    inSchool($pilot, function (): void {
-        expect(FeeCharge::query()->where('source', 'schedule')->count())->toBeGreaterThan(0);
-        demoTies();
-    });
-})->with(['January' => '2027-01-15 10:00:00', 'the first of March' => '2027-03-01 10:00:00']);
+    expect($names)->toBe($allowed)->toHaveCount(5)
+        ->and($role->value('rolbypassrls'))->toBeFalse()
+        ->and($role->value('rolsuper'))->toBeFalse()
+        ->and(DB::connection()->getConfig('username'))->toBe('sms_app')
+        // Forced RLS on every tenant table the seed wrote, and none owned by sms_app.
+        ->and(DB::scalar("select count(*) from pg_tables where schemaname = 'public' and tableowner = 'sms_app'"))->toBe(0)
+        ->and(DB::scalar("select count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and c.relkind = 'r' and c.relrowsecurity and not c.relforcerowsecurity"))->toBe(0);
+    // With no school set, sms_app sees no tenant row at all.
+    expect(DB::table('students')->count())->toBe(0);
+}
 
-it('refuses a seed that stopped midway, and writes nothing more (review M4)', function (): void {
-    // As if a run stopped after CreateSchool: one demo school and no payment.
-    School::factory()->create(['slug' => DemoSeeder::SECOND]);
-    $schools = School::query()->count();
-
-    expect(fn () => app(DemoSeeder::class)->run())->toThrow(LogicException::class, 'A demo school exists but its seed did not finish.')
-        ->and(School::query()->count())->toBe($schools);
-});
-
-it('passes the schema, model-isolation and route-isolation suites on the seeded data', function (): void {
-    [$pilot, $second] = demoSeed();
-
+/** The schema, model-isolation and route-isolation suites pass on the seeded data (signs the pilot's admin in: last). */
+function demoIsolation(School $pilot, School $second): void
+{
     expect(SchemaInspector::violations())->toBe([]);
 
     // Every tenant model's table, read raw: in each school, only that school's rows; the other school's are never seen.
@@ -252,26 +247,39 @@ it('passes the schema, model-isolation and route-isolation suites on the seeded 
     $admin = DemoSeeder::userFor('admin@demo-pilot-school.example');
     http()->actingAs($admin)->get('/s/'.DemoSeeder::PILOT)->assertOk();
     http()->actingAs($admin)->get('/s/'.DemoSeeder::SECOND)->assertForbidden();
+}
+
+it('the seeded demo: two usable schools, the pilot\'s money side tied and nothing sent, definers and RLS, seeded once, isolation', function (): void {
+    // One seed for every check that only reads it (Phase G review M-2). The queue is faked before it, so "nothing
+    // sent" sees every job the seed queued; the isolation block signs a user in, so it runs last.
+    Queue::fake();
+    [$pilot, $second] = DemoSeed::run();
+
+    demoUsableSchools($pilot, $second);
+    demoMoneySide($pilot, $second);
+    demoDefinersAndRls();
+    demoSeedsOnce();
+    demoIsolation($pilot, $second);
 });
 
-it('has exactly the five definer functions and sms_app cannot bypass RLS', function (): void {
-    demoSeed();
+it('seeds a tied pilot on another day of the year: in January, and on the first day of the year (review M4)', function (string $today): void {
+    Carbon::setTestNow($today);
+    [$pilot] = DemoSeed::run();
 
-    $names = dbStrings("select proname::text from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and prosecdef and proname not like 'fixture\\_%'");
-    $allowed = DefinerFunctions::ALLOWED;
-    sort($names);
-    sort($allowed);
-    $role = DB::table('pg_roles')->where('rolname', 'sms_app');
+    expect(Artisan::call('ledger:verify', ['--school' => DemoSeeder::PILOT]))->toBe(0, Artisan::output());
+    inSchool($pilot, function (): void {
+        expect(FeeCharge::query()->where('source', 'schedule')->count())->toBeGreaterThan(0);
+        demoTies();
+    });
+})->with(['January' => '2027-01-15 10:00:00', 'the first of March' => '2027-03-01 10:00:00']);
 
-    expect($names)->toBe($allowed)->toHaveCount(5)
-        ->and($role->value('rolbypassrls'))->toBeFalse()
-        ->and($role->value('rolsuper'))->toBeFalse()
-        ->and(DB::connection()->getConfig('username'))->toBe('sms_app')
-        // Forced RLS on every tenant table the seed wrote, and none owned by sms_app.
-        ->and(DB::scalar("select count(*) from pg_tables where schemaname = 'public' and tableowner = 'sms_app'"))->toBe(0)
-        ->and(DB::scalar("select count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and c.relkind = 'r' and c.relrowsecurity and not c.relforcerowsecurity"))->toBe(0);
-    // With no school set, sms_app sees no tenant row at all.
-    expect(DB::table('students')->count())->toBe(0);
+it('refuses a seed that stopped midway, and writes nothing more (review M4)', function (): void {
+    // As if a run stopped after CreateSchool: one demo school and no payment.
+    School::factory()->create(['slug' => DemoSeeder::SECOND]);
+    $schools = School::query()->count();
+
+    expect(fn () => app(DemoSeeder::class)->run())->toThrow(LogicException::class, 'A demo school exists but its seed did not finish.')
+        ->and(School::query()->count())->toBe($schools);
 });
 
 it('refuses to run outside the local and testing environments, and writes nothing', function (): void {

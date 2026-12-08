@@ -34,6 +34,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Tests\Support\ActsInSchool;
+use Tests\Support\DemoSeed;
 
 /*
  * The demo's books (accounting plan G6): both demo schools get Payables and Banking, a year of bills, payments, petty
@@ -50,18 +51,6 @@ afterEach(function (): void {
     Carbon::setTestNow();
     ActsInSchool::none();
 });
-
-/**
- * Runs the demo seeder as `php artisan db:seed --class=DemoSeeder` does; returns the two schools.
- *
- * @return array{School, School}
- */
-function dbkSeed(): array
-{
-    expect(Artisan::call('db:seed', ['--class' => DemoSeeder::class]))->toBe(0, Artisan::output());
-
-    return [School::query()->where('slug', DemoSeeder::PILOT)->sole(), School::query()->where('slug', DemoSeeder::SECOND)->sole()];
-}
 
 /**
  * Every cell of the report $key for $params, as the screen and the PDF show it, in one string.
@@ -104,10 +93,13 @@ function dbkBooks(School $school): array
 }
 
 /**
- * The test database's tables are never analysed (the rows live in the test's own transaction), so the planner takes
- * every table for one row and the cash flow's correlated read (CashFlowReads) nests loops for minutes on the demo's
- * few hundred lines. For the rest of the test's transaction the planner is told not to nest loops, as statistics
- * would tell it on a real database. A concern for the Phase G review, recorded in the G6 report.
+ * Why this exists: the test database has no statistics. Every row lives in the test's own open transaction, so no table
+ * is ever analysed; with the RLS predicate the planner then takes every table for one row and nests sequential scans
+ * through the cash flow's correlated read (CashFlowReads), for minutes on the demo's few hundred lines. Production
+ * tables are analysed (autoanalyze after about fifty changed rows), and there the same read plans as a hash join and
+ * runs in milliseconds (1.5 ms on the analysed dev demo; Phase G review M-1). So for the rest of the test's transaction
+ * the planner is told not to nest loops, as statistics would tell it. It hides no product defect; the one window in
+ * production is a restore or a large load read back before it is analysed (ANALYZE then; review M-1 a, go-live list).
  */
 function dbkWithoutStatistics(): void
 {
@@ -150,18 +142,17 @@ function dbkReports(School $school): array
     });
 }
 
-it('ledger:verify passes on the demo', function (): void {
-    dbkSeed();
-
+/** ledger:verify passes on the demo, for each school. */
+function dbkVerifies(): void
+{
     foreach ([DemoSeeder::PILOT, DemoSeeder::SECOND] as $slug) {
         expect(Artisan::call('ledger:verify', ['--school' => $slug]))->toBe(0, $slug.': '.Artisan::output());
     }
-});
+}
 
-it('no report shows another school\'s figures', function (): void {
-    [$pilot, $second] = dbkSeed();
-    dbkWithoutStatistics();
-
+/** No report shows another school's figures. */
+function dbkNoOtherSchool(School $pilot, School $second): void
+{
     $a = dbkReports($pilot);
     $b = dbkReports($second);
 
@@ -179,11 +170,11 @@ it('no report shows another school\'s figures', function (): void {
     expect($a['bank'])->not->toBe($b['bank']);
     expect($a['debits'])->not->toBe($b['debits']);
     expect([$a['foreign'], $b['foreign']])->toBe([0, 0]);
-});
+}
 
-it('the demo trial balance balances and the balance sheet balances', function (): void {
-    [$pilot, $second] = dbkSeed();
-
+/** The demo trial balance balances and the balance sheet balances, in each school. */
+function dbkBalances(School $pilot, School $second): void
+{
     foreach ([$pilot, $second] as $school) {
         inSchool($school, function () use ($school): void {
             $today = CarbonImmutable::parse('2026-11-18');
@@ -213,12 +204,11 @@ it('the demo trial balance balances and the balance sheet balances', function ()
                 ->and(DB::table('budgets')->where('status', 'approved')->count())->toBe(1);
         });
     }
-});
+}
 
-it('the demo has a closed month with a completed reconciliation and a month-end pack that renders', function (): void {
-    [$pilot, $second] = dbkSeed();
-    dbkWithoutStatistics();
-
+/** The demo has closed months, each with a completed reconciliation, and a month-end pack that renders. */
+function dbkClosedMonthsAndPack(School $pilot, School $second): void
+{
     foreach ([$pilot, $second] as $school) {
         inSchool($school, function () use ($school): void {
             $months = FiscalPeriod::query()->where('starts_on', '>=', '2026-03-01')->where('starts_on', '<=', '2026-11-01')->orderBy('starts_on')->get();
@@ -258,6 +248,17 @@ it('the demo has a closed month with a completed reconciliation and a month-end 
                 ->and(substr(app(MonthEndPack::class)->render($latest, $access, 'Demo'), 0, 5))->toBe('%PDF-');
         });
     }
+}
+
+it('the seeded demo: verify passes, the books balance, no report shows the other school, closed months and the pack', function (): void {
+    // One seed for every check that only reads it (Phase G review M-2): each block names what it checks.
+    [$pilot, $second] = DemoSeed::run();
+
+    dbkVerifies();
+    dbkBalances($pilot, $second);
+    dbkWithoutStatistics();
+    dbkNoOtherSchool($pilot, $second);
+    dbkClosedMonthsAndPack($pilot, $second);
 });
 
 it('seeding twice gives the same books', function (): void {
@@ -279,7 +280,7 @@ it('seeding twice gives the same books', function (): void {
     DB::beginTransaction();
     Transactions::useTestBaseline(DB::transactionLevel());
     try {
-        [$pilot, $second] = dbkSeed();
+        [$pilot, $second] = DemoSeed::run();
         $first = [dbkBooks($pilot), dbkBooks($second)];
     } finally {
         Transactions::useTestBaseline($baseline);
@@ -290,12 +291,12 @@ it('seeding twice gives the same books', function (): void {
     expect(DB::transactionLevel())->toBe($baseline)
         ->and(School::query()->where('slug', DemoSeeder::PILOT)->exists())->toBeFalse();
 
-    [$pilot, $second] = dbkSeed();
+    [$pilot, $second] = DemoSeed::run();
     $again = [dbkBooks($pilot), dbkBooks($second)];
     expect($first[0]['journals'])->not->toBe([])
         ->and($again)->toBe($first);
 
     // A third run finds the seed finished and writes nothing.
-    dbkSeed();
+    DemoSeed::run();
     expect([dbkBooks($pilot), dbkBooks($second)])->toBe($first);
 });
