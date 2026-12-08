@@ -200,6 +200,20 @@ it('is offered for a closed month on the Periods and Reports screens, to whoever
         ->call('requestPack', $march->id)->assertSee(__('ui.export.preparing'));
     expect(ReportRun::query()->where('report_key', MonthEndPackReport::KEY)->count())->toBe(1);
 
+    // The panel follows the Periods screen's close and reopen (wave A re-review m4): told the months changed, it lists
+    // the closed months afresh, without a reload.
+    $school = app(CurrentSchool::class)->require();
+    $accountant = Auth::user() ?? throw new LogicException('Nobody is signed in.');
+    $panel = Livewire::test(MonthEndPackPanel::class)->assertSee('March 2026')->assertDontSee('April 2026');
+    Periods::close($april);
+    $panel->dispatch(MonthEndPackPanel::MONTHS_CHANGED);
+    $panel->assertSee('April 2026');
+    ActsInSchool::signedIn($school, ActsInSchool::userWithRole($school, Role::Principal));
+    Periods::reopen($april);
+    ActsInSchool::signedIn($school, $accountant);
+    $panel->dispatch(MonthEndPackPanel::MONTHS_CHANGED);
+    $panel->assertSee('March 2026')->assertDontSee('April 2026');
+
     // A malformed month id (a stale or tampered call) is refused in words, not with a database error.
     Livewire::test(MonthEndPackPanel::class)->call('requestPack', 'not-a-month')->assertHasErrors(['pack' => __('ledger.pack.month_invalid')]);
     expect(ReportRun::query()->where('report_key', MonthEndPackReport::KEY)->count())->toBe(1);

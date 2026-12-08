@@ -1079,7 +1079,8 @@ final class Operations
      * close requires; the run's own opening operations rarely leave it settled. CLOSE_WARNINGS is the run's list of the
      * warnings: a new warning would be refused as needing a reason, an unlisted refusal, and fail the run loudly. A month
      * whose last day has not passed (July, today's month, or one picked after it) is refused as not ended, a valid
-     * refusal only for such a month (G fix wave A: a month closes only after its last day); the draw is unchanged, so
+     * refusal only for such a month, and a month that closes must have ended (G fix wave A: a month closes only after
+     * its last day; both directions, wave A re-review m5); the draw is unchanged, so
      * the run still asks for July now and then and is refused.
      */
     private static function close(MoneyProperty $run): Step
@@ -1102,6 +1103,8 @@ final class Operations
 
                 throw $refused;
             }
+            // The other direction of the not-ended rule (wave A re-review m5): a month that closed had ended.
+            Assert::assertTrue($month->ends_on->toDateString() < app(SchoolClock::class)->today()->toDateString(), "{$month->starts_on->format('M Y')} closed before its last day had passed.");
             $run->counts['months closed']++;
         }, ['period|ledger.period.already_closed', 'form|ledger.close.blocked', 'form|ledger.close.not_ended'], $month);
     }

@@ -392,6 +392,20 @@ it('makes a factory budget with lines that add up to its total', function (): vo
         ->and($line->budget->lines()->count())->toBe(1);
 });
 
+it('makes a factory budget in another status as the Actions do: a draft with its line, then moved on (wave A re-review m2)', function (): void {
+    [, $accountant] = budgetBooks();
+    // The database takes lines only on a draft, so the factory adds the line first and then moves the budget on.
+    $budget = Budget::factory()->create([
+        'fiscal_year_id' => Budgets::year()->id, 'status' => BudgetStatus::Submitted,
+        'submitted_by_user_id' => $accountant->id, 'submitted_at' => now(),
+    ]);
+
+    $stored = $budget->fresh() ?? throw new LogicException('No budget.');
+    expect($stored->status)->toBe(BudgetStatus::Submitted)
+        ->and($stored->submitted_by_user_id)->toBe($accountant->id)
+        ->and((int) $stored->lines()->sum('amount'))->toBe($stored->total_amount->chhetrum);
+});
+
 it('refuses at submit an account that no longer takes postings', function (): void {
     budgetBooks();
     $budget = Budgets::save([Budgets::yearly('5220', 10_000)]);
