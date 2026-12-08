@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Modules\Ledger\Reports;
 
-use App\Modules\Ledger\Calculation\AccumulatedSurplus;
 use App\Modules\Ledger\Calculation\StatementRows;
 use App\Modules\Ledger\Contracts\AccountType;
 use App\Modules\Ledger\Models\FiscalPeriod;
@@ -81,14 +80,13 @@ final class BudgetAgainstActual extends LedgerReport
         $monthActual = StatementReads::movement($month->starts_on, $month->ends_on, self::TYPES);
         $ytdActual = StatementReads::movement($year->starts_on, $month->ends_on, self::TYPES);
 
-        $columns = [$monthBudget, $monthActual, self::variance($monthActual, $monthBudget), $ytdBudget, $ytdActual, self::variance($ytdActual, $ytdBudget)];
+        $columns = [$monthBudget, $monthActual, StatementRows::variance($monthActual, $monthBudget), $ytdBudget, $ytdActual, StatementRows::variance($ytdActual, $ytdBudget)];
         $accounts = StatementReads::accounts(self::TYPES);
         $types = array_column($accounts, 'type', 'id');
         $rows = array_map(fn (array $row): array => self::row($row, $hasBudget), StatementRows::grouped($accounts, ...$columns));
 
         // Surplus (deficit): income less expenditure, per column (for the variance, the surplus's own variance).
-        $surplus = array_map(fn (array $column): Money => AccumulatedSurplus::forYear(IncomeAndExpenditure::total($column, $types, AccountType::Income), IncomeAndExpenditure::total($column, $types, AccountType::Expense)), $columns);
-        $rows[] = self::row(['row_kind' => 'total', 'code' => null, 'label' => (string) __('ledger.statement.surplus'), 'amounts' => $surplus], $hasBudget);
+        $rows[] = self::row(['row_kind' => 'total', 'code' => null, 'label' => (string) __('ledger.statement.surplus'), 'amounts' => StatementRows::surplus($columns, $types)], $hasBudget);
 
         return $rows;
     }
@@ -141,23 +139,6 @@ final class BudgetAgainstActual extends LedgerReport
         }
 
         return $year->ends_on->toDateString() < $today ? $periods->last() : $periods->first();
-    }
-
-    /**
-     * Actual less budget, per account in either.
-     *
-     * @param  array<string, Money>  $actual
-     * @param  array<string, Money>  $budget
-     * @return array<string, Money>
-     */
-    private static function variance(array $actual, array $budget): array
-    {
-        $variance = [];
-        foreach (array_keys($actual + $budget) as $accountId) {
-            $variance[$accountId] = ($actual[$accountId] ?? Money::zero())->minusAllowingNegative($budget[$accountId] ?? Money::zero());
-        }
-
-        return $variance;
     }
 
     /**

@@ -148,3 +148,35 @@ it('gives every row its amounts as a list, even when the columns come by name', 
             ['total', null, __('ledger.statement.total.expense'), ['70', '100']],
         ]);
 });
+
+it('totals a column\'s accounts of one type, leaving out the others and accounts of no known type', function (): void {
+    $types = ['id-4010' => AccountType::Income, 'id-4100' => AccountType::Income, 'id-5110' => AccountType::Expense];
+    $column = ['id-4010' => Money::ngultrum(1_000), 'id-4100' => Money::ngultrum(-100), 'id-5110' => Money::ngultrum(300), 'id-9999' => Money::ngultrum(7)];
+
+    expect(StatementRows::ofType($column, $types, AccountType::Income)->formatShort())->toBe(Money::ngultrum(900)->formatShort())
+        ->and(StatementRows::ofType($column, $types, AccountType::Expense)->formatShort())->toBe(Money::ngultrum(300)->formatShort())
+        ->and(StatementRows::ofType($column, $types, AccountType::Asset)->isZero())->toBeTrue();
+});
+
+it('works out the variance, actual less budget, for every account in either', function (): void {
+    $variance = StatementRows::variance(
+        ['id-a' => Money::ngultrum(500), 'id-b' => Money::ngultrum(200)],
+        ['id-b' => Money::ngultrum(350), 'id-c' => Money::ngultrum(40)],
+    );
+
+    expect(array_map(fn (Money $m): string => $m->formatShort(), $variance))->toBe([
+        'id-a' => Money::ngultrum(500)->formatShort(),
+        'id-b' => Money::ngultrum(-150)->formatShort(),
+        'id-c' => Money::ngultrum(-40)->formatShort(),
+    ]);
+});
+
+it('works out the surplus, income less expenditure, of each column in order', function (): void {
+    $types = ['id-4010' => AccountType::Income, 'id-5110' => AccountType::Expense, 'id-1100' => AccountType::Asset];
+    $surplus = StatementRows::surplus([
+        'first' => ['id-4010' => Money::ngultrum(1_000), 'id-5110' => Money::ngultrum(300), 'id-1100' => Money::ngultrum(50)],
+        'second' => ['id-5110' => Money::ngultrum(80)],
+    ], $types);
+
+    expect(array_map(fn (Money $m): string => $m->formatShort(), $surplus))->toBe([Money::ngultrum(700)->formatShort(), Money::ngultrum(-80)->formatShort()]);
+});

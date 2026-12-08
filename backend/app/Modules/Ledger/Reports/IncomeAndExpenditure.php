@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Modules\Ledger\Reports;
 
-use App\Modules\Ledger\Calculation\AccumulatedSurplus;
 use App\Modules\Ledger\Calculation\StatementRows;
 use App\Modules\Ledger\Contracts\AccountType;
 use App\Modules\Ledger\Queries\BudgetReads;
@@ -75,11 +74,7 @@ final class IncomeAndExpenditure extends LedgerReport
         $budget = BudgetReads::forRange($from, $to);
         if ($budget !== null) {
             $columns['budget'] = $budget;
-            $variance = [];
-            foreach (array_keys($actual + $budget) as $accountId) {
-                $variance[$accountId] = ($actual[$accountId] ?? Money::zero())->minusAllowingNegative($budget[$accountId] ?? Money::zero());
-            }
-            $columns['variance'] = $variance;
+            $columns['variance'] = StatementRows::variance($actual, $budget);
         }
         $names = array_keys($columns);
 
@@ -88,8 +83,7 @@ final class IncomeAndExpenditure extends LedgerReport
         $rows = array_map(fn (array $row): array => self::row($row, $names), StatementRows::grouped($accounts, ...array_values($columns)));
 
         // Surplus (deficit): income less expenditure, per column (for the variance, the surplus's own variance).
-        $surplus = array_map(fn (array $column): Money => AccumulatedSurplus::forYear(self::total($column, $types, AccountType::Income), self::total($column, $types, AccountType::Expense)), array_values($columns));
-        $rows[] = self::row(['row_kind' => 'total', 'code' => null, 'label' => (string) __('ledger.statement.surplus'), 'amounts' => $surplus], $names);
+        $rows[] = self::row(['row_kind' => 'total', 'code' => null, 'label' => (string) __('ledger.statement.surplus'), 'amounts' => StatementRows::surplus($columns, $types)], $names);
 
         return $rows;
     }
@@ -150,17 +144,6 @@ final class IncomeAndExpenditure extends LedgerReport
             'amount' => $figures['amount'] ?? null, 'comparison' => $figures['comparison'] ?? null,
             'budget' => $figures['budget'] ?? null, 'variance' => $figures['variance'] ?? null,
         ];
-    }
-
-    /**
-     * The total of $column's accounts of $type (BudgetAgainstActual's too).
-     *
-     * @param  array<string, Money>  $column
-     * @param  array<string, AccountType>  $types
-     */
-    public static function total(array $column, array $types, AccountType $type): Money
-    {
-        return Money::sum(array_filter($column, fn (Money $figure, string $id): bool => ($types[$id] ?? null) === $type, ARRAY_FILTER_USE_BOTH));
     }
 
     private static function range(CarbonImmutable $from, CarbonImmutable $to): string

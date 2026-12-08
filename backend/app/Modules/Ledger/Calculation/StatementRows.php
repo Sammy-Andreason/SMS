@@ -88,6 +88,47 @@ final class StatementRows
     }
 
     /**
+     * The total of $column's accounts of $type ($types: account id to type; an account of no known type counts nowhere).
+     *
+     * @param  array<string, Money>  $column
+     * @param  array<string, AccountType>  $types
+     */
+    public static function ofType(array $column, array $types, AccountType $type): Money
+    {
+        return Money::sum(array_filter($column, fn (Money $figure, string $id): bool => ($types[$id] ?? null) === $type, ARRAY_FILTER_USE_BOTH));
+    }
+
+    /**
+     * Actual less budget, per account in either: above nothing is more income, or more spending, than planned.
+     *
+     * @param  array<string, Money>  $actual
+     * @param  array<string, Money>  $budget
+     * @return array<string, Money>
+     */
+    public static function variance(array $actual, array $budget): array
+    {
+        $variance = [];
+        foreach (array_keys($actual + $budget) as $accountId) {
+            $variance[$accountId] = ($actual[$accountId] ?? Money::zero())->minusAllowingNegative($budget[$accountId] ?? Money::zero());
+        }
+
+        return $variance;
+    }
+
+    /**
+     * The surplus (deficit) of each column, income less expenditure, as a list in the columns' order (for a variance
+     * column, the surplus's own variance).
+     *
+     * @param  array<array-key, array<string, Money>>  $columns
+     * @param  array<string, AccountType>  $types
+     * @return list<Money>
+     */
+    public static function surplus(array $columns, array $types): array
+    {
+        return array_values(array_map(fn (array $column): Money => AccumulatedSurplus::forYear(self::ofType($column, $types, AccountType::Income), self::ofType($column, $types, AccountType::Expense)), $columns));
+    }
+
+    /**
      * $account's rows and its figures (with everything under it): a line for an account with no children; for a group,
      * its heading, its own figure as a line when it has one, its children, and its total.
      *

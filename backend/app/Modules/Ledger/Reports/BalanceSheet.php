@@ -57,10 +57,10 @@ final class BalanceSheet extends LedgerReport
         // Before the year: everything up to the day before it begins (all of it to `as_of` before the first year).
         $yearStart = StatementReads::yearStart($asOf);
         $before = $yearStart?->subDay() ?? $asOf;
-        $accumulated = AccumulatedSurplus::asOf($postedOn3100, self::sum(StatementReads::balances($before, [AccountType::Income])), self::sum(StatementReads::balances($before, [AccountType::Expense])));
-        $forYear = $yearStart === null
-            ? Money::zero()
-            : AccumulatedSurplus::forYear(self::sum(StatementReads::movement($yearStart, $asOf, [AccountType::Income])), self::sum(StatementReads::movement($yearStart, $asOf, [AccountType::Expense])));
+        $beforeYear = StatementReads::incomeAndExpense(null, $before);
+        $accumulated = AccumulatedSurplus::asOf($postedOn3100, $beforeYear['income'], $beforeYear['expense']);
+        $inYear = $yearStart === null ? null : StatementReads::incomeAndExpense($yearStart, $asOf);
+        $forYear = $inYear === null ? Money::zero() : AccumulatedSurplus::forYear($inYear['income'], $inYear['expense']);
 
         $rows = array_map(
             fn (array $row): array => ['row_kind' => $row['row_kind'], 'code' => $row['code'], 'name' => $row['label'], 'amount' => $row['amounts'][0] ?? null],
@@ -72,31 +72,14 @@ final class BalanceSheet extends LedgerReport
 
         // Assets less liabilities and equity: nothing whenever the books balance.
         $types = array_column($accounts, 'type', 'id');
-        $equity = self::ofType($balances, $types, AccountType::Equity)->plus($accumulated)->plus($forYear);
+        $equity = StatementRows::ofType($balances, $types, AccountType::Equity)->plus($accumulated)->plus($forYear);
         $rows[] = [
             'row_kind' => 'total',
             'code' => null,
             'name' => (string) __('ledger.statement.must_be_nothing'),
-            'amount' => self::ofType($balances, $types, AccountType::Asset)->minusAllowingNegative(self::ofType($balances, $types, AccountType::Liability))->minusAllowingNegative($equity),
+            'amount' => StatementRows::ofType($balances, $types, AccountType::Asset)->minusAllowingNegative(StatementRows::ofType($balances, $types, AccountType::Liability))->minusAllowingNegative($equity),
         ];
 
         return $rows;
-    }
-
-    /** @param  array<string, Money>  $figures */
-    private static function sum(array $figures): Money
-    {
-        return Money::sum($figures);
-    }
-
-    /**
-     * The total of the $balances of accounts of $type.
-     *
-     * @param  array<string, Money>  $balances
-     * @param  array<string, AccountType>  $types
-     */
-    private static function ofType(array $balances, array $types, AccountType $type): Money
-    {
-        return Money::sum(array_filter($balances, fn (Money $figure, string $id): bool => ($types[$id] ?? null) === $type, ARRAY_FILTER_USE_BOTH));
     }
 }

@@ -76,6 +76,31 @@ final class StatementReads
     }
 
     /**
+     * Income and expenditure on journals dated $from (null: from the first) to $to, each on its normal side: the
+     * balance sheet's surplus before the year and for the year. One query grouped by type.
+     *
+     * @return array{income: Money, expense: Money}
+     */
+    public static function incomeAndExpense(?CarbonImmutable $from, CarbonImmutable $to): array
+    {
+        $query = self::of([AccountType::Income, AccountType::Expense])->where('j.entry_date', '<=', $to->toDateString());
+        if ($from !== null) {
+            $query->where('j.entry_date', '>=', $from->toDateString());
+        }
+        $totals = ['income' => Money::zero(), 'expense' => Money::zero()];
+        foreach ($query->groupBy('a.type')->selectRaw('a.type, sum(l.debit_amount)::bigint as debit, sum(l.credit_amount)::bigint as credit')->get() as $row) {
+            $debit = $row->debit ?? null;
+            $credit = $row->credit ?? null;
+            if (! in_array($row->type ?? null, ['income', 'expense'], true) || ! is_int($debit) || ! is_int($credit)) {
+                throw new LogicException('A statement figure came back in another shape.');
+            }
+            $totals[$row->type] = NormalSide::net(AccountType::from($row->type), Money::chhetrum($debit), Money::chhetrum($credit));
+        }
+
+        return $totals;
+    }
+
+    /**
      * The first day of the financial year $asOf falls in: the last year to begin on or before it (so a day after the
      * last year made still counts as that year's), or null before the first year, when no journal can be dated.
      */
