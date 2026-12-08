@@ -37,6 +37,11 @@ final readonly class MonthEndPack
 {
     public const string VIEW = 'ledger::pdf.month-end-pack';
 
+    /**
+     * The registry keys of two other modules' reports, written out again here: the Ledger may not import Banking's or
+     * Fees' report classes (module boundary). They must match Banking's reconciliation statement and Fees'
+     * FeeReports::OUTSTANDING_AS_OF; MonthEndPackTest uses these constants, so a renamed key fails there.
+     */
     public const string RECONCILIATION = 'banking.reconciliation_statement';
 
     public const string OUTSTANDING = 'fees.outstanding_as_of';

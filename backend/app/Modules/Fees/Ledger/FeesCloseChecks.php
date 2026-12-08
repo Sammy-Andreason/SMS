@@ -20,7 +20,6 @@ use App\Modules\Ledger\Contracts\CloseChecks;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
 use Carbon\CarbonImmutable;
-use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 
 /**
@@ -61,10 +60,10 @@ final readonly class FeesCloseChecks implements CloseChecks
         $zone = $this->school->require()->timezone;
         $from = CarbonImmutable::parse($month->startOfMonth()->toDateString(), $zone)->utc();
         $to = $from->setTimezone($zone)->addMonth()->utc();
-        $dated = fn (Builder $query): Builder => $query->where('submitted_at', '>=', $from)->where('submitted_at', '<', $to);
-        $waiting = $dated(FeeConcession::query()->where('status', ConcessionStatus::Submitted))->count()
-            + $dated(FeeAdjustmentRequest::query()->where('status', AdjustmentRequestStatus::Submitted))->count()
-            + $dated(FeeRefund::query()->where('status', RefundStatus::Submitted))->count();
+        $waiting = 0;
+        foreach ([FeeConcession::query()->where('status', ConcessionStatus::Submitted), FeeAdjustmentRequest::query()->where('status', AdjustmentRequestStatus::Submitted), FeeRefund::query()->where('status', RefundStatus::Submitted)] as $submitted) {
+            $waiting += $submitted->where('submitted_at', '>=', $from)->where('submitted_at', '<', $to)->count();
+        }
 
         return new CloseCheckResult(self::APPROVALS_WAITING, $waiting === 0, false, $waiting === 0 ? null : trans_choice('fees.close.approvals_waiting', $waiting, ['count' => $waiting]));
     }

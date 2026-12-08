@@ -106,19 +106,17 @@ class Reports extends Component
             $reports[$key] = app(ReportRegistry::class)->get($key)->title();
         }
 
+        $wanted = LedgerReport::PARAMS[$this->report] ?? [];
+
         return view('ledger::livewire.reports', [
             'school' => app(CurrentSchool::class)->require(),
             'reports' => $reports,
             'chosen' => $chosen,
-            'params' => LedgerReport::PARAMS[$this->report] ?? [],
-            'compares' => array_combine(IncomeAndExpenditure::COMPARE, array_map(fn (string $compare): string => match ($compare) {
-                'previous_period' => __('ledger.reports.compare.previous_period'),
-                'previous_year' => __('ledger.reports.compare.previous_year'),
-                default => __('ledger.reports.compare.none'),
-            }, IncomeAndExpenditure::COMPARE)),
+            'params' => $wanted,
+            'compares' => array_combine(IncomeAndExpenditure::COMPARE, array_map(fn (string $compare): string => (string) __('ledger.reports.compare.'.$compare), IncomeAndExpenditure::COMPARE)),
             // A financial year and its months, for budget against actual (plan G3).
-            'years' => in_array('year', LedgerReport::PARAMS[$this->report] ?? [], true) ? FiscalYear::query()->orderBy('starts_on')->pluck('name', 'id')->all() : [],
-            'months' => in_array('month', LedgerReport::PARAMS[$this->report] ?? [], true) && Str::isUuid($this->year)
+            'years' => in_array('year', $wanted, true) ? FiscalYear::query()->orderBy('starts_on')->pluck('name', 'id')->all() : [],
+            'months' => in_array('month', $wanted, true) && Str::isUuid($this->year)
                 ? FiscalPeriod::query()->where('fiscal_year_id', $this->year)->orderBy('starts_on')->get()->mapWithKeys(fn (FiscalPeriod $period): array => [$period->starts_on->format('Y-m') => LedgerText::month($period->starts_on)])->all()
                 : [],
             'period' => $chosen?->period($params),
