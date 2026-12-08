@@ -154,9 +154,12 @@ it('saves the grid by the year or by month, with row and column totals, and subm
         ->assertDontSeeHtml('wire:click="submit"')
         ->call('save')->assertHasErrors(['formError']);
 
-    // The list shows it with its year, total and status.
+    // The list shows it with its year, the lines added up (labelled as the check, as on the approvals page; final
+    // review M-8) and its status; the form labels that figure the same way.
     Livewire::test(BudgetIndex::class)->assertSee('Budget 2026')->assertSee($year->name)->assertSee('1,267,500.50')
+        ->assertSee(__('ledger.budget.lines_check'))
         ->assertSee(__('ledger.budget.status.submitted'));
+    Livewire::test(BudgetForm::class, ['budget' => $budget])->assertSeeInOrder([__('ledger.budget.lines_check'), 'Nu. 1,267,500.50']);
 });
 
 it('lets the principal approve, approve in place of the one in force, or reject; and the accountant copy', function (): void {

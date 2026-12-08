@@ -33,7 +33,7 @@
         <div class="flex flex-col gap-4">
             <dl class="m-0 grid gap-2 md:grid-cols-2">
                 <div><dt class="text-muted">{{ __('ledger.budget.year') }}</dt><dd class="m-0">{{ $years[$budgetYear] ?? '' }}</dd></div>
-                <div><dt class="text-muted">{{ __('ledger.budget.total') }}</dt><dd class="m-0 tabular-nums">{{ $budget?->total_amount->format() }}</dd></div>
+                <div><dt class="text-muted">{{ __('ledger.budget.lines_check') }}</dt><dd class="m-0 tabular-nums">{{ $budget?->total_amount->format() }}</dd></div>
             </dl>
             @include('ledger::livewire.budgets.grid')
 

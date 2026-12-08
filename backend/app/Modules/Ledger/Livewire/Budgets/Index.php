@@ -47,7 +47,7 @@ class Index extends Component
             Column::make('fiscal_year_id', 'ledger.budget.year')->format(fn (Budget $row): string => $row->fiscalYear->name),
             Column::make('name', 'ledger.budget.name')->sortable()->searchable()
                 ->link(fn (Budget $row): string => route('ledger.budgets.edit', ['school' => $school, 'budget' => $row])),
-            Column::make('total_amount', 'ledger.budget.total')->format(fn (Budget $row): string => $row->total_amount->format()),
+            Column::make('total_amount', 'ledger.budget.lines_check')->format(fn (Budget $row): string => $row->total_amount->format()),
             Column::make('status', 'ledger.budget.status')
                 ->format(fn (Budget $row): string => (string) __('ledger.budget.status.'.$row->displayStatus()))
                 ->badge(fn (Budget $row): string => match (true) {
