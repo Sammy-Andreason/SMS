@@ -317,6 +317,8 @@ it('discards a draft from its page with a reason, and offers it only while it ma
     $form->assertRedirect(route('ledger.manual.edit', ['school' => $a, 'draft' => $draft->id]));
     expect($draft->refresh()->status)->toBe(JournalDraftStatus::Discarded);
     Livewire::test(DraftForm::class, ['draft' => $draft])->assertSee(__('ledger.manual.state.discarded'))
+        // The reason given is shown with it (Phase L carry).
+        ->assertSee(__('ledger.manual.state.discarded_reason', ['reason' => 'Entered twice']))
         ->assertDontSeeHtml('wire:click="askDiscard"')->assertDontSeeHtml('wire:click="post"');
 
     // The list shows it as discarded, and filters by it.

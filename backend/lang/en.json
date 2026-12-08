@@ -2599,6 +2599,7 @@
     "ledger.manual.state.rejected": "The principal rejected this journal. Copy it to a new draft to correct it.",
     "ledger.manual.state.posted": "Posted as :journal. Open the journal.",
     "ledger.manual.state.discarded": "This journal was discarded. It will never be posted.",
+    "ledger.manual.state.discarded_reason": "Reason: :reason",
     "ledger.manual.unbalanced": "The debits and the credits must be equal, on two lines or more, before it can be posted.",
     "ledger.manual.no_lines": "Add at least one line.",
     "ledger.manual.account_invalid": "A line's account is not one of this school's accounts.",

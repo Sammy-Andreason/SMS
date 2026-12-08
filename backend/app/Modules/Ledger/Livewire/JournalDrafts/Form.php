@@ -22,6 +22,7 @@ use App\Modules\Ledger\Models\LedgerAccount;
 use App\Modules\Ledger\Queries\BalanceReads;
 use App\Modules\Ledger\Queries\Schema\JournalTriggers;
 use App\Modules\Ledger\Support\LedgerText;
+use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Http\FieldError;
 use App\Platform\Http\FieldInput;
 use App\Platform\Money\InvalidAmount;
@@ -233,6 +234,10 @@ class Form extends Component
             // A line on an account tied to a module's own records (a student's fees, a supplier's bills): the nightly
             // check reports what such a line moves until it is matched or reversed (phase L review I4).
             'tied' => array_any(self::accountIds($this->lines), fn (string $id): bool => in_array($this->accounts()[$id]->party_kind ?? null, [PartyKind::Student, PartyKind::Supplier], true)),
+            // A discarded draft's reason is kept on its audit event (DiscardJournalDraft), the only place it is written.
+            'discardReason' => $draft?->status === JournalDraftStatus::Discarded
+                ? AuditEvent::query()->where('subject_id', $draft->id)->where('action', 'ledger.journal_draft.discarded')->latest('occurred_at')->value('reason')
+                : null,
             'journal' => $draft?->status === JournalDraftStatus::Posted
                 ? Journal::query()->where('source_type', PostManualJournal::SOURCE_TYPE)->where('source_id', $draft->id)->where('source_event', PostManualJournal::EVENT)->first(['id', 'journal_no'])
                 : null,

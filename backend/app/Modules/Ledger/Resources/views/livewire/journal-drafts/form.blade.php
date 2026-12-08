@@ -135,7 +135,12 @@
                     <p class="m-0">{{ __('ledger.manual.state.rejected_reason', ['reason' => $draft?->decision_reason ?? '']) }}</p>
                 </div>
             @elseif ($status === \App\Modules\Ledger\JournalDraftStatus::Discarded)
-                <p class="ui-note m-0" role="status">{{ __('ledger.manual.state.discarded') }}</p>
+                <div class="ui-note m-0" role="status">
+                    <p class="m-0">{{ __('ledger.manual.state.discarded') }}</p>
+                    @if (is_string($discardReason))
+                        <p class="m-0">{{ __('ledger.manual.state.discarded_reason', ['reason' => $discardReason]) }}</p>
+                    @endif
+                </div>
             @elseif ($journal !== null)
                 <p class="ui-note ui-note-good m-0" role="status">
                     <a href="{{ route('ledger.journals.show', ['school' => $school, 'journal' => $journal->id]) }}" class="underline">{{ __('ledger.manual.state.posted', ['journal' => $journal->journal_no]) }}</a>

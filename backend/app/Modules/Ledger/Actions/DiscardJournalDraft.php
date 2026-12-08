@@ -16,8 +16,9 @@ use App\Platform\Tenancy\CurrentSchool;
 
 /**
  * Discards a manual journal draft nobody will post (phase L review I2b), with a reason
- * (`reason|ledger.manual.discard_reason_required`): a draft, one waiting for the principal (its maker takes it back)
- * or an approved one. Refused for any other (`form|ledger.manual.not_discardable`: rejected, posted or discarded
+ * (`reason|ledger.manual.discard_reason_required`): a draft, one waiting for the principal, or an approved one. Anyone
+ * who may post (ledger.journal.post) may discard any of them, not only its maker (ruling, Phase G fix wave B: the
+ * accountants of one school share the drafts; the reason is kept and shown on the draft's page). Refused for any other (`form|ledger.manual.not_discardable`: rejected, posted or discarded
  * already). A discarded draft is final (the freeze trigger) and never counts as waiting for anything (the approvals
  * list and nav, the month close's open drafts). Its lines stay as they were, and so does any decision. Auditable
  * writes `ledger.journal_draft.discarded` with the reason. ledger.journal.post. Locks: the draft FOR UPDATE.
