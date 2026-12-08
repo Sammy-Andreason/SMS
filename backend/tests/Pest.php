@@ -47,6 +47,7 @@ use Tests\Support\FakeSmsSender;
 use Tests\Support\Fixtures;
 use Tests\Support\LedgerChart;
 use Tests\Support\Money\ChecksBooksAfterEach;
+use Tests\Support\SourceFile;
 use Tests\TestCase;
 
 // Parallel database setup is done by Tests\Support\ParallelDatabase (clones of the
@@ -61,6 +62,8 @@ pest()->extend(TestCase::class)
 
 // Guards that need (or refuse) the caller's own transaction count from the wrapper's level.
 pest()->beforeEach(function (): void {
+    // The parsed source the guard rails read is kept for one test file at a time (SourceFile::keepFor).
+    SourceFile::keepFor((TestSuite::getInstance()->test ?? throw new LogicException('No test is running.'))::class);
     Transactions::useTestBaseline(DB::transactionLevel());
     // Stored files (Platform\Files) go to a fresh fake of their disk in every test, never to the real one.
     Storage::fake(config()->string('files.disk'));

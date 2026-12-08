@@ -48,8 +48,11 @@ final class SourceFile
     /** @var array<string, list<self>> */
     private static array $cache = [];
 
-    /** @var array<string, self> one file per path for every cached() set, so each is parsed once in the run */
+    /** @var array<string, self> one file per path for every cached() set, so each is parsed once in the test file */
     private static array $byPath = [];
+
+    /** The test file (its class) the cache is kept for (keepFor()). */
+    private static ?string $keptFor = null;
 
     public function __construct(public readonly string $path, private readonly string $code) {}
 
@@ -91,7 +94,7 @@ final class SourceFile
                     }
                 }
 
-                // One file, with its parsed tree, per path for the whole run (simplify C16 #16): a second tree of a file
+                // One file, with its parsed tree, per path for the test file (simplify C16 #16; keepFor()): a second tree of a file
                 // another rule parsed is what outgrew 512 MB at C6 and C15.
                 if (! isset(self::$byPath[$relative])) {
                     $code = file_get_contents($file->getPathname());
@@ -107,7 +110,7 @@ final class SourceFile
     }
 
     /**
-     * `in()` memoised for the whole run, so the many rules parse each file once: the sets overlap (`app` and
+     * `in()` memoised for the test file (keepFor()), so its many rules parse each file once: the sets overlap (`app` and
      * `app/Modules`), and share one file, with its parsed tree, per path. (A tree per set outgrew a 512 MB parallel
      * worker at C7a.)
      *
@@ -117,6 +120,28 @@ final class SourceFile
     public static function cached(array $directories): array
     {
         return self::$cache[implode('|', $directories)] ??= self::in($directories);
+    }
+
+    /**
+     * Keeps the files cached() and in() hold, with their parsed trees, for the test file $testClass only: when a test of
+     * another file starts, they are let go (Pest.php, before every test). The trees of the whole source come to several
+     * hundred MB; held for the rest of a serial run, they took it past its 1 GB in DemoBooksTest's PDF fonts (final fix
+     * wave item 6). A later file that reads the source parses it again, once.
+     */
+    public static function keepFor(string $testClass): void
+    {
+        if (self::$keptFor === $testClass) {
+            return;
+        }
+        self::$keptFor = $testClass;
+        if (self::$byPath !== []) {
+            self::$cache = [];
+            self::$byPath = [];
+            // Hand the freed memory back, not only to PHP's own allocator: a heap left this size, in pieces, still
+            // counts against the memory limit, and a later large allocation (a PDF's fonts) cannot reuse the pieces.
+            gc_collect_cycles();
+            gc_mem_caches();
+        }
     }
 
     public static function root(): string
