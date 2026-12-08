@@ -44,6 +44,7 @@ Order (O26, then the owner's 2026-11-15 goal): finish the foundation plan's Task
   - owner decision O26 of 2026-11-15: this stage order.
 - **In progress: Task 15** (the owner area and support access). **Next:** Task 16 (Excel import), then the fees and accounting design and the fees build; Task 21 (the two-school demo seed) after them.
 - **2026-12-03:** the fees build (Phases A to C), Task 16 (Excel import) and Task 21 (the two-school demo seed) are done and committed. The year-end screens (Tasks 22 and 23: remove or replace a parent; mark a student as left, enrol an existing student in a year, re-admit) are done too, reviewed and committed on `main` (2026-12-04). 2079 tests pass, serial and parallel; PHPStan max level clean; nothing pushed yet.
+- **2026-12-08:** the accounting plan (the ledger screens, payables, banking, reports, budgets and the month close; Phases L, E, F and G) is built and committed on `main`. Both demo schools hold a year of books. Before go-live: the whole-phase review of Phase G and its fixes, the browser checks of the Payables, Banking and reports screens, and the accountant's go-live checklist (`docs/accounting-go-live-checklist.md`).
 
 **Delivers — Foundation**
 - Multi-school platform with strict isolation between schools.

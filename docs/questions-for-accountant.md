@@ -35,6 +35,15 @@ Please answer what you can. Short answers, photos of registers or sample files a
 12. **Leave.** Which leave types do staff get (casual, medical, maternity, paternity, earned, others), how many days a year each, and can unused days carry over?
 13. **Filing.** Which returns do you file each month or year (tax, provident fund), and in what format?
 
+**Added in December 2026, now that the accounts part is built**
+
+The system now keeps the books, with a starting answer to each question above. The list of those answers, and the steps before the school uses it, are in the go-live checklist (`docs/accounting-go-live-checklist.md`). A few more questions came up while building:
+
+14. **Cash on hand.** Do you count the cash on hand (not only petty cash) at each month end? The system asks for a short note saying who counted it before a month is closed.
+15. **Switching over mid-year.** On the switch-over day, should the old books' figures be the balance sheet only, or also this year's income and expenses so far? If the second, the first month's income and expenditure report will include them.
+16. **Deductions in reports.** Fee concessions and accumulated depreciation are shown as negative amounts inside their section. Is that how you want to read them, or should they be marked "less"?
+17. **Tax deducted at source.** When you deduct tax from a supplier payment, do you pay it to the government monthly, and do you need a report of what was deducted per supplier?
+
 Payroll will not replace your current method straight away. We plan to run both side by side for two to three months, and switch only once they agree every month.
 
 Thank you very much. Please reply whenever convenient, or let us know a time to go through it together.

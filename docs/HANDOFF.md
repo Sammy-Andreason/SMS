@@ -2,7 +2,8 @@
 
 **Written:** 2026-11-13 (evening). **Updated:** 2026-11-15 for owner decision O26 (the stages change; see `docs/ROADMAP.md`).
 **Where things stand (2026-12-04):** foundation Tasks 1 to 16, 21, 22 and 23 are done, and Fees Phases A to C are done. Everything is committed on `main`; nothing is pushed.
-**Next:** the accounting plan (design Phases L, E, F and G), then go-live. Open owner items: the amended ARCHITECTURE §3.12 (a parent has the role only while linked to a child), and the decisions report at `.superpowers/sdd/2026-11-15-fees/owner-decisions-draft.md`.
+**Accounting (2026-12-08):** the accounting plan (Phases L, E, F and G, `docs/superpowers/plans/2026-12-04-accounting.md`) is built: its last task, G6, gave both demo schools a year of books (`DemoSeeder` with `database/seeders/Demo/`) and wrote `docs/accounting-go-live-checklist.md`. Left: the code carries marked G6 in the ledger (`.superpowers/sdd/2026-12-04-accounting/`), Phase G's whole-phase review and fix wave, and the browser checks of the Payables, Banking and Phase G screens. The dev database's demo schools were seeded before the books and are left as they are; seed a fresh scratch database to see the books.
+**Next:** the accounting go-live checklist with the accountant, then go-live. Open owner items: the amended ARCHITECTURE §3.12 (a parent has the role only while linked to a child), and the decisions report at `.superpowers/sdd/2026-11-15-fees/owner-decisions-draft.md`.
 
 The mobile app (the plan's Tasks 17–20) is Stage 2 now, with attendance and staff leave. Ask the owner how far to go before starting.
 
