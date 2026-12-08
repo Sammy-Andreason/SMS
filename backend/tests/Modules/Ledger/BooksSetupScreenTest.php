@@ -289,7 +289,7 @@ it('shows the finished setup read-only and refuses a second run', function (): v
         ->assertHasErrors('formError');
 
     expect(refusedWith(fn () => completeBooks($a, $accountant, banks: ['Another bank'])))->toBe('form|ledger.books.already_set_up')
-        ->and(FiscalYear::query()->pluck('name')->all())->toBe(['2026', '2027'])
+        ->and(FiscalYear::query()->orderBy('starts_on')->pluck('name')->all())->toBe(['2026', '2027'])
         ->and(LedgerAccount::query()->where('money_kind', MoneyKind::Bank)->count())->toBe(1);
 
     // Another run that got as far as the year first (or committed meanwhile) is refused the same way.
