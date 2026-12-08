@@ -130,6 +130,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Str;
 use LogicException;
+use PHPUnit\Framework\Assert;
 use Tests\Support\Pdf;
 
 /**
@@ -1076,7 +1077,10 @@ final class Operations
      * check that fails (dues still to generate, a draft left waiting, months away to settle) is a valid refusal. Before
      * closing the switch-over month the accountant settles the opening check when it is not (settleOpening()), as the
      * close requires; the run's own opening operations rarely leave it settled. CLOSE_WARNINGS is the run's list of the
-     * warnings: a new warning would be refused as needing a reason, an unlisted refusal, and fail the run loudly.
+     * warnings: a new warning would be refused as needing a reason, an unlisted refusal, and fail the run loudly. A month
+     * whose last day has not passed (July, today's month, or one picked after it) is refused as not ended, a valid
+     * refusal only for such a month (G fix wave A: a month closes only after its last day); the draw is unchanged, so
+     * the run still asks for July now and then and is refused.
      */
     private static function close(MoneyProperty $run): Step
     {
@@ -1099,7 +1103,7 @@ final class Operations
                 throw $refused;
             }
             $run->counts['months closed']++;
-        }, ['period|ledger.period.already_closed', 'form|ledger.close.blocked'], $month);
+        }, ['period|ledger.period.already_closed', 'form|ledger.close.blocked', 'form|ledger.close.not_ended'], $month);
     }
 
     /**
@@ -1110,6 +1114,13 @@ final class Operations
      */
     private static function closeBlocked(MoneyProperty $run, FiscalPeriod $month, FieldError $refused): void
     {
+        if ($refused->messageKey === 'ledger.close.not_ended') {
+            // Valid only for a month whose last day is today or later.
+            Assert::assertTrue($month->ends_on->toDateString() >= app(SchoolClock::class)->today()->toDateString(), "{$month->starts_on->format('M Y')} has ended, yet its close was refused as not ended.");
+            $run->counts['closes refused as not ended']++;
+
+            return;
+        }
         if ($refused->messageKey !== 'ledger.close.blocked') {
             return;
         }

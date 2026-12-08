@@ -77,12 +77,16 @@ it('shows the months, the next month\'s checklist, and closes it for the account
     // A draft waiting in January: the line says it blocks, and Close is refused in words.
     $draft = ManualJournals::stationery('2027-01-20');
     $screen->call('$refresh')->assertSee(__('ledger.periods.blocks'));
-    $screen->call('close', FiscalPeriod::query()->where('starts_on', '2027-01-01')->sole()->id)->assertHasErrors('formError');
+    $screen->call('askClose', FiscalPeriod::query()->where('starts_on', '2027-01-01')->sole()->id)->call('confirmClose')->assertHasErrors('formError');
     $screen->assertSee(__('ledger.close.check.'.LedgerCloseChecks::NO_DRAFTS));
     expect(FiscalPeriod::query()->where('starts_on', '2027-01-01')->sole()->status)->toBe(PeriodStatus::Open);
 
     app(DiscardJournalDraft::class)->handle($draft, 'Not needed now');
-    $screen->call('close', FiscalPeriod::query()->where('starts_on', '2027-01-01')->sole()->id)->assertHasNoErrors();
+    // Close asks first, naming the month; nothing is closed until it is confirmed.
+    $screen->call('askClose', FiscalPeriod::query()->where('starts_on', '2027-01-01')->sole()->id)
+        ->assertSee(__('ledger.periods.close_confirm', ['month' => 'January 2027']));
+    expect(FiscalPeriod::query()->where('starts_on', '2027-01-01')->sole()->status)->toBe(PeriodStatus::Open);
+    $screen->call('confirmClose')->assertHasNoErrors();
     $screen->assertSee(__('ledger.periods.closed_by', ['who' => 'Sonam Wangmo', 'when' => '10 Mar 2027']))
         ->assertSee(__('ledger.periods.next', ['month' => 'February 2027']))
         ->assertSee(__('ledger.periods.event.closed'));
@@ -90,7 +94,9 @@ it('shows the months, the next month\'s checklist, and closes it for the account
 
     // A Close for the month the screen showed, sent after that month was closed: refused, the next month left open
     // (the reasons typed were for the month shown).
-    $screen->call('close', FiscalPeriod::query()->where('starts_on', '2027-01-01')->sole()->id)->assertHasErrors(['formError' => __('ledger.periods.moved_on')]);
+    $screen->call('askClose', FiscalPeriod::query()->where('starts_on', '2027-01-01')->sole()->id)->call('confirmClose')->assertHasErrors(['formError' => __('ledger.periods.moved_on')]);
+    // A confirm sent with no dialog open does nothing.
+    $screen->call('confirmClose')->assertHasNoErrors();
     expect(FiscalPeriod::query()->where('starts_on', '2027-02-01')->sole()->status)->toBe(PeriodStatus::Open);
 
     // The nav shows it to whoever may see the books, with the ledger on.
@@ -108,11 +114,11 @@ it('a warning on the screen takes a reason, kept with the close', function (): v
     $field = Periods::reasonField(LedgerCloseChecks::CASH_COUNTED);
     $screen = Livewire::test(Periods::class);
     $screen->assertSee(__('ledger.periods.warning'))
-        ->call('close', FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole()->id)->assertHasErrors('formError');
+        ->call('askClose', FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole()->id)->call('confirmClose')->assertHasErrors('formError');
 
     $screen->set("reasons.{$field}", 'Counted Nu. 12,000 on 30 Nov by Sonam')
         ->set('reasons.'.Periods::reasonField('banking.reconciled'), 'The statement comes in December')
-        ->call('close', FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole()->id)->assertHasNoErrors();
+        ->call('askClose', FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole()->id)->call('confirmClose')->assertHasNoErrors();
 
     expect(LedgerPeriodEvent::query()->sole()->overrides)->toEqual([
         LedgerCloseChecks::CASH_COUNTED => 'Counted Nu. 12,000 on 30 Nov by Sonam',
@@ -121,12 +127,31 @@ it('a warning on the screen takes a reason, kept with the close', function (): v
     $screen->assertSee('Counted Nu. 12,000 on 30 Nov by Sonam');
 });
 
+it('offers no Close for a month that has not ended, and says when it can be', function (): void {
+    periodsScreen();
+    $january = FiscalPeriod::query()->where('starts_on', '2027-01-01')->sole();
+    $february = FiscalPeriod::query()->where('starts_on', '2027-02-01')->sole();
+    Livewire::test(Periods::class)->call('askClose', $january->id)->call('confirmClose');
+    Livewire::test(Periods::class)->call('askClose', $february->id)->call('confirmClose');
+
+    // 10 March: March is next, with its checks, but no Close until 1 April.
+    Livewire::test(Periods::class)
+        ->assertSee(__('ledger.periods.next', ['month' => 'March 2027']))
+        ->assertSee(__('ledger.close.check.'.LedgerCloseChecks::VERIFIED))
+        ->assertSee(__('ledger.periods.not_ended', ['day' => '1 Apr 2027']))
+        ->assertDontSee(__('ledger.periods.close'))
+        // Sent anyway, it is refused in words.
+        ->call('askClose', FiscalPeriod::query()->where('starts_on', '2027-03-01')->sole()->id)->call('confirmClose')
+        ->assertHasErrors(['formError' => __('ledger.close.not_ended', ['month' => 'March 2027', 'day' => '1 Apr 2027'])]);
+    expect(FiscalPeriod::query()->where('starts_on', '2027-03-01')->sole()->status)->toBe(PeriodStatus::Open);
+});
+
 it('the principal reopens the latest closed month with a reason; no one else may', function (): void {
     [$school, , $principal, $admin] = periodsScreen();
     $january = FiscalPeriod::query()->where('starts_on', '2027-01-01')->sole();
     $february = FiscalPeriod::query()->where('starts_on', '2027-02-01')->sole();
-    Livewire::test(Periods::class)->call('close', $january->id);
-    Livewire::test(Periods::class)->call('close', $february->id);
+    Livewire::test(Periods::class)->call('askClose', $january->id)->call('confirmClose');
+    Livewire::test(Periods::class)->call('askClose', $february->id)->call('confirmClose');
 
     // The accountant may not reopen.
     Livewire::test(Periods::class)->assertDontSee(__('ledger.periods.reopen'))->call('askReopen', $february->id)->assertForbidden();
@@ -146,6 +171,7 @@ it('the principal reopens the latest closed month with a reason; no one else may
     // The school admin sees the books, closes and reopens nothing.
     ActsInSchool::signedIn($school, $admin);
     Livewire::test(Periods::class)->assertDontSee(__('ledger.periods.reopen'))->assertDontSee(__('ledger.periods.close'))
-        ->call('close', $february->id)->assertForbidden();
+        ->call('askClose', $february->id)->assertForbidden();
+    Livewire::test(Periods::class)->call('confirmClose')->assertForbidden();
     Livewire::test(Periods::class)->call('askReopen', $january->id)->assertForbidden();
 });

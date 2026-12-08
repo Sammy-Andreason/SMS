@@ -18,7 +18,9 @@ use App\Modules\Ledger\Support\CloseChecklist;
 use App\Modules\Ledger\Support\LedgerCloseChecks;
 use App\Platform\Http\FieldError;
 use App\Platform\Identity\Models\User;
+use App\Platform\Reporting\ReportDates;
 use App\Platform\Tenancy\CurrentSchool;
+use App\Platform\Tenancy\SchoolClock;
 use App\Platform\Ui\Forms\AsksToConfirm;
 use App\Platform\Ui\Forms\HandlesFieldErrors;
 use App\Platform\Ui\Forms\RequiresPermission;
@@ -29,8 +31,9 @@ use Livewire\Component;
 /**
  * `/books/periods` (design 3.12, 3.15, 7.2; plan G4; D43): each financial year's twelve months with their status and
  * who closed them; the next month to close (the earliest open one from the switch-over month on) with its checklist,
- * each line passed, blocking, or a warning with a box for the reason it is closed over; Close (ledger.period.close:
- * ClosePeriod, which runs the checklist again after its lock); Reopen on the latest closed month (ledger.period.reopen,
+ * each line passed, blocking, or a warning with a box for the reason it is closed over; Close once the month has
+ * ended (ledger.period.close, in a confirm dialog naming the month: ClosePeriod, which runs the checklist again after its
+ * lock; before then a line says the day it may be closed); Reopen on the latest closed month (ledger.period.reopen,
  * with a reason, in a confirm dialog: ReopenPeriod); and the event log, newest first, with each close's reasons.
  * Seen by whoever may see the books (ledger.journal.view). A reason box is keyed by reasonField() (a check's name has
  * dots, which Livewire would read as a path). A closed month's month-end pack is queued from here too (OffersMonthEndPack,
@@ -60,13 +63,32 @@ class Periods extends Component
         return str_replace('.', '__', $name);
     }
 
+    /** Opens the Close dialog for the month the screen shows ($periodId), naming it, to whoever may close. */
+    public function askClose(string $periodId): void
+    {
+        $this->requirePermission(ClosePeriod::PERMISSION);
+        $this->ask('close', $periodId);
+    }
+
+    /** The dialog's confirm: closes the month it was opened for. */
+    public function confirmClose(): void
+    {
+        $this->requirePermission(ClosePeriod::PERMISSION);
+        $periodId = $this->asked('close');
+        if ($periodId === null) {
+            return;
+        }
+
+        $this->close($periodId);
+        $this->closeKeepingErrors();
+    }
+
     /**
      * Closes the month the screen showed ($periodId), with the reasons typed for its warnings; refused in words when it
      * is no longer the next to close (closed or reopened meanwhile: the reasons were typed for it).
      */
-    public function close(string $periodId): void
+    private function close(string $periodId): void
     {
-        $this->requirePermission(ClosePeriod::PERMISSION);
         $next = $this->nextToClose();
 
         $overrides = [];
@@ -141,6 +163,10 @@ class Periods extends Component
                 'message' => $result->message,
             ], app(CloseChecklist::class)->run($next)),
             'mayClose' => $next !== null && $this->may(ClosePeriod::PERMISSION),
+            // A month closes only after its last day (ClosePeriod refuses it before): the day it may be, while it may not.
+            'notEnded' => $next === null || ClosePeriod::firstDayToClose($next)->toDateString() <= app(SchoolClock::class)->today()->toDateString()
+                ? null : ReportDates::dayText(ClosePeriod::firstDayToClose($next)),
+            'closeMonth' => $this->asking === 'close' ? self::month(FiscalPeriod::query()->find($this->askingAbout)) : null,
             'reopenable' => $latest !== null && $this->may(ReopenPeriod::PERMISSION) ? $latest->id : null,
             'reopenMonth' => $latest === null ? null : self::month($latest),
             'events' => $events->map(fn (LedgerPeriodEvent $event): array => [

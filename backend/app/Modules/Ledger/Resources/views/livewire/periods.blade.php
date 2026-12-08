@@ -11,6 +11,11 @@
         <p class="ui-note ui-note-bad m-0" role="alert">{{ $message }}</p>
     @enderror
 
+    @if ($asking === 'close')
+        <x-ui::confirm-dialog :message="__('ledger.periods.close_confirm', ['month' => $closeMonth])" :warning="__('ledger.periods.close_warning')"
+            confirm="confirmClose" cancel="stopAsking" :confirm-label="__('ledger.periods.close')" />
+    @endif
+
     @if ($asking === 'reopen')
         <x-ui::confirm-dialog :message="__('ledger.periods.reopen_confirm', ['month' => $reopenMonth])" :warning="__('ledger.periods.reopen_warning')"
             reason danger confirm="confirmReopen" cancel="stopAsking" :confirm-label="__('ledger.periods.reopen')" />
@@ -41,9 +46,11 @@
                     </li>
                 @endforeach
             </ul>
-            @if ($mayClose)
+            @if ($notEnded !== null)
+                <p class="ui-note m-0">{{ __('ledger.periods.not_ended', ['day' => $notEnded]) }}</p>
+            @elseif ($mayClose)
                 <div>
-                    <button type="button" class="ui-btn ui-btn-primary" wire:click="close('{{ $nextId }}')">{{ __('ledger.periods.close') }}</button>
+                    <button type="button" class="ui-btn ui-btn-primary" wire:click="askClose('{{ $nextId }}')">{{ __('ledger.periods.close') }}</button>
                 </div>
             @endif
         @endif

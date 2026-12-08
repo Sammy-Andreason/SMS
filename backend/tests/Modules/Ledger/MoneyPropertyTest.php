@@ -112,8 +112,11 @@ const MONEY_REQUIRED_COUNTS = [
     'months closed' => 'month closed through the checklist',
 ];
 
-/** What explains a seed that closes no month (G4 review minor 1): a close refused as blocked, counted by its check. */
-const MONEY_CLOSE_BLOCKS = ['closes blocked by the opening', 'closes blocked by an earlier month open', 'closes blocked by another check'];
+/**
+ * What explains a seed that closes no month (G4 review minor 1): a close refused as blocked, counted by its check, or
+ * refused as the month had not ended (July, today's month; G fix wave A).
+ */
+const MONEY_CLOSE_BLOCKS = ['closes blocked by the opening', 'closes blocked by an earlier month open', 'closes blocked by another check', 'closes refused as not ended'];
 
 /**
  * The fixed seeds: a few that together do every operation and count, in this order. When the generator changes,

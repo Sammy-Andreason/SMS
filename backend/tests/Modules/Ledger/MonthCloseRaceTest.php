@@ -26,7 +26,8 @@ use Tests\Support\RaceHolder;
  */
 
 beforeEach(function (): void {
-    Carbon::setTestNow('2026-11-15 10:00:00');
+    // 1 December: November has ended, so it may close (a month closes only after its last day).
+    Carbon::setTestNow('2026-12-01 10:00:00');
 });
 
 afterEach(function (): void {
@@ -101,6 +102,8 @@ it('a close waits for a reopen of the month before, and is refused once it commi
     BillRace::run(function (BillRace $r): void {
         $november = FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole();
         $december = FiscalPeriod::query()->where('starts_on', '2026-12-01')->sole();
+        // January 2027: December has ended too.
+        Carbon::setTestNow('2027-01-05 10:00:00');
         app(ClosePeriod::class)->handle($november);
 
         // The principal's reopen of November, under way on the other connection: November FOR UPDATE, moved, held.

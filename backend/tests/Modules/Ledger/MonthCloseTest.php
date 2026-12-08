@@ -61,7 +61,8 @@ use Tests\Support\Postings;
  */
 
 beforeEach(function (): void {
-    Carbon::setTestNow('2027-03-10 10:00:00');
+    // April: January to March have ended, so each may close (a month closes only after its last day).
+    Carbon::setTestNow('2027-04-10 10:00:00');
 });
 
 afterEach(function (): void {
@@ -185,6 +186,39 @@ it('closes a month that passes, with an event row and an audit event; a second c
         expect(fn () => app(ClosePeriod::class)->handle($february))->toThrow(AuthorizationException::class)
             ->and(fn () => app(ReopenPeriod::class)->handle($january, 'A late receipt'))->toThrow(AuthorizationException::class);
     });
+});
+
+it('a month closes only after its last day, by the school\'s clock', function (): void {
+    [, , , $january, $february, $march] = closeBooks();
+    app(ClosePeriod::class)->handle($january);
+    app(ClosePeriod::class)->handle($february);
+
+    // 31 March, 11 pm in Thimphu: March has not ended, though it passes every check. Nothing is written.
+    Carbon::setTestNow(CarbonImmutable::parse('2027-03-31 23:00', 'Asia/Thimphu'));
+    [$refusal, $replace] = closeRefusal(fn () => app(ClosePeriod::class)->handle($march));
+    expect($refusal)->toBe('form|ledger.close.not_ended')
+        ->and($replace)->toBe(['month' => 'March 2027', 'day' => '1 Apr 2027'])
+        ->and($march->fresh()?->status)->toBe(PeriodStatus::Open)
+        ->and(LedgerPeriodEvent::query()->count())->toBe(2);
+    // A later month is refused the same way, before its checks are asked (it would be out of order too).
+    expect(closeRefusal(fn () => app(ClosePeriod::class)->handle(FiscalPeriod::query()->where('starts_on', '2027-05-01')->sole()))[0])->toBe('form|ledger.close.not_ended');
+
+    // Half past midnight on 1 April in Thimphu (still 31 March in UTC): March has ended and closes.
+    Carbon::setTestNow(CarbonImmutable::parse('2027-04-01 00:30', 'Asia/Thimphu'));
+    expect(Carbon::now('UTC')->toDateString())->toBe('2027-03-31')
+        ->and(app(ClosePeriod::class)->handle($march)->status)->toBe(PeriodStatus::Closed);
+});
+
+it('a month before the switch-over month is never closed', function (): void {
+    Carbon::setTestNow('2026-12-05 10:00:00');
+    Banking::books();
+    $october = FiscalPeriod::query()->where('starts_on', '2026-10-01')->sole();
+
+    [$refusal, $replace] = closeRefusal(fn () => app(ClosePeriod::class)->handle($october));
+    expect($refusal)->toBe('form|ledger.close.before_books')
+        ->and($replace)->toBe(['month' => 'October 2026', 'first' => 'November 2026'])
+        ->and($october->fresh()?->status)->toBe(PeriodStatus::Open)
+        ->and(LedgerPeriodEvent::query()->count())->toBe(0);
 });
 
 it('a rejected manual journal draft does not block the close', function (): void {

@@ -224,6 +224,7 @@ final class MoneyProperty
         'closes blocked by the opening' => 0,
         'closes blocked by an earlier month open' => 0,
         'closes blocked by another check' => 0,
+        'closes refused as not ended' => 0,
         'opening settles given up' => 0,
     ];
 
