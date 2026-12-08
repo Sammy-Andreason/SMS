@@ -2,7 +2,7 @@
     The months of the books and their close (Periods): the next month to close with its checklist (each line passed,
     blocking, or a warning with a box for the reason it is closed over) and Close; each financial year's months with
     their status and who closed them, Reopen on the latest closed month (with its confirm dialog and reason); the event
-    log with each close's reasons; the month-end pack of a closed month.
+    log with each close's reasons; the month-end pack panel of the closed months (its own component).
 --}}
 <div class="flex flex-col gap-5">
     <x-ui::page-header :eyebrow="__('ledger.books.eyebrow')" :title="__('ledger.periods.title')" :subtitle="__('ledger.periods.intro')" />
@@ -26,6 +26,9 @@
             <h2 id="next-month" class="m-0 text-lg font-semibold">{{ __('ledger.periods.none_open') }}</h2>
         @else
             <h2 id="next-month" class="m-0 text-lg font-semibold">{{ __('ledger.periods.next', ['month' => $next]) }}</h2>
+            @unless ($mayClose)
+                <p class="m-0 text-muted">{{ __('ledger.periods.checks_for_closer') }}</p>
+            @endunless
             <ul class="m-0 flex list-none flex-col gap-3 p-0">
                 @foreach ($checks as $check)
                     <li wire:key="check-{{ $check['field'] }}" class="flex flex-col gap-1">
@@ -56,7 +59,9 @@
         @endif
     </section>
 
-    <x-ledger::month-end-pack :pack="$pack" />
+    @if ($mayPack)
+        <livewire:ledger::month-end-pack-panel />
+    @endif
 
     @foreach ($years as $year)
         <div class="ui-table-wrap" wire:key="year-{{ $year['name'] }}">

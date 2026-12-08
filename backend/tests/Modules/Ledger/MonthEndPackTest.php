@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Banking\Actions\SwitchBankingOn;
 use App\Modules\Ledger\Documents\MonthEndPack;
+use App\Modules\Ledger\Livewire\MonthEndPackPanel;
 use App\Modules\Ledger\Livewire\Periods as PeriodsScreen;
 use App\Modules\Ledger\Livewire\Reports as ReportsScreen;
 use App\Modules\Ledger\Models\FiscalPeriod;
@@ -26,6 +27,8 @@ use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Queue;
+use Livewire\Component;
+use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 use Smalot\PdfParser\Parser;
 use Tests\Support\ActsInSchool;
@@ -96,6 +99,17 @@ function mepSingle(string $key, array $params): array
     return array_map(fn (array $cells): string => implode(' | ', array_column($cells, 0)), app(ReportOutput::class)->table(app(ReportRegistry::class)->get($key), $params)['rows']);
 }
 
+/**
+ * The screen $screen renders the month-end pack panel as its own component (Phase G review M-3).
+ *
+ * @param  Testable<covariant Component>  $screen
+ */
+function mepShowsPanel(Testable $screen): void
+{
+    $name = app('livewire.factory')->resolveComponentName(MonthEndPackPanel::class);
+    $screen->assertSeeHtml(trim(htmlspecialchars((string) json_encode(['name' => $name])), '{}'));
+}
+
 it("the pack's figures equal the single reports", function (): void {
     $march = mepSchool();
     $bank = FeePayments::account('1100');
@@ -125,7 +139,8 @@ it("the pack's figures equal the single reports", function (): void {
     // Queued from the Periods screen, run by the job with nobody signed in: one PDF, audited, printed for the requester.
     Queue::fake();
     $accountant = Auth::user();
-    Livewire::test(PeriodsScreen::class)->call('requestPack', $march->id)->assertSee(__('ui.export.preparing'));
+    mepShowsPanel(Livewire::test(PeriodsScreen::class));
+    Livewire::test(MonthEndPackPanel::class)->call('requestPack', $march->id)->assertSee(__('ui.export.preparing'))->assertSeeHtml('wire:poll');
     $run = ReportRun::query()->sole();
     expect($run->report_key)->toBe(MonthEndPackReport::KEY)
         ->and($run->params)->toBe(['month' => '2026-03'])
@@ -177,15 +192,22 @@ it('is offered for a closed month on the Periods and Reports screens, to whoever
     $april = FiscalPeriod::query()->where('starts_on', '2026-04-01')->sole();
     Queue::fake();
 
-    Livewire::test(PeriodsScreen::class)->assertSee(__('ledger.pack.button'))
+    mepShowsPanel(Livewire::test(PeriodsScreen::class));
+    mepShowsPanel(Livewire::test(ReportsScreen::class));
+    Livewire::test(MonthEndPackPanel::class)->assertSee(__('ledger.pack.button'))->assertSee(__('ledger.pack.title'))
         ->call('requestPack', $april->id)->assertForbidden();
-    Livewire::test(ReportsScreen::class)->assertSee(__('ledger.pack.title'))
-        ->assertSee('March 2026')->call('requestPack', $march->id)->assertSee(__('ui.export.preparing'));
+    Livewire::test(MonthEndPackPanel::class)->assertSee('March 2026')->assertDontSeeHtml('wire:poll')
+        ->call('requestPack', $march->id)->assertSee(__('ui.export.preparing'));
+    expect(ReportRun::query()->where('report_key', MonthEndPackReport::KEY)->count())->toBe(1);
+
+    // A malformed month id (a stale or tampered call) is refused in words, not with a database error.
+    Livewire::test(MonthEndPackPanel::class)->call('requestPack', 'not-a-month')->assertHasErrors(['pack' => __('ledger.pack.month_invalid')]);
     expect(ReportRun::query()->where('report_key', MonthEndPackReport::KEY)->count())->toBe(1);
 
     // A facilitator sees neither.
     $school = app(CurrentSchool::class)->require();
     ActsInSchool::signedIn($school, ActsInSchool::userWithRole($school, Role::Facilitator));
+    Livewire::test(MonthEndPackPanel::class)->assertForbidden();
     expect(fn () => app(ExportReport::class)->queue(app(ReportRegistry::class)->get(MonthEndPackReport::KEY), ['month' => '2026-03'], ReportFormat::Pdf))
         ->toThrow(AuthorizationException::class);
 });

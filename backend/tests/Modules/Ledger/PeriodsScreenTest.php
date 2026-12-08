@@ -3,10 +3,12 @@
 declare(strict_types=1);
 
 use App\Modules\Ledger\Actions\DiscardJournalDraft;
+use App\Modules\Ledger\Livewire\MonthEndPackPanel;
 use App\Modules\Ledger\Livewire\Periods;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\Models\LedgerPeriodEvent;
 use App\Modules\Ledger\PeriodStatus;
+use App\Modules\Ledger\Support\CloseChecklist;
 use App\Modules\Ledger\Support\LedgerCloseChecks;
 use App\Platform\Authorization\Role;
 use App\Platform\Authorization\SchoolAccess;
@@ -15,7 +17,9 @@ use App\Platform\Settings\Models\SchoolModule;
 use App\Platform\Tenancy\Models\School;
 use App\Platform\Ui\Navigation;
 use App\Platform\Ui\NavItem;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
 use Tests\Support\Banking;
@@ -95,8 +99,9 @@ it('shows the months, the next month\'s checklist, and closes it for the account
     // A Close for the month the screen showed, sent after that month was closed: refused, the next month left open
     // (the reasons typed were for the month shown).
     $screen->call('askClose', FiscalPeriod::query()->where('starts_on', '2027-01-01')->sole()->id)->call('confirmClose')->assertHasErrors(['formError' => __('ledger.periods.moved_on')]);
-    // A confirm sent with no dialog open does nothing.
+    // A confirm sent with no dialog open does nothing; a month id that is not one is refused.
     $screen->call('confirmClose')->assertHasNoErrors();
+    Livewire::test(Periods::class)->call('askClose', 'not-a-month')->assertForbidden();
     expect(FiscalPeriod::query()->where('starts_on', '2027-02-01')->sole()->status)->toBe(PeriodStatus::Open);
 
     // The nav shows it to whoever may see the books, with the ledger on.
@@ -144,6 +149,45 @@ it('offers no Close for a month that has not ended, and says when it can be', fu
         ->call('askClose', FiscalPeriod::query()->where('starts_on', '2027-03-01')->sole()->id)->call('confirmClose')
         ->assertHasErrors(['formError' => __('ledger.close.not_ended', ['month' => 'March 2027', 'day' => '1 Apr 2027'])]);
     expect(FiscalPeriod::query()->where('starts_on', '2027-03-01')->sole()->status)->toBe(PeriodStatus::Open);
+});
+
+/** How many reads of manual journal drafts $act makes (the checklist's "no draft waiting" reads them; nothing else here). */
+function periodsDraftReads(Closure $act): int
+{
+    $reads = 0;
+    DB::listen(function (QueryExecuted $query) use (&$reads): void {
+        $reads += str_contains($query->sql, 'from "journal_drafts"') ? 1 : 0;
+    });
+    $act();
+
+    return $reads;
+}
+
+it('works out the checklist only for whoever may close, once a request; the pack panel polls without it', function (): void {
+    [$school, , , $admin] = periodsScreen();
+    $january = FiscalPeriod::query()->where('starts_on', '2027-01-01')->sole();
+    $once = periodsDraftReads(fn () => app(CloseChecklist::class)->run($january));
+    expect($once)->toBeGreaterThan(0);
+
+    // The accountant: one run a request, on the first render and on each later one.
+    $screen = null;
+    expect(periodsDraftReads(function () use (&$screen): void {
+        $screen = Livewire::test(Periods::class);
+    }))->toBe($once);
+    expect(periodsDraftReads(fn () => $screen?->call('$refresh')))->toBe($once);
+    // Opening the dialog is one request, one run. The close: its own run under its lock, then one for the next
+    // month's list; the pack panel is told.
+    expect(periodsDraftReads(fn () => $screen?->call('askClose', $january->id)))->toBe($once);
+    expect(periodsDraftReads(fn () => $screen?->call('confirmClose')->assertDispatched(MonthEndPackPanel::MONTHS_CHANGED)))->toBe(2 * $once)
+        ->and($january->fresh()?->status)->toBe(PeriodStatus::Closed);
+
+    // The pack panel is its own component: its poll re-renders only itself, never the checklist.
+    $panel = Livewire::test(MonthEndPackPanel::class)->assertSee('January 2027');
+    expect(periodsDraftReads(fn () => $panel->call('$refresh')))->toBe(0);
+
+    // The school admin sees the books but may not close: the checklist is never worked out.
+    ActsInSchool::signedIn($school, $admin);
+    expect(periodsDraftReads(fn () => Livewire::test(Periods::class)->assertSee(__('ledger.periods.next', ['month' => 'February 2027']))->assertSee(__('ledger.periods.checks_for_closer'))->call('$refresh')))->toBe(0);
 });
 
 it('the principal reopens the latest closed month with a reason; no one else may', function (): void {

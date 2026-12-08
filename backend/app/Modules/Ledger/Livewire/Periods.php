@@ -8,12 +8,12 @@ use App\Modules\Ledger\Actions\ClosePeriod;
 use App\Modules\Ledger\Actions\ReopenPeriod;
 use App\Modules\Ledger\Contracts\BooksSetup;
 use App\Modules\Ledger\Contracts\CloseCheckResult;
-use App\Modules\Ledger\Livewire\Concerns\OffersMonthEndPack;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\Models\FiscalYear;
 use App\Modules\Ledger\Models\LedgerPeriodEvent;
 use App\Modules\Ledger\PeriodStatus;
 use App\Modules\Ledger\Queries\PeriodQueries;
+use App\Modules\Ledger\Reports\LedgerReport;
 use App\Modules\Ledger\Support\CloseChecklist;
 use App\Modules\Ledger\Support\LedgerCloseChecks;
 use App\Platform\Http\FieldError;
@@ -25,6 +25,7 @@ use App\Platform\Ui\Forms\AsksToConfirm;
 use App\Platform\Ui\Forms\HandlesFieldErrors;
 use App\Platform\Ui\Forms\RequiresPermission;
 use Illuminate\Contracts\View\View;
+use Illuminate\Support\Str;
 use Livewire\Attributes\Layout;
 use Livewire\Component;
 
@@ -36,13 +37,14 @@ use Livewire\Component;
  * lock; before then a line says the day it may be closed); Reopen on the latest closed month (ledger.period.reopen,
  * with a reason, in a confirm dialog: ReopenPeriod); and the event log, newest first, with each close's reasons.
  * Seen by whoever may see the books (ledger.journal.view). A reason box is keyed by reasonField() (a check's name has
- * dots, which Livewire would read as a path). A closed month's month-end pack is queued from here too (OffersMonthEndPack,
- * for ledger.report.view; plan G5).
+ * dots, which Livewire would read as a path). The checklist is worked out only for whoever may close, at most once a
+ * request (checks()). A closed month's month-end pack is queued from its own panel here (MonthEndPackPanel, for
+ * ledger.report.view; plan G5), told after a close or a reopen so its list follows.
  */
 #[Layout('ui::layouts.school')]
 class Periods extends Component
 {
-    use AsksToConfirm, HandlesFieldErrors, OffersMonthEndPack, RequiresPermission;
+    use AsksToConfirm, HandlesFieldErrors, RequiresPermission;
 
     public const string PERMISSION = 'ledger.journal.view';
 
@@ -51,6 +53,9 @@ class Periods extends Component
 
     /** @var array<string, string> reasonField(check name) => the reason typed */
     public array $reasons = [];
+
+    /** @var array<string, list<CloseCheckResult>> month id => its checklist, this request only (private: never sent out) */
+    private array $checklists = [];
 
     public function mount(): void
     {
@@ -67,6 +72,7 @@ class Periods extends Component
     public function askClose(string $periodId): void
     {
         $this->requirePermission(ClosePeriod::PERMISSION);
+        abort_unless(Str::isUuid($periodId), 403);
         $this->ask('close', $periodId);
     }
 
@@ -97,6 +103,7 @@ class Periods extends Component
         }
         if ($this->attempt(fn () => app(ClosePeriod::class)->handle($next?->id === $periodId ? $next : throw new FieldError('form', 'ledger.periods.moved_on'), $overrides))) {
             $this->reasons = [];
+            $this->dispatch(MonthEndPackPanel::MONTHS_CHANGED);
             $this->showSaved(__('ledger.periods.closed_done', ['month' => self::month($next)]));
         }
     }
@@ -121,6 +128,7 @@ class Periods extends Component
 
         if ($this->attempt(fn () => app(ReopenPeriod::class)->handle($period, $this->reason))) {
             $this->stopAsking();
+            $this->dispatch(MonthEndPackPanel::MONTHS_CHANGED);
             $this->showSaved(__('ledger.periods.reopened_done', ['month' => self::month($period)]));
         } elseif ($this->refusedField !== 'reason') {
             $this->closeKeepingErrors();
@@ -132,6 +140,7 @@ class Periods extends Component
         $this->requirePermission(self::PERMISSION);
         $school = app(CurrentSchool::class)->require();
         $next = $this->nextToClose();
+        $mayClose = $next !== null && $this->may(ClosePeriod::PERMISSION);
         $latest = PeriodQueries::latestClosed();
         $events = LedgerPeriodEvent::query()->latest('at')->orderByDesc('id')->limit(self::EVENTS)->get();
         $periods = FiscalPeriod::query()->orderBy('starts_on')->get();
@@ -154,15 +163,15 @@ class Periods extends Component
             ])->all(),
             'next' => $next === null ? null : self::month($next),
             'nextId' => $next?->id,
-            'checks' => $next === null ? [] : array_map(fn (CloseCheckResult $result): array => [
+            'checks' => $next === null || ! $mayClose ? [] : array_map(fn (CloseCheckResult $result): array => [
                 'name' => $result->name,
                 'field' => self::reasonField($result->name),
                 'label' => CloseChecklist::label($result->name),
                 'passed' => $result->passed,
                 'blocks' => $result->blocks,
                 'message' => $result->message,
-            ], app(CloseChecklist::class)->run($next)),
-            'mayClose' => $next !== null && $this->may(ClosePeriod::PERMISSION),
+            ], $this->checks($next)),
+            'mayClose' => $mayClose,
             // A month closes only after its last day (ClosePeriod refuses it before): the day it may be, while it may not.
             'notEnded' => $next === null || ClosePeriod::firstDayToClose($next)->toDateString() <= app(SchoolClock::class)->today()->toDateString()
                 ? null : ReportDates::dayText(ClosePeriod::firstDayToClose($next)),
@@ -178,8 +187,19 @@ class Periods extends Component
                 'reason' => $event->reason,
                 'overrides' => array_map(fn (string $name, string $reason): string => CloseChecklist::label($name).': '.$reason, array_keys($event->overrides ?? []), array_values($event->overrides ?? [])),
             ])->all(),
-            'pack' => $this->packState(),
+            'mayPack' => $this->may(LedgerReport::PERMISSION),
         ])->title(__('ledger.periods.title'));
+    }
+
+    /**
+     * $period's close checklist, worked out at most once a request (a month's own key: after a close the next month is
+     * another).
+     *
+     * @return list<CloseCheckResult>
+     */
+    private function checks(FiscalPeriod $period): array
+    {
+        return $this->checklists[$period->id] ??= app(CloseChecklist::class)->run($period);
     }
 
     /** The next month to close: the earliest open one from the switch-over month on, if any. */
