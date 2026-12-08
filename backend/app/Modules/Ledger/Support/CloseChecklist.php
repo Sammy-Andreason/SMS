@@ -10,8 +10,8 @@ use App\Modules\Ledger\Models\FiscalPeriod;
 
 /**
  * A month's close checklist (design 3.12, 3.15; plan G4, M13): the Ledger's own items (LedgerCloseChecks), then every
- * CloseChecks tagged `ledger.close_checks` (Fees, Payables, Banking) whose module is on in the school (TaggedOnModules);
- * a module that is off is not asked at all. Each result says whether it passed and whether a failure blocks the close
+ * CloseChecks tagged `ledger.close_checks` (Fees, Payables, Banking) whose module the school has ever switched on, on
+ * now or switched off after use (TaggedOnModules; final review I-3); a module never switched on is not asked at all. Each result says whether it passed and whether a failure blocks the close
  * or only warns, as its module declares it. Read-only: the screen shows it, and ClosePeriod runs it again after it has
  * locked the month.
  */

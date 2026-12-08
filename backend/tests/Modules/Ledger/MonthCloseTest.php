@@ -37,6 +37,7 @@ use App\Platform\Http\FieldError;
 use App\Platform\Identity\Models\User;
 use App\Platform\Money\Money;
 use App\Platform\Settings\Actions\SaveSetting;
+use App\Platform\Settings\Actions\SwitchModule;
 use App\Platform\Settings\Models\SchoolModule;
 use App\Platform\Settings\SchoolModules;
 use App\Platform\Tenancy\Models\School;
@@ -48,6 +49,8 @@ use Tests\Support\ActsInSchool;
 use Tests\Support\Banking;
 use Tests\Support\BankMatches;
 use Tests\Support\BankStatements;
+use Tests\Support\FeeDues;
+use Tests\Support\FeeEnrolments;
 use Tests\Support\FeeRefunds;
 use Tests\Support\LedgerChart;
 use Tests\Support\ManualJournals;
@@ -401,8 +404,14 @@ it('cash on hand counted at the month\'s end and agreeing with the books passes;
     app(RecordCashCount::class)->handle(LedgerChart::account('1010')->id, CarbonImmutable::parse('2026-11-30'), Money::ngultrum(5_000), 'Found the hundred');
     expect([$cash()->passed, $cash()->message])->toBe([true, null]);
 
-    // With Payables off, its counts are not asked: the warning stands as it did.
+    // With Payables switched off after use, the counts it recorded still count (final review I-3: a module switched
+    // off is still asked, as the subledger ties ask it).
     SchoolModule::query()->where('module_key', 'payables')->update(['enabled_at' => null]);
+    app(SchoolModules::class)->forget();
+    expect([app(SchoolModules::class)->isOn('payables'), $cash()->passed])->toBe([false, true]);
+
+    // A module never switched on (no row) is not asked: the warning stands as it did.
+    SchoolModule::query()->where('module_key', 'payables')->delete();
     app(SchoolModules::class)->forget();
     expect($cash()->passed)->toBeFalse()
         ->and($cash()->message)->toContain('has not been reported counted');
@@ -456,7 +465,7 @@ it('the first month closes only once the opening check is settled', function ():
         ->and(app(ClosePeriod::class)->handle($january)->status)->toBe(PeriodStatus::Closed);
 });
 
-it('a check from a module that is switched off is not run', function (): void {
+it('a module never switched on adds nothing to the checklist', function (): void {
     [, , , $january] = closeBooks();
     expect(array_filter(array_keys(checklistOf($january)), fn (string $name): bool => str_starts_with($name, 'fees.')))->toBe([]);
 
@@ -464,6 +473,32 @@ it('a check from a module that is switched off is not run', function (): void {
     SchoolModule::query()->create(['module_key' => 'fees', 'enabled_at' => now()]);
     app(SchoolModules::class)->forget();
     expect(array_keys(checklistOf($january)))->toContain(FeesCloseChecks::NAME, FeesCloseChecks::APPROVALS_WAITING, FeesCloseChecks::AWAY_WAITING);
+});
+
+it('a module switched off after use still has its blocking checks asked (final review I-3)', function (): void {
+    // March 2026, the switch-over month, with Fees on and both students' March tuition not yet generated.
+    Carbon::setTestNow('2026-11-15 10:00:00');
+    ['school' => $school, 'section' => $section, 'accountant' => $accountant] = FeeDues::school();
+    FeeEnrolments::enrol($section);
+    FeeEnrolments::enrol($section, 'Karma');
+    $march = FiscalPeriod::query()->where('starts_on', '2026-03-01')->sole();
+    expect(checklistOf($march)[FeesCloseChecks::NAME])->toBe([false, true]);
+
+    // The school admin switches Fees off; its row stays, with no enabled_at.
+    ActsInSchool::signedIn($school, ActsInSchool::setupAdmin($school));
+    app(SwitchModule::class)->handle('fees', false);
+    ActsInSchool::signedIn($school, $accountant);
+    expect(app(SchoolModules::class)->isOn('fees'))->toBeFalse();
+
+    // Fees' blocking items are still asked, and the dues still waiting still hold March.
+    $checklist = checklistOf($march);
+    expect($checklist[FeesCloseChecks::NAME])->toBe([false, true])
+        ->and($checklist[FeesCloseChecks::AWAY_WAITING])->toBe([true, true])
+        ->and($checklist)->toHaveKey(FeesCloseChecks::APPROVALS_WAITING);
+    [$refusal, $replace] = closeRefusal(fn () => app(ClosePeriod::class)->handle($march));
+    expect($refusal)->toBe('form|ledger.close.blocked')
+        ->and($replace['checks'])->toBe(closeCheckLabel(FeesCloseChecks::NAME))
+        ->and($march->refresh()->status)->toBe(PeriodStatus::Open);
 });
 
 it('a refund waiting for approval warns at the close', function (): void {
