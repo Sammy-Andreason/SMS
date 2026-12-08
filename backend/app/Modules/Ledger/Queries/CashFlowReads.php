@@ -32,7 +32,11 @@ final class CashFlowReads
     private const string HAS_MONEY = 'exists (select 1 from journal_lines ml join ledger_accounts ma on ma.id = ml.account_id and ma.school_id = ml.school_id
         where ml.journal_id = j.id and ml.school_id = j.school_id and ma.money_kind is not null)';
 
-    /** The SQL of "the journal `j` sets the books up" (bindings: SET_UP_BINDINGS). */
+    /**
+     * The SQL of "the journal `j` sets the books up" (bindings: setUpBindings()): the one filter that keeps set-up
+     * journals out of the cash flow. Any new set-up journal that moves money without kind `opening` (as the outstanding
+     * items at switch-over do) must be added here, or its money shows as a cash flow of the year.
+     */
     private const string SET_UP = '(j.kind = ? or j.source_type in (?, ?) or exists (select 1 from journals oj where oj.id = j.reverses_journal_id and oj.school_id = j.school_id and oj.kind = ?))';
 
     /**
