@@ -1848,6 +1848,7 @@
     "fees.payments.record.choose_student": "Choose the student the payment is for.",
     "fees.payments.receipt.title": "Receipt :receipt",
     "fees.payments.receipt.print": "Print",
+    "fees.payments.receipt.open_tab": "Open in a new tab",
     "fees.payments.receipt.reprint": "Reprint",
     "fees.payments.receipt.reprint_hint": "A reprint is recorded in the audit log.",
     "fees.payments.receipt.back": "All payments",

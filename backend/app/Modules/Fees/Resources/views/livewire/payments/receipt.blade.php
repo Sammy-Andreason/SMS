@@ -21,6 +21,10 @@
             @if ($justRecorded && ! $opening)
                 <button type="button" class="ui-btn" x-on:click="printViewer()">{{ __('fees.payments.receipt.print') }}</button>
             @endif
+            @if ($printUrl !== null)
+                {{-- The receipt shown by the browser in a new tab (live test M6). --}}
+                <a href="{{ $printUrl }}" target="_blank" rel="noopener" class="ui-btn">{{ __('fees.payments.receipt.open_tab') }}</a>
+            @endif
             @if ($canVoid)
                 <button type="button" class="ui-btn ui-btn-danger" wire:click="askVoid">{{ __('fees.payments.receipt.void') }}</button>
             @endif

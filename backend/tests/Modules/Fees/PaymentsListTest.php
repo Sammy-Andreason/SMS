@@ -112,7 +112,9 @@ it('shows the receipt, prints it, and reprints it audited', function (): void {
 
     // The receipt page: the stored PDF, and Reprint, which is audited.
     http()->actingAs($principal, 'web')->get("/s/{$school->slug}/fees/payments/{$payment->id}/receipt")->assertOk()
-        ->assertSee('RCT-2026-000001')->assertSee($print)->assertSee(__('fees.payments.receipt.reprint'));
+        ->assertSee('RCT-2026-000001')->assertSee($print)->assertSee(__('fees.payments.receipt.reprint'))
+        // The receipt opens in a new tab too, shown by the browser (live test M6).
+        ->assertSee(__('fees.payments.receipt.open_tab'))->assertSee('target="_blank"', false);
     ActsInSchool::signedIn($school, $principal);
     $screen = Livewire::test(Receipt::class, ['payment' => $payment]);
     $screen->call('reprint');

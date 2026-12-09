@@ -476,7 +476,7 @@ it('reaches an opening credit\'s page from the payments list and the opening bal
     // print and no reprint; a reprint is refused.
     $receipt = Livewire::test(Receipt::class, ['payment' => $credit])->assertOk()
         ->assertSee(__('fees.opening.credit_page_title', ['number' => 'OPN-2026-000001']))
-        ->assertSee(__('fees.opening.credit_not_a_receipt'))
+        ->assertSee(__('fees.opening.credit_not_a_receipt'))->assertDontSee(__('fees.payments.receipt.open_tab'))
         ->assertSee(__('fees.payments.receipt.void'))
         ->assertDontSee(__('fees.payments.receipt.reprint'))
         ->assertDontSee(__('fees.payments.receipt.print'));
