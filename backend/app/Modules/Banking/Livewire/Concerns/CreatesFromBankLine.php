@@ -4,15 +4,12 @@ declare(strict_types=1);
 
 namespace App\Modules\Banking\Livewire\Concerns;
 
-use App\Modules\Banking\Actions\MatchByHand;
-use App\Modules\Banking\MatchStatus;
 use App\Modules\Banking\Models\BankStatementLine;
 use App\Modules\Banking\Support\BankingAccounts;
+use App\Modules\Banking\Support\MatchFromForm;
 use App\Modules\Banking\Support\ReconcileLines;
-use App\Platform\Http\FieldError;
 use App\Platform\Money\Money;
 use Carbon\CarbonImmutable;
-use Illuminate\Auth\Access\AuthorizationException;
 use Livewire\Attributes\Locked;
 use Livewire\Attributes\Url;
 
@@ -21,12 +18,9 @@ use Livewire\Attributes\Url;
  * bank charge or interest form and the transfer form. The query's `line` names the line; it is taken only when the
  * line may still be matched by the signed-in user (ReconcileLines::openLine(): a live bank's line with something
  * left, no stale match, banking.reconcile held), else forgotten, and the form fills itself from the line as loaded,
- * never from the query. After the form's own Save the new document's entry on the bank is matched to the line by hand
- * (MatchByHand), for the smaller of what is left of each, saying how much of the line is still to match when that is
- * less than the line (the clerk changed the amount); a refusal there, the permission to match included (taken away
- * since the form opened), leaves the document recorded and says why it was not matched. A double submit whose match
- * already stands counts as matched; a proposal standing on the pair is said to wait for confirming (F3b review M3).
- * Either way the Reconcile screen opens again.
+ * never from the query. After the form's own Save the new document's entry on the bank is matched to the line
+ * (Support\MatchFromForm, the one rule, which Fees' and Payables' forms reach through the Platform's BankLineMatch),
+ * and the Reconcile screen opens again saying so.
  */
 trait CreatesFromBankLine
 {
@@ -66,24 +60,7 @@ trait CreatesFromBankLine
             return;
         }
 
-        try {
-            $entry = app(ReconcileLines::class)->newEntry($line, $sourceType, $sourceId, $entryDate)
-                ?? throw new FieldError('entries', 'banking.match.not_matchable');
-            $left = $entry['lineLeft']->minusAllowingNegative($entry['share']);
-            $status = match (true) {
-                $entry['standing'] === MatchStatus::Proposed => __('banking.reconcile.created_proposed', ['amount' => $amount->format()]),
-                $entry['standing'] === MatchStatus::Confirmed => __('banking.reconcile.created_matched', ['amount' => $amount->format()]),
-                $left->isPositive() => __('banking.reconcile.created_matched_part', ['amount' => $amount->format(), 'left' => $left->format()]),
-                default => __('banking.reconcile.created_matched', ['amount' => $amount->format()]),
-            };
-            if ($entry['standing'] === null) {
-                app(MatchByHand::class)->handle($line, [$entry['id'] => $entry['share']]);
-            }
-        } catch (FieldError $e) {
-            $status = __('banking.reconcile.created_not_matched', ['amount' => $amount->format(), 'reason' => $e->message()]);
-        } catch (AuthorizationException) {
-            $status = __('banking.reconcile.created_not_matched', ['amount' => $amount->format(), 'reason' => __('banking.reconcile.may_not_match')]);
-        }
-        $this->finishSave($status, 'banking.reconcile', ['account' => $line->bank_account_id]);
+        $done = app(MatchFromForm::class)->match($line, $sourceType, $sourceId, $entryDate, $amount);
+        $this->finishSave($done->status, $done->route, $done->parameters);
     }
 }

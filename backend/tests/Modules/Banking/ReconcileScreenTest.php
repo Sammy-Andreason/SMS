@@ -19,9 +19,11 @@ use App\Modules\Banking\Models\BankStatementLine;
 use App\Modules\Banking\Models\MoneyTransfer;
 use App\Modules\Banking\Support\BankLineLinks;
 use App\Modules\Fees\Actions\VoidPayment;
+use App\Modules\Fees\Livewire\Payments\Record;
 use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\PaymentMethod;
 use App\Modules\Payables\Actions\SwitchPayablesOn;
+use App\Modules\Payables\Livewire\Payments\Pay;
 use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Authorization\Role;
 use App\Platform\Identity\Models\User;
@@ -39,6 +41,7 @@ use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
 use Tests\Support\BankMatches;
 use Tests\Support\BankStatements;
+use Tests\Support\Bills;
 use Tests\Support\FeePayments;
 use Tests\Support\LedgerChart;
 use Tests\Support\MoneyLinesSpy;
@@ -276,6 +279,42 @@ it('match is refused when the picked totals differ', function (): void {
     reconcileScreen()->set("statementPicks.{$deposit->id}", true)->set("statementPicks.{$other->id}", true)->set("entryPicks.{$four}", true)
         ->call('match')->assertHasErrors(['formError' => __('banking.reconcile.one_line')]);
     expect(BankMatch::query()->count())->toBe(1);
+});
+
+it('a fee payment or a bill payment recorded from a line is matched to it and the Reconcile screen opens again (live test M4)', function (): void {
+    ['school' => $school, 'pema' => $pema] = reconcileSchool();
+    $bank = BankStatements::bank();
+    $deposit = BankMatches::line(3_000, date: '2026-11-13', reference: 'MB 5150');
+
+    // The Reconcile screen's link carries the line itself, not only its figures.
+    $in = app(BankLineLinks::class)->for('in', ['line' => $deposit->id, 'amount' => '3000.00', 'date' => '2026-11-13', 'reference' => 'MB 5150', 'account' => $bank->ledger_account_id]);
+    expect($in[0]['url'] ?? '')->toContain('line='.$deposit->id);
+
+    Livewire::withQueryParams(['line' => $deposit->id, 'amount' => '3000.00', 'date' => '2026-11-13', 'reference' => 'MB 5150', 'account' => $bank->ledger_account_id])
+        ->test(Record::class)->call('choose', $pema)->call('save')->assertHasNoErrors()
+        ->assertRedirect(route('banking.reconcile', ['school' => $school, 'account' => $bank]));
+    $payment = FeePayment::query()->sole();
+    $match = BankMatch::query()->sole();
+    expect($match->bank_statement_line_id)->toBe($deposit->id)
+        ->and($match->journal_line_id)->toBe(BankMatches::ledgerLine($payment->id)->id)
+        ->and($match->status)->toBe(MatchStatus::Confirmed)
+        ->and(session('status'))->toBe(__('banking.reconcile.created_matched', ['amount' => 'Nu. 3,000.00']));
+
+    // Money out: Pay bills from a line, for less than the line: matched for what it pays, the rest said to be left.
+    $druk = Bills::supplier();
+    $bill = Bills::submitted($druk, 4_500, 'INV-1');
+    $out = BankMatches::line(0, 5_000, '2026-11-14', reference: 'FT 7001');
+    Livewire::withQueryParams(['line' => $out->id, 'amount' => '5000.00', 'date' => '2026-11-14', 'reference' => 'FT 7001', 'account' => $bank->ledger_account_id])
+        ->test(Pay::class)->set('supplier', $druk->id)->set("bills.{$bill->id}.pay", true)->call('save')->assertHasNoErrors()
+        ->assertRedirect(route('banking.reconcile', ['school' => $school, 'account' => $bank]));
+    expect(BankMatch::query()->where('bank_statement_line_id', $out->id)->sole()->amount->formatPlain())->toBe('4500.00')
+        ->and(session('status'))->toBe(__('banking.reconcile.created_matched_part', ['amount' => 'Nu. 4,500.00', 'left' => 'Nu. 500.00']));
+
+    // A line given that may no longer be matched (matched meanwhile): the form finishes as it does without one.
+    $again = Bills::submitted($druk, 300, 'INV-2');
+    Livewire::withQueryParams(['line' => $deposit->id])->test(Pay::class)->set('supplier', $druk->id)->set("bills.{$again->id}.pay", true)
+        ->set('account', $bank->ledger_account_id)->set('reference', 'FT 7002')->call('save')->assertHasNoErrors()
+        ->assertRedirectContains('/payables/payments/');
 });
 
 it('a bank charge found on the statement is created and matched from the line', function (): void {

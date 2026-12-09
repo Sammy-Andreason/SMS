@@ -13,6 +13,7 @@ use App\Modules\Fees\Calculation\OpenCharge;
 use App\Modules\Fees\FeesPermission;
 use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\PaymentMethod;
+use App\Modules\Fees\Posting\PaymentRecorded;
 use App\Modules\Fees\Queries\DuplicateReference;
 use App\Modules\Fees\Queries\DuplicateWarning;
 use App\Modules\Fees\Queries\Outstanding;
@@ -27,6 +28,7 @@ use App\Platform\Money\InvalidAmount;
 use App\Platform\Money\Money;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
+use App\Platform\Ui\BankLines;
 use App\Platform\Ui\Forms\HandlesFieldErrors;
 use App\Platform\Ui\Forms\OffersPostOnToday;
 use App\Platform\Ui\Forms\RequiresPermission;
@@ -65,8 +67,9 @@ use Livewire\Component;
  * Banking), the query may carry the line's `amount`, `date`, `reference` and `account` (the bank's ledger account id).
  * They are starting values only, each taken only if the form would take it (an account RecordPayment takes for a
  * method, on a method that takes it; a real day; an amount above nothing; a reference of at most 255 characters), and
- * the amount stays when the student is chosen. Nothing is recorded without the clerk's Save, and the next form is a
- * clean one.
+ * the amount stays when the student is chosen. Nothing is recorded without the clerk's Save. The query's `line` (the
+ * line's id) has the payment saved matched to that line, and the Reconcile screen opens saying so (Platform\Ui\BankLines,
+ * live test M4); without one, or a line no longer to match, the next form is a clean one.
  */
 #[Layout('ui::layouts.school')]
 class Record extends Component
@@ -151,6 +154,11 @@ class Record extends Component
     #[Locked]
     #[Url(as: 'account', except: '')]
     public string $lineAccount = '';
+
+    /** The bank line itself (its id): the payment saved is matched to it, and the Reconcile screen opens (live test M4). */
+    #[Locked]
+    #[Url(as: 'line', except: '')]
+    public string $lineId = '';
 
     /** This request changed the amount or a part where that changes what a save records (not kept between requests). */
     private bool $figuresChanged = false;
@@ -361,8 +369,16 @@ class Record extends Component
 
         session()->put(Receipt::JUST_RECORDED, $payment->id);
 
+        // Opened from a bank line: the payment is matched to it and the Reconcile screen opens, saying so (live test M4).
+        $matched = app(BankLines::class)->afterSave($this->lineId, PaymentRecorded::SOURCE_TYPE, $payment->id, $payment->entry_date, $payment->amount);
+        if ($matched !== null) {
+            $this->finishSave($matched->status, $matched->route, $matched->parameters);
+
+            return;
+        }
+
         // The bank line's values were for this payment only.
-        $this->reset('lineAmount', 'lineDate', 'lineReference', 'lineAccount');
+        $this->reset('lineAmount', 'lineDate', 'lineReference', 'lineAccount', 'lineId');
         $this->fresh();
         $this->savedPaymentId = $payment->id;
         $this->showSaved(__('fees.payments.record.saved', ['receipt' => $payment->receipt_no]));

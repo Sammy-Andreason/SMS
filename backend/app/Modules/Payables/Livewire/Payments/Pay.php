@@ -12,6 +12,7 @@ use App\Modules\Payables\Models\BillPayment;
 use App\Modules\Payables\Models\Supplier;
 use App\Modules\Payables\PayablesPermission;
 use App\Modules\Payables\PayMethod;
+use App\Modules\Payables\Posting\BillPaymentRecorded;
 use App\Modules\Payables\Queries\BillReads;
 use App\Modules\Payables\Queries\SupplierOptions;
 use App\Modules\Payables\Support\PaymentAccounts;
@@ -21,6 +22,7 @@ use App\Platform\Money\InvalidAmount;
 use App\Platform\Money\Money;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
+use App\Platform\Ui\BankLines;
 use App\Platform\Ui\Forms\HandlesFieldErrors;
 use App\Platform\Ui\Forms\OffersPostOnToday;
 use App\Platform\Ui\Forms\RequiresPermission;
@@ -97,6 +99,11 @@ class Pay extends Component
     #[Locked]
     #[Url(as: 'account', except: '')]
     public string $lineAccount = '';
+
+    /** The bank line itself (its id): the payment saved is matched to it, and the Reconcile screen opens (live test M4). */
+    #[Locked]
+    #[Url(as: 'line', except: '')]
+    public string $lineId = '';
 
     /** @var array<string, list<array{bill: Bill, owed: Money}>> this request's owing bills, waiting ones too, by supplier id (owingAll()) */
     private array $owing = [];
@@ -230,6 +237,14 @@ class Pay extends Component
         if ($payment === null) {
             // Only a closed month the paid date is in is answered by posting on today's date (design 5.4).
             $this->offerPostOnTodayAfter(PayBills::PERIOD_CLOSED);
+
+            return;
+        }
+
+        // Opened from a bank line: the payment is matched to it and the Reconcile screen opens, saying so (live test M4).
+        $matched = app(BankLines::class)->afterSave($this->lineId, BillPaymentRecorded::SOURCE_TYPE, $payment->id, $payment->entry_date, $payment->amount);
+        if ($matched !== null) {
+            $this->finishSave($matched->status, $matched->route, $matched->parameters);
 
             return;
         }

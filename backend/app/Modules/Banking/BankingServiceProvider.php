@@ -17,9 +17,11 @@ use App\Modules\Banking\Models\BankMatch;
 use App\Modules\Banking\Models\BankReconciliation;
 use App\Modules\Banking\Models\BankStatement;
 use App\Modules\Banking\Models\MoneyTransfer;
+use App\Modules\Banking\Support\MatchFromForm;
 use App\Modules\Ledger\Contracts\ChartAccounts;
 use App\Modules\Ledger\Contracts\CloseChecks;
 use App\Modules\Ledger\Contracts\SourceReferences;
+use App\Platform\Ui\Contracts\BankLineMatch;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\ServiceProvider;
@@ -35,6 +37,8 @@ class BankingServiceProvider extends ServiceProvider
         $this->app->tag([BankingSourceReferences::class], SourceReferences::TAG);
         // Every live bank reconciled as of the month's last day, a warning at the close (F4, D43).
         $this->app->tag([BankingCloseChecks::class], CloseChecks::TAG);
+        // Fees' Record payment and Payables' Pay bills, opened from a statement line, have it matched here (live test M4).
+        $this->app->bind(BankLineMatch::class, MatchFromForm::class);
     }
 
     public function boot(): void

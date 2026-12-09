@@ -14,7 +14,8 @@ use App\Platform\Ui\RouteAccess;
  * `bankLineLinks` (Fees' Record payment for money in, Payables' Pay bills for money out), read from the Platform's
  * module list, so Banking names no module and none names Banking. A link is offered for the line's direction when its
  * module is on, the viewer may open its route (RouteAccess::mayOpenOf) and holds its permission; its URL carries the
- * line's amount, date, reference and the bank's ledger account id as the form's starting values.
+ * line's amount, date, reference and the bank's ledger account id as the form's starting values, and the line's id
+ * (`line`), so the form has the document it saves matched to it (Platform\Ui\BankLines; live test M4).
  */
 final readonly class BankLineLinks
 {
@@ -22,15 +23,15 @@ final readonly class BankLineLinks
 
     /**
      * @param  'in'|'out'  $direction
-     * @param  array{amount: string, date: string, reference: ?string, account: string}  $line  the amount as plain digits
-     *                                                                                          (`1234.50`), the date
-     *                                                                                          `Y-m-d`
+     * @param  array{line?: string, amount: string, date: string, reference: ?string, account: string}  $line  the amount as plain digits
+     *                                                                                                         (`1234.50`), the date
+     *                                                                                                         `Y-m-d`
      * @return list<array{url: string, label: string}>
      */
     public function for(string $direction, array $line): array
     {
         $access = AccessContext::current();
-        $query = array_filter(['amount' => $line['amount'], 'date' => $line['date'], 'reference' => $line['reference'], 'account' => $line['account']], fn (?string $value): bool => $value !== null && $value !== '');
+        $query = array_filter(['line' => $line['line'] ?? null, 'amount' => $line['amount'], 'date' => $line['date'], 'reference' => $line['reference'], 'account' => $line['account']], fn (?string $value): bool => $value !== null && $value !== '');
         $links = [];
         foreach ($this->modules->all as $manifest) {
             foreach ($manifest->bankLineLinks as $link) {

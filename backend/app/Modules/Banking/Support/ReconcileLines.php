@@ -358,6 +358,7 @@ final readonly class ReconcileLines
         }
 
         return [...$links, ...$this->bankLineLinks->for($line->money_in_amount->isPositive() ? 'in' : 'out', [
+            'line' => $line->id,
             'amount' => $left->formatPlain(),
             'date' => $line->txn_date->toDateString(),
             'reference' => $line->reference,
