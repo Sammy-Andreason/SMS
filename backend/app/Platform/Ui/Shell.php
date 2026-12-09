@@ -50,6 +50,7 @@ final readonly class Shell
                 'url' => $item->url($school),
                 'icon' => $item->icon,
                 'active' => $this->request->routeIs(...$item->active),
+                'group' => $item->group,
             ];
         }
 

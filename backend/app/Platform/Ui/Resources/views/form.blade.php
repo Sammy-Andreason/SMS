@@ -6,7 +6,7 @@
 --}}
 <form wire:submit="{{ $submit }}" {{ $attributes->class('flex flex-col gap-4') }} novalidate
     x-data x-on:ui-form-invalid.window="$nextTick(() => $el.querySelector('[aria-invalid=true]')?.focus())">
-    <div class="grid gap-x-3 gap-y-3.5 md:grid-cols-2">
+    <div class="grid grid-cols-[minmax(0,1fr)] gap-x-3 gap-y-3.5 md:grid-cols-2">
         {{ $slot }}
     </div>
     @error('formError')

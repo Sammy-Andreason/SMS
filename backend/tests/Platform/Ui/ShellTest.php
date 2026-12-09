@@ -2,10 +2,14 @@
 
 declare(strict_types=1);
 
+use App\Modules\Banking\Actions\SwitchBankingOn;
+use App\Modules\Payables\Actions\SwitchPayablesOn;
 use App\Modules\People\Models\Staff;
 use App\Platform\Authorization\Role;
 use App\Platform\Identity\Models\User;
+use App\Platform\Modules\ModuleList;
 use App\Platform\Tenancy\Models\School;
+use App\Platform\Ui\NavItem;
 use Tests\Support\ActsInSchool;
 
 /** A school admin in $school whose staff record is named $name; the user row is named something else. */
@@ -133,4 +137,31 @@ it('names the screen and the school in each page title, so two tabs on two schoo
         ->and($title("/s/{$a->slug}/staff/create"))->toBe(__('people.staff.add').' · '.$a->name)
         // The same screen in the other school carries the other name.
         ->and($title("/s/{$b->slug}/staff"))->toBe(__('people.staff.title').' · '.$b->name);
+});
+
+it('groups the menu under headings, and folds it behind a Menu button on a small screen (live test M14, M7)', function (): void {
+    [$a] = twoSchools();
+    $accountant = feesBooksOf($a);
+    app(SwitchPayablesOn::class)->handle();
+    app(SwitchBankingOn::class)->handle();
+    ActsInSchool::none();
+
+    $page = http()->actingAs($accountant)->get("/s/{$a->slug}")->assertOk();
+    $page->assertSeeInOrder([
+        __('ui.nav.group.home'), __('ui.nav.home'),
+        __('ui.nav.group.fees'), __('fees.nav.fees'),
+        __('ui.nav.group.books'), __('ledger.nav.books_setup'), __('ledger.nav.journals'),
+        __('ui.nav.group.payables'), __('payables.nav.payables'),
+        __('ui.nav.group.banking'), __('banking.nav.reconcile'),
+    ])
+        ->assertSee(__('ui.shell.menu'))
+        ->assertSee('aria-controls="school-nav"', false);
+});
+
+it('puts every module menu entry under one of the menu\'s headings (live test M14)', function (): void {
+    foreach (app(ModuleList::class)->all as $manifest) {
+        foreach ($manifest->nav as $entry) {
+            expect(NavItem::fromManifest($manifest->key, $entry)->group)->toBeIn(NavItem::GROUPS, "{$manifest->key}: {$entry['route']}");
+        }
+    }
 });

@@ -20,8 +20,8 @@ use Tests\Support\Fixtures;
 function navManifest(): ModuleManifest
 {
     return ModuleManifest::fromArray([...Fixtures::THINGS_MANIFEST, 'nav' => [
-        ['route' => 'fixture.things', 'labelKey' => 'fixture.nav.things', 'icon' => 'list', 'permission' => 'fixture.things.view'],
-        ['route' => 'fixture.things.new', 'labelKey' => 'fixture.nav.new', 'icon' => 'plus', 'permission' => 'fixture.things.create'],
+        ['group' => 'school', 'route' => 'fixture.things', 'labelKey' => 'fixture.nav.things', 'icon' => 'list', 'permission' => 'fixture.things.view'],
+        ['group' => 'school', 'route' => 'fixture.things.new', 'labelKey' => 'fixture.nav.new', 'icon' => 'plus', 'permission' => 'fixture.things.create'],
     ]]);
 }
 
@@ -65,14 +65,16 @@ it('carries each entry\'s label, icon and permission from the manifest', functio
         ->toBe(['fixture.things', 'fixture.nav.things', 'list', 'fixture.things.view']);
 });
 
-it('refuses a nav entry without a permission or a route', function (array $entry): void {
+it('refuses a nav entry without a permission, a route or a known heading', function (array $entry): void {
     $manifest = ModuleManifest::fromArray([...Fixtures::THINGS_MANIFEST, 'nav' => [$entry]]);
 
     expect(fn () => new Navigation(new ModuleList([$manifest])))->toThrow(LogicException::class);
 })->with([
-    'no permission' => [['route' => 'x', 'labelKey' => 'x', 'icon' => 'x']],
-    'no route' => [['labelKey' => 'x', 'icon' => 'x', 'permission' => 'fixture.things.view']],
-    'not a string' => [['route' => 'x', 'labelKey' => 'x', 'icon' => 'x', 'permission' => 1]],
+    'no permission' => [['group' => 'school', 'route' => 'x', 'labelKey' => 'x', 'icon' => 'x']],
+    'no route' => [['group' => 'school', 'labelKey' => 'x', 'icon' => 'x', 'permission' => 'fixture.things.view']],
+    'not a string' => [['group' => 'school', 'route' => 'x', 'labelKey' => 'x', 'icon' => 'x', 'permission' => 1]],
+    'no heading (live test M14)' => [['route' => 'x', 'labelKey' => 'x', 'icon' => 'x', 'permission' => 'fixture.things.view']],
+    'a heading the menu does not have' => [['group' => 'library', 'route' => 'x', 'labelKey' => 'x', 'icon' => 'x', 'permission' => 'fixture.things.view']],
 ]);
 
 it('shows Settings to whoever may open any settings page, linking to the first they may', function (): void {
@@ -100,7 +102,7 @@ it('shows Settings to whoever may open any settings page, linking to the first t
 });
 
 it('takes an entry\'s current routes as one pattern or a list of them', function (): void {
-    $entry = ['route' => 'fixture.things', 'labelKey' => 'fixture.nav.things', 'icon' => 'list', 'permission' => 'fixture.things.view'];
+    $entry = ['group' => 'school', 'route' => 'fixture.things', 'labelKey' => 'fixture.nav.things', 'icon' => 'list', 'permission' => 'fixture.things.view'];
 
     expect(NavItem::fromManifest('fixture', $entry)->active)->toBe(['fixture.things', 'fixture.things.*'])
         ->and(NavItem::fromManifest('fixture', [...$entry, 'active' => 'fixture.*'])->active)->toBe(['fixture.*'])
@@ -127,7 +129,7 @@ final class FixtureNavShown implements NavCondition
 }
 
 it('shows an entry with a condition only while it holds, and refuses a condition that is not one (L3 review m6)', function (): void {
-    $entry = ['route' => 'fixture.things', 'labelKey' => 'fixture.nav.things', 'icon' => 'list', 'permission' => 'fixture.things.view', 'shownWhen' => FixtureNavShown::class];
+    $entry = ['group' => 'school', 'route' => 'fixture.things', 'labelKey' => 'fixture.nav.things', 'icon' => 'list', 'permission' => 'fixture.things.view', 'shownWhen' => FixtureNavShown::class];
     $manifests = [...ModuleRegistry::all(), ModuleManifest::fromArray([...Fixtures::THINGS_MANIFEST, 'nav' => [$entry]])];
     $routes = fn (): array => array_map(fn (NavItem $item): string => $item->route, (new Navigation(new ModuleList($manifests)))->for(
         new AccessContext('user', [Role::SchoolAdmin], null, [], null, new PermissionRegistry(new ModuleList($manifests)))));

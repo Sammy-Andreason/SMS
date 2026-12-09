@@ -72,25 +72,25 @@ return [
     'nav' => [
         // The Fees group: the start page (switch.startRoute, so it shows while fees are off too), current on every
         // setup page; the start page links the setup lists once fees are on.
-        ['route' => 'fees.start', 'labelKey' => 'fees.nav.fees', 'icon' => 'fees', 'permission' => 'fees.setup.manage', 'active' => ['fees.start', 'fees.heads', 'fees.heads.*', 'fees.concession-types', 'fees.concession-types.*', 'fees.schedule', 'fees.calendar', 'fees.opening']],
+        ['group' => 'fees', 'route' => 'fees.start', 'labelKey' => 'fees.nav.fees', 'icon' => 'fees', 'permission' => 'fees.setup.manage', 'active' => ['fees.start', 'fees.heads', 'fees.heads.*', 'fees.concession-types', 'fees.concession-types.*', 'fees.schedule', 'fees.calendar', 'fees.opening']],
         // Each student's plan, billing period and own heads, a section at a time (design 7.1).
-        ['route' => 'fees.setup', 'labelKey' => 'fees.nav.setup', 'icon' => 'list', 'permission' => 'fees.enrolment.manage'],
+        ['group' => 'fees', 'route' => 'fees.setup', 'labelKey' => 'fees.nav.setup', 'icon' => 'list', 'permission' => 'fees.enrolment.manage'],
         // Concessions proposed (the accountant's), and what waits for the principal's decision (plan N5).
-        ['route' => 'fees.concessions', 'labelKey' => 'fees.nav.concessions', 'icon' => 'list', 'permission' => 'fees.concession.manage', 'active' => ['fees.concessions', 'fees.concessions.*']],
+        ['group' => 'fees', 'route' => 'fees.concessions', 'labelKey' => 'fees.nav.concessions', 'icon' => 'list', 'permission' => 'fees.concession.manage', 'active' => ['fees.concessions', 'fees.concessions.*']],
         // Recording a payment (design 7.4), and every payment with its receipt (design 7.1).
-        ['route' => 'fees.payments.record', 'labelKey' => 'fees.nav.record_payment', 'icon' => 'list', 'permission' => 'fees.payment.record'],
+        ['group' => 'fees', 'route' => 'fees.payments.record', 'labelKey' => 'fees.nav.record_payment', 'icon' => 'list', 'permission' => 'fees.payment.record'],
         // Fee status, school to student (design 7.1, C12).
-        ['route' => 'fees.status', 'labelKey' => 'fees.nav.status', 'icon' => 'list', 'permission' => 'fees.status.view'],
-        ['route' => 'fees.payments', 'labelKey' => 'fees.nav.payments', 'icon' => 'list', 'permission' => 'fees.status.view', 'active' => ['fees.payments', 'fees.payments.receipt']],
+        ['group' => 'fees', 'route' => 'fees.status', 'labelKey' => 'fees.nav.status', 'icon' => 'list', 'permission' => 'fees.status.view'],
+        ['group' => 'fees', 'route' => 'fees.payments', 'labelKey' => 'fees.nav.payments', 'icon' => 'list', 'permission' => 'fees.status.view', 'active' => ['fees.payments', 'fees.payments.receipt']],
         // Refunds of advance and write-off requests, with their status (design 7.1, C10b).
-        ['route' => 'fees.refunds', 'labelKey' => 'fees.nav.refunds', 'icon' => 'list', 'permission' => 'fees.refund.request', 'active' => ['fees.refunds', 'fees.refunds.*']],
+        ['group' => 'fees', 'route' => 'fees.refunds', 'labelKey' => 'fees.nav.refunds', 'icon' => 'list', 'permission' => 'fees.refund.request', 'active' => ['fees.refunds', 'fees.refunds.*']],
         // The Needs attention worklist (design 7.1, C11).
-        ['route' => 'fees.attention', 'labelKey' => 'fees.nav.attention', 'icon' => 'list', 'permission' => 'fees.charge.adjust', 'active' => ['fees.attention', 'fees.attention.*']],
+        ['group' => 'fees', 'route' => 'fees.attention', 'labelKey' => 'fees.nav.attention', 'icon' => 'list', 'permission' => 'fees.charge.adjust', 'active' => ['fees.attention', 'fees.attention.*']],
         // Overdue SMS reminders: on or off, the days, the text, today's preview and the log (design 7.1, C13).
-        ['route' => 'fees.reminders', 'labelKey' => 'fees.nav.reminders', 'icon' => 'list', 'permission' => 'fees.reminder.manage', 'active' => ['fees.reminders', 'fees.reminders.*']],
+        ['group' => 'fees', 'route' => 'fees.reminders', 'labelKey' => 'fees.nav.reminders', 'icon' => 'list', 'permission' => 'fees.reminder.manage', 'active' => ['fees.reminders', 'fees.reminders.*']],
         // The fee reports (design 7.3, 8.1; C14).
-        ['route' => 'fees.reports', 'labelKey' => 'fees.nav.reports', 'icon' => 'list', 'permission' => 'fees.report.view'],
-        ['route' => 'fees.approvals', 'labelKey' => 'fees.nav.approvals', 'icon' => 'list', 'permission' => 'fees.concession.approve', 'active' => ['fees.approvals', 'fees.approvals.*']],
+        ['group' => 'fees', 'route' => 'fees.reports', 'labelKey' => 'fees.nav.reports', 'icon' => 'list', 'permission' => 'fees.report.view'],
+        ['group' => 'home', 'route' => 'fees.approvals', 'labelKey' => 'fees.nav.approvals', 'icon' => 'list', 'permission' => 'fees.concession.approve', 'active' => ['fees.approvals', 'fees.approvals.*']],
     ],
     // People's student page links the student's fees (plan note: People cannot import Fees).
     'studentLinks' => [

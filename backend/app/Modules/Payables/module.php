@@ -43,11 +43,11 @@ return [
     'nav' => [
         // The Payables group, as Fees': the start page (switch.startRoute, so it shows while Payables is off too),
         // current on the supplier pages too; the start page links the suppliers once Payables is on.
-        ['route' => 'payables.start', 'labelKey' => 'payables.nav.payables', 'icon' => 'list', 'permission' => 'payables.supplier.manage', 'active' => ['payables.start', 'payables.suppliers', 'payables.suppliers.*', 'payables.bills', 'payables.bills.*', 'payables.opening', 'payables.pay', 'payables.payments', 'payables.payments.*', 'payables.petty_cash', 'payables.petty_cash.*']],
+        ['group' => 'payables', 'route' => 'payables.start', 'labelKey' => 'payables.nav.payables', 'icon' => 'list', 'permission' => 'payables.supplier.manage', 'active' => ['payables.start', 'payables.suppliers', 'payables.suppliers.*', 'payables.bills', 'payables.bills.*', 'payables.opening', 'payables.pay', 'payables.payments', 'payables.payments.*', 'payables.petty_cash', 'payables.petty_cash.*']],
         // The principal's: the bills above the approval limit waiting for them (D40). E5's approvals inbox lists it too.
-        ['route' => 'payables.approvals', 'labelKey' => 'payables.nav.approvals', 'icon' => 'list', 'permission' => 'payables.bill.approve'],
+        ['group' => 'home', 'route' => 'payables.approvals', 'labelKey' => 'payables.nav.approvals', 'icon' => 'list', 'permission' => 'payables.bill.approve'],
         // The payables reports (design 8.1; E5): whoever sees the payables books (payables.report.view).
-        ['route' => 'payables.reports', 'labelKey' => 'payables.nav.reports', 'icon' => 'list', 'permission' => 'payables.report.view'],
+        ['group' => 'payables', 'route' => 'payables.reports', 'labelKey' => 'payables.nav.reports', 'icon' => 'list', 'permission' => 'payables.report.view'],
     ],
     'settings' => [
         // D40: a bill above this waits for the principal (SubmitBill, E2a); a bill needs its photo.

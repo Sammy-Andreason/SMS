@@ -46,27 +46,27 @@ return [
     ],
     'nav' => [
         // The start route: shown while the ledger is off too (Navigation), since it is how the ledger is switched on.
-        ['route' => 'ledger.books.setup', 'labelKey' => 'ledger.nav.books_setup', 'icon' => 'books', 'permission' => 'ledger.setup.manage'],
+        ['group' => 'books', 'route' => 'ledger.books.setup', 'labelKey' => 'ledger.nav.books_setup', 'icon' => 'books', 'permission' => 'ledger.setup.manage'],
         // The chart of accounts, current on its form and on the mappings too (design 7.2).
-        ['route' => 'ledger.accounts', 'labelKey' => 'ledger.nav.accounts', 'icon' => 'list', 'permission' => 'ledger.setup.manage', 'active' => ['ledger.accounts', 'ledger.accounts.*', 'ledger.mappings']],
+        ['group' => 'books', 'route' => 'ledger.accounts', 'labelKey' => 'ledger.nav.accounts', 'icon' => 'list', 'permission' => 'ledger.setup.manage', 'active' => ['ledger.accounts', 'ledger.accounts.*', 'ledger.mappings']],
         // The journals, current on a journal too; the general ledger and the trial balance (design 7.2).
-        ['route' => 'ledger.journals', 'labelKey' => 'ledger.nav.journals', 'icon' => 'list', 'permission' => 'ledger.journal.view', 'active' => ['ledger.journals', 'ledger.journals.*']],
-        ['route' => 'ledger.general', 'labelKey' => 'ledger.nav.general', 'icon' => 'list', 'permission' => 'ledger.report.view'],
-        ['route' => 'ledger.trial', 'labelKey' => 'ledger.nav.trial', 'icon' => 'list', 'permission' => 'ledger.report.view'],
+        ['group' => 'books', 'route' => 'ledger.journals', 'labelKey' => 'ledger.nav.journals', 'icon' => 'list', 'permission' => 'ledger.journal.view', 'active' => ['ledger.journals', 'ledger.journals.*']],
+        ['group' => 'books', 'route' => 'ledger.general', 'labelKey' => 'ledger.nav.general', 'icon' => 'list', 'permission' => 'ledger.report.view'],
+        ['group' => 'books', 'route' => 'ledger.trial', 'labelKey' => 'ledger.nav.trial', 'icon' => 'list', 'permission' => 'ledger.report.view'],
         // The financial statements: income and expenditure and the balance sheet (design 8.1; plan G1).
-        ['route' => 'ledger.reports', 'labelKey' => 'ledger.nav.reports', 'icon' => 'list', 'permission' => 'ledger.report.view'],
+        ['group' => 'books', 'route' => 'ledger.reports', 'labelKey' => 'ledger.nav.reports', 'icon' => 'list', 'permission' => 'ledger.report.view'],
         // The months and the month close (design 3.12, 7.2; plan G4): seen by whoever sees the books; Close and Reopen by
         // permission on the screen.
-        ['route' => 'ledger.periods', 'labelKey' => 'ledger.nav.periods', 'icon' => 'list', 'permission' => 'ledger.journal.view'],
+        ['group' => 'books', 'route' => 'ledger.periods', 'labelKey' => 'ledger.nav.periods', 'icon' => 'list', 'permission' => 'ledger.journal.view'],
         // Manual journals, current on a draft too; the principal's approvals of them, while the school wants approval or one
         // waits (design 7.2, D42).
-        ['route' => 'ledger.manual', 'labelKey' => 'ledger.nav.manual', 'icon' => 'list', 'permission' => 'ledger.journal.post', 'active' => ['ledger.manual', 'ledger.manual.*']],
+        ['group' => 'books', 'route' => 'ledger.manual', 'labelKey' => 'ledger.nav.manual', 'icon' => 'list', 'permission' => 'ledger.journal.post', 'active' => ['ledger.manual', 'ledger.manual.*']],
         // The opening balances and their check (design 3.16, 7.2; D46).
-        ['route' => 'ledger.opening', 'labelKey' => 'ledger.nav.opening', 'icon' => 'list', 'permission' => 'ledger.journal.post'],
-        ['route' => 'ledger.approvals.journals', 'labelKey' => 'ledger.nav.journal_approvals', 'icon' => 'list', 'permission' => 'ledger.control.override', 'shownWhen' => JournalApprovalsShown::class],
+        ['group' => 'books', 'route' => 'ledger.opening', 'labelKey' => 'ledger.nav.opening', 'icon' => 'list', 'permission' => 'ledger.journal.post'],
+        ['group' => 'home', 'route' => 'ledger.approvals.journals', 'labelKey' => 'ledger.nav.journal_approvals', 'icon' => 'list', 'permission' => 'ledger.control.override', 'shownWhen' => JournalApprovalsShown::class],
         // Budgets, current on a budget too; the principal's approvals of them (design 3.13, 7.2; D49; plan G3).
-        ['route' => 'ledger.budgets', 'labelKey' => 'ledger.nav.budgets', 'icon' => 'list', 'permission' => 'ledger.budget.manage', 'active' => ['ledger.budgets', 'ledger.budgets.*']],
-        ['route' => 'ledger.approvals.budgets', 'labelKey' => 'ledger.nav.budget_approvals', 'icon' => 'list', 'permission' => 'ledger.budget.approve'],
+        ['group' => 'books', 'route' => 'ledger.budgets', 'labelKey' => 'ledger.nav.budgets', 'icon' => 'list', 'permission' => 'ledger.budget.manage', 'active' => ['ledger.budgets', 'ledger.budgets.*']],
+        ['group' => 'home', 'route' => 'ledger.approvals.budgets', 'labelKey' => 'ledger.nav.budget_approvals', 'icon' => 'list', 'permission' => 'ledger.budget.approve'],
     ],
     'settings' => [
         // D28: the journal number pattern; only one NumberFormat can apply may be saved.

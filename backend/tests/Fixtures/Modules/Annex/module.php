@@ -22,7 +22,7 @@ return [
         'accountant' => ['annex.view', 'annex.setup.manage'],
     ],
     'nav' => [
-        ['route' => 'annex.things', 'labelKey' => 'annex.nav.things', 'icon' => 'list', 'permission' => 'annex.view'],
+        ['group' => 'school', 'route' => 'annex.things', 'labelKey' => 'annex.nav.things', 'icon' => 'list', 'permission' => 'annex.view'],
     ],
     'settings' => [
         'annex.ready' => ['type' => 'bool', 'default' => false],

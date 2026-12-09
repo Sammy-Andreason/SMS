@@ -11,6 +11,12 @@ use LogicException;
 /** One entry of the school web's left navigation, from a module manifest's `nav` (or the Platform's own home). */
 final readonly class NavItem
 {
+    /**
+     * The menu's headings, in the order they show (live test M14): Home and approvals; the school's people and set-up;
+     * Fees; Books (the ledger and its reports); Payables; Banking; Settings. A manifest's nav entry names one as `group`.
+     */
+    public const array GROUPS = ['home', 'school', 'fees', 'books', 'payables', 'banking', 'settings'];
+
     /** @var list<string> the route patterns this entry is current on */
     public array $active;
 
@@ -19,6 +25,7 @@ final readonly class NavItem
      *                                            default its route and the routes under it (`people.staff`, `people.staff.*`)
      * @param  string|null  $module  the key of the module whose manifest declares the entry (null for the Platform's)
      * @param  class-string<NavCondition>|null  $shownWhen  when the entry shows beyond its permission (none: always)
+     * @param  string  $group  the heading the entry shows under (one of GROUPS)
      */
     public function __construct(
         public string $route,
@@ -28,7 +35,12 @@ final readonly class NavItem
         string|array|null $active = null,
         public ?string $module = null,
         public ?string $shownWhen = null,
+        public string $group = 'home',
     ) {
+        if (! in_array($group, self::GROUPS, true)) {
+            throw new LogicException("The nav entry [{$route}] names no known group [{$group}].");
+        }
+
         $this->active = match (true) {
             $active === null => [$route, $route.'.*'],
             is_string($active) => [$active],
@@ -39,7 +51,8 @@ final readonly class NavItem
     /**
      * @param  array<string, mixed>  $entry  a manifest `nav` entry: route, labelKey, icon, permission, optional active
      *                                       (a route pattern, or a non-empty list of them), optional shownWhen (a
-     *                                       NavCondition class)
+     *                                       NavCondition class), group (one of GROUPS: the heading it shows
+     *                                       under)
      */
     public static function fromManifest(string $module, array $entry): self
     {
@@ -56,7 +69,12 @@ final readonly class NavItem
             throw new LogicException("Module [{$module}] has a nav entry whose [shownWhen] is not a NavCondition class.");
         }
 
-        return new self($field('route'), $field('labelKey'), $field('icon'), $field('permission'), $active, $module, $shownWhen);
+        $group = $entry['group'] ?? null;
+        if (! is_string($group) || ! in_array($group, self::GROUPS, true)) {
+            throw new LogicException("Module [{$module}] has a nav entry whose [group] is not one of the menu's headings.");
+        }
+
+        return new self($field('route'), $field('labelKey'), $field('icon'), $field('permission'), $active, $module, $shownWhen, $group);
     }
 
     /**

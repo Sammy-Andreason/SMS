@@ -35,7 +35,7 @@ final readonly class Navigation
         $items = [
             new NavItem('school.home', 'ui.nav.home', 'home', 'school.structure.view'),
             // "Approvals (n)" (plan M5): for a holder of approvals.view with a queue to decide; the Shell fills in n.
-            new NavItem(Inbox::ROUTE, 'ui.nav.approvals', 'list', PermissionRegistry::APPROVALS_VIEW, shownWhen: InboxShown::class),
+            new NavItem(Inbox::ROUTE, 'ui.nav.approvals', 'list', PermissionRegistry::APPROVALS_VIEW, shownWhen: InboxShown::class, group: 'home'),
         ];
 
         foreach ($modules->all as $manifest) {
@@ -45,11 +45,12 @@ final readonly class Navigation
         }
 
         $this->items = $items;
-        $this->support = new NavItem('platform.support', 'ui.nav.support', 'support', 'platform.support.manage');
+        $this->support = new NavItem('platform.support', 'ui.nav.support', 'support', 'platform.support.manage', group: 'settings');
     }
 
     /**
-     * The entries $access may see, in the current school when a module's entry needs it.
+     * The entries $access may see, in the current school when a module's entry needs it, by heading in the order of
+     * NavItem::GROUPS (in manifest order within one; live test M14).
      *
      * @return list<NavItem>
      */
@@ -71,12 +72,14 @@ final readonly class Navigation
 
         $settings = array_values(SettingsPages::for($access))[0] ?? null;
         if ($settings !== null) {
-            $visible[] = new NavItem($settings['route'], 'ui.nav.settings', 'sliders', $settings['permission'], 'platform.settings.*');
+            $visible[] = new NavItem($settings['route'], 'ui.nav.settings', 'sliders', $settings['permission'], 'platform.settings.*', group: 'settings');
         }
 
         if ($access->can($this->support->permission)) {
             $visible[] = $this->support;
         }
+
+        usort($visible, fn (NavItem $a, NavItem $b): int => array_search($a->group, NavItem::GROUPS, true) <=> array_search($b->group, NavItem::GROUPS, true));
 
         return $visible;
     }

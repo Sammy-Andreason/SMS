@@ -39,15 +39,15 @@ return [
     'nav' => [
         // The Banking group, as Payables': the start page (switch.startRoute, so it shows while Banking is off too),
         // current on the bank accounts' pages; the start page links the rest once Banking is on.
-        ['route' => 'banking.start', 'labelKey' => 'banking.nav.banking', 'icon' => 'list', 'permission' => 'banking.account.manage', 'active' => ['banking.start', 'banking.accounts', 'banking.accounts.*']],
+        ['group' => 'banking', 'route' => 'banking.start', 'labelKey' => 'banking.nav.banking', 'icon' => 'list', 'permission' => 'banking.account.manage', 'active' => ['banking.start', 'banking.accounts', 'banking.accounts.*']],
         // Bank statements (F2): the accountant's imports.
-        ['route' => 'banking.statements', 'labelKey' => 'banking.nav.statements', 'icon' => 'list', 'permission' => 'banking.statement.import', 'active' => ['banking.statements', 'banking.statements.*']],
+        ['group' => 'banking', 'route' => 'banking.statements', 'labelKey' => 'banking.nav.statements', 'icon' => 'list', 'permission' => 'banking.statement.import', 'active' => ['banking.statements', 'banking.statements.*']],
         // The transfers and adjustments lists: whoever sees the books (the principal voids there after the day).
-        ['route' => 'banking.transfers', 'labelKey' => 'banking.nav.transfers', 'icon' => 'list', 'permission' => 'banking.report.view', 'active' => ['banking.transfers', 'banking.transfers.*', 'banking.adjustments', 'banking.adjustments.*']],
+        ['group' => 'banking', 'route' => 'banking.transfers', 'labelKey' => 'banking.nav.transfers', 'icon' => 'list', 'permission' => 'banking.report.view', 'active' => ['banking.transfers', 'banking.transfers.*', 'banking.adjustments', 'banking.adjustments.*']],
         // Reconcile (F3b): the banks, then one bank's statement lines beside the books.
-        ['route' => 'banking.reconcile.index', 'labelKey' => 'banking.nav.reconcile', 'icon' => 'list', 'permission' => 'banking.report.view', 'active' => ['banking.reconcile', 'banking.reconcile.*']],
+        ['group' => 'banking', 'route' => 'banking.reconcile.index', 'labelKey' => 'banking.nav.reconcile', 'icon' => 'list', 'permission' => 'banking.report.view', 'active' => ['banking.reconcile', 'banking.reconcile.*']],
         // The banking reports (F4, design 8.1): whoever sees the books.
-        ['route' => 'banking.reports', 'labelKey' => 'banking.nav.reports', 'icon' => 'list', 'permission' => 'banking.report.view'],
+        ['group' => 'banking', 'route' => 'banking.reports', 'labelKey' => 'banking.nav.reports', 'icon' => 'list', 'permission' => 'banking.report.view'],
     ],
     'settings' => [
         // D45: a statement line and a ledger line of the same amount are proposed as a match within this many days (F3a).
