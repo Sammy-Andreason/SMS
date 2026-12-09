@@ -36,7 +36,6 @@ use App\Platform\Ui\Forms\HandlesFieldErrors;
 use App\Platform\Ui\Forms\RequiresPermission;
 use App\Platform\Ui\PartyLabels;
 use Carbon\CarbonImmutable;
-use Closure;
 use Illuminate\Contracts\View\View;
 use Illuminate\Support\Str;
 use Livewire\Attributes\Layout;
@@ -155,8 +154,9 @@ class Form extends Component
 
         $draft = $this->current();
         if ($draft === null) {
-            // A new journal is saved and posted as one: a refused post leaves no draft behind (live test M10).
-            $ref = $this->handleFieldErrors(fn (): JournalRef => $this->asNewDraft(fn (JournalDraft $new): JournalRef => app(PostManualJournal::class)->handle($new)));
+            // A new journal is saved and posted in one transaction: a refused post rolls the draft and its audit back, and
+            // the page stays a new journal with its refusal shown (live test M10). A saved draft keeps its edits instead.
+            $ref = $this->handleFieldErrors(fn (): JournalRef => Transactions::run(fn (): JournalRef => app(PostManualJournal::class)->handle($this->saveTyped())));
             if ($ref !== null) {
                 $this->finishSave(__('ledger.manual.posted', ['journal' => $ref->journalNo]), 'ledger.journals.show', ['journal' => $ref->id]);
             }
@@ -186,7 +186,7 @@ class Form extends Component
 
         if ($this->current() === null) {
             // A new journal is saved and sent as one: a refused submit leaves no draft behind (live test M10).
-            $draft = $this->handleFieldErrors(fn (): JournalDraft => $this->asNewDraft(fn (JournalDraft $new): JournalDraft => app(SubmitJournalDraft::class)->handle($new)));
+            $draft = $this->handleFieldErrors(fn (): JournalDraft => Transactions::run(fn (): JournalDraft => app(SubmitJournalDraft::class)->handle($this->saveTyped())));
         } else {
             $draft = $this->saveDraft();
             $draft = $draft !== null && $this->attempt(fn () => app(SubmitJournalDraft::class)->handle($draft)) ? $draft : null;
@@ -194,21 +194,6 @@ class Form extends Component
         if ($draft !== null) {
             $this->finishSave(__('ledger.manual.submitted'), 'ledger.manual.edit', ['draft' => $draft->id]);
         }
-    }
-
-    /**
-     * A new journal saved as a draft and $then done with it, in one transaction: when $then is refused the draft and
-     * its audit are rolled back, and the page stays a new journal with its refusal shown (live test M10, controller's
-     * ruling). A draft saved earlier keeps its edits instead (save, then act).
-     *
-     * @template TResult
-     *
-     * @param  Closure(JournalDraft): TResult  $then
-     * @return TResult
-     */
-    private function asNewDraft(Closure $then): mixed
-    {
-        return Transactions::run(fn (): mixed => $then($this->saveTyped()));
     }
 
     /** A rejected draft copied to a new draft (plan M8), which then opens. */
