@@ -59,10 +59,10 @@
     {{-- Lines to sign, as a paper voucher has (live test M6). --}}
     <table style="width: 100%; margin-top: 36px; border-collapse: collapse;">
         <tr>
-            @foreach (['prepared_by', 'approved_by', 'received_by'] as $role)
+            @foreach ([__('payables.voucher.prepared_by'), __('payables.voucher.approved_by'), __('payables.voucher.received_by')] as $role)
                 <td style="width: 33%; padding: 0 8px; vertical-align: bottom;">
                     <div style="height: 40px; border-bottom: 1px solid #000;"></div>
-                    <div style="padding-top: 4px;">{{ __('payables.voucher.'.$role) }}</div>
+                    <div style="padding-top: 4px;">{{ $role }}</div>
                     <div class="meta">{{ __('payables.voucher.sign_name_date') }}</div>
                 </td>
             @endforeach
