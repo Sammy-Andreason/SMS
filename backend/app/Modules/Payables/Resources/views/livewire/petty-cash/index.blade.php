@@ -42,6 +42,7 @@
                     {{ __('payables.petty_cash.last_count') }}:
                     {{ __('payables.petty_cash.last_count_line', ['date' => $lastCount['date'], 'counted' => $lastCount['counted'], 'ledger' => $lastCount['ledger']]) }}
                     @if ($lastCount['note'] !== null) ({{ $lastCount['note'] }}) @endif
+                    @if ($lastCount['moved']) {{ __('payables.petty_cash.last_count_moved') }} @endif
                 </p>
             @else
                 <p class="ui-note m-0">{{ __('payables.petty_cash.never_counted') }}</p>

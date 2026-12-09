@@ -182,6 +182,22 @@ it('records a cash count against the ledger, and shows the last count on the flo
     Livewire::test(Count::class)->set('countedOn', '2026-11-20')->set('counted', '1')->call('save')->assertHasErrors(['countedOn']);
 });
 
+it('shows the last count against the books as they were when counted, and says when the books have changed since (live test M15)', function (): void {
+    [$a] = twoSchools();
+    Bills::books($a);
+    PettyCash::fund(5_000, '2026-11-02');
+    PettyCash::spend(850, '2026-11-10');
+    Livewire::test(Count::class)->set('counted', '4,100')->call('save')->assertHasNoErrors();
+
+    $held = __('payables.petty_cash.last_count_line', ['date' => '15 Nov 2026', 'counted' => 'Nu. 4,100.00', 'ledger' => 'Nu. 4,150.00']);
+    Livewire::test(Index::class)->assertSee($held)->assertDontSee(__('payables.petty_cash.last_count_moved'));
+
+    // A top-up the same day moves the books; the count still reads against what they held when it was made.
+    PettyCash::fund(350, '2026-11-15');
+    Livewire::test(Index::class)->assertSee($held)->assertSee(__('payables.petty_cash.last_count_moved'))
+        ->assertDontSee('the books hold Nu. 4,500.00');
+});
+
 it('says the school has no petty cash float when no account is one (E4 re-review N5)', function (): void {
     Bills::books();
     LedgerChart::account('1020')->forceFill(['archived_at' => now()])->save();

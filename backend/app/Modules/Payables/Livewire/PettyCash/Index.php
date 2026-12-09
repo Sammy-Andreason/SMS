@@ -83,7 +83,9 @@ class Index extends Component
         $topUp = $float->compare($balance) > 0 ? $float->minusAllowingNegative($balance) : Money::zero();
         $book = $month->gt($today) ? null : $reads->book($this->account, $month, $month->endOfMonth()->startOfDay()->min($today));
         $count = $reads->lastCount($this->account);
-        $counted = $count === null ? null : $reads->balance($this->account, $count->counted_on);
+        // The count reads against what the books held when it was entered (live test M15); the books as of that day
+        // now only say whether they have changed since.
+        $now = $count === null ? null : $reads->balance($this->account, $count->counted_on);
 
         return view('payables::livewire.petty-cash.index', [
             'accounts' => $accounts,
@@ -96,11 +98,12 @@ class Index extends Component
             'topUpNote' => $topUp->isPositive() ? $this->topUpNote() : null,
             'opening' => $book === null ? null : $book['opening']->format(),
             'rows' => $book === null ? [] : array_map(fn (PettyCashBookRow $row): array => self::row($row, $school), $book['rows']),
-            'lastCount' => $count === null || $counted === null ? null : [
+            'lastCount' => $count === null || $now === null ? null : [
                 'date' => $count->counted_on->format('j M Y'),
                 'counted' => $count->counted_amount->format(),
-                'ledger' => $counted->format(),
-                'agrees' => $count->counted_amount->equals($counted),
+                'ledger' => $count->ledgerFigure()->format(),
+                'agrees' => $count->counted_amount->equals($count->ledgerFigure()),
+                'moved' => ! $now->equals($count->ledgerFigure()),
                 'note' => $count->note,
             ],
         ])->title(__('payables.petty_cash.title'));

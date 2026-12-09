@@ -52,6 +52,12 @@ class CashCount extends Model
         return $this->belongsTo(User::class, 'counted_by_user_id');
     }
 
+    /** What the books held for the float on the day counted, as they read when the count was entered (signed). */
+    public function ledgerFigure(): Money
+    {
+        return $this->ledger_below_nothing ? Money::zero()->minusAllowingNegative($this->ledger_amount) : $this->ledger_amount;
+    }
+
     /**
      * @return array<string, string>
      */
