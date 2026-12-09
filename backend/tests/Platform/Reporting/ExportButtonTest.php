@@ -13,6 +13,7 @@ use App\Platform\Reporting\ReportOutput;
 use App\Platform\Reporting\ReportRegistry;
 use App\Platform\Reporting\ReportStatus;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Queue;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Livewire;
@@ -52,7 +53,12 @@ it('an export is audited', function (): void {
         ->and($run->requested_by_user_id)->toBe($user->id)
         ->and($run->params)->toBe(['count' => 80])
         ->and($component->get('exportRunId'))->toBe($run->id);
-    $component->assertSeeHtml('wire:poll')->assertSee(__('ui.export.preparing'));
+    $component->assertSeeHtml('wire:poll')->assertSee(__('ui.export.preparing'))->assertDontSee(__('ui.export.still_waiting'));
+    // Still queued two minutes on (no worker running): it says so, and who to ask (live test M12).
+    $frozen = Carbon::getTestNow();
+    Carbon::setTestNow(now()->addMinutes(2)->addSecond());
+    $component->call('$refresh')->assertSeeHtml('wire:poll')->assertSee(__('ui.export.still_waiting'));
+    Carbon::setTestNow($frozen);
 
     $heavy = AuditEvent::query()->where('action', 'reports.exported')->where('subject_id', $run->id)->sole();
     expect($heavy->after)->toEqual(['report' => FixtureReport::KEY, 'params' => ['count' => 80], 'format' => 'pdf']);

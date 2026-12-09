@@ -174,6 +174,7 @@
     "ui.export.xlsx": "Export to Excel",
     "ui.export.pdf": "Export to PDF",
     "ui.export.preparing": "Preparing the export…",
+    "ui.export.still_waiting": "Still waiting. If this stays, ask the administrator to check the background worker.",
     "ui.export.download": "Download the export",
     "ui.export.failed": "The export could not be made. Try again, or ask for help if it keeps failing.",
     "ui.confirm.reason_label": "Reason",

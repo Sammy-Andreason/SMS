@@ -92,7 +92,7 @@ trait WithExport
      * What the Export button shows: nothing without the report's permission; else the formats, and the heavy run's
      * state (pending, done, or failed).
      *
-     * @return array{formats: array<string, string>, status: string|null}|null formats: value => label
+     * @return array{formats: array<string, string>, status: string|null, stale: bool}|null formats: value => label; stale: waited too long
      */
     protected function exportState(): ?array
     {
@@ -110,6 +110,7 @@ trait WithExport
         return [
             'formats' => $formats,
             'status' => $run?->status->value,
+            'stale' => $run?->waitedTooLong() ?? false,
         ];
     }
 

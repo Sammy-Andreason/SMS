@@ -87,7 +87,9 @@ class MonthEndPackPanel extends Component
             $months[$month->id] = LedgerText::month($month->starts_on);
         }
 
-        return view('ledger::livewire.month-end-pack-panel', ['months' => $months, 'status' => $this->packRun()?->status->value]);
+        $run = $this->packRun();
+
+        return view('ledger::livewire.month-end-pack-panel', ['months' => $months, 'status' => $run?->status->value, 'stale' => $run?->waitedTooLong() ?? false]);
     }
 
     /** The pack run this panel queued, if it is the signed-in user's. */

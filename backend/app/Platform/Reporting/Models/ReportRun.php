@@ -42,6 +42,16 @@ class ReportRun extends Model
     /** @use HasFactory<ReportRunFactory> */
     use BelongsToSchool, HasFactory;
 
+    /** How long a run may wait for the worker before the screen says so (live test M12). */
+    public const int WAIT_SECONDS = 120;
+
+    /** Whether the run is still waiting or running well after it was asked for: the background worker may be down. */
+    public function waitedTooLong(): bool
+    {
+        return in_array($this->status, [ReportStatus::Queued, ReportStatus::Running], true)
+            && $this->created_at->lt(now()->subSeconds(self::WAIT_SECONDS));
+    }
+
     /** @return BelongsTo<StoredFile, $this> */
     public function file(): BelongsTo
     {

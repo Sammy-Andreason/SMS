@@ -23,6 +23,10 @@
 
     @if (in_array($status, ['queued', 'running'], true))
         <p class="ui-note m-0" wire:poll.2s role="status">{{ __('ui.export.preparing') }}</p>
+        @if ($stale)
+            {{-- Still waiting two minutes on: the background worker may be down (live test M12). --}}
+            <p class="ui-note ui-note-warn m-0" role="status">{{ __('ui.export.still_waiting') }}</p>
+        @endif
     @elseif ($status === 'done')
         <div><button type="button" class="ui-btn ui-btn-primary" wire:click="downloadPack">{{ __('ui.export.download') }}</button></div>
     @elseif ($status === 'failed')

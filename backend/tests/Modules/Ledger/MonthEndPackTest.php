@@ -140,7 +140,13 @@ it("the pack's figures equal the single reports", function (): void {
     Queue::fake();
     $accountant = Auth::user();
     mepShowsPanel(Livewire::test(PeriodsScreen::class));
-    Livewire::test(MonthEndPackPanel::class)->call('requestPack', $march->id)->assertSee(__('ui.export.preparing'))->assertSeeHtml('wire:poll');
+    $panel = Livewire::test(MonthEndPackPanel::class)->call('requestPack', $march->id)->assertSee(__('ui.export.preparing'))->assertSeeHtml('wire:poll')
+        ->assertDontSee(__('ui.export.still_waiting'));
+    // Still queued two minutes on: it says so, and who to ask (live test M12).
+    $frozen = Carbon::getTestNow();
+    Carbon::setTestNow(now()->addMinutes(2)->addSecond());
+    $panel->call('$refresh')->assertSee(__('ui.export.still_waiting'));
+    Carbon::setTestNow($frozen);
     $run = ReportRun::query()->sole();
     expect($run->report_key)->toBe(MonthEndPackReport::KEY)
         ->and($run->params)->toBe(['month' => '2026-03'])
