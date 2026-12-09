@@ -398,7 +398,9 @@ it('the voucher names the bills, the tax deducted and the amount in words, and t
         ->toContain('INV-1')->toContain('INV-2')->toContain('Nu. 9,000.00')->toContain('Nu. 3,500.00')
         ->toContain('Nu. 12,500.00')->toContain('Nu. 250.00')->toContain('Nu. 12,250.00')
         ->toContain('Ngultrum twelve thousand two hundred fifty only')->toContain('FT-777')
-        ->toContain('Bank of Bhutan, ending 6789');
+        ->toContain('Bank of Bhutan, ending 6789')
+        // Lines to sign, as a paper voucher has (live test M6).
+        ->toContain(e(__('payables.voucher.prepared_by')))->toContain(e(__('payables.voucher.approved_by')))->toContain(e(__('payables.voucher.received_by')));
     expect(str_contains($html, '200123456789'))->toBeFalse()
         ->and(str_contains($html, __('payables.voucher.void_mark')))->toBeFalse();
 

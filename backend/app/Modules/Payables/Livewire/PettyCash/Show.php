@@ -49,7 +49,7 @@ class Show extends Component
         abort_unless($this->mayOpenReceipt(), 403);
         $receipt = $this->voucher()->receipt ?? abort(404);
 
-        $this->openFile($receipt);
+        $this->openFileInTab($receipt);
     }
 
     protected function requireVoidPage(): void

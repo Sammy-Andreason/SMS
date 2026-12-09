@@ -93,7 +93,7 @@ class Show extends Component
         if ($file === null) {
             abort(404);
         }
-        $this->openFile($file);
+        $this->openFileInTab($file);
 
         return null;
     }

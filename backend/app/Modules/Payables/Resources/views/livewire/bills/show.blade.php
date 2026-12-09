@@ -67,7 +67,12 @@
             <div>
                 <dt class="text-muted">{{ __('payables.bill.photo') }}</dt>
                 <dd class="m-0">
-                    @if ($bill->photo_file_id !== null && $canPhoto)
+                    @if ($photoUrl !== null)
+                        <a href="{{ $photoUrl }}" target="_blank" rel="noopener" class="flex flex-col items-start gap-1">
+                            <img src="{{ $photoUrl }}" alt="{{ __('payables.bill.photo_alt') }}" class="max-h-96 max-w-full rounded-ui border border-line">
+                            <span>{{ __('payables.bill.open_photo_full') }}</span>
+                        </a>
+                    @elseif ($bill->photo_file_id !== null && $canPhoto)
                         <button type="button" class="ui-btn ui-btn-sm" wire:click="openPhoto">{{ __('payables.bill.open_photo') }}</button>
                     @else
                         {{ __('payables.bill.no_photo') }}

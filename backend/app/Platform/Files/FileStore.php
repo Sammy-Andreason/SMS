@@ -154,9 +154,10 @@ final readonly class FileStore
     /**
      * A link that downloads the file for $minutes: the signed route platform.files.download in the current school.
      * Only a screen that has checked its own permission to see what the file belongs to mints one; the route then
-     * checks the signature, the staff permission platform.files.download and that the file is the school's.
+     * checks the signature, the staff permission platform.files.download and that the file is the school's. With
+     * $inline, a PDF or a picture is shown by the browser instead (live test M6); any other type still downloads.
      */
-    public function temporaryUrl(StoredFile $file, int $minutes = 5): string
+    public function temporaryUrl(StoredFile $file, int $minutes = 5, bool $inline = false): string
     {
         $school = $this->school->require();
 
@@ -167,6 +168,8 @@ final readonly class FileStore
         return URL::temporarySignedRoute('platform.files.download', now()->addMinutes($minutes), [
             'school' => $school->slug,
             'file' => $file->id,
+            // Shown by the browser rather than saved (a PDF or a picture only; DownloadFile): part of the signature.
+            ...($inline ? ['inline' => 1] : []),
         ]);
     }
 

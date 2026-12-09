@@ -69,7 +69,7 @@ class Bills extends Component
         return [
             RowAction::make('photo_bill', 'payables.bill.open_photo')->permission(PayablesPermission::BILL_APPROVE)
                 ->visible(fn (Bill $row): bool => $row->photo_file_id !== null)
-                ->handle(fn (Bill $row) => $this->openFile($row->photo()->firstOrFail())),
+                ->handle(fn (Bill $row) => $this->openFileInTab($row->photo()->firstOrFail())),
             RowAction::make('approve_bill', 'payables.approvals.approve')->permission(PayablesPermission::BILL_APPROVE)
                 ->visible(fn (Bill $row): bool => ! $row->is_opening)
                 ->confirm('payables.approvals.approve_confirm')

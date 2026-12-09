@@ -55,4 +55,17 @@
         <tr><td colspan="2">{{ __('payables.voucher.method') }}: {{ $method }}@if ($reference !== null) &middot; {{ __('payables.voucher.reference') }}: {{ $reference }}@endif</td></tr>
         <tr><td colspan="2">{{ __('payables.voucher.recorded_by') }}: {{ $recordedBy }}</td></tr>
     </table>
+
+    {{-- Lines to sign, as a paper voucher has (live test M6). --}}
+    <table style="width: 100%; margin-top: 36px; border-collapse: collapse;">
+        <tr>
+            @foreach (['prepared_by', 'approved_by', 'received_by'] as $role)
+                <td style="width: 33%; padding: 0 8px; vertical-align: bottom;">
+                    <div style="height: 40px; border-bottom: 1px solid #000;"></div>
+                    <div style="padding-top: 4px;">{{ __('payables.voucher.'.$role) }}</div>
+                    <div class="meta">{{ __('payables.voucher.sign_name_date') }}</div>
+                </td>
+            @endforeach
+        </tr>
+    </table>
 @endsection

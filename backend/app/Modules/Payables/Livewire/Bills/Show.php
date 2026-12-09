@@ -13,6 +13,7 @@ use App\Modules\Payables\Models\BillLine;
 use App\Modules\Payables\PayablesPermission;
 use App\Modules\Payables\Queries\BillReads;
 use App\Modules\Payables\Support\SupplierAccounts;
+use App\Platform\Files\FileStore;
 use App\Platform\Identity\Models\User;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Ui\Forms\HandlesFieldErrors;
@@ -43,6 +44,9 @@ class Show extends Component
     #[Locked]
     public string $billId = '';
 
+    /** How long the picture shown in the page, and its link, stay open after the page is drawn. */
+    private const int PHOTO_MINUTES = 60;
+
     public function mount(Bill $bill): void
     {
         $this->requirePermission(PayablesPermission::REPORT_VIEW);
@@ -55,7 +59,7 @@ class Show extends Component
         abort_unless($this->may(PayablesPermission::BILL_MANAGE) || $this->may(PayablesPermission::BILL_APPROVE), 403);
         $photo = $this->bill()->photo ?? abort(404);
 
-        $this->openFile($photo);
+        $this->openFileInTab($photo);
     }
 
     /** Submits a draft (approved at once at or below the limit, else sent to the principal). */
@@ -141,7 +145,10 @@ class Show extends Component
             // An approved bill is voided (its journal reversed); a draft or one waiting is withdrawn.
             'voidLabel' => $bill->status === BillStatus::Approved ? __('payables.bills.void') : __('payables.bills.withdraw'),
             'voidConfirm' => __($bill->status === BillStatus::Approved ? 'payables.bills.void_confirm' : 'payables.bills.withdraw_confirm', ['amount' => $bill->total_amount->format()]),
-            'canPhoto' => $manages || $this->may(PayablesPermission::BILL_APPROVE),
+            'canPhoto' => $canPhoto = $manages || $this->may(PayablesPermission::BILL_APPROVE),
+            // A picture shows in the page, linked to the full file in a new tab (live test M6); a PDF opens in one.
+            'photoUrl' => $canPhoto && $bill->photo !== null && str_starts_with($bill->photo->mime, 'image/')
+                ? app(FileStore::class)->temporaryUrl($bill->photo, self::PHOTO_MINUTES, inline: true) : null,
             // The accountant goes back to the bills list, which is theirs; anyone else to the school's home.
             'backUrl' => $manages ? route('payables.bills', ['school' => $school]) : route('school.home', ['school' => $school]),
             'backLabel' => $manages ? __('payables.bills.back') : __('payables.bills.back_home'),

@@ -47,6 +47,24 @@ it('serves a file as a download, never inline', function (): void {
         ->and($response->streamedContent())->toBe(Pdf::bytes('slip'));
 });
 
+it('opens a PDF or a picture in the browser through a link made to show it, and anything else still as a download (live test M6)', function (): void {
+    [$a] = twoSchools();
+    $user = ActsInSchool::userWithRole($a, Role::Accountant);
+    $pdf = storedPdfIn($a);
+    $sheet = app(CurrentSchool::class)->run($a, fn (): StoredFile => app(FileStore::class)->putGenerated('PK sheet', 'ledger', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Trial balance.xlsx'));
+    $shown = fn (StoredFile $file): string => app(CurrentSchool::class)->run($a, fn (): string => app(FileStore::class)->temporaryUrl($file, inline: true));
+
+    $response = http()->actingAs($user)->get($shown($pdf));
+    $response->assertOk()->assertHeader('Content-Type', 'application/pdf')->assertHeader('X-Content-Type-Options', 'nosniff');
+    expect((string) $response->headers->get('Content-Disposition'))->toStartWith('inline;')->toContain('Bank slip.pdf');
+
+    // Any other type is never shown: it still downloads.
+    expect((string) http()->actingAs($user)->get($shown($sheet))->headers->get('Content-Disposition'))->toStartWith('attachment;');
+
+    // The choice is part of the signature: a download link altered to show is refused.
+    http()->actingAs($user)->get(downloadLink($a, $pdf).'&inline=1')->assertForbidden();
+});
+
 it('a file of another school is not found', function (): void {
     [$a, $b] = twoSchools();
     $theirs = storedPdfIn($b);

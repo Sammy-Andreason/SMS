@@ -18,4 +18,13 @@ trait OpensFiles
     {
         $this->redirect(app(FileStore::class)->temporaryUrl($file));
     }
+
+    /**
+     * Opens a PDF or a picture in a new browser tab, shown rather than saved (live test M6): the school layout opens
+     * the link `ui-open-tab` carries, or goes to it in this tab when the browser blocks a new one.
+     */
+    protected function openFileInTab(StoredFile $file): void
+    {
+        $this->dispatch('ui-open-tab', url: app(FileStore::class)->temporaryUrl($file, inline: true));
+    }
 }

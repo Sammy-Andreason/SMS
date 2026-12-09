@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Ledger\Actions\ArchiveAccount;
 use App\Modules\Ledger\Models\Journal;
 use App\Modules\Payables\Actions\RejectBill;
+use App\Modules\Payables\Actions\SaveBill;
 use App\Modules\Payables\Actions\SubmitBill;
 use App\Modules\Payables\BillStatus;
 use App\Modules\Payables\Livewire\Approvals\Bills as BillApprovalsScreen;
@@ -15,7 +16,10 @@ use App\Modules\Payables\Livewire\Suppliers\Index as SupplierIndex;
 use App\Modules\Payables\Models\Bill;
 use App\Platform\Authorization\Role;
 use App\Platform\Identity\Models\User;
+use App\Platform\Money\Money;
 use App\Platform\Ui\SourceLinks;
+use Carbon\CarbonImmutable;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Livewire;
@@ -128,7 +132,7 @@ it('shows a refusal under its field or line', function (): void {
     $duplicate->assertSee(route('payables.bills.show', ['school' => $a, 'bill' => $first]));
     // A submit without a photo says so under the photo, and a new bill refused at submit is not saved (live test M10).
     $form()->set('lines.0.amount', '100')->assertSee(__('payables.bill.photo_needed_to_submit'))
-        ->call('submit')->assertHasErrors(['photo'])->assertSet('billId', '');
+        ->call('submit')->assertSet('billId', '')->assertHasErrors(['photo']);
     expect(Bill::query()->count())->toBe(1);
 
     // A bill already saved keeps its edits when its submit is refused.
@@ -161,7 +165,9 @@ it('shows a bill with its photo and its journal, and copies a rejected one', fun
     $journal = Journal::query()->where('source_id', $approved->id)->sole();
 
     $page = Livewire::test(BillShow::class, ['bill' => $approved])->assertSee('INV-1')->assertSee($journal->journal_no)->assertSee('Printer paper');
-    $page->call('openPhoto')->assertRedirectContains('/files/');
+    // A PDF photo is not drawn in the page: Open the photo opens it in a new tab, shown by the browser (live test M6).
+    $page->assertDontSeeHtml('<img');
+    $page->call('openPhoto')->assertDispatched('ui-open-tab', fn (string $name, array $params): bool => str_contains(is_string($params['url'] ?? null) ? $params['url'] : '', 'inline=1'));
 
     // The journal links back to the bill (manifest sourceLinks), for whoever may open the bill.
     expect(app(SourceLinks::class)->for('payables.bill', $approved->id)['url'] ?? null)->toBe(route('payables.bills.show', ['school' => $a, 'bill' => $approved]));
@@ -190,13 +196,17 @@ it('lets the principal approve or reject a bill waiting, with its photo, and nev
     Bills::principal($a);
 
     $screen = Livewire::test(BillApprovalsScreen::class)->assertSee('INV-1')->assertSee('INV-2')->assertSee('Druk Stationers')->assertSee('Nu. 40,000.00');
-    $screen->call('runRowAction', 'photo_bill', $big->id)->assertRedirectContains('/files/');
+    // The photo opens in a new tab, shown by the browser (live test M6).
+    $screen->call('runRowAction', 'photo_bill', $big->id)->assertDispatched('ui-open-tab', fn (string $name, array $params): bool => str_contains(is_string($params['url'] ?? null) ? $params['url'] : '', 'inline=1'));
 
-    Livewire::test(BillApprovalsScreen::class)->call('runRowAction', 'approve_bill', $big->id)->assertHasNoErrors();
+    // Each decision says so (live test M9); once none waits, the list says nothing is waiting, not "nothing matches".
+    Livewire::test(BillApprovalsScreen::class)->call('runRowAction', 'approve_bill', $big->id)->assertSee(__('ui.table.approved'))->assertHasNoErrors();
     expect($big->refresh()->status)->toBe(BillStatus::Approved);
     $after = Livewire::test(BillApprovalsScreen::class);
-    $after->call('runRowAction', 'reject_bill', $other->id, 'Wrong supplier on it')->assertHasNoErrors();
-    $after->assertDontSee('INV-1')->assertDontSee('INV-2');
+    $after->call('runRowAction', 'reject_bill', $other->id, 'Wrong supplier on it')->assertSee(__('ui.table.rejected'))->assertHasNoErrors();
+    $after->assertDontSee('INV-1')->assertDontSee('INV-2')
+        ->assertSee(__('ui.table.nothing_waiting'))->assertDontSee(__('ui.table.empty_body'));
+    $after->set('search', 'INV-9')->assertSee(__('ui.table.empty_body'))->assertDontSee(__('ui.table.nothing_waiting'));
     expect([$other->refresh()->status, $other->decision_reason])->toBe([BillStatus::Rejected, 'Wrong supplier on it']);
 
     // A colleague holding both roles never sees a bill they submitted, and may not decide it from here either.
@@ -207,6 +217,15 @@ it('lets the principal approve or reject a bill waiting, with its photo, and nev
     $mine->assertDontSee('INV-3');
     $mine->call('runRowAction', 'approve_bill', $own->id)->assertNotFound();
     expect($own->refresh()->status)->toBe(BillStatus::Submitted);
+});
+
+it('shows a picture photo inside the bill page, with a link to the full file in a new tab (live test M6)', function (): void {
+    Bills::books();
+    $png = UploadedFile::fake()->image('bill.png', 40, 30);
+    $bill = app(SaveBill::class)->handle(null, Bills::supplier()->id, 'INV-7', CarbonImmutable::parse('2026-11-10'), null, 'Stationery', [['expense_account_id' => LedgerChart::account('5120')->id, 'description' => 'Paper', 'amount' => Money::ngultrum(100)]], $png);
+
+    Livewire::test(BillShow::class, ['bill' => $bill])
+        ->assertSeeHtml('<img')->assertSeeHtml('inline=1')->assertSeeHtml('target="_blank"');
 });
 
 it('refuses a tampered bill id and another school\'s bill', function (): void {

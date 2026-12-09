@@ -4,7 +4,8 @@
 <head>
     @include('ui::layouts.head')
 </head>
-<body class="min-h-screen">
+{{-- A file a screen opens in a new tab (OpensFiles::openFileInTab); in this tab when the browser blocks a new one. --}}
+<body class="min-h-screen" x-data x-on:ui-open-tab.window="const tab = window.open($event.detail.url, '_blank'); if (tab) { tab.opener = null } else { window.location.href = $event.detail.url }">
     <x-ui::shell :shell="app(\App\Platform\Ui\Shell::class)->current()">
         {{ $slot }}
     </x-ui::shell>

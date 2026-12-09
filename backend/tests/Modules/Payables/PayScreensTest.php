@@ -137,7 +137,9 @@ it('voids a payment from its page, and opens its voucher', function (): void {
     $payment = Bills::pay($druk, [$paper->id => 4_500]);
 
     $page = Livewire::test(PaymentShow::class, ['payment' => $payment]);
-    $page->call('openVoucher')->assertRedirect();
+    // The voucher opens in a new tab, shown by the browser (live test M6).
+    $page->call('openVoucher')->assertDispatched('ui-open-tab', fn (string $name, array $params): bool => is_string($params['url'] ?? null) && str_contains($params['url'], '/files/') && str_contains($params['url'], 'inline=1'));
+    $page->assertNoRedirect();
     $page->call('askVoid')->set('reason', 'Sent twice')->call('void')->assertHasNoErrors();
     expect($payment->fresh()?->voided_at)->not->toBeNull()
         ->and(BillReads::owed([$paper->id]))->toEqual([$paper->id => Money::ngultrum(4_500)]);
@@ -171,7 +173,7 @@ it('opens the voucher to print after Save and print, a VOID copy once voided, an
 
     // The principal opens the stored voucher; the page id cannot be swapped.
     Bills::principal($a);
-    Livewire::test(PaymentShow::class, ['payment' => $payment])->call('openVoucher')->assertRedirect();
+    Livewire::test(PaymentShow::class, ['payment' => $payment])->call('openVoucher')->assertDispatched('ui-open-tab');
     expect(fn () => Livewire::test(PaymentShow::class, ['payment' => $payment])->set('paymentId', $ink->id))->toThrow(CannotUpdateLockedPropertyException::class);
 
     // Voided, it opens as a VOID copy, rendered now and never stored.
@@ -190,7 +192,7 @@ it('opens the voucher to print after Save and print, a VOID copy once voided, an
     Livewire::test(PaymentShow::class, ['payment' => $unstored])->assertDontSee(__('payables.payments.open_voucher'))->call('openVoucher')->assertNotFound();
     expect($unstored->fresh()?->voucher_file_id)->toBeNull();
     Bills::principal($a);
-    Livewire::test(PaymentShow::class, ['payment' => $unstored])->call('openVoucher')->assertRedirect();
+    Livewire::test(PaymentShow::class, ['payment' => $unstored])->call('openVoucher')->assertDispatched('ui-open-tab');
     expect($unstored->fresh()?->voucher_file_id)->not->toBeNull();
 });
 
@@ -233,7 +235,7 @@ it('after Save and print with the voucher not storable, says it is being prepare
     // The disk is back: the retry stores it, and Open voucher gives it.
     config(['files.disk' => $disk]);
     (new RenderVoucherJob($payment->id))->handle(app(StoreVoucher::class));
-    $page->call('openVoucher')->assertRedirect();
+    $page->call('openVoucher')->assertDispatched('ui-open-tab');
     expect($payment->fresh()?->voucher_file_id)->not->toBeNull();
 });
 
