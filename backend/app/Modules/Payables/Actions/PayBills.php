@@ -54,7 +54,8 @@ use Illuminate\Support\Facades\DB;
  * counter, the Poster's), and what each bill owes read again under them (BillReads, the one rule of
  * what is owed), so two payments of a bill at once never pay it twice (the second reads what the first committed). A
  * fact date after today, before the switch-over date or before the latest day any of its bills was entered in the books
- * is refused; a closed month is refused (`paid_on|payables.payment.period_closed`) unless the accountant asks to post on
+ * is refused; so is a transfer or cheque number already on a standing payment from the same money account
+ * (`reference|payables.payment.reference_taken`, naming its voucher; live test M5); a closed month is refused (`paid_on|payables.payment.period_closed`) unless the accountant asks to post on
  * today's date instead (`$postToday`, design 5.4: the paid date is kept).
  */
 final readonly class PayBills
@@ -116,6 +117,7 @@ final readonly class PayBills
 
         $this->checkBills($bills, $in);
         $this->checkFacts($bills, $in);
+        self::checkReferenceFree($in);
         // The paid date, or today's when its month is closed and the accountant asked (design 5.4), its month locked
         // open (step 6) before the voucher number (step 7).
         [$entryDate, $year] = $this->periods->lockOpenOrToday($in->paidOn, $in->postToday, 'paid_on', self::PERIOD_CLOSED, self::PERIOD_MISSING);
@@ -214,6 +216,28 @@ final readonly class PayBills
             if ($bill->entry_date !== null && $day < $bill->entry_date->toDateString()) {
                 throw new FieldError('paid_on', 'payables.payment.before_bill');
             }
+        }
+    }
+
+    /**
+     * A transfer or cheque number already on a standing (not voided) payment from the same money account, compared by
+     * its key (ReferenceKey: case, spaces and dashes ignored), is refused naming that payment's voucher, as Fees refuses
+     * a repeated journal number (live test M5, controller's ruling). Asked after the replay check, so a double submit
+     * is still the one payment. Read under the supplier's lock only: two payments of two suppliers keyed at the same
+     * instant could both pass, which nothing stores as a rule (no unique index), so the check is the screen's guard.
+     */
+    private static function checkReferenceFree(CheckedBillPayment $in): void
+    {
+        $key = $in->referenceKey();
+        if ($key === null) {
+            return;
+        }
+        $earlier = BillPayment::query()->standing()->where('paid_from_account_id', $in->paidFromAccountId)->where('reference_key', $key)
+            ->with('supplier')->orderBy('recorded_at')->first();
+        if ($earlier !== null) {
+            throw new FieldError('reference', 'payables.payment.reference_taken', [
+                'voucher' => $earlier->voucher_no, 'date' => $earlier->paid_on->format('j M Y'), 'supplier' => $earlier->supplier->name ?? '',
+            ]);
         }
     }
 

@@ -28,6 +28,9 @@ use Illuminate\Support\Str;
  */
 final class Bills
 {
+    /** pay()'s default: a transfer number made from the form id. */
+    public const string OWN_REFERENCE = 'FT-own';
+
     /**
      * $school (a new one by default) with Books setup complete and Payables switched on by its accountant, who stays
      * signed in.
@@ -103,19 +106,22 @@ final class Bills
 
     /**
      * $supplier's bills paid (PayBills) by whoever is signed in: Nu. amounts by bill id, by transfer from the bank (1100)
-     * with a transfer number by default, on today, under a new form id unless $id is given.
+     * with a transfer number by default (one of the form id's own, so two payments never repeat a number: live test M5),
+     * on today, under a new form id unless $id is given.
      *
      * @param  array<string, int>  $ngultrum  bill id => Nu.
      */
-    public static function pay(Supplier $supplier, array $ngultrum, int $withheld = 0, PayMethod $method = PayMethod::BankTransfer, string $account = '1100', ?string $reference = 'FT-1001', ?string $paidOn = null, ?string $id = null, bool $postToday = false): BillPayment
+    public static function pay(Supplier $supplier, array $ngultrum, int $withheld = 0, PayMethod $method = PayMethod::BankTransfer, string $account = '1100', ?string $reference = self::OWN_REFERENCE, ?string $paidOn = null, ?string $id = null, bool $postToday = false): BillPayment
     {
+        $id ??= (string) Str::uuid7();
+
         return app(PayBills::class)->handle(
-            $id ?? (string) Str::uuid7(),
+            $id,
             $supplier->id,
             array_map(fn (int $amount): Money => Money::ngultrum($amount), $ngultrum),
             $method,
             LedgerChart::account($account)->id,
-            $reference,
+            $reference === self::OWN_REFERENCE ? 'FT-'.strtoupper(substr(str_replace('-', '', $id), -10)) : $reference,
             $paidOn === null ? app(SchoolClock::class)->today() : CarbonImmutable::parse($paidOn),
             Money::ngultrum($withheld),
             $postToday,

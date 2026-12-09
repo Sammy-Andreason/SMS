@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Ledger\Actions\AddBankAccount;
 use App\Modules\Ledger\Models\FiscalPeriod;
 use App\Modules\Ledger\Models\Journal;
 use App\Modules\Ledger\Models\JournalLine;
@@ -24,6 +25,7 @@ use App\Modules\Payables\PayMethod;
 use App\Modules\Payables\Queries\BillReads;
 use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Files\Models\StoredFile;
+use App\Platform\Http\FieldError;
 use App\Platform\Money\Money;
 use App\Platform\Reporting\PdfRenderer;
 use Carbon\CarbonImmutable;
@@ -464,4 +466,31 @@ it('a voucher number taken by a payment rolled back is given again', function ()
 
     expect(BillPayment::query()->count())->toBe(0)
         ->and(Bills::pay($druk, [$paper->id => 1_000])->voucher_no)->toBe('PV-2026-000001');
+});
+
+it('refuses a transfer or cheque number already on a standing payment from the same bank, naming its voucher (live test M5)', function (): void {
+    Bills::books();
+    $druk = Bills::supplier();
+    $paper = Bills::submitted($druk, 4_500, 'INV-1');
+    $ink = Bills::submitted($druk, 900, 'INV-2');
+    $first = Bills::pay($druk, [$paper->id => 1_000], reference: 'TRF-LT31434');
+
+    // The same number told apart only by case, spaces or dashes, from the same bank: refused, naming the earlier voucher.
+    $refused = null;
+    try {
+        Bills::pay($druk, [$ink->id => 900], reference: 'trf lt 31434');
+    } catch (FieldError $e) {
+        $refused = $e;
+    }
+    expect($refused?->field)->toBe('reference')->and($refused?->messageKey)->toBe('payables.payment.reference_taken')
+        ->and($refused?->message())->toContain($first->voucher_no)
+        ->and(BillPayment::query()->count())->toBe(1);
+
+    // Another bank account, or once the first is voided, the number is free; a double submit is still the one payment.
+    $other = app(AddBankAccount::class)->handle('BNB current');
+    expect(Bills::pay($druk, [$paper->id => 500], account: $other->code, reference: 'TRF-LT31434')->exists)->toBeTrue();
+    app(VoidBillPayment::class)->handle($first, 'Keyed against the wrong bill');
+    $id = (string) Str::uuid7();
+    $again = Bills::pay($druk, [$ink->id => 900], reference: 'TRF-LT31434', id: $id);
+    expect(Bills::pay($druk, [$ink->id => 900], reference: 'TRF-LT31434', id: $id)->id)->toBe($again->id);
 });

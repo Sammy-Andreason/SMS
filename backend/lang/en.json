@@ -2912,6 +2912,7 @@
     "payables.payment.account_kind": "A transfer or a cheque is paid from a bank account, cash from cash on hand.",
     "payables.payment.reference_required": "Enter the transfer or cheque number.",
     "payables.payment.reference_for_cash": "A cash payment has no transfer or cheque number.",
+    "payables.payment.reference_taken": "This transfer or cheque number is already on payment voucher :voucher of :date to :supplier, from the same account. Check the number, or void that payment first.",
     "payables.payment.date_future": "The day paid cannot be after today.",
     "payables.payment.before_switch_over": "The day paid cannot be before the day the books started in this system.",
     "payables.payment.before_bill": "The day paid cannot be before a bill it pays was entered in the books.",
