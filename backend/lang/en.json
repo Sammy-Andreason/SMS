@@ -2786,6 +2786,7 @@
     "payables.bill.photo": "Photo of the bill",
     "payables.bill.photo_hint": "A photo or a PDF of the supplier's bill.",
     "payables.bill.photo_held": "A photo is held. Choose another to replace it.",
+    "payables.bill.photo_needed_to_submit": "Needed to submit the bill; a draft may be saved without it.",
     "payables.bill.open_photo": "Open the photo",
     "payables.bill.no_photo": "None yet",
     "payables.bill.lines": "Lines",

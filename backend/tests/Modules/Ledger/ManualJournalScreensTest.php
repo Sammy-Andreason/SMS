@@ -19,6 +19,7 @@ use App\Modules\Ledger\Models\Journal;
 use App\Modules\Ledger\Models\JournalDraft;
 use App\Modules\People\Models\Staff;
 use App\Modules\People\Models\Student;
+use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Authorization\Role;
 use App\Platform\Identity\Models\User;
 use App\Platform\Settings\Actions\SaveSetting;
@@ -169,11 +170,44 @@ it('shows a refusal under its line or above the form', function (): void {
         ->set('lines.0.account', LedgerChart::account('5120')->id)->set('lines.0.amount', '100')
         ->call('save')->assertHasErrors(['description']);
 
-    // A post that does not balance says so above the form, and the draft stays saved.
+    // A post that does not balance says so above the form, and a new journal is not saved (live test M10).
     Livewire::test(DraftForm::class)->set('entryDate', '2026-12-12')->set('description', 'A journal')
         ->set('lines.0.account', LedgerChart::account('5120')->id)->set('lines.0.amount', '100')
         ->call('post')->assertHasErrors(['formError']);
-    expect(JournalDraft::query()->count())->toBe(1);
+    expect(JournalDraft::query()->count())->toBe(0);
+});
+
+it('leaves no draft behind when a new journal\'s post or submit is refused; a saved draft keeps its edits (live test M10)', function (): void {
+    [$a] = twoSchools();
+    $accountant = feesBooksOf($a);
+    $principal = ActsInSchool::userWithRole($a, Role::Principal);
+    $approval = function (bool $on) use ($a, $accountant, $principal): void {
+        ActsInSchool::signedIn($a, $principal);
+        app(SaveSetting::class)->handle(JournalDraft::NEEDS_APPROVAL_SETTING, $on);
+        ActsInSchool::signedIn($a, $accountant);
+    };
+    $audits = AuditEvent::query()->count();
+    $typed = fn (string $date) => Livewire::test(DraftForm::class)->set('entryDate', $date)->set('description', 'Accrued audit fee')
+        ->set('lines.0.account', LedgerChart::account('5120')->id)->set('lines.0.side', 'debit')->set('lines.0.amount', '400')
+        ->set('lines.1.account', LedgerChart::account('1100')->id)->set('lines.1.side', 'credit')->set('lines.1.amount', '400');
+
+    // Dated after today: Post is refused under the date, and nothing is saved or audited.
+    $typed('2026-12-25')->call('post')->assertHasErrors(['entryDate'])->assertSet('draftId', '');
+    expect(JournalDraft::query()->count())->toBe(0)->and(AuditEvent::query()->count())->toBe($audits);
+
+    // With approval on, Submit is refused the same way.
+    $approval(true);
+    $audits = AuditEvent::query()->count();
+    $typed('2026-12-25')->call('submit')->assertHasErrors(['entryDate'])->assertSet('draftId', '');
+    expect(JournalDraft::query()->count())->toBe(0)->and(AuditEvent::query()->count())->toBe($audits);
+    $approval(false);
+
+    // A draft already saved keeps the edits when its post is refused, as before.
+    $typed('2026-12-12')->call('save')->assertHasNoErrors();
+    $draft = JournalDraft::query()->sole();
+    Livewire::test(DraftForm::class, ['draft' => $draft])->set('entryDate', '2026-12-25')->set('description', 'Accrued audit fee, December')
+        ->call('post')->assertHasErrors(['entryDate']);
+    expect($draft->refresh()->description)->toBe('Accrued audit fee, December')->and(JournalDraft::query()->count())->toBe(1);
 });
 
 it('refuses a tampered draft id and another school\'s draft', function (): void {

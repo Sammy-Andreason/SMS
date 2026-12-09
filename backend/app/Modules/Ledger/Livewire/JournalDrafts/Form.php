@@ -23,6 +23,7 @@ use App\Modules\Ledger\Queries\BalanceReads;
 use App\Modules\Ledger\Queries\Schema\JournalTriggers;
 use App\Modules\Ledger\Support\LedgerText;
 use App\Platform\Audit\Models\AuditEvent;
+use App\Platform\Database\Transactions;
 use App\Platform\Http\FieldError;
 use App\Platform\Http\FieldInput;
 use App\Platform\Money\InvalidAmount;
@@ -35,6 +36,7 @@ use App\Platform\Ui\Forms\HandlesFieldErrors;
 use App\Platform\Ui\Forms\RequiresPermission;
 use App\Platform\Ui\PartyLabels;
 use Carbon\CarbonImmutable;
+use Closure;
 use Illuminate\Contracts\View\View;
 use Illuminate\Support\Str;
 use Livewire\Attributes\Layout;
@@ -152,7 +154,16 @@ class Form extends Component
         $this->requirePermission(LedgerPermission::JOURNAL_POST);
 
         $draft = $this->current();
-        if ($draft === null || $draft->status->isEditable()) {
+        if ($draft === null) {
+            // A new journal is saved and posted as one: a refused post leaves no draft behind (live test M10).
+            $ref = $this->handleFieldErrors(fn (): JournalRef => $this->asNewDraft(fn (JournalDraft $new): JournalRef => app(PostManualJournal::class)->handle($new)));
+            if ($ref !== null) {
+                $this->finishSave(__('ledger.manual.posted', ['journal' => $ref->journalNo]), 'ledger.journals.show', ['journal' => $ref->id]);
+            }
+
+            return;
+        }
+        if ($draft->status->isEditable()) {
             $draft = $this->saveDraft();
         }
         if ($draft === null) {
@@ -173,10 +184,31 @@ class Form extends Component
     {
         $this->requirePermission(LedgerPermission::JOURNAL_POST);
 
-        $draft = $this->saveDraft();
-        if ($draft !== null && $this->attempt(fn () => app(SubmitJournalDraft::class)->handle($draft))) {
+        if ($this->current() === null) {
+            // A new journal is saved and sent as one: a refused submit leaves no draft behind (live test M10).
+            $draft = $this->handleFieldErrors(fn (): JournalDraft => $this->asNewDraft(fn (JournalDraft $new): JournalDraft => app(SubmitJournalDraft::class)->handle($new)));
+        } else {
+            $draft = $this->saveDraft();
+            $draft = $draft !== null && $this->attempt(fn () => app(SubmitJournalDraft::class)->handle($draft)) ? $draft : null;
+        }
+        if ($draft !== null) {
             $this->finishSave(__('ledger.manual.submitted'), 'ledger.manual.edit', ['draft' => $draft->id]);
         }
+    }
+
+    /**
+     * A new journal saved as a draft and $then done with it, in one transaction: when $then is refused the draft and
+     * its audit are rolled back, and the page stays a new journal with its refusal shown (live test M10, controller's
+     * ruling). A draft saved earlier keeps its edits instead (save, then act).
+     *
+     * @template TResult
+     *
+     * @param  Closure(JournalDraft): TResult  $then
+     * @return TResult
+     */
+    private function asNewDraft(Closure $then): mixed
+    {
+        return Transactions::run(fn (): mixed => $then($this->saveTyped()));
     }
 
     /** A rejected draft copied to a new draft (plan M8), which then opens. */
@@ -267,19 +299,25 @@ class Form extends Component
     /** Saves the grid (SaveJournalDraft); a refusal shows under its field, and the result is null. */
     private function saveDraft(): ?JournalDraft
     {
-        $draft = $this->handleFieldErrors(fn (): JournalDraft => app(SaveJournalDraft::class)->handle(
-            $this->current(),
-            CarbonImmutable::parse(FieldInput::requiredDate($this->entryDate, new FieldError('entryDate', 'ledger.manual.date_invalid'))),
-            $this->description,
-            $this->linesTyped(),
-            $this->overrideReason,
-        ));
+        $draft = $this->handleFieldErrors(fn (): JournalDraft => $this->saveTyped());
         if ($draft !== null) {
             $this->draftId = $draft->id;
             $this->draft = $draft;
         }
 
         return $draft;
+    }
+
+    /** The grid saved as the page's draft (SaveJournalDraft), or a new one; a refusal is thrown. */
+    private function saveTyped(): JournalDraft
+    {
+        return app(SaveJournalDraft::class)->handle(
+            $this->current(),
+            CarbonImmutable::parse(FieldInput::requiredDate($this->entryDate, new FieldError('entryDate', 'ledger.manual.date_invalid'))),
+            $this->description,
+            $this->linesTyped(),
+            $this->overrideReason,
+        );
     }
 
     /**

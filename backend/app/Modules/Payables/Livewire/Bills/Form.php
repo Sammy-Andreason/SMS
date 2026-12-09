@@ -12,6 +12,7 @@ use App\Modules\Payables\Models\BillLine;
 use App\Modules\Payables\PayablesPermission;
 use App\Modules\Payables\Queries\SupplierOptions;
 use App\Modules\Payables\Support\SupplierAccounts;
+use App\Platform\Database\Transactions;
 use App\Platform\Http\FieldError;
 use App\Platform\Http\FieldInput;
 use App\Platform\Money\InvalidAmount;
@@ -141,8 +142,14 @@ class Form extends Component
     {
         $this->requirePermission(PayablesPermission::BILL_MANAGE);
 
-        $bill = $this->saveBill();
-        $submitted = $bill === null ? null : $this->handleFieldErrors(fn (): Bill => app(SubmitBill::class)->handle($bill), fields: self::FIELDS);
+        if ($this->current() === null) {
+            // A new bill is saved and submitted as one: a refused submit leaves no draft behind (live test M10).
+            $submitted = $this->handleFieldErrors(fn (): Bill => Transactions::run(fn (): Bill => app(SubmitBill::class)->handle($this->saveTyped())), fields: self::FIELDS);
+            $this->photo = $submitted === null ? $this->photo : null;
+        } else {
+            $bill = $this->saveBill();
+            $submitted = $bill === null ? null : $this->handleFieldErrors(fn (): Bill => app(SubmitBill::class)->handle($bill), fields: self::FIELDS);
+        }
         if ($submitted !== null) {
             $this->finishSave(__($submitted->status->submittedMessageKey()), 'payables.bills.show', ['bill' => $submitted->id]);
         }
@@ -178,25 +185,7 @@ class Form extends Component
     /** Saves the form (SaveBill); a refusal shows under its field, and the result is null. */
     private function saveBill(): ?Bill
     {
-        $this->duplicateOf = '';
-        $bill = $this->handleFieldErrors(function (): Bill {
-            try {
-                return app(SaveBill::class)->handle(
-                    $this->current(),
-                    $this->supplier,
-                    $this->supplierBillNo,
-                    CarbonImmutable::parse(FieldInput::requiredDate($this->billDate, new FieldError('billDate', 'payables.bill.date_invalid'))),
-                    trim($this->dueOn) === '' ? null : CarbonImmutable::parse(FieldInput::requiredDate($this->dueOn, new FieldError('dueOn', 'payables.bill.date_invalid'))),
-                    $this->description,
-                    $this->linesTyped(),
-                    $this->photo,
-                );
-            } catch (DuplicateBillNumber $e) {
-                $this->duplicateOf = $e->firstBillId;
-
-                throw $e;
-            }
-        }, fields: self::FIELDS);
+        $bill = $this->handleFieldErrors(fn (): Bill => $this->saveTyped(), fields: self::FIELDS);
         if ($bill !== null) {
             $this->billId = $bill->id;
             $this->bill = $bill;
@@ -204,6 +193,32 @@ class Form extends Component
         }
 
         return $bill;
+    }
+
+    /**
+     * The form saved as the page's bill (SaveBill), or a new one; a refusal is thrown (a number the supplier's bill
+     * already has also notes that bill, to link it). A new bill's submit runs it inside its own transaction, so a
+     * refused submit rolls the new bill back (live test M10); a photo stored meanwhile stays in the file store unused.
+     */
+    private function saveTyped(): Bill
+    {
+        $this->duplicateOf = '';
+        try {
+            return app(SaveBill::class)->handle(
+                $this->current(),
+                $this->supplier,
+                $this->supplierBillNo,
+                CarbonImmutable::parse(FieldInput::requiredDate($this->billDate, new FieldError('billDate', 'payables.bill.date_invalid'))),
+                trim($this->dueOn) === '' ? null : CarbonImmutable::parse(FieldInput::requiredDate($this->dueOn, new FieldError('dueOn', 'payables.bill.date_invalid'))),
+                $this->description,
+                $this->linesTyped(),
+                $this->photo,
+            );
+        } catch (DuplicateBillNumber $e) {
+            $this->duplicateOf = $e->firstBillId;
+
+            throw $e;
+        }
     }
 
     /**

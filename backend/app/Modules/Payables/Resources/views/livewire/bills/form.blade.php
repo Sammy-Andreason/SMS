@@ -15,7 +15,7 @@
         <x-ui::field.date name="billDate" :label="__('payables.bill.date')" required />
         <x-ui::field.date name="dueOn" :label="__('payables.bill.due_on')" :hint="__('payables.bill.due_on_hint')" />
         <x-ui::field.text name="description" :label="__('payables.bill.description')" required full />
-        <x-ui::field.upload wire:model="photo" :label="__('payables.bill.photo')" :hint="$hasPhoto ? __('payables.bill.photo_held') : __('payables.bill.photo_hint')" accept="image/*,application/pdf" full />
+        <x-ui::field.upload wire:model="photo" :label="__('payables.bill.photo')" :hint="$hasPhoto ? __('payables.bill.photo_held') : __('payables.bill.photo_hint').' '.__('payables.bill.photo_needed_to_submit')" accept="image/*,application/pdf" full />
 
         <div class="flex flex-col gap-2 md:col-span-2">
             <div class="ui-table-wrap">

@@ -126,9 +126,15 @@ it('shows a refusal under its field or line', function (): void {
     $duplicate = $form()->set('lines.0.amount', '100')->set('supplierBillNo', 'INV-1');
     $duplicate->call('save')->assertHasErrors(['supplierBillNo']);
     $duplicate->assertSee(route('payables.bills.show', ['school' => $a, 'bill' => $first]));
-    // A submit without a photo says so under the photo.
-    $form()->set('lines.0.amount', '100')->call('submit')->assertHasErrors(['photo']);
-    expect(Bill::query()->count())->toBe(2);
+    // A submit without a photo says so under the photo, and a new bill refused at submit is not saved (live test M10).
+    $form()->set('lines.0.amount', '100')->assertSee(__('payables.bill.photo_needed_to_submit'))
+        ->call('submit')->assertHasErrors(['photo'])->assertSet('billId', '');
+    expect(Bill::query()->count())->toBe(1);
+
+    // A bill already saved keeps its edits when its submit is refused.
+    $saved = Bills::draft($druk, number: 'INV-2', photo: false);
+    Livewire::test(BillForm::class, ['bill' => $saved])->set('description', 'Paper for the office')->call('submit')->assertHasErrors(['photo']);
+    expect($saved->refresh()->description)->toBe('Paper for the office');
 });
 
 it('lists the bills by status and supplier with what each owes, and the suppliers with what they are owed', function (): void {
