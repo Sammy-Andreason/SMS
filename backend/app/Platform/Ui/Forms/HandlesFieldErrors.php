@@ -114,6 +114,20 @@ trait HandlesFieldErrors
         }
     }
 
+    /**
+     * The money field $property as the person leaves it (live test M11): text that is not an amount shows its message
+     * under the field at once; anything readable, or blank, clears it. Nothing is saved.
+     */
+    protected function checkAmountTyped(string $property): void
+    {
+        $this->resetErrorBag($property);
+        try {
+            $this->moneyOrNull($property);
+        } catch (FieldError $e) {
+            $this->addError($property, $e->message());
+        }
+    }
+
     /** Whether $name (dotted for a form object's field) is a public property of this screen. */
     private function hasFormField(string $name): bool
     {

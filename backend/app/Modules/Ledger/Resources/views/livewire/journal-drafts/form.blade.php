@@ -93,9 +93,11 @@
                             <tr class="font-semibold">
                                 <td colspan="2">{{ __('ledger.manual.totals', ['debit' => $totals['debit'], 'credit' => $totals['credit']]) }}</td>
                                 <td colspan="3" aria-live="polite">
-                                    @if ($totals['balanced'])
+                                    @if ($totals['unreadable'])
+                                        <span class="ui-pill ui-pill-warn">{{ __('ui.money.totals_leave_out') }}</span>
+                                    @elseif ($totals['balanced'])
                                         <span class="ui-pill ui-pill-good">{{ __('ledger.manual.balanced') }}</span>
-                                    @else
+                                    @elseif (! $totals['empty'])
                                         <span class="ui-pill ui-pill-warn">{{ __('ledger.manual.difference', ['amount' => $totals['difference']]) }}</span>
                                     @endif
                                 </td>

@@ -16,6 +16,7 @@ final readonly class TableView
      * @param  Closure(Model): list<RowAction>  $actionsFor  the permitted actions that apply to a row
      * @param  string|null  $confirmingWarning  the open dialog's extra warning for its row, already translated
      * @param  (Closure(Model): ?string)|null  $rowClass  extra classes for a row (a voided one struck through)
+     * @param  string|null  $emptyTitle  the empty list's own words while nothing is searched or filtered (an inbox's), translated
      */
     public function __construct(
         public array $columns,
@@ -32,6 +33,7 @@ final readonly class TableView
         public ?string $confirmingWarning,
         public int $maxReason,
         private ?Closure $rowClass = null,
+        public ?string $emptyTitle = null,
     ) {}
 
     /** The row's extra classes, or null. */

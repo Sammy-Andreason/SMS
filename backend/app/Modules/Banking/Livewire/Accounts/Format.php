@@ -15,9 +15,11 @@ use App\Modules\Banking\Support\BankingAccounts;
 use App\Modules\Banking\Support\StatementLineTable;
 use App\Platform\Files\FileStore;
 use App\Platform\Http\FieldError;
+use App\Platform\Reporting\ReportDates;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Ui\Forms\HandlesFieldErrors;
 use App\Platform\Ui\Forms\RequiresPermission;
+use Carbon\CarbonImmutable;
 use Illuminate\Contracts\View\View;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
@@ -186,7 +188,8 @@ class Format extends Component
     {
         $formats = [];
         foreach (MappedFormat::DATE_FORMATS as $format) {
-            $formats[$format] = (string) __('banking.format.date_example', ['example' => MappedParser::example($format)]);
+            // How the bank writes 31 January 2026, then that day as the app writes it (live test M13).
+            $formats[$format] = (string) __('banking.format.date_example', ['example' => MappedParser::example($format), 'day' => ReportDates::dayText(CarbonImmutable::parse(MappedParser::EXAMPLE_DAY))]);
         }
 
         return view('banking::livewire.accounts.format', [

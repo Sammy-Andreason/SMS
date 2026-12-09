@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\Ledger\Actions\DiscardJournalDraft;
+use App\Modules\Ledger\Contracts\BooksSetup;
 use App\Modules\Ledger\Livewire\MonthEndPackPanel;
 use App\Modules\Ledger\Livewire\Periods;
 use App\Modules\Ledger\Models\FiscalPeriod;
@@ -118,10 +119,20 @@ it('a warning on the screen takes a reason, kept with the close', function (): v
     $field = Periods::reasonField(LedgerCloseChecks::CASH_COUNTED);
     $screen = Livewire::test(Periods::class);
     $screen->assertSee(__('ledger.periods.warning'))
-        ->call('askClose', FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole()->id)->call('confirmClose')->assertHasErrors('formError')
+        // Each reason box's hint fits its warning (live test M13).
+        ->assertSee(__('ledger.periods.reason_hint.ledger.cash_counted'))->assertSee(__('ledger.periods.reason_hint.banking.reconciled'))
+        // A month before the books began says so, not Open (live test M13); the month to close is Open.
+        ->assertSee(__('ledger.periods.status_before_books'));
+    $from = (string) LedgerCloseChecks::firstMonth(app(BooksSetup::class)->switchOverDate());
+    $before = FiscalPeriod::query()->where('status', PeriodStatus::Open)->where('starts_on', '<', $from)->pluck('id')->all();
+    $screen->assertViewHas('years', fn (array $years): bool => $before !== []
+        && collect($years)->flatMap(fn (mixed $year): array => is_array($year) && is_array($year['months']) ? $year['months'] : [])
+            ->every(fn (mixed $month): bool => is_array($month) && $month['beforeBooks'] === in_array($month['id'], $before, true)));
+    $screen->call('askClose', FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole()->id)->call('confirmClose')
         // The refusal shows inside the dialog, which stays open (live test M2): its message, then the reason why.
         ->assertSet('asking', 'close')
-        ->assertSeeHtmlInOrder(['role="alertdialog"', e(__('ledger.periods.close_confirm', ['month' => 'November 2026'])), 'id="confirm-dialog-refusal"', e(Str::before((string) __('ledger.close.needs_reason'), ':checks'))]);
+        ->assertSeeHtmlInOrder(['role="alertdialog"', e(__('ledger.periods.close_confirm', ['month' => 'November 2026'])), 'id="confirm-dialog-refusal"', e(Str::before((string) __('ledger.close.needs_reason'), ':checks'))])
+        ->assertHasErrors('formError');
     $screen->call('stopAsking')->assertSet('asking', '');
 
     $screen->set("reasons.{$field}", 'Counted Nu. 12,000 on 30 Nov by Sonam')

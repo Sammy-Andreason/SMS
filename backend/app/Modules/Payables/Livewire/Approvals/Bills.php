@@ -73,17 +73,23 @@ class Bills extends Component
             RowAction::make('approve_bill', 'payables.approvals.approve')->permission(PayablesPermission::BILL_APPROVE)
                 ->visible(fn (Bill $row): bool => ! $row->is_opening)
                 ->confirm('payables.approvals.approve_confirm')
-                ->handle(fn (Bill $row) => app(ApproveBill::class)->handle($row)),
+                ->handle(fn (Bill $row) => app(ApproveBill::class)->handle($row))->done('ui.table.approved'),
             RowAction::make('reject_bill', 'payables.approvals.reject')->permission(PayablesPermission::BILL_APPROVE)
                 ->visible(fn (Bill $row): bool => ! $row->is_opening)
                 ->confirm('payables.approvals.reject_confirm', reason: true)->tone('danger')
-                ->handle(fn (Bill $row, ?string $reason) => app(RejectBill::class)->handle($row, $reason)),
+                ->handle(fn (Bill $row, ?string $reason) => app(RejectBill::class)->handle($row, $reason))->done('ui.table.rejected'),
             // An opening bill above the limit (review I1): confirmed, not decided; it is voided from its own page.
             RowAction::make('confirm_opening_bill', 'payables.approvals.confirm')->permission(PayablesPermission::BILL_APPROVE)
                 ->visible(fn (Bill $row): bool => $row->is_opening)
                 ->confirm('payables.approvals.confirm_opening')
-                ->handle(fn (Bill $row) => app(ConfirmOpeningBill::class)->handle($row)),
+                ->handle(fn (Bill $row) => app(ConfirmOpeningBill::class)->handle($row))->done('payables.approvals.confirmed_done'),
         ];
+    }
+
+    /** With nothing searched or filtered: the inbox is empty (live test M9). */
+    protected function emptyKey(): string
+    {
+        return 'ui.table.nothing_waiting';
     }
 
     /** @return array{string, 'asc'|'desc'} */

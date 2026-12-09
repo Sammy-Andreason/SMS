@@ -92,6 +92,21 @@ class Form extends Component
     }
 
     /** Saves the budget as it is, and opens it on its own page. */
+    /** A cell as the person types or leaves it (live test M11): a figure that is not one says so under it at once. */
+    public function updatedCells(mixed $value, ?string $key = null): void
+    {
+        if ($key === null || ! is_string($value)) {
+            return;
+        }
+        $field = "cells.{$key}";
+        $this->resetErrorBag($field);
+        try {
+            self::figure($value, $field);
+        } catch (FieldError $e) {
+            $this->addError($field, $e->message());
+        }
+    }
+
     public function save(): void
     {
         $this->requirePermission(LedgerPermission::BUDGET_MANAGE);
@@ -238,19 +253,22 @@ class Form extends Component
     }
 
     /**
-     * The grid's totals, read leniently (a figure not yet readable counts as nothing), formatted: each row's (its year
-     * figure and its months), each column's, and the budget's.
+     * The grid's totals, read leniently (a figure not yet readable counts as nothing, and `unreadable` says one is left
+     * out: live test M11), formatted: each row's (its year figure and its months), each column's, and the budget's.
      *
-     * @return array{rows: array<string, string>, columns: array<string, string>, all: string}
+     * @return array{rows: array<string, string>, columns: array<string, string>, all: string, unreadable: bool}
      */
     private function totals(): array
     {
         $rows = $columns = [];
         $all = Money::zero();
+        $unreadable = false;
         foreach ($this->cells as $accountId => $row) {
             $sum = Money::zero();
             foreach ($row as $key => $text) {
-                $figure = self::figure($text) ?? Money::zero();
+                $figure = self::figure($text);
+                $unreadable = $unreadable || ($figure === null && trim($text) !== '');
+                $figure ??= Money::zero();
                 $sum = $sum->plus($figure);
                 $columns[$key] = ($columns[$key] ?? Money::zero())->plus($figure);
             }
@@ -258,7 +276,7 @@ class Form extends Component
             $all = $all->plus($sum);
         }
 
-        return ['rows' => $rows, 'columns' => array_map(fn (Money $total): string => $total->formatShort(), $columns), 'all' => $all->formatShort()];
+        return ['rows' => $rows, 'columns' => array_map(fn (Money $total): string => $total->formatShort(), $columns), 'all' => $all->formatShort(), 'unreadable' => $unreadable];
     }
 
     /**

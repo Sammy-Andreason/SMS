@@ -74,6 +74,9 @@ it('saves a statement format from the bank details, and tries it on a file witho
         ->assertSee(__('banking.format.missing_hint'))
         ->assertSee(route('banking.accounts.format', ['school' => $a, 'account' => $bank->id]));
 
+    // Each date format's example names its day as the app writes days (live test M13).
+    Livewire::test(Format::class, ['account' => $bank])->assertSee('Like 2026-01-31 (for 31 Jan 2026)');
+
     $form = Livewire::test(Format::class, ['account' => $bank])
         ->set('map.header_row', '3')->set('map.date', 'Txn Date')->set('map.date_format', 'd/m/Y')->set('map.description', 'Description')
         ->set('map.reference', 'Reference')->set('map.money_in', 'Deposit')->set('map.money_out', 'Withdrawal')->set('map.balance', 'Balance')
@@ -121,10 +124,12 @@ it('checks a statement, shows the preview, and imports it', function (): void {
     $page->assertRedirect(route('banking.statements.show', ['school' => $a, 'statement' => $statement->id]));
     expect($statement->new_line_count)->toBe(2);
 
-    // The same file again: refused on the file field.
-    Livewire::withQueryParams(['account' => $bank->id])->test(Import::class)
-        ->set('file', BankStatements::fixture('overlap.csv'))->call('check')->call('importStatement')
-        ->assertHasErrors('file');
+    // The same file again: the check finds nothing new and offers no Import (live test M13); sent anyway, refused on
+    // the file field.
+    $again = Livewire::withQueryParams(['account' => $bank->id])->test(Import::class)
+        ->set('file', BankStatements::fixture('overlap.csv'))->call('check')
+        ->assertSee(__('banking.statement.nothing_new'))->assertDontSeeHtml('wire:click="importStatement"');
+    $again->call('importStatement')->assertHasErrors('file');
 });
 
 it('says when the balances do not add up, offers no Import, and asks for typed balances when the format has no cells', function (): void {

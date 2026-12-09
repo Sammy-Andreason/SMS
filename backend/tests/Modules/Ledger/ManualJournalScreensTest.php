@@ -80,17 +80,14 @@ it('shows the manual journals to the accountant and their approvals to the princ
         http()->actingAs(ActsInSchool::userWithRole($a, $role))->get("/s/{$a->slug}/{$approvals}")->assertForbidden();
     }
 
-    // The nav gives each their own; the principal's approvals while the school wants approval or one waits (m6).
+    // The nav gives each their own; the principal keeps "Journal approvals" even with approval off and none waiting,
+    // like the other approval links (live test M13).
     $nav = fn (User $user): array => ScreenPermissions::navRoutes($a, $user);
     $accountantNav = $nav($accountant);
     expect(in_array('ledger.manual', $accountantNav, true))->toBeTrue()
         ->and(in_array('ledger.approvals.journals', $accountantNav, true))->toBeFalse()
         ->and(in_array('ledger.manual', $nav($principal), true))->toBeFalse()
-        ->and(in_array('ledger.approvals.journals', $nav($principal), true))->toBeFalse();
-    ActsInSchool::signedIn($a, $principal);
-    app(SaveSetting::class)->handle(JournalDraft::NEEDS_APPROVAL_SETTING, true);
-    ActsInSchool::none();
-    expect(in_array('ledger.approvals.journals', $nav($principal), true))->toBeTrue();
+        ->and(in_array('ledger.approvals.journals', $nav($principal), true))->toBeTrue();
 });
 
 it('lists the drafts by status', function (): void {
@@ -156,6 +153,22 @@ it('writes a draft on the line grid with running totals and posts once they agre
         ->call('save')->assertHasErrors(['formError']);
 });
 
+it('shows no difference on an empty journal, and an amount that is not one at once, left out of the totals in words (live test M11, M13)', function (): void {
+    [$a] = twoSchools();
+    feesBooksOf($a);
+
+    $form = Livewire::test(DraftForm::class);
+    $form->assertDontSee(__('ledger.manual.difference', ['amount' => 'Nu. 0.00']))
+        ->assertViewHas('totals', fn (array $totals): bool => $totals['empty'] && ! $totals['balanced']);
+
+    $form->set('lines.0.amount', '1,5o0')->assertSee(__('ui.money.totals_leave_out'))
+        ->assertHasErrors(['lines.0.amount' => __('ui.money.invalid')]);
+    $form->assertViewHas('totals', fn (array $totals): bool => $totals['unreadable'] && ! $totals['empty']);
+    $form->set('lines.0.amount', '1,500')->assertDontSee(__('ui.money.totals_leave_out'))
+        ->assertSee(__('ledger.manual.difference', ['amount' => 'Nu. 1,500.00']))->assertHasNoErrors();
+    expect(JournalDraft::query()->count())->toBe(0);
+});
+
 it('shows a refusal under its line or above the form', function (): void {
     [$a] = twoSchools();
     feesBooksOf($a);
@@ -192,13 +205,13 @@ it('leaves no draft behind when a new journal\'s post or submit is refused; a sa
         ->set('lines.1.account', LedgerChart::account('1100')->id)->set('lines.1.side', 'credit')->set('lines.1.amount', '400');
 
     // Dated after today: Post is refused under the date, and nothing is saved or audited.
-    $typed('2026-12-25')->call('post')->assertHasErrors(['entryDate'])->assertSet('draftId', '');
+    $typed('2026-12-25')->call('post')->assertSet('draftId', '')->assertHasErrors(['entryDate']);
     expect(JournalDraft::query()->count())->toBe(0)->and(AuditEvent::query()->count())->toBe($audits);
 
     // With approval on, Submit is refused the same way.
     $approval(true);
     $audits = AuditEvent::query()->count();
-    $typed('2026-12-25')->call('submit')->assertHasErrors(['entryDate'])->assertSet('draftId', '');
+    $typed('2026-12-25')->call('submit')->assertSet('draftId', '')->assertHasErrors(['entryDate']);
     expect(JournalDraft::query()->count())->toBe(0)->and(AuditEvent::query()->count())->toBe($audits);
     $approval(false);
 
@@ -271,10 +284,11 @@ it('submits with approval on; the principal approves or rejects; a rejected draf
 
     ActsInSchool::signedIn($a, $principal);
     $inbox = Livewire::test(JournalApprovals::class)->assertSee('First journal')->assertSee('Second journal')->assertSee('5120');
-    $inbox->call('runRowAction', 'approve_journal', $first->id);
-    $inbox->call('runRowAction', 'reject_journal', $second->id, 'Wrong account');
+    // Each decision says so; with none left the inbox says nothing is waiting (live test M9).
+    $inbox->call('runRowAction', 'approve_journal', $first->id)->assertSee(__('ui.table.approved'));
+    $inbox->call('runRowAction', 'reject_journal', $second->id, 'Wrong account')->assertSee(__('ui.table.rejected'));
     expect([$first->refresh()->status, $second->refresh()->status])->toBe([JournalDraftStatus::Approved, JournalDraftStatus::Rejected]);
-    Livewire::test(JournalApprovals::class)->assertDontSee('First journal')->assertDontSee('Second journal');
+    Livewire::test(JournalApprovals::class)->assertDontSee('First journal')->assertDontSee('Second journal')->assertSee(__('ui.table.nothing_waiting'));
 
     // The approved one posts; the rejected one is read only with its reason, and is copied to a new draft.
     ActsInSchool::signedIn($a, $accountant);

@@ -277,6 +277,17 @@ it('lists, adds and edits suppliers on their screens', function (): void {
     expect(fn () => Livewire::test(SupplierForm::class, ['supplier' => $tashi])->set('recordId', $druk->id))->toThrow(CannotUpdateLockedPropertyException::class);
 });
 
+it('says so after a supplier is archived or restored on the list (live test M9)', function (): void {
+    payablesBooks();
+    $druk = supplier();
+
+    Livewire::test(SupplierIndex::class)->call('runRowAction', 'archive', $druk->id)->assertSee(__('ui.table.archived'))->assertHasNoErrors();
+    expect($druk->refresh()->archived_at)->not->toBeNull();
+    Livewire::test(SupplierIndex::class)->set('filterValues.status', 'archived')
+        ->call('runRowAction', 'restore', $druk->id)->assertSee(__('ui.table.restored'))->assertHasNoErrors();
+    expect($druk->refresh()->archived_at)->toBeNull();
+});
+
 it('finds suppliers by name for the party picker: live ones of this school, and none while Payables is off (phase L review I1)', function (): void {
     [$school, $accountant] = payablesBooks();
     $druk = supplier();

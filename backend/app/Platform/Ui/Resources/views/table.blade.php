@@ -32,7 +32,11 @@
     @enderror
 
     @if ($table->rows === [])
-        <x-ui::empty-state :title="__('ui.table.empty_title')" :body="__('ui.table.empty_body')" />
+        @if ($table->emptyTitle !== null)
+            <x-ui::empty-state :title="$table->emptyTitle" />
+        @else
+            <x-ui::empty-state :title="__('ui.table.empty_title')" :body="__('ui.table.empty_body')" />
+        @endif
     @else
         <div class="ui-table-wrap">
             <table class="ui-table">

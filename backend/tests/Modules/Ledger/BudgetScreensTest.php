@@ -154,10 +154,11 @@ it('saves the grid by the year or by month, with row and column totals, and subm
         ->assertDontSeeHtml('wire:click="submit"')
         ->call('save')->assertHasErrors(['formError']);
 
-    // The list shows it with its year, the lines added up (labelled as the check, as on the approvals page; final
-    // review M-8) and its status; the form labels that figure the same way.
-    Livewire::test(BudgetIndex::class)->assertSee('Budget 2026')->assertSee($year->name)->assertSee('1,267,500.50')
-        ->assertSee(__('ledger.budget.lines_check'))
+    // The list shows it with its year, what it plans in plain words (income, expenditure, surplus, as on the approvals
+    // page; live test M13) and its status; the form shows the lines added up, labelled so.
+    Livewire::test(BudgetIndex::class)->assertSee('Budget 2026')->assertSee($year->name)
+        ->assertSeeInOrder([__('ledger.budget.income'), __('ledger.budget.expenditure'), __('ledger.budget.surplus')])
+        ->assertDontSee(__('ledger.budget.lines_check'))
         ->assertSee(__('ledger.budget.status.submitted'));
     Livewire::test(BudgetForm::class, ['budget' => $budget])->assertSeeInOrder([__('ledger.budget.lines_check'), 'Nu. 1,267,500.50']);
 });
@@ -186,6 +187,16 @@ it('saves month figures under the months of the year chosen after the form opene
         ->assertSet("cells.{$stationery}", ['m1' => '5,000', 'm2' => '2,000']);
 });
 
+it('says at once when a cell is not a figure, and the totals say they leave it out (live test M11)', function (): void {
+    budgetScreens();
+    $stationery = LedgerChart::account('5120')->id;
+
+    $form = Livewire::test(BudgetForm::class)->set("cells.{$stationery}.m1", '5,000');
+    $form->set("cells.{$stationery}.m2", 'five')->assertSee(__('ui.money.totals_leave_out'))
+        ->assertHasErrors(["cells.{$stationery}.m2" => __('ui.money.invalid')]);
+    $form->set("cells.{$stationery}.m2", '-500')->assertDontSee(__('ui.money.totals_leave_out'))->assertSee('4,500')->assertHasNoErrors();
+});
+
 it('lets the principal approve, approve in place of the one in force, or reject; and the accountant copy', function (): void {
     [$school, $accountant, $principal] = budgetScreens();
     $first = app(SubmitBudget::class)->handle(screenBudget('First'));
@@ -195,7 +206,7 @@ it('lets the principal approve, approve in place of the one in force, or reject;
     $page = Livewire::test(BudgetApprovals::class)->assertSee('First')->assertSee('Second')
         // What is decided: each account's figure for the year.
         ->assertSee('4010 Tuition fees: Nu. 1,200,000.00');
-    $page->call('runRowAction', 'approve_budget', $first->id, null);
+    $page->call('runRowAction', 'approve_budget', $first->id, null)->assertSee(__('ui.table.approved'));
     expect($first->refresh()->status)->toBe(BudgetStatus::Approved);
 
     // With one in force, the second is approved only in its place.
@@ -232,9 +243,10 @@ it('shows the principal the income, the expenditure and the surplus planned, the
 
     ActsInSchool::signedIn($school, $principal);
     Livewire::test(BudgetApprovals::class)
-        ->assertSeeInOrder([__('ledger.budget.income'), __('ledger.budget.expenditure'), __('ledger.budget.surplus'), __('ledger.budget.lines_check')])
-        // Income less the concessions; the salaries; what is left; and the lines' sizes added up, as decided.
-        ->assertSeeInOrder(['Nu. 1,140,000.00', 'Nu. 600,000.00', 'Nu. 540,000.00', 'Nu. 1,860,000.00']);
+        ->assertSeeInOrder([__('ledger.budget.income'), __('ledger.budget.expenditure'), __('ledger.budget.surplus')])
+        // Income less the concessions; the salaries; what is left (live test M13: no "lines added up" column).
+        ->assertSeeInOrder(['Nu. 1,140,000.00', 'Nu. 600,000.00', 'Nu. 540,000.00'])
+        ->assertDontSee(__('ledger.budget.lines_check'));
 });
 
 it('reads the approvals page in the same number of queries for one budget or several', function (): void {

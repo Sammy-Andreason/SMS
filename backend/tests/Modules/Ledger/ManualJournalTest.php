@@ -28,7 +28,6 @@ use App\Modules\Ledger\Models\JournalDraftLine;
 use App\Modules\Ledger\Models\JournalLine;
 use App\Modules\Ledger\Posting\LedgerPoster;
 use App\Modules\Ledger\Support\AccountInUse;
-use App\Modules\Ledger\Support\JournalApprovalsShown;
 use App\Modules\Ledger\Verify\LedgerVerifier;
 use App\Modules\People\Models\Staff;
 use App\Modules\People\Models\Student;
@@ -597,7 +596,7 @@ it('discards a draft, a waiting one or an approved one with a reason, and a disc
     app(DiscardJournalDraft::class)->handle($waiting, 'Sent too soon');
     ActsInSchool::signedIn($school, $principal);
     expect(refusedWith(fn () => app(ApproveJournalDraft::class)->handle($waiting)))->toBe('decision|ledger.manual.not_submitted')
-        ->and(app(JournalApprovalsShown::class)->shows())->toBeFalse();
+        ->and($waiting->refresh()->status)->not->toBe(JournalDraftStatus::Submitted);
 
     // An approved one the accountant decides not to post.
     ActsInSchool::signedIn($school, $accountant);

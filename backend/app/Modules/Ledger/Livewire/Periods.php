@@ -26,6 +26,7 @@ use App\Platform\Ui\Forms\AsksToConfirm;
 use App\Platform\Ui\Forms\HandlesFieldErrors;
 use App\Platform\Ui\Forms\RequiresPermission;
 use Illuminate\Contracts\View\View;
+use Illuminate\Support\Facades\Lang;
 use Illuminate\Support\Str;
 use Livewire\Attributes\Layout;
 use Livewire\Component;
@@ -153,6 +154,8 @@ class Periods extends Component
         $latest = PeriodQueries::latestClosed();
         $events = LedgerPeriodEvent::query()->latest('at')->orderByDesc('id')->limit(self::EVENTS)->get();
         $periods = FiscalPeriod::query()->orderBy('starts_on')->get();
+        // A month before the books began is never closed (ClosePeriod refuses it): it says so (live test M13).
+        $from = LedgerCloseChecks::firstMonth(app(BooksSetup::class)->switchOverDate());
         $userIds = array_unique([...$periods->map(fn (FiscalPeriod $period): string => (string) $period->closed_by_user_id)->all(), ...$events->map(fn (LedgerPeriodEvent $event): string => $event->by_user_id)->all()]);
         $names = User::query()->whereKey(array_values(array_filter($userIds, fn (string $id): bool => $id !== '')))->get(['id', 'display_name'])
             ->mapWithKeys(fn (User $user): array => [$user->id => (string) $user->display_name])->all();
@@ -164,6 +167,7 @@ class Periods extends Component
                     'id' => $period->id,
                     'month' => self::month($period),
                     'closed' => $period->status === PeriodStatus::Closed,
+                    'beforeBooks' => $from !== null && $period->status !== PeriodStatus::Closed && $period->starts_on->toDateString() < $from,
                     'closedBy' => $period->status === PeriodStatus::Closed ? __('ledger.periods.closed_by', [
                         'who' => $names[(string) $period->closed_by_user_id] ?? '',
                         'when' => $period->closed_at?->setTimezone($school->timezone)->format('j M Y') ?? '',
@@ -179,6 +183,7 @@ class Periods extends Component
                 'passed' => $result->passed,
                 'blocks' => $result->blocks,
                 'message' => $result->message,
+                'hint' => self::reasonHint($result->name),
             ], $this->checks($next)),
             'mayClose' => $mayClose,
             // A month closes only after its last day (ClosePeriod refuses it before): the day it may be, while it may not.
@@ -219,6 +224,17 @@ class Periods extends Component
         return FiscalPeriod::query()->where('status', PeriodStatus::Open)
             ->when($from !== null, fn ($query) => $query->where('starts_on', '>=', $from))
             ->orderBy('starts_on')->first();
+    }
+
+    /**
+     * The hint under a warning's reason box, fitted to the warning (live test M13): a count asks what was counted and
+     * by whom, a bank or a bill why it can wait; any other warning the general hint.
+     */
+    private static function reasonHint(string $check): string
+    {
+        $key = "ledger.periods.reason_hint.{$check}";
+
+        return Lang::has($key) ? (string) __($key) : (string) __('ledger.periods.reason_hint');
     }
 
     private static function month(?FiscalPeriod $period): string

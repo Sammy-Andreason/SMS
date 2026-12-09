@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace App\Modules\Ledger\Queries;
 
 use App\Modules\Ledger\BudgetStatus;
+use App\Modules\Ledger\Calculation\AccumulatedSurplus;
 use App\Modules\Ledger\Calculation\BudgetSpread;
+use App\Modules\Ledger\Contracts\AccountType;
 use App\Modules\Ledger\LedgerPermission;
 use App\Modules\Ledger\Models\Budget;
 use App\Modules\Ledger\Models\BudgetLine;
@@ -133,5 +135,23 @@ final class BudgetReads
     public static function lockYear(string $fiscalYearId): void
     {
         DB::select('select pg_advisory_xact_lock(hashtext(?))', ['ledger_budget_year:'.$fiscalYearId]);
+    }
+
+    /**
+     * What $row plans: its income lines added up (a deduction, such as fee concessions, below nothing), its expenditure
+     * lines added up, and the surplus, income less expenditure (the lines and their accounts loaded with $row).
+     *
+     * @return array{income: Money, expenditure: Money, surplus: Money}
+     */
+    public static function planned(Budget $row): array
+    {
+        $byType = [AccountType::Income->value => [], AccountType::Expense->value => []];
+        foreach ($row->lines as $line) {
+            $byType[$line->account->type->value][] = $line->figure();
+        }
+        $income = Money::sum($byType[AccountType::Income->value]);
+        $expenditure = Money::sum($byType[AccountType::Expense->value]);
+
+        return ['income' => $income, 'expenditure' => $expenditure, 'surplus' => AccumulatedSurplus::forYear($income, $expenditure)];
     }
 }

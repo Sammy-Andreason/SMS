@@ -7,6 +7,7 @@ namespace App\Modules\Ledger\Livewire\Budgets;
 use App\Modules\Ledger\BudgetStatus;
 use App\Modules\Ledger\LedgerPermission;
 use App\Modules\Ledger\Models\Budget;
+use App\Modules\Ledger\Queries\BudgetReads;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Ui\Forms\RequiresPermission;
 use App\Platform\Ui\Table\Column;
@@ -35,7 +36,7 @@ class Index extends Component
     /** @return Builder<Budget> */
     protected function query(): Builder
     {
-        return Budget::query()->with('fiscalYear');
+        return Budget::query()->with(['fiscalYear', 'lines.account']);
     }
 
     /** @return list<Column> */
@@ -47,7 +48,10 @@ class Index extends Component
             Column::make('fiscal_year_id', 'ledger.budget.year')->format(fn (Budget $row): string => $row->fiscalYear->name),
             Column::make('name', 'ledger.budget.name')->sortable()->searchable()
                 ->link(fn (Budget $row): string => route('ledger.budgets.edit', ['school' => $school, 'budget' => $row])),
-            Column::make('total_amount', 'ledger.budget.lines_check')->format(fn (Budget $row): string => $row->total_amount->format()),
+            // What it plans, in plain words (live test M13), as the approvals page shows it.
+            Column::make('income', 'ledger.budget.income')->format(fn (Budget $row): string => BudgetReads::planned($row)['income']->format()),
+            Column::make('expenditure', 'ledger.budget.expenditure')->format(fn (Budget $row): string => BudgetReads::planned($row)['expenditure']->format()),
+            Column::make('surplus', 'ledger.budget.surplus')->format(fn (Budget $row): string => BudgetReads::planned($row)['surplus']->format()),
             Column::make('status', 'ledger.budget.status')
                 ->format(fn (Budget $row): string => (string) __('ledger.budget.status.'.$row->displayStatus()))
                 ->badge(fn (Budget $row): string => match (true) {

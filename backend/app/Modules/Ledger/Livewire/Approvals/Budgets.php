@@ -6,8 +6,6 @@ namespace App\Modules\Ledger\Livewire\Approvals;
 
 use App\Modules\Ledger\Actions\ApproveBudget;
 use App\Modules\Ledger\Actions\RejectBudget;
-use App\Modules\Ledger\Calculation\AccumulatedSurplus;
-use App\Modules\Ledger\Contracts\AccountType;
 use App\Modules\Ledger\LedgerPermission;
 use App\Modules\Ledger\Models\Budget;
 use App\Modules\Ledger\Models\BudgetLine;
@@ -53,10 +51,9 @@ class Budgets extends Component
             Column::make('name', 'ledger.budget.name')->sortable(),
             // What the principal decides on: income, expenditure and what is left (G3 review M-1); the lines' sizes
             // added up is the stored check the decision is bound to, not a budget figure.
-            Column::make('income', 'ledger.budget.income')->format(fn (Budget $row): string => self::planned($row)['income']->format()),
-            Column::make('expenditure', 'ledger.budget.expenditure')->format(fn (Budget $row): string => self::planned($row)['expenditure']->format()),
-            Column::make('surplus', 'ledger.budget.surplus')->format(fn (Budget $row): string => self::planned($row)['surplus']->format()),
-            Column::make('total_amount', 'ledger.budget.lines_check')->format(fn (Budget $row): string => $row->total_amount->format()),
+            Column::make('income', 'ledger.budget.income')->format(fn (Budget $row): string => BudgetReads::planned($row)['income']->format()),
+            Column::make('expenditure', 'ledger.budget.expenditure')->format(fn (Budget $row): string => BudgetReads::planned($row)['expenditure']->format()),
+            Column::make('surplus', 'ledger.budget.surplus')->format(fn (Budget $row): string => BudgetReads::planned($row)['surplus']->format()),
             Column::make('lines', 'ledger.budget.lines')->format(fn (Budget $row): string => implode('; ', self::lines($row))),
             Column::make('replaces', 'ledger.budget.in_force')->format(fn (Budget $row): string => ($inForce = $row->fiscalYear->inForceBudget) === null ? '' : (string) __('ledger.budget.replaces', ['name' => $inForce->name])),
             Column::make('maker', 'ledger.manual.asked_by')->format(fn (Budget $row): string => $row->maker->display_name ?? ''),
@@ -73,15 +70,21 @@ class Budgets extends Component
             RowAction::make('approve_budget', 'ledger.budget.approve')->permission(LedgerPermission::BUDGET_APPROVE)
                 ->confirm('ledger.budget.approve_confirm')
                 ->offeredWhen(fn (Budget $row): bool => ! self::yearHasOneInForce($row))
-                ->handle(fn (Budget $row) => app(ApproveBudget::class)->handle($row)),
+                ->handle(fn (Budget $row) => app(ApproveBudget::class)->handle($row))->done('ui.table.approved'),
             RowAction::make('replace_budget', 'ledger.budget.replace')->permission(LedgerPermission::BUDGET_APPROVE)
                 ->confirm('ledger.budget.replace_confirm')
                 ->visible(self::yearHasOneInForce(...))
-                ->handle(fn (Budget $row) => app(ApproveBudget::class)->handle($row, replace: true)),
+                ->handle(fn (Budget $row) => app(ApproveBudget::class)->handle($row, replace: true))->done('ledger.budget.replaced_done'),
             RowAction::make('reject_budget', 'ledger.budget.reject')->permission(LedgerPermission::BUDGET_APPROVE)
                 ->confirm('ledger.budget.reject_confirm', reason: true)->tone('danger')
-                ->handle(fn (Budget $row, ?string $reason) => app(RejectBudget::class)->handle($row, $reason)),
+                ->handle(fn (Budget $row, ?string $reason) => app(RejectBudget::class)->handle($row, $reason))->done('ui.table.rejected'),
         ];
+    }
+
+    /** With nothing searched or filtered: the inbox is empty (live test M9). */
+    protected function emptyKey(): string
+    {
+        return 'ui.table.nothing_waiting';
     }
 
     /** @return array{string, 'asc'|'desc'} */
@@ -94,24 +97,6 @@ class Budgets extends Component
     private static function yearHasOneInForce(Budget $row): bool
     {
         return $row->fiscalYear->inForceBudget !== null;
-    }
-
-    /**
-     * What $row plans: its income lines added up (a deduction, such as fee concessions, below nothing), its expenditure
-     * lines added up, and the surplus, income less expenditure.
-     *
-     * @return array{income: Money, expenditure: Money, surplus: Money}
-     */
-    private static function planned(Budget $row): array
-    {
-        $byType = [AccountType::Income->value => [], AccountType::Expense->value => []];
-        foreach ($row->lines as $line) {
-            $byType[$line->account->type->value][] = $line->figure();
-        }
-        $income = Money::sum($byType[AccountType::Income->value]);
-        $expenditure = Money::sum($byType[AccountType::Expense->value]);
-
-        return ['income' => $income, 'expenditure' => $expenditure, 'surplus' => AccumulatedSurplus::forYear($income, $expenditure)];
     }
 
     /**

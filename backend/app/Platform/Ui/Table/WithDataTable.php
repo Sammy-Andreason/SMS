@@ -265,7 +265,29 @@ trait WithDataTable
             confirmingWarning: $warning,
             maxReason: self::maxReason(),
             rowClass: fn (Model $row): ?string => $this->rowClass($row),
+            emptyTitle: $this->emptyKey() !== null && $this->unfiltered() ? (string) __($this->emptyKey()) : null,
         );
+    }
+
+    /**
+     * The empty list's title while nothing is searched and every filter is at its default (an inbox: "Nothing is
+     * waiting for you."; live test M9), a translation key; null keeps the kit's "nothing matches" wording.
+     */
+    protected function emptyKey(): ?string
+    {
+        return null;
+    }
+
+    /** Whether nothing is searched and every filter is at its default. */
+    private function unfiltered(): bool
+    {
+        foreach ($this->tableFilters() as $filter) {
+            if (($this->filterValues[$filter->key] ?? null) !== $filter->default) {
+                return false;
+            }
+        }
+
+        return trim($this->search) === '';
     }
 
     protected static function perPage(): int
@@ -472,6 +494,9 @@ trait WithDataTable
     {
         try {
             $action->run($row, $reason);
+            if ($action->doneKey() !== null) {
+                session()->now('status', (string) __($action->doneKey()));
+            }
         } catch (FieldError $e) {
             // An Action's own refusal (a rule about this row), shown above the table.
             $this->addError('rowAction', $e->message());

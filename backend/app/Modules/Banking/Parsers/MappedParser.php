@@ -275,10 +275,13 @@ final readonly class MappedParser implements StatementParser
         return $day->year < 2000 || $day->year > 2100 ? null : $day;
     }
 
+    /** The day the examples of a date format write. */
+    public const string EXAMPLE_DAY = '2026-01-31';
+
     /** 31 January 2026 as $format writes it, for a message and the format screen. */
     public static function example(string $format): string
     {
-        return (new DateTimeImmutable('2026-01-31'))->format($format);
+        return (new DateTimeImmutable(self::EXAMPLE_DAY))->format($format);
     }
 
     /**

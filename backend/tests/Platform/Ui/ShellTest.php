@@ -161,7 +161,8 @@ it('groups the menu under headings, and folds it behind a Menu button on a small
 it('puts every module menu entry under one of the menu\'s headings (live test M14)', function (): void {
     foreach (app(ModuleList::class)->all as $manifest) {
         foreach ($manifest->nav as $entry) {
-            expect(NavItem::fromManifest($manifest->key, $entry)->group)->toBeIn(NavItem::GROUPS, "{$manifest->key}: {$entry['route']}");
+            $item = NavItem::fromManifest($manifest->key, $entry);
+            expect($item->group)->toBeIn(NavItem::GROUPS, "{$manifest->key}: {$item->route}");
         }
     }
 });

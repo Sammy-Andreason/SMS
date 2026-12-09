@@ -280,7 +280,7 @@ it('match is refused when the picked totals differ', function (): void {
     $two->assertViewHas('picked', fn (array $picked): bool => $picked['several'] && ! $picked['agree'])
         ->assertSee(__('banking.reconcile.one_line_note'))
         ->assertSeeHtml('x-ref="match" wire:click="match" disabled');
-    expect($two->instance()->pickTotals())->toMatchArray(['several' => true, 'agree' => false]);
+    $two->call('pickTotals')->assertReturned(fn (array $totals): bool => $totals['several'] === true && $totals['agree'] === false);
     $two->call('match')->assertHasErrors(['formError' => __('banking.reconcile.one_line')]);
     expect(BankMatch::query()->count())->toBe(1);
 });
@@ -294,9 +294,10 @@ it('a fee payment or a bill payment recorded from a line is matched to it and th
     $in = app(BankLineLinks::class)->for('in', ['line' => $deposit->id, 'amount' => '3000.00', 'date' => '2026-11-13', 'reference' => 'MB 5150', 'account' => $bank->ledger_account_id]);
     expect($in[0]['url'] ?? '')->toContain('line='.$deposit->id);
 
-    Livewire::withQueryParams(['line' => $deposit->id, 'amount' => '3000.00', 'date' => '2026-11-13', 'reference' => 'MB 5150', 'account' => $bank->ledger_account_id])
-        ->test(Record::class)->call('choose', $pema)->call('save')->assertHasNoErrors()
-        ->assertRedirect(route('banking.reconcile', ['school' => $school, 'account' => $bank]));
+    $saved = Livewire::withQueryParams(['line' => $deposit->id, 'amount' => '3000.00', 'date' => '2026-11-13', 'reference' => 'MB 5150', 'account' => $bank->ledger_account_id])
+        ->test(Record::class)->call('choose', $pema)->call('save');
+    $saved->assertHasNoErrors();
+    $saved->assertRedirect(route('banking.reconcile', ['school' => $school, 'account' => $bank]));
     $payment = FeePayment::query()->sole();
     $match = BankMatch::query()->sole();
     expect($match->bank_statement_line_id)->toBe($deposit->id)
@@ -308,17 +309,19 @@ it('a fee payment or a bill payment recorded from a line is matched to it and th
     $druk = Bills::supplier();
     $bill = Bills::submitted($druk, 4_500, 'INV-1');
     $out = BankMatches::line(0, 5_000, '2026-11-14', reference: 'FT 7001');
-    Livewire::withQueryParams(['line' => $out->id, 'amount' => '5000.00', 'date' => '2026-11-14', 'reference' => 'FT 7001', 'account' => $bank->ledger_account_id])
-        ->test(Pay::class)->set('supplier', $druk->id)->set("bills.{$bill->id}.pay", true)->call('save')->assertHasNoErrors()
-        ->assertRedirect(route('banking.reconcile', ['school' => $school, 'account' => $bank]));
+    $saved = Livewire::withQueryParams(['line' => $out->id, 'amount' => '5000.00', 'date' => '2026-11-14', 'reference' => 'FT 7001', 'account' => $bank->ledger_account_id])
+        ->test(Pay::class)->set('supplier', $druk->id)->set("bills.{$bill->id}.pay", true)->call('save');
+    $saved->assertHasNoErrors();
+    $saved->assertRedirect(route('banking.reconcile', ['school' => $school, 'account' => $bank]));
     expect(BankMatch::query()->where('bank_statement_line_id', $out->id)->sole()->amount->formatPlain())->toBe('4500.00')
         ->and(session('status'))->toBe(__('banking.reconcile.created_matched_part', ['amount' => 'Nu. 4,500.00', 'left' => 'Nu. 500.00']));
 
     // A line given that may no longer be matched (matched meanwhile): the form finishes as it does without one.
     $again = Bills::submitted($druk, 300, 'INV-2');
-    Livewire::withQueryParams(['line' => $deposit->id])->test(Pay::class)->set('supplier', $druk->id)->set("bills.{$again->id}.pay", true)
-        ->set('account', $bank->ledger_account_id)->set('reference', 'FT 7002')->call('save')->assertHasNoErrors()
-        ->assertRedirectContains('/payables/payments/');
+    $saved = Livewire::withQueryParams(['line' => $deposit->id])->test(Pay::class)->set('supplier', $druk->id)->set("bills.{$again->id}.pay", true)
+        ->set('account', $bank->ledger_account_id)->set('reference', 'FT 7002')->call('save');
+    $saved->assertHasNoErrors();
+    $saved->assertRedirectContains('/payables/payments/');
 });
 
 it('a bank charge found on the statement is created and matched from the line', function (): void {

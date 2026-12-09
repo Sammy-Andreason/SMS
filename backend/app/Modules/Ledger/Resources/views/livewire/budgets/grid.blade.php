@@ -48,4 +48,7 @@
             </tr>
         </tfoot>
     </table>
+    @if ($totals['unreadable'] ?? false)
+        <p class="ui-note ui-note-warn m-0" role="status">{{ __('ui.money.totals_leave_out') }}</p>
+    @endif
 </div>

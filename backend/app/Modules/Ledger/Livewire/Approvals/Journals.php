@@ -69,11 +69,17 @@ class Journals extends Component
                 ->confirm('ledger.manual.approve_confirm')
                 // Approving a line on a student's or supplier's balance: what the nightly check will then say (review I4).
                 ->warning(fn (JournalDraft $row): ?string => $row->lines->contains(fn (JournalDraftLine $line): bool => in_array($line->account->party_kind, [PartyKind::Student, PartyKind::Supplier], true)) ? (string) __('ledger.manual.tied_warning') : null)
-                ->handle(fn (JournalDraft $row) => app(ApproveJournalDraft::class)->handle($row)),
+                ->handle(fn (JournalDraft $row) => app(ApproveJournalDraft::class)->handle($row))->done('ui.table.approved'),
             RowAction::make('reject_journal', 'ledger.manual.reject')->permission(LedgerPermission::CONTROL_OVERRIDE)
                 ->confirm('ledger.manual.reject_confirm', reason: true)->tone('danger')
-                ->handle(fn (JournalDraft $row, ?string $reason) => app(RejectJournalDraft::class)->handle($row, $reason)),
+                ->handle(fn (JournalDraft $row, ?string $reason) => app(RejectJournalDraft::class)->handle($row, $reason))->done('ui.table.rejected'),
         ];
+    }
+
+    /** With nothing searched or filtered: the inbox is empty (live test M9). */
+    protected function emptyKey(): string
+    {
+        return 'ui.table.nothing_waiting';
     }
 
     /** @return array{string, 'asc'|'desc'} */

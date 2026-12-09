@@ -67,7 +67,10 @@
             @if ($preview['count'] > count($preview['rows']))
                 <p class="text-muted m-0">{{ __('banking.statement.more_lines', ['shown' => count($preview['rows']), 'count' => $preview['count']]) }}</p>
             @endif
-            @if ($preview['agrees'])
+            @if ($preview['agrees'] && $preview['new'] === 0)
+                {{-- Every line is already in: nothing to import, so no button (live test M13). --}}
+                <p class="ui-note m-0" role="status">{{ __('banking.statement.nothing_new') }}</p>
+            @elseif ($preview['agrees'])
                 <div><button type="button" class="ui-btn ui-btn-primary" wire:click="importStatement" wire:loading.attr="disabled" wire:target="importStatement">{{ __('banking.statement.import') }}</button></div>
             @endif
         </div>

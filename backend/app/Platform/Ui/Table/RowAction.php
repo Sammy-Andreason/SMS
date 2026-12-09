@@ -31,6 +31,8 @@ final class RowAction
 
     private ?Closure $warning = null;
 
+    private ?string $doneKey = null;
+
     private function __construct(public readonly string $key, public readonly string $labelKey) {}
 
     public static function make(string $key, string $labelKey): self
@@ -42,7 +44,8 @@ final class RowAction
      * Archive (danger, confirmed) on a live row and Restore (confirmed) on an archived one, both under $permission:
      * keys `archive` and `restore`, labels and confirm messages `{$keys}.archive`, `.archive_confirm`, `.restore` and
      * `.restore_confirm`. A row is archived while `archived_at` is set; $archivable can hide Archive on a live row
-     * (a system record). Each handler is fn (Model $row, ?string $reason), calling a module Action.
+     * (a system record). Each handler is fn (Model $row, ?string $reason), calling a module Action. Each says so once
+     * done ("Archived." or "Restored."; live test M9).
      *
      * @return list<self>
      */
@@ -51,10 +54,10 @@ final class RowAction
         return [
             self::make('archive', "{$keys}.archive")->permission($permission)->confirm("{$keys}.archive_confirm")->tone('danger')
                 ->visible(fn (Model $row): bool => $row->getAttribute('archived_at') === null && ($archivable === null || $archivable($row) === true))
-                ->handle($archive),
+                ->handle($archive)->done('ui.table.archived'),
             self::make('restore', "{$keys}.restore")->permission($permission)->confirm("{$keys}.restore_confirm")
                 ->visible(fn (Model $row): bool => $row->getAttribute('archived_at') !== null)
-                ->handle($restore),
+                ->handle($restore)->done('ui.table.restored'),
         ];
     }
 
@@ -125,6 +128,20 @@ final class RowAction
         $this->handler = $handler;
 
         return $this;
+    }
+
+    /** What the table says once the action went through (`Approved.`; live test M9): a translation key. */
+    public function done(string $messageKey): self
+    {
+        $this->doneKey = $messageKey;
+
+        return $this;
+    }
+
+    /** The key of what the table says once the action went through, or null to say nothing. */
+    public function doneKey(): ?string
+    {
+        return $this->doneKey;
     }
 
     public function requiredPermission(): string

@@ -123,11 +123,16 @@ class Form extends Component
     }
 
     /**
-     * A line's account changed for another: its party no longer fits. The browser may send the whole grid at once
+     * A line's amount was left: one that is not an amount says so under it. A line's account changed for another: its
+     * party no longer fits. The browser may send the whole grid at once
      * ($key null), and then the Actions check each party against its account.
      */
     public function updatedLines(mixed $value, ?string $key = null): void
     {
+        // An amount that is not one says so as the person leaves it (live test M11).
+        if ($key !== null && str_ends_with($key, '.amount')) {
+            $this->checkAmountTyped("lines.{$key}");
+        }
         if ($key !== null && str_ends_with($key, '.account')) {
             $index = (int) explode('.', $key)[0];
             if (isset($this->lines[$index])) {
@@ -338,17 +343,19 @@ class Form extends Component
     /**
      * The running totals of the grid, read leniently (an amount not yet readable counts as nothing), formatted.
      *
-     * @return array{debit: string, credit: string, difference: string, balanced: bool}
+     * @return array{debit: string, credit: string, difference: string, balanced: bool, empty: bool, unreadable: bool}
      */
     private function totals(): array
     {
         $debit = $credit = Money::zero();
         $lines = 0;
+        $unreadable = false;
         foreach ($this->lines as $line) {
             try {
                 $amount = trim($line['amount']) === '' ? Money::zero() : Money::parse(trim($line['amount']));
             } catch (InvalidAmount) {
                 $amount = Money::zero();
+                $unreadable = true;
             }
             if ($amount->isPositive() && $line['account'] !== '') {
                 $lines++;
@@ -360,7 +367,10 @@ class Form extends Component
             'debit' => $debit->format(),
             'credit' => $credit->format(),
             'difference' => $debit->max($credit)->minus($debit->min($credit))->format(),
-            'balanced' => $lines >= 2 && $debit->isPositive() && $debit->equals($credit),
+            'balanced' => ! $unreadable && $lines >= 2 && $debit->isPositive() && $debit->equals($credit),
+            // Nothing to weigh yet (live test M13): no line has an amount, so no difference is shown.
+            'empty' => ! $unreadable && $debit->isZero() && $credit->isZero(),
+            'unreadable' => $unreadable,
         ];
     }
 

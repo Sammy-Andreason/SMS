@@ -48,7 +48,7 @@
                         @endif
                         @if (! $check['passed'] && ! $check['blocks'] && $mayClose)
                             <div class="max-w-xl">
-                                <x-ui::field.text :name="'reasons.'.$check['field']" :label="__('ledger.periods.reason')" :hint="__('ledger.periods.reason_hint')" maxlength="1000" full />
+                                <x-ui::field.text :name="'reasons.'.$check['field']" :label="__('ledger.periods.reason')" :hint="$check['hint']" maxlength="1000" full />
                             </div>
                         @endif
                     </li>
@@ -84,7 +84,7 @@
                     @foreach ($year['months'] as $month)
                         <tr wire:key="month-{{ $month['id'] }}">
                             <td>{{ $month['month'] }}</td>
-                            <td><span @class(['ui-pill', 'ui-pill-mute' => $month['closed'], 'ui-pill-info' => ! $month['closed']])>{{ $month['closed'] ? __('ledger.periods.status_closed') : __('ledger.periods.status_open') }}</span></td>
+                            <td><span @class(['ui-pill', 'ui-pill-mute' => $month['closed'] || $month['beforeBooks'], 'ui-pill-info' => ! $month['closed'] && ! $month['beforeBooks']])>{{ $month['closed'] ? __('ledger.periods.status_closed') : ($month['beforeBooks'] ? __('ledger.periods.status_before_books') : __('ledger.periods.status_open')) }}</span></td>
                             <td>{{ $month['closedBy'] }}</td>
                             <td class="text-right">
                                 @if ($reopenable === $month['id'])

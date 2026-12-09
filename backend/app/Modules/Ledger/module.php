@@ -14,7 +14,6 @@ use App\Modules\Ledger\Reports\JournalRegister;
 use App\Modules\Ledger\Reports\MonthEndPackReport;
 use App\Modules\Ledger\Reports\TrialBalance;
 use App\Modules\Ledger\Support\BooksReady;
-use App\Modules\Ledger\Support\JournalApprovalsShown;
 use App\Modules\Ledger\Support\LedgerSourceLink;
 use App\Platform\Numbering\NumberFormat;
 
@@ -58,12 +57,12 @@ return [
         // The months and the month close (design 3.12, 7.2; plan G4): seen by whoever sees the books; Close and Reopen by
         // permission on the screen.
         ['group' => 'books', 'route' => 'ledger.periods', 'labelKey' => 'ledger.nav.periods', 'icon' => 'list', 'permission' => 'ledger.journal.view'],
-        // Manual journals, current on a draft too; the principal's approvals of them, while the school wants approval or one
-        // waits (design 7.2, D42).
+        // Manual journals, current on a draft too; the principal's approvals of them, always, like the other approval
+        // links (design 7.2, D42; live test M13).
         ['group' => 'books', 'route' => 'ledger.manual', 'labelKey' => 'ledger.nav.manual', 'icon' => 'list', 'permission' => 'ledger.journal.post', 'active' => ['ledger.manual', 'ledger.manual.*']],
         // The opening balances and their check (design 3.16, 7.2; D46).
         ['group' => 'books', 'route' => 'ledger.opening', 'labelKey' => 'ledger.nav.opening', 'icon' => 'list', 'permission' => 'ledger.journal.post'],
-        ['group' => 'home', 'route' => 'ledger.approvals.journals', 'labelKey' => 'ledger.nav.journal_approvals', 'icon' => 'list', 'permission' => 'ledger.control.override', 'shownWhen' => JournalApprovalsShown::class],
+        ['group' => 'home', 'route' => 'ledger.approvals.journals', 'labelKey' => 'ledger.nav.journal_approvals', 'icon' => 'list', 'permission' => 'ledger.control.override'],
         // Budgets, current on a budget too; the principal's approvals of them (design 3.13, 7.2; D49; plan G3).
         ['group' => 'books', 'route' => 'ledger.budgets', 'labelKey' => 'ledger.nav.budgets', 'icon' => 'list', 'permission' => 'ledger.budget.manage', 'active' => ['ledger.budgets', 'ledger.budgets.*']],
         ['group' => 'home', 'route' => 'ledger.approvals.budgets', 'labelKey' => 'ledger.nav.budget_approvals', 'icon' => 'list', 'permission' => 'ledger.budget.approve'],
