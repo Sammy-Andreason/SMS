@@ -53,8 +53,10 @@ class Form extends Component
     public string $name = '';
 
     /**
-     * The grid: each account's figures as typed, by account id, then `year` or a month's fiscal period id. Named without `Id`:
-     * typed, not a bound record; SaveBudget checks every account and month.
+     * The grid: each account's figures as typed, by account id, then `year` or a month of the chosen year by its place
+     * (`m1` its first month to `m12`). Keyed by place, not by a month's id, so a figure stays with the column it was
+     * typed in when another year is chosen (live test I1: an input bound to the old year's month id kept writing there).
+     * Named without `Id`: typed, not a bound record; SaveBudget checks every account and month.
      *
      * @var array<string, array<string, string>>
      */
@@ -62,6 +64,9 @@ class Form extends Component
 
     /** This request's read of the budget (false: not read yet); private, so never kept between requests. */
     private Budget|false|null $budget = false;
+
+    /** @var EloquentCollection<int, FiscalPeriod>|null this request's months of the chosen year */
+    private ?EloquentCollection $months = null;
 
     /** @var list<LedgerAccount>|null this request's accounts of the grid */
     private ?array $accounts = null;
@@ -74,25 +79,16 @@ class Form extends Component
             $this->budgetId = $budget->id;
             $this->budgetYear = $budget->fiscal_year_id;
             $this->name = $budget->name;
+            $keys = $this->months()->values()->map(fn (FiscalPeriod $month): string => $month->id)->flip()->all();
             foreach ($budget->lines()->get() as $line) {
-                $this->cells[$line->account_id][$line->fiscal_period_id ?? 'year'] = $line->figure()->formatShort();
+                $key = $line->fiscal_period_id === null ? 'year' : 'm'.(($keys[$line->fiscal_period_id] ?? -1) + 1);
+                $this->cells[$line->account_id][$key] = $line->figure()->formatShort();
             }
 
             return;
         }
 
         $this->budgetYear = BudgetAgainstActual::fiscalYear([])->id ?? FiscalYear::query()->orderByDesc('starts_on')->first()->id ?? '';
-    }
-
-    /**
-     * Another year chosen: the month figures typed belong to the old year's months, which the grid no longer shows, so
-     * they are cleared (a figure for the year stays); otherwise Save would refuse figures the user cannot see.
-     */
-    public function updatedBudgetYear(): void
-    {
-        foreach ($this->cells as $accountId => $row) {
-            $this->cells[$accountId] = array_intersect_key($row, ['year' => true]);
-        }
     }
 
     /** Saves the budget as it is, and opens it on its own page. */
@@ -135,7 +131,7 @@ class Form extends Component
         $budget = $this->current();
         $status = $budget->status ?? BudgetStatus::Draft;
         $title = $budget === null ? __('ledger.budget.new') : $budget->name;
-        $months = Str::isUuid($this->budgetYear) ? FiscalPeriod::query()->where('fiscal_year_id', $this->budgetYear)->orderBy('starts_on')->get() : new EloquentCollection;
+        $months = $this->months();
 
         return view('ledger::livewire.budgets.form', [
             'title' => $title,
@@ -146,10 +142,22 @@ class Form extends Component
             'offerCopy' => $budget !== null && $status->isCopyable(),
             'years' => FiscalYear::query()->orderBy('starts_on')->pluck('name', 'id')->all(),
             'accounts' => $this->accounts(),
-            'columns' => ['year' => (string) __('ledger.budget.column.year'), ...$months->mapWithKeys(fn (FiscalPeriod $month): array => [$month->id => $month->starts_on->format('M')])->all()],
+            'columns' => ['year' => (string) __('ledger.budget.column.year'), ...$months->values()->mapWithKeys(fn (FiscalPeriod $month, int $place): array => ['m'.($place + 1) => $month->starts_on->format('M')])->all()],
             'totals' => $this->totals(),
             'backUrl' => route('ledger.budgets', ['school' => $school]),
         ])->title($title);
+    }
+
+    /**
+     * The chosen year's months in order (none while no year is chosen), read once a request.
+     *
+     * @return EloquentCollection<int, FiscalPeriod>
+     */
+    private function months(): EloquentCollection
+    {
+        return $this->months ??= Str::isUuid($this->budgetYear)
+            ? FiscalPeriod::query()->where('fiscal_year_id', $this->budgetYear)->orderBy('starts_on')->get()
+            : new EloquentCollection;
     }
 
     /** The budget this page is bound to, read once a request; null on a new one. */
@@ -184,21 +192,25 @@ class Form extends Component
     }
 
     /**
-     * The grid's figures as SaveBudget takes them, leaving out a cell left blank. A figure that is not one is refused
-     * under it.
+     * The grid's figures as SaveBudget takes them, leaving out a cell left blank, each month cell resolved to the
+     * chosen year's month in its place (a place the year does not have goes on as typed, which SaveBudget refuses). A
+     * figure that is not one is refused under it.
      *
      * @return list<array{account_id: string, fiscal_period_id: ?string, amount: Money}>
      */
     private function typed(): array
     {
         $typed = [];
+        $months = $this->months()->values();
         foreach ($this->cells as $accountId => $row) {
             foreach ($row as $key => $text) {
                 $figure = self::figure($text, "cells.{$accountId}.{$key}");
                 if ($figure === null) {
                     continue;
                 }
-                $typed[] = ['account_id' => (string) $accountId, 'fiscal_period_id' => $key === 'year' ? null : (string) $key, 'amount' => $figure];
+                $place = preg_match('/^m([1-9]\d?)$/', (string) $key, $match) === 1 ? (int) $match[1] - 1 : null;
+                $month = $key === 'year' ? null : ($place === null ? (string) $key : ($months->get($place)->id ?? (string) $key));
+                $typed[] = ['account_id' => (string) $accountId, 'fiscal_period_id' => $month, 'amount' => $figure];
             }
         }
 

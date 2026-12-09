@@ -1,6 +1,6 @@
 {{--
     The budget grid (Budgets\Form): each income and expense account by code, its Year figure and its months, and its
-    total; the columns' totals and the budget's in the foot. Inputs while $editable (synced on blur), else the figures
+    total; the columns' totals and the budget's in the foot. Inputs while $editable (sent as typed, so the totals follow), else the figures
     as saved. A figure refused shows under its cell.
 --}}
 <div class="ui-table-wrap">
@@ -24,7 +24,7 @@
                             @if ($editable)
                                 <input type="text" class="ui-input text-right tabular-nums" inputmode="decimal" autocomplete="off"
                                     aria-label="{{ __('ledger.budget.cell', ['account' => $account->label(), 'column' => $label]) }}"
-                                    wire:model.blur="cells.{{ $account->id }}.{{ $key }}"
+                                    wire:model.live.debounce.500ms="cells.{{ $account->id }}.{{ $key }}"
                                     @error('cells.'.$account->id.'.'.$key) aria-invalid="true" @enderror>
                                 @error('cells.'.$account->id.'.'.$key)
                                     <span class="ui-error" role="alert">{{ $message }}</span>

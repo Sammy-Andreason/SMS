@@ -108,8 +108,8 @@ it('saves the grid by the year or by month, with row and column totals, and subm
     $year = Budgets::year('2026-01-01');
     $fees = LedgerChart::account('4010')->id;
     $stationery = LedgerChart::account('5120')->id;
-    $march = Budgets::month('2026-03')->id;
-    $april = Budgets::month('2026-04')->id;
+    $march = 'm3';
+    $april = 'm4';
 
     $form = Livewire::test(BudgetForm::class)->assertOk()
         ->assertSet('budgetYear', $year->id)
@@ -141,11 +141,11 @@ it('saves the grid by the year or by month, with row and column totals, and subm
         ->call('save')->assertHasErrors(['name']);
     expect($budget->lines()->count())->toBe(4);
 
-    // Another year chosen: its months are other months, so the month figures go and the year figures stay.
+    // Another year chosen: the figures stay in their columns, which are now that year's months (live test I1).
     $next = FiscalYear::factory()->create();
     Livewire::test(BudgetForm::class)->set("cells.{$fees}.year", '1,000')->set("cells.{$stationery}.{$march}", '5,000')
         ->set('budgetYear', $next->id)
-        ->assertSet("cells.{$fees}", ['year' => '1,000'])->assertSet("cells.{$stationery}", []);
+        ->assertSet("cells.{$fees}", ['year' => '1,000'])->assertSet("cells.{$stationery}", [$march => '5,000']);
 
     // Submit saves and sends it; then the page is read only, with no Save or Submit.
     Livewire::test(BudgetForm::class, ['budget' => $budget])->call('submit')->assertHasNoErrors();
@@ -160,6 +160,30 @@ it('saves the grid by the year or by month, with row and column totals, and subm
         ->assertSee(__('ledger.budget.lines_check'))
         ->assertSee(__('ledger.budget.status.submitted'));
     Livewire::test(BudgetForm::class, ['budget' => $budget])->assertSeeInOrder([__('ledger.budget.lines_check'), 'Nu. 1,267,500.50']);
+});
+
+it('saves month figures under the months of the year chosen after the form opened (live test I1)', function (): void {
+    budgetScreens();
+    $stationery = LedgerChart::account('5120')->id;
+    $next = Budgets::year('2027-01-01');
+
+    // The form opens on 2026; a January figure is typed, then 2027 is chosen and a February figure typed. The grid's
+    // cells are the year's months in order, so both figures now sit in 2027 (as the grid shows them), never in 2026.
+    $form = Livewire::test(BudgetForm::class)->assertSet('budgetYear', Budgets::year('2026-01-01')->id)
+        ->set('name', 'Budget 2027')
+        ->set("cells.{$stationery}.m1", '5,000')
+        ->set('budgetYear', $next->id)
+        ->set("cells.{$stationery}.m2", '2,000')
+        ->assertSee('7,000');
+    $form->call('save')->assertHasNoErrors();
+
+    $budget = Budget::query()->sole();
+    expect($budget->fiscal_year_id)->toBe($next->id)
+        ->and($budget->lines()->orderBy('amount')->pluck('fiscal_period_id')->all())->toBe([Budgets::month('2027-02')->id, Budgets::month('2027-01')->id]);
+
+    // Opened again, the figures are back under the same months.
+    Livewire::test(BudgetForm::class, ['budget' => $budget])
+        ->assertSet("cells.{$stationery}", ['m1' => '5,000', 'm2' => '2,000']);
 });
 
 it('lets the principal approve, approve in place of the one in force, or reject; and the accountant copy', function (): void {
