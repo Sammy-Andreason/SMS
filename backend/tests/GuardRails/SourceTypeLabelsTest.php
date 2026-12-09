@@ -16,7 +16,8 @@ it('finds every source type in a SOURCE_TYPE constant, and gives each one words'
     $types = [];
     foreach (Finder::create()->files()->in(app_path('Modules'))->name('*.php')->contains('const string SOURCE_TYPE') as $file) {
         $class = 'App\\'.str_replace(['/', '.php'], ['\\', ''], substr($file->getRealPath(), strlen(app_path()) + 1));
-        $types[] = constant("{$class}::SOURCE_TYPE");
+        $type = constant("{$class}::SOURCE_TYPE");
+        $types[] = is_string($type) ? $type : throw new LogicException("{$class}::SOURCE_TYPE is not a string.");
     }
     $types = array_values(array_unique($types));
 
