@@ -77,7 +77,10 @@ class Periods extends Component
         $this->ask('close', $periodId);
     }
 
-    /** The dialog's confirm: closes the month it was opened for. */
+    /**
+     * The dialog's confirm: closes the month it was opened for. A refusal (a reason missing, a check blocking) stays in
+     * the dialog, which stays open showing it (live test M2): Cancel goes back to the checklist to put it right.
+     */
     public function confirmClose(): void
     {
         $this->requirePermission(ClosePeriod::PERMISSION);
@@ -86,15 +89,16 @@ class Periods extends Component
             return;
         }
 
-        $this->close($periodId);
-        $this->closeKeepingErrors();
+        if ($this->close($periodId)) {
+            $this->closeKeepingErrors();
+        }
     }
 
     /**
      * Closes the month the screen showed ($periodId), with the reasons typed for its warnings; refused in words when it
-     * is no longer the next to close (closed or reopened meanwhile: the reasons were typed for it).
+     * is no longer the next to close (closed or reopened meanwhile: the reasons were typed for it). True when closed.
      */
-    private function close(string $periodId): void
+    private function close(string $periodId): bool
     {
         $next = $this->nextToClose();
 
@@ -106,7 +110,11 @@ class Periods extends Component
             $this->reasons = [];
             $this->dispatch(MonthEndPackPanel::MONTHS_CHANGED);
             $this->showSaved(__('ledger.periods.closed_done', ['month' => self::month($next)]));
+
+            return true;
         }
+
+        return false;
     }
 
     /** Opens the Reopen dialog for the latest closed month, to the principal. */

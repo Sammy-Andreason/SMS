@@ -17,6 +17,7 @@ use App\Platform\Tenancy\Models\School;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
 use Tests\Support\Banking;
@@ -97,8 +98,8 @@ it('shows the months, the next month\'s checklist, and closes it for the account
     // A Close for the month the screen showed, sent after that month was closed: refused, the next month left open
     // (the reasons typed were for the month shown).
     $screen->call('askClose', FiscalPeriod::query()->where('starts_on', '2027-01-01')->sole()->id)->call('confirmClose')->assertHasErrors(['formError' => __('ledger.periods.moved_on')]);
-    // A confirm sent with no dialog open does nothing; a month id that is not one is refused.
-    $screen->call('confirmClose')->assertHasNoErrors();
+    // A confirm sent with no dialog open (Cancel pressed on the refusal) does nothing; a month id that is not one is refused.
+    $screen->call('stopAsking')->call('confirmClose')->assertHasNoErrors();
     Livewire::test(Periods::class)->call('askClose', 'not-a-month')->assertForbidden();
     expect(FiscalPeriod::query()->where('starts_on', '2027-02-01')->sole()->status)->toBe(PeriodStatus::Open);
 
@@ -117,7 +118,11 @@ it('a warning on the screen takes a reason, kept with the close', function (): v
     $field = Periods::reasonField(LedgerCloseChecks::CASH_COUNTED);
     $screen = Livewire::test(Periods::class);
     $screen->assertSee(__('ledger.periods.warning'))
-        ->call('askClose', FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole()->id)->call('confirmClose')->assertHasErrors('formError');
+        ->call('askClose', FiscalPeriod::query()->where('starts_on', '2026-11-01')->sole()->id)->call('confirmClose')->assertHasErrors('formError')
+        // The refusal shows inside the dialog, which stays open (live test M2): its message, then the reason why.
+        ->assertSet('asking', 'close')
+        ->assertSeeHtmlInOrder(['role="alertdialog"', e(__('ledger.periods.close_confirm', ['month' => 'November 2026'])), 'id="confirm-dialog-refusal"', e(Str::before((string) __('ledger.close.needs_reason'), ':checks'))]);
+    $screen->call('stopAsking')->assertSet('asking', '');
 
     $screen->set("reasons.{$field}", 'Counted Nu. 12,000 on 30 Nov by Sonam')
         ->set('reasons.'.Periods::reasonField('banking.reconciled'), 'The statement comes in December')

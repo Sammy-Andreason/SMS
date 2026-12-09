@@ -13,7 +13,12 @@
 
     @if ($asking === 'close')
         <x-ui::confirm-dialog :message="__('ledger.periods.close_confirm', ['month' => $closeMonth])" :warning="__('ledger.periods.close_warning')"
-            confirm="confirmClose" cancel="stopAsking" :confirm-label="__('ledger.periods.close')" />
+            confirm="confirmClose" cancel="stopAsking" :confirm-label="__('ledger.periods.close')">
+            {{-- A refused close says why here, where the person is looking (live test M2). --}}
+            @error('formError')
+                <p id="confirm-dialog-refusal" class="ui-note ui-note-bad m-0" role="alert">{{ $message }}</p>
+            @enderror
+        </x-ui::confirm-dialog>
     @endif
 
     @if ($asking === 'reopen')
