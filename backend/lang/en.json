@@ -3528,6 +3528,7 @@
     "banking.reconcile.match": "Match",
     "banking.reconcile.matched": "Matched to one entry.|Matched to :count entries.",
     "banking.reconcile.one_line": "Pick one statement line to match at a time.",
+    "banking.reconcile.one_line_note": "One statement line is matched at a time: untick the others.",
     "banking.reconcile.part_one_entry": "A part amount matches one entry. Pick only one.",
     "banking.reconcile.totals_differ": "The statement line and the entries picked do not come to the same amount. Pick others, or type a part amount for one entry.",
     "banking.reconcile.picked_difference": "Difference",

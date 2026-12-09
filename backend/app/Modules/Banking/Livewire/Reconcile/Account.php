@@ -157,7 +157,7 @@ class Account extends Component
      * The totals bar's answer to a tick (renderless: nothing else is read or sent back): what is left of the statement
      * lines and of the entries picked, each read back from this bank, and their difference.
      *
-     * @return array{statement: string, entries: string, difference: string, agree: bool, any: bool}
+     * @return array{statement: string, entries: string, difference: string, agree: bool, any: bool, several: bool}
      */
     #[Renderless]
     public function pickTotals(): array
@@ -424,10 +424,11 @@ class Account extends Component
 
     /**
      * What is left of the statement lines and the entries picked, each read back from this bank (none read when none is
-     * picked), as the totals bar shows it: the two totals, their difference, whether they agree, and whether anything is
-     * picked.
+     * picked), as the totals bar shows it: the two totals, their difference, whether they agree, whether anything is
+     * picked, and whether more than one statement line is (one is matched at a time: Match stays disabled with a note,
+     * live test M3; the screen also unticks the others as one is ticked).
      *
-     * @return array{statement: string, entries: string, difference: string, agree: bool, any: bool}
+     * @return array{statement: string, entries: string, difference: string, agree: bool, any: bool, several: bool}
      */
     private function picked(BankAccount $bank): array
     {
@@ -444,8 +445,9 @@ class Account extends Component
             'statement' => $statementTotal->format(),
             'entries' => $entriesTotal->format(),
             'difference' => $difference->abs()->format(),
-            'agree' => $linesLeft !== [] && $entriesLeft !== [] && $difference->isZero(),
+            'agree' => count($linesLeft) === 1 && $entriesLeft !== [] && $difference->isZero(),
             'any' => $linesLeft !== [] || $entriesLeft !== [],
+            'several' => count($lineIds) > 1,
         ];
     }
 

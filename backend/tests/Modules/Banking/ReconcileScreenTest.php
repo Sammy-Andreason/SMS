@@ -274,10 +274,14 @@ it('match is refused when the picked totals differ', function (): void {
         ->and(reconcileSection($screen, 'unmatched'))->toBe([$deposit->id]);
     $screen->assertSee('Nu. 7,000.00');
 
-    // Two statement lines at once are refused: one line is matched at a time.
+    // Two statement lines at once: Match stays disabled with a short note (live test M3), and is refused if sent anyway.
     $other = BankMatches::line(4_000, date: '2026-11-17');
-    reconcileScreen()->set("statementPicks.{$deposit->id}", true)->set("statementPicks.{$other->id}", true)->set("entryPicks.{$four}", true)
-        ->call('match')->assertHasErrors(['formError' => __('banking.reconcile.one_line')]);
+    $two = reconcileScreen()->set("statementPicks.{$deposit->id}", true)->set("statementPicks.{$other->id}", true)->set("entryPicks.{$four}", true);
+    $two->assertViewHas('picked', fn (array $picked): bool => $picked['several'] && ! $picked['agree'])
+        ->assertSee(__('banking.reconcile.one_line_note'))
+        ->assertSeeHtml('x-ref="match" wire:click="match" disabled');
+    expect($two->instance()->pickTotals())->toMatchArray(['several' => true, 'agree' => false]);
+    $two->call('match')->assertHasErrors(['formError' => __('banking.reconcile.one_line')]);
     expect(BankMatch::query()->count())->toBe(1);
 });
 
@@ -464,7 +468,7 @@ it('a pick asks only for the picked totals: the books are not walked and nothing
 
     $spy = MoneyLinesSpy::install();
     $screen->update(calls: [['method' => 'pickTotals', 'params' => [], 'path' => '']], updates: ["statementPicks.{$deposit->id}" => true, "entryPicks.{$entry}" => true])
-        ->assertReturned(['statement' => 'Nu. 5,000.00', 'entries' => 'Nu. 5,000.00', 'difference' => 'Nu. 0.00', 'agree' => true, 'any' => true]);
+        ->assertReturned(['statement' => 'Nu. 5,000.00', 'entries' => 'Nu. 5,000.00', 'difference' => 'Nu. 0.00', 'agree' => true, 'any' => true, 'several' => false]);
     // Only the picked entry is read back; the books are never walked.
     expect($spy->on)->toBe([])->and($spy->byIds)->toBe([1]);
 });

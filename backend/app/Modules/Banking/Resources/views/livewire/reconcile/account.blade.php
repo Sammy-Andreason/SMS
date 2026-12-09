@@ -59,7 +59,7 @@
                                 @else
                                     <div class="flex items-start gap-3">
                                         @if ($section === 'unmatched' && $mayReconcile)
-                                            <input type="checkbox" class="mt-1 size-4 accent-accent" aria-label="{{ __('banking.reconcile.pick_line', ['date' => $row['date'], 'description' => $row['description']]) }}" wire:model="statementPicks.{{ $row['id'] }}" x-on:change="$wire.pickTotals().then(totals => $dispatch('reconcile-picked', totals))">
+                                            <input type="checkbox" class="mt-1 size-4 accent-accent" aria-label="{{ __('banking.reconcile.pick_line', ['date' => $row['date'], 'description' => $row['description']]) }}" wire:model="statementPicks.{{ $row['id'] }}" x-on:change="if ($el.checked) { for (const id in $wire.statementPicks) { if (id !== @js($row['id'])) $wire.statementPicks[id] = false } } $wire.pickTotals().then(totals => $dispatch('reconcile-picked', totals))">
                                         @endif
                                         <div class="flex-1">@include('banking::livewire.reconcile.line', ['row' => $row])</div>
                                     </div>
@@ -148,14 +148,15 @@
     @if ($mayReconcile)
         {{-- A tick asks pickTotals() alone (renderless), and its answer is written in here; any render writes them again. --}}
         <div class="ui-panel sticky bottom-0 flex flex-wrap items-end gap-4 p-3" aria-live="polite" x-data
-            x-on:reconcile-picked.window="$refs.statement.textContent = $event.detail.statement; $refs.entries.textContent = $event.detail.entries; $refs.difference.textContent = $event.detail.difference; $refs.match.disabled = ! $event.detail.agree && String($wire.part ?? '').trim() === ''">
+            x-on:reconcile-picked.window="$refs.statement.textContent = $event.detail.statement; $refs.entries.textContent = $event.detail.entries; $refs.difference.textContent = $event.detail.difference; $refs.several.hidden = ! $event.detail.several; $refs.match.disabled = $event.detail.several || (! $event.detail.agree && String($wire.part ?? '').trim() === '')">
             <dl class="m-0 grid grid-cols-[max-content_max-content] gap-x-3 gap-y-1">
                 <dt class="text-muted">{{ __('banking.reconcile.picked_statement') }}</dt><dd class="m-0 text-right tabular-nums" x-ref="statement">{{ $picked['statement'] }}</dd>
                 <dt class="text-muted">{{ __('banking.reconcile.picked_entries') }}</dt><dd class="m-0 text-right tabular-nums" x-ref="entries">{{ $picked['entries'] }}</dd>
                 <dt class="text-muted">{{ __('banking.reconcile.picked_difference') }}</dt><dd class="m-0 text-right tabular-nums" x-ref="difference">{{ $picked['difference'] }}</dd>
             </dl>
             <x-ui::field.money name="part" :label="__('banking.reconcile.part')" :hint="__('banking.reconcile.part_hint')" modifier=".live.blur" />
-            <button type="button" class="ui-btn ui-btn-primary" x-ref="match" wire:click="match" @disabled(! $picked['agree'] && trim($part) === '')>{{ __('banking.reconcile.match') }}</button>
+            <p class="ui-note ui-note-warn m-0" x-ref="several" @if (! $picked['several']) hidden @endif>{{ __('banking.reconcile.one_line_note') }}</p>
+            <button type="button" class="ui-btn ui-btn-primary" x-ref="match" wire:click="match" @disabled($picked['several'] || (! $picked['agree'] && trim($part) === ''))>{{ __('banking.reconcile.match') }}</button>
         </div>
     @endif
 
