@@ -37,6 +37,32 @@ final readonly class StaffSchools
         return array_values(array_filter($this->candidates($user)->all(), fn (School $school): bool => $this->isStaffIn($user, $school)));
     }
 
+    /**
+     * Where a user goes once signed in (OtpLogin, LocalSignIn): a platform owner to the owner area; to $preferredSlug's
+     * school if they are staff there (a school's own login page); otherwise to their one staff school, the chooser for
+     * several, or the not-linked page.
+     */
+    public function landingFor(User $user, ?string $preferredSlug = null): string
+    {
+        if ($user->is_platform_owner) {
+            return url('/owner');
+        }
+
+        $schools = $this->for($user);
+
+        foreach ($schools as $school) {
+            if ($school->slug === $preferredSlug) {
+                return route('school.home', ['school' => $school]);
+            }
+        }
+
+        return match (count($schools)) {
+            0 => route('not-linked'),
+            1 => route('school.home', ['school' => $schools[0]]),
+            default => route('schools'),
+        };
+    }
+
     /** Whether the user may open the staff web of a school other than $school: stops at the first one found. */
     public function hasOtherThan(User $user, School $school): bool
     {

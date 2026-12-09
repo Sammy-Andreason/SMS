@@ -12,6 +12,7 @@ use App\Platform\Database\BlueprintMacros;
 use App\Platform\Database\DryRunDatabases;
 use App\Platform\Files\Http\NoStoreFilePreview;
 use App\Platform\Http\TrustedProxies;
+use App\Platform\Identity\Console\LocalSignInLink;
 use App\Platform\Identity\Console\MakePlatformOwner;
 use App\Platform\Identity\LoginCodeService;
 use App\Platform\Identity\Models\User;
@@ -125,7 +126,7 @@ class AppServiceProvider extends ServiceProvider
         $this->bootStaffWeb();
 
         if ($this->app->runningInConsole()) {
-            $this->commands([MakePlatformOwner::class, RebuildSmsUsageCommand::class]);
+            $this->commands([MakePlatformOwner::class, RebuildSmsUsageCommand::class, LocalSignInLink::class]);
 
             // `php artisan dev` (composer dev): the framework's worker serves `default` only, and login codes go
             // to `notifications`. Replace it with one that serves every queue.

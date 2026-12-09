@@ -51,7 +51,7 @@ final class SignIn
 
             // Nothing about the outcome may reach the client, which already has its 202.
             rescue(function () use ($id): void {
-                if ($this->isKnown($id)) {
+                if ($this->wouldSendCode($id)) {
                     $this->codes->issue($id);
                 }
             }, report: true);
@@ -144,7 +144,8 @@ final class SignIn
         }
     }
 
-    private function isKnown(Identifier $id): bool
+    /** Whether request-code would issue a code to this identifier: who may sign in at all (also LocalSignIn's test). */
+    public function wouldSendCode(Identifier $id): bool
     {
         if ($this->directory->isKnown($id)) {
             return true;

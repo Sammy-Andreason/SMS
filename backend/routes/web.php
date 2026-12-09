@@ -5,6 +5,7 @@ use App\Platform\Identity\Http\WebLogoutController;
 use App\Platform\Identity\Livewire\NotLinked;
 use App\Platform\Identity\Livewire\OtpLogin;
 use App\Platform\Identity\Livewire\SchoolChooser;
+use App\Platform\Identity\LocalSignIn;
 use App\Platform\Modules\ModuleList;
 use App\Platform\Ui\Livewire\SchoolHome;
 use Illuminate\Support\Facades\Route;
@@ -16,6 +17,11 @@ Route::redirect('/', '/schools');
 // The pilot dry run's check (C16): which database the served app is on, in that environment only.
 if (app()->environment(DryRunCheck::ENVIRONMENT)) {
     Route::get('/dryrun', DryRunCheck::class)->name('dryrun.check');
+}
+
+// Local development only: the one-time sign-in link of `dev:sign-in-link`, for browser tests (LocalSignIn).
+if (app()->environment('local')) {
+    Route::group([], LocalSignIn::ROUTES);
 }
 
 Route::middleware('guest')->group(function (): void {

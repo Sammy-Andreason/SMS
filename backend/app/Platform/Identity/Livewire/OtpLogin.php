@@ -97,7 +97,7 @@ final class OtpLogin extends Component
         session()->regenerate();
         $browsers->remember($user);
 
-        $this->redirect($this->destination($user));
+        $this->redirect(app(StaffSchools::class)->landingFor($user, $this->schoolSlug));
     }
 
     /** Back to step one, to use another email or number. */
@@ -130,30 +130,5 @@ final class OtpLogin extends Component
         }
 
         return $id;
-    }
-
-    /**
-     * A platform owner goes to the owner area; from a school's own login page, to that school if they are staff
-     * there; otherwise to their one staff school, the chooser for several, or the not-linked page.
-     */
-    private function destination(User $user): string
-    {
-        if ($user->is_platform_owner) {
-            return url('/owner');
-        }
-
-        $schools = app(StaffSchools::class)->for($user);
-
-        foreach ($schools as $school) {
-            if ($school->slug === $this->schoolSlug) {
-                return route('school.home', ['school' => $school]);
-            }
-        }
-
-        return match (count($schools)) {
-            0 => route('not-linked'),
-            1 => route('school.home', ['school' => $schools[0]]),
-            default => route('schools'),
-        };
     }
 }
