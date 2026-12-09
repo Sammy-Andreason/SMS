@@ -8,6 +8,8 @@ use App\Modules\Payables\Actions\SaveSupplier;
 use App\Modules\Payables\Models\Supplier;
 use App\Modules\Payables\PayablesPermission;
 use App\Modules\Payables\Support\SupplierAccounts;
+use App\Platform\Http\FieldError;
+use App\Platform\Http\FieldInput;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Ui\Forms\HandlesFieldErrors;
 use App\Platform\Ui\Forms\RequiresPermission;
@@ -81,6 +83,16 @@ class Form extends Component
         $this->requirePermission(PayablesPermission::SUPPLIER);
         $supplier = $this->recordId === null ? null : Supplier::query()->whereKey($this->recordId)->firstOrFail();
         $terms = trim($this->paymentTermsDays);
+        // Every field typed wrong is marked at once (live test M8), with SaveSupplier's own messages.
+        $typedWell = $this->checkAll([
+            fn () => FieldInput::requiredText($this->name, new FieldError('name', 'payables.supplier.name_required')),
+            fn () => FieldInput::phoneWithLandline($this->phone, new FieldError('phone', 'payables.supplier.phone_invalid')),
+            fn () => FieldInput::email($this->email, new FieldError('email', 'payables.supplier.email_invalid')),
+            fn () => $terms === '' || (ctype_digit($terms) && (int) $terms <= 365) || throw new FieldError('payment_terms_days', 'payables.supplier.terms_invalid'),
+        ], self::FIELDS);
+        if (! $typedWell) {
+            return;
+        }
 
         $saved = $this->handleFieldErrors(fn (): Supplier => app(SaveSupplier::class)->handle($supplier, [
             'name' => $this->name,

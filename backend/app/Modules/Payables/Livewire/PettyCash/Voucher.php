@@ -74,6 +74,18 @@ class Voucher extends Component
     public function save(): void
     {
         $this->requirePermission(PayablesPermission::PETTY_CASH);
+        // Every field left out or typed wrong is marked at once (live test M8), with RecordPettyCashVoucher's own messages.
+        $typedWell = $this->checkAll([
+            fn () => $this->account !== '' || throw new FieldError('petty_cash_account_id', 'payables.petty_cash.account_invalid'),
+            fn () => FieldInput::requiredDate($this->spentOn, new FieldError('spentOn', 'payables.petty_cash.date_invalid')),
+            fn () => FieldInput::requiredText($this->payee, new FieldError('payee', 'payables.petty_cash.payee_required'), FieldInput::MAX_TEXT),
+            fn () => FieldInput::requiredText($this->description, new FieldError('description', 'payables.petty_cash.description_required'), FieldInput::MAX_LONG_TEXT),
+            fn () => $this->expenseAccount !== '' || throw new FieldError('expense_account_id', 'payables.petty_cash.expense_invalid'),
+            fn () => $this->money('amount')->isPositive() || throw new FieldError('amount', 'payables.petty_cash.amount_required'),
+        ], self::FIELDS);
+        if (! $typedWell) {
+            return;
+        }
 
         $voucher = $this->handleFieldErrors(function (): PettyCashVoucher {
             $spentOn = FieldInput::requiredDate($this->spentOn, new FieldError('spentOn', 'payables.petty_cash.date_invalid'));

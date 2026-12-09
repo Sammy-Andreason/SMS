@@ -200,6 +200,27 @@ class Pay extends Component
         $this->requirePermission(PayablesPermission::BILL_PAY);
 
         $bills = $this->keepOfferedBills();
+        $fields = fn (): array => ['paid_from_account_id' => 'account', ...array_combine(
+            array_map(fn (string $id): string => "bills.{$id}.amount", array_keys($bills)),
+            array_map(fn (string $id): string => "bills.{$id}.amount", array_keys($bills)),
+        )];
+        // Every field left out or typed wrong is marked at once (live test M8), with the messages PayBills gives.
+        $checks = [
+            fn () => Str::isUuid($this->supplier) || throw new FieldError('supplier', 'payables.pay.choose_supplier'),
+            fn () => Str::isUuid($this->account) || throw new FieldError('paid_from_account_id', 'payables.payment.account_invalid'),
+            fn () => FieldInput::isDate($this->paidOn) || throw new FieldError('paid_on', 'payables.pay.date_invalid'),
+            fn () => PayMethod::tryFrom($this->method)?->needsReference() !== true || trim($this->reference) !== '' || throw new FieldError('reference', 'payables.payment.reference_required'),
+            fn () => $this->moneyOrNull('withheld'),
+        ];
+        foreach ($bills as $billId => $row) {
+            if ($row['pay']) {
+                $checks[] = fn () => $this->money("bills.{$billId}.amount");
+            }
+        }
+        if (! $this->checkAll($checks, $fields)) {
+            return;
+        }
+
         $payment = $this->handleFieldErrors(function () use ($bills): BillPayment {
             if (! Str::isUuid($this->supplier)) {
                 throw new FieldError('supplier', 'payables.pay.choose_supplier');
@@ -229,10 +250,7 @@ class Pay extends Component
                 $this->moneyOrNull('withheld') ?? Money::zero(),
                 $this->postOnToday,
             );
-        }, fields: fn (): array => ['paid_from_account_id' => 'account', ...array_combine(
-            array_map(fn (string $id): string => "bills.{$id}.amount", array_keys($bills)),
-            array_map(fn (string $id): string => "bills.{$id}.amount", array_keys($bills)),
-        )]);
+        }, fields: $fields);
 
         if ($payment === null) {
             // Only a closed month the paid date is in is answered by posting on today's date (design 5.4).

@@ -63,6 +63,40 @@ trait HandlesFieldErrors
     }
 
     /**
+     * One pass over what the form holds before its Action runs (live test M8): every check is run, and each refusal
+     * shows under its field (mapped as handleFieldErrors() maps it) at once, not one per send. Each check is a
+     * closure that throws a FieldError (the Action's own message key) or returns. True when none was refused; the
+     * Action itself then checks everything again, so a check here only says sooner what it would say.
+     *
+     * @param  list<Closure(): mixed>  $checks
+     * @param  array<string, string>|Closure(): array<string, string>  $fields
+     */
+    protected function checkAll(array $checks, array|Closure $fields = []): bool
+    {
+        $this->resetErrorBag();
+        $refused = [];
+        foreach ($checks as $check) {
+            try {
+                $check();
+            } catch (FieldError $e) {
+                $fields = $fields instanceof Closure ? $fields() : $fields;
+                $target = $fields[$e->field] ?? Str::camel($e->field);
+                $target = $this->hasFormField($target) ? $target : 'formError';
+                // One message a field: the first check that refused it.
+                if (! isset($refused[$target])) {
+                    $this->addError($target, $e->message());
+                    $refused[$target] = true;
+                }
+            }
+        }
+        if ($refused !== []) {
+            $this->dispatch('ui-form-invalid');
+        }
+
+        return $refused === [];
+    }
+
+    /**
      * handleFieldErrors() for an Action whose result the screen does not need: true when it went through.
      *
      * @param  Closure(): mixed  $action

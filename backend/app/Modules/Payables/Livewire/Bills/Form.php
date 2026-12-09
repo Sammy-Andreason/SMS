@@ -144,6 +144,9 @@ class Form extends Component
 
         if ($this->current() === null) {
             // A new bill is saved and submitted as one: a refused submit leaves no draft behind (live test M10).
+            if (! $this->typedWell()) {
+                return;
+            }
             $submitted = $this->handleFieldErrors(fn (): Bill => Transactions::run(fn (): Bill => app(SubmitBill::class)->handle($this->saveTyped())), fields: self::FIELDS);
             $this->photo = $submitted === null ? $this->photo : null;
         } else {
@@ -182,9 +185,40 @@ class Form extends Component
         return $this->bill;
     }
 
+    /**
+     * Marks at once every field left out or typed wrong (live test M8), with SaveBill's own messages: the supplier, the
+     * dates, what it is for, and each line's account and amount. True when none is.
+     */
+    private function typedWell(): bool
+    {
+        $checks = [
+            fn () => Str::isUuid($this->supplier) || throw new FieldError('supplier_id', 'payables.bill.supplier_invalid'),
+            fn () => FieldInput::requiredDate($this->billDate, new FieldError('billDate', 'payables.bill.date_invalid')),
+            fn () => trim($this->dueOn) === '' || FieldInput::requiredDate($this->dueOn, new FieldError('dueOn', 'payables.bill.date_invalid')),
+            fn () => FieldInput::requiredText($this->description, new FieldError('description', 'payables.bill.description_required')),
+        ];
+        $any = false;
+        foreach ($this->lines as $index => $line) {
+            if (trim($line['account']) === '' && trim($line['amount']) === '' && trim($line['description']) === '') {
+                continue;
+            }
+            $any = true;
+            $checks[] = fn () => trim($line['account']) !== '' || throw new FieldError("lines.{$index}.account", 'payables.bill.account_required');
+            $checks[] = fn () => $this->money("lines.{$index}.amount");
+        }
+        if (! $any) {
+            $checks[] = fn () => throw new FieldError('lines', 'payables.bill.no_lines');
+        }
+
+        return $this->checkAll($checks, self::FIELDS);
+    }
+
     /** Saves the form (SaveBill); a refusal shows under its field, and the result is null. */
     private function saveBill(): ?Bill
     {
+        if (! $this->typedWell()) {
+            return null;
+        }
         $bill = $this->handleFieldErrors(fn (): Bill => $this->saveTyped(), fields: self::FIELDS);
         if ($bill !== null) {
             $this->billId = $bill->id;

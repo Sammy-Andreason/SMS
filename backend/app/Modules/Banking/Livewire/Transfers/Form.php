@@ -105,6 +105,17 @@ class Form extends Component
     public function save(): void
     {
         $this->requirePermission(BankingPermission::TRANSFER);
+        // Every field left out or typed wrong is marked at once (live test M8), with RecordTransfer's own messages.
+        $typedWell = $this->checkAll([
+            fn () => $this->from !== '' || throw new FieldError('from_account', 'banking.transfer.account_invalid'),
+            fn () => $this->to !== '' || throw new FieldError('to_account', 'banking.transfer.account_invalid'),
+            fn () => FieldInput::requiredDate($this->date, new FieldError('date', 'banking.transfer.date_invalid')),
+            fn () => $this->money('amount')->isPositive() || throw new FieldError('amount', 'banking.transfer.amount_required'),
+            fn () => FieldInput::requiredText($this->description, new FieldError('description', 'banking.transfer.description_required'), FieldInput::MAX_LONG_TEXT),
+        ], self::FIELDS);
+        if (! $typedWell) {
+            return;
+        }
 
         $transfer = $this->handleFieldErrors(function (): MoneyTransfer {
             $date = FieldInput::requiredDate($this->date, new FieldError('date', 'banking.transfer.date_invalid'));
