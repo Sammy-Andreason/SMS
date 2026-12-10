@@ -6,6 +6,10 @@ namespace App\Modules\Website\Text;
 
 use InvalidArgumentException;
 use League\CommonMark\CommonMarkConverter;
+use League\CommonMark\Node\Block\AbstractBlock;
+use League\CommonMark\Node\Block\Document;
+use League\CommonMark\Parser\MarkdownParser;
+use League\CommonMark\Renderer\HtmlRenderer;
 use Symfony\Component\HtmlSanitizer\HtmlSanitizer;
 use Symfony\Component\HtmlSanitizer\HtmlSanitizerConfig;
 
@@ -29,20 +33,36 @@ final readonly class SafeText
      */
     public const int MAX_HTML_BYTES = 200_000;
 
+    /**
+     * The deepest nesting of the parsed text: the document, its paragraphs and lists, and the bold, italic and links
+     * inside each other. CommonMark renders recursively, and a source of a few thousand nested marks (`***...a***...`,
+     * well under MAX_SOURCE) overflows the stack and crashes PHP; such a source is refused before rendering.
+     */
+    public const int MAX_DEPTH = 32;
+
     private function __construct(public string $source, public string $html) {}
 
     /**
      * The text staff typed, with its HTML.
      *
-     * @throws InvalidArgumentException when the source is over MAX_SOURCE characters, or its HTML over MAX_HTML_BYTES
+     * @throws InvalidArgumentException when the source is not valid UTF-8, is over MAX_SOURCE characters, is nested
+     *                                  deeper than MAX_DEPTH, or makes HTML over MAX_HTML_BYTES
      */
     public static function fromSource(string $source): self
     {
+        if (! mb_check_encoding($source, 'UTF-8')) {
+            throw new InvalidArgumentException('The text is not valid UTF-8.');
+        }
+
         if (mb_strlen($source) > self::MAX_SOURCE) {
             throw new InvalidArgumentException('The text is longer than '.self::MAX_SOURCE.' characters.');
         }
 
-        $parsed = self::converter()->convert(self::plainLines($source))->getContent();
+        $environment = self::converter()->getEnvironment();
+        $document = (new MarkdownParser($environment))->parse(self::plainLines($source));
+        self::refuseDeepNesting($document);
+
+        $parsed = (new HtmlRenderer($environment))->renderDocument($document)->getContent();
         self::refuseLongHtml($parsed);
 
         $html = trim(self::clean($parsed));
@@ -92,6 +112,31 @@ final readonly class SafeText
         $address = html_entity_decode($href[1], ENT_QUOTES | ENT_HTML5, 'UTF-8');
 
         return preg_match('~^(?:https?://|mailto:|/(?![/\\\\]))[^\s\x00-\x1F\x7F\\\\]*$~i', $address) === 1;
+    }
+
+    /** Walks the parsed text without recursion (NodeWalker), keeping the nodes that hold others and are open. */
+    private static function refuseDeepNesting(Document $document): void
+    {
+        $open = [];
+        $walker = $document->walker();
+
+        while (($event = $walker->next()) !== null) {
+            $node = $event->getNode();
+            if (! $node instanceof AbstractBlock && ! $node->hasChildren()) {
+                continue;
+            }
+
+            if (! $event->isEntering()) {
+                array_pop($open);
+
+                continue;
+            }
+
+            $open[] = $node;
+            if (count($open) > self::MAX_DEPTH) {
+                throw new InvalidArgumentException('The text is nested deeper than '.self::MAX_DEPTH.' levels.');
+            }
+        }
     }
 
     private static function refuseLongHtml(string $html): void

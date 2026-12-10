@@ -12,6 +12,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\URL;
+use Symfony\Component\Process\Process;
 use Tests\Support\Website;
 
 /*
@@ -192,7 +193,7 @@ it('makes only p and ul at the top level, and li only inside ul, from pasted tex
         ->and(array_diff($pairs, $allowed))->toBe([])
         // No text outside a paragraph or a list item at the top level.
         ->and(trim((string) preg_replace('~<(p|ul)>.*?</\1>~s', '', $html)))->toBe('')
-        // Seven items: the four glyph bullets and the five bullets with marks after them, one list.
+        // Nine items: the four glyph bullets and the five bullets with marks after them, one list.
         ->and(substr_count($html, '<li>'))->toBe(9)
         ->and(substr_count($html, '<ul>'))->toBe(1);
 });
@@ -255,6 +256,37 @@ it('refuses a source whose HTML would pass 200,000 bytes rather than cut it', fu
     expect(mb_strlen($source))->toBeLessThanOrEqual(SafeText::MAX_SOURCE);
 
     expect(fn () => SafeText::fromSource($source))->toThrow(InvalidArgumentException::class);
+});
+
+it('refuses a source nested deeper than 32 levels, in a separate process so a crash fails the test', function (string $mark): void {
+    // 19,999 characters: CommonMark makes about 5,000 nested emphasis tags of it, whose rendering overflows the
+    // stack (a segfault, review Important 1). It is refused before rendering.
+    $source = str_repeat($mark, 9999).'a'.str_repeat($mark, 9999);
+    $script = 'require $argv[1]; try { App\Modules\Website\Text\SafeText::fromSource((string) stream_get_contents(STDIN)); echo "kept"; }'
+        .' catch (InvalidArgumentException) { echo "refused"; }';
+
+    $process = new Process([PHP_BINARY, '-r', $script, base_path('vendor/autoload.php')]);
+    $process->setInput($source)->setTimeout(60)->run();
+
+    expect($process->getExitCode())->toBe(0, $process->getErrorOutput())
+        ->and($process->getOutput())->toBe('refused');
+})->with(['stars' => '*', 'underscores' => '_']);
+
+it('keeps text nested 32 levels deep and refuses one level more', function (): void {
+    // The document, its paragraph and 30 bold tags inside each other: 32 levels.
+    $deepest = str_repeat('*', 60).'a'.str_repeat('*', 60);
+    $html = SafeText::fromSource($deepest)->html;
+    expect(substr_count($html, '<em>') + substr_count($html, '<strong>'))->toBe(30);
+
+    expect(fn () => SafeText::fromSource('**'.$deepest.'**'))->toThrow(InvalidArgumentException::class);
+
+    // Ordinary nesting renders: bold and italic in a link in a list item, and bold italic.
+    expect(SafeText::fromSource("- **See [the *new* hall](/hall)**\n- ***both***")->html)
+        ->toBe("<ul>\n<li><strong>See <a href=\"/hall\" rel=\"noopener nofollow\">the <em>new</em> hall</a></strong></li>\n<li><em><strong>both</strong></em></li>\n</ul>");
+});
+
+it('refuses a source that is not valid UTF-8 as it refuses a too long one', function (): void {
+    expect(fn () => SafeText::fromSource("Hello \xC3\x28 world"))->toThrow(InvalidArgumentException::class);
 });
 
 it('forces rel="noopener nofollow" on every link and keeps root-relative and mailto links', function (): void {
