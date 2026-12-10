@@ -38,8 +38,8 @@ final class MutationScope
 
     /**
      * Classes mutated on their own, relative to backend/: who may do what, from the school's roles (school roles phase
-     * end, ruling R27). The rest of Platform\Authorization (screens, models, console and plumbing) is covered by the
-     * suite but not mutated.
+     * end, ruling R27). The rest of Platform\Authorization (the role Actions, PermissionRegistry, SchoolRoles,
+     * BuiltInRoles, models, console and plumbing) is run by the suite but not mutated.
      *
      * @var list<string>
      */

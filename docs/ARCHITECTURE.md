@@ -1076,7 +1076,7 @@ Both proposals already agreed on: modular monolith, Postgres row-level security,
 
 The owner asked for an architecture that can take any enhancement and new modules. Honestly:
 
-- **Cheap:** a new module (the recipe in §1.5, with guard rails inherited); new fee heads, leave types, pay components, reports, notification types; another bank statement format; Dzongkha; a payment gateway (one more posting source); custom roles (permissions are already data-shaped).
+- **Cheap:** a new module (the recipe in §1.5, with guard rails inherited); new fee heads, leave types, pay components, reports, notification types; another bank statement format; Dzongkha; a payment gateway (one more posting source); custom roles (built 2026-12-11 as data, §5.4).
 - **Moderate:** a new payroll calculation method; consolidated reports for a group of schools; a parent web portal.
 - **Expensive:** multiple currencies; offline use beyond attendance (the sync design is attendance-specific); workflows or forms designed by schools themselves; multi-step approval chains; real-time chat; anything deliberately cross-school (student transfers between schools, ministry dashboards).
 - **Most likely to need a rewrite in 2–3 years:**
