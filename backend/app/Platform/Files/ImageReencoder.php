@@ -48,8 +48,62 @@ final class ImageReencoder
      */
     public function reencode(string $bytes, string $mime): string
     {
-        $encoder = self::ENCODERS[$mime] ?? throw new LogicException("ImageReencoder does not encode [{$mime}].");
+        $encoder = self::encoderFor($mime);
 
+        return $this->encode($this->decode($bytes, $encoder), $encoder);
+    }
+
+    /**
+     * The image in the same format, at most $maxWidth pixels wide, its height in proportion; never made larger. Always
+     * decoded and encoded again, even when it is already narrow enough, so only pixels come out (a website photo's
+     * public copies, PublicImages). The same pixel guard as reencode().
+     *
+     * @throws UploadRefused when the bytes are not an image GD can read, or decode into more than files.max_image_pixels
+     */
+    public function resize(string $bytes, string $mime, int $maxWidth): string
+    {
+        if ($maxWidth < 1) {
+            throw new LogicException("An image cannot be resized to [{$maxWidth}] pixels wide.");
+        }
+        $encoder = self::encoderFor($mime);
+        $image = $this->decode($bytes, $encoder);
+
+        $width = imagesx($image);
+        if ($width > $maxWidth) {
+            $height = max(1, (int) round(imagesy($image) * $maxWidth / $width));
+            $resized = imagecreatetruecolor($maxWidth, $height);
+            if (! $resized instanceof GdImage) {
+                throw new UploadRefused('files.image_too_large');
+            }
+            if ($encoder !== 'jpeg') {
+                // A transparent canvas, so PNG and WebP keep their transparency.
+                imagealphablending($resized, false);
+                imagesavealpha($resized, true);
+                imagefill($resized, 0, 0, (int) imagecolorallocatealpha($resized, 0, 0, 0, 127));
+            }
+            imagecopyresampled($resized, $image, 0, 0, 0, 0, $maxWidth, $height, $width, imagesy($image));
+            unset($image);
+            $image = $resized;
+        }
+
+        return $this->encode($image, $encoder);
+    }
+
+    /** @return 'jpeg'|'png'|'webp' */
+    private static function encoderFor(string $mime): string
+    {
+        return self::ENCODERS[$mime] ?? throw new LogicException("ImageReencoder does not encode [{$mime}].");
+    }
+
+    /**
+     * The decoded bitmap, upright (a JPEG) or with its transparency kept (PNG, WebP).
+     *
+     * @param  'jpeg'|'png'|'webp'  $encoder
+     *
+     * @throws UploadRefused
+     */
+    private function decode(string $bytes, string $encoder): GdImage
+    {
         // The size from the header, before decoding: a small file can describe a bitmap too large to hold in memory.
         $size = @getimagesizefromstring($bytes);
         if ($size === false || $size[0] < 1 || $size[1] < 1) {
@@ -65,12 +119,22 @@ final class ImageReencoder
         }
 
         if ($encoder === 'jpeg') {
-            $image = $this->upright($image, $bytes);
-        } else {
-            imagealphablending($image, false);
-            imagesavealpha($image, true);
+            return $this->upright($image, $bytes);
         }
 
+        imagealphablending($image, false);
+        imagesavealpha($image, true);
+
+        return $image;
+    }
+
+    /**
+     * @param  'jpeg'|'png'|'webp'  $encoder
+     *
+     * @throws UploadRefused
+     */
+    private function encode(GdImage $image, string $encoder): string
+    {
         ob_start();
         $written = match ($encoder) {
             'jpeg' => imagejpeg($image, null, self::QUALITY),

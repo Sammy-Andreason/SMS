@@ -889,6 +889,51 @@ it('lets the public website\'s controllers read only through PublicSite', functi
     expect(ArchitectureRules::publicSiteReads(appFiles()))->toBe([]);
 });
 
+it('lets only Platform\Files\PublicImages name files.public_disk or the website disk', function (): void {
+    expect(ArchitectureRules::publicDiskNames(SourceFile::cached(['app', 'routes', 'database', 'bootstrap'])))->toBe([])
+        ->and((string) file_get_contents(SourceFile::root().'/'.ArchitectureRules::PUBLIC_IMAGES))->toContain("'files.public_disk'");
+
+    // Canary: every way of naming the disk is caught, the module key `website` alone is not.
+    $problems = ArchitectureRules::publicDiskNames([
+        SourceFile::snippet('app/Modules/Website/A.php', 'namespace App\Modules\Website; class A { function f() { return config("files.public_disk"); } }'),
+        SourceFile::snippet('app/Platform/Files/B.php', 'namespace App\Platform\Files; use Illuminate\Support\Facades\Storage; class B { function f() { Storage::disk(\'website\')->put("x", "y"); } }'),
+        SourceFile::snippet('app/Platform/Files/C.php', 'namespace App\Platform\Files; class C { function f($m) { return $m->disk("website"); } }'),
+        SourceFile::snippet('app/Modules/Website/D.php', 'namespace App\Modules\Website; class D { function f() { return [config("filesystems.disks.website.root"), public_path("website-media")]; } }'),
+        SourceFile::snippet('app/Modules/Website/Ok.php', 'namespace App\Modules\Website; class Ok { function f($files) { return [$files->putImage($x, "website"), config("files.disk"), "website.manage"]; } }'),
+        SourceFile::snippet(ArchitectureRules::PUBLIC_IMAGES, 'namespace App\Platform\Files; class PublicImages { function f() { return config("files.public_disk"); } }'),
+    ]);
+
+    expect($problems)->toBe([
+        'app/Modules/Website/A.php names the public photo disk (files.public_disk); only PublicImages may',
+        'app/Platform/Files/B.php:1 opens the website disk; only PublicImages may',
+        'app/Platform/Files/C.php:1 opens the website disk; only PublicImages may',
+        'app/Modules/Website/D.php names the public photo disk (filesystems.disks.website.root); only PublicImages may',
+        'app/Modules/Website/D.php names the public photo disk (website-media); only PublicImages may',
+    ]);
+});
+
+it('keeps files.disk and files.public_disk different', function (): void {
+    // And FileStore never writes to the public disk: it cannot name it (the rule above), and it writes only to files.disk.
+    $private = config()->string('files.disk');
+    $public = config()->string('files.public_disk');
+
+    expect($public)->not->toBe($private)
+        ->and(config("filesystems.disks.{$public}"))->toBeArray()
+        ->and(config("filesystems.disks.{$public}.visibility"))->toBe('public')
+        ->and(config("filesystems.disks.{$private}.visibility"))->not->toBe('public');
+
+    // Two local disks never share a folder, nor sit one inside the other.
+    if (config("filesystems.disks.{$public}.driver") === 'local' && config("filesystems.disks.{$private}.driver") === 'local') {
+        $publicRoot = rtrim(config()->string("filesystems.disks.{$public}.root"), '/').'/';
+        $privateRoot = rtrim(config()->string("filesystems.disks.{$private}.root"), '/').'/';
+        expect(str_starts_with($publicRoot, $privateRoot) || str_starts_with($privateRoot, $publicRoot))->toBeFalse();
+    }
+
+    $fileStore = (string) file_get_contents(SourceFile::root().'/app/Platform/Files/FileStore.php');
+    expect($fileStore)->toContain("config()->string('files.disk')")
+        ->and($fileStore)->not->toContain('PublicImages');
+});
+
 it('keeps Platform from importing anything in Modules', function (): void {
     expect(ArchitectureRules::platformImportsModules(SourceFile::cached(['app/Platform'])))->toBe([]);
 });

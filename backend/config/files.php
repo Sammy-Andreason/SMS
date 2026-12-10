@@ -9,6 +9,12 @@ return [
     // leaves older files readable.
     'disk' => env('FILES_DISK', 'files'),
 
+    // The website photos' public disk (ARCHITECTURE 8.1, the owner's ruling of 2026-12-10): resized copies of the photos
+    // a published website item shows, at permanent, cacheable addresses, written only by Platform\Files\PublicImages.
+    // The `website` disk (config/filesystems.php) is a local disk linked at public/website-media in development and
+    // tests; production sets WEBSITE_DISK to a public bucket. Never the same disk as `disk`.
+    'public_disk' => env('WEBSITE_DISK', 'website'),
+
     // The largest upload accepted, in bytes. At most Livewire's own temporary-upload limit (12 MB), which refuses
     // anything bigger before it reaches FileStore.
     'max_upload_bytes' => (int) env('FILES_MAX_UPLOAD_BYTES', 10 * 1024 * 1024),

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Website\Site;
 
+use App\Modules\Website\Models\WebsitePhoto;
+use App\Modules\Website\Photos\PhotoUrls;
 use Illuminate\Support\Facades\Route;
 
 /**
@@ -44,6 +46,20 @@ final readonly class SiteUrls
     public function absolute(string $name, array $parameters = []): string
     {
         return $this->url($name, $parameters, true);
+    }
+
+    /**
+     * The address of $photo at $width (one of PublicImages::WIDTHS) for this page: its public copy on the site (null
+     * until written, and for no photo: the slot is left out), a signed link to its private original in the preview.
+     */
+    public function photo(?WebsitePhoto $photo, int $width): ?string
+    {
+        if ($photo === null) {
+            return null;
+        }
+        $urls = app(PhotoUrls::class);
+
+        return $this->site->preview ? $urls->preview($photo) : $urls->public($photo, $width);
     }
 
     /** @param  array<string, mixed>  $parameters */

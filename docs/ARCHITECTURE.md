@@ -301,6 +301,8 @@ Three classes of table; each table's class is stated in its migration docblock.
 
 **No delete button for anything (owner decision O12, 2026-11-13).** No screen deletes a row. A record made by mistake is **voided**: a `void` status that keeps the row, hides it from lists and pickers, and is audited. Sections and enrolments get `void` in Stage 1; later modules follow the same rule.
 
+Exception, the school website (controller's ruling, 2026-12-10, pending the owner's confirmation; plan note N6): the website's own content (posts, events, albums, photos, people, page list items) is Config class and its screens may delete it, each delete confirmed and audited as `.deleted`. Website messages are never deleted. Stored original files are never deleted. Nothing else gains a delete.
+
 `SoftDeletes` is banned because it makes every unique index and every raw query subtly wrong (deleted rows still collide, and reports must remember `deleted_at is null`). An explicit `archived_at` that does not hide rows from queries is safer: forgetting it shows an archived item in a list, which is visible and harmless.
 
 ### 3.5 Audit log
@@ -772,6 +774,7 @@ Check: a table-driven test of the conflict rule (clock skew, ties, replays, late
 - **No polymorphic attachment table.** Owners reference files with real columns or their own join table (`fee_payment_claims.screenshot_file_id`, `assignment_submission_files`). A polymorphic `attachable_type/attachable_id` cannot have a composite FK, so it is the one place a cross-school pointer could exist unnoticed.
 - Uploads go through the API (the phone compresses images first, PRD §7.5), with a size cap and MIME sniffing. Thumbnails by queued job. Move to direct-to-storage signed uploads if assignment photos strain the server.
 - Generated documents (receipts, payslips, report cards) are stored as files once issued, so a reprint is byte-identical even after templates change.
+- Website photos (owner's ruling, 2026-12-10). Photos a website editor uploads for the school's public site are also copied, resized, to a separate public disk (`files.public_disk`) at permanent, cacheable addresses `schools/{school_id}/website/{photo_id}/{width}.{ext}`. Only `Platform\Files\PublicImages` writes there, only re-encoded images of a website photo, and only while the item showing it is published; unpublishing or deleting the item removes the copies. In production the public disk is a public bucket (no local disk there, as for `files.disk`); development uses a local disk linked at `public/website-media`. The original stays private in `files` like every other file. Every other file stays private and is served as before.
 
 ### 8.2 Background jobs
 

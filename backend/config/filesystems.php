@@ -48,6 +48,16 @@ return [
             'report' => false,
         ],
 
+        // The website photos' public copies (config files.public_disk; only Platform\Files\PublicImages uses it), served
+        // as static files through the public/website-media link. Production uses a public bucket instead (WEBSITE_DISK).
+        'website' => [
+            'driver' => 'local',
+            'root' => storage_path('app/website'),
+            'visibility' => 'public',
+            'throw' => true,
+            'report' => false,
+        ],
+
         'public' => [
             'driver' => 'local',
             'root' => storage_path('app/public'),
@@ -85,6 +95,7 @@ return [
 
     'links' => [
         public_path('storage') => storage_path('app/public'),
+        public_path('website-media') => storage_path('app/website'),
     ],
 
 ];

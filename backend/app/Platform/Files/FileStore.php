@@ -69,6 +69,21 @@ final readonly class FileStore
     }
 
     /**
+     * Stores an uploaded photo: as putUpload(), but only a type ImageReencoder takes (JPEG, PNG or WebP, as sniffed
+     * from the bytes). Anything else, a PDF named photo.jpg among them, is refused (files.not_an_image) before any
+     * object or `files` row is written. Always re-encoded.
+     *
+     * @throws UploadRefused over files.max_upload_bytes, not a picture, or a picture that cannot be read
+     */
+    public function putImage(UploadedFile $file, string $module): StoredFile
+    {
+        $imageTypes = array_filter($this->uploadTypes, fn (mixed $extension, int|string $mime): bool => ImageReencoder::handles((string) $mime), ARRAY_FILTER_USE_BOTH);
+        [$bytes, $mime] = $this->checkedUpload($file, $imageTypes, 'files.not_an_image');
+
+        return $this->store($this->images->reencode($bytes, $mime), $module, $mime, $file->getClientOriginalName(), Auth::id(), $imageTypes);
+    }
+
+    /**
      * Stores an uploaded spreadsheet (a bank statement, Banking F2): CSV text or an .xlsx workbook, as sniffed from its
      * bytes (config files.sheets), stored byte for byte. Kept apart from putUpload() so a photo field never takes a
      * spreadsheet. Its reader is the caller's to choose (sheetType()); the bytes are never run, only read as data.
@@ -112,9 +127,10 @@ final readonly class FileStore
      * The upload's bytes and its type sniffed from them, which must be one of $types.
      *
      * @param  array<array-key, mixed>  $types
+     * @param  string  $refusal  the refusal of a type not in $types
      * @return array{string, string}
      */
-    private function checkedUpload(UploadedFile $file, array $types): array
+    private function checkedUpload(UploadedFile $file, array $types, string $refusal = 'files.type_not_allowed'): array
     {
         // The bytes decide, not the size the upload reports: one byte past the limit is enough to refuse it.
         $max = max(0, config()->integer('files.max_upload_bytes'));
@@ -128,7 +144,7 @@ final readonly class FileStore
 
         $mime = $bytes === '' ? null : (new finfo(FILEINFO_MIME_TYPE))->buffer($bytes);
         if (! is_string($mime) || ! isset($types[$mime])) {
-            throw new UploadRefused('files.type_not_allowed');
+            throw new UploadRefused($refusal);
         }
 
         return [$bytes, $mime];

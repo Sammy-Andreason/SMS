@@ -4,12 +4,16 @@ declare(strict_types=1);
 
 namespace App\Modules\Website;
 
+use App\Modules\Website\Models\WebsiteAlbum;
+use App\Modules\Website\Models\WebsiteEvent;
+use App\Modules\Website\Models\WebsitePhoto;
 use App\Modules\Website\Site\SiteContext;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\PublicAddress;
 use App\Platform\Tenancy\PublicHosts;
 use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Contracts\Foundation\Application;
+use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Foundation\Exceptions\Handler;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Blade;
@@ -48,6 +52,13 @@ class WebsiteServiceProvider extends ServiceProvider
         $this->loadViewsFrom(__DIR__.'/Resources/views', 'website');
         Blade::anonymousComponentPath(__DIR__.'/Resources/views/components', 'site');
         Livewire::addNamespace('website', classNamespace: 'App\\Modules\\Website\\Livewire');
+
+        // Stable audit subject names (merged into the map; never class names). Later tasks add theirs.
+        Relation::morphMap([
+            'website.album' => WebsiteAlbum::class,
+            'website.event' => WebsiteEvent::class,
+            'website.photo' => WebsitePhoto::class,
+        ]);
 
         $this->callAfterResolving(ExceptionHandler::class, function (ExceptionHandler $handler): void {
             if ($handler instanceof Handler) {

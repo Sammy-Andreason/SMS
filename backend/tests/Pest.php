@@ -68,6 +68,8 @@ pest()->beforeEach(function (): void {
     Transactions::useTestBaseline(DB::transactionLevel());
     // Stored files (Platform\Files) go to a fresh fake of their disk in every test, never to the real one.
     Storage::fake(config()->string('files.disk'));
+    // And the website photos' public copies (Platform\Files\PublicImages) to a fresh fake of the public disk.
+    Storage::fake(config()->string('files.public_disk'));
 })->in('Platform', 'Modules', 'Feature', 'Unit', 'GuardRails');
 
 // Canary fixtures (routes, modules) are switched on per test by Tests\Support\Fixtures::enable().

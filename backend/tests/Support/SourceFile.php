@@ -438,6 +438,30 @@ final class SourceFile
     }
 
     /**
+     * Calls of a method or static method named $method (`Storage::disk('x')`, `$manager->disk('x')`) whose first
+     * argument is a string literal, with that string.
+     *
+     * @return list<array{argument: string, line: int}>
+     */
+    public function callsWithStringArgument(string $method): array
+    {
+        $calls = [];
+
+        foreach ($this->find(Node\Expr\CallLike::class) as $call) {
+            if (! ($call instanceof MethodCall || $call instanceof NullsafeMethodCall || $call instanceof StaticCall)
+                || ! $call->name instanceof Identifier || strtolower($call->name->toString()) !== strtolower($method)) {
+                continue;
+            }
+            $first = $call->args[0] ?? null;
+            if ($first instanceof Node\Arg && $first->value instanceof String_) {
+                $calls[] = ['argument' => $first->value->value, 'line' => $call->getStartLine()];
+            }
+        }
+
+        return $calls;
+    }
+
+    /**
      * Every numeric literal (an int in any base, with or without `_`, or a float) whose value is not in $allowed, and
      * every numeric string (`'0.05'`, `'12'`: rates are decimal strings) that is not one of them written as a string,
      * with its line. A negative number is a unary minus on its literal, so `-1` is the literal 1.

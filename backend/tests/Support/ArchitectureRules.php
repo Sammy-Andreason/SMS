@@ -1053,6 +1053,43 @@ final class ArchitectureRules
         return str_contains($file->path, '/Database/Migrations/') || str_starts_with($file->path, 'database/migrations/');
     }
 
+    /** The one class that may write to, read from or name the website photos' public disk (ARCHITECTURE 8.1). */
+    public const string PUBLIC_IMAGES = 'app/Platform/Files/PublicImages.php';
+
+    /**
+     * The public photo area (ARCHITECTURE 8.1, website photos) is reached only through Platform\Files\PublicImages:
+     * no other file names `files.public_disk`, its env value, the `website` disk's config or its `website-media`
+     * link, or asks the storage for the `website` disk by name (`Storage::disk('website')`). So nothing but a
+     * re-encoded copy of a website photo can be written there. config/ (which defines the disk) is not scanned.
+     *
+     * @param  list<SourceFile>  $files  every file under app/, routes/, database/ and bootstrap/
+     * @return list<string>
+     */
+    public static function publicDiskNames(array $files): array
+    {
+        $problems = [];
+
+        foreach ($files as $file) {
+            if ($file->path === self::PUBLIC_IMAGES) {
+                continue;
+            }
+
+            foreach ($file->strings() as $string) {
+                if (preg_match('/public_disk|WEBSITE_DISK|website-media|filesystems\.disks\.website\b/', $string) === 1) {
+                    $problems[] = "{$file->path} names the public photo disk ({$string}); only PublicImages may";
+                }
+            }
+
+            foreach ($file->callsWithStringArgument('disk') as $call) {
+                if (strtolower(trim($call['argument'])) === 'website') {
+                    $problems[] = "{$file->path}:{$call['line']} opens the website disk; only PublicImages may";
+                }
+            }
+        }
+
+        return array_values(array_unique($problems));
+    }
+
     /**
      * The SMS gateway (anything in App\Platform\Identity\Sms: the SmsSender and its drivers) is reached only by
      * Platform\Notifications, which meters every school SMS, and Platform\Identity, which sends login codes, metered
