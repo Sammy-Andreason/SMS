@@ -121,7 +121,7 @@ it('creates a school whose first admin is a staff row and can sign in by OTP', f
     $admin = inSchool($school, fn (): Staff => Staff::query()->sole());
     expect($admin->name)->toBe('Sonam Choden')
         ->and($admin->email)->toBe('sonam.admin@example.com')
-        ->and(inSchool($school, fn (): array => StaffRole::query()->get()->map(fn (StaffRole $role): string => $role->role->value)->all()))->toBe(['school_admin']);
+        ->and(inSchool($school, fn (): array => StaffRole::query()->get()->map(fn (StaffRole $role): string => $role->role->value ?? 'custom')->all()))->toBe(['school_admin']);
 
     $event = PlatformAuditEvent::query()->where('action', 'owner.school.created')->sole();
     expect($event->school_id_ref)->toBe($school->id)

@@ -7,12 +7,21 @@ use App\Modules\People\Actions\RestoreStaff;
 use App\Modules\People\Actions\SaveStaff;
 use App\Modules\People\Models\Staff;
 use App\Modules\People\Models\StaffRole;
+use App\Modules\People\Owner\CreateFirstAdmin;
+use App\Platform\Authorization\AccessContext;
+use App\Platform\Authorization\Models\SchoolRole;
+use App\Platform\Authorization\Models\SchoolRolePermission;
+use App\Platform\Authorization\PermissionRegistry;
 use App\Platform\Authorization\Role;
 use App\Platform\Authorization\SchoolAccess;
+use App\Platform\Authorization\SchoolRoles;
 use App\Platform\Database\Transactions;
 use App\Platform\Http\FieldError;
 use App\Platform\Identity\IdentityBinder;
 use App\Platform\Identity\LoginCodeService;
+use App\Platform\Modules\ModuleList;
+use App\Platform\Modules\ModuleManifest;
+use App\Platform\Modules\ModuleRegistry;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
 use Illuminate\Database\Events\QueryExecuted;
@@ -22,6 +31,7 @@ use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
 use Tests\Support\ActsInSchool;
+use Tests\Support\Fixtures;
 
 /**
  * @param  array<string, mixed>  $data
@@ -35,7 +45,7 @@ function saveStaff(School $school, array $data, ?Staff $staff = null): Staff
 function staffRoles(School $school, Staff $staff): array
 {
     return inSchool($school, fn (): array => array_values(StaffRole::query()->where('staff_id', $staff->id)->orderBy('role')->get()
-        ->map(fn (StaffRole $row): string => $row->role->value)->all()));
+        ->map(fn (StaffRole $row): string => $row->role->value ?? 'custom')->all()));
 }
 
 function fieldErrorOf(callable $callback): ?FieldError
@@ -398,4 +408,283 @@ it('restores an archived staff member: the date is cleared, the login is bound a
     // Restoring a staff member who is not archived changes nothing and writes no event.
     inSchool($a, fn () => app(RestoreStaff::class)->handle($restored, 'Again'));
     expect(inSchool($a, fn (): array => dbStrings('select action from audit_events where subject_id = ? and action = ?', [$staff->id, 'people.staff.restored'])))->toHaveCount(1);
+});
+
+// --- Roles are the school's own (school roles plan, Task 3) ---
+
+/**
+ * A custom role of $school holding exactly $keys.
+ *
+ * @param  list<string>  $keys
+ */
+function customRole(School $school, array $keys, string $name = 'Custom'): SchoolRole
+{
+    return inSchool($school, function () use ($keys, $name): SchoolRole {
+        $role = SchoolRole::factory()->create(['name' => $name.' '.Str::random(6)]);
+        foreach ($keys as $key) {
+            SchoolRolePermission::factory()->create(['role_id' => $role->id, 'permission' => $key]);
+        }
+
+        return $role;
+    });
+}
+
+function builtInRole(School $school, Role $role): SchoolRole
+{
+    return inSchool($school, fn (): SchoolRole => app(SchoolRoles::class)->builtIn($role));
+}
+
+/** @return list<array{role_id: string, role: string|null}> the staff member's rows, by role_id */
+function staffRoleRows(School $school, Staff $staff): array
+{
+    return inSchool($school, fn (): array => array_values(StaffRole::query()->where('staff_id', $staff->id)->orderBy('role_id')->get()
+        ->map(fn (StaffRole $row): array => ['role_id' => $row->role_id, 'role' => $row->role?->value])->all()));
+}
+
+/**
+ * Binds, as the staff form's request would, the access of a principal who may also manage staff, and not roles: one
+ * built-in role plus people.staff.manage (a custom role cannot be bound before the access reads the school's roles).
+ */
+function bindStaffManager(): AccessContext
+{
+    $grants = ModuleManifest::fromArray([...Fixtures::THINGS_MANIFEST, 'roleGrants' => ['principal' => ['people.staff.manage']]]);
+
+    return bindAccess(new AccessContext('actor', [Role::Principal], null, [], null, new PermissionRegistry(new ModuleList([...ModuleRegistry::all(), $grants]))));
+}
+
+function bindAccess(AccessContext $access): AccessContext
+{
+    app()->instance(AccessContext::class, $access);
+
+    return $access;
+}
+
+function unbindAccess(): void
+{
+    app()->forgetInstance(AccessContext::class);
+}
+
+function archiveIn(School $school, Staff $staff): Staff
+{
+    return inSchool($school, fn (): Staff => app(ArchiveStaff::class)->handle($staff));
+}
+
+function restoreIn(School $school, Staff $staff): Staff
+{
+    return inSchool($school, fn (): Staff => app(RestoreStaff::class)->handle($staff));
+}
+
+it('saves roles given as school role ids, built-in roles or built-in keys, all to the same rows', function (): void {
+    [$a] = twoSchools();
+    $facilitator = builtInRole($a, Role::Facilitator);
+    $librarian = builtInRole($a, Role::Librarian);
+    $principal = builtInRole($a, Role::Principal);
+
+    $staff = saveStaff($a, ['name' => 'Dorji', 'roles' => [$facilitator->id, Role::Librarian, 'principal', 'facilitator', Role::Facilitator]]);
+    $rows = staffRoleRows($a, $staff);
+    $ids = inSchool($a, fn (): array => StaffRole::query()->where('staff_id', $staff->id)->orderBy('role_id')->pluck('id')->all());
+
+    expect(array_column($rows, 'role_id'))->toEqualCanonicalizing([$facilitator->id, $librarian->id, $principal->id])
+        ->and($rows)->toHaveCount(3);
+
+    // The same three, each named another way: nothing is deleted or added.
+    saveStaff($a, ['name' => 'Dorji', 'roles' => [Role::Facilitator, $librarian->id, 'principal']], $staff);
+    expect(inSchool($a, fn (): array => StaffRole::query()->where('staff_id', $staff->id)->orderBy('role_id')->pluck('id')->all()))->toBe($ids);
+});
+
+it('gives a staff member a custom role of their own school', function (): void {
+    [$a] = twoSchools();
+    $custom = customRole($a, ['people.student.view'], 'Website editor');
+
+    $staff = saveStaff($a, ['name' => 'Tshering', 'roles' => [$custom->id]]);
+
+    expect(staffRoleRows($a, $staff))->toBe([['role_id' => $custom->id, 'role' => null]]);
+});
+
+it('refuses a role id of another school as role_invalid and writes nothing', function (): void {
+    [$a, $b] = twoSchools();
+    $theirs = [builtInRole($b, Role::SchoolAdmin)->id, customRole($b, ['people.student.view'])->id];
+
+    foreach ($theirs as $id) {
+        expect(refusedWith(fn () => saveStaff($a, ['name' => 'Sneaky', 'roles' => [$id]])))->toBe('roles|people.staff.role_invalid');
+    }
+    // Not a role at all: a stray id, or text that is neither a key nor an id.
+    expect(refusedWith(fn () => saveStaff($a, ['name' => 'Sneaky', 'roles' => [(string) Str::uuid7()]])))->toBe('roles|people.staff.role_invalid')
+        ->and(refusedWith(fn () => saveStaff($a, ['name' => 'Sneaky', 'roles' => ['not-a-role']])))->toBe('roles|people.staff.role_invalid')
+        ->and(refusedWith(fn () => saveStaff($a, ['name' => 'Sneaky', 'roles' => [42]])))->toBe('roles|people.staff.role_invalid');
+
+    expect(inSchool($a, fn (): int => Staff::query()->count()))->toBe(0)
+        ->and(inSchool($a, fn (): int => StaffRole::query()->count()))->toBe(0);
+});
+
+it('keeps the legacy role column in step: the built-in key for a built-in role, null for a custom one', function (): void {
+    [$a] = twoSchools();
+    $custom = customRole($a, ['people.student.view']);
+    $staff = saveStaff($a, ['name' => 'Kinley', 'roles' => []]);
+
+    // Whatever role a caller writes, the row's role follows its role_id.
+    $rows = inSchool($a, fn (): array => [
+        StaffRole::factory()->forRole($custom)->create(['staff_id' => $staff->id, 'role' => Role::Accountant])->role,
+        StaffRole::factory()->create(['staff_id' => $staff->id, 'role_id' => app(SchoolRoles::class)->builtIn(Role::Librarian)->id, 'role' => Role::SchoolAdmin])->role,
+        StaffRole::factory()->create(['staff_id' => $staff->id, 'role' => Role::Accountant])->role,
+    ]);
+
+    expect($rows)->toBe([null, Role::Librarian, Role::Accountant])
+        ->and(inSchool($a, fn (): array => dbRows('select role from staff_roles where staff_id = ? order by role nulls first', [$staff->id])))
+        ->toBe([['role' => null], ['role' => 'accountant'], ['role' => 'librarian']]);
+});
+
+it('still refuses removing the school admin role from the last active admin, also when it was renamed', function (): void {
+    [$a] = twoSchools();
+    $admin = builtInRole($a, Role::SchoolAdmin);
+    inSchool($a, fn () => $admin->fill(['name' => 'Head of school'])->save());
+    $first = saveStaff($a, ['name' => 'Admin One', 'roles' => [$admin->id]]);
+
+    expect(refusedWith(fn () => saveStaff($a, ['name' => 'Admin One', 'roles' => ['facilitator']], $first)))->toBe('roles|people.staff.last_admin')
+        ->and(refusedWith(fn () => archiveIn($a, $first)))->toBe('roles|people.staff.last_admin')
+        ->and(staffRoleRows($a, $first))->toBe([['role_id' => $admin->id, 'role' => 'school_admin']]);
+
+    // A second admin, given by key: now the first may go.
+    saveStaff($a, ['name' => 'Admin Two', 'roles' => ['school_admin']]);
+    saveStaff($a, ['name' => 'Admin One', 'roles' => ['facilitator']], $first);
+    expect(staffRoleRows($a, $first)[0]['role'])->toBe('facilitator');
+});
+
+it('lets the first admin of a new school hold the built-in school admin role', function (): void {
+    $school = School::factory()->create();
+
+    inSchool($school, fn () => app(CreateFirstAdmin::class)->create('First Admin', 'first@example.com', null));
+
+    $staff = inSchool($school, fn (): Staff => Staff::query()->sole());
+    expect(staffRoleRows($school, $staff))->toBe([['role_id' => builtInRole($school, Role::SchoolAdmin)->id, 'role' => 'school_admin']]);
+});
+
+it('refuses a staff manager without roles.manage giving the school admin role, to themselves or anyone, and writes nothing', function (): void {
+    [$a] = twoSchools();
+    $me = saveStaff($a, ['name' => 'Me', 'roles' => ['principal']]);
+    saveStaff($a, ['name' => 'The Admin', 'roles' => ['school_admin']]);
+    $admin = builtInRole($a, Role::SchoolAdmin);
+    bindStaffManager();
+    $before = inSchool($a, fn (): array => [Staff::query()->count(), StaffRole::query()->count()]);
+
+    expect(refusedWith(fn () => saveStaff($a, ['name' => 'Me', 'roles' => ['principal', 'school_admin']], $me)))->toBe('roles|people.staff.role_beyond_own')
+        ->and(refusedWith(fn () => saveStaff($a, ['name' => 'Me', 'roles' => [$admin->id]], $me)))->toBe('roles|people.staff.role_beyond_own')
+        ->and(refusedWith(fn () => saveStaff($a, ['name' => 'Friend', 'roles' => [Role::SchoolAdmin]])))->toBe('roles|people.staff.role_beyond_own')
+        ->and(inSchool($a, fn (): array => [Staff::query()->count(), StaffRole::query()->count()]))->toBe($before)
+        ->and(staffRoleRows($a, $me)[0]['role'])->toBe('principal');
+});
+
+it('refuses giving a role that grants a permission the acting person lacks; allows one within their own permissions', function (): void {
+    [$a] = twoSchools();
+    $within = customRole($a, ['people.student.view', 'people.staff.manage']);  // the principal holds both, here
+    $beyond = customRole($a, ['people.student.view', 'ledger.journal.post']);  // the principal may not post journals
+    $holder = saveStaff($a, ['name' => 'Holder', 'roles' => [$beyond->id]]);    // no access bound: given freely
+    bindStaffManager();
+
+    // Giving the stronger role is refused; so is taking it away from someone who holds it.
+    expect(refusedWith(fn () => saveStaff($a, ['name' => 'New', 'roles' => [$beyond->id]])))->toBe('roles|people.staff.role_beyond_own')
+        ->and(refusedWith(fn () => saveStaff($a, ['name' => 'Holder', 'roles' => [$within->id]], $holder)))->toBe('roles|people.staff.role_beyond_own')
+        // A built-in role beyond theirs too (the accountant may post journals).
+        ->and(refusedWith(fn () => saveStaff($a, ['name' => 'New', 'roles' => ['accountant']])))->toBe('roles|people.staff.role_beyond_own')
+        ->and(staffRoleRows($a, $holder))->toBe([['role_id' => $beyond->id, 'role' => null]]);
+
+    // The role within theirs is given; the stronger one the holder keeps may be sent back unchanged with it.
+    $new = saveStaff($a, ['name' => 'New', 'roles' => [$within->id, 'librarian']]);
+    saveStaff($a, ['name' => 'Holder renamed', 'roles' => [$beyond->id, $within->id]], $holder);
+
+    expect(array_column(staffRoleRows($a, $new), 'role_id'))->toEqualCanonicalizing([$within->id, builtInRole($a, Role::Librarian)->id])
+        ->and(array_column(staffRoleRows($a, $holder), 'role_id'))->toEqualCanonicalizing([$beyond->id, $within->id]);
+});
+
+it('refuses a staff manager without roles.manage changing the email or phone of a school admin, and binds nobody', function (): void {
+    [$a] = twoSchools();
+    $admin = saveStaff($a, ['name' => 'The Admin', 'email' => 'admin@example.com', 'phone' => '17000001', 'roles' => ['school_admin']]);
+    // The staff manager has proved their own email and phone.
+    $mine = app(IdentityBinder::class)->onVerified(identifierOf('mine@example.com'));
+    app(IdentityBinder::class)->onVerified(identifierOf('17999999'));
+    bindStaffManager();
+
+    $asked = ['name' => 'The Admin', 'roles' => ['school_admin']];
+    expect(refusedWith(fn () => saveStaff($a, [...$asked, 'email' => 'mine@example.com'], $admin)))->toBe('roles|people.staff.role_beyond_own')
+        ->and(refusedWith(fn () => saveStaff($a, [...$asked, 'phone' => '17999999'], $admin)))->toBe('roles|people.staff.role_beyond_own')
+        // Also while asking to drop the admin role in the same save.
+        ->and(refusedWith(fn () => saveStaff($a, ['name' => 'The Admin', 'email' => 'mine@example.com', 'roles' => []], $admin)))->toBe('roles|people.staff.role_beyond_own');
+
+    $stored = inSchool($a, fn (): ?Staff => Staff::query()->find($admin->id));
+    expect([$stored?->email, $stored?->phone])->toBe(['admin@example.com', '+97517000001'])
+        ->and(collect(bindingsIn($a))->where('user_id', $mine->id)->all())->toBe([]);
+
+    // The form re-sends the contact unchanged: that is no change, and the name may still be edited.
+    saveStaff($a, [...$asked, 'name' => 'The Admin Renamed', 'email' => ' Admin@example.com', 'phone' => '17 00 00 01'], $admin);
+    expect(inSchool($a, fn (): ?string => Staff::query()->find($admin->id)?->name))->toBe('The Admin Renamed');
+});
+
+it('allows the same change on a staff member whose roles are within the actor\'s own', function (): void {
+    [$a] = twoSchools();
+    $librarian = saveStaff($a, ['name' => 'Librarian', 'email' => 'lib@example.com', 'roles' => ['librarian']]);
+    $user = app(IdentityBinder::class)->onVerified(identifierOf('lib.new@example.com'));
+    bindStaffManager();
+
+    saveStaff($a, ['name' => 'Librarian', 'email' => 'lib.new@example.com', 'phone' => '17123123', 'roles' => ['librarian']], $librarian);
+
+    expect(inSchool($a, fn (): ?string => Staff::query()->find($librarian->id)?->email))->toBe('lib.new@example.com')
+        ->and(bindingsIn($a))->toBe([['user_id' => $user->id, 'kind' => 'staff', 'subject_id' => $librarian->id, 'matched_on' => 'email']]);
+});
+
+it('refuses the same person archiving or restoring a school admin', function (): void {
+    [$a] = twoSchools();
+    $first = saveStaff($a, ['name' => 'Admin One', 'roles' => ['school_admin']]);
+    $second = saveStaff($a, ['name' => 'Admin Two', 'roles' => ['school_admin']]);
+    $librarian = saveStaff($a, ['name' => 'Librarian', 'roles' => ['librarian']]);
+    archiveIn($a, $second); // by the school admin's own hand (no access bound here)
+    bindStaffManager();
+
+    expect(refusedWith(fn () => archiveIn($a, $first)))->toBe('roles|people.staff.beyond_own')
+        ->and(refusedWith(fn () => restoreIn($a, $second)))->toBe('roles|people.staff.beyond_own')
+        ->and(inSchool($a, fn (): array => [Staff::query()->find($first->id)?->archived_at, Staff::query()->find($second->id)?->archived_at !== null]))
+        ->toBe([null, true]);
+
+    // Someone within their own: both work.
+    expect(archiveIn($a, $librarian)->archived_at)->not->toBeNull()
+        ->and(restoreIn($a, $librarian)->archived_at)->toBeNull();
+});
+
+it('lets a roles manager give any role, change any contact and archive or restore anyone', function (): void {
+    [$a] = twoSchools();
+    $first = saveStaff($a, ['name' => 'Admin One', 'email' => 'one@example.com', 'roles' => ['school_admin']]);
+    $beyond = customRole($a, ['ledger.journal.post', 'settings.modules.manage']);
+    bindAccess(new AccessContext('actor', [Role::SchoolAdmin], null, [], null, app(PermissionRegistry::class)));
+
+    $second = saveStaff($a, ['name' => 'Admin Two', 'roles' => ['school_admin', $beyond->id]]);
+    saveStaff($a, ['name' => 'Admin One', 'email' => 'one.new@example.com', 'roles' => ['school_admin']], $first);
+    archiveIn($a, $second);
+    restoreIn($a, $second);
+
+    expect(inSchool($a, fn (): ?string => Staff::query()->find($first->id)?->email))->toBe('one.new@example.com')
+        ->and(inSchool($a, fn (): mixed => Staff::query()->find($second->id)?->archived_at))->toBeNull()
+        ->and(staffRoleRows($a, $second))->toHaveCount(2);
+});
+
+it('lets support still give the school admin role', function (): void {
+    [$a] = twoSchools();
+    $admin = saveStaff($a, ['name' => 'The Admin', 'email' => 'admin@example.com', 'roles' => ['school_admin']]);
+    bindAccess(AccessContext::support('owner', app(PermissionRegistry::class)));
+
+    $staff = saveStaff($a, ['name' => 'New Admin', 'roles' => ['school_admin']]);
+    saveStaff($a, ['name' => 'The Admin', 'email' => 'admin.new@example.com', 'roles' => ['school_admin']], $admin);
+
+    expect(staffRoleRows($a, $staff)[0]['role'])->toBe('school_admin')
+        ->and(inSchool($a, fn (): ?string => Staff::query()->find($admin->id)?->email))->toBe('admin.new@example.com');
+});
+
+it('with no access bound, any role may be given (first admin, seeders)', function (): void {
+    [$a] = twoSchools();
+    unbindAccess();
+    $beyond = customRole($a, ['ledger.journal.post', 'settings.modules.manage']);
+
+    $staff = saveStaff($a, ['name' => 'Seeded', 'email' => 'seeded@example.com', 'roles' => ['school_admin', 'accountant', $beyond->id]]);
+    saveStaff($a, ['name' => 'Seeded', 'email' => 'seeded.new@example.com', 'roles' => ['school_admin']], $staff);
+
+    expect(staffRoleRows($a, $staff))->toBe([['role_id' => builtInRole($a, Role::SchoolAdmin)->id, 'role' => 'school_admin']])
+        ->and(inSchool($a, fn (): ?string => Staff::query()->find($staff->id)?->email))->toBe('seeded.new@example.com');
 });

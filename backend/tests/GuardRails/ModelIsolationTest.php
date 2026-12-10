@@ -7,6 +7,7 @@ use App\Modules\People\Models\Staff;
 use App\Modules\People\Models\StaffRole;
 use App\Modules\People\Models\Student;
 use App\Platform\Audit\Models\AuditEvent;
+use App\Platform\Authorization\BuiltInRoles;
 use App\Platform\Database\Classified;
 use App\Platform\Database\GlobalTables;
 use App\Platform\Database\SchemaInspector;
@@ -77,6 +78,7 @@ function eloquentHidesFromOtherSchool(string $class): bool
 {
     [$a, $b] = isolationSchools();
     ActsInSchool::as($a);
+    seedRolesFor($class);
     factoryOf($class)->create();
     $seenByA = $class::query()->count();
     ActsInSchool::as($b);
@@ -91,7 +93,10 @@ function eloquentHidesFromOtherSchool(string $class): bool
  */
 function rawSqlHidesFromOtherSchool(string $class): bool
 {
-    return tableHidesFromOtherSchool((new $class)->getTable(), fn () => factoryOf($class)->create());
+    return tableHidesFromOtherSchool((new $class)->getTable(), function () use ($class): void {
+        seedRolesFor($class);
+        factoryOf($class)->create();
+    });
 }
 
 /**
@@ -102,10 +107,24 @@ function rawSqlHidesFromOtherSchool(string $class): bool
 function rejectsForeignSchoolInsert(string $class): bool
 {
     return tableRejectsForeignSchoolInsert((new $class)->getTable(), function (School $b) use ($class): array {
+        seedRolesFor($class);
         $made = factoryOf($class)->make(['school_id' => $b->id]);
 
         return $made instanceof Model ? $made->getAttributes() : [];
     });
+}
+
+/**
+ * A staff role points at one of the school's roles, which a school made quietly does not have: give the current
+ * school its built-in roles first (rows of another table, so the count of $class is unchanged).
+ *
+ * @param  class-string<Model>  $class
+ */
+function seedRolesFor(string $class): void
+{
+    if ($class === StaffRole::class) {
+        app(BuiltInRoles::class)->seed();
+    }
 }
 
 /**

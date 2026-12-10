@@ -22,7 +22,7 @@ afterEach(function (): void {
 /** @return list<string> the staff member's roles, sorted */
 function staffScreenRoles(Staff $staff): array
 {
-    $roles = array_values(StaffRole::query()->where('staff_id', $staff->id)->get()->map(fn (StaffRole $row): string => $row->role->value)->all());
+    $roles = array_values(StaffRole::query()->where('staff_id', $staff->id)->get()->map(fn (StaffRole $row): string => $row->role->value ?? 'custom')->all());
     sort($roles);
 
     return $roles;

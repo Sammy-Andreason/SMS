@@ -48,6 +48,8 @@
     "people.staff.staff_no_taken": "Another staff member already has this staff number.",
     "people.staff.joined_on_invalid": "Enter the joining date as a valid date.",
     "people.staff.role_invalid": "Choose roles from the staff roles list.",
+    "people.staff.role_beyond_own": "Ask a school admin to do this: it involves a role that can do more than yours.",
+    "people.staff.beyond_own": "Ask a school admin to archive or restore this person: their role can do more than yours.",
     "people.student.first_name_required": "Enter the student's first name.",
     "people.student.last_name_required": "Enter the student's last name.",
     "people.student.admission_no_required": "Enter the admission number.",

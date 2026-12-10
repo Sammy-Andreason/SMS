@@ -20,7 +20,9 @@ final class StaffRoles implements StaffRoleSource
             return [];
         }
 
-        $held = StaffRole::query()->where('staff_id', $staffId)->get()->map(fn (StaffRole $row): Role => $row->role)->all();
+        // The built-in role of each held row (the role column, kept in step with role_id); custom rows are skipped
+        // until the access reads the school's roles.
+        $held = StaffRole::query()->where('staff_id', $staffId)->whereNotNull('role')->get()->map(fn (StaffRole $row): ?Role => $row->role)->all();
 
         return array_values(array_filter(Role::staff(), fn (Role $role): bool => in_array($role, $held, true)));
     }
