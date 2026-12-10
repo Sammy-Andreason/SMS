@@ -36,7 +36,7 @@ it('maps every role exactly as Stage 1 specifies', function (): void {
     $admin = [
         'banking.report.view', 'fees.reminder.schedule', 'fees.report.view', 'fees.status.view', 'ledger.journal.view', 'ledger.report.view', 'payables.report.view', 'people.enrolment.promote', 'people.staff.manage', 'people.staff.view', 'people.student.health.view',
         'people.student.import', 'people.student.manage', 'people.student.partnership.view', 'people.student.readmit', 'people.student.view', 'platform.files.download', 'platform.support.manage',
-        'school.class.manage', 'school.section.edit_closed', 'school.structure.view', 'school.subject.manage',
+        'school.class.manage', 'school.roles.manage', 'school.section.edit_closed', 'school.structure.view', 'school.subject.manage',
         'school.year.manage', 'school.year.reopen', 'settings.modules.manage', 'settings.money.manage', 'settings.school.manage',
     ];
 
@@ -53,7 +53,7 @@ it('maps every role exactly as Stage 1 specifies', function (): void {
         // own (owner decisions O11, O14, O18). Health information and the partnership answers are not support's to
         // see (O21: the school admin and the principal). The settings are the school's own to set (§6.1, ruling R2).
         // Every staff role and support may follow a signed file link (platform.files.download).
-        'support' => array_values(array_diff($admin, ['platform.support.manage', 'people.student.readmit', 'school.year.reopen', 'school.section.edit_closed', 'people.student.health.view', 'people.student.partnership.view', 'settings.modules.manage', 'settings.money.manage', 'settings.school.manage', 'fees.reminder.schedule'])),
+        'support' => array_values(array_diff($admin, ['platform.support.manage', 'people.student.readmit', 'school.year.reopen', 'school.section.edit_closed', 'people.student.health.view', 'people.student.partnership.view', 'settings.modules.manage', 'settings.money.manage', 'settings.school.manage', 'fees.reminder.schedule', 'school.roles.manage'])),
     ]);
 
     expect(array_keys(registry()->permissions()))->toEqualCanonicalizing([
@@ -63,6 +63,7 @@ it('maps every role exactly as Stage 1 specifies', function (): void {
         'school.year.reopen', 'people.student.readmit', 'school.section.edit_closed', 'people.student.health.view',
         'people.student.partnership.view', 'app.children.view', 'app.sections.view', 'app.student.self',
         'settings.modules.manage', 'settings.money.manage', 'settings.school.manage', 'platform.files.download', 'approvals.view',
+        'school.roles.manage',
         'ledger.setup.manage', 'ledger.journal.view', 'ledger.report.view', 'ledger.journal.post', 'ledger.control.override',
         'ledger.period.close', 'ledger.period.reopen', 'ledger.budget.manage', 'ledger.budget.approve',
         'fees.setup.manage', 'fees.enrolment.manage', 'fees.status.view', 'fees.payment.record', 'fees.payment.void',

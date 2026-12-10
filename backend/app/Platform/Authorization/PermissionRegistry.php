@@ -40,6 +40,12 @@ final class PermissionRegistry
      */
     public const string APPROVALS_VIEW = 'approvals.view';
 
+    /**
+     * Creating the school's staff roles and choosing what each may do. The built-in school admin's alone, locked on
+     * there (ruling R4); support does not hold it.
+     */
+    public const string ROLES_MANAGE = 'school.roles.manage';
+
     /** Permissions the Platform itself owns: permission key => label translation key. */
     public const array PLATFORM_PERMISSIONS = [
         'platform.support.manage' => 'permission.platform.support.manage',
@@ -48,11 +54,12 @@ final class PermissionRegistry
         self::SETTINGS_SCHOOL => 'permission.'.self::SETTINGS_SCHOOL,
         self::FILES_DOWNLOAD => 'permission.'.self::FILES_DOWNLOAD,
         self::APPROVALS_VIEW => 'permission.'.self::APPROVALS_VIEW,
+        self::ROLES_MANAGE => 'permission.'.self::ROLES_MANAGE,
     ];
 
     /** @var array<string, list<string>> */
     public const array PLATFORM_GRANTS = [
-        'school_admin' => ['platform.support.manage', self::SETTINGS_MODULES, self::SETTINGS_MONEY, self::SETTINGS_SCHOOL, self::FILES_DOWNLOAD],
+        'school_admin' => ['platform.support.manage', self::SETTINGS_MODULES, self::SETTINGS_MONEY, self::SETTINGS_SCHOOL, self::FILES_DOWNLOAD, self::ROLES_MANAGE],
         'principal' => [self::SETTINGS_MONEY, self::FILES_DOWNLOAD, self::APPROVALS_VIEW],
         'accountant' => [self::FILES_DOWNLOAD],
         'facilitator' => [self::FILES_DOWNLOAD],

@@ -93,6 +93,7 @@
     "permission.people.enrolment.promote": "Promote students to the next year",
     "permission.platform.support.manage": "Grant and revoke platform support access",
     "permission.platform.files.download": "Download files through a link a screen gives",
+    "permission.school.roles.manage": "Create staff roles and choose what each one can do",
     "permission.app.children.view": "See my children in the app",
     "permission.app.sections.view": "See my sections in the app",
     "permission.app.student.self": "See my own record in the app",

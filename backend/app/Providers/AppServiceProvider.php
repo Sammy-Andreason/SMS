@@ -7,6 +7,8 @@ namespace App\Providers;
 use App\Platform\Approvals\ApprovalQueues;
 use App\Platform\Audit\AuditContext;
 use App\Platform\Authorization\Http\SetSchoolTenant;
+use App\Platform\Authorization\Models\SchoolRole;
+use App\Platform\Authorization\Models\SchoolRolePermission;
 use App\Platform\Authorization\PermissionRegistry;
 use App\Platform\Database\BlueprintMacros;
 use App\Platform\Database\DryRunDatabases;
@@ -110,6 +112,8 @@ class AppServiceProvider extends ServiceProvider
             'platform.school_setting' => SchoolSetting::class,
             'platform.school_module' => SchoolModule::class,
             'platform.report_run' => ReportRun::class,
+            'platform.school_role' => SchoolRole::class,
+            'platform.school_role_permission' => SchoolRolePermission::class,
         ]);
 
         AuditContext::listen();
