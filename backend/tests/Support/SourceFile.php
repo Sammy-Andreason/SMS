@@ -220,6 +220,45 @@ final class SourceFile
     }
 
     /**
+     * Calls of `$this->{$property}->{$method}(...)`, each argument as the fully qualified class constant it names
+     * (`App\X::NAME`), or null when it is anything else.
+     *
+     * @return list<array{line: int, constants: list<string|null>}>
+     */
+    public function propertyCallConstants(string $property, string $method): array
+    {
+        // Most files make no such call: skip them unparsed.
+        if (! str_contains($this->code, $property.'->'.$method.'(')) {
+            return [];
+        }
+
+        $calls = [];
+
+        foreach ($this->find(MethodCall::class) as $call) {
+            if (! $call instanceof MethodCall || ! $call->name instanceof Identifier || $call->name->toString() !== $method
+                || ! $call->var instanceof Node\Expr\PropertyFetch || ! $call->var->name instanceof Identifier
+                || $call->var->name->toString() !== $property || ! $call->var->var instanceof Node\Expr\Variable || $call->var->var->name !== 'this') {
+                continue;
+            }
+
+            $constants = [];
+            foreach ($call->args as $arg) {
+                $value = $arg instanceof Node\Arg ? $arg->value : null;
+                if ($value instanceof Node\Expr\ClassConstFetch && $value->class instanceof Name && $value->name instanceof Identifier) {
+                    $resolved = $value->class->getAttribute('resolvedName');
+                    $class = $resolved instanceof Name ? $resolved->toString() : $value->class->toString();
+                    $constants[] = ltrim($class, '\\').'::'.$value->name->toString();
+                } else {
+                    $constants[] = null;
+                }
+            }
+            $calls[] = ['line' => $call->getStartLine(), 'constants' => $constants];
+        }
+
+        return $calls;
+    }
+
+    /**
      * Instance method calls, with the receiver when it is itself a call (to spot `now()->toDateString()`).
      *
      * @return list<array{method: string, line: int, receiver: string|null}>

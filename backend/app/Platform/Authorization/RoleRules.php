@@ -1,0 +1,247 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Platform\Authorization;
+
+use App\Platform\Approvals\Contracts\ApprovalQueue;
+use App\Platform\Authorization\Models\SchoolRole;
+use App\Platform\Modules\ModuleList;
+use LogicException;
+
+/**
+ * What a school's staff role may be given, and what follows from a tick (plan P4, P6, P7): read from the modules'
+ * `roleRules` and Platform's own (PermissionRegistry::ADMIN_KEEPS, ADMIN_ONLY, EVERY_STAFF_ROLE, NOT_OFFERED). A
+ * singleton built from the ModuleList and the PermissionRegistry (AppServiceProvider), as the registry is.
+ *
+ * - Locked: the built-in school admin always keeps school.roles.manage and each module's `adminKeeps` (no lock-out).
+ * - Admin only: school.roles.manage is offered on the built-in school admin alone.
+ * - Every staff role: platform.files.download, never a tick.
+ * - Not offered: the parent and student apps' permissions.
+ * - Together: a set ticked as one, shown as its first permission, which speaks for the set (ruling R16).
+ * - Derived: never a tick, held exactly when one of its sources is: approvals.view from every registered approval
+ *   queue's permission, and each module's `derived`.
+ * - Money controls: [maker, approver] pairs one person should not hold together; the Roles screen warns.
+ *
+ * Applying the rules to today's defaults changes nothing (RoleRulesTest).
+ */
+final class RoleRules
+{
+    /** @var array<string, list<string>> group ('platform' or a module key, Platform first) => its permission keys */
+    private array $groups = [];
+
+    /** @var list<string> */
+    private array $adminKeeps;
+
+    /** @var array<string, list<string>> a set's first permission => the whole set */
+    private array $together = [];
+
+    /** @var array<string, true> the other members of a set (never a tick of their own) */
+    private array $tiedOff = [];
+
+    /** @var array<string, list<string>> derived permission => its sources, Platform's approvals.view not yet included */
+    private array $moduleDerived = [];
+
+    /** @var array<string, list<string>>|null every derived permission => its sources (approvals.view resolved on first use) */
+    private ?array $derived = null;
+
+    /** @var list<array{maker: string, approver: string}> */
+    private array $moneyPairs = [];
+
+    public function __construct(private readonly ModuleList $modules, PermissionRegistry $registry)
+    {
+        $this->groups['platform'] = array_keys(PermissionRegistry::PLATFORM_PERMISSIONS);
+        $adminKeeps = PermissionRegistry::ADMIN_KEEPS;
+
+        foreach ($modules->all as $manifest) {
+            $this->groups[$manifest->key] = array_keys($manifest->permissions);
+            $rules = $manifest->roleRules;
+            $adminKeeps = [...$adminKeeps, ...$rules['adminKeeps']];
+
+            foreach ($rules['together'] as $set) {
+                foreach ($set['permissions'] as $permission) {
+                    if (isset($this->tiedOff[$permission]) || isset($this->together[$permission])) {
+                        throw new LogicException("Permission [{$permission}] is in two together sets.");
+                    }
+                }
+                $first = $set['permissions'][0];
+                $this->together[$first] = $set['permissions'];
+                foreach (array_slice($set['permissions'], 1) as $member) {
+                    $this->tiedOff[$member] = true;
+                }
+            }
+
+            foreach ($rules['derived'] as $permission => $sources) {
+                $this->moduleDerived[$permission] = $sources;
+            }
+
+            foreach ($rules['moneyControls'] as [$maker, $approver]) {
+                $this->moneyPairs[] = ['maker' => $maker, 'approver' => $approver];
+            }
+        }
+
+        foreach ($this->moduleDerived as $permission => $sources) {
+            foreach ($sources as $source) {
+                if (isset($this->moduleDerived[$source]) || $source === PermissionRegistry::APPROVALS_VIEW) {
+                    throw new LogicException("Derived permission [{$permission}] follows [{$source}], itself derived.");
+                }
+            }
+        }
+
+        $known = $registry->permissions();
+        foreach ($this->moneyPairs as $pair) {
+            if (! isset($known[$pair['approver']])) {
+                throw new LogicException("Money control [{$pair['maker']}, {$pair['approver']}] names an unknown permission.");
+            }
+        }
+
+        sort($adminKeeps);
+        $this->adminKeeps = array_values(array_unique($adminKeeps));
+    }
+
+    /**
+     * The ticks the form offers on $role, by group ('platform' first, then the modules in module order; a group with
+     * none is left out). A together set is shown as its first permission. Derived, every-staff-role and not-offered
+     * permissions are never ticks; school.roles.manage only on the built-in school admin.
+     *
+     * @return array<string, list<string>>
+     */
+    public function offered(SchoolRole $role): array
+    {
+        $derived = $this->derived();
+        $hidden = array_flip([...PermissionRegistry::EVERY_STAFF_ROLE, ...PermissionRegistry::NOT_OFFERED, ...($this->isSchoolAdmin($role) ? [] : PermissionRegistry::ADMIN_ONLY)]);
+
+        $offered = [];
+        foreach ($this->groups as $group => $keys) {
+            $ticks = array_values(array_filter($keys, fn (string $key): bool => ! isset($hidden[$key]) && ! isset($derived[$key]) && ! isset($this->tiedOff[$key])));
+            if ($ticks !== []) {
+                $offered[$group] = $ticks;
+            }
+        }
+
+        return $offered;
+    }
+
+    /**
+     * The ticks shown checked and fixed on $role: on the built-in school admin, school.roles.manage and each module's
+     * `adminKeeps`, sorted; none elsewhere.
+     *
+     * @return list<string>
+     */
+    public function locked(SchoolRole $role): array
+    {
+        return $this->isSchoolAdmin($role) ? $this->adminKeeps : [];
+    }
+
+    /**
+     * What is stored as granted for $role when $ticked is saved: the ticks it is offered (a key not offered is dropped;
+     * SaveSchoolRole refuses it first), each together set expanded, the locked keys, every staff role's, then each
+     * derived key exactly when one of its sources is held; sorted.
+     *
+     * @param  list<string>  $ticked
+     * @return list<string>
+     */
+    public function normalise(SchoolRole $role, array $ticked): array
+    {
+        $offered = array_flip(array_merge(...array_values($this->offered($role))));
+
+        $granted = [];
+        foreach ($ticked as $key) {
+            if (isset($offered[$key])) {
+                foreach ($this->together[$key] ?? [$key] as $permission) {
+                    $granted[$permission] = true;
+                }
+            }
+        }
+
+        foreach ([...$this->locked($role), ...PermissionRegistry::EVERY_STAFF_ROLE] as $key) {
+            $granted[$key] = true;
+        }
+
+        // Last: a source may be a together member or a locked key.
+        $derived = [];
+        foreach ($this->derived() as $key => $sources) {
+            if (array_intersect_key($granted, array_flip($sources)) !== []) {
+                $derived[$key] = true;
+            }
+        }
+
+        $keys = array_keys($granted + $derived);
+        sort($keys);
+
+        return $keys;
+    }
+
+    /**
+     * $role's stored grants as the form's ticks: the offered keys it holds, a together set as its first key only when
+     * all of it is held; sorted.
+     *
+     * @return list<string>
+     */
+    public function ticksOf(SchoolRole $role): array
+    {
+        $held = array_flip($role->grantedKeys());
+
+        $ticks = [];
+        foreach (array_merge(...array_values($this->offered($role))) as $key) {
+            $needs = $this->together[$key] ?? [$key];
+            if (array_diff_key(array_flip($needs), $held) === []) {
+                $ticks[] = $key;
+            }
+        }
+        sort($ticks);
+
+        return $ticks;
+    }
+
+    /**
+     * Every declared money control pair, in module order.
+     *
+     * @return list<array{maker: string, approver: string}>
+     */
+    public function moneyPairs(): array
+    {
+        return $this->moneyPairs;
+    }
+
+    /**
+     * The money control pairs whose two permissions are both in $granted (normalised grants).
+     *
+     * @param  list<string>  $granted
+     * @return list<array{maker: string, approver: string}>
+     */
+    public function moneyPairsHeld(array $granted): array
+    {
+        $held = array_flip($granted);
+
+        return array_values(array_filter($this->moneyPairs, fn (array $pair): bool => isset($held[$pair['maker']], $held[$pair['approver']])));
+    }
+
+    private function isSchoolAdmin(SchoolRole $role): bool
+    {
+        return $role->built_in === Role::SchoolAdmin;
+    }
+
+    /**
+     * Every derived permission with its sources: approvals.view from each registered approval queue's permission (read
+     * once, on first use, as ApprovalQueues reads them), and each module's `derived`.
+     *
+     * @return array<string, list<string>>
+     */
+    private function derived(): array
+    {
+        if ($this->derived === null) {
+            $queues = [];
+            foreach ($this->modules->all as $manifest) {
+                foreach ($manifest->approvals as $class) {
+                    $queue = app($class);
+                    $queues[] = $queue instanceof ApprovalQueue ? $queue->permission() : throw new LogicException("[{$class}] is no approval queue.");
+                }
+            }
+
+            $this->derived = [PermissionRegistry::APPROVALS_VIEW => array_values(array_unique($queues)), ...$this->moduleDerived];
+        }
+
+        return $this->derived;
+    }
+}

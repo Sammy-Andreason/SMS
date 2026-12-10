@@ -70,5 +70,12 @@ return [
     'reports' => [ReconciliationStatement::class, UnmatchedItems::class],
     // The accountant's home card (F4, M16): bank lines not matched and matches to confirm.
     'homeCards' => [BankingHomeCard::class],
+    // The Roles screen's money control (Authorization\RoleRules, plan P7): the same-day void of a transfer or a bank
+    // adjustment (SameDayRule), [maker, approver].
+    'roleRules' => [
+        'moneyControls' => [
+            ['banking.transfer.create', 'banking.transfer.void'],
+        ],
+    ],
     'provider' => BankingServiceProvider::class,
 ];

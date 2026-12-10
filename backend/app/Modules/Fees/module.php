@@ -160,5 +160,24 @@ return [
     ],
     // The approvals inbox lists each tab of the Fees approvals screen (plan M5).
     'approvals' => [ConcessionsQueue::class, AdjustmentsQueue::class, RefundsQueue::class],
+    // The Roles screen (Authorization\RoleRules, plan P4, P7). The four approve permissions share one approvals screen,
+    // so they are one tick (its first speaks for the set, R16). The reminder schedule follows whoever manages reminders
+    // or the money settings. Each money control is [maker, approver]: the Action that proposes, cancels or requests
+    // and the approval rule that decides it, and the same-day void (SameDayRule) of a payment.
+    'roleRules' => [
+        'together' => [
+            ['permissions' => ['fees.concession.approve', 'fees.cancellation.approve', 'fees.writeoff.approve', 'fees.refund.approve'], 'labelKey' => 'permission.fees.approve_all'],
+        ],
+        'derived' => [
+            'fees.reminder.schedule' => ['fees.reminder.manage', 'settings.money.manage'],
+        ],
+        'moneyControls' => [
+            ['fees.concession.manage', 'fees.concession.approve'],
+            ['fees.charge.adjust', 'fees.cancellation.approve'],
+            ['fees.writeoff.request', 'fees.writeoff.approve'],
+            ['fees.refund.request', 'fees.refund.approve'],
+            ['fees.payment.record', 'fees.payment.void'],
+        ],
+    ],
     'provider' => FeesServiceProvider::class,
 ];

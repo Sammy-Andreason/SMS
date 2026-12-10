@@ -1184,6 +1184,7 @@
     "permission.fees.charge.adjust": "Add charges, request cancellations and settle leavers",
     "permission.fees.concession.manage": "Propose concessions",
     "permission.fees.concession.approve": "Approve concessions",
+    "permission.fees.approve_all": "Approve concessions, charge cancellations, write-offs and refunds",
     "permission.fees.refund.request": "Request refunds",
     "permission.fees.writeoff.request": "Request write-offs",
     "permission.fees.refund.approve": "Approve refunds",

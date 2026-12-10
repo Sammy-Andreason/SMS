@@ -1,0 +1,220 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Platform\Approvals\Contracts\ApprovalQueue;
+use App\Platform\Authorization\Models\SchoolRole;
+use App\Platform\Authorization\PermissionRegistry;
+use App\Platform\Authorization\Role;
+use App\Platform\Authorization\RoleRules;
+use App\Platform\Authorization\SchoolRoles;
+use App\Platform\Modules\ModuleList;
+use App\Platform\Modules\ModuleManifest;
+use App\Platform\Tenancy\Models\School;
+use Tests\Fixtures\Modules\Good\GoodServiceProvider;
+use Tests\Support\ActsInSchool;
+
+/** A built-in role of $role, not saved (the rules read only whether it is built in, and which). */
+function rrBuiltIn(Role $role): SchoolRole
+{
+    return SchoolRole::factory()->builtIn($role)->make();
+}
+
+/** A custom role, not saved. */
+function rrCustom(): SchoolRole
+{
+    return SchoolRole::factory()->make(['name' => 'Website editor']);
+}
+
+/** @return list<string> every tick offered on $role, over every group */
+function rrOffered(SchoolRole $role): array
+{
+    return array_merge(...array_values(app(RoleRules::class)->offered($role)));
+}
+
+it('changes nothing when applied to today\'s defaults', function (): void {
+    ActsInSchool::as(School::factory()->create());
+
+    foreach (Role::staff() as $role) {
+        $builtIn = app(SchoolRoles::class)->builtIn($role);
+        expect($builtIn->grantedKeys())->toBe(app(PermissionRegistry::class)->map()[$role->value])
+            ->and(app(RoleRules::class)->normalise($builtIn, $builtIn->grantedKeys()))->toBe($builtIn->grantedKeys(), "{$role->value} changed")
+            // And the form shows exactly the ticks that give them back.
+            ->and(app(RoleRules::class)->normalise($builtIn, app(RoleRules::class)->ticksOf($builtIn)))->toBe($builtIn->grantedKeys(), "{$role->value} ticks do not give back its grants")
+            // No built-in role holds both sides of a money control today.
+            ->and(app(RoleRules::class)->moneyPairsHeld($builtIn->grantedKeys()))->toBe([], "{$role->value} holds a money pair");
+    }
+});
+
+it('locks school.roles.manage, people.staff.view and people.staff.manage on the built-in school admin only', function (): void {
+    $rules = app(RoleRules::class);
+    $keeps = ['people.staff.manage', 'people.staff.view', 'school.roles.manage'];
+
+    expect($rules->locked(rrBuiltIn(Role::SchoolAdmin)))->toBe($keeps);
+    foreach ([Role::Principal, Role::Accountant, Role::Facilitator, Role::Librarian] as $role) {
+        expect($rules->locked(rrBuiltIn($role)))->toBe([], "{$role->value} has locked ticks");
+    }
+    expect($rules->locked(rrCustom()))->toBe([]);
+
+    // A crafted save that leaves them out gets them back on the school admin.
+    $admin = $rules->normalise(rrBuiltIn(Role::SchoolAdmin), []);
+    expect($admin)->toContain(...$keeps);
+
+    // Elsewhere they are ordinary ticks (staff ones) or not offered (roles), never added.
+    expect($rules->normalise(rrBuiltIn(Role::Principal), []))->not->toContain(...$keeps)
+        ->and($rules->normalise(rrCustom(), []))->toBe(['platform.files.download']);
+});
+
+it('offers school.roles.manage on the school admin role and on no other', function (): void {
+    $rules = app(RoleRules::class);
+
+    expect(rrOffered(rrBuiltIn(Role::SchoolAdmin)))->toContain('school.roles.manage');
+    foreach ([Role::Principal, Role::Accountant, Role::Facilitator, Role::Librarian] as $role) {
+        expect(rrOffered(rrBuiltIn($role)))->not->toContain('school.roles.manage');
+        // A crafted tick is dropped.
+        expect($rules->normalise(rrBuiltIn($role), ['school.roles.manage']))->not->toContain('school.roles.manage');
+    }
+    expect(rrOffered(rrCustom()))->not->toContain('school.roles.manage')
+        ->and($rules->normalise(rrCustom(), ['school.roles.manage', 'people.staff.manage']))->toBe(['people.staff.manage', 'platform.files.download']);
+});
+
+it('never offers app.children.view, app.student.self, approvals.view, fees.reminder.schedule or platform.files.download', function (): void {
+    $never = ['app.children.view', 'app.student.self', 'approvals.view', 'fees.reminder.schedule', 'platform.files.download'];
+    $rules = app(RoleRules::class);
+
+    foreach ([...array_map(rrBuiltIn(...), Role::staff()), rrCustom()] as $role) {
+        expect(rrOffered($role))->not->toContain(...$never);
+        // Ticked anyway: the app ones are dropped; the rest follow their rules, not the tick.
+        expect($rules->normalise($role, ['app.children.view', 'app.student.self', 'approvals.view', 'fees.reminder.schedule']))
+            ->not->toContain('app.children.view', 'app.student.self', 'approvals.view', 'fees.reminder.schedule');
+    }
+
+    // Every staff role holds the file download, ticked or not.
+    expect($rules->normalise(rrCustom(), []))->toBe(['platform.files.download']);
+
+    // fees.reminder.schedule follows fees.reminder.manage or settings.money.manage.
+    expect($rules->normalise(rrCustom(), ['fees.reminder.manage']))->toContain('fees.reminder.schedule')
+        ->and($rules->normalise(rrCustom(), ['settings.money.manage']))->toContain('fees.reminder.schedule')
+        ->and($rules->normalise(rrCustom(), ['fees.status.view']))->not->toContain('fees.reminder.schedule');
+
+    // Every other permission is offered somewhere: school.roles.manage on the school admin, the rest on every role.
+    $offered = rrOffered(rrBuiltIn(Role::SchoolAdmin));
+    $tiedOff = ['fees.cancellation.approve', 'fees.writeoff.approve', 'fees.refund.approve'];
+    expect(array_values(array_diff(array_keys(app(PermissionRegistry::class)->permissions()), $offered)))
+        ->toEqualCanonicalizing([...$never, ...$tiedOff])
+        ->and(array_values(array_diff($offered, rrOffered(rrCustom()))))->toBe(['school.roles.manage']);
+});
+
+it('grants approvals.view exactly when the role can decide an approval queue', function (): void {
+    $rules = app(RoleRules::class);
+    $queuePermissions = [];
+    foreach (app(ModuleList::class)->all as $manifest) {
+        foreach ($manifest->approvals as $class) {
+            $queue = app($class);
+            $queuePermissions[] = $queue instanceof ApprovalQueue ? $queue->permission() : throw new LogicException("{$class} is no ApprovalQueue");
+        }
+    }
+    expect($queuePermissions)->toHaveCount(6);
+
+    foreach ($queuePermissions as $permission) {
+        // The tick that holds it: a Fees approve permission is ticked as the set (its first key).
+        $tick = str_starts_with($permission, 'fees.') && str_ends_with($permission, '.approve') ? 'fees.concession.approve' : $permission;
+        $granted = $rules->normalise(rrCustom(), [$tick]);
+        expect($granted)->toContain($permission)->toContain('approvals.view');
+    }
+
+    foreach (rrOffered(rrBuiltIn(Role::SchoolAdmin)) as $tick) {
+        $granted = $rules->normalise(rrBuiltIn(Role::SchoolAdmin), [$tick]);
+        $decides = array_intersect($queuePermissions, $granted) !== [];
+        expect(in_array('approvals.view', $granted, true))->toBe($decides, "ticking {$tick}");
+    }
+});
+
+it('ticks the four Fees approve permissions together', function (): void {
+    $rules = app(RoleRules::class);
+    $set = ['fees.cancellation.approve', 'fees.concession.approve', 'fees.refund.approve', 'fees.writeoff.approve'];
+
+    $fees = $rules->offered(rrCustom())['fees'];
+    expect($fees)->toContain('fees.concession.approve');
+    expect($fees)->not->toContain('fees.cancellation.approve', 'fees.writeoff.approve', 'fees.refund.approve');
+
+    // The first one speaks for the set (R16): ticked, all four are granted.
+    $granted = $rules->normalise(rrCustom(), ['fees.concession.approve']);
+    expect(array_values(array_intersect($granted, $set)))->toBe($set);
+
+    // A member ticked on its own is not a tick: nothing of the set is granted.
+    expect(array_intersect($rules->normalise(rrCustom(), ['fees.refund.approve', 'fees.writeoff.approve']), $set))->toBe([]);
+});
+
+it('reads the form\'s ticks from what a role holds', function (): void {
+    ActsInSchool::as(School::factory()->create());
+    $rules = app(RoleRules::class);
+    $principal = app(SchoolRoles::class)->builtIn(Role::Principal);
+
+    $ticks = $rules->ticksOf($principal);
+    expect($ticks)->toContain('fees.concession.approve', 'settings.money.manage');
+    expect($ticks)->not->toContain('fees.refund.approve', 'approvals.view', 'fees.reminder.schedule', 'platform.files.download');
+
+    // Part of a set held (one row taken off by hand): the set is not ticked.
+    $row = $principal->permissions()->where('permission', 'fees.refund.approve')->firstOrFail();
+    $row->forceFill(['granted' => false])->save();
+    expect($rules->ticksOf($principal))->not->toContain('fees.concession.approve')
+        ->and($rules->ticksOf(rrCustom()))->toBe([]);
+});
+
+it('groups the ticks by module, Platform first, each in a module that declares them', function (): void {
+    $offered = app(RoleRules::class)->offered(rrBuiltIn(Role::SchoolAdmin));
+    $modules = app(ModuleList::class);
+
+    expect(array_key_first($offered))->toBe('platform');
+    $order = array_map(fn (ModuleManifest $manifest): string => $manifest->key, $modules->all);
+    expect(array_slice(array_keys($offered), 1))->toBe(array_values(array_intersect($order, array_keys($offered))));
+
+    foreach ($offered as $group => $keys) {
+        $declared = $group === 'platform' ? PermissionRegistry::PLATFORM_PERMISSIONS : ($modules->manifest($group)->permissions ?? []);
+        expect($keys)->not->toBe([]);
+        foreach ($keys as $key) {
+            expect($declared)->toHaveKey($key);
+        }
+    }
+
+    expect($offered['platform'])->toContain('school.roles.manage', 'settings.money.manage')
+        ->and($offered['people'])->toContain('people.staff.manage')
+        ->and($offered['ledger'])->toContain('ledger.journal.post');
+});
+
+it('refuses a manifest whose roleRules name another module\'s permission', function (): void {
+    $manifest = fn (array $rules): ModuleManifest => ModuleManifest::fromArray([
+        'key' => 'probe', 'tier' => 'feature', 'permissions' => ['probe.a.make' => 'x', 'probe.a.approve' => 'y'],
+        'roleGrants' => [], 'provider' => GoodServiceProvider::class, 'roleRules' => $rules,
+    ]);
+
+    // Its own, and a Platform source or approver: accepted.
+    $good = $manifest([
+        'adminKeeps' => ['probe.a.make'],
+        'together' => [['permissions' => ['probe.a.make', 'probe.a.approve'], 'labelKey' => 'probe.both']],
+        'derived' => ['probe.a.approve' => ['probe.a.make', 'settings.money.manage']],
+        'moneyControls' => [['probe.a.make', 'probe.a.approve'], ['probe.a.make', 'settings.money.manage']],
+    ]);
+    expect($good->roleRules['moneyControls'])->toBe([['probe.a.make', 'probe.a.approve'], ['probe.a.make', 'settings.money.manage']])
+        ->and($manifest([])->roleRules)->toBe(['adminKeeps' => [], 'together' => [], 'derived' => [], 'moneyControls' => []]);
+
+    foreach ([
+        ['adminKeeps' => ['fees.payment.record']],
+        ['adminKeeps' => ['school.roles.manage']],
+        ['together' => [['permissions' => ['probe.a.make', 'fees.refund.approve'], 'labelKey' => 'x']]],
+        ['together' => [['permissions' => ['probe.a.make'], 'labelKey' => 'x']]],
+        ['together' => [['permissions' => ['probe.a.make', 'probe.a.approve']]]],
+        ['derived' => ['fees.reminder.schedule' => ['probe.a.make']]],
+        ['derived' => ['probe.a.approve' => ['fees.reminder.manage']]],
+        ['derived' => ['probe.a.approve' => []]],
+        ['moneyControls' => [['fees.payment.record', 'probe.a.approve']]],
+        ['moneyControls' => [['probe.a.make', 'fees.payment.void']]],
+        ['moneyControls' => [['settings.money.manage', 'probe.a.approve']]],
+        ['moneyControls' => [['probe.a.make', 'probe.a.make']]],
+        ['moneyControls' => [['probe.a.make']]],
+        ['notARule' => []],
+    ] as $bad) {
+        expect(fn () => $manifest($bad))->toThrow(InvalidArgumentException::class);
+    }
+});

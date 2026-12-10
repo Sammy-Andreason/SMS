@@ -35,8 +35,8 @@ final class PermissionRegistry
     /**
      * The approvals inbox (plan M5, E5; Approvals\ApprovalQueues): held by exactly the roles that hold the permission of
      * a registered queue (every fee approve permission, payables.bill.approve and ledger.control.override are the
-     * principal's, D33), as fees.reminder.schedule is granted by hand to the holders of the permissions it stands for; a
-     * test walks the real roles and queues (InboxTest).
+     * principal's, D33), as fees.reminder.schedule is granted to the holders of the permissions it stands for; a test
+     * walks the real roles and queues (InboxTest). On a school's roles RoleRules derives it, never a tick.
      */
     public const string APPROVALS_VIEW = 'approvals.view';
 
@@ -56,6 +56,22 @@ final class PermissionRegistry
         self::APPROVALS_VIEW => 'permission.'.self::APPROVALS_VIEW,
         self::ROLES_MANAGE => 'permission.'.self::ROLES_MANAGE,
     ];
+
+    /** Platform's own role rules (RoleRules; a module's are its manifest's `roleRules`). Locked on the built-in school admin. */
+    public const array ADMIN_KEEPS = [self::ROLES_MANAGE];
+
+    /** Offered on the built-in school admin only, on no other role. */
+    public const array ADMIN_ONLY = [self::ROLES_MANAGE];
+
+    /** Held by every staff role, never a tick. */
+    public const array EVERY_STAFF_ROLE = [self::FILES_DOWNLOAD];
+
+    /**
+     * Never offered on a staff role: the parent and student apps' (People's), named as strings only, the way
+     * PLATFORM_GRANTS names roles. approvals.view is not offered either: RoleRules derives it from every registered
+     * approval queue's permission.
+     */
+    public const array NOT_OFFERED = ['app.children.view', 'app.student.self'];
 
     /** @var array<string, list<string>> */
     public const array PLATFORM_GRANTS = [

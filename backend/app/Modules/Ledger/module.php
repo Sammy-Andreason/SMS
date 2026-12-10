@@ -91,5 +91,15 @@ return [
     'sourceLinks' => [LedgerSourceLink::class],
     // The approvals inbox lists the manual journals and the budgets waiting for the principal (plan M5, G3).
     'approvals' => [JournalsQueue::class, BudgetsQueue::class],
+    // The Roles screen's money controls (Authorization\RoleRules, plan P7), each [maker, approver]: a manual journal and
+    // its approval, a budget and its approval, and a journal's maker against the money settings, which switch manual
+    // journal approval off (accounting plan M9: the maker never holds the money settings).
+    'roleRules' => [
+        'moneyControls' => [
+            ['ledger.journal.post', 'ledger.control.override'],
+            ['ledger.budget.manage', 'ledger.budget.approve'],
+            ['ledger.journal.post', 'settings.money.manage'],
+        ],
+    ],
     'provider' => LedgerServiceProvider::class,
 ];

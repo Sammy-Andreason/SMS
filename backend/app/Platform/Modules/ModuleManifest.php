@@ -35,6 +35,13 @@ use InvalidArgumentException;
  * with "{key}."), a label key, a permission of its own and the line's direction (`in` or `out`); the form reads the
  * line's `amount`, `date`, `reference` and `account` from its query as starting values.
  *
+ * `roleRules` are the module's rules for the Roles screen (Authorization\RoleRules): `adminKeeps`, its permissions the
+ * built-in school admin always holds (locked ticks, no lock-out); `together`, sets of its permissions ticked as one
+ * (the first speaks for the set, ruling R16), each with a label key; `derived`, its permissions that are never ticked
+ * but held exactly when one of their sources is (a source may be a Platform permission); `moneyControls`, pairs
+ * [maker, approver] one person should not hold together (the warning): the maker its own, the approver its own or a
+ * Platform one.
+ *
  * `switch` is null for a module that is always on (every core module, and a feature module that declares none); a
  * switchable feature module declares one (ModuleSwitch). `path` is the module's directory (where its `module.php`,
  * `Routes/` and `Database/Migrations` are).
@@ -44,6 +51,9 @@ final readonly class ModuleManifest
     public const string TIER_CORE = 'core';
 
     public const string TIER_FEATURE = 'feature';
+
+    /** A module that declares no role rules. */
+    public const array NO_ROLE_RULES = ['adminKeeps' => [], 'together' => [], 'derived' => [], 'moneyControls' => []];
 
     /**
      * @param  'core'|'feature'  $tier
@@ -62,6 +72,7 @@ final readonly class ModuleManifest
      * @param  list<array{route: string, labelKey: string}>  $settingsLinks  the module's own money settings screens (Settings\SettingsLinks)
      * @param  list<class-string<ApprovalQueue>>  $approvals  the module's kinds of document waiting for a decision (Approvals\ApprovalQueues)
      * @param  list<array{route: string, labelKey: string, permission: string, direction: 'in'|'out'}>  $bankLineLinks  the module's forms filled from a bank line
+     * @param  array{adminKeeps: list<string>, together: list<array{permissions: list<string>, labelKey: string}>, derived: array<string, list<string>>, moneyControls: list<array{0: string, 1: string}>}  $roleRules  the module's rules for the Roles screen (Authorization\RoleRules)
      */
     public function __construct(
         public string $key,
@@ -83,6 +94,7 @@ final readonly class ModuleManifest
         public array $settingsLinks = [],
         public array $approvals = [],
         public array $bankLineLinks = [],
+        public array $roleRules = self::NO_ROLE_RULES,
     ) {}
 
     /** Whether a school switches this module on and off (school_modules); otherwise it is always on. */
@@ -144,6 +156,7 @@ final readonly class ModuleManifest
             settingsLinks: self::settingsLinksOf($data['settingsLinks'] ?? [], $key),
             approvals: self::classListOf($data['approvals'] ?? [], $key, 'approvals', 'approval queue', ApprovalQueue::class),
             bankLineLinks: self::bankLineLinksOf($data['bankLineLinks'] ?? [], $key, $permissions),
+            roleRules: self::roleRulesOf($data['roleRules'] ?? [], $key, $permissions),
         );
     }
 
@@ -329,6 +342,72 @@ final readonly class ModuleManifest
         }
 
         return $links;
+    }
+
+    /**
+     * The module's rules for the Roles screen. Every key is one of its own permissions, except that a derived key's
+     * source and a money control's approver may also be a Platform one (as a setting's permission may).
+     *
+     * @param  array<string, string>  $permissions  the module's own permissions
+     * @return array{adminKeeps: list<string>, together: list<array{permissions: list<string>, labelKey: string}>, derived: array<string, list<string>>, moneyControls: list<array{0: string, 1: string}>}
+     */
+    private static function roleRulesOf(mixed $value, string $key, array $permissions): array
+    {
+        if (! is_array($value) || array_diff(array_keys($value), array_keys(self::NO_ROLE_RULES)) !== []) {
+            throw new InvalidArgumentException("Module [{$key}] roleRules must be a map of adminKeeps, together, derived and moneyControls.");
+        }
+
+        $own = function (string $permission, string $field, bool $orPlatform = false) use ($key, $permissions): string {
+            if (isset($permissions[$permission]) || ($orPlatform && isset(PermissionRegistry::PLATFORM_PERMISSIONS[$permission]))) {
+                return $permission;
+            }
+
+            throw new InvalidArgumentException("Module [{$key}] roleRules.{$field} names [{$permission}], not one of its own permissions".($orPlatform ? ' nor a Platform one.' : '.'));
+        };
+
+        $adminKeeps = array_map(fn (string $permission): string => $own($permission, 'adminKeeps'), self::stringList($value['adminKeeps'] ?? [], $key, 'roleRules.adminKeeps'));
+
+        $together = [];
+        $sets = $value['together'] ?? [];
+        if (! is_array($sets) || ! array_is_list($sets)) {
+            throw new InvalidArgumentException("Module [{$key}] roleRules.together must be a list of sets.");
+        }
+        foreach ($sets as $set) {
+            $labelKey = is_array($set) ? ($set['labelKey'] ?? null) : null;
+            $members = self::stringList(is_array($set) ? ($set['permissions'] ?? null) : null, $key, 'roleRules.together.permissions');
+            if (! is_string($labelKey) || $labelKey === '' || count(array_unique($members)) < 2) {
+                throw new InvalidArgumentException("Module [{$key}] roleRules.together sets need two or more permissions and a labelKey.");
+            }
+            $together[] = ['permissions' => array_map(fn (string $permission): string => $own($permission, 'together'), array_values(array_unique($members))), 'labelKey' => $labelKey];
+        }
+
+        $derived = [];
+        $rules = $value['derived'] ?? [];
+        if (! is_array($rules)) {
+            throw new InvalidArgumentException("Module [{$key}] roleRules.derived must be a map of permission => sources.");
+        }
+        foreach ($rules as $permission => $sources) {
+            $sources = self::stringList($sources, $key, 'roleRules.derived');
+            if (! is_string($permission) || $sources === []) {
+                throw new InvalidArgumentException("Module [{$key}] roleRules.derived must map each permission to one or more sources.");
+            }
+            $derived[$own($permission, 'derived')] = array_map(fn (string $source): string => $own($source, 'derived', true), $sources);
+        }
+
+        $moneyControls = [];
+        $pairs = $value['moneyControls'] ?? [];
+        if (! is_array($pairs) || ! array_is_list($pairs)) {
+            throw new InvalidArgumentException("Module [{$key}] roleRules.moneyControls must be a list of [maker, approver] pairs.");
+        }
+        foreach ($pairs as $pair) {
+            $pair = self::stringList($pair, $key, 'roleRules.moneyControls');
+            if (count($pair) !== 2 || $pair[0] === $pair[1]) {
+                throw new InvalidArgumentException("Module [{$key}] roleRules.moneyControls entries are [maker, approver], two different permissions.");
+            }
+            $moneyControls[] = [$own($pair[0], 'moneyControls'), $own($pair[1], 'moneyControls', true)];
+        }
+
+        return ['adminKeeps' => $adminKeeps, 'together' => $together, 'derived' => $derived, 'moneyControls' => $moneyControls];
     }
 
     /**

@@ -11,6 +11,7 @@ use App\Platform\Authorization\Http\SetSchoolTenant;
 use App\Platform\Authorization\Models\SchoolRole;
 use App\Platform\Authorization\Models\SchoolRolePermission;
 use App\Platform\Authorization\PermissionRegistry;
+use App\Platform\Authorization\RoleRules;
 use App\Platform\Database\BlueprintMacros;
 use App\Platform\Database\DryRunDatabases;
 use App\Platform\Files\Http\NoStoreFilePreview;
@@ -71,6 +72,7 @@ class AppServiceProvider extends ServiceProvider
         $modules = new ModuleList(ModuleRegistry::all());
         $this->app->instance(ModuleList::class, $modules);
         $this->app->singleton(PermissionRegistry::class, fn (): PermissionRegistry => new PermissionRegistry($this->app->make(ModuleList::class)));
+        $this->app->singleton(RoleRules::class, fn (): RoleRules => new RoleRules($this->app->make(ModuleList::class), $this->app->make(PermissionRegistry::class)));
         $this->app->singleton(Navigation::class, fn (): Navigation => new Navigation($this->app->make(ModuleList::class)));
         $this->app->singleton(SettingDefinitions::class, fn (): SettingDefinitions => new SettingDefinitions($this->app->make(ModuleList::class)));
         $this->app->singleton(ReportRegistry::class, fn (): ReportRegistry => new ReportRegistry($this->app->make(ModuleList::class)));

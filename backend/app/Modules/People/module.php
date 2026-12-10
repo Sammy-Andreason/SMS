@@ -51,5 +51,10 @@ return [
     ],
     // The ledger's names for the students its control accounts carry (Platform\Ui\PartyLabels).
     'partyLabels' => [PeoplePartyLabels::class],
+    // The Roles screen (Authorization\RoleRules): the built-in school admin always keeps the staff list and the staff
+    // form, so the school can never lock itself out of giving roles (plan P6).
+    'roleRules' => [
+        'adminKeeps' => ['people.staff.view', 'people.staff.manage'],
+    ],
     'provider' => PeopleServiceProvider::class,
 ];

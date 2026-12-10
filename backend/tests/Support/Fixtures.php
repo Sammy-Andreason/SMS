@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Support;
 
 use App\Platform\Authorization\PermissionRegistry;
+use App\Platform\Authorization\RoleRules;
 use App\Platform\Modules\ModuleList;
 use App\Platform\Modules\ModuleManifest;
 use App\Platform\Modules\ModuleRegistry;
@@ -209,7 +210,7 @@ final class Fixtures
         app()->instance(self::BOUND, $fixtures);
 
         app()->instance(ModuleList::class, new ModuleList([...ModuleRegistry::all(), ...$fixtures]));
-        foreach ([PermissionRegistry::class, Navigation::class, SettingDefinitions::class, Settings::class, SchoolModules::class, ReportRegistry::class] as $built) {
+        foreach ([PermissionRegistry::class, RoleRules::class, Navigation::class, SettingDefinitions::class, Settings::class, SchoolModules::class, ReportRegistry::class] as $built) {
             app()->forgetInstance($built);
         }
         app(PermissionRegistry::class)->defineGates();
