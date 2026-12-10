@@ -146,7 +146,7 @@ final readonly class SaveSchoolRole
      */
     private function offeredTicks(SchoolRole $role, array $value): array
     {
-        $offered = array_flip(array_merge(...array_values($this->rules->offered($role))));
+        $offered = array_flip($this->rules->offeredKeys($role));
 
         $ticks = [];
         foreach ($value as $key) {

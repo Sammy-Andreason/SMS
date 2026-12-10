@@ -71,11 +71,15 @@ final class SchoolRoles
      */
     public function all(): Collection
     {
+        return SchoolRole::query()->get()->sort(self::compare(...))->values();
+    }
+
+    /** The order of all(): built-in roles in Role::staff() order, then the school's own by name, whatever its case. */
+    public static function compare(SchoolRole $a, SchoolRole $b): int
+    {
         $order = array_flip(array_map(fn (Role $role): string => $role->value, Role::staff()));
         $rank = fn (SchoolRole $role): int => $role->built_in === null ? count($order) : $order[$role->built_in->value];
 
-        return SchoolRole::query()->get()
-            ->sort(fn (SchoolRole $a, SchoolRole $b): int => [$rank($a), mb_strtolower($a->name)] <=> [$rank($b), mb_strtolower($b->name)])
-            ->values();
+        return [$rank($a), mb_strtolower($a->name)] <=> [$rank($b), mb_strtolower($b->name)];
     }
 }

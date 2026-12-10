@@ -15,6 +15,7 @@ use App\Platform\Authorization\Role;
 use App\Platform\Authorization\SchoolAccess;
 use App\Platform\Identity\IdentityBinder;
 use App\Platform\Identity\Models\User;
+use App\Platform\Identity\SubjectKind;
 use App\Platform\Tenancy\Models\School;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\Auth;
@@ -56,6 +57,23 @@ it('gives staff roles in the bound school only', function (): void {
 
     $inB = accessIn($b, $user);
     expect($inB->roles)->toBe([])->and($inB->staffId)->toBeNull()->and($inB->can('school.structure.view'))->toBeFalse();
+});
+
+it('takes the first live student binding as the student, when one login reaches two student records', function (): void {
+    [$a] = twoSchools();
+    inSchool($a, fn (): array => [
+        Student::factory()->create(['phone' => '+97517100002', 'login_enabled' => true]),
+        Student::factory()->create(['phone' => '+97517100002', 'login_enabled' => true]),
+    ]);
+
+    $user = app(IdentityBinder::class)->onVerified(identifierOf('17100002'));
+    $students = inSchool($a, fn (): array => array_values(array_map(
+        fn (array $binding): string => $binding['subject_id'],
+        array_filter(app(IdentityBinder::class)->liveBindings($user), fn (array $binding): bool => $binding['kind'] === SubjectKind::Student),
+    )));
+
+    expect($students)->toHaveCount(2)
+        ->and(accessIn($a, $user)->studentId)->toBe($students[0]);
 });
 
 it('derives parent from a guardian binding and student from a login-enabled student binding', function (): void {

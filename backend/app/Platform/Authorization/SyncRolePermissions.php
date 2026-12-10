@@ -93,14 +93,14 @@ final readonly class SyncRolePermissions
                     $granted[] = ['role' => $role->id, 'permission' => $permission];
                 };
 
-                [$on, $off] = $this->setDecisions($rows);
+                $sets = $this->setDecisions($rows);
 
                 if ($role->built_in !== null) {
                     foreach ($map[$role->built_in->value] ?? [] as $permission) {
                         if (isset($rows[$permission])) {
                             continue;
                         }
-                        if (isset($off[$permission])) {
+                        if (($sets[$permission] ?? null) === false) {
                             $rows[$permission] = $role->permissions()->create(['permission' => $permission, 'granted' => false]);
                         } else {
                             $grant($permission);
@@ -108,7 +108,7 @@ final readonly class SyncRolePermissions
                     }
                 }
 
-                foreach (array_keys($on) as $permission) {
+                foreach (array_keys(array_filter($sets)) as $permission) {
                     if (! isset($rows[$permission])) {
                         $grant($permission);
                     }
@@ -116,7 +116,7 @@ final readonly class SyncRolePermissions
 
                 $held = array_keys(array_filter($rows, fn (SchoolRolePermission $row): bool => $row->granted));
                 foreach (array_diff($this->rules->normalise($role, $held), $held) as $permission) {
-                    if (! isset($off[$permission])) {
+                    if (($sets[$permission] ?? null) !== false) {
                         $grant($permission);
                     }
                 }
@@ -131,33 +131,24 @@ final readonly class SyncRolePermissions
     }
 
     /**
-     * The members of each set that is on and of each set that is off for a role with these rows (R21): a set with a
-     * member recorded false is off; with members recorded, all true, on; with none recorded, neither.
+     * Each member of a set the role decided, with whether the set is on, for a role with these rows (R21): a set with a
+     * member recorded false is off; with members recorded, all true, on. A set with none recorded is left out.
      *
      * @param  array<string, SchoolRolePermission>  $rows
-     * @return array{0: array<string, true>, 1: array<string, true>}
+     * @return array<string, bool> member => whether its set is on
      */
     private function setDecisions(array $rows): array
     {
-        $on = [];
-        $off = [];
+        $decisions = [];
 
         foreach ($this->rules->togetherSets() as $set) {
-            $recorded = array_values(array_filter(array_map(fn (string $member): ?SchoolRolePermission => $rows[$member] ?? null, $set)));
-            if ($recorded === []) {
-                continue;
-            }
-
-            $held = array_filter($recorded, fn (SchoolRolePermission $row): bool => $row->granted) === $recorded;
-            foreach ($set as $member) {
-                if ($held) {
-                    $on[$member] = true;
-                } else {
-                    $off[$member] = true;
-                }
+            $recorded = array_filter(array_map(fn (string $member): ?SchoolRolePermission => $rows[$member] ?? null, $set));
+            if ($recorded !== []) {
+                $on = array_all($recorded, fn (SchoolRolePermission $row): bool => $row->granted);
+                $decisions += array_fill_keys($set, $on);
             }
         }
 
-        return [$on, $off];
+        return $decisions;
     }
 }

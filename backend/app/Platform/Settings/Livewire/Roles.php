@@ -83,11 +83,9 @@ class Roles extends Component
     protected function table(): TableView
     {
         $table = $this->kitTable();
-        $position = array_flip(app(SchoolRoles::class)->all()->map(fn (SchoolRole $role): string => $role->id)->all());
-        $rank = fn (Model $row): int => $row instanceof SchoolRole ? $position[$row->id] ?? PHP_INT_MAX : PHP_INT_MAX;
 
         $rows = $table->rows;
-        usort($rows, fn (Model $a, Model $b): int => $rank($a) <=> $rank($b));
+        usort($rows, fn (Model $a, Model $b): int => $a instanceof SchoolRole && $b instanceof SchoolRole ? SchoolRoles::compare($a, $b) : 0);
 
         return $table->withRows($rows);
     }

@@ -324,7 +324,9 @@ it('names the school that failed and stops there, its writes rolled back', funct
         }
     });
 
-    expect(fn () => srSync())->toThrow(RuntimeException::class, 'zz-sync-broken');
+    expect(fn () => srSync())->toThrow(RuntimeException::class, 'zz-sync-broken')
+        // The school's own error is in the message too, so the operator sees why.
+        ->and(fn () => srSync())->toThrow(RuntimeException::class, 'disk full');
     expect(inSchool($broken, fn (): array => srBuiltIn(Role::Principal)->grantedKeys()))->not->toContain('website.manage');
 });
 

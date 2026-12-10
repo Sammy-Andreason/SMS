@@ -37,7 +37,7 @@ final class RoleRules
     /** @var array<string, list<string>> a set's first permission => the whole set */
     private array $together = [];
 
-    /** @var array<string, true> the other members of a set (never a tick of their own) */
+    /** @var array<string, string> each other member of a set (never a tick of its own) => the set's first permission */
     private array $tiedOff = [];
 
     /** @var array<string, list<string>> derived permission => its sources, Platform's approvals.view not yet included */
@@ -73,7 +73,7 @@ final class RoleRules
                 $this->together[$first] = $set['permissions'];
                 $this->labels[$first] = $set['labelKey'];
                 foreach (array_slice($set['permissions'], 1) as $member) {
-                    $this->tiedOff[$member] = true;
+                    $this->tiedOff[$member] = $first;
                 }
             }
 
@@ -110,8 +110,9 @@ final class RoleRules
             }
         }
 
+        // No duplicates to drop: a module's adminKeeps are its own permissions, and Platform's are Platform's.
         sort($adminKeeps);
-        $this->adminKeeps = array_values(array_unique($adminKeeps));
+        $this->adminKeeps = $adminKeeps;
     }
 
     /**
@@ -138,6 +139,16 @@ final class RoleRules
     }
 
     /**
+     * Every tick offered on $role, over every group, in offered() order.
+     *
+     * @return list<string>
+     */
+    public function offeredKeys(SchoolRole $role): array
+    {
+        return array_merge(...array_values($this->offered($role)));
+    }
+
+    /**
      * The ticks shown checked and fixed on $role: on the built-in school admin, school.roles.manage and each module's
      * `adminKeeps`, sorted; none elsewhere.
      *
@@ -158,30 +169,32 @@ final class RoleRules
      */
     public function normalise(SchoolRole $role, array $ticked): array
     {
-        $offered = array_flip(array_merge(...array_values($this->offered($role))));
+        $offered = array_flip($this->offeredKeys($role));
 
+        // Each a set of keys, keyed by the key itself.
         $granted = [];
         foreach ($ticked as $key) {
             if (isset($offered[$key])) {
                 foreach ($this->together[$key] ?? [$key] as $permission) {
-                    $granted[$permission] = true;
+                    $granted[$permission] = $permission;
                 }
             }
         }
 
         foreach ([...$this->locked($role), ...PermissionRegistry::EVERY_STAFF_ROLE] as $key) {
-            $granted[$key] = true;
+            $granted[$key] = $key;
         }
 
         // Last: a source may be a together member or a locked key.
         $derived = [];
         foreach ($this->derived() as $key => $sources) {
             if (array_intersect_key($granted, array_flip($sources)) !== []) {
-                $derived[$key] = true;
+                $derived[$key] = $key;
             }
         }
 
-        $keys = array_keys($granted + $derived);
+        // sort() makes the set a list.
+        $keys = $granted + $derived;
         sort($keys);
 
         return $keys;
@@ -198,7 +211,7 @@ final class RoleRules
         $held = array_flip($role->grantedKeys());
 
         $ticks = [];
-        foreach (array_merge(...array_values($this->offered($role))) as $key) {
+        foreach ($this->offeredKeys($role) as $key) {
             $needs = $this->together[$key] ?? [$key];
             if (array_diff_key(array_flip($needs), $held) === []) {
                 $ticks[] = $key;
@@ -277,7 +290,8 @@ final class RoleRules
                 }
             }
 
-            $this->derived = [PermissionRegistry::APPROVALS_VIEW => array_values(array_unique($queues)), ...$this->moduleDerived];
+            // Two queues may share a permission: a source named twice changes nothing.
+            $this->derived = [PermissionRegistry::APPROVALS_VIEW => $queues, ...$this->moduleDerived];
         }
 
         return $this->derived;

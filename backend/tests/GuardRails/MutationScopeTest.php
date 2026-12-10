@@ -12,7 +12,15 @@ it('keeps at least the scope the plan has reached', function (): void {
     // A ratchet: later tasks add their namespaces (B4, B5, C5a, C7a, C16), and none is taken out again.
     expect(MutationScope::NAMESPACES)->toContain('App\Platform\Money')
         // C16: the whole of the fees arithmetic and the fee posting recipes (design 10.3), every mutant killed.
-        ->and(MutationScope::NAMESPACES)->toContain('App\Modules\Fees\Calculation', 'App\Modules\Fees\Posting');
+        ->and(MutationScope::NAMESPACES)->toContain('App\Modules\Fees\Calculation', 'App\Modules\Fees\Posting')
+        // School roles phase end: the classes that decide who may do what, every mutant killed (the rest of
+        // Platform\Authorization is screens, models and plumbing, covered by the suite, not mutated).
+        ->and(MutationScope::FILES)->toContain(
+            'app/Platform/Authorization/AccessContext.php',
+            'app/Platform/Authorization/RoleRules.php',
+            'app/Platform/Authorization/SchoolAccess.php',
+            'app/Platform/Authorization/SyncRolePermissions.php',
+        );
 });
 
 it('takes in every module\'s Posting and Calculation directory, and the ledger\'s Verify', function (): void {
@@ -32,11 +40,14 @@ it('mutates every namespace in the declared scope, at a score of 100', function 
         array_values(array_filter($arguments, fn (string $argument): bool => str_starts_with($argument, '--path='))),
     ));
 
-    expect($paths)->toBe(array_map(MutationScope::path(...), MutationScope::NAMESPACES))
+    expect($paths)->toBe([...array_map(MutationScope::path(...), MutationScope::NAMESPACES), ...MutationScope::FILES])
         ->and($arguments)->toContain('--mutate', '--parallel', '--min=100', '--covered-only', '--coverage-clover=/tmp/clover.xml');
 
     foreach (MutationScope::NAMESPACES as $namespace) {
         expect(MutationScope::classFiles($namespace))->not->toBeEmpty($namespace);
+    }
+    foreach (MutationScope::FILES as $file) {
+        expect(is_file(base_path($file)))->toBeTrue($file);
     }
 });
 
@@ -52,14 +63,17 @@ it('finds a file in scope that no test executed', function (): void {
 
         return "<?xml version=\"1.0\"?><coverage><project>{$files}</project></coverage>";
     };
-    $files = array_merge(...array_map(MutationScope::classFiles(...), MutationScope::NAMESPACES));
+    $files = [...array_merge(...array_map(MutationScope::classFiles(...), MutationScope::NAMESPACES)), ...MutationScope::FILES];
     [$first, $second] = $files;
+    $named = MutationScope::FILES[0];
     $executed = array_fill_keys($files, [10 => 1, 11 => 0]);
 
     expect(MutationScope::unexecutedFiles($cloverOf($executed)))->toBe([])
         // --covered-only makes no mutant on a line no test ran, so a file nothing ran would pass unseen.
         ->and(MutationScope::unexecutedFiles($cloverOf([...$executed, $first => [10 => 0, 11 => 0]])))->toBe([$first])
-        ->and(MutationScope::unexecutedFiles($cloverOf(array_diff_key($executed, [$second => true]))))->toBe([$second]);
+        ->and(MutationScope::unexecutedFiles($cloverOf(array_diff_key($executed, [$second => true]))))->toBe([$second])
+        // A file named on its own counts the same.
+        ->and(MutationScope::unexecutedFiles($cloverOf(array_diff_key($executed, [$named => true]))))->toBe([$named]);
 });
 
 it('runs composer mutate in CI with a coverage driver, and lets nothing skip or excuse it', function (): void {

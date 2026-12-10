@@ -22,12 +22,6 @@ final readonly class BuiltInRoles
 {
     public function __construct(private CurrentSchool $current, private PermissionRegistry $registry) {}
 
-    /** Seeds the current school's missing built-in roles. */
-    public function seed(): void
-    {
-        $this->seedCurrent();
-    }
-
     /**
      * Seeds $school: directly when it is the current school (CreateSchool saves it there, inside its transaction),
      * else as that school (CurrentSchool::run refuses inside a transaction: a programming error, left loud).
@@ -35,12 +29,12 @@ final readonly class BuiltInRoles
     public function seedFor(School $school): void
     {
         if ($this->current->id() === $school->id) {
-            $this->seedCurrent();
+            $this->seed();
 
             return;
         }
 
-        $this->current->run($school, fn (): int => $this->seedCurrent());
+        $this->current->run($school, fn (): int => $this->seed());
     }
 
     /**
@@ -53,7 +47,7 @@ final readonly class BuiltInRoles
         $gained = 0;
 
         EverySchool::each(function () use (&$gained): void {
-            if ($this->seedCurrent() > 0) {
+            if ($this->seed() > 0) {
                 $gained++;
             }
         });
@@ -61,8 +55,12 @@ final readonly class BuiltInRoles
         return $gained;
     }
 
-    /** @return int how many roles it inserted */
-    private function seedCurrent(): int
+    /**
+     * Seeds the current school's missing built-in roles.
+     *
+     * @return int how many roles it inserted
+     */
+    public function seed(): int
     {
         $school = $this->current->require();
 

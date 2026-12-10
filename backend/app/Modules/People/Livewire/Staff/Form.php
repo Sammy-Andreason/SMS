@@ -57,7 +57,9 @@ class Form extends Component
             $this->email = $staff->email ?? '';
             $this->phone = $staff->phone ?? '';
             // Read fresh, by id: a custom role the form sends back is kept by the save.
-            $this->roles = array_values($staff->roles()->get()->map(fn (StaffRole $held): string => $held->role_id)->all());
+            /** @var list<string> $held */
+            $held = $staff->roles()->pluck('role_id')->all();
+            $this->roles = $held;
         }
     }
 

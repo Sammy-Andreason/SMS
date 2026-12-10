@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Platform\Approvals\Contracts\ApprovalQueue;
 use App\Platform\Authorization\Models\SchoolRole;
+use App\Platform\Authorization\Models\SchoolRolePermission;
 use App\Platform\Authorization\PermissionRegistry;
 use App\Platform\Authorization\Role;
 use App\Platform\Authorization\RoleRules;
@@ -259,6 +260,10 @@ it('refuses rules that would make the form and the stored grants disagree', func
         'together' => [['permissions' => ['probe.a.make', 'probe.a.approve'], 'labelKey' => 'x']],
         'derived' => ['probe.a.approve' => ['probe.a.view']],
     ]), 'Derived permission [probe.a.approve] is also ticked'],
+    'a derived key that leads a together set' => [fn (): RoleRules => rrRulesWith([
+        'together' => [['permissions' => ['probe.a.make', 'probe.a.approve'], 'labelKey' => 'x']],
+        'derived' => ['probe.a.make' => ['probe.a.view']],
+    ]), 'Derived permission [probe.a.make] is also ticked'],
     'a derived key the school admin keeps' => [fn (): RoleRules => rrRulesWith(['adminKeeps' => ['probe.a.view'], 'derived' => ['probe.a.view' => ['probe.a.make']]]), 'Derived permission [probe.a.view] is also ticked'],
     'a derived key every staff role holds' => [fn (): RoleRules => rrRulesWith(['derived' => ['platform.files.download' => ['probe.a.make']]]), 'Derived permission [platform.files.download] is also ticked'],
     'a derived key never offered' => [fn (): RoleRules => rrRulesWith(['derived' => ['app.children.view' => ['probe.a.make']]]), 'Derived permission [app.children.view] is also ticked'],
@@ -297,4 +302,32 @@ it('refuses an approval queue whose permission is itself derived', function (): 
     $rules = rrRulesWith(['derived' => ['probe.a.view' => ['probe.a.make']]], [$queue::class]);
 
     expect(fn () => $rules->offered(rrCustom()))->toThrow(LogicException::class, 'Approval queue permission [probe.a.view] is itself derived.');
+});
+
+it('refuses a registered approval queue that is no approval queue', function (): void {
+    $rules = rrRulesWith([], [stdClass::class]); // @phpstan-ignore argument.type (a crafted manifest: the class is deliberately no queue)
+
+    expect(fn () => $rules->offered(rrCustom()))->toThrow(LogicException::class, 'is no approval queue.');
+});
+
+it('offers each group as a list, gives the ticks sorted and the money pairs held as a list', function (): void {
+    ActsInSchool::as(School::factory()->create());
+    $rules = app(RoleRules::class);
+    $admin = app(SchoolRoles::class)->builtIn(Role::SchoolAdmin);
+
+    foreach ($rules->offered($admin) as $group => $ticks) {
+        expect(array_keys($ticks))->toBe(range(0, count($ticks) - 1), "{$group} is no list");
+    }
+
+    // Offered in group order (School settings first), given back as ticks sorted: banking comes before settings.
+    $role = SchoolRole::factory()->create(['name' => 'Bursar']);
+    foreach (['settings.money.manage', 'banking.account.manage'] as $key) {
+        SchoolRolePermission::factory()->create(['role_id' => $role->id, 'permission' => $key]);
+    }
+    expect($rules->ticksOf($role))->toBe(['banking.account.manage', 'settings.money.manage']);
+
+    // Only the last declared pair held: it comes back alone, at position 0.
+    $pairs = $rules->moneyPairs();
+    $last = $pairs[count($pairs) - 1];
+    expect($rules->moneyPairsHeld([$last['maker'], $last['approver']]))->toBe([$last]);
 });

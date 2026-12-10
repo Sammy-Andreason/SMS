@@ -18,6 +18,7 @@ use SplFileInfo;
  * file in scope that no test executed (unexecutedFiles). A truly equivalent mutant is ignored only by a
  * `// @pest-mutate-ignore: <Mutator>` comment on its line (the plugin reads every word after the colon as a
  * mutator name), with the written reason in the comment above. Later tasks widen the list (B4, B5, C5a, C7a, C16).
+ * FILES names single classes mutated without the rest of their namespace (school roles phase end).
  */
 final class MutationScope
 {
@@ -36,6 +37,20 @@ final class MutationScope
     ];
 
     /**
+     * Classes mutated on their own, relative to backend/: who may do what, from the school's roles (school roles phase
+     * end, ruling R27). The rest of Platform\Authorization (screens, models, console and plumbing) is covered by the
+     * suite but not mutated.
+     *
+     * @var list<string>
+     */
+    public const array FILES = [
+        'app/Platform/Authorization/AccessContext.php',
+        'app/Platform/Authorization/RoleRules.php',
+        'app/Platform/Authorization/SchoolAccess.php',
+        'app/Platform/Authorization/SyncRolePermissions.php',
+    ];
+
+    /**
      * What bin/mutate.php gives Pest: mutate the covered lines of the scope's directories, in parallel, and fail
      * below a score of 100 (one surviving mutant); and write the first run's coverage as Clover to $clover too. The
      * workers' memory limit is phpunit.xml's, as every test run's.
@@ -50,7 +65,7 @@ final class MutationScope
             '--parallel',
             '--min=100',
             '--covered-only',
-            '--path='.implode(',', array_map(self::path(...), self::NAMESPACES)),
+            '--path='.implode(',', [...array_map(self::path(...), self::NAMESPACES), ...self::FILES]),
             '--coverage-php='.Coverage::getPath(),
             '--coverage-clover='.$clover,
         ];
@@ -134,7 +149,7 @@ final class MutationScope
             $hits[(string) $file['name']] = array_sum($counts);
         }
 
-        $files = array_merge(...array_map(self::classFiles(...), self::NAMESPACES));
+        $files = [...array_merge(...array_map(self::classFiles(...), self::NAMESPACES)), ...self::FILES];
 
         return array_values(array_filter($files, fn (string $file): bool => ($hits[self::root().'/'.$file] ?? 0) === 0));
     }
