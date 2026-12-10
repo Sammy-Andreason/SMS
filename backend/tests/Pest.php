@@ -48,6 +48,7 @@ use Tests\Support\Fixtures;
 use Tests\Support\LedgerChart;
 use Tests\Support\Money\ChecksBooksAfterEach;
 use Tests\Support\SourceFile;
+use Tests\Support\Website;
 use Tests\TestCase;
 
 // Parallel database setup is done by Tests\Support\ParallelDatabase (clones of the
@@ -85,6 +86,12 @@ pest()->beforeEach(function (): void {
         ChecksBooksAfterEach::afterTest($test);
     }
 })->in('Modules', 'Platform', 'Feature');
+
+/** The address of $path of $school's public site in $mode (`host` or `slug`): Tests\Support\Website::url. */
+function siteUrl(School $school, string $mode, string $path): string
+{
+    return Website::url($school, $mode, $path);
+}
 
 /** The `app.school_id` setting of the default database connection ('' when cleared or never set). */
 function dbSchoolSetting(): string

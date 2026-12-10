@@ -505,6 +505,7 @@ it('refuses every owner screen, its row actions and its save to anyone but the p
             'Schools.activate' => 'platform.owner',
             'Schools.deactivate' => 'platform.owner',
             'Schools.sms_cap' => 'platform.owner',
+            'Schools.website_domain' => 'platform.owner',
         ]);
 });
 

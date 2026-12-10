@@ -8,6 +8,7 @@ use App\Platform\Http\FieldError;
 use App\Platform\Notifications\SmsUsage;
 use App\Platform\Owner\Actions\SetSchoolActive;
 use App\Platform\Owner\Actions\SetSmsCap;
+use App\Platform\Owner\Actions\SetWebsiteDomain;
 use App\Platform\Owner\Http\EnsurePlatformOwner;
 use App\Platform\Owner\OwnerUsage;
 use App\Platform\Owner\SupportGrantsActive;
@@ -29,7 +30,8 @@ use Livewire\Component;
  * only, never a record), Deactivate / Activate behind a confirm, and "Open school" while the school has granted
  * support access (SupportGrantsActive). No school is current here; the owner reaches a school's data only through
  * that link, under a grant, as support. The SMS columns show this month's SMS and the cap in force; "SMS cap" opens
- * an editor for the school's cap above the table (SetSmsCap).
+ * an editor for the school's cap above the table (SetSmsCap). "Website domain" opens the same kind of editor for the
+ * school's own domain, which serves its public website (SetWebsiteDomain).
  */
 #[Layout('owner::layouts.owner')]
 class Schools extends Component
@@ -42,6 +44,13 @@ class Schools extends Component
 
     /** The cap as typed: a whole number, or empty for the default rate. */
     public string $cap = '';
+
+    /** The school whose website domain is being edited (the "Website domain" row action); null when none is. */
+    #[Locked]
+    public ?string $domainSchoolId = null;
+
+    /** The domain as typed; empty removes it. */
+    public string $domain = '';
 
     /** @var array<string, array{students: int, staff: int, active_users: int, sms_sent: int}>|null this request's counts */
     private ?array $usage = null;
@@ -69,6 +78,7 @@ class Schools extends Component
             Column::make('active_users', 'owner.schools.active_users')->format(fn (School $row): string => (string) $this->usageOf($row)['active_users']),
             Column::make('sms_sent', 'owner.schools.sms_sent')->format(fn (School $row): string => (string) $this->usageOf($row)['sms_sent']),
             Column::make('sms_monthly_cap', 'owner.schools.sms_cap')->format(fn (School $row): string => $this->capOf($row)),
+            Column::make('website_domain', 'owner.schools.website_domain')->format(fn (School $row): string => $row->website_domain ?? ''),
             Column::make('support', 'owner.schools.support')
                 ->format(fn (School $row): string => isset($this->grants()[$row->id]) ? (string) __('owner.schools.open') : '')
                 ->link(fn (School $row): ?string => isset($this->grants()[$row->id]) ? route('school.home', ['school' => $row]) : null),
@@ -106,6 +116,9 @@ class Schools extends Component
             RowAction::make('sms_cap', 'owner.schools.set_sms_cap')
                 ->permission(EnsurePlatformOwner::ABILITY)
                 ->handle(fn (School $row) => $this->editSmsCap($row)),
+            RowAction::make('website_domain', 'owner.schools.set_website_domain')
+                ->permission(EnsurePlatformOwner::ABILITY)
+                ->handle(fn (School $row) => $this->editWebsiteDomain($row)),
         ];
     }
 
@@ -166,6 +179,36 @@ class Schools extends Component
         $this->resetErrorBag('cap');
     }
 
+    /** Opens the domain editor for $school, holding its domain (empty: none). */
+    private function editWebsiteDomain(School $school): void
+    {
+        $this->resetErrorBag();
+        $this->domainSchoolId = $school->id;
+        $this->domain = $school->website_domain ?? '';
+    }
+
+    /** Saves the domain through SetWebsiteDomain, which tidies what was typed and decides what a domain may be. */
+    public function saveWebsiteDomain(): void
+    {
+        if ($this->domainSchoolId === null) {
+            return;
+        }
+
+        $school = School::query()->findOrFail($this->domainSchoolId);
+
+        if ($this->attempt(fn () => app(SetWebsiteDomain::class)->handle($school, $this->domain))) {
+            $this->cancelWebsiteDomain();
+            session()->flash('status', __('owner.website_domain.saved', ['name' => $school->name]));
+        }
+    }
+
+    public function cancelWebsiteDomain(): void
+    {
+        $this->domainSchoolId = null;
+        $this->domain = '';
+        $this->resetErrorBag('domain');
+    }
+
     /** @return array<string, Carbon> */
     private function grants(): array
     {
@@ -177,6 +220,7 @@ class Schools extends Component
         $editing = $this->capSchoolId === null ? null : School::query()->find($this->capSchoolId);
 
         return view('owner::livewire.schools', [
+            'domainSchool' => $this->domainSchoolId === null ? null : School::query()->find($this->domainSchoolId),
             'capSchool' => $editing,
             'capRate' => SmsUsage::rate(),
             'capStudents' => $students = $editing === null ? 0 : $this->usageOf($editing)['students'],

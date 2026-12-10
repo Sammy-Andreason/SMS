@@ -43,6 +43,9 @@
         <env name="MAIL_MAILER" value="array"/>
         <env name="QUEUE_CONNECTION" value="sync"/>
         <env name="SESSION_DRIVER" value="array"/>
+        <!-- A staff host of the tests beside APP_URL's (sites.staff_hosts): the public routes' host pattern is fixed
+             when the routes register, so it is set before the application boots. -->
+        <env name="STAFF_HOSTS" value="staff.example.test, Office.Example.Test"/>
         <env name="PULSE_ENABLED" value="false"/>
         <env name="TELESCOPE_ENABLED" value="false"/>
         <env name="NIGHTWATCH_ENABLED" value="false"/>

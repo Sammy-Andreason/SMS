@@ -4,15 +4,86 @@ declare(strict_types=1);
 
 namespace App\Modules\Website;
 
+use App\Modules\Website\Site\SiteContext;
+use App\Platform\Tenancy\CurrentSchool;
+use App\Platform\Tenancy\PublicAddress;
+use App\Platform\Tenancy\PublicHosts;
+use Illuminate\Contracts\Debug\ExceptionHandler;
+use Illuminate\Contracts\Foundation\Application;
+use Illuminate\Foundation\Exceptions\Handler;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\ServiceProvider;
 use Livewire\Livewire;
+use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 
 class WebsiteServiceProvider extends ServiceProvider
 {
+    /**
+     * The refusals a visitor of a public site can meet, with the line the `refused` page shows for each (plan N27):
+     * a page or school not found (an unknown host or slug, an inactive school, the website off), an expired form
+     * (CSRF), too many tries (the forms' throttle) and a too large upload.
+     */
+    public const array REFUSALS = [
+        404 => 'website.public.refused.not_found',
+        419 => 'website.public.refused.expired',
+        429 => 'website.public.refused.too_many',
+        413 => 'website.public.refused.too_large',
+    ];
+
+    public function register(): void
+    {
+        // A public page's context, built from what SetPublicSchool resolved (not shared: one per request).
+        $this->app->bind(SiteContext::class, fn (Application $app): SiteContext => SiteContext::forPublicRequest(
+            $app->make(CurrentSchool::class),
+            $app->make(PublicAddress::class),
+        ));
+    }
+
     public function boot(): void
     {
-        // The Website staff screens' views (`website::livewire.*`), and Livewire's name for this module's screens.
+        // The Website views (`website::livewire.*` staff screens, `website::public.*` public pages), the public pages'
+        // anonymous components (`<x-site::photo>`), and Livewire's name for this module's screens.
         $this->loadViewsFrom(__DIR__.'/Resources/views', 'website');
+        Blade::anonymousComponentPath(__DIR__.'/Resources/views/components', 'site');
         Livewire::addNamespace('website', classNamespace: 'App\\Modules\\Website\\Livewire');
+
+        $this->callAfterResolving(ExceptionHandler::class, function (ExceptionHandler $handler): void {
+            if ($handler instanceof Handler) {
+                $handler->renderable(fn (HttpException $e, Request $request): ?Response => self::refused($e, $request));
+            }
+        });
+    }
+
+    /**
+     * A refusal on a public site (PublicHosts::isSiteRequest: a school's domain, or under /site/ on a staff host), in
+     * the site's design with the same status, whether or not a route matched or SetPublicSchool ran (429 comes from
+     * the throttle before it, 413 before routing). It reads no school content, so the four 404s (unknown host,
+     * unknown slug, inactive school, website off) are one page. The rest is left to the framework, and so is an API
+     * or JSON request (its problem response).
+     */
+    private static function refused(HttpException $e, Request $request): ?Response
+    {
+        $line = self::REFUSALS[$e->getStatusCode()] ?? null;
+
+        if ($line === null || ! PublicHosts::isSiteRequest($request) || $request->is('api/*') || $request->expectsJson()) {
+            return null;
+        }
+
+        return response()->view('website::public.refused', ['line' => $line, 'home' => self::homeOf($request)], $e->getStatusCode(), $e->getHeaders());
+    }
+
+    /**
+     * The site's home as the request names it: `/site/{slug}` under /site/ on a staff host (the slug as asked, only
+     * when it is shaped as one, since it is request input), else `/`.
+     */
+    private static function homeOf(Request $request): string
+    {
+        $slug = $request->segment(2);
+
+        return PublicHosts::isStaffHost($request->getHost()) && is_string($slug) && preg_match('/^[a-z0-9-]+$/', $slug) === 1
+            ? '/site/'.$slug
+            : '/';
     }
 }

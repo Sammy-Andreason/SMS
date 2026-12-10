@@ -884,6 +884,11 @@ it('catches Banking reaching past the ledger\'s contracts or into Payables (cana
     ]);
 });
 
+it('lets the public website\'s controllers read only through PublicSite', function (): void {
+    // The canary is in PublicSiteRoutesTest, beside the public routes' own rules.
+    expect(ArchitectureRules::publicSiteReads(appFiles()))->toBe([]);
+});
+
 it('keeps Platform from importing anything in Modules', function (): void {
     expect(ArchitectureRules::platformImportsModules(SourceFile::cached(['app/Platform'])))->toBe([]);
 });

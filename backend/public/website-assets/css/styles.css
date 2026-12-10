@@ -508,3 +508,11 @@ p { margin: 0 0 1em; color: var(--text-soft); }
   .events--page [data-type="academic"] { border-left-color: #6B57D6; }
   .events--page [data-type="holiday"] { border-left-color: #D64545; }
 }
+
+/* ============ Added for the school website system (plan note N8; listed in the ledger) ============ */
+/* Every rule the demo lacks goes in this block, and only here. */
+
+/* Scroll-reveal shows content at once for visitors who ask for less motion. */
+@media (prefers-reduced-motion: reduce) {
+  .js .reveal { opacity: 1; transform: none; transition: none; }
+}

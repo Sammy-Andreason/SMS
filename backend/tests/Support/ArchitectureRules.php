@@ -1405,6 +1405,51 @@ final class ArchitectureRules
         return str_starts_with($inside, 'Models\\') || (! str_contains($inside, '\\') && enum_exists($name));
     }
 
+    /** The public website's controllers, which read only through PublicSite (website plan, Global Constraints). */
+    public const string PUBLIC_SITE_HTTP = 'App\\Modules\\Website\\Http\\Public';
+
+    /**
+     * What a public website controller may not do (website plan W2, "Public reads"): of its own module it uses only
+     * Queries\PublicSite, Site\*, its own Http\Public classes, the module's root enums and its Models\ (as types); and
+     * it calls no `::query`, `::find*`, `::where*` and nothing on `DB::`, on any class. So every read a visitor
+     * causes goes through PublicSite, whose methods return published rows only. Files outside
+     * app/Modules/Website/Http/Public are not checked.
+     *
+     * @param  list<SourceFile>  $files
+     * @return list<string>
+     */
+    public static function publicSiteReads(array $files): array
+    {
+        $module = 'App\\Modules\\Website\\';
+        $allowed = fn (string $name): bool => $name === $module.'Queries\\PublicSite'
+            || str_starts_with($name, $module.'Site\\')
+            || $name === self::PUBLIC_SITE_HTTP || str_starts_with($name, self::PUBLIC_SITE_HTTP.'\\')
+            || str_starts_with($name, $module.'Models\\')
+            || (! str_contains(substr($name, strlen($module)), '\\') && enum_exists($name));
+        $problems = [];
+
+        foreach ($files as $file) {
+            if (! str_starts_with($file->path, 'app/Modules/Website/Http/Public/')) {
+                continue;
+            }
+
+            foreach ($file->references() as $reference) {
+                if (str_starts_with($reference['name'], $module) && ! $allowed($reference['name'])) {
+                    $problems[] = "{$file->path}:{$reference['line']} uses [{$reference['name']}]; a public page reads through PublicSite";
+                }
+            }
+
+            foreach ($file->staticCalls() as $call) {
+                $method = strtolower($call['method']);
+                if (self::last($call['class']) === 'DB' || $method === 'query' || str_starts_with($method, 'find') || str_starts_with($method, 'where')) {
+                    $problems[] = "{$file->path}:{$call['line']} calls {$call['class']}::{$call['method']}(); a public page reads through PublicSite";
+                }
+            }
+        }
+
+        return array_values(array_unique($problems));
+    }
+
     /**
      * @param  list<array{key: string, namespace: string, directory: string, dependsOn: list<string>, tier?: string}>  $modules
      * @return array{key: string, namespace: string, directory: string, dependsOn: list<string>, tier?: string}|null

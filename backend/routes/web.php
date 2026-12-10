@@ -7,10 +7,24 @@ use App\Platform\Identity\Livewire\OtpLogin;
 use App\Platform\Identity\Livewire\SchoolChooser;
 use App\Platform\Identity\LocalSignIn;
 use App\Platform\Modules\ModuleList;
+use App\Platform\Tenancy\PublicHosts;
 use App\Platform\Ui\Livewire\SchoolHome;
 use Illuminate\Support\Facades\Route;
 
-// The staff web (ARCHITECTURE 1.6). Loaded under the `web` middleware group.
+// Loaded under the `web` middleware group (session, CSRF, flashed errors and old input).
+
+// The schools' public websites (website plan N3), first: each module's Routes/public.php, twice. On a school's own
+// domain (any host but a staff host, PublicHosts) the host group answers every path, ending in its not-found page, so
+// nothing below is reachable there. On a staff host, the same pages answer under /site/{site}. school.public sets the
+// school; `module:<key>` answers the site's 404 while the module is off. The host group comes first, so /site/{x} on a
+// school's domain is that school's not-found page, never another school's site.
+foreach (app(ModuleList::class)->routeFiles('public.php') as $module => $file) {
+    Route::domain('{websiteHost}')->where(['websiteHost' => PublicHosts::pattern()])
+        ->middleware(['school.public', "module:{$module}"])->name('site.host.')->group($file);
+    Route::prefix('site/{site}')->middleware(['school.public', "module:{$module}"])->name('site.slug.')->group($file);
+}
+
+// The staff web (ARCHITECTURE 1.6), on the staff hosts.
 
 Route::redirect('/', '/schools');
 

@@ -1,0 +1,19 @@
+<?php
+
+declare(strict_types=1);
+
+// The schools' public websites (website plan, N3). Read by Platform\Tenancy\PublicHosts.
+
+$appHost = parse_url((string) env('APP_URL', 'http://localhost'), PHP_URL_HOST);
+
+return [
+    // The hosts that serve the staff side: `/`, `/login` and `/s/...`, and `/site/{slug}` for a school's site. Any
+    // other host is a school's own domain (schools.website_domain), which serves only that school's site. STAFF_HOSTS
+    // is a comma-separated list, merged with APP_URL's host, localhost and 127.0.0.1; any IP-literal host is a staff
+    // host as well (a phone on the LAN). List every staff address here before a school's domain is pointed at the
+    // server: a staff address missing from it would answer as a site's 404.
+    'staff_hosts' => array_values(array_unique(array_filter(array_map(
+        fn (string $host): string => strtolower(trim($host)),
+        [...explode(',', (string) env('STAFF_HOSTS', '')), is_string($appHost) ? $appHost : '', 'localhost', '127.0.0.1'],
+    ), fn (string $host): bool => $host !== ''))),
+];

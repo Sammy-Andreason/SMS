@@ -165,6 +165,8 @@ Guard rails:
 
 Screens live in `app/Modules/<Name>/Livewire/`, and navigation respects `school_modules`.
 
+**Staff hosts and school domains (website plan, 2026-12-11).** The staff web answers only on a staff host: `config('sites.staff_hosts')`, which is the env value `STAFF_HOSTS` (comma separated) merged with the `APP_URL` host, `localhost` and `127.0.0.1`, plus any IP-literal host (a phone on the LAN). Every other host is a school's own domain (`schools.website_domain`, set by the platform owner) and serves only that school's public website: its routes are registered first in `routes/web.php` and end in a catch-all not-found page, so `/`, `/login`, `/s/...` and `/up` there are the site's 404. List every staff address in `STAFF_HOSTS` before a school's domain is pointed at the server; a missing one answers as a site's 404.
+
 ---
 
 ## 2. Multi-tenancy
@@ -205,6 +207,8 @@ Global (allow-list, no `school_id`, no RLS): `schools`, `users`, `user_identifie
 Everything else is a tenant table, including join tables (`guardian_students`, `class_subjects`), settings, audit events, files, notifications.
 
 Only `Platform\Identity` may query `users` and `user_identifiers` (arch test). Module code never looks a person up by email or phone in global tables, so a school cannot learn whether a contact exists elsewhere.
+
+**Public website requests (website plan, 2026-12-11).** A visitor of a school's public website is anonymous, yet the site's pages read tenant tables under RLS like everything else. `school.public` (`Platform\Tenancy\Http\SetPublicSchool`) is the one place such a request gets a school: from the host (a unique `schools.website_domain`, looked up on the global `schools` table, active schools only, a leading `www.` dropped) or from `/site/{site}` (the slug, on a staff host). It sets `CurrentSchool` outside any transaction and clears it when the request ends, as `school.web` does, and resolves no user and no `AccessContext`, whoever is signed in. An unknown host or slug, an inactive school and a school with the website switched off all answer the same 404. This is not a cross-school path (§2.4): it reads one global row and then works inside that one school. Public controllers read only through `Website\Queries\PublicSite`, whose methods return published rows only (arch test).
 
 ### 2.4 The legitimate cross-school paths
 

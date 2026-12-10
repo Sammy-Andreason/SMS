@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Website\Http\Preview\PreviewPages;
 use App\Modules\Website\Livewire\Start;
 use Illuminate\Support\Facades\Route;
 
@@ -11,3 +12,8 @@ use Illuminate\Support\Facades\Route;
 
 // The start route (switch.startRoute): it is how the website gets switched on, so it has no `module:website`.
 Route::livewire('/website/start', Start::class)->middleware('can:website.manage')->name('website.start');
+
+Route::prefix('website')->name('website.')->middleware(['can:website.manage', 'module:website'])->group(function (): void {
+    // The preview of the public pages (PreviewPages): each content task adds its page here.
+    Route::get('/preview', [PreviewPages::class, 'home'])->name('preview.home');
+});

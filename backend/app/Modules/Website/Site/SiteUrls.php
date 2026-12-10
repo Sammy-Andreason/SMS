@@ -1,0 +1,64 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Website\Site;
+
+use Illuminate\Support\Facades\Route;
+
+/**
+ * Links between a school's public pages, for the mode the page is in (SiteContext). Every public route has two names,
+ * `site.host.{name}` (the school's domain) and `site.slug.{name}` (/site/{slug}):
+ *
+ *  - host: root paths (`/`, `/news`), the host filled by the URL default SetPublicSchool set;
+ *  - slug: `/site/{slug}/...` paths, the slug filled the same way;
+ *  - preview: SetPublicSchool has not run and there are no URL defaults, so the host or the slug is passed here, and a
+ *    link goes to the public address of the same page: on the school's domain if it has one, else /site/{slug}.
+ */
+final readonly class SiteUrls
+{
+    public function __construct(private SiteContext $site) {}
+
+    /** Whether the site has a page named $name (later tasks add theirs; the nav shows only pages that exist). */
+    public static function has(string $name): bool
+    {
+        return Route::has('site.host.'.$name);
+    }
+
+    /**
+     * What a root-relative link (`/gallery`) is prefixed with: empty on the host, `/site/{slug}` in slug mode, the
+     * public address of the site's home in preview.
+     */
+    public function base(): string
+    {
+        return rtrim($this->to('home'), '/');
+    }
+
+    /** @param  array<string, mixed>  $parameters */
+    public function to(string $name, array $parameters = []): string
+    {
+        return $this->url($name, $parameters, false);
+    }
+
+    /** @param  array<string, mixed>  $parameters */
+    public function absolute(string $name, array $parameters = []): string
+    {
+        return $this->url($name, $parameters, true);
+    }
+
+    /** @param  array<string, mixed>  $parameters */
+    private function url(string $name, array $parameters, bool $absolute): string
+    {
+        $school = $this->site->school;
+
+        return match ($this->site->mode) {
+            SiteContext::HOST => route('site.host.'.$name, $parameters, $absolute),
+            SiteContext::SLUG => route('site.slug.'.$name, $parameters, $absolute),
+            // The school's domain is another host than the staff one the preview is on, so its links are absolute, in
+            // the preview's scheme and on the default port (never the staff address's port).
+            default => $school->website_domain !== null
+                ? request()->getScheme().'://'.$school->website_domain.rtrim(route('site.host.'.$name, ['websiteHost' => $school->website_domain, ...$parameters], false), '/')
+                : route('site.slug.'.$name, ['site' => $school->slug, ...$parameters], $absolute),
+        };
+    }
+}

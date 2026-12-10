@@ -212,3 +212,6 @@
   cal.hidden = false;
   render();
 })();
+
+// --- the layout's script guard (system change, plan N8 change 4): every block above ran ---
+window.__siteReady = true;

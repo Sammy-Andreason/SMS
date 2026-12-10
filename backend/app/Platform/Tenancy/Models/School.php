@@ -28,6 +28,8 @@ use Illuminate\Database\Eloquent\Model;
  * @property string|null $logo_path
  * @property bool $is_active
  * @property int|null $sms_monthly_cap the owner's monthly SMS cap; null is the default rate (SmsUsage::cap)
+ * @property string|null $website_domain the school's own domain, serving its public website (PublicHosts); written
+ *                                       only by SetWebsiteDomain, so it is not fillable
  */
 #[Fillable(['name', 'slug', 'timezone', 'currency', 'logo_path', 'is_active'])]
 #[UseFactory(SchoolFactory::class)]

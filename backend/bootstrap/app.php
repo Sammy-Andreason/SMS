@@ -7,6 +7,7 @@ use App\Platform\Http\RenderProblems;
 use App\Platform\Http\RequireAppVersion;
 use App\Platform\Owner\Http\EnsurePlatformOwner;
 use App\Platform\Settings\Http\RequireModule;
+use App\Platform\Tenancy\Http\SetPublicSchool;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -33,15 +34,19 @@ return Application::configure(basePath: dirname(__DIR__))
         // also Livewire persistent middleware (AppServiceProvider), so updates re-run it. (One alias() call: each
         // call replaces the aliases set before it.) `owner` guards the owner area (/owner), which has no school.
         // `module:<key>` answers 404 for a route of a module switched off in the current school, so it runs after
-        // the tenant middleware (route middleware follows the group's).
+        // the tenant middleware (route middleware follows the group's). `school.public` (SetPublicSchool) sets the
+        // school of a public website request from its host or /site/{site}, for anonymous visitors; it too runs before
+        // route model binding.
         $middleware->alias([
             'school' => ResolveSchool::class,
             'school.web' => SetSchoolTenant::class,
+            'school.public' => SetPublicSchool::class,
             'owner' => EnsurePlatformOwner::class,
             'module' => RequireModule::class,
         ]);
         $middleware->prependToPriorityList(SubstituteBindings::class, ResolveSchool::class);
         $middleware->prependToPriorityList(SubstituteBindings::class, SetSchoolTenant::class);
+        $middleware->prependToPriorityList(SubstituteBindings::class, SetPublicSchool::class);
 
         // A signed-in user on /login goes to their schools; a guest on a staff page goes to /login.
         $middleware->redirectUsersTo('/schools');

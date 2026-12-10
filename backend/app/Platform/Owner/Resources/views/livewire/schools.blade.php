@@ -26,5 +26,20 @@
         </div>
     @endif
 
+    @if ($domainSchool !== null)
+        <div class="ui-panel flex flex-col gap-3" wire:key="website-domain-{{ $domainSchool->id }}">
+            <div>
+                <h2 class="m-0 text-[15px] font-semibold">{{ __('owner.website_domain.title') }}: {{ $domainSchool->name }}</h2>
+                <p class="ui-hint m-0">{{ __('owner.website_domain.intro', ['slug' => $domainSchool->slug]) }}</p>
+            </div>
+            <x-ui::form submit="saveWebsiteDomain" :submit-label="__('owner.website_domain.save')">
+                <x-ui::field.text name="domain" :label="__('owner.website_domain.domain')" :hint="__('owner.website_domain.hint')" />
+                <x-slot:secondary>
+                    <button type="button" class="ui-btn" wire:click="cancelWebsiteDomain">{{ __('owner.website_domain.cancel') }}</button>
+                </x-slot:secondary>
+            </x-ui::form>
+        </div>
+    @endif
+
     <x-ui::table :table="$table" />
 </div>
