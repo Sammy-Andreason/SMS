@@ -6,6 +6,7 @@ namespace App\Providers;
 
 use App\Platform\Approvals\ApprovalQueues;
 use App\Platform\Audit\AuditContext;
+use App\Platform\Authorization\BuiltInRoles;
 use App\Platform\Authorization\Http\SetSchoolTenant;
 use App\Platform\Authorization\Models\SchoolRole;
 use App\Platform\Authorization\Models\SchoolRolePermission;
@@ -36,6 +37,7 @@ use App\Platform\Settings\Settings;
 use App\Platform\Support\Models\SupportGrant;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Jobs\Queues;
+use App\Platform\Tenancy\Models\School;
 use App\Platform\Ui\Navigation;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Database\Events\ConnectionEstablished;
@@ -118,6 +120,11 @@ class AppServiceProvider extends ServiceProvider
 
         AuditContext::listen();
         TrustedProxies::apply();
+
+        // Every new school gets the five built-in roles. CreateSchool saves it as the current school, so they exist
+        // before its first admin is made. A school created inside a transaction while another (or none) is current
+        // throws SchoolSwitchInTransaction; createQuietly() skips this (tests of the migration path).
+        School::created(fn (School $school) => $this->app->make(BuiltInRoles::class)->seedFor($school));
 
         // The one place migrations are registered (beside database/migrations): every module's directory, plus
         // the test fixtures while running tests. `composer test` runs migrate:fresh with no --path, so it runs

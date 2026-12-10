@@ -392,6 +392,7 @@ it('updates the row another request inserted first, when the two first saves rac
             SchoolSetting::query()->delete();
             $current->clear();
             ActsInSchool::purgeAudit($school);
+            ActsInSchool::purgeRoles($school);
             $school->delete();
         }
         DB::setDefaultConnection($original);

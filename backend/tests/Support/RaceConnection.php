@@ -68,6 +68,7 @@ final class RaceConnection
                 SchoolSetting::query()->get()->each(fn (SchoolSetting $setting) => $setting->delete());
                 $current->clear();
                 ActsInSchool::purgeAudit($school);
+                ActsInSchool::purgeRoles($school);
                 $school->delete();
             }
         } finally {

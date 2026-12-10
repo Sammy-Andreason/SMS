@@ -6,14 +6,26 @@ use App\Platform\Authorization\Models\SchoolRole;
 use App\Platform\Authorization\Models\SchoolRolePermission;
 use App\Platform\Authorization\Role;
 use App\Platform\Tenancy\CurrentSchool;
+use App\Platform\Tenancy\Models\School;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 // These run as sms_app (the default connection): the real application role, subject to the policy.
 
+/**
+ * Two schools made quietly, without the five built-in roles BuiltInRoles gives every new school, so these tests
+ * see only the rows they write.
+ *
+ * @return array{School, School}
+ */
+function quietSchools(): array
+{
+    return [School::factory()->createQuietly(), School::factory()->createQuietly()];
+}
+
 it('keeps a school\'s roles and their permissions from another school, through Eloquent and raw SQL', function (): void {
-    [$a, $b] = twoSchools();
+    [$a, $b] = quietSchools();
     $current = app(CurrentSchool::class);
 
     $current->set($a);
@@ -30,7 +42,7 @@ it('keeps a school\'s roles and their permissions from another school, through E
 });
 
 it('refuses a role or a permission row written with another school\'s school_id', function (): void {
-    [$a, $b] = twoSchools();
+    [$a, $b] = quietSchools();
     $current = app(CurrentSchool::class);
     $current->set($a);
     $role = SchoolRole::factory()->create();
@@ -53,7 +65,7 @@ it('refuses a role or a permission row written with another school\'s school_id'
 });
 
 it('refuses a permission row whose role belongs to another school', function (): void {
-    [$a, $b] = twoSchools();
+    [$a, $b] = quietSchools();
     $current = app(CurrentSchool::class);
     $current->set($b);
     $roleOfB = SchoolRole::factory()->create();
@@ -69,7 +81,7 @@ it('refuses a permission row whose role belongs to another school', function ():
 });
 
 it('allows one built-in role of each key per school and any number of custom roles', function (): void {
-    [$a, $b] = twoSchools();
+    [$a, $b] = quietSchools();
     $current = app(CurrentSchool::class);
     $current->set($a);
 
@@ -91,7 +103,7 @@ it('allows one built-in role of each key per school and any number of custom rol
 });
 
 it('refuses two roles with the same name in one school, also in another case', function (): void {
-    [$a, $b] = twoSchools();
+    [$a, $b] = quietSchools();
     $current = app(CurrentSchool::class);
     $current->set($a);
     SchoolRole::factory()->create(['name' => 'Editor']);
@@ -108,7 +120,7 @@ it('refuses two roles with the same name in one school, also in another case', f
 });
 
 it('refuses changing built_in on a saved role', function (): void {
-    [$a] = twoSchools();
+    [$a] = quietSchools();
     app(CurrentSchool::class)->set($a);
     $builtIn = SchoolRole::factory()->builtIn(Role::Librarian)->create();
     $custom = SchoolRole::factory()->create();
@@ -129,7 +141,7 @@ it('refuses changing built_in on a saved role', function (): void {
 });
 
 it('lists a role\'s granted keys sorted, leaving out the ones taken away', function (): void {
-    [$a] = twoSchools();
+    [$a] = quietSchools();
     app(CurrentSchool::class)->set($a);
     $role = SchoolRole::factory()->create();
 

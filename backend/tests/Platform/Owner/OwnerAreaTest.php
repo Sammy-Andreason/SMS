@@ -295,7 +295,8 @@ it('answers a school that loses a race for its slug as slug_taken, writing nothi
     School::creating(function (School $school) use (&$raced): void {
         if (! $raced) {
             $raced = true;
-            School::factory()->create(['slug' => $school->slug]);
+            // Quietly: the other request's school would be seeded in its own request, not inside this transaction.
+            School::factory()->createQuietly(['slug' => $school->slug]);
         }
     });
 

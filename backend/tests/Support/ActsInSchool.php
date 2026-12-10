@@ -114,7 +114,22 @@ final class ActsInSchool
     }
 
     /**
-     * Removes rows a race test really committed to insert-only tables, then the school. The app role cannot, by
+     * Removes a school's committed roles (BuiltInRoles seeds five for every school a race test commits) and the
+     * staff_roles rows that point at them, which block deleting the school. On the owner connection, as that school.
+     */
+    public static function purgeRoles(School $school): void
+    {
+        DB::connection('pgsql_owner')->transaction(function () use ($school): void {
+            $connection = DB::connection('pgsql_owner');
+            $connection->select("select set_config('app.school_id', ?, true)", [$school->id]);
+            $connection->table('staff_roles')->delete();
+            $connection->table('school_role_permissions')->delete();
+            $connection->table('school_roles')->delete();
+        });
+    }
+
+    /**
+     * Removes rows a race test really committed to insert-only tables, then the school's roles (purgeRoles) and the school. The app role cannot, by
      * design, and neither can the owner unless BlueprintMacros::PURGE_FACTS is on for its transaction (the
      * insert-only trigger checks both). $tables are deleted in the order given: children first. The school's other
      * rows (audit events included: purgeAudit) must be gone already.
@@ -123,6 +138,7 @@ final class ActsInSchool
      */
     public static function purgeFacts(School $school, array $tables): void
     {
+        self::purgeRoles($school);
         $connection = DB::connection('pgsql_owner');
         $connection->transaction(function () use ($connection, $school, $tables): void {
             $connection->select('select set_config(?, ?, true)', [BlueprintMacros::PURGE_FACTS, 'on']);
