@@ -482,3 +482,71 @@ it('takes effect on the holder\'s next request', function (): void {
         ->and($next->can('platform.files.download'))->toBeTrue()
         ->and($next->isStaff())->toBeTrue();
 });
+
+it('answers a save or delete naming another school\'s role as gone, and changes nothing there', function (): void {
+    $other = School::factory()->create();
+    $foreign = inSchool($other, function (): SchoolRole {
+        $role = SchoolRole::factory()->create(['name' => 'Their editor']);
+        SchoolRolePermission::factory()->create(['role_id' => $role->id, 'permission' => 'people.student.view']);
+
+        return $role;
+    });
+    $school = School::factory()->create();
+    ActsInSchool::setupAdmin($school);
+
+    expect(refusedWith(fn () => ssrSave(['name' => 'Taken over', 'permissions' => ['school.structure.view']], $foreign)))->toBe('role|settings.roles.gone')
+        ->and(refusedWith(fn () => app(DeleteSchoolRole::class)->handle($foreign)))->toBe('role|settings.roles.gone')
+        ->and(inSchool($other, fn (): ?string => SchoolRole::query()->find($foreign->id)?->name))->toBe('Their editor')
+        ->and(inSchool($other, fn (): array => ssrRows($foreign)))->toBe(['people.student.view' => true])
+        ->and(SchoolRole::query()->count())->toBe(5)
+        ->and(AuditEvent::query()->where('action', 'like', 'platform.school_role%')->count())->toBe(0);
+});
+
+it('answers a save or delete of a role deleted a moment before as gone', function (): void {
+    $school = School::factory()->create();
+    ActsInSchool::setupAdmin($school);
+    $custom = ssrSave(['name' => 'Website editor', 'permissions' => ['people.student.view']]);
+    $stale = SchoolRole::query()->findOrFail($custom->id);
+    app(DeleteSchoolRole::class)->handle($custom);
+
+    expect(refusedWith(fn () => ssrSave(['name' => 'Website editor', 'permissions' => ['school.structure.view']], $stale)))->toBe('role|settings.roles.gone')
+        ->and(refusedWith(fn () => app(DeleteSchoolRole::class)->handle($stale)))->toBe('role|settings.roles.gone')
+        ->and(SchoolRole::query()->find($custom->id))->toBeNull()
+        ->and(SchoolRolePermission::query()->where('role_id', $custom->id)->count())->toBe(0);
+});
+
+it('keeps the description when none is sent, and clears it when a blank one is', function (): void {
+    $school = School::factory()->create();
+    ActsInSchool::setupAdmin($school);
+    $custom = ssrSave(['name' => 'Website editor', 'description' => 'Keeps the website', 'permissions' => []]);
+
+    expect(ssrSave(['name' => 'Web editor', 'permissions' => []], $custom)->fresh()?->description)->toBe('Keeps the website')
+        ->and(ssrSave(['name' => 'Web editor', 'description' => '  ', 'permissions' => []], $custom)->fresh()?->description)->toBeNull()
+        ->and(ssrSave(['name' => 'Web editor', 'description' => 'Back', 'permissions' => []], $custom)->fresh()?->description)->toBe('Back')
+        ->and(ssrSave(['name' => 'Web editor', 'description' => null, 'permissions' => []], $custom)->fresh()?->description)->toBeNull();
+});
+
+it('judges the ticks on the role as stored, not on the copy the caller loaded', function (): void {
+    $school = School::factory()->create();
+    ActsInSchool::setupAdmin($school);
+    $custom = ssrSave(['name' => 'Website editor', 'permissions' => ['people.student.view']]);
+
+    // A copy that claims, in memory only, to be the school admin: the admin's own tick is still refused.
+    $copy = SchoolRole::query()->findOrFail($custom->id);
+    $copy->built_in = Role::SchoolAdmin;
+
+    expect(refusedWith(fn () => ssrSave(['name' => 'Website editor', 'permissions' => [PermissionRegistry::ROLES_MANAGE]], $copy)))->toBe('permissions|settings.roles.permission_invalid')
+        ->and(ssrRows($custom))->toBe(['people.student.view' => true, 'platform.files.download' => true]);
+});
+
+it('locks a role it saves without blocking a staff save that gives the role', function (): void {
+    $school = School::factory()->create();
+    ActsInSchool::setupAdmin($school);
+    $custom = ssrSave(['name' => 'Website editor', 'permissions' => []]);
+
+    $locks = lockingSelects(fn () => ssrSave(['name' => 'Web editor', 'permissions' => ['people.student.view']], $custom));
+
+    expect($locks)->toHaveCount(1)
+        ->and($locks[0])->toContain('from "school_roles"')
+        ->and($locks[0])->toContain('for no key update');
+});

@@ -18,6 +18,7 @@ use App\Platform\Ui\Table\SelectFilter;
 use App\Platform\Ui\Table\WithDataTable;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Collection;
 use Livewire\Attributes\Layout;
 use Livewire\Component;
 
@@ -31,6 +32,9 @@ class Index extends Component
 {
     use RequiresPermission, WithDataTable;
 
+    /** @var Collection<int, SchoolRole>|null the school's roles, read once per request (private: never kept between requests) */
+    private ?Collection $schoolRoles = null;
+
     /** @return Builder<Staff> */
     protected function query(): Builder
     {
@@ -43,7 +47,7 @@ class Index extends Component
         $school = app(CurrentSchool::class)->require();
         $canEdit = $this->may('people.staff.manage');
         // Where each role comes in the form's order, so every row lists its roles the same way.
-        $position = app(SchoolRoles::class)->all()->values()->mapWithKeys(fn (SchoolRole $role, int $at): array => [$role->id => $at])->all();
+        $position = $this->schoolRoles()->values()->mapWithKeys(fn (SchoolRole $role, int $at): array => [$role->id => $at])->all();
 
         return [
             Column::make('name', 'people.staff.name')->sortable()->searchable()
@@ -65,7 +69,7 @@ class Index extends Component
     protected function filters(): array
     {
         // The school's roles by name: the school's own text, shown as it is.
-        $roles = app(SchoolRoles::class)->all()->mapWithKeys(fn (SchoolRole $role): array => [$role->id => $role->name])->all();
+        $roles = $this->schoolRoles()->mapWithKeys(fn (SchoolRole $role): array => [$role->id => $role->name])->all();
 
         return [
             SelectFilter::make(
@@ -117,5 +121,11 @@ class Index extends Component
             'addUrl' => $this->addUrlFor('people.staff.manage', 'people.staff.create'),
             'addLabel' => 'people.staff.add',
         ])->title(__('people.staff.title'));
+    }
+
+    /** @return Collection<int, SchoolRole> */
+    private function schoolRoles(): Collection
+    {
+        return $this->schoolRoles ??= app(SchoolRoles::class)->all();
     }
 }

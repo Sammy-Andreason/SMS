@@ -688,3 +688,50 @@ it('with no access bound, any role may be given (first admin, seeders)', functio
     expect(staffRoleRows($a, $staff))->toBe([['role_id' => builtInRole($a, Role::SchoolAdmin)->id, 'role' => 'school_admin']])
         ->and(inSchool($a, fn (): ?string => Staff::query()->find($staff->id)?->email))->toBe('seeded.new@example.com');
 });
+
+/**
+ * Every statement $callback runs, in order.
+ *
+ * @return list<string>
+ */
+function statementsOf(Closure $callback): array
+{
+    $sql = [];
+    DB::listen(function (QueryExecuted $query) use (&$sql): void {
+        $sql[] = $query->sql;
+    });
+    $callback();
+
+    return $sql;
+}
+
+it('locks the staff row first in a save, an archive and a restore, so the role check and the write see one state', function (string $action): void {
+    [$a] = twoSchools();
+    saveStaff($a, ['name' => 'Admin One', 'roles' => ['school_admin']]);
+    $admin = saveStaff($a, ['name' => 'Admin Two', 'email' => 'two@example.com', 'roles' => ['school_admin']]);
+    $librarian = saveStaff($a, ['name' => 'Librarian', 'email' => 'lib@example.com', 'roles' => ['librarian']]);
+    if ($action === 'restore') {
+        archiveIn($a, $librarian);
+    }
+    bindStaffManager();
+
+    $sql = statementsOf(fn () => match ($action) {
+        'save' => saveStaff($a, ['name' => 'Librarian', 'email' => 'lib.new@example.com', 'roles' => ['librarian']], $librarian),
+        'archive' => archiveIn($a, $librarian),
+        'restore' => restoreIn($a, $librarian),
+        // By the school admin's own hand: the staff row is locked before LastSchoolAdmin locks the admin rows.
+        'admin' => (function () use ($a, $admin): Staff {
+            unbindAccess();
+
+            return saveStaff($a, ['name' => 'Admin Two', 'roles' => []], $admin);
+        })(),
+        default => throw new LogicException("No case [{$action}]."),
+    });
+
+    $staffLock = array_find_key($sql, fn (string $q): bool => str_contains($q, 'from "staff" where') && str_contains($q, 'for update'));
+    $firstRoleRead = array_find_key($sql, fn (string $q): bool => str_contains($q, '"staff_roles"'));
+
+    expect($staffLock)->not->toBeNull('the staff row is not locked')
+        ->and($firstRoleRead)->not->toBeNull('no staff role was read')
+        ->and($staffLock !== null && $firstRoleRead !== null && $staffLock < $firstRoleRead)->toBeTrue('the staff row is locked after a staff role read');
+})->with(['save', 'archive', 'restore', 'admin']);

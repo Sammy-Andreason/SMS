@@ -18,17 +18,26 @@ use Illuminate\Support\Facades\Gate;
 use Tests\Support\ActsInSchool;
 use Tests\Support\SourceFile;
 
+/** How many queries $callback runs: the query log, switched on for it alone and emptied after. */
+function queriesRunBy(Closure $callback): int
+{
+    DB::flushQueryLog();
+    DB::enableQueryLog();
+    try {
+        $callback();
+
+        return count(DB::getQueryLog());
+    } finally {
+        DB::disableQueryLog();
+        DB::flushQueryLog();
+    }
+}
+
 /** The number of queries SchoolAccess::resolve runs for $user in $school. */
 function resolveQueryCount(School $school, User $user): int
 {
     ActsInSchool::as($school);
-    $count = 0;
-    DB::listen(function () use (&$count): void {
-        $count++;
-    });
-    app(SchoolAccess::class)->resolve($user, $school);
-    $counted = $count;
-    // DB::listen cannot be removed: later queries keep counting into $count, which nobody reads again.
+    $counted = queriesRunBy(fn () => app(SchoolAccess::class)->resolve($user, $school));
     ActsInSchool::none();
 
     return $counted;
@@ -70,17 +79,15 @@ it('answers 500 gate checks without a single query', function (): void {
     ActsInSchool::signedIn($school, $user);
     $permissions = array_keys(app(PermissionRegistry::class)->permissions());
 
-    $queries = 0;
-    DB::listen(function () use (&$queries): void {
-        $queries++;
-    });
     $checks = 0;
-    while ($checks < 500) {
-        foreach ($permissions as $permission) {
-            Gate::allows($permission);
-            $checks++;
+    $queries = queriesRunBy(function () use ($permissions, &$checks): void {
+        while ($checks < 500) {
+            foreach ($permissions as $permission) {
+                Gate::allows($permission);
+                $checks++;
+            }
         }
-    }
+    });
 
     expect($queries)->toBe(0)->and($checks)->toBeGreaterThanOrEqual(500);
     ActsInSchool::none();

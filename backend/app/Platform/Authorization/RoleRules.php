@@ -20,7 +20,8 @@ use LogicException;
  * - Not offered: the parent and student apps' permissions.
  * - Together: a set ticked as one, shown as its first permission, which speaks for the set (ruling R16).
  * - Derived: never a tick, held exactly when one of its sources is: approvals.view from every registered approval
- *   queue's permission, and each module's `derived`.
+ *   queue's permission, and each module's `derived`. A derived key is never also tied, kept, on every staff role or
+ *   never offered, and never derived from a derived key (refused when the rules are built).
  * - Money controls: [maker, approver] pairs one person should not hold together; the Roles screen warns.
  *
  * Applying the rules to today's defaults changes nothing (RoleRulesTest).
@@ -90,6 +91,15 @@ final class RoleRules
                 if (isset($this->moduleDerived[$source]) || $source === PermissionRegistry::APPROVALS_VIEW) {
                     throw new LogicException("Derived permission [{$permission}] follows [{$source}], itself derived.");
                 }
+            }
+        }
+
+        // A derived key is never a tick: one that is also tied, kept, on every staff role or never offered would make
+        // offered() and normalise() disagree in silence.
+        $fixed = array_flip([...array_keys($this->together), ...array_keys($this->tiedOff), ...$adminKeeps, ...PermissionRegistry::EVERY_STAFF_ROLE, ...PermissionRegistry::NOT_OFFERED]);
+        foreach (array_keys($this->moduleDerived) as $permission) {
+            if (isset($fixed[$permission])) {
+                throw new LogicException("Derived permission [{$permission}] is also ticked together, kept by the school admin, on every staff role or never offered.");
             }
         }
 
@@ -260,7 +270,10 @@ final class RoleRules
             foreach ($this->modules->all as $manifest) {
                 foreach ($manifest->approvals as $class) {
                     $queue = app($class);
-                    $queues[] = $queue instanceof ApprovalQueue ? $queue->permission() : throw new LogicException("[{$class}] is no approval queue.");
+                    $permission = $queue instanceof ApprovalQueue ? $queue->permission() : throw new LogicException("[{$class}] is no approval queue.");
+                    $queues[] = isset($this->moduleDerived[$permission])
+                        ? throw new LogicException("Approval queue permission [{$permission}] is itself derived.")
+                        : $permission;
                 }
             }
 

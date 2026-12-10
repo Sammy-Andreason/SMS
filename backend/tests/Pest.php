@@ -105,6 +105,17 @@ function twoSchools(): array
 }
 
 /**
+ * Two schools made quietly, without the five built-in roles every new school is given (BuiltInRoles), so a test or
+ * a count in either sees only the rows it writes. A StaffRole made in one needs BuiltInRoles::seed() there first.
+ *
+ * @return array{School, School}
+ */
+function quietSchools(): array
+{
+    return [School::factory()->createQuietly(), School::factory()->createQuietly()];
+}
+
+/**
  * Raw query helpers, typed so tests can assert on catalogue rows.
  *
  * @param  list<mixed>  $bindings

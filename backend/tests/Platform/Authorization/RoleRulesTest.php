@@ -10,6 +10,7 @@ use App\Platform\Authorization\RoleRules;
 use App\Platform\Authorization\SchoolRoles;
 use App\Platform\Modules\ModuleList;
 use App\Platform\Modules\ModuleManifest;
+use App\Platform\Modules\ModuleRegistry;
 use App\Platform\Tenancy\Models\School;
 use Tests\Fixtures\Modules\Good\GoodServiceProvider;
 use Tests\Support\ActsInSchool;
@@ -217,4 +218,83 @@ it('refuses a manifest whose roleRules name another module\'s permission', funct
     ] as $bad) {
         expect(fn () => $manifest($bad))->toThrow(InvalidArgumentException::class);
     }
+});
+
+/**
+ * RoleRules over the real modules plus a probe module with $roleRules, built straight from the constructor, so a rule
+ * the manifest reader would refuse still reaches RoleRules' own checks.
+ *
+ * @param  array{adminKeeps?: list<string>, together?: list<array{permissions: list<string>, labelKey: string}>, derived?: array<string, list<string>>, moneyControls?: list<array{0: string, 1: string}>}  $roleRules  missing kinds have none
+ * @param  list<class-string<ApprovalQueue>>  $approvals
+ */
+function rrRulesWith(array $roleRules, array $approvals = []): RoleRules
+{
+    $probe = new ModuleManifest(
+        key: 'probe', tier: 'feature', dependsOn: [],
+        permissions: ['probe.a.make' => 'x', 'probe.a.approve' => 'y', 'probe.a.view' => 'z', 'probe.a.check' => 'w'],
+        roleGrants: [], nav: [], provider: GoodServiceProvider::class, approvals: $approvals, roleRules: [...ModuleManifest::NO_ROLE_RULES, ...$roleRules],
+    );
+    $modules = new ModuleList([...ModuleRegistry::all(), $probe]);
+
+    return new RoleRules($modules, new PermissionRegistry($modules));
+}
+
+it('refuses rules that would make the form and the stored grants disagree', function (Closure $rules, string $message): void {
+    // offered() reads the derived keys, so a clash found on first use is found here too.
+    $offered = fn (): array => ($built = $rules()) instanceof RoleRules ? $built->offered(rrCustom()) : throw new LogicException('The dataset builds no RoleRules.');
+    expect($offered)->toThrow(LogicException::class, $message);
+})->with([
+    'a permission in two together sets' => [fn (): RoleRules => rrRulesWith(['together' => [
+        ['permissions' => ['probe.a.make', 'probe.a.approve'], 'labelKey' => 'x'],
+        ['permissions' => ['probe.a.view', 'probe.a.approve'], 'labelKey' => 'y'],
+    ]]), 'Permission [probe.a.approve] is in two together sets.'],
+    'a set first in one set and a member of another' => [fn (): RoleRules => rrRulesWith(['together' => [
+        ['permissions' => ['probe.a.make', 'probe.a.approve'], 'labelKey' => 'x'],
+        ['permissions' => ['probe.a.view', 'probe.a.make'], 'labelKey' => 'y'],
+    ]]), 'Permission [probe.a.make] is in two together sets.'],
+    'a derived key following a derived key' => [fn (): RoleRules => rrRulesWith(['derived' => ['probe.a.view' => ['probe.a.check'], 'probe.a.check' => ['probe.a.make']]]), 'Derived permission [probe.a.view] follows [probe.a.check], itself derived.'],
+    'a derived key following approvals.view' => [fn (): RoleRules => rrRulesWith(['derived' => ['probe.a.view' => ['approvals.view']]]), 'Derived permission [probe.a.view] follows [approvals.view], itself derived.'],
+    'an unknown approver' => [fn (): RoleRules => rrRulesWith(['moneyControls' => [['probe.a.make', 'probe.nothing.approve']]]), 'Money control [probe.a.make, probe.nothing.approve] names an unknown permission.'],
+    'a derived key in a together set' => [fn (): RoleRules => rrRulesWith([
+        'together' => [['permissions' => ['probe.a.make', 'probe.a.approve'], 'labelKey' => 'x']],
+        'derived' => ['probe.a.approve' => ['probe.a.view']],
+    ]), 'Derived permission [probe.a.approve] is also ticked'],
+    'a derived key the school admin keeps' => [fn (): RoleRules => rrRulesWith(['adminKeeps' => ['probe.a.view'], 'derived' => ['probe.a.view' => ['probe.a.make']]]), 'Derived permission [probe.a.view] is also ticked'],
+    'a derived key every staff role holds' => [fn (): RoleRules => rrRulesWith(['derived' => ['platform.files.download' => ['probe.a.make']]]), 'Derived permission [platform.files.download] is also ticked'],
+    'a derived key never offered' => [fn (): RoleRules => rrRulesWith(['derived' => ['app.children.view' => ['probe.a.make']]]), 'Derived permission [app.children.view] is also ticked'],
+]);
+
+it('refuses an approval queue whose permission is itself derived', function (): void {
+    $queue = new class implements ApprovalQueue
+    {
+        public function key(): string
+        {
+            return 'probe';
+        }
+
+        public function label(): string
+        {
+            return 'probe';
+        }
+
+        public function permission(): string
+        {
+            return 'probe.a.view';
+        }
+
+        public function count(): int
+        {
+            return 0;
+        }
+
+        public function url(): string
+        {
+            return '/';
+        }
+    };
+    app()->instance($queue::class, $queue);
+
+    $rules = rrRulesWith(['derived' => ['probe.a.view' => ['probe.a.make']]], [$queue::class]);
+
+    expect(fn () => $rules->offered(rrCustom()))->toThrow(LogicException::class, 'Approval queue permission [probe.a.view] is itself derived.');
 });

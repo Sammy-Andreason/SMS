@@ -36,7 +36,8 @@ use Illuminate\Support\Str;
  *    commits first is refused as invalid too (the foreign key, caught).
  * Nobody changes a record stronger than they are (WithinOwnRoles): giving or taking a role beyond the actor's own,
  * or changing the email or phone of someone who holds or is given one, is refused.
- * Every refusal is a FieldError naming the field, thrown before anything is written.
+ * Every refusal is a FieldError naming the field, thrown before anything is written. An existing record's row is
+ * locked first (WithinOwnRoles::lock), so the roles checked are the roles the save changes.
  */
 final readonly class SaveStaff
 {
@@ -87,6 +88,7 @@ final readonly class SaveStaff
     private function save(Staff $staff, array $attributes, ?array $roles): Staff
     {
         return DB::transaction(function () use ($staff, $attributes, $roles): Staff {
+            WithinOwnRoles::lock($staff);
             $this->assertWithinOwnRoles($staff, $attributes, $roles);
 
             if ($staff->exists && $roles !== null && ! self::holdsAdmin($roles)) {
@@ -137,7 +139,7 @@ final readonly class SaveStaff
         );
 
         if ($contactChanges) {
-            $this->withinOwnRoles->assertMayChange($staff, $roles ?? [], 'people.staff.role_beyond_own');
+            $this->withinOwnRoles->assertMayChangeContact($staff, $roles ?? []);
         }
     }
 

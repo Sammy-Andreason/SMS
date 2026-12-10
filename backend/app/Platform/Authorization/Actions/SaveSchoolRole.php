@@ -20,7 +20,7 @@ use Illuminate\Support\Facades\DB;
  * Creates a school role (custom: built_in null) or saves one, built-in or custom, with what it may do. Needs
  * school.roles.manage. Keys of $data:
  *  - name: required, trimmed, at most 60 characters, unique in the school whatever its case;
- *  - description: optional, trimmed, at most 200 characters; blank means none;
+ *  - description: trimmed, at most 200 characters; blank or null means none; an absent key leaves it as it is;
  *  - permissions: the ticks, a list of keys RoleRules::offered() offers on the role. Anything else (a key not offered,
  *    so school.roles.manage on any role but the built-in school admin, a derived key, a parent's, an unknown one, or
  *    no list at all) is refused before anything is written.
@@ -29,8 +29,9 @@ use Illuminate\Support\Facades\DB;
  * so the sync keeps the school's decision. Every row write is audited by the model, the role's name and description
  * too, and the change as a whole once, as `platform.school_role.permissions_changed`.
  *
- * An existing role's row is locked first, so two saves of one role run one after the other and each reads the rows
- * the other left.
+ * An existing role's row is locked first (FOR NO KEY UPDATE: a staff save giving the role is not held up), so two
+ * saves of one role run one after the other and each reads the rows the other left; the ticks are judged on the role as
+ * stored then. A role another school owns, or one deleted a moment before, is refused as gone.
  */
 final readonly class SaveSchoolRole
 {
@@ -50,12 +51,14 @@ final readonly class SaveSchoolRole
         AccessContext::require(PermissionRegistry::ROLES_MANAGE);
 
         $role ??= new SchoolRole;
-        $name = FieldInput::requiredText($data['name'] ?? null, new FieldError('name', 'settings.roles.name_required'), self::NAME_MAX);
-        $description = FieldInput::text($data['description'] ?? null, new FieldError('description', 'settings.roles.description_invalid'), self::DESCRIPTION_MAX);
-        $ticks = $this->ticks($role, $data['permissions'] ?? null);
+        $attributes = ['name' => FieldInput::requiredText($data['name'] ?? null, new FieldError('name', 'settings.roles.name_required'), self::NAME_MAX)];
+        if (array_key_exists('description', $data) || ! $role->exists) {
+            $attributes['description'] = FieldInput::text($data['description'] ?? null, new FieldError('description', 'settings.roles.description_invalid'), self::DESCRIPTION_MAX);
+        }
+        $ticks = self::tickList($data['permissions'] ?? null);
 
         try {
-            return DB::transaction(fn (): SchoolRole => $this->save($role, $name, $description, $ticks));
+            return DB::transaction(fn (): SchoolRole => $this->save($role, $attributes, $ticks));
         } catch (UniqueConstraintViolationException $e) {
             // Two saves checked the name at the same moment and the other one won. The transaction has rolled back;
             // answer as the check would have.
@@ -68,23 +71,25 @@ final readonly class SaveSchoolRole
     }
 
     /**
-     * @param  list<string>  $ticks
+     * @param  array{name: string, description?: string|null}  $attributes
+     * @param  list<mixed>  $ticks
      */
-    private function save(SchoolRole $role, string $name, ?string $description, array $ticks): SchoolRole
+    private function save(SchoolRole $role, array $attributes, array $ticks): SchoolRole
     {
         $stored = $role->exists
-            ? SchoolRole::query()->whereKey($role->getKey())->lockForUpdate()->first() ?? throw new FieldError('role', 'settings.roles.gone')
+            ? SchoolRole::query()->whereKey($role->getKey())->lock('for no key update')->first() ?? throw new FieldError('role', 'settings.roles.gone')
             : $role;
+        $ticks = $this->offeredTicks($stored, $ticks);
 
         $taken = SchoolRole::query()
-            ->whereRaw('lower(name) = lower(?)', [$name])
+            ->whereRaw('lower(name) = lower(?)', [$attributes['name']])
             ->when($stored->exists, fn ($query) => $query->whereKeyNot($stored->getKey()))
             ->exists();
         if ($taken) {
             throw new FieldError('name', 'settings.roles.name_taken');
         }
 
-        $stored->fill(['name' => $name, 'description' => $description])->save();
+        $stored->fill($attributes)->save();
 
         // Read after the lock: the rows another save of this role left, not what the caller loaded.
         /** @var array<string, SchoolRolePermission> $rows */
@@ -120,24 +125,33 @@ final readonly class SaveSchoolRole
     }
 
     /**
-     * The ticks sent: a list of keys, each offered on $role.
+     * The ticks sent, as a list: anything else is refused before the transaction, never read as "untick everything".
      *
-     * @return list<string>
+     * @return list<mixed>
      */
-    private function ticks(SchoolRole $role, mixed $value): array
+    private static function tickList(mixed $value): array
     {
-        $invalid = new FieldError('permissions', 'settings.roles.permission_invalid');
-
         if (! is_array($value) || ! array_is_list($value)) {
-            throw $invalid;
+            throw new FieldError('permissions', 'settings.roles.permission_invalid');
         }
 
+        return $value;
+    }
+
+    /**
+     * The ticks, each a key offered on $role as stored (read under the lock), before anything is written.
+     *
+     * @param  list<mixed>  $value
+     * @return list<string>
+     */
+    private function offeredTicks(SchoolRole $role, array $value): array
+    {
         $offered = array_flip(array_merge(...array_values($this->rules->offered($role))));
 
         $ticks = [];
         foreach ($value as $key) {
             if (! is_string($key) || ! isset($offered[$key])) {
-                throw $invalid;
+                throw new FieldError('permissions', 'settings.roles.permission_invalid');
             }
             $ticks[$key] = $key;
         }

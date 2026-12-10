@@ -28,7 +28,8 @@ final readonly class RestoreStaff
         $this->current->require();
 
         return DB::transaction(function () use ($staff, $reason): Staff {
-            $this->withinOwnRoles->assertMayChange($staff, [], 'people.staff.beyond_own');
+            WithinOwnRoles::lock($staff);
+            $this->withinOwnRoles->assertMayArchiveOrRestore($staff);
 
             $staff->archived_at = null;
             $staff->withAuditReason($reason)->save();

@@ -59,24 +59,13 @@ function modelIsClassified(string $class): bool
 }
 
 /**
- * Two schools made quietly, without the built-in roles every new school is given (BuiltInRoles), so a count in
- * either sees only the row the check wrote. The checks are unchanged: one row in A, none in B.
- *
- * @return array{School, School}
- */
-function isolationSchools(): array
-{
-    return [School::factory()->createQuietly(), School::factory()->createQuietly()];
-}
-
-/**
  * One row in school A is visible to A and (through Eloquent) invisible to B.
  *
  * @param  class-string<Model>  $class
  */
 function eloquentHidesFromOtherSchool(string $class): bool
 {
-    [$a, $b] = isolationSchools();
+    [$a, $b] = quietSchools();
     ActsInSchool::as($a);
     seedRolesFor($class);
     factoryOf($class)->create();
@@ -134,7 +123,7 @@ function seedRolesFor(string $class): void
  */
 function tableHidesFromOtherSchool(string $table, Closure $createInA): bool
 {
-    [$a, $b] = isolationSchools();
+    [$a, $b] = quietSchools();
     ActsInSchool::as($a);
     $createInA($a);
     $seenByA = DB::table($table)->count();
@@ -150,7 +139,7 @@ function tableHidesFromOtherSchool(string $table, Closure $createInA): bool
  */
 function tableRejectsForeignSchoolInsert(string $table, Closure $rowFor): bool
 {
-    [$a, $b] = isolationSchools();
+    [$a, $b] = quietSchools();
     ActsInSchool::as($a);
     $row = [...$rowFor($b), 'id' => (string) Str::uuid7()];
 
@@ -170,7 +159,7 @@ function tableRejectsForeignSchoolInsert(string $table, Closure $rowFor): bool
  */
 function tableHidesFromOtherSchoolsWrites(string $table, Closure $createInA): bool
 {
-    [$a, $b] = isolationSchools();
+    [$a, $b] = quietSchools();
     ActsInSchool::as($a);
     $createInA($a);
     ActsInSchool::as($b);

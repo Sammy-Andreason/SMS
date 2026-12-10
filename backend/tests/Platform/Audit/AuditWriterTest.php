@@ -119,6 +119,24 @@ it('writes actor_role staff for a custom-only holder and the built-in key otherw
         ->and($builtIn->actor_role)->toBe('librarian');
 });
 
+it('writes actor_role staff for a custom-role holder who is also a parent, and parent for a parent alone', function (): void {
+    $school = School::factory()->create();
+    ActsInSchool::as($school);
+    $registry = app(PermissionRegistry::class);
+
+    app()->instance(AccessContext::class, new AccessContext('custom-parent', [Role::Parent], 'staff-1', ['guardian-1'], null, $registry, ['people.student.view'], true));
+    $customParent = app(AuditWriter::class)->record('probe.custom_parent');
+    app()->instance(AccessContext::class, new AccessContext('librarian-parent', [Role::Librarian, Role::Parent], 'staff-2', ['guardian-2'], null, $registry));
+    $librarianParent = app(AuditWriter::class)->record('probe.librarian_parent');
+    app()->instance(AccessContext::class, new AccessContext('parent', [Role::Parent], null, ['guardian-3'], null, $registry));
+    $parent = app(AuditWriter::class)->record('probe.parent');
+    app()->forgetInstance(AccessContext::class);
+
+    expect($customParent->actor_role)->toBe('staff')
+        ->and($librarianParent->actor_role)->toBe('librarian')
+        ->and($parent->actor_role)->toBe('parent');
+});
+
 it('records via=console with no actor, request id or ip outside a request', function (): void {
     ActsInSchool::as(School::factory()->create());
 

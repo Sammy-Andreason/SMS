@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Platform\Authorization\Models\SchoolRole;
 use App\Platform\Authorization\Models\SchoolRolePermission;
 use App\Platform\Authorization\Role;
+use App\Platform\Authorization\SchoolRoles;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
 use Illuminate\Database\QueryException;
@@ -12,17 +13,6 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 // These run as sms_app (the default connection): the real application role, subject to the policy.
-
-/**
- * Two schools made quietly, without the five built-in roles BuiltInRoles gives every new school, so these tests
- * see only the rows they write.
- *
- * @return array{School, School}
- */
-function quietSchools(): array
-{
-    return [School::factory()->createQuietly(), School::factory()->createQuietly()];
-}
 
 it('keeps a school\'s roles and their permissions from another school, through Eloquent and raw SQL', function (): void {
     [$a, $b] = quietSchools();
@@ -152,4 +142,46 @@ it('lists a role\'s granted keys sorted, leaving out the ones taken away', funct
     expect($role->grantedKeys())->toBe(['people.staff.view', 'school.structure.view'])
         ->and($role->permissions()->count())->toBe(3)
         ->and($role->permissions()->firstOrFail()->role()->sole()->is($role))->toBeTrue();
+});
+
+it('gives nothing for another school\'s role id when the grants of a set of roles are read', function (): void {
+    [$a, $b] = twoSchools();
+    $theirs = inSchool($b, function (): array {
+        $custom = SchoolRole::factory()->create(['name' => 'Their editor']);
+        SchoolRolePermission::factory()->create(['role_id' => $custom->id, 'permission' => 'ledger.journal.post']);
+
+        return [$custom->id, app(SchoolRoles::class)->builtIn(Role::SchoolAdmin)->id];
+    });
+    $ours = inSchool($a, fn (): string => app(SchoolRoles::class)->builtIn(Role::Librarian)->id);
+
+    expect(inSchool($a, fn (): array => app(SchoolRoles::class)->grantsOf($theirs)))->toBe(['builtIns' => [], 'permissions' => []])
+        ->and(inSchool($a, fn (): array => app(SchoolRoles::class)->grantsOf([...$theirs, $ours])))
+        ->toBe(inSchool($a, fn (): array => app(SchoolRoles::class)->grantsOf([$ours])))
+        ->and(inSchool($a, fn (): array => app(SchoolRoles::class)->grantsOf([$ours])['builtIns']))->toBe([Role::Librarian]);
+});
+
+it('keeps a permission row on its role and key for life; only granted changes', function (): void {
+    [$a] = quietSchools();
+    app(CurrentSchool::class)->set($a);
+    $role = SchoolRole::factory()->create();
+    $other = SchoolRole::factory()->create();
+    $row = SchoolRolePermission::factory()->create(['role_id' => $role->id, 'permission' => 'people.student.view']);
+
+    $move = fn () => DB::transaction(fn () => DB::table('school_role_permissions')->where('id', $row->id)->update(['role_id' => $other->id]));
+    $rename = fn () => DB::transaction(fn () => DB::table('school_role_permissions')->where('id', $row->id)->update(['permission' => 'ledger.journal.post']));
+
+    expect($move)->toThrow(QueryException::class, 'school_role_permissions_immutable')
+        ->and($rename)->toThrow(QueryException::class, 'school_role_permissions_immutable');
+
+    $row->update(['granted' => false]);
+    expect($row->refresh()->only(['role_id', 'permission', 'granted']))->toBe(['role_id' => $role->id, 'permission' => 'people.student.view', 'granted' => false]);
+});
+
+it('refuses a blank role name in the database too', function (): void {
+    [$a] = quietSchools();
+    app(CurrentSchool::class)->set($a);
+
+    foreach (['', '   '] as $name) {
+        expect(fn () => DB::transaction(fn () => SchoolRole::factory()->create(['name' => $name])))->toThrow(QueryException::class, 'school_roles_name_not_blank');
+    }
 });

@@ -129,10 +129,10 @@ final class ActsInSchool
     }
 
     /**
-     * Removes rows a race test really committed to insert-only tables, then the school's roles (purgeRoles) and the school. The app role cannot, by
-     * design, and neither can the owner unless BlueprintMacros::PURGE_FACTS is on for its transaction (the
-     * insert-only trigger checks both). $tables are deleted in the order given: children first. The school's other
-     * rows (audit events included: purgeAudit) must be gone already.
+     * Removes rows a race test really committed to insert-only tables, then the school's roles (purgeRoles) and the
+     * school. The app role cannot, by design, and neither can the owner unless BlueprintMacros::PURGE_FACTS is on for
+     * its transaction (the insert-only trigger checks both). $tables are deleted in the order given: children first.
+     * The school's other rows (audit events included: purgeAudit) must be gone already.
      *
      * @param  list<string>  $tables
      */

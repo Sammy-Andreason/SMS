@@ -7,6 +7,7 @@ namespace App\Platform\Audit;
 use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Audit\Models\PlatformAuditEvent;
 use App\Platform\Authorization\AccessContext;
+use App\Platform\Authorization\Role;
 use App\Platform\Identity\Models\User;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\MissingSchoolContext;
@@ -101,13 +102,22 @@ class AuditWriter
         ];
     }
 
-    /** The first role (highest privilege first), or `staff` for someone holding only custom school roles. */
+    /**
+     * The first role (highest privilege first) when it is a staff role or support; else `staff` for someone acting
+     * under custom school roles only (a parent here too included: their staff work is not a parent's); else the first
+     * role (a parent or student).
+     */
     private function actorRole(?AccessContext $access): ?string
     {
         if ($access === null) {
             return null;
         }
 
-        return $access->roles[0]->value ?? ($access->isStaff() ? 'staff' : null);
+        $first = $access->roles[0] ?? null;
+        if ($first !== null && ($first->isStaff() || $first === Role::Support)) {
+            return $first->value;
+        }
+
+        return $access->isStaff() ? 'staff' : $first?->value;
     }
 }

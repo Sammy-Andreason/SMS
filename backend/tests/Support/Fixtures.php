@@ -195,7 +195,8 @@ final class Fixtures
      * $extra (once each, by key), and drops what was built from the old one (the permission registry, whose gates
      * are defined again, the role rules, navigation, the setting definitions, and the request's settings and module
      * switches), so each is rebuilt from the new list when next asked for. Then syncs every school's roles
-     * (SyncRolePermissions), so a school made before this call holds the fixture modules' grants.
+     * (SyncRolePermissions), so a school made before this call holds the fixture modules' grants. The sync seeds
+     * the built-in roles first: a school made quietly (createQuietly, no roles) before this call gains its five.
      *
      * @param  list<ModuleManifest>  $extra
      */

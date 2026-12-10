@@ -30,7 +30,8 @@ final readonly class ArchiveStaff
         $this->current->require();
 
         return DB::transaction(function () use ($staff, $reason): Staff {
-            $this->withinOwnRoles->assertMayChange($staff, [], 'people.staff.beyond_own');
+            WithinOwnRoles::lock($staff);
+            $this->withinOwnRoles->assertMayArchiveOrRestore($staff);
             $this->lastAdmin->assertNotLast($staff);
 
             $staff->archived_at ??= now();

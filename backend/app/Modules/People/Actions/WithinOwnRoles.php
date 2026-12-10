@@ -10,6 +10,7 @@ use App\Platform\Authorization\AccessContext;
 use App\Platform\Authorization\Models\SchoolRole;
 use App\Platform\Authorization\PermissionRegistry;
 use App\Platform\Authorization\Role;
+use App\Platform\Database\Transactions;
 use App\Platform\Http\FieldError;
 use LogicException;
 
@@ -20,8 +21,12 @@ use LogicException;
  * login. Shared by SaveStaff, ArchiveStaff and RestoreStaff, inside their transaction, before anything is written.
  *
  * Skipped when no access is bound (console, seeders, the first admin of a new school: fails open by design, R13; the
- * staff form, the only web path, always has one), for support (it acts for the school admin, R12), and for whoever
- * holds school.roles.manage. A role's permissions are its stored school_role_permissions rows.
+ * web paths, the staff form and the staff list's archive and restore, always have one), for support (it acts for the
+ * school admin, R12), and for whoever holds school.roles.manage. A role's permissions are its stored
+ * school_role_permissions rows.
+ *
+ * Each Action locks the staff row first (lock()), so two changes of one record run one after the other and the roles
+ * checked are the roles the write changes.
  */
 final class WithinOwnRoles
 {
@@ -62,25 +67,38 @@ final class WithinOwnRoles
     }
 
     /**
-     * Refuses changing $staff when a role they hold now, or any of $asked, is beyond the actor's own.
+     * Refuses changing the email or phone of $staff when a role they hold now, or any of $asked, is beyond the actor's
+     * own.
      *
      * @param  list<SchoolRole>  $asked
      */
-    public function assertMayChange(Staff $staff, array $asked, string $key): void
+    public function assertMayChangeContact(Staff $staff, array $asked): void
     {
-        if (! $this->applies()) {
-            return;
+        if ($this->stronger($staff, $asked)) {
+            throw new FieldError('roles', 'people.staff.role_beyond_own');
+        }
+    }
+
+    /** Refuses archiving or restoring $staff when a role they hold is beyond the actor's own. */
+    public function assertMayArchiveOrRestore(Staff $staff): void
+    {
+        if ($this->stronger($staff, [])) {
+            throw new FieldError('roles', 'people.staff.beyond_own');
+        }
+    }
+
+    /**
+     * Locks $staff's row for the rest of the transaction, first: before the roles are read and before LastSchoolAdmin
+     * locks the admin rows (one order everywhere, so no two saves wait on each other). Nothing for a new record.
+     */
+    public static function lock(Staff $staff): void
+    {
+        if (! Transactions::inTransaction()) {
+            throw new LogicException('The staff row is locked inside the saving transaction.');
         }
 
-        $held = $staff->exists ? self::held($staff) : [];
-
-        if ($this->anyBeyond([...$held, ...$asked])) {
-            // Spelled out, so every key a FieldError carries is a literal the translation check can find.
-            throw match ($key) {
-                'people.staff.role_beyond_own' => new FieldError('roles', 'people.staff.role_beyond_own'),
-                'people.staff.beyond_own' => new FieldError('roles', 'people.staff.beyond_own'),
-                default => new LogicException("No refusal [{$key}] for a stronger staff record."),
-            };
+        if ($staff->exists) {
+            Staff::query()->whereKey($staff->id)->lockForUpdate()->pluck('id');
         }
     }
 
@@ -93,6 +111,16 @@ final class WithinOwnRoles
     {
         return array_values(StaffRole::query()->with('schoolRole')->where('staff_id', $staff->id)->get()
             ->map(fn (StaffRole $row): ?SchoolRole => $row->schoolRole)->filter()->all());
+    }
+
+    /**
+     * Whether the check applies and a role $staff holds now, or one of $asked, is beyond the actor's own.
+     *
+     * @param  list<SchoolRole>  $asked
+     */
+    private function stronger(Staff $staff, array $asked): bool
+    {
+        return $this->applies() && $this->anyBeyond([...($staff->exists ? self::held($staff) : []), ...$asked]);
     }
 
     /** @param  list<SchoolRole>  $roles */
