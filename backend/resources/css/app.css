@@ -189,6 +189,9 @@
     }
 
     .ui-table {
+        /* Positioned, so a screen-reader-only header or caption inside any table of the kit stays in the table's
+           scroll box instead of widening the page on a phone (live re-test N5; the wrap's own fix was M7). */
+        position: relative;
         border-collapse: collapse;
         width: 100%;
         font-size: 13px;

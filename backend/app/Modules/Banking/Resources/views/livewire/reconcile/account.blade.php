@@ -35,7 +35,8 @@
         <p class="ui-note ui-note-bad m-0" role="alert">{{ $message }}</p>
     @enderror
 
-    <div class="grid gap-5 lg:grid-cols-2">
+    {{-- One column on a phone that never grows past the screen (minmax(0,1fr)), two from lg up (live re-test N5). --}}
+    <div class="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-2">
         <section class="flex flex-col gap-4" aria-labelledby="reconcile-statement">
             <h2 id="reconcile-statement" class="m-0 text-lg">{{ __('banking.reconcile.statement') }}</h2>
 
@@ -125,7 +126,7 @@
             <p class="m-0 text-muted">{{ __('banking.reconcile.no_statement_on', ['day' => $reconciliation['day']]) }}</p>
         @else
             <p class="m-0 text-muted">{{ __('banking.reconcile.complete_intro') }}</p>
-            <dl class="m-0 grid grid-cols-[max-content_max-content] gap-x-6 gap-y-1">
+            <dl class="m-0 grid grid-cols-[minmax(0,max-content)_max-content] gap-x-6 gap-y-1">
                 @foreach ($reconciliation['figures'] as $label => $amount)
                     <dt @class(['text-muted' => ! in_array($label, ['banking.reports.statement.books_adjusted', 'banking.reports.statement.statement_adjusted', 'banking.reports.statement.difference'], true)])>{{ __($label) }}</dt>
                     <dd class="m-0 text-right tabular-nums">{{ $amount }}</dd>
