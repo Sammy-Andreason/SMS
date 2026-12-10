@@ -91,13 +91,29 @@ class Form extends Component
         $this->budgetYear = BudgetAgainstActual::fiscalYear([])->id ?? FiscalYear::query()->orderByDesc('starts_on')->first()->id ?? '';
     }
 
-    /** A cell as the person types or leaves it (live test M11): a figure that is not one says so under it at once. */
+    /**
+     * A cell as the person types or leaves it (live test M11): a figure that is not one says so under it at once. The
+     * browser sends one cell, or a whole row or the whole grid when the edit adds a row or a cell it had not sent before
+     * (live re-test N2: then only the first cell typed in an empty grid was marked); every cell it carries is checked.
+     */
     public function updatedCells(mixed $value, ?string $key = null): void
     {
-        if ($key === null || ! is_string($value)) {
+        $this->checkCells($key === null ? 'cells' : "cells.{$key}", $value);
+    }
+
+    /** Each cell under $field (one cell, a row or the grid, as $value holds it) marked or cleared. */
+    private function checkCells(string $field, mixed $value): void
+    {
+        if (is_array($value)) {
+            foreach ($value as $key => $inner) {
+                $this->checkCells("{$field}.{$key}", $inner);
+            }
+
             return;
         }
-        $field = "cells.{$key}";
+        if (! is_string($value) || substr_count($field, '.') !== 2) {
+            return;
+        }
         $this->resetErrorBag($field);
         try {
             self::figure($value, $field);

@@ -197,6 +197,26 @@ it('says at once when a cell is not a figure, and the totals say they leave it o
     $form->set("cells.{$stationery}.m2", '-500')->assertDontSee(__('ui.money.totals_leave_out'))->assertSee('4,500')->assertHasNoErrors();
 });
 
+it('marks every cell that is not a figure under it, whatever else the grid holds (live re-test N2)', function (): void {
+    budgetScreens();
+    $stationery = LedgerChart::account('5120')->id;
+    $fees = LedgerChart::account('4010')->id;
+    $other = LedgerChart::account('5500')->id;
+
+    // A figure already in one row: a new row typed in reaches the server as the whole grid, as the browser sends it.
+    $form = Livewire::test(BudgetForm::class)->set("cells.{$stationery}.m1", '5000');
+    $form->set('cells', [$stationery => ['m1' => '5000'], $fees => ['m3' => 'abc']])
+        ->assertHasErrors(["cells.{$fees}.m3" => __('ui.money.invalid')])
+        ->assertSeeHtml('aria-invalid="true"');
+    // ... or as the one row, when only that row is new to it.
+    $form->set("cells.{$other}", ['m3' => 'x1'])
+        ->assertHasErrors(["cells.{$other}.m3" => __('ui.money.invalid'), "cells.{$fees}.m3" => __('ui.money.invalid')]);
+    // Put right, each message goes; the figure in the first row never had one.
+    $form->set('cells', [$stationery => ['m1' => '5000'], $fees => ['m3' => '100'], $other => ['m3' => 'x1']])
+        ->assertHasNoErrors(["cells.{$fees}.m3", "cells.{$stationery}.m1"])->assertHasErrors(["cells.{$other}.m3"]);
+    $form->set("cells.{$other}", ['m3' => '7'])->assertHasNoErrors();
+});
+
 it('lets the principal approve, approve in place of the one in force, or reject; and the accountant copy', function (): void {
     [$school, $accountant, $principal] = budgetScreens();
     $first = app(SubmitBudget::class)->handle(screenBudget('First'));
