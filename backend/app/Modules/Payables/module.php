@@ -82,13 +82,15 @@ return [
     // The Roles screen's money controls (Authorization\RoleRules, plan P7), each [maker, approver]: a bill and its
     // approval, the same-day voids of a bill payment and a petty cash voucher (SameDayRule), and a bill's maker against
     // the money settings, which set the bill approval limit (ApprovalGuard stops only the person who last moved it, not
-    // a colleague in the same role).
+    // a colleague in the same role), and petty cash spending against the money settings, which set the voucher limit
+    // and float (a voucher has no approval: the limit is all that sends a large spend to a bill).
     'roleRules' => [
         'moneyControls' => [
             ['payables.bill.manage', 'payables.bill.approve'],
             ['payables.bill.pay', 'payables.bill.approve'],
             ['payables.pettycash.spend', 'payables.bill.approve'],
             ['payables.bill.manage', 'settings.money.manage'],
+            ['payables.pettycash.spend', 'settings.money.manage'],
         ],
     ],
     'provider' => PayablesServiceProvider::class,

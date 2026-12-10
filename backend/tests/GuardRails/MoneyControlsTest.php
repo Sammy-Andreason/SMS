@@ -63,7 +63,7 @@ it('declares a money control pair for every approval rule in the app', function 
     );
 });
 
-it('declares the four same-day void pairs and the two money settings pairs', function (): void {
+it('declares the four same-day void pairs and the three money settings pairs', function (): void {
     expect(mcPairs())->toContain(
         ['fees.payment.record', 'fees.payment.void'],
         ['banking.transfer.create', 'banking.transfer.void'],
@@ -71,7 +71,10 @@ it('declares the four same-day void pairs and the two money settings pairs', fun
         ['payables.pettycash.spend', 'payables.bill.approve'],
         ['ledger.journal.post', 'settings.money.manage'],
         ['payables.bill.manage', 'settings.money.manage'],
-    )->and(mcPairs())->toHaveCount(13);
+        // The petty cash voucher limit is a money setting, and a voucher has no approval: whoever moves the limit
+        // must not also spend from the box (review I1).
+        ['payables.pettycash.spend', 'settings.money.manage'],
+    )->and(mcPairs())->toHaveCount(14);
 });
 
 it('declares a pair for the two permissions of every same-day void in the app', function (): void {
