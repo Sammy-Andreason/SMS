@@ -18,12 +18,12 @@
 - **Dev database.** Migrations are additive only. Run them on the dev database with `php artisan migrate --database=pgsql_owner`; never `migrate:fresh`, `db:wipe` or a rollback against `sms`.
 - **Words.** No em dashes in any staff-side text, translation, view, doc or commit message. The demo's public text is the school's content and is kept as written, except that every em dash in it is replaced (Plan note N10). The product says "facilitator", never the banned word; the four rewordings are exactly: "Parent–facilitator conferences"; "facilitators guide the learning, so children feel in control of their education"; "Community organisations and businesses join as real-world guides"; "expert facilitators from around the world". The guard rail stays as it is, and no test or plan text spells the banned word (build it as `'teach'.'er'` where a test must).
 - **Demo design rules.** Brand cyan `#03C6F6`, white everywhere else, no dark background blocks; Plus Jakarta Sans (headings) and Inter (body); the contrast tokens `--blue-ink` (`#0279A1`) and `--ink-on-blue` (`#073B52`) keep their values and every use they have in the demo. The public site uses its own copies of the demo's `css/styles.css` and `js/main.js` under `public/website-assets/`, never the staff UI kit's CSS; the staff side never loads them. Breakpoints stay the demo's 640 px and 1024 px.
-- **JavaScript off.** Every public page works with JavaScript off: FAQ `details` open natively, news tabs are links, the event list shows without the calendar, a lightbox link opens the large photo, the forms post normally. Scroll-reveal never leaves content hidden, including when `main.js` fails to load (W2's CSS failsafe).
-- **Both addresses.** Every public page test runs in both modes with `dataset('site modes', ['host', 'slug'])` and `siteUrl(School $school, string $mode, string $path): string` from `tests/Support/Website.php` (W2), so a 404 or a link is never right in one mode only.
+- **JavaScript off.** Every public page works with JavaScript off: FAQ `details` open natively, news tabs are links, the event list shows without the calendar, a lightbox link opens the large photo, the forms post normally. Scroll-reveal and the quotes carousel never leave content hidden, including when `main.js` fails to load, throws or never finishes (W2's script guard, which removes the `js` class).
+- **Both addresses.** Every public page test runs in both modes with `dataset('site modes', ['host', 'slug'])` and `siteUrl(School $school, string $mode, string $path): string` from `tests/Support/Website.php` (W2), so a 404 or a link is never right in one mode only. Two deliberate differences, each tested: `slug` pages carry `<meta name="robots" content="noindex">` and `host` pages a canonical link (W12); `/sitemap.xml` and `/robots.txt` answer on the host only (W12, N30).
 - **Public reads.** Public controllers read only through `Website\Queries\PublicSite`, and every method there returns published rows only. Drafts render only through the staff preview routes under `can:website.manage`.
 - **Module boundary.** `Website` declares `dependsOn: []` and imports only `App\Platform\...` (a canary pins it, W1). Platform code added here imports nothing from `Modules`.
-- **Uploads.** Every photo goes through `FileStore::putUpload()` (sniffed type, size limit, re-encoded) into the private store under module key `website`; only `Platform\Files\PublicImages` writes to the public disk.
-- **Staff screens.** Livewire class components under `Livewire/`, the kit's layout and fields, `#[Locked]` ids, every change through an Action that checks `AccessContext::require(WebsitePermission::MANAGE)`, every text through `__()` with its key in `lang/en.json`.
+- **Uploads.** Every photo goes through `FileStore::putImage()` (W4: as `putUpload`, but a sniffed type `ImageReencoder::handles()` does not take is refused before anything is stored) into the private store under module key `website`; only `Platform\Files\PublicImages` writes to the public disk. At most 20 photos in one upload (PHP's `max_file_uploads`).
+- **Staff screens.** Livewire class components under `Livewire/`, the kit's layout and fields, `#[Locked]` ids, every change through an Action that checks `AccessContext::require(WebsitePermission::MANAGE)`, every text through `__()` with its key in `lang/en.json`. A screen that writes through methods other than `save()` lists them in a `SUBMITS` constant (as `Banking\Livewire\Statements\Import` does), so `ScreenPermissionsTest`'s form walk sees them: the page form, the photo panels, the gallery album screen, People and Messages. Every editor of a published item (post, event, album, page) shows a "View on site" link.
 - **Quality.** PHPStan at max with no baseline, Pest, Pint. Tests are written first.
 - **Packages.** Install at the latest version with no constraint (`composer require symfony/html-sanitizer`). No other package is expected; if one is needed, the same rule.
 - **Commits.** On local `main`, never pushed. Each commit message ends with exactly this one trailer line and no `Co-Authored-By` line:
@@ -32,10 +32,10 @@
 ## Review Focus
 
 1. **A link typed outside the safe text format** (the Facebook link, the hero's button targets, the map location) carrying `javascript:`, `data:` or another scheme. Expected: refused at save in words; the map location is stored as a place name and only ever built into a Google Maps embed URL by the code. Pinned in W9 (`PageContentTest`).
-2. **Content left hidden by scroll-reveal** when `main.js` is blocked, fails, or JavaScript is off. Expected: everything visible within a moment. Pinned in W2 (stylesheet failsafe test) and checked in a browser in W13.
-3. **Plain text pasted into the article box from Word, Google Docs or an email** (lines indented by spaces or tabs, numbered lines, bullet glyphs, backticks, a `#` at a line's start). Expected: every word survives as paragraphs and lists; only formatting beyond the safe set is lost. Pinned in W3 (`SafeTextTest`).
+2. **Content left hidden by scroll-reveal** when `main.js` is blocked, fails, or JavaScript is off. Expected: everything visible within a moment (the testimonial quotes included), while with `main.js` working a block below the fold still fades in on scroll. Pinned in W2 (the script guard test) and checked in a browser in W13.
+3. **Plain text pasted into the article box from Word, Google Docs or an email** (lines indented by spaces or tabs, numbered lines, bullet glyphs, backticks, a `#` at a line's start). Expected: every word survives as paragraphs and lists, a single line break stays a line break, and a long article is never cut short; only formatting beyond the safe set is lost. Pinned in W3 (`SafeTextTest`).
 4. **An event on its last day, or spanning several days, near midnight.** Expected: it shows under upcoming until its last day has passed in the school's time zone (`SchoolClock::today()`), never by UTC. Pinned in W7 (`PublicEventsTest`).
-5. **The old public address of a photo after its item is unpublished, deleted or replaced.** Expected: the copies are gone from the public disk (so the static address answers 404) once the item is unpublished or deleted; a page photo replaced in a draft keeps the old photo's copies until the draft is published, then they are removed. Tests assert on the public disk, not on an HTTP request (the address is a static file). Pinned in W4 (`PublicPhotosTest`) and W9 (`PageDraftTest`).
+5. **The old public address of a photo after its item is unpublished, deleted or replaced.** Expected: the copies are gone from the public disk (so the static address answers 404) once the item is unpublished or deleted; a page photo replaced in a draft keeps the old photo's copies until the draft is published, then they are removed. A post's cover and a person's photo lose their copies when replaced or removed. Tests assert on the public disk, not on an HTTP request (the address is a static file). Pinned in W4 (`PublicPhotosTest`), W6 (`PostsTest`), W7 (`EventsTest`), W8 (`GalleryTest`), W9 (`PageDraftTest`) and W10 (`PeopleTest`).
 
 ---
 
@@ -47,24 +47,37 @@ Each is a ruling for the ledger (`.superpowers/sdd/2026-12-10-school-website/led
 |---|----------|-----------|---------------|
 | N1 | The design keeps the domain in a school setting `website.domain`, but `school_settings` is under RLS: a request cannot read it before it knows the school, and ARCH §2.4 allows no sixth cross-school function. | A unique nullable column on the global `schools` row, `website_domain`, set by the platform owner (`Platform\Owner\Actions\SetWebsiteDomain`, beside the SMS cap, as ARCH §8.3 did for `sms_monthly_cap`). Pointing the domain is an operator act at go-live anyway. | Low: a school asks the owner to change its domain. |
 | N2 | `/site/{school:slug}`: any route with a `school` parameter is a staff tenant route to the guard rails (`RouteWalker::schoolRoutes`). | The parameter is `{site}` (a slug), as `school.login` uses `{schoolSlug}`. | None. |
-| N3 | Module `Routes/web.php` files load inside the staff `/s/{school:slug}` group, and `/` redirects to `/schools`. | Public routes live in the module's `Routes/public.php`, loaded at the top of `routes/web.php` twice: a host group (`Route::domain('{websiteHost}')`, its pattern any host except `config('sites.staff_hosts')`) and a `/site/{site}` group. Staff hosts keep `/`, `/login` and `/s/...` exactly as today; a school's domain serves only its site. | Low: a staff host missing from `sites.staff_hosts` would show a 404 site; the default list holds the `APP_URL` host, `localhost` and `127.0.0.1`. |
+| N3 | Module `Routes/web.php` files load inside the staff `/s/{school:slug}` group, and `/` redirects to `/schools`. | Public routes live in the module's `Routes/public.php`, loaded at the top of `routes/web.php` twice: a host group (`Route::domain('{websiteHost}')`, its pattern any host except a staff host) and a `/site/{site}` group. Staff hosts keep `/`, `/login` and `/s/...` exactly as today; on a school's domain every route of `routes/web.php` is the site's (see N26 for the routes registered elsewhere). Staff hosts: `config('sites.staff_hosts')`, the env value `STAFF_HOSTS` (comma separated) merged with the `APP_URL` host, `localhost` and `127.0.0.1`; any IP-literal host is a staff host (a phone on the LAN). | Low: a staff host missing from `STAFF_HOSTS` would show a 404 site; the ROADMAP go-live line (W12) says to list every staff address before pointing the domain. |
 | N4 | The emailed notice: `Notifier` is SMS only, `Recipient` holds a +975 mobile, and modules never reach a channel (ARCH §8.3). | W5 builds the email channel in Platform: `Notifier::email()`, a `SendEmailDelivery` job on the notifications queue, a delivery row per email. It also serves Stage 1A's "fee reminders by email". | Low. |
-| N5 | `files` is insert-only (Fact) with `Keep` retention on a private disk; `ImageReencoder` does not resize. | The private original stays for ever (never served publicly). "Removes its photos from the public area" means its resized copies: `PublicImages` deletes them. A draft's photos are never copied to the public disk; preview shows them through signed private links. | Low: originals of deleted items use storage. |
-| N6 | The design deletes posts, events, albums, photos, people and FAQ items; ARCH §3.4 and owner decision O12 say no screen deletes a row. | Website content tables are Config class (audited), and their screens may delete, as an exception for website content only that the owner approved in this design; each delete asks to confirm and is audited as `.deleted`. Messages are Master and never deleted (marked handled). Nothing else gains a delete. | Medium if the owner meant "unpublish": then the delete actions become archive. |
+| N5 | `files` is insert-only (Fact) with `Keep` retention on a private disk; `ImageReencoder` does not resize. | The private original stays for ever (never served publicly). "Removes its photos from the public area" means its resized copies: `PublicImages` deletes them. A draft's photos are never copied to the public disk; preview shows them through signed private links. | Low: originals of deleted items use storage. A browser or proxy that already fetched a public copy keeps it for up to a year (`immutable`), and the copy's address shows the school's id. |
+| N6 | The design deletes posts, events, albums, photos, people and FAQ items; ARCH §3.4 and owner decision O12 say no screen deletes a row. | Controller's ruling, 2026-12-10, pending the owner's confirmation: website content (posts, events, albums, photos, people, page list items) may be deleted from its screens, as an exception to "no delete" for website content only; each delete asks to confirm and is audited as `.deleted` (the content tables are Config class). Messages are Master and never deleted (marked handled). Stored original files (`files` rows and their objects) are never deleted: deleting a photo deletes its `website_photos` row and its public copies only. Nothing else gains a delete. | Medium if the owner meant "unpublish": then the delete actions become archive. |
 | N7 | The banned-word scan reads every file under `app`, `resources`, `database`, `lang`, `tests`, `routes`, `config`, `bootstrap`; the demo's HTML holds the banned word five times. | The raw frozen copy lives at the repo root in `website-demo/` (outside every scanned directory), byte for byte. The rewordings live in the extracted starting content (`app/Modules/Website/StartingContent/`). | None. |
-| N8 | `main.js` cannot stay untouched: its demo-form handler blocks submit; its news filter is client-side but the list is paged; its calendar reads one `data-date` but events span days; `.js .reveal` hides content if the script never runs. | `public/website-assets/js/main.js` is the demo's file with four changes: the demo-form block becomes required-field marking that lets a valid form submit; the news-filter block is removed (tabs are links); the calendar also reads `data-end` and marks each day; nothing else. `styles.css` gains one failsafe rule (W2). | Low. |
+| N8 | `main.js` cannot stay untouched: its demo-form handler blocks submit; its news filter is client-side but the list is paged; its calendar reads one `data-date` but events span days; `.js .reveal` hides content if the script never runs. | `public/website-assets/js/main.js` is the demo's file with four changes and nothing else: (1) the demo-form block becomes required-field marking that lets a valid form submit (W11); (2) the news-filter block is removed, tabs are links (W6); (3) the calendar reads `data-end` when present: `is-past` uses the last day, every day of a range is marked, and the starting month is that of the first event whose last day is today or later (W7); (4) its last line sets `window.__siteReady = true`, read by the layout's script guard (W2). The stylesheet keeps the demo's rules; tabs reuse `.tab`, the pager two `.more-link` links ("Newer", "Older"), a server-side field error a `.form-note` under the field with `.invalid` and `aria-invalid="true"` on the input; any rule the demo lacks (the reduced-motion rule, the honeypot, anything else) goes in one marked block at the end of `styles.css`, listed in the ledger and checked in W13. | Low. |
 | N9 | "Only this school for now", yet `/site/{slug}` would answer for any slug. | `website` is a switchable module with a start page (`website.start`); public routes carry `module:website`, so a school that has not switched it on answers the same 404 as an unknown slug. Switching on from the start page loads the starting content (W12); the school admin can also switch it on from the Settings modules screen, which loads nothing, so the start page then offers the load and every page renders empty sections meanwhile (W9). | Low: another school switching it on gets Nazhoen's starting content to replace. |
 | N10 | The owner's no-em-dash rule applies to the demo's public text. | Each em dash is rewritten by hand in the starting content: a colon after a bold label ("**Real-world projects**: learning happens..."), otherwise a comma, a colon or a new sentence as the sentence reads best; never an en dash or a hyphen standing in for it. The page titles become "Nazhoen Pelri School: ...". En dashes in ranges and in "Parent–facilitator" stay. | None. |
-| N11 | The demo has one "Email or phone" field. | One field on the form; stored in two columns, `email` and `phone`, exactly one set (CHECK). A phone is any number a visitor types (`Phone::normalizeAny`, CHECK `Phone::STORED_ANY_PATTERN`), as suppliers' landlines got their own pattern. | None. |
+| N11 | The demo has one "Email or phone" field. | One field on the form; stored in two columns, `email` and `phone`, exactly one set (CHECK). A phone is any number a visitor types (`Phone::normalizeAny`, CHECK `Phone::STORED_ANY_PATTERN`), as suppliers' landlines got their own pattern; see N23 for a foreign number typed without a country code. | None. |
 | N12 | The demo references `assets/img/academies/fine-arts.jpg`, which is not in the folder. | The import leaves that slot empty: the public card shows without a photo, the preview shows the striped placeholder. Go-live checklist: get the photo. | None. |
-| N13 | The project rule gives a task its own review only where money is posted or the month close is decided. | By the caller's instruction, W2, W3, W4 and W11 (public routes and tenancy, the safe text format, the public photo area, the forms) also get a per-task review. Recorded as a ruling. | Time only. |
+| N13 | The project rule gives a task its own review only where money is posted or the month close is decided. | By the caller's instruction, W2, W3, W4 and W11 (public routes and tenancy, the safe text format, the public photo area, the forms) also get a per-task review, and by the controller's call W9 (link boxes and page-photo publish and withdraw). Recorded as a ruling. | Time only. |
 | N14 | Page sections hold photos in a fixed set of boxes, some inside lists (quote portraits). | Page content is `jsonb` (published and draft) validated against `PageSchema`; a photo box stores a `website_photos` id, checked on save to be a photo of this school (under RLS). A missing photo renders as an empty slot. | Low: a dangling id shows the section without its photo, never another school's photo (RLS). |
 | N15 | The site's logo is the demo's file, and the design lists no logo box. | The logo is a photo box `site.logo` in Contact and footer, imported from the demo. | None. |
 | N16 | "The school's website contact email" has no setting. | It is the Contact and footer page's email box; no new setting. | None. |
 | N17 | The demo has no page per event, but events need Open Graph tags and sitemap entries. | One event page, `/events/{slug}`, in the article page's markup (page head, cover photo, note, write-up, photos). | None. |
 | N18 | The demo's fonts load from Google Fonts. | Kept as in the demo (look is binding). | Low: a privacy note for later. |
 | N19 | News is "newest first, paged" with the demo's tabs. | Tabs are links (`?kind=vacancy`), styled with the demo's `.tab.current`, `aria-current="page"`; 10 posts a page with the demo's markup for rows. | None. |
-| N20 | The roles feature turns roles into per-school data and syncs new manifest permissions. | `website.manage` is declared and granted the normal manifest way only; this plan calls nothing of the roles feature and declares no `roleRules` (the permission is in no money pair). If the roles plan has landed first, its `SyncRolesAfterMigrating` listener grants `website.manage` to every school's built-in principal and school admin when W1 runs `php artisan migrate` (or `php artisan roles:sync` by hand); W1's grant test reads `PermissionRegistry`'s defaults, and W1 adds one gate-level check through `ActsInSchool::userWithRole`, which holds before and after that feature. | None. |
+| N20 | The roles feature turns roles into per-school data and syncs new manifest permissions. | `website.manage` is declared and granted the normal manifest way only; this plan calls nothing of the roles feature and declares no `roleRules` (the permission is in no money pair). It touches that feature in one place: when the roles plan has landed, its Roles screen needs the group label `settings.roles.group.website` ("School website") in `lang/en.json` (W1). If the roles plan has landed first, its `SyncRolesAfterMigrating` listener grants `website.manage` to every school's built-in principal and school admin when W1 runs `php artisan migrate` (or `php artisan roles:sync` by hand); W1's grant test reads `PermissionRegistry`'s defaults, and W1 adds one gate-level check through `ActsInSchool::userWithRole`, which holds before and after that feature. | None. |
+| N21 | The forms post inside the `web` group, so CSRF applies, and the framework skips the check while tests run. | Both forms carry `@csrf`; the public pages keep the `web` group (session, flashed errors, old input). Every anonymous visitor gets a session row (`SESSION_DRIVER=database`). | Low: session rows from crawlers, cleared by the session lottery. |
+| N22 | `ScreenPermissionsTest` reports a row action whose permission equals its screen's route permission unless the permission is in `ScreenPermissions::SETUP_SCREEN_PERMISSIONS`, and every website list acts under `website.manage`. | `website.manage` joins `SETUP_SCREEN_PERMISSIONS` (W6) with the docblock clause "the website screens, which only their editors open". This fits the list's stated rule ("a permission joins this list only for a screen no viewer should open"); it does not loosen it. | Low: if a view-only website role is wanted later, the permission splits and leaves the list. |
+| N23 | The design says the forms accept any number a visitor types; a foreign number typed without `+` or `00` (a ten digit Indian mobile) has no country code to read. | `normalizeAny` keeps 7 to 15 digits typed without a country code as typed (digits only, no `+`); `STORED_ANY_PATTERN = '^\+?[0-9]{7,15}$'`. | Low: staff may have to guess the country of such a number; if the owner prefers refusing, it is one branch and the design sentence changes. |
+| N24 | A honeypot that throws the message away loses a real parent's enquiry when a browser fills the field. | The field is `nps_office_note` (no autofill meaning), hidden by an inline off-screen style. A filled honeypot stores the message with `suspected_spam = true`, queues no email and does not count among the "not emailed" messages; the Messages list hides such rows behind a "Possible spam" filter. Like every message they are never deleted (N6). | Low: spam rows kept for ever, bounded by the rate limit (20 a day per IP). |
+| N25 | Keying the form limit by host or slug plus IP lets one sender double the allowance by using both addresses. | `website.forms` is keyed by the IP alone: 3 a minute and 20 a day. | Low: visitors behind one mobile-carrier address share the allowance; a failed validation counts as a try. |
+| N26 | `/api/*`, `/up` and Livewire's own routes are registered outside `routes/web.php`, so they still answer on a school's domain. | Accepted: each needs a token or a staff session, or shows no school data (`/up`). A test pins that `GET /up` on a school's domain carries no school name, and `/login` there is the site's 404 (W2). | Low: a curious visitor sees the health check or an API problem response on the school's domain. |
+| N27 | A refusal raised by middleware (419, 429, 413) or a 404 before the school is known (unknown host or slug, inactive school, website off) would show the framework's bare page, and 429 comes before `SetPublicSchool`. | A standalone `public/refused.blade.php` in the site's stylesheet that reads no school content (page head, one line, a link to the site's home worked out from the request). `WebsiteServiceProvider` registers the renderer with `ExceptionHandler::renderable()` (so Platform names no module view), for any request `PublicHosts::isSiteRequest()` recognises (not a staff host, or a path under `site/`), whether or not a route matched. A draft or unknown slug inside a controller renders the full `not-found` page instead. | Low: the refusal page shows no school name or logo. |
+| N28 | About 8 MB of starting photos under `app/` would be stored twice in git and scanned as text by the banned-word scan on every run. | `LoadStartingContent` reads the photos from `config('sites.starting_photos')` (env `WEBSITE_STARTING_PHOTOS`, default `base_path('../website-demo/assets')`); a missing root leaves every photo box empty (N12's rule). | Medium if the production deploy ships only `backend/`: the school's site starts without photos unless the path is set; the go-live line (W12) says so. |
+| N29 | PHP's `max_file_uploads` defaults to 20 and the whole batch is one request under `post_max_size`. | At most 20 photos in one upload (`photos|website.photos.too_many`). The go-live line names the server's `upload_max_filesize 12M`, `post_max_size 256M`, `max_file_uploads 20`. | Low: an editor uploads a large event in two goes. |
+| N30 | The web server serves `backend/public/robots.txt` before PHP, and the same pages answer under `/site/{slug}` on the staff host once the domain is pointed. | `backend/public/robots.txt` is deleted; the staff host answers `/robots.txt` with `Disallow: /` from `routes/web.php`; the school's domain answers `/robots.txt` (naming the sitemap) and `/sitemap.xml`, which render the `not-found` page in `slug` mode. `slug` pages carry `noindex`, `host` pages a canonical link. | Low: before the domain is pointed, search engines index nothing of the site. |
+| N31 | `symfony/html-sanitizer` cuts its input at a default maximum length, without saying so; the HTML made from a 20,000 character source is longer than the source. | `SafeText::MAX_HTML_BYTES = 200_000`, set explicitly with `withMaxInputLength(SafeText::MAX_HTML_BYTES)`: ten bytes per source character, above the worst growth (a `"` becomes `&quot;`, a line break `<br />` and a new line, a Dzongkha letter is three bytes in UTF-8) plus the tags. `fromSource` refuses parsed HTML over that length rather than let it be cut. The package's default and the method's name are checked at build. | Low: an article of extreme shape is refused in words, never cut short. |
+
+**Pre-build verification (2026-12-10).** Fable's verification (`2026-12-10-school-website-verify.md`) is applied into the tasks below: every Important (I1 to I15) and every Minor (M1 to M16). None was left out. The new judgment calls are N21 to N31; N6 now carries the controller's ruling on deletes, pending the owner.
 
 ---
 
@@ -73,15 +86,17 @@ Each is a ruling for the ledger (`.superpowers/sdd/2026-12-10-school-website/led
 ```
 website-demo/                                  frozen raw copy of the demo (W1): *.html, css/, js/, assets/ (no _originals)
 backend/
-  config/sites.php                             staff_hosts (W2)
-  config/files.php, config/filesystems.php     public_disk `website`, its disk and storage link (W4)
-  database/migrations/2027_01_20_000001_add_website_domain_to_schools.php     (W2)
+  config/sites.php                             staff_hosts (W2), starting_photos (W12)
+  config/files.php, config/filesystems.php     public_disk (env WEBSITE_DISK, default `website`), its disk and storage link (W4)
+  database/migrations/{build day}_000001_add_website_domain_to_schools.php     (W2)
   public/website-assets/css/styles.css, public/website-assets/js/main.js                          (W1 copy, W2 changes)
-  routes/web.php                               public groups at the top (W2)
+  public/robots.txt                            deleted (W12)
+  .gitignore                                   gains /public/website-media (W4)
+  routes/web.php                               public groups at the top (W2), staff-host /robots.txt (W12)
   app/Platform/
-    Tenancy/Http/SetPublicSchool.php, Tenancy/PublicHosts.php                 (W2)
+    Tenancy/Http/SetPublicSchool.php, Tenancy/PublicHosts.php                 (W2; a new Http/ directory: only Platform\Tenancy may set the school)
     Owner/Actions/SetWebsiteDomain.php, Owner/Livewire/Schools.php            (W2)
-    Files/PublicImages.php, Files/ImageReencoder.php (resize)                 (W4)
+    Files/PublicImages.php, Files/ImageReencoder.php (resize), Files/FileStore.php (putImage)   (W4)
     Notifications/{Notifier,Recipient}.php, Channels/EmailChannel.php,
       Jobs/SendEmailDelivery.php, Mail/NoticeMail.php                         (W5)
     Identity/Phone.php (normalizeAny, STORED_ANY_PATTERN)                     (W11)
@@ -99,7 +114,7 @@ backend/
     Actions/*                                                                 (per task)
     Http/Public/*, Http/Preview/*                                             (W2, per task)
     Livewire/*                                                                (per task)
-    StartingContent/{StartingContent.php, photos/**}                          (W12)
+    StartingContent/StartingContent.php (photos read from website-demo/assets at load, N28)   (W12)
     Routes/web.php (staff), Routes/public.php (public)
     Resources/views/{public,components,livewire}/**
   tests/Modules/Website/*, tests/Platform/{Tenancy,Files,Notifications,Owner}/*, tests/GuardRails/PublicSiteRoutesTest.php
@@ -108,7 +123,7 @@ docs/ARCHITECTURE.md (§8.1, §2.3 note, §1.6 note), docs/ROADMAP.md (Stage 1A 
 
 ## Data model
 
-All tables are tenant tables; all class Config (audited, `Auditable`) but `website_messages` (Master, audited). Migrations in `app/Modules/Website/Database/Migrations/`, dated `2027_01_20_*`, created in this order so no foreign key is circular.
+All tables are tenant tables; all class Config (audited, `Auditable`) but `website_messages` (Master, audited). Migrations in `app/Modules/Website/Database/Migrations/`, dated on the build day (they then sort after the roles plan's `2026_12_10` ones whichever lands first), created in this order so no foreign key is circular.
 
 | Table | Columns (beyond `tenant()`) | Constraints |
 |-------|------------------------------|-------------|
@@ -119,7 +134,7 @@ All tables are tenant tables; all class Config (audited, `Auditable`) but `websi
 | `website_people_groups` (W10) | `name`, `position` | |
 | `website_people` (W10) | `group_id` → groups; `name` text null (null: hidden from the public); `role` text; `photo_id` → photos null; `position` | |
 | `website_pages` (W9) | `key` enum `PageKey` (`home`, `about`, `academics`, `admissions`, `events`, `news`, `gallery`, `contact`, `site`); `published` jsonb; `draft` jsonb null; `published_at` timestamptz | unique(school_id, key) |
-| `website_messages` (W11) | `kind` enum `MessageKind` (`enquiry`, `contact`); `name`; `email` text null; `phone` text null; `child_name`, `grade` text null; `message` text; `noticed` bool (an email notice was queued); `handled_at` timestamptz null; `handled_by_user_id` → users null; `handled_note` text null | CHECK `num_nonnulls(email, phone) = 1`; email lowercase, no whitespace; phone `~ Phone::STORED_ANY_PATTERN`; CHECK child fields null unless enquiry; index (school_id, created_at) |
+| `website_messages` (W11) | `kind` enum `MessageKind` (`enquiry`, `contact`); `name`; `email` text null; `phone` text null; `child_name`, `grade` text null; `message` text; `noticed` bool (an email notice was queued); `suspected_spam` bool default false (the honeypot was filled, N24); `handled_at` timestamptz null; `handled_by_user_id` → users null; `handled_note` text null | CHECK `num_nonnulls(email, phone) = 1`; email lowercase, no whitespace; phone `~ Phone::STORED_ANY_PATTERN`; CHECK `not (suspected_spam and noticed)`; CHECK child fields null unless enquiry; index (school_id, created_at) |
 
 Morph-map aliases (`Relation::morphMap` in the provider): `website.post`, `website.event`, `website.album`, `website.photo`, `website.people_group`, `website.person`, `website.page`, `website.message`.
 
@@ -131,7 +146,8 @@ The public views keep the demo's classes, element structure and order. Each demo
 |-----|-----|-----|
 | every page: `head`, `.site-header`, `.site-footer`, closing script | `public/layout.blade.php` (slots: title, description, og, active nav, main) | `site` page content (logo, footer line, email, Facebook, address); `SiteUrls` |
 | `.page-head` (eyebrow, h1, `.page-sub`) | `components/page-head.blade.php` | the page's content |
-| `.photo` with inline `background-image` | `components/photo.blade.php` (`photo`, `width`, `label`, `class`, `round`) | `SiteUrls::photo()`; omitted when null in public, striped `data-label` placeholder in preview |
+| `.photo` with inline `background-image` | `components/photo.blade.php` (`photo`, `width`, `label`, `class`, `round`) | `SiteUrls::photo()`; omitted when null in public, striped placeholder in preview. A real photo renders with class `has-img` and no `data-label` (the demo's `.photo::after` pill would otherwise show with JavaScript off); the preview placeholder renders `data-label` and no background |
+| index: `section.hero` | inside `public/home.blade.php` | the hero photo is a `background-image` on `section.hero` with the demo's gradient over it; the gradient alone when the photo is empty |
 | index: hero, stats, quotes carousel, why split, academies cards, events and news columns, mosaic, cta band | `public/home.blade.php` | `home` content; `PublicSite::upcomingEvents(3)`, `latestPosts(3)`, `albumCovers(3)` |
 | about: story split, principal's welcome, people groups | `public/about.blade.php`, `components/person.blade.php` | `about` content; `PublicSite::peopleGroups()` |
 | academics: PBE steps, clusters, academies cards, cta band | `public/academics.blade.php` | `academics` content |
@@ -143,6 +159,9 @@ The public views keep the demo's classes, element structure and order. Each demo
 | gallery: album sections, `dialog.lightbox` | `public/gallery.blade.php`, `components/album.blade.php`, `components/lightbox.blade.php` | `PublicSite::albums()` |
 | contact: map frame, contact list, quick message form | `public/contact.blade.php`, `components/contact-form.blade.php` | `contact` and `site` content |
 | (new) not found | `public/not-found.blade.php` (page head and a link home) | |
+| (new, N27) refused | `public/refused.blade.php` (standalone: the site's stylesheet, page head, one line, a link to the site's home) | no school content; lines `website.public.refused.not_found`, `.expired`, `.too_many`, `.too_large` |
+
+The two `<noscript>` "This demo form needs JavaScript" notes are removed. Each page's closing band button target is fixed in its view (Home: `enquiry`; About: `contact`; Academics: `gallery`); the section headings "Upcoming events", "News & updates", "Life at NPS" and the nav and footer link labels are fixed text through `__()`, not page boxes.
 
 Staff views use the UI kit only, under `Resources/views/livewire/`.
 
@@ -157,7 +176,7 @@ Staff views use the UI kit only, under `Resources/views/livewire/`.
 **Files:**
 - Create: `website-demo/` (copy), `backend/public/website-assets/css/styles.css`, `backend/public/website-assets/js/main.js` (byte copies for now).
 - Create in `app/Modules/Website/`: `module.php`, `WebsiteServiceProvider.php`, `WebsitePermission.php`, `Actions/SwitchWebsiteOn.php`, `Livewire/Start.php` + view, `Routes/web.php`.
-- Modify: `app/Platform/Ui/NavItem.php` (GROUPS gains `website`, before `settings`), `lang/en.json`, `tests/GuardRails/ScreenPermissionsTest.php` (pinned forms list gains `Start`).
+- Modify: `app/Platform/Ui/NavItem.php` (GROUPS gains `website`, before `settings`), `lang/en.json` (`permission.website.manage`, `ui.nav.group.website`, and, when the roles plan has landed, `settings.roles.group.website` "School website", N20), `tests/GuardRails/ScreenPermissionsTest.php` (pinned forms list gains `Start`), `tests/Platform/Authorization/PermissionRegistryTest.php` (the pinned map: `school_admin` and `principal` gain `website.manage`; the key list gains it).
 - Test: `tests/Modules/Website/WebsiteModuleTest.php`.
 
 **Interfaces:**
@@ -183,10 +202,11 @@ it('switches the website on from its start page');                     // school
 it('refuses the start page to a facilitator and an accountant');       // 403
 it('shows the Website menu entry only to holders of website.manage');
 it('imports nothing from another module');                             // ArchitectureRules canary, as the Payables one (ArchitectureTest:843)
+it('labels the permission and the menu group in lang/en.json');         // permission.website.manage, ui.nav.group.website
 ```
 
 - [ ] **Step 3: Run** `cd backend && composer test -- tests/Modules/Website/WebsiteModuleTest.php`. Expected: FAIL (module missing).
-- [ ] **Step 4: Implement** the files above.
+- [ ] **Step 4: Implement** the files above. If the roles plan has landed, run `php artisan migrate --database=pgsql_owner` on the dev database so its sync grants `website.manage`.
 - [ ] **Step 5: Light gates.** `cd backend && composer test -- --parallel && composer analyse && vendor/bin/pint --test && npm run build`. Expected: PASS.
 - [ ] **Step 6: Commit** `feat(website): the Website module, website.manage and its start page; the demo frozen into website-demo/`.
 
@@ -197,9 +217,9 @@ it('imports nothing from another module');                             // Archit
 **Per-task review:** yes (public routes and tenancy).
 
 **Files:**
-- Create: `config/sites.php`, `database/migrations/2027_01_20_000001_add_website_domain_to_schools.php`, `app/Platform/Tenancy/PublicHosts.php`, `app/Platform/Tenancy/Http/SetPublicSchool.php`, `app/Platform/Owner/Actions/SetWebsiteDomain.php`.
-- Create in `app/Modules/Website/`: `Routes/public.php`, `Site/{SiteContext,SiteUrls}.php`, `Queries/PublicSite.php`, `Http/Public/{SitePages,NotFound}.php`, `Resources/views/public/{layout,home,not-found}.blade.php`, `components/{page-head,photo}.blade.php`.
-- Modify: `routes/web.php` (public groups first), `bootstrap/app.php` (alias `school.public`; `prependToPriorityList(SubstituteBindings::class, SetPublicSchool::class)`), `app/Platform/Tenancy/Models/School.php` (`website_domain` property, fillable no; written by the Action only), `app/Platform/Owner/Livewire/Schools.php` + view (a Website domain field beside the SMS cap), `public/website-assets/css/styles.css` (failsafe), `lang/en.json`, `docs/ARCHITECTURE.md` (§2.3: the public website requests; §1.6: the staff hosts), `tests/GuardRails/ScreenPermissionsTest.php` (the owner screen's new save, if its owner walk pins saves), `tests/GuardRails/ArchitectureTest.php` (the `PublicSite` rule).
+- Create: `config/sites.php`, `database/migrations/{build day}_000001_add_website_domain_to_schools.php`, `app/Platform/Tenancy/PublicHosts.php`, `app/Platform/Tenancy/Http/SetPublicSchool.php`, `app/Platform/Owner/Actions/SetWebsiteDomain.php`.
+- Create in `app/Modules/Website/`: `Routes/public.php`, `Site/{SiteContext,SiteUrls}.php`, `Queries/PublicSite.php`, `Http/Public/{SitePages,NotFound}.php`, `Resources/views/public/{layout,home,not-found,refused}.blade.php`, `components/{page-head,photo}.blade.php`.
+- Modify: `routes/web.php` (public groups first), `bootstrap/app.php` (alias `school.public`; `prependToPriorityList(SubstituteBindings::class, SetPublicSchool::class)`), `app/Platform/Tenancy/Models/School.php` (`website_domain` property, fillable no; written by the Action only), `app/Platform/Owner/Livewire/Schools.php` + view (a Website domain field beside the SMS cap), `public/website-assets/js/main.js` (the ready flag, N8 change 4), `public/website-assets/css/styles.css` (the reduced-motion rule, in the marked block), `WebsiteServiceProvider.php` (the refusal renderer, N27), `lang/en.json`, `docs/ARCHITECTURE.md` (§2.3: the public website requests; §1.6: the staff hosts), `tests/GuardRails/ScreenPermissionsTest.php` (the owner screen's new save, if its owner walk pins saves), `tests/GuardRails/ArchitectureTest.php` (the `PublicSite` rule).
 - Test: `tests/Platform/Tenancy/SetPublicSchoolTest.php`, `tests/Platform/Owner/SetWebsiteDomainTest.php`, `tests/Modules/Website/PublicRoutingTest.php`, `tests/GuardRails/PublicSiteRoutesTest.php`; helper `tests/Support/Website.php`; a fixture public route file under `tests/Fixtures/` for the canary.
 
 **Interfaces:**
@@ -207,14 +227,16 @@ it('imports nothing from another module');                             // Archit
 - Produces:
   - `schools.website_domain` text null, unique, CHECK `website_domain ~ '^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$'`.
   - `SetWebsiteDomain::handle(School $school, ?string $domain): void`: `EnsurePlatformOwner::authorize()`; trims, lowercases, drops a scheme, a path and a leading `www.`; refuses `domain|owner.schools.domain_invalid`, `domain|owner.schools.domain_taken`, and a staff host (`domain|owner.schools.domain_staff_host`); audited in `platform_audit_events` as `SetSmsCap` is.
-  - `PublicHosts::pattern(): string` (route `where` regex: any host but `config('sites.staff_hosts')`), `PublicHosts::schoolFor(string $host): ?School` (lowercased, a leading `www.` dropped, active schools only; one indexed query, no cross-request cache).
+  - `config/sites.php`: `staff_hosts` (N3: `STAFF_HOSTS` merged with the `APP_URL` host, `localhost`, `127.0.0.1`).
+  - `PublicHosts::isStaffHost(string $host): bool` (a listed host or any IPv4 or bracketed IPv6 literal), `PublicHosts::pattern(): string` (route `where` regex: any host but a staff host, IP literals excluded), `PublicHosts::isSiteRequest(Request $request): bool` (not a staff host, or a path under `site/`; needs no matched route), `PublicHosts::schoolFor(string $host): ?School` (lowercased, a leading `www.` dropped, active schools only; one indexed query, no cross-request cache).
   - `SetPublicSchool` (`school.public`): resolves the school from route parameter `site` (slug, active) or else the `websiteHost` parameter; with none answers 404; sets `CurrentSchool` outside any transaction and clears it when the request terminates (as `SetSchoolTenant` does); binds `SiteContext`; no user, no `AccessContext`. Then it calls `URL::defaults(['websiteHost' => $host])` or `URL::defaults(['site' => $slug])` and `$route->forgetParameter('websiteHost')` and `forgetParameter('site')`: Laravel hands route parameters to a controller by position (`ControllerDispatcher::resolveParameters`, `array_values`), so without this `show(string $slug)` would receive the host.
-  - `routes/web.php`, first lines: for each `ModuleList::routeFiles('public.php')`, `Route::domain('{websiteHost}')->where(['websiteHost' => PublicHosts::pattern()])->middleware(['school.public', 'module:website'])->name('site.host.')->group($file)` and `Route::prefix('site/{site}')->middleware([...same])->name('site.slug.')->group($file)`. `Routes/public.php` holds `GET /` (`home`) now; later tasks add theirs; a last `GET /{path}` with `where('path', '.*')` (`missing`) renders `not-found` with 404.
+  - `routes/web.php`, first lines: `foreach (app(ModuleList::class)->routeFiles('public.php') as $module => $file)`, `Route::domain('{websiteHost}')->where(['websiteHost' => PublicHosts::pattern()])->middleware(['school.public', "module:{$module}"])->name('site.host.')->group($file)` and `Route::prefix('site/{site}')->middleware([...same])->name('site.slug.')->group($file)`, so Platform names no module. Both groups stay inside the `web` middleware group (session, CSRF, flashed errors and old input; N21). `Routes/public.php` holds `GET /` (`home`) now; later tasks add theirs; a last `GET /{path}` with `where('path', '.*')` (`missing`) renders `not-found` with 404. A draft or unknown slug inside a controller also renders `not-found` with 404 (never a bare `abort(404)`).
+  - The refusal renderer (N27): `WebsiteServiceProvider` registers `ExceptionHandler::renderable()` for an `HttpException` with status 404, 419, 429 or 413 on a request `PublicHosts::isSiteRequest()` accepts, rendering `public/refused` with the same status and the line for it; it reads no school content, so it works before `SetPublicSchool` has run (429 from `throttle`, 413 from `ValidatePostSize`) and gives the four "same 404" cases one identical page.
   - `SiteContext` (readonly): `School $school`, `string $mode` (`host`, `slug` or `preview`), `bool $preview`.
-  - `SiteUrls::to(string $name, array $parameters = []): string` (`site.host.{name}` or `site.slug.{name}`, the host or slug filled by the URL defaults; in preview, where `SetPublicSchool` has not run and no URL defaults exist, it passes the host or the slug explicitly and links to the public URL of the same page on the school's domain if set, else `/site/{slug}`), `SiteUrls::absolute(string $name, array $parameters = []): string`. W4 adds `photo()`.
+  - `SiteUrls::base(): string` (empty on the host, `/site/{slug}` in slug mode; W3's safe-text component prefixes root-relative links with it), `SiteUrls::to(string $name, array $parameters = []): string` (`site.host.{name}` or `site.slug.{name}`, the host or slug filled by the URL defaults; in preview, where `SetPublicSchool` has not run and no URL defaults exist, it passes the host or the slug explicitly and links to the public URL of the same page on the school's domain if set, else `/site/{slug}`), `SiteUrls::absolute(string $name, array $parameters = []): string`. W4 adds `photo()`.
   - `PublicSite` (Queries): the only class public controllers read through; empty in W2 (the layout reads only `CurrentSchool`'s name until W9). Architecture rule: classes under `Website\Http\Public` may use, of the module, only `Queries\PublicSite`, `Site\*`, the enums and the model classes as types; nothing there calls `::query()`, `::find`, `::where` or `DB::`.
   - Preview gate: staff routes `GET /s/{school:slug}/website/preview/...` under `can:website.manage`, `module:website`, each rendering a public view with `SiteContext::preview = true`, a "Preview" ribbon (`website.preview.ribbon`), `<meta name="robots" content="noindex">` and the striped placeholders. Each content task adds its preview route.
-  - The failsafe in `public/website-assets/css/styles.css`: `.js .reveal` also runs `animation: reveal-failsafe 0s 1.5s forwards` to `opacity: 1; transform: none`, and `@media (prefers-reduced-motion: reduce)` shows `.reveal` at once.
+  - The script guard in `public/layout.blade.php` (no CSS animation, so scroll-reveal looks as in the demo): the inline head script that adds the `js` class also sets a 3 second timer that removes `js` unless `window.__siteReady` is true; the `main.js` script tag carries `onerror="document.documentElement.classList.remove('js')"`; `main.js` sets `window.__siteReady = true` as its last line. Without `js`, every `.reveal` block and every testimonial `.quote` (hidden by the demo's `styles.css:270` until the carousel marks one `.current`) shows. The stylesheet's marked block holds only `@media (prefers-reduced-motion: reduce)` showing `.reveal` at once.
 
 **Tests:**
 ```php
@@ -224,7 +246,8 @@ it('serves the same site under /site/{slug} on the staff host');
 it('drops www. from the host');
 it('answers the same 404 to an unknown host, an unknown slug, an inactive school and a school with the website off');
 it('keeps / redirecting to /schools and /login answering on the staff host');
-it('serves nothing of the staff side on a school domain');                        // get('http://nazhoen.test/login') is the site's 404 page
+it('serves nothing of the staff side on a school domain');                        // get('http://nazhoen.test/login') is the site's 404 page; /up carries no school name (N26)
+it('treats STAFF_HOSTS entries and any IP-literal host as staff hosts');          // get('http://192.168.1.20/') redirects to /schools
 it('renders the not-found page in the site design with status 404 for an unknown path');
 it('sets the school for the request and leaves none set afterwards');
 it('shows school A nothing of school B through either address');                  // B's slug under A's host answers 404
@@ -239,8 +262,9 @@ it('reports a public route that skips school.public (canary)');                 
 it('stores the domain lowercase without scheme, path or www.');
 it('refuses a domain another school has, an invalid one and a staff host');
 it('refuses anyone but the platform owner');
-// Stylesheet failsafe
-it('never leaves .reveal hidden: the stylesheet carries the failsafe animation and the reduced-motion rule');
+// Script guard (Review Focus 2)
+it('the layout removes the js class when main.js fails or never finishes');      // onerror on the script tag, the 3 s timer reading window.__siteReady, main.js's last line sets it
+it('carries the reduced-motion rule and no reveal animation in the stylesheet');
 ```
 
 - [ ] **Step 1: Write the failing tests** listed above.
@@ -263,9 +287,10 @@ it('never leaves .reveal hidden: the stylesheet carries the failsafe animation a
 **Interfaces:**
 - Produces:
   - `final readonly class SafeText { public string $source; public string $html; }`
-  - `SafeText::fromSource(string $source): self`: what staff type, a small set of marks (blank line: new paragraph; `**bold**`; `*italic*`; `[words](https://...)`; a line starting `- `: bulleted list). Parsed with `league/commonmark` (`html_input: 'escape'`, `allow_unsafe_links: false`), then sanitized. Refuses over `SafeText::MAX_SOURCE = 20000` characters with `InvalidArgumentException` (Actions turn it into a `FieldError`).
-  - `SafeText::clean(string $html): string`: the sanitizer alone, run again on every render of stored HTML (defence in depth). Config: `HtmlSanitizerConfig` with `allowElement` for `p`, `strong`, `em`, `ul`, `li`, `br`, and `a` with `href` only; `allowLinkSchemes(['https', 'http', 'mailto'])`; `allowRelativeLinks()`; `forceAttribute('a', 'rel', 'noopener nofollow')`; `blockElement` (children kept) for `div`, `span`, `h1` to `h6`, `blockquote`, `ol`, `pre`, `code`, `b`, `i`, `u`, `section`, `article`, `font`, `table`, `tr`, `td`, `th`, `hr`; `dropElement` for `script`, `style`, `iframe`, `object`, `embed`, `form`, `img`, `svg`, `math`.
-  - Rendering: Blade shows `SafeText::clean($stored)` with `{!! !!}` only through `components/safe-text.blade.php`; no other `{!! !!}` in the module's views (a test greps).
+  - `SafeText::fromSource(string $source): self`: what staff type, a small set of marks (blank line: new paragraph; `**bold**`; `*italic*`; `[words](https://...)`; a line starting `- `: bulleted list). Before parsing, the source is pre-processed line by line so pasted plain text cannot make other blocks: leading spaces and tabs are trimmed; a leading `#`, `>`, run of backticks, and a leading number followed by `.` or `)` are escaped with a backslash; a leading bullet glyph (`•`, `·`, `*`, `–`) and a space become `- `. Parsed with `league/commonmark` (`html_input: 'escape'`, `allow_unsafe_links: false`, soft line breaks rendered as `<br />`), then sanitized. Refuses over `SafeText::MAX_SOURCE = 20000` characters, and parsed HTML over `SafeText::MAX_HTML_BYTES = 200_000` bytes (N31), with `InvalidArgumentException` (Actions turn it into a `FieldError`).
+  - `SafeText::clean(string $html): string`: the sanitizer alone, run again on every render of stored HTML (defence in depth). Config: `HtmlSanitizerConfig` with `withMaxInputLength(SafeText::MAX_HTML_BYTES)` set explicitly (the package's default cut is below a long article's HTML; its value and the method name are checked at build); `allowElement` for `p`, `strong`, `em`, `ul`, `li`, `br`, and `a` with `href` only; `allowLinkSchemes(['https', 'http', 'mailto'])`; `allowRelativeLinks()`, after which `SafeText` unwraps (keeps the words, drops the link) any `a` whose `href` is relative but not root-relative (`gallery`, `../x`) or protocol-relative (`//host`), so only `/gallery`, `/news/x` pass as relative; `forceAttribute('a', 'rel', 'noopener nofollow')`; `blockElement` (children kept) for `div`, `span`, `h1` to `h6`, `blockquote`, `ol`, `pre`, `code`, `b`, `i`, `u`, `section`, `article`, `font`, `table`, `tr`, `td`, `th`, `hr`; `dropElement` for `script`, `style`, `iframe`, `object`, `embed`, `form`, `img`, `svg`, `math`.
+  - The block and drop lists stay in `clean()` as the second line of defence behind the pre-processing.
+  - Rendering: Blade shows `SafeText::clean($stored)` with `{!! !!}` only through `components/safe-text.blade.php`, which prefixes a root-relative `href` with `SiteUrls::base()` so the link works in both address modes; no other `{!! !!}` in the module's views (a test greps).
 
 **Tests:**
 ```php
@@ -275,9 +300,14 @@ it('removes javascript:, data: and vbscript: links but keeps their words');
 it('strips every on* attribute and style from stored HTML on clean()');    // '<p onclick="x" style="...">' -> '<p>'
 it('drops script, style, iframe, img and svg with their contents');
 it('keeps every word of plain text pasted with indents, tabs, numbered lines, bullet glyphs and backticks');  // Review Focus 3: CommonMark makes pre, code and ol of these
+it('makes only p and ul at the top level, and li only inside ul, from pasted text');   // the same pasted sample
+it('keeps a single line break inside a paragraph as br');                 // an address typed on three lines
 it('keeps the words of headings, numbered lists and pasted spans and divs in stored HTML on clean()');
 it('refuses a source longer than 20,000 characters');
-it('forces rel="noopener nofollow" on every link and keeps relative and mailto links');
+it('keeps the last word of a 20,000 character source made of quotes, line breaks and Dzongkha');   // N31: the worst growth in bytes, on fromSource and again on clean()
+it('forces rel="noopener nofollow" on every link and keeps root-relative and mailto links');
+it('drops the link but keeps the words of a relative link that is not root-relative, and of //host');   // '[gallery](gallery)' -> 'gallery'
+it('opens the gallery from an article link to /gallery in both address modes');   // dataset site modes: href is /gallery or /site/{slug}/gallery
 it('leaves no {!! !!} in the Website views but the safe-text component');
 ```
 
@@ -295,21 +325,22 @@ it('leaves no {!! !!} in the Website views but the safe-text component');
 
 **Files:**
 - Create: `app/Platform/Files/PublicImages.php`.
-- Modify: `app/Platform/Files/ImageReencoder.php` (`resize`), `config/files.php` (`public_disk`), `config/filesystems.php` (disk `website`: local, root `storage_path('app/website')`, `url` `APP_URL/website-media`, `visibility public`; `links` gains `public_path('website-media')`), `docs/ARCHITECTURE.md` §8.1 and §3.4 (amendments, below), `app/Modules/Website/Site/SiteUrls.php` (`photo`), `WebsiteServiceProvider.php` (morph map).
+- Modify: `app/Platform/Files/FileStore.php` (`putImage`), `app/Platform/Files/ImageReencoder.php` (`resize`), `config/files.php` (`public_disk` => `env('WEBSITE_DISK', 'website')`, switchable as `files.disk` is), `config/filesystems.php` (disk `website`: local, root `storage_path('app/website')`, `visibility public`; `links` gains `public_path('website-media')`), `backend/.gitignore` (`/public/website-media`), `docs/ARCHITECTURE.md` §8.1 and §3.4 (amendments, below), `app/Modules/Website/Site/SiteUrls.php` (`photo`), `WebsiteServiceProvider.php` (morph map).
 - Create in `app/Modules/Website/`: `EventType.php`, `PublishStatus.php` (the events table needs both); migrations for `website_albums`, `website_events` (W7 adds its screens; the table is made here so photos can point at it) and `website_photos`; `Models/{WebsiteAlbum,WebsiteEvent,WebsitePhoto}.php` + factories; `Photos/{PublicPhotos,PhotoUrls}.php`; `Jobs/WritePhotoRenditions.php`; `Actions/{UploadPhotos,UploadPhoto,UpdatePhoto,ReorderPhotos,SetCoverPhoto,DeletePhoto}.php`.
 - Test: `tests/Platform/Files/PublicImagesTest.php`, `tests/Modules/Website/PublicPhotosTest.php`, an `ArchitectureTest` rule.
 
 **Interfaces:**
-- Consumes: `FileStore::putUpload`, `FileStore::contents`, `FileStore::temporaryUrl`, `ImageReencoder`.
+- Consumes: `FileStore::contents`, `FileStore::temporaryUrl`, `ImageReencoder`.
 - Produces:
+  - `FileStore::putImage(UploadedFile $file, string $module): StoredFile`: as `putUpload`, but a sniffed type `ImageReencoder::handles()` does not take is refused (`files.not_an_image`) before any object or `files` row is written. `UploadPhotos` and `UploadPhoto` call it; nothing in the module calls `putUpload`.
   - `ImageReencoder::resize(string $bytes, string $mime, int $maxWidth): string`: same format, at most `$maxWidth` wide, never upscaled, same pixel guard as `reencode`.
-  - `PublicImages::WIDTHS = [480, 960, 1600]` (phone, laptop, lightbox). `PublicImages::put(StoredFile $source, string $photoId): void` writes `schools/{school_id}/website/{photo_id}/{width}.{ext}` on `config('files.public_disk')` with `CacheControl: public, max-age=31536000, immutable`; refuses (`LogicException`) a source that is not `image/jpeg`, `image/png` or `image/webp`, is not the current school's, or whose path is not under `schools/{school_id}/website/`. `PublicImages::url(string $schoolId, string $photoId, int $width, string $extension): string`. `PublicImages::delete(string $schoolId, string $photoId): void` (the whole folder).
+  - `PublicImages::WIDTHS = [480, 960, 1600]` (phone, laptop, lightbox). `PublicImages::put(StoredFile $source, string $photoId): void` writes `schools/{school_id}/website/{photo_id}/{width}.{ext}` on `config('files.public_disk')` with `CacheControl: public, max-age=31536000, immutable`; refuses (`LogicException`) a source that is not `image/jpeg`, `image/png` or `image/webp`, is not the current school's, or whose path is not under `schools/{school_id}/website/`. `PublicImages::url(string $schoolId, string $photoId, int $width, string $extension): string`: on the local disk built from the request's root (`url('website-media/...')`), so a photo on the school's domain loads from that domain and never shows the staff host; on a bucket from the disk's `url`. `PublicImages::delete(string $schoolId, string $photoId): void` (the whole folder).
   - `PublicPhotos::publish(WebsitePhoto $photo): void` sets `public = true` and dispatches `WritePhotoRenditions` after commit; `withdraw(WebsitePhoto $photo): void` sets `public = false`, `public_at = null` and deletes the copies after commit. `WritePhotoRenditions` (SchoolJob, default queue) locks the photo row, writes only while `public` is still true, then sets `public_at`; safe to run twice.
   - `PhotoUrls::public(WebsitePhoto $photo, int $width): ?string` (null until `public_at`), `PhotoUrls::preview(WebsitePhoto $photo): string` (`FileStore::temporaryUrl(..., inline: true)`). `SiteUrls::photo(?WebsitePhoto $photo, int $width): ?string` uses the first in public mode, the second in preview.
   - `EventType` (`school`, `parents`, `academic`, `holiday`) and `PublishStatus` (`draft`, `published`) string enums, with `label(): string` keys `website.event_type.*` and `website.status.*`.
-  - ARCH §3.4 amendment (text, after "No delete button for anything"): "Exception, the school website (owner, 2026-12-10, website design): the website's own content (posts, events, albums, photos, people, page list items) is Config class and its screens may delete it, each delete confirmed and audited as `.deleted`. Website messages are not deleted. Nothing else gains a delete."
-  - `UploadPhotos::handle(list<UploadedFile> $files, ?WebsiteAlbum $album, ?WebsiteEvent $event, string $defaultAlt): list<WebsitePhoto>` (at most 30 a time, `photos|website.photos.too_many`); `UploadPhoto::handle(UploadedFile $file, string $alt): WebsitePhoto` (a single box's photo, owned by nothing); `UpdatePhoto::handle(WebsitePhoto $photo, string $alt, ?string $caption)`; `ReorderPhotos::handle(list<string> $photoIds)` (one album's or event's); `SetCoverPhoto::handle(WebsitePhoto $photo)`; `DeletePhoto::handle(WebsitePhoto $photo)` (withdraws, deletes the row; refused while a post or person points at it, `photo|website.photos.in_use`). Every Action requires `website.manage`; alt defaults to the item's title.
-  - ARCH §8.1 amendment (text): "Website photos (owner's ruling, 2026-12-10). Photos a website editor uploads for the school's public site are also copied, resized, to a separate public disk (`files.public_disk`) at permanent, cacheable addresses `schools/{school_id}/website/{photo_id}/{width}.{ext}`. Only `Platform\Files\PublicImages` writes there, only re-encoded images of a website photo, and only while the item showing it is published; unpublishing or deleting the item removes the copies. The original stays private in `files` like every other file. Every other file stays private and is served as before."
+  - ARCH §3.4 amendment (text, after "No delete button for anything"): "Exception, the school website (controller's ruling, 2026-12-10, pending the owner's confirmation; plan note N6): the website's own content (posts, events, albums, photos, people, page list items) is Config class and its screens may delete it, each delete confirmed and audited as `.deleted`. Website messages are never deleted. Stored original files are never deleted. Nothing else gains a delete."
+  - `UploadPhotos::handle(list<UploadedFile> $files, ?WebsiteAlbum $album, ?WebsiteEvent $event, string $defaultAlt): list<WebsitePhoto>` (at most 20 a time, N29, `photos|website.photos.too_many`; a photo added to an album, or to an already published event, is published at once); `UploadPhoto::handle(UploadedFile $file, string $alt): WebsitePhoto` (a single box's photo, owned by nothing); `UpdatePhoto::handle(WebsitePhoto $photo, string $alt, ?string $caption)`; `ReorderPhotos::handle(list<string> $photoIds)` (one album's or event's); `SetCoverPhoto::handle(WebsitePhoto $photo)`; `DeletePhoto::handle(WebsitePhoto $photo)` (withdraws, deletes the `website_photos` row, never the `files` row or object (N6); refused while a post or person points at it, `photo|website.photos.in_use`; offered only in the album and event photo panels, never for a page box photo, whose rows W9's publish and discard tidy). Every Action requires `website.manage`; alt defaults to the item's title.
+  - ARCH §8.1 amendment (text): "Website photos (owner's ruling, 2026-12-10). Photos a website editor uploads for the school's public site are also copied, resized, to a separate public disk (`files.public_disk`) at permanent, cacheable addresses `schools/{school_id}/website/{photo_id}/{width}.{ext}`. Only `Platform\Files\PublicImages` writes there, only re-encoded images of a website photo, and only while the item showing it is published; unpublishing or deleting the item removes the copies. In production the public disk is a public bucket (no local disk there, as for `files.disk`); development uses a local disk linked at `public/website-media`. The original stays private in `files` like every other file. Every other file stays private and is served as before."
 
 **Tests:**
 ```php
@@ -324,9 +355,11 @@ it('keeps files.disk and files.public_disk different');                 // and F
 it('copies an album photo to the public area once uploaded');
 it('keeps a photo that was never published out of the public area, and gives preview a signed private link to it');   // UploadPhoto, no publish
 it('deletes a photo, withdraws its copies and audits it as website.photo.deleted');
-it('removes the copies from the public disk when the item is unpublished or deleted');   // Review Focus 5: Storage::disk(public_disk)->assertMissing on every width
+it('withdraw removes every width; delete removes every width');          // Review Focus 5, on PublicPhotos::withdraw and DeletePhoto: Storage::disk(public_disk)->assertMissing on every width; items with a status are tested in W6 to W10
 it('writes nothing when the job runs after a withdraw');
-it('caps an upload at 30 photos and refuses a file that is not a picture, in words');
+it('caps an upload at 20 photos and refuses a file that is not a picture, in words');
+it('refuses a PDF named photo.jpg and writes no files row and no object');   // FileStore::putImage
+it('builds a local public URL from the request\'s host, not APP_URL');
 it('defaults a photo\'s alt text to the item\'s title');
 ```
 
@@ -351,7 +384,7 @@ it('defaults a photo\'s alt text to the item\'s title');
 - Produces:
   - `Recipient::__construct(string $kind, string $id, ?string $phone = null, ?string $email = null)`; an email must equal `Identifier::normalizeEmail($email)`.
   - `Notifier::email(string $type, Recipient $to, string $subject, string $text): NotificationDelivery`: the type must name `email` among its channels; writes a `notification_deliveries` row (`channel email`, `to_value` the address, `segments 1`, `cost_amount 0`, status `queued`) in the caller's transaction and dispatches `SendEmailDelivery` after commit. Not metered, never capped.
-  - `SendEmailDelivery` (SchoolJob, `ShouldBeEncrypted`, `Queues::NOTIFICATIONS`, `$tries = 1`, `failed()` marks the delivery lost): `EmailChannel::deliver(string $deliveryId, string $subject, string $text): void` sends `NoticeMail` (a Mailable, not queued itself) and sets `sent` and `sent_at`, or `failed` with the error class.
+  - `SendEmailDelivery` (SchoolJob, `ShouldBeEncrypted`, `Queues::NOTIFICATIONS`, `$tries = 1`, `failed()` marks the delivery lost): `EmailChannel::deliver(string $deliveryId, string $subject, string $text): void` sends `NoticeMail` (a Mailable, not queued itself) and sets `sent` and `sent_at`, or `failed` with the error class. `NoticeMail` sets no Reply-To and no header from the caller but the subject; callers pass a fixed subject (W11).
 
 **Tests:**
 ```php
@@ -360,6 +393,7 @@ it('writes one delivery row on the email channel and marks it sent');       // M
 it('marks the delivery failed when the mailer throws');
 it('refuses a type whose channels do not include email');
 it('refuses a recipient email that is not normalised');
+it('sends from the configured address with no Reply-To');
 ```
 
 - [ ] **Step 1: Write the failing tests.**
@@ -376,14 +410,14 @@ it('refuses a recipient email that is not normalised');
 
 **Files:**
 - Create in `app/Modules/Website/`: `PostKind.php`, migration `website_posts`, `Models/WebsitePost.php` + factory, `Actions/{SavePost,PublishPost,UnpublishPost,DeletePost}.php`, `Livewire/Posts/{Index,Form}.php` + views, `Http/Public/NewsPages.php`, `Http/Preview/PreviewPost.php`, views `public/{news,article}.blade.php`, `components/{news-row,pager,og}.blade.php`.
-- Modify: `Routes/web.php`, `Routes/public.php`, `Queries/PublicSite.php`, `module.php` (nav entry News & Updates), `lang/en.json`, `tests/GuardRails/ScreenPermissionsTest.php`.
+- Modify: `public/website-assets/js/main.js` (the news-filter block removed, N8 change 2), `Routes/web.php`, `Routes/public.php`, `Queries/PublicSite.php`, `module.php` (nav entry News & Updates), `lang/en.json`, `tests/GuardRails/ScreenPermissionsTest.php`, `tests/Support/ScreenPermissions.php` (`SETUP_SCREEN_PERMISSIONS` gains `'website.manage'`, its docblock the clause "the website screens, which only their editors open"; N22; every later website list relies on it).
 - Test: `tests/Modules/Website/PostsTest.php`, `tests/Modules/Website/PublicNewsTest.php`.
 
 **Interfaces:**
 - Consumes: `SafeText`, `UploadPhoto`, `PublicPhotos`, `SiteUrls`.
 - Produces:
-  - `SavePost::handle(?WebsitePost $post, array{kind: string, title: string, shown_on: string, summary: string, body: string, job_type: ?string, apply_by: ?string, cover: ?UploadedFile, cover_alt: ?string, remove_cover: bool} $input): WebsitePost`. Title 1 to 150 characters, summary up to 300, body through `SafeText::fromSource`; slug from the title (`Str::slug`), suffixed `-2`, `-3` when taken, kept once published; job type and apply-by only for a vacancy. Saving a published post keeps it published (live at once).
-  - `PublishPost::handle(WebsitePost $post)`, `UnpublishPost::handle(WebsitePost $post)`, `DeletePost::handle(WebsitePost $post)` (confirmed in the screen; withdraws and deletes its cover).
+  - `SavePost::handle(?WebsitePost $post, array{kind: string, title: string, shown_on: string, summary: string, body: string, job_type: ?string, apply_by: ?string, cover: ?UploadedFile, cover_alt: ?string, remove_cover: bool} $input): WebsitePost`. Title 1 to 150 characters, summary up to 300, body through `SafeText::fromSource`; slug from the title (`Str::slug`; when that is empty, as for a title in Dzongkha, `post-` and the first 8 characters of the id), suffixed `-2`, `-3` when taken, kept once published; job type and apply-by only for a vacancy. Saving a published post keeps it published (live at once).
+  - `PublishPost::handle(WebsitePost $post)` publishes the cover; `UnpublishPost::handle(WebsitePost $post)` withdraws it; replacing or removing a cover (`SavePost`) withdraws and deletes the old photo row; `DeletePost::handle(WebsitePost $post)` (confirmed in the screen) withdraws and deletes it. A new cover on a published post is published at once.
   - `PublicSite::posts(?PostKind $kind, int $page): LengthAwarePaginator` (published, `shown_on` desc then `published_at` desc, 10 a page), `PublicSite::post(string $slug): ?WebsitePost`, `PublicSite::latestPosts(int $count): Collection`.
   - Public routes: `GET /news` (`news`, `?kind=` one of `PostKind`, else all), `GET /news/{slug}` (`news.show`). Staff: `/website/posts` (`website.posts`), `/website/posts/new`, `/website/posts/{post}/edit`, `/website/preview/posts/{post}` (`website.preview.post`).
   - `components/og.blade.php`: `og:title`, `og:description`, `og:type` (`article` for a post), `og:url` (absolute), `og:image` (the cover's 1600 copy, absolute; else the home hero's), `twitter:card summary_large_image`.
@@ -394,11 +428,12 @@ it('refuses a recipient email that is not normalised');
 it('saves a draft post, publishes it, unpublishes and deletes it, each audited');
 it('keeps the job type and apply-by date to vacancies');
 it('gives two posts with the same title different slugs, and keeps a published slug when the title changes');
-it('stores the article through the safe text format');
+it('makes a slug from the id when the title gives none');                // a Dzongkha title: post- and 8 characters
+it('copies the cover to the public disk on publish and removes every width on unpublish, on delete and when the cover is replaced');   // Review Focus 5it('stores the article through the safe text format');
 it('refuses every Action and screen to a role without website.manage');
 // PublicNewsTest
 it('lists published posts newest first, 10 a page, and never a draft');
-it('filters by kind with the tabs as links, and marks the current tab');
+it('filters by kind with the tabs as links, and marks the current tab');   // .tab.current, aria-current="page"; the pager's "Newer" and "Older" .more-link links
 it('answers 404 for a draft post\'s slug and for another school\'s post');
 it('shows a draft in the staff preview to website.manage only, with the ribbon and noindex');
 it('gives an article its title, description and Open Graph tags with its cover');
@@ -418,13 +453,13 @@ it('gives an article its title, description and Open Graph tags with its cover')
 
 **Files:**
 - Create in `app/Modules/Website/`: `Actions/{SaveEvent,PublishEvent,UnpublishEvent,DeleteEvent,SaveEventWriteUp}.php`, `Livewire/Events/{Index,Form}.php` + views (the form holds the photo panel: multi-upload, order, cover, alt and caption, write-up), `Http/Public/EventPages.php`, `Http/Preview/PreviewEvent.php`, views `public/{events,event}.blade.php`, `components/{event-row,past-event,lightbox}.blade.php`.
-- Modify: `public/website-assets/js/main.js` (calendar reads `data-end`), `Routes/*.php`, `Queries/PublicSite.php`, `module.php` (nav entry Events), `lang/en.json`, `ScreenPermissionsTest.php`.
+- Modify: `public/website-assets/js/main.js` (the calendar, N8 change 3), `Routes/*.php`, `Queries/PublicSite.php`, `module.php` (nav entry Events), `lang/en.json`, `ScreenPermissionsTest.php`.
 - Test: `tests/Modules/Website/EventsTest.php`, `tests/Modules/Website/PublicEventsTest.php`.
 
 **Interfaces:**
 - Consumes: `UploadPhotos`, `ReorderPhotos`, `SetCoverPhoto`, `UpdatePhoto`, `DeletePhoto`, `PublicPhotos`, `SafeText`, `SchoolClock::today()`.
 - Produces:
-  - `SaveEvent::handle(?WebsiteEvent $event, array{title: string, starts_on: string, ends_on: ?string, starts_at: ?string, place: ?string, type: string, note: ?string} $input): WebsiteEvent` (end not before start; time `HH:MM` or empty for all day).
+  - `SaveEvent::handle(?WebsiteEvent $event, array{title: string, starts_on: string, ends_on: ?string, starts_at: ?string, place: ?string, type: string, note: ?string} $input): WebsiteEvent` (end not before start; time `HH:MM` or empty for all day; the slug as W6's rule, with `event-` as the fallback prefix). The form shows "View on site" once published.
   - `PublishEvent`, `UnpublishEvent` (publish or withdraw the event's photos with it), `DeleteEvent` (deletes its photos), `SaveEventWriteUp::handle(WebsiteEvent $event, string $source)`.
   - `PublicSite::upcomingEvents(?int $limit = null): Collection` (published, `coalesce(ends_on, starts_on) >= today`, by start), `PublicSite::pastEvents(): Collection` (published, last day before today, newest first, with their public photos), `PublicSite::event(string $slug): ?WebsiteEvent`.
   - Public routes `GET /events` (`events`), `GET /events/{slug}` (`events.show`); staff `/website/events`, `/website/events/new`, `/website/events/{event}/edit`, `/website/preview/events/{event}`.
@@ -436,13 +471,16 @@ it('gives an article its title, description and Open Graph tags with its cover')
 it('saves, publishes, unpublishes and deletes an event, each audited');
 it('refuses an end before the start and a time that is not HH:MM');
 it('uploads several photos at once, reorders them and picks the cover');
-it('publishes an event\'s photos with it and withdraws them when it is unpublished');
+it('publishes an event\'s photos with it and withdraws them when it is unpublished');   // assert every width on the public disk
+it('copies a photo uploaded to an already published event at once');
+it('deletes an event with its photo rows and every public width, and keeps the stored originals');
 // PublicEventsTest
 it('lists an event under upcoming until its last day has passed in the school\'s time zone');   // Review Focus 4: travelTo 23:30 and 00:30 Asia/Thimphu
 it('shows a past event with its write-up and photos in the demo\'s album markup, cover first');
 it('never shows a draft event or its photos');
 it('gives each event a page with Open Graph tags and its cover photo');
 it('renders the event list and the past events with JavaScript off');   // the list is in the HTML; the calendar is [hidden]
+it('puts data-end on a row only for an event of several days');         // main.js marks is-past by data-end and opens on the month of the first event not yet over
 ```
 
 - [ ] **Step 1: Write the failing tests.**
@@ -463,11 +501,12 @@ it('renders the event list and the past events with JavaScript off');   // the l
 - Test: `tests/Modules/Website/GalleryTest.php`.
 
 **Interfaces:**
-- Produces: `SaveAlbum::handle(?WebsiteAlbum $album, string $name): WebsiteAlbum` (unique name in the school, `name|website.album.name_taken`); `ReorderAlbums::handle(list<string> $albumIds)`; `DeleteAlbum::handle(WebsiteAlbum $album)` (withdraws and deletes its photos). `PublicSite::albums(): Collection` (by position, each with its public photos and count), `PublicSite::albumCovers(int $count): Collection` (for the home mosaic). Public `GET /gallery` (`gallery`); staff `/website/gallery`, `/website/gallery/{album}`.
+- Produces: `SaveAlbum::handle(?WebsiteAlbum $album, string $name): WebsiteAlbum` (unique name in the school, `name|website.album.name_taken`); `ReorderAlbums::handle(list<string> $albumIds)`; `DeleteAlbum::handle(WebsiteAlbum $album)` (withdraws and deletes its photo rows; the stored originals stay, N6). The album screen shows "View on site" (the gallery page). `PublicSite::albums(): Collection` (by position, each with its public photos and count), `PublicSite::albumCovers(int $count): Collection` (for the home mosaic). Public `GET /gallery` (`gallery`); staff `/website/gallery`, `/website/gallery/{album}`.
 
 **Tests:**
 ```php
-it('adds, renames, orders and deletes albums; deleting withdraws its photos');
+it('adds, renames, orders and deletes albums; deleting removes every public width of its photos');
+it('leaves an album with no public photo off the public page');
 it('shows each album with "N photos", its photos in order, and lightbox links to the 1600 copy');
 it('labels each photo link "Album: photo n of N" and uses the caption, else the alt text');
 it('uses each album\'s cover for the home page mosaic');
@@ -496,16 +535,18 @@ it('uses each album\'s cover for the home page mosaic');
 
 **Interfaces:**
 - Produces:
-  - `PageSchema::for(PageKey $key): array<string, Box>`, where `Box` is one of `text(max)`, `line(max)`, `safe(max)` (SafeText source), `photo()`, `url(schemes: ['https'] or ['https', 'http'])`, `internal()` (a site page name from a fixed list, for button targets), `place()` (a map place name, at most 200 characters, letters, digits, spaces and `,.-'&`), `email()`, `phone()` (`Phone::normalizeWithLandline`), `list(Box[] fields, min, max)`. Every page has `seo.title` (line 70) and `seo.description` (line 160). Boxes per page (design §6):
-    - `home`: `hero.photo`, `hero.eyebrow`, `hero.headline`, `hero.subline`, `hero.primary` and `hero.secondary` (each `label` + `internal` target), `stats` (list of 4: `value`, `label`), `quotes` (list 1 to 6: `text`, `name`, `title`, `portrait`), `why.photo`, `why.eyebrow`, `why.heading`, `why.text`, `why.points` (list 1 to 6: `label`, `text`), `academies.heading`, `academies.line`, `academies.cards` (list of 3: `photo`, `title`, `line`), `cta.line`, `cta.button`.
-    - `about`: `head` (eyebrow, title, sub), `story.photo`, `story.eyebrow`, `story.heading`, `story.text` (safe), `welcome.photo`, `welcome.quote`, `welcome.message` (safe), `welcome.name`, `welcome.title`, `people.heading`, `people.line`.
+  - `PageSchema::for(PageKey $key): array<string, Box>`, where `Box` is one of `text(max)`, `line(max)`, `safe(max)` (SafeText source), `photo()`, `url(schemes: ['https'] or ['https', 'http'])`, `internal()` (a button target from the fixed list `home`, `about`, `academics`, `academies` (`academics#academies`), `admissions`, `enquiry` (`admissions#inquiry`), `events`, `news`, `gallery`, `contact`), `place()` (a map place name, at most 200 characters, letters, digits, spaces and `,.-'&`), `email()`, `phone()` (`Phone::normalizeWithLandline`), `list(Box[] fields, min, max)`. Every page has `seo.title` (line 70) and `seo.description` (line 160). Every `photo` box has its alt text typed in a line under it in the form, defaulting to the section's heading. Boxes per page (design §6):
+    - `home`: `hero.photo`, `hero.eyebrow`, `hero.headline` (`text(120)`, rendered escaped with each line break as `<br>`, for the demo's two-line "Locally rooted. / Globally competent."), `hero.subline`, `hero.primary` and `hero.secondary` (each `label` + `internal` target), `stats` (list of 4: `value`, `label`), `quotes` (list 1 to 6: `text`, `name`, `title`, `portrait`), `why.photo`, `why.eyebrow`, `why.heading`, `why.text`, `why.points` (list 1 to 6: `label`, `text`), `academies.heading`, `academies.line`, `academies.cards` (list of 3: `photo`, `title`, `line`), `cta.line`, `cta.button`.
+    - `about`: `head` (eyebrow, title, sub), `story.photo`, `story.eyebrow`, `story.heading`, `story.text` (safe), `welcome.photo`, `welcome.quote`, `welcome.message` (safe), `welcome.name`, `welcome.title`, `people.heading`, `people.line`, `cta.line`, `cta.button` (the closing band, "Come and see the school for yourself", "Arrange a visit").
     - `academics`: `head`, `pbe.heading`, `pbe.line`, `pbe.steps` (list of 4: `title`, `text`), `curriculum.heading`, `curriculum.line`, `curriculum.clusters` (list 1 to 8: `title`, `subjects`, `accent` bool), `academies.heading`, `academies.line`, `academies.cards` (list of 3: `photo`, `title`, `text`), `cta.line`, `cta.button`.
     - `admissions`: `head`, `steps` (list of 4: `title`, `text`), `documents.heading`, `documents` (list 1 to 12: `label`, `text`), `faq.heading`, `faq` (list 0 to 20: `question`, `answer` safe), `enquiry.heading`, `enquiry.line`.
     - `events`, `news`, `gallery`: `head` and `seo` only (and `past.heading`, `past.line` for events).
     - `contact`: `head`, `heading`, `place` (map), `address`, `message.heading`.
     - `site` (Contact and footer): `logo`, `name.line1`, `name.line2`, `email`, `phone` (optional), `facebook` (url https), `footer.line`, `footer.address`, `footer.copyright`.
   - `PageContent::validated(PageKey $key, array $input): array` (throws `FieldError` on the box's dotted path; every `photo` id must be a `website_photos` row of this school; unknown keys refused) and typed readers `text(string $path): string`, `html(string $path): string`, `photo(string $path): ?WebsitePhoto`, `items(string $path): list<PageContent>`.
-  - `SavePageDraft::handle(WebsitePage $page, array $input): WebsitePage` (stores `draft`); `PublishPage::handle(WebsitePage $page)` (draft becomes published; photos newly referenced are published, photos no longer referenced are withdrawn); `DiscardPageDraft::handle(WebsitePage $page)` (withdraws nothing; deletes photos uploaded only for the draft).
+  - `SavePageDraft::handle(WebsitePage $page, array $input): WebsitePage` (stores `draft`); `PublishPage::handle(WebsitePage $page)` (draft becomes published; photos newly referenced are published; photos no longer referenced are withdrawn, and the rows of page photos neither the new published content nor a draft references are deleted); `DiscardPageDraft::handle(WebsitePage $page)` (withdraws nothing; deletes the rows of photos uploaded only for the draft). Stored originals stay (N6).
+  - `{page}` in a URL is the `WebsitePage` id (typed model binding), never a `PageKey`. `WebsitePageFactory` picks the first `PageKey` the current school has no row for, with valid empty content, so the route walkers can make several in one school; `EnsurePages` and `LoadStartingContent` fill an existing row instead of inserting.
+  - The page form shows "View on site" once the page is published.
   - `PublicSite::page(PageKey $key): PageContent` (published content; a missing page row reads as empty content, so a school switched on from the Settings modules screen, or by the route walkers' `RouteWalker::switchModulesOn`, still renders every page and preview with empty sections, never a 404).
   - `EnsurePages::handle(): void` (Actions): creates any missing `website_pages` row with empty content; run by the Pages index and by `LoadStartingContent`.
   - `WebsiteContent::isEmpty(): bool` (Queries): no page row has `published_at` and the school has no post, event, album or person. This one definition decides "the school has no website content" everywhere (W12's load, its start-page offer and `SwitchWebsiteOn`); empty rows made by `EnsurePages` do not count as content.
@@ -515,7 +556,9 @@ it('uses each album\'s cover for the home page mosaic');
 ```php
 // PageContentTest
 it('refuses a javascript:, data: or other non-https link in the Facebook box, in words');           // Review Focus 1
-it('takes a button target only from the site\'s own pages');
+it('takes a button target only from the fixed list, and links enquiry to admissions#inquiry in both address modes');
+it('renders a two-line hero headline with a br and escapes markup typed in it');
+it('makes nine factory pages in one school without a clash');
 it('builds the map embed from the place name and refuses a URL or markup typed as the place');
 it('refuses another school\'s photo id and an unknown box');
 it('keeps list lengths to the schema (four stats, three cards, at most twenty FAQ items)');
@@ -523,6 +566,7 @@ it('keeps list lengths to the schema (four stats, three cards, at most twenty FA
 it('saves a draft that the public never sees, and shows it in preview to website.manage only');
 it('publishes the draft at once; a photo replaced in the draft keeps its copies on the public disk until then, then they are removed');   // Review Focus 5: assert on the disk
 it('discards a draft and deletes the photos uploaded only for it');
+it('deletes the row of a page photo no longer referenced once published, and keeps its stored original');
 // PublicHomeTest
 it('renders the home page from its published content in the demo\'s sections and classes');
 it('leaves out a section photo that is empty, and shows the striped placeholder only in preview');
@@ -549,13 +593,15 @@ it('renders every public page and preview with empty sections when the school ha
 - Test: `tests/Modules/Website/PeopleTest.php`, `tests/Modules/Website/PublicInnerPagesTest.php`.
 
 **Interfaces:**
-- Produces: `SavePeopleGroup::handle(?WebsitePeopleGroup $group, string $name): WebsitePeopleGroup`; `SavePerson::handle(?WebsitePerson $person, WebsitePeopleGroup $group, array{name: ?string, role: string, photo: ?UploadedFile, remove_photo: bool} $input): WebsitePerson` (the photo is published at once); `DeletePerson`; the two reorders. `PublicSite::peopleGroups(): Collection` (groups in order, each with its people that have a name, in order; a group with none is left out). Staff `/website/people` (`website.people`).
+- Produces: `SavePeopleGroup::handle(?WebsitePeopleGroup $group, string $name): WebsitePeopleGroup`; `SavePerson::handle(?WebsitePerson $person, WebsitePeopleGroup $group, array{name: ?string, role: string, photo: ?UploadedFile, remove_photo: bool} $input): WebsitePerson` (the photo of a named person is published at once; a person without a name has no public copies, so clearing the name withdraws the photo and adding one publishes it; replacing or removing the photo withdraws and deletes the old photo row); `DeletePerson` (withdraws and deletes the photo row; the stored original stays, N6); the two reorders. `PublicSite::peopleGroups(): Collection` (groups in order, each with its people that have a name, in order; a group with none is left out). Staff `/website/people` (`website.people`).
 
 **Tests:**
 ```php
 it('adds, renames and orders the three groups, and people within them');
 it('hides a person without a name from the public, and shows them once named');
+it('copies a named person\'s photo to the public disk and removes every width on replace, on remove, on DeletePerson and when the name is cleared');   // Review Focus 5
 it('renders About, Academics and Admissions from their published content in the demo\'s markup');
+it('ends About with its closing band, its button to Contact');
 it('renders the FAQ as details elements that open without JavaScript');
 ```
 
@@ -572,18 +618,18 @@ it('renders the FAQ as details elements that open without JavaScript');
 **Per-task review:** yes (the forms).
 
 **Files:**
-- Create in `app/Modules/Website/`: `MessageKind.php`, migration `website_messages`, `Models/WebsiteMessage.php` + factory, `Actions/{ReceiveMessage,MarkMessageHandled}.php`, `Http/Public/SiteForms.php`, `Livewire/Messages/Index.php` + view, `components/enquiry-form.blade.php`.
-- Modify: `app/Platform/Identity/Phone.php`, `WebsiteServiceProvider.php` (rate limiter), `Routes/*.php`, `public/website-assets/js/main.js` (demo-form block), `components/contact-form.blade.php`, `module.php` (nav entry Messages), `lang/en.json`, `tests/GuardRails/ScreenPermissionsTest.php` (the Messages list and its "Mark handled" row action: one permission covers seeing and acting, so check how its row-action walk picks a view-only role and add the screen the way it expects).
+- Create in `app/Modules/Website/`: `MessageKind.php`, migration `website_messages`, `Models/WebsiteMessage.php` + factory, `Actions/{ReceiveMessage,MarkMessageHandled}.php`, `Http/Public/SiteForms.php`, `Http/Public/LimitFormBody.php` (route middleware), `Livewire/Messages/Index.php` + view, `components/enquiry-form.blade.php`.
+- Modify: `app/Platform/Identity/Phone.php`, `WebsiteServiceProvider.php` (rate limiter), `Routes/*.php`, `public/website-assets/js/main.js` (demo-form block, N8 change 1), `public/website-assets/css/styles.css` (the honeypot and any form rule, in the marked block), `components/contact-form.blade.php`, `module.php` (nav entry Messages), `lang/en.json`, `tests/GuardRails/ScreenPermissionsTest.php` (the Messages list; its "Mark handled" row action passes through N22's `SETUP_SCREEN_PERMISSIONS` entry from W6).
 - Test: `tests/Modules/Website/FormsTest.php`, `tests/Modules/Website/MessagesTest.php`, `tests/Platform/Identity/PhoneAnyTest.php`.
 
 **Interfaces:**
 - Consumes: `Notifier::email` (W5), `PageContent` (`site.email`), `Identifier::normalizeEmail`.
 - Produces:
-  - `Phone::STORED_ANY_PATTERN = '^\+[1-9][0-9]{6,14}$'`; `Phone::normalizeAny(string|int|float|null $raw): ?string`: a Bhutan mobile or landline as `normalizeWithLandline`, else a number written with `+` or `00` and 7 to 15 digits as E.164; spaces, dots, dashes and brackets ignored; anything else null.
-  - Public `POST /admissions/enquiry` (`forms.enquiry`) and `POST /contact` (`forms.contact`), each `throttle:website.forms`. The limiter (`RateLimiter::for('website.forms')`, keyed by the request's `websiteHost` or `site` route parameter and the IP: `ThrottleRequests` sorts before `SubstituteBindings` in the framework's priority list, so it runs before `SetPublicSchool` sets the school): 3 a minute and 20 a day. A request body over 16 KB is refused (413). Fields: name (1 to 120), `reach` (email or phone, one field), child's name and grade (enquiry, 1 to 120 and 1 to 40), message (1 to 2,000). The honeypot is a visually hidden field named `website` with `tabindex="-1"` and `autocomplete="off"`: filled, the answer looks like success and nothing is stored. Errors return to the form (`#inquiry` or the contact form) with old input; success redirects back with the demo's thank-you line in `.form-success` (not hidden), the em dash replaced.
-  - `ReceiveMessage::handle(MessageKind $kind, array{name: string, reach: string, child_name: ?string, grade: ?string, message: string} $input): WebsiteMessage`: `reach` with `@` is an email, else a phone (`reach|website.form.reach_invalid`); then queues `Notifier::email('website.new_message', new Recipient('school', $schoolId, email: $siteEmail), ...)` unless more than 30 notices went out in the last hour for the school (the message is kept, `noticed = false`, and the Messages list shows how many were not emailed). The notice text names the kind, the sender, how to reach them, child and grade, the message, and links to the Messages list.
+  - `Phone::STORED_ANY_PATTERN = '^\+?[0-9]{7,15}$'`; `Phone::normalizeAny(string|int|float|null $raw): ?string`: a Bhutan mobile or landline as `normalizeWithLandline`; else a number written with `+` or `00` and 7 to 15 digits, stored with `+`; else 7 to 15 digits typed without a country code, stored as typed without `+` (N23); spaces, dots, dashes and brackets ignored; anything else null.
+  - Public `POST /admissions/enquiry` (`forms.enquiry`) and `POST /contact` (`forms.contact`), each `throttle:website.forms` and `LimitFormBody`. The limiter (`RateLimiter::for('website.forms')`, keyed by the IP alone, N25; `ThrottleRequests` sorts before `SubstituteBindings` in the framework's priority list, so it runs before `SetPublicSchool` sets the school): 3 a minute and 20 a day. `LimitFormBody` aborts 413 on a body over 16 KB; a body over PHP's `post_max_size` is refused by the framework's `ValidatePostSize` before routing; both, and 419 and 429, render W2's refusal page (N27) with lines `website.public.refused.expired`, `.too_many`, `.too_large`. Both forms carry `@csrf` (N21). Fields: name (1 to 120), `reach` (email or phone, one field), child's name and grade (enquiry, 1 to 120 and 1 to 40), message (1 to 2,000). The honeypot is a field named `nps_office_note`, hidden by an inline off-screen style (never `hidden` or `display:none`), with `tabindex="-1"` and `autocomplete="off"` (N24). Errors return to the form (`#inquiry` or the contact form) with old input, each as a `.form-note` under its field with `.invalid` and `aria-invalid="true"` on the input; success redirects back with the demo's thank-you line in `.form-success` (not hidden), the em dash replaced.
+  - `ReceiveMessage::handle(MessageKind $kind, array{name: string, reach: string, child_name: ?string, grade: ?string, message: string} $input, bool $suspectedSpam = false): WebsiteMessage`: `reach` with `@` is an email, else a phone (`reach|website.form.reach_invalid`); a suspected spam message is stored with `suspected_spam = true` and queues nothing; otherwise it queues `Notifier::email('website.new_message', new Recipient('school', $schoolId, email: $siteEmail), $subject, $text)` unless more than 30 notices went out in the last hour for the school (the message is kept, `noticed = false`, and the Messages list shows how many were not emailed, spam rows not counted). The subject is fixed text plus the kind ("New admission enquiry from the website", "New message from the website"); nothing a visitor typed goes into a header, and no Reply-To is set. The notice text names the kind, the sender, how to reach them, child and grade, the message, and links to the Messages list.
   - `MarkMessageHandled::handle(WebsiteMessage $message, string $note): WebsiteMessage` (`website.manage`; note up to 500).
-  - Staff `/website/messages` (`website.messages`): a kit table, newest first: kind, who, how to reach them, child and grade, message, date, handled; row action "Mark handled" with a note.
+  - Staff `/website/messages` (`website.messages`): a kit table, newest first: kind, who, how to reach them, child and grade, message, date, handled; row action "Mark handled" with a note; suspected spam hidden unless the "Possible spam" filter is on. `SUBMITS` lists its write methods.
   - `main.js`: the form block marks empty required fields and prevents submit only while one is empty; a valid form submits normally.
 
 **Tests:**
@@ -591,18 +637,24 @@ it('renders the FAQ as details elements that open without JavaScript');
 // FormsTest
 it('keeps an enquiry and queues one email notice to the site\'s contact email');
 it('works with JavaScript off: a plain POST stores the message and shows the thank-you line');
-it('accepts a landline, a mobile and a number from abroad, and stores each E.164');
-it('stores nothing and sends nothing when the honeypot is filled, yet answers as success');
-it('refuses the fourth message in a minute from one address with 429');
+it('accepts a landline, a mobile and a number from abroad, and stores each with its country code');
+it('keeps a foreign number typed without a country code as typed');
+it('stores a message as possible spam when nps_office_note is filled, emails nothing, and answers as success');
+it('refuses the fourth message in a minute from one IP with 429, across the host and the /site/{slug} address');
+it('refuses the twenty-first message in a day from one IP');                // travelTo across the day
 it('refuses a body over 16 KB and a message over 2,000 characters');
+it('puts a CSRF token field in both forms');                               // name="_token" in the rendered HTML
+it('answers a POST without a token with the refusal page, with CSRF checking switched on for the test');   // a PreventRequestForgery subclass with runningUnitTests() false bound for the test; 419
+it('renders the refusal page in the site design for 419, 429 and 413');    // the site stylesheet, the line, the link home; same status
 it('stops emailing after 30 notices in an hour but keeps every message');
 it('keeps the message and sends nothing, without an error, while the site has no contact email');
 it('stores the message in the host\'s school only, and the other school cannot read it as sms_app');
 // MessagesTest
 it('lists messages newest first and marks one handled with a note, audited');
+it('hides possible spam behind its filter and leaves it out of the not-emailed count');
 it('refuses the Messages list and Mark handled to a role without website.manage');
 // PhoneAnyTest
-it('normalises Bhutan mobiles and landlines, +44 and 0044 numbers, and refuses letters and too few digits');
+it('normalises Bhutan mobiles and landlines, +44 and 0044 numbers, keeps 9812345678 as typed, and refuses letters and too few digits');
 ```
 
 - [ ] **Step 1: Write the failing tests** listed above.
@@ -618,17 +670,19 @@ it('normalises Bhutan mobiles and landlines, +44 and 0044 numbers, and refuses l
 **Per-task review:** no (whole-phase review).
 
 **Files:**
-- Create in `app/Modules/Website/`: `StartingContent/StartingContent.php` (every page's content, the posts, events, albums, people groups and rows, as plain arrays with photo paths), `StartingContent/photos/**` (copied from `website-demo/assets/` with the same relative paths, including `logo.jpg`), `Actions/LoadStartingContent.php`, `Http/Public/Sitemap.php`.
-- Modify: `Actions/SwitchWebsiteOn.php` (loads the starting content while `WebsiteContent::isEmpty()`), `Livewire/Start.php` + view (while the website is on and `WebsiteContent::isEmpty()`, for example after the school admin switched it on from the Settings modules screen, the start page offers "Load the starting content"), `Routes/public.php` (`GET /sitemap.xml`, `GET /robots.txt`), `docs/ROADMAP.md` (Stage 1A line), `docs/HANDOFF.md`.
+- Create in `app/Modules/Website/`: `StartingContent/StartingContent.php` (every page's content, the posts, events, albums, people groups and rows, as plain arrays with photo paths relative to `website-demo/assets/`, including `logo.jpg`; no photo bytes under `app/`, N28), `Actions/LoadStartingContent.php`, `Http/Public/{Sitemap,Robots}.php`; three small fixture images under `tests/Fixtures/website-photos/`.
+- Modify: `config/sites.php` (`starting_photos`, N28), `Actions/SwitchWebsiteOn.php` (loads the starting content while `WebsiteContent::isEmpty()`), `Livewire/Start.php` + view (while the website is on and `WebsiteContent::isEmpty()`, for example after the school admin switched it on from the Settings modules screen, the start page offers "Load the starting content"), `Routes/public.php` (`GET /sitemap.xml`, `GET /robots.txt`, before the `missing` catch-all), `routes/web.php` (staff-host `GET /robots.txt`, N30), `public/layout.blade.php` (noindex in `slug` mode, canonical link in `host` mode), `docs/ROADMAP.md` (Stage 1A line), `docs/HANDOFF.md`.
+- Delete: `backend/public/robots.txt` (the web server would serve it before PHP, N30).
 - Test: `tests/Modules/Website/StartingContentTest.php`, `tests/Modules/Website/SitemapTest.php`.
 
 **Interfaces:**
 - Produces:
-  - `StartingContent::pages(): array<string, array>` (keyed by `PageKey` value, valid for `PageContent::validated`), `posts(): list<array>` (the demo's eight posts; the sample article's text as the "Sports Academy wins inter-school meet" body; the others with their title and a one-line summary), `events(): list<array>` (the demo's upcoming and past events with their write-ups and photo paths, all published), `albums(): list<array>`, `people(): list<array{group: string, rows: list<array{name: ?string, role: string, photo: ?string}>}>` (the demo's placeholder names become null; the principal and the founder keep their real names where the demo has them).
-  - `LoadStartingContent::handle(): void` (`website.manage`): in one transaction, every row through the module's own Actions (so photos go through `FileStore` and `PublicPhotos`); a photo path that is missing leaves its box empty (Plan note N12); runs only while `WebsiteContent::isEmpty()` (refused otherwise, `form|website.start.has_content`).
+  - `StartingContent::pages(): array<string, array>` (keyed by `PageKey` value, valid for `PageContent::validated`), `posts(): list<array>` (the demo's eight posts; the sample article's text as the "Sports Academy wins inter-school meet" body, its gallery link written as `[...](/gallery)`, root-relative (W3); the others with their title and a one-line summary), `events(): list<array>` (the demo's upcoming and past events with their write-ups and photo paths, all published), `albums(): list<array>`, `people(): list<array{group: string, rows: list<array{name: ?string, role: string, photo: ?string}>}>` (the demo's placeholder names become null; the principal and the founder keep their real names where the demo has them).
+  - `LoadStartingContent::handle(?string $photoRoot = null): void` (`website.manage`; the root defaults to `config('sites.starting_photos')`): in one transaction, every row through the module's own Actions (so photos go through `FileStore::putImage` and `PublicPhotos`); a photo path that is missing, or a missing root, leaves its box empty (Plan notes N12, N28); runs only while `WebsiteContent::isEmpty()` (refused otherwise, `form|website.start.has_content`).
   - Text rules: the four rewordings verbatim; every em dash rewritten (N10); no "Name Surname", no "Demo note", no `REPLACE` or `CONFIRM` comment, no "(Demo mode" text.
-  - `/sitemap.xml`: absolute URLs of the nine pages, every published post and every published event, with `lastmod`; `/robots.txt` names the sitemap. Both only for the host or slug the request came on.
-  - ROADMAP Stage 1A gains one line: "The school website: collect the Our People names (board, management, facilitators) and the Academies fine-arts photo from the school for staff to fill in; point nazhoenpelri.com and www at the server and set it with Website domain in the owner area."
+  - `/sitemap.xml`: absolute URLs (on the school's domain) of the nine pages, every published post and every published event, with `lastmod`; `/robots.txt` allows all and names the sitemap. Both answer on the host only; in `slug` mode their controllers render the `not-found` page with 404 (one route file feeds both groups). The staff host's `/robots.txt` (`routes/web.php`, a Platform route) answers `User-agent: *` and `Disallow: /`.
+  - Layout: in `slug` mode every page carries `<meta name="robots" content="noindex">`; in `host` mode `<link rel="canonical">` to `SiteUrls::absolute()` of the page.
+  - ROADMAP Stage 1A gains one line: "The school website: collect the Our People names (board, management, facilitators) and the Academies fine-arts photo from the school for staff to fill in; list every staff address in STAFF_HOSTS, then point nazhoenpelri.com and www at the server and set it with Website domain in the owner area; set `upload_max_filesize` 12M, `post_max_size` 256M and `max_file_uploads` 20 on the server; make the public disk a public bucket; ship `website-demo/assets` with the deploy or set `WEBSITE_STARTING_PHOTOS` before switching the website on."
 
 **Tests:**
 ```php
@@ -640,15 +694,19 @@ it('says facilitator in the four reworded places and never the banned word');   
 it('carries no em dash, no "Name Surname" and no "Demo note" into any public text');
 it('hides the people without a real name and keeps their rows for staff to fill in');
 it('leaves the missing fine-arts photo\'s card without a photo');
-it('serves the home page after loading with the demo\'s text and photos');
+it('serves the home page after loading with the demo\'s text and photos');   // the three fixture images as the photo root
+it('loads the real photo set from website-demo/assets');                     // one test, the configured root
+it('fetches every public page after loading and finds no em dash and no banned word in the rendered HTML');   // views and lang included: titles, aria-labels, the grade placeholder
 // SitemapTest
-it('lists the pages, published posts and published events, and no draft');
-it('uses the school\'s domain on the host and /site/{slug} otherwise');
+it('lists the pages, published posts and published events, and no draft, on the school\'s domain');
+it('answers /sitemap.xml and /robots.txt with the not-found page under /site/{slug}');
+it('leaves no public/robots.txt and answers Disallow: / on the staff host');
+it('marks slug-mode pages noindex and gives host-mode pages a canonical link');
 ```
 
 - [ ] **Step 1: Write the failing tests** listed above.
 - [ ] **Step 2: Run** `cd backend && composer test -- tests/Modules/Website/StartingContentTest.php tests/Modules/Website/SitemapTest.php`. Expected: FAIL.
-- [ ] **Step 3: Implement**; copy the photos from `website-demo/assets/` (never from the demo folder).
+- [ ] **Step 3: Implement**; the photos are read at load from `website-demo/assets/` (never from the demo folder, never copied under `app/`).
 - [ ] **Step 4: Light gates.** `cd backend && composer test -- --parallel && composer analyse && vendor/bin/pint --test && npm run build`. Expected: PASS.
 - [ ] **Step 5: Commit** `feat(website): the demo's content as the starting content, and the sitemap`.
 
@@ -662,13 +720,13 @@ it('uses the school\'s domain on the host and /site/{slug} otherwise');
 - Modify: whichever public view or `public/website-assets/*` a difference points to.
 - Evidence: `.superpowers/sdd/2026-12-10-school-website/w13-evidence/` (screenshots).
 
-- [ ] **Step 1: Seed a scratch school.** Switch the website on in a dev school (start page), so the starting content loads.
+- [ ] **Step 1: Seed a scratch school.** Run the queue worker (`composer dev`), or no photo gets its public copies. Switch the website on in a dev school (start page), so the starting content loads.
 - [ ] **Step 2: Compare each page** with the frozen demo opened from `website-demo/` at 390, 1024 and 1280 px wide, with Playwright screenshots side by side: Home, About, Academics, Admissions, Events, News, an article, Gallery, Contact, the 404 page. Expected: the same sections, order, colours and type; differences only where content changed (rewordings, hidden placeholder people).
-- [ ] **Step 3: JavaScript off** (Playwright `javaScriptEnabled: false`): every page shows all content; FAQ opens; tabs filter by link; a gallery photo opens large; both forms submit and show the thank-you line. Then with `main.js` blocked: nothing stays hidden after 2 seconds.
-- [ ] **Step 4: Contrast.** Check that `--blue-ink` and `--ink-on-blue` are unchanged in `public/website-assets/css/styles.css` and that every staff-edited text sits on white or uses `--ink-on-blue` on cyan.
+- [ ] **Step 3: JavaScript off** (Playwright `javaScriptEnabled: false`): every page shows all content; FAQ opens; tabs filter by link; a gallery photo opens large; both forms submit and show the thank-you line; no photo shows an empty label pill. Then with `main.js` blocked: both quotes and every `.reveal` block are visible after 4 seconds; with it loaded, a block below the fold is still hidden until scrolled to.
+- [ ] **Step 4: Contrast and the stylesheet.** Check that `--blue-ink` and `--ink-on-blue` are unchanged in `public/website-assets/css/styles.css` and that every staff-edited text sits on white or uses `--ink-on-blue` on cyan. Diff `styles.css` against `website-demo/css/styles.css`: the only difference is the marked block at the end, and each rule in it is listed in the ledger (N8).
 - [ ] **Step 5: Light gates** `cd backend && composer test -- --parallel && composer analyse && vendor/bin/pint --test && npm run build`, then commit fixes, if any, as `fix(website): look and behaviour matched to the demo`.
 
-**Phase W2 end** (after W13): `/simplify` on the phase diff; minors fixed together; full gates (serial and parallel tests, analyse, pint, build); the seed sweeps; mutation testing; the whole-phase review by Fable over both phases' security points (public reads, tenancy by host, the photo area, the forms, the safe text), and one fix wave. Then the owner confirms the ledger's rulings (N1 to N20).
+**Phase W2 end** (after W13): `/simplify` on the phase diff; minors fixed together; full gates (serial and parallel tests, analyse, pint, build); the seed sweeps; mutation testing; the whole-phase review by Fable over both phases' security points (public reads, tenancy by host, the photo area, the forms, the safe text), and one fix wave. Then the owner confirms the ledger's rulings (N1 to N31, N6 the controller's ruling on deletes).
 
 ---
 
@@ -684,7 +742,7 @@ it('uses the school\'s domain on the host and /site/{slug} otherwise');
 | W6 | News & Updates | no |
 | W7 | Events and event photos | no |
 | W8 | Gallery | no |
-| W9 | Page content model and editor; Home, Contact, footer | no |
+| W9 | Page content model and editor; Home, Contact, footer | **yes** |
 | W10 | Our People; About, Academics, Admissions | no |
 | W11 | Enquiry and contact forms, Messages, email notice | **yes** |
 | W12 | Starting content, sitemap, go-live line | no |
