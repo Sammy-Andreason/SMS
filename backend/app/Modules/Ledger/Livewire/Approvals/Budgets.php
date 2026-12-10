@@ -24,8 +24,7 @@ use Livewire\Component;
 /**
  * `/books/approvals/budgets` (design 3.13, 6.3; D49; plan G3): the budgets submitted for this user's decision (never one
  * they made; none without ledger.budget.approve): the financial year, the name, the income, expenditure and surplus it
- * plans, the lines' sizes added up (the stored check the decision is bound to), each account's figure for the year as
- * `code name: Nu. x`, the budget it would replace when its year has one in force, who asked and everyone
+ * plans, each account's figure for the year as `code name: Nu. x`, the budget it would replace when its year has one in force, who asked and everyone
  * who made it. Approve while its year has none in force, Approve in its place while it has one, and Reject with a
  * reason, through ApproveBudget and RejectBudget, which ask ApprovalGuard again.
  */
@@ -49,8 +48,8 @@ class Budgets extends Component
         return [
             Column::make('fiscal_year_id', 'ledger.budget.year')->format(fn (Budget $row): string => $row->fiscalYear->name),
             Column::make('name', 'ledger.budget.name')->sortable(),
-            // What the principal decides on: income, expenditure and what is left (G3 review M-1); the lines' sizes
-            // added up is the stored check the decision is bound to, not a budget figure.
+            // What the principal decides on: income, expenditure and what is left (G3 review M-1). The stored check the
+            // decision is bound to is not shown (live test M13).
             Column::make('income', 'ledger.budget.income')->format(fn (Budget $row): string => BudgetReads::planned($row)['income']->format()),
             Column::make('expenditure', 'ledger.budget.expenditure')->format(fn (Budget $row): string => BudgetReads::planned($row)['expenditure']->format()),
             Column::make('surplus', 'ledger.budget.surplus')->format(fn (Budget $row): string => BudgetReads::planned($row)['surplus']->format()),

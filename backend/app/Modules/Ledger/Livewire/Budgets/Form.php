@@ -91,7 +91,6 @@ class Form extends Component
         $this->budgetYear = BudgetAgainstActual::fiscalYear([])->id ?? FiscalYear::query()->orderByDesc('starts_on')->first()->id ?? '';
     }
 
-    /** Saves the budget as it is, and opens it on its own page. */
     /** A cell as the person types or leaves it (live test M11): a figure that is not one says so under it at once. */
     public function updatedCells(mixed $value, ?string $key = null): void
     {
@@ -107,6 +106,7 @@ class Form extends Component
         }
     }
 
+    /** Saves the budget as it is, and opens it on its own page. */
     public function save(): void
     {
         $this->requirePermission(LedgerPermission::BUDGET_MANAGE);
