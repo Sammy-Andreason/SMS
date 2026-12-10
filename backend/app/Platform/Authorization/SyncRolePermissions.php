@@ -22,8 +22,9 @@ use Throwable;
  * turn a set back on: any member recorded false means the set is off; members recorded, all true, means it is on;
  * no member recorded means the defaults decide.
  *
- * 1. Defaults, built-in roles only: each permission the registry grants the role and the school never decided (no
- *    row) is granted, or stored false when it is in a set that is off.
+ * 1. Defaults, built-in roles only: each permission the registry grants the role that a tick stands for and the school
+ *    never decided (no row) is granted, or stored false when it is in a set that is off. A derived key is left to step
+ *    3, so it arrives only with one of its sources (phase review M2).
  * 2. Sets, every role, custom included: each member of a set that is on and has no row is granted, so a set is never
  *    held in part (R20).
  * 3. Rules, every role: what RoleRules::normalise() adds to what the role holds is granted, a missing row created or
@@ -81,9 +82,15 @@ final readonly class SyncRolePermissions
             $map = $this->registry->map();
             $granted = [];
 
-            foreach (SchoolRole::query()->with('permissions')->orderBy('id')->get() as $role) {
+            foreach (SchoolRole::query()->orderBy('id')->pluck('id') as $id) {
+                // Locked as SaveSchoolRole locks it, then its rows read: a save of the role running now is waited for
+                // and read, never raced to the same row (phase review M1). A role deleted meanwhile is skipped.
+                $role = SchoolRole::query()->whereKey($id)->lock('for no key update')->first();
+                if ($role === null) {
+                    continue;
+                }
                 /** @var array<string, SchoolRolePermission> $rows */
-                $rows = $role->permissions->keyBy('permission')->all();
+                $rows = $role->permissions()->get()->keyBy('permission')->all();
                 $grant = function (string $permission) use ($role, &$rows, &$granted): void {
                     if (isset($rows[$permission])) {
                         $rows[$permission]->update(['granted' => true]);
@@ -96,8 +103,10 @@ final readonly class SyncRolePermissions
                 $sets = $this->setDecisions($rows);
 
                 if ($role->built_in !== null) {
+                    // Only what a tick stands for: a derived, every-staff-role or locked key follows from step 3.
+                    $decidable = array_flip($this->rules->tickPermissions($role));
                     foreach ($map[$role->built_in->value] ?? [] as $permission) {
-                        if (isset($rows[$permission])) {
+                        if (isset($rows[$permission]) || ! isset($decidable[$permission])) {
                             continue;
                         }
                         if (($sets[$permission] ?? null) === false) {

@@ -21,20 +21,29 @@ use LogicException;
  * login. Shared by SaveStaff, ArchiveStaff and RestoreStaff, inside their transaction, before anything is written.
  *
  * Skipped when no access is bound (console, seeders, the first admin of a new school: fails open by design, R13; the
- * web paths, the staff form and the staff list's archive and restore, always have one), for support (it acts for the
- * school admin, R12), and for whoever holds school.roles.manage. A role's permissions are its stored
- * school_role_permissions rows.
+ * web paths, the staff form and the staff list's archive and restore, always have one, and a rail lists the callers),
+ * for support (it acts for the school admin, R12), and for whoever holds school.roles.manage. An access bound for
+ * someone other than the signed-in user is refused. A role's permissions are its stored school_role_permissions rows.
  *
  * Each Action locks the staff row first (lock()), so two changes of one record run one after the other and the roles
  * checked are the roles the write changes.
  */
 final class WithinOwnRoles
 {
+    /**
+     * Whether the check applies: an access is bound and it is neither support nor a roles manager. An access bound for
+     * someone other than the signed-in user is refused outright (AuthorizationException), never skipped as if unbound
+     * (phase review M5; AccessContext::requireUser's rule).
+     */
     public function applies(): bool
     {
         $access = AccessContext::current();
+        if ($access === null) {
+            return false;
+        }
+        AccessContext::requireUser();
 
-        return $access !== null && ! $access->has(Role::Support) && ! $access->can(PermissionRegistry::ROLES_MANAGE);
+        return ! $access->has(Role::Support) && ! $access->can(PermissionRegistry::ROLES_MANAGE);
     }
 
     /** Whether $role grants a permission the bound access does not have. */

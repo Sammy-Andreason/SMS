@@ -149,6 +149,23 @@ final class RoleRules
     }
 
     /**
+     * Every permission an offered tick on $role stands for (a together set, all its members), in offered() order: what
+     * a save of the role decides, true or false (ruling R29). Derived, every-staff-role and not-offered keys are never
+     * among them.
+     *
+     * @return list<string>
+     */
+    public function tickPermissions(SchoolRole $role): array
+    {
+        $permissions = [];
+        foreach ($this->offeredKeys($role) as $tick) {
+            $permissions = [...$permissions, ...$this->together[$tick] ?? [$tick]];
+        }
+
+        return $permissions;
+    }
+
+    /**
      * The ticks shown checked and fixed on $role: on the built-in school admin, school.roles.manage and each module's
      * `adminKeeps`, sorted; none elsewhere.
      *

@@ -277,6 +277,19 @@ it('saves the Principal role unchanged from its form without a refusal or a chan
         ->and(AuditEvent::query()->where('action', SaveSchoolRole::AUDIT_ACTION)->where('subject_id', $principal->id)->exists())->toBeFalse();
 });
 
+it('refuses, in words, a save on a role someone else changed while the form was open', function (): void {
+    [$a] = twoSchools();
+    ActsInSchool::setupAdmin($a);
+    $role = app(SaveSchoolRole::class)->handle(['name' => 'Website editor', 'permissions' => ['people.student.view']]);
+
+    $form = Livewire::test(RoleForm::class, ['role' => $role]);
+    app(SaveSchoolRole::class)->handle(['name' => 'Website editor', 'permissions' => ['people.student.view', 'school.structure.view']], $role);
+
+    $form->set('permissions', ['people.student.view', 'school.class.manage'])->call('save')
+        ->assertSee(__('settings.roles.changed'))->assertNoRedirect();
+    expect($role->grantedKeys())->toBe(['people.student.view', 'platform.files.download', 'school.structure.view']);
+});
+
 it('shows no warning for a role holding only one side', function (): void {
     [$a] = twoSchools();
     ActsInSchool::setupAdmin($a);

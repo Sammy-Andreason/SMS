@@ -22,9 +22,12 @@ use Illuminate\Database\Events\NoPendingMigrations;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Tests\Fixtures\Modules\Good\GoodServiceProvider;
 use Tests\Support\ActsInSchool;
 use Tests\Support\Fixtures;
+use Tests\Support\RaceConnection;
+use Tests\Support\RaceHolder;
 
 /** A later release's module: one permission, granted to the principal. */
 const SR_WEBSITE_MANIFEST = [
@@ -434,6 +437,64 @@ it('respects a save made before the sync ran (R29)', function (): void {
     expect(srSync())->toBe(0)
         ->and(inSchool($school, fn (): array => srBuiltIn(Role::Principal)->grantedKeys()))->not->toContain('website.manage')
         ->and(inSchool($school, fn (): ?bool => srRow(srBuiltIn(Role::Principal), 'website.manage')?->granted))->toBeFalse();
+});
+
+it('grants a new derived default only to a role holding one of its sources', function (): void {
+    $school = School::factory()->create();
+    // A later release derives fees.extra.view from fees.reminder.manage and names it in the principal's defaults too;
+    // the principal does not hold the source, the accountant does.
+    srBindChanged('fees', function (array $data): array {
+        /** @var array{permissions: array<string, string>, roleGrants: array<string, list<string>>, roleRules: array{derived: array<string, list<string>>}} $data */
+        $data['permissions']['fees.extra.view'] = 'fees.extra.view';
+        $data['roleRules']['derived']['fees.extra.view'] = ['fees.reminder.manage'];
+        $data['roleGrants']['principal'][] = 'fees.extra.view';
+        $data['roleGrants']['accountant'][] = 'fees.extra.view';
+
+        return $data;
+    });
+
+    srSync();
+
+    expect(inSchool($school, fn (): array => srBuiltIn(Role::Principal)->grantedKeys()))->not->toContain('fees.extra.view')
+        ->and(inSchool($school, fn (): array => srBuiltIn(Role::Accountant)->grantedKeys()))->toContain('fees.extra.view');
+});
+
+it('locks each role before it reads its rows, so a role save running at the same time is read, not raced', function (): void {
+    $school = null;
+    $holder = null;
+
+    try {
+        RaceConnection::open();
+        $school = School::factory()->create();
+        app(CurrentSchool::class)->set($school);
+        srBindWebsite();
+        $principal = srBuiltIn(Role::Principal);
+
+        // A role save in another request: it locks the principal, records website.manage off, and holds a second.
+        $holder = RaceHolder::start('roles_sync_race_holder', <<<'PHP'
+            $pdo->prepare('select id from school_roles where id = ? for no key update')->execute([$c['role']]);
+            $pdo->prepare("insert into school_role_permissions (id, school_id, role_id, permission, granted, created_at, updated_at) values (?, ?, ?, 'website.manage', false, now(), now())")->execute([$c['id'], $c['school'], $c['role']]);
+            PHP, ['school' => $school->id, 'role' => $principal->id, 'id' => (string) Str::uuid7()]);
+
+        $started = microtime(true);
+        $granted = app(SyncRolePermissions::class)->syncCurrentSchool();
+        $waited = microtime(true) - $started;
+
+        // The sync waited for the save, then read its row: the school's decision stands, and no duplicate was tried.
+        expect($waited)->toBeGreaterThan(0.5)
+            ->and($granted)->toBe([])
+            ->and(srRow($principal, 'website.manage')?->granted)->toBeFalse();
+    } finally {
+        $holder?->close();
+        while (DB::transactionLevel() > 0) {
+            DB::rollBack();
+        }
+        RaceConnection::close(null, fn () => null);
+        if ($school instanceof School) {
+            ActsInSchool::purgeAudit($school);
+            ActsInSchool::purgeFacts($school, ['school_settings']);
+        }
+    }
 });
 
 it('gives a school made before the fixtures are enabled the fixture module\'s grants', function (): void {

@@ -148,6 +148,23 @@ it('ticks the four Fees approve permissions together', function (): void {
     expect(array_intersect($rules->normalise(rrCustom(), ['fees.refund.approve', 'fees.writeoff.approve']), $set))->toBe([]);
 });
 
+it('names every permission a tick stands for, a together set whole, and nothing that is not a tick (R29)', function (): void {
+    $rules = app(RoleRules::class);
+    $custom = $rules->tickPermissions(rrCustom());
+    $admin = $rules->tickPermissions(rrBuiltIn(Role::SchoolAdmin));
+
+    // The offered ticks, each in offered() order, with the Fees approvals set expanded in place after its first key.
+    $expected = [];
+    foreach (rrOffered(rrCustom()) as $tick) {
+        $expected = [...$expected, ...($tick === 'fees.concession.approve' ? ['fees.concession.approve', 'fees.cancellation.approve', 'fees.writeoff.approve', 'fees.refund.approve'] : [$tick])];
+    }
+
+    expect($custom)->toBe($expected)
+        ->and($custom)->not->toContain('approvals.view', 'fees.reminder.schedule', 'platform.files.download', 'app.children.view', PermissionRegistry::ROLES_MANAGE)
+        ->and($admin)->toContain(PermissionRegistry::ROLES_MANAGE)
+        ->and(array_values(array_diff($admin, [PermissionRegistry::ROLES_MANAGE])))->toBe($custom);
+});
+
 it('reads the form\'s ticks from what a role holds', function (): void {
     ActsInSchool::as(School::factory()->create());
     $rules = app(RoleRules::class);

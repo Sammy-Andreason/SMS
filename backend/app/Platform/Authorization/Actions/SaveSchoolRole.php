@@ -21,6 +21,8 @@ use Illuminate\Support\Facades\DB;
  * school.roles.manage. Keys of $data:
  *  - name: required, trimmed, at most 60 characters, unique in the school whatever its case;
  *  - description: trimmed, at most 200 characters; blank or null means none; an absent key leaves it as it is;
+ *  - held: optional, the role's granted keys as the caller read them (the Roles form sends them); when they no longer
+ *    match the role's under the lock, the save is refused as changed (settings.roles.changed) and nothing is written;
  *  - permissions: the ticks, a list of keys RoleRules::offered() offers on the role. Anything else (a key not offered,
  *    so school.roles.manage on any role but the built-in school admin, a derived key, a parent's, an unknown one, or
  *    no list at all) is refused before anything is written.
@@ -58,9 +60,10 @@ final readonly class SaveSchoolRole
             $attributes['description'] = FieldInput::text($data['description'] ?? null, new FieldError('description', 'settings.roles.description_invalid'), self::DESCRIPTION_MAX);
         }
         $ticks = self::tickList($data['permissions'] ?? null);
+        $read = array_key_exists('held', $data) ? self::heldList($data['held']) : null;
 
         try {
-            return DB::transaction(fn (): SchoolRole => $this->save($role, $attributes, $ticks));
+            return DB::transaction(fn (): SchoolRole => $this->save($role, $attributes, $ticks, $read));
         } catch (UniqueConstraintViolationException $e) {
             // Two saves checked the name at the same moment and the other one won. The transaction has rolled back;
             // answer as the check would have.
@@ -75,8 +78,9 @@ final readonly class SaveSchoolRole
     /**
      * @param  array{name: string, description?: string|null}  $attributes
      * @param  list<mixed>  $ticks
+     * @param  list<string>|null  $read  the grants the caller read the role with, or null to compare nothing
      */
-    private function save(SchoolRole $role, array $attributes, array $ticks): SchoolRole
+    private function save(SchoolRole $role, array $attributes, array $ticks, ?array $read): SchoolRole
     {
         $stored = $role->exists
             ? SchoolRole::query()->whereKey($role->getKey())->lock('for no key update')->first() ?? throw new FieldError('role', 'settings.roles.gone')
@@ -97,6 +101,10 @@ final readonly class SaveSchoolRole
         /** @var array<string, SchoolRolePermission> $rows */
         $rows = $stored->permissions()->get()->keyBy('permission')->all();
         $held = array_keys(array_filter($rows, fn (SchoolRolePermission $row): bool => $row->granted));
+        if ($read !== null && array_diff($held, $read) + array_diff($read, $held) !== []) {
+            // Changed since the caller read it (another admin, or a deploy's sync): saving would undo that unseen.
+            throw new FieldError('permissions', 'settings.roles.changed');
+        }
         $granted = $this->rules->normalise($stored, $ticks);
 
         $added = array_values(array_diff($granted, $held));
@@ -117,7 +125,7 @@ final readonly class SaveSchoolRole
 
         // Every offered tick left off is a decision too (ruling R29): stored false where there is no row yet, so a
         // later release that makes it a default, or a sync run after this save, never ticks it.
-        foreach ($this->offPermissions($stored, $granted) as $permission) {
+        foreach (array_diff($this->rules->tickPermissions($stored), $granted) as $permission) {
             if (! isset($rows[$permission])) {
                 $stored->permissions()->create(['permission' => $permission, 'granted' => false]);
             }
@@ -135,20 +143,22 @@ final readonly class SaveSchoolRole
     }
 
     /**
-     * Each permission an offered tick on $role stands for (a together set, all its members) that $granted leaves out.
+     * The grants the caller read the role with, as a list of keys: anything else is refused as a change.
      *
-     * @param  list<string>  $granted
      * @return list<string>
      */
-    private function offPermissions(SchoolRole $role, array $granted): array
+    private static function heldList(mixed $value): array
     {
-        $sets = $this->rules->togetherSets();
-        $permissions = [];
-        foreach ($this->rules->offeredKeys($role) as $tick) {
-            $permissions = [...$permissions, ...$sets[$tick] ?? [$tick]];
+        if (! is_array($value) || ! array_is_list($value)) {
+            throw new FieldError('permissions', 'settings.roles.changed');
         }
 
-        return array_values(array_diff($permissions, $granted));
+        $keys = [];
+        foreach ($value as $key) {
+            $keys[] = is_string($key) ? $key : throw new FieldError('permissions', 'settings.roles.changed');
+        }
+
+        return $keys;
     }
 
     /**

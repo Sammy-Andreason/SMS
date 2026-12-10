@@ -536,6 +536,28 @@ it('answers a save or delete naming another school\'s role as gone, and changes 
         ->and(AuditEvent::query()->where('action', 'like', 'platform.school_role%')->count())->toBe(0);
 });
 
+it('refuses a save made on grants that changed since they were read, and writes nothing', function (): void {
+    $school = School::factory()->create();
+    ActsInSchool::setupAdmin($school);
+    $custom = ssrSave(['name' => 'Website editor', 'permissions' => ['people.student.view']]);
+    // The form read the role here; then another admin (or a deploy's sync) changed what it may do.
+    $read = $custom->grantedKeys();
+    ssrSave(['name' => 'Website editor', 'permissions' => ['people.student.view', 'school.structure.view']], $custom);
+    $rows = ssrRows($custom);
+
+    expect(refusedWith(fn () => ssrSave(['name' => 'Web editor', 'permissions' => ['people.student.view'], 'held' => $read], $custom)))->toBe('permissions|settings.roles.changed')
+        ->and(ssrRows($custom))->toBe($rows)
+        ->and($custom->fresh()?->name)->toBe('Website editor');
+
+    // Read again, the save goes through; with no `held` sent (a caller other than the form) nothing is compared.
+    expect(ssrSave(['name' => 'Web editor', 'permissions' => ['people.student.view'], 'held' => $custom->grantedKeys()], $custom)->grantedKeys())->toBe(['people.student.view', 'platform.files.download'])
+        ->and(ssrSave(['name' => 'Web editor', 'permissions' => ['school.structure.view']], $custom)->grantedKeys())->toBe(['platform.files.download', 'school.structure.view'])
+        // A held list that is no list of keys is refused as the ticks are.
+        ->and(refusedWith(fn () => ssrSave(['name' => 'Web editor', 'permissions' => [], 'held' => 'x'], $custom)))->toBe('permissions|settings.roles.changed')
+        ->and(refusedWith(fn () => ssrSave(['name' => 'Web editor', 'permissions' => [], 'held' => ['platform.files.download', 7]], $custom)))->toBe('permissions|settings.roles.changed')
+        ->and(refusedWith(fn () => ssrSave(['name' => 'Web editor', 'permissions' => [], 'held' => ['a' => 'platform.files.download']], $custom)))->toBe('permissions|settings.roles.changed');
+});
+
 it('answers a save or delete of a role deleted a moment before as gone', function (): void {
     $school = School::factory()->create();
     ActsInSchool::setupAdmin($school);

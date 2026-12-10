@@ -21,7 +21,8 @@ use Livewire\Component;
  * grouped by area (RoleRules::offered(); a switched-off module's are offered too, ruling R17). On the built-in school
  * admin the locked ticks show checked and fixed. While the ticks give one role both sides of a money check, a warning
  * names each pair; saving is still allowed. Saved through SaveSchoolRole, which checks everything again (an untick is
- * stored as false, never deleted). school.roles.manage, on mount and save.
+ * stored as false, never deleted), with the grants read at mount: a role changed meanwhile, by another admin or a
+ * deploy's sync, is refused in words rather than overwritten. school.roles.manage, on mount and save.
  */
 #[Layout('ui::layouts.school')]
 class RoleForm extends Component
@@ -34,6 +35,10 @@ class RoleForm extends Component
     public string $name = '';
 
     public string $description = '';
+
+    /** @var list<string>|null the role's grants as read at mount, so a save over someone else's change is refused */
+    #[Locked]
+    public ?array $held = null;
 
     /** @var list<string> the ticks, bound live so the money warning follows them */
     public array $permissions = [];
@@ -48,6 +53,7 @@ class RoleForm extends Component
             $this->description = $role->description ?? '';
             // Stored grants back as ticks, so an unchanged save sends nothing the Action refuses.
             $this->permissions = app(RoleRules::class)->ticksOf($role);
+            $this->held = $role->grantedKeys();
         }
     }
 
@@ -67,7 +73,7 @@ class RoleForm extends Component
         }
 
         $saved = $this->handleFieldErrors(
-            fn (): SchoolRole => app(SaveSchoolRole::class)->handle(['name' => $this->name, 'description' => $this->description, 'permissions' => $this->permissions], $role),
+            fn (): SchoolRole => app(SaveSchoolRole::class)->handle(['name' => $this->name, 'description' => $this->description, 'permissions' => $this->permissions, ...($this->held === null ? [] : ['held' => $this->held])], $role),
             // One message for the ticks, above the submit bar, not one under every group.
             fields: ['permissions' => 'formError'],
         );

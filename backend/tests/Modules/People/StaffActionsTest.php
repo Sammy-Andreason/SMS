@@ -19,13 +19,16 @@ use App\Platform\Database\Transactions;
 use App\Platform\Http\FieldError;
 use App\Platform\Identity\IdentityBinder;
 use App\Platform\Identity\LoginCodeService;
+use App\Platform\Identity\Models\User;
 use App\Platform\Modules\ModuleList;
 use App\Platform\Modules\ModuleManifest;
 use App\Platform\Modules\ModuleRegistry;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Route;
@@ -445,11 +448,11 @@ function staffRoleRows(School $school, Staff $staff): array
  * Binds, as the staff form's request would, the access of a principal who may also manage staff, and not roles: one
  * built-in role plus people.staff.manage (a custom role cannot be bound before the access reads the school's roles).
  */
-function bindStaffManager(): AccessContext
+function bindStaffManager(?string $userId = null): AccessContext
 {
     $grants = ModuleManifest::fromArray([...Fixtures::THINGS_MANIFEST, 'roleGrants' => ['principal' => ['people.staff.manage']]]);
 
-    return bindAccess(new AccessContext('actor', [Role::Principal], null, [], null, new PermissionRegistry(new ModuleList([...ModuleRegistry::all(), $grants]))));
+    return bindAccess(new AccessContext($userId ?? signedInActor(), [Role::Principal], null, [], null, new PermissionRegistry(new ModuleList([...ModuleRegistry::all(), $grants]))));
 }
 
 function bindAccess(AccessContext $access): AccessContext
@@ -457,6 +460,15 @@ function bindAccess(AccessContext $access): AccessContext
     app()->instance(AccessContext::class, $access);
 
     return $access;
+}
+
+/** Signs a new user in, as the request's own, and gives their id for the access bound for them. */
+function signedInActor(): string
+{
+    $user = User::factory()->create();
+    Auth::guard('web')->setUser($user);
+
+    return $user->id;
 }
 
 function unbindAccess(): void
@@ -653,7 +665,7 @@ it('lets a roles manager give any role, change any contact and archive or restor
     [$a] = twoSchools();
     $first = saveStaff($a, ['name' => 'Admin One', 'email' => 'one@example.com', 'roles' => ['school_admin']]);
     $beyond = customRole($a, ['ledger.journal.post', 'settings.modules.manage']);
-    bindAccess(new AccessContext('actor', [Role::SchoolAdmin], null, [], null, app(PermissionRegistry::class)));
+    bindAccess(new AccessContext(signedInActor(), [Role::SchoolAdmin], null, [], null, app(PermissionRegistry::class)));
 
     $second = saveStaff($a, ['name' => 'Admin Two', 'roles' => ['school_admin', $beyond->id]]);
     saveStaff($a, ['name' => 'Admin One', 'email' => 'one.new@example.com', 'roles' => ['school_admin']], $first);
@@ -668,13 +680,33 @@ it('lets a roles manager give any role, change any contact and archive or restor
 it('lets support still give the school admin role', function (): void {
     [$a] = twoSchools();
     $admin = saveStaff($a, ['name' => 'The Admin', 'email' => 'admin@example.com', 'roles' => ['school_admin']]);
-    bindAccess(AccessContext::support('owner', app(PermissionRegistry::class)));
+    bindAccess(AccessContext::support(signedInActor(), app(PermissionRegistry::class)));
 
     $staff = saveStaff($a, ['name' => 'New Admin', 'roles' => ['school_admin']]);
     saveStaff($a, ['name' => 'The Admin', 'email' => 'admin.new@example.com', 'roles' => ['school_admin']], $admin);
 
     expect(staffRoleRows($a, $staff)[0]['role'])->toBe('school_admin')
         ->and(inSchool($a, fn (): ?string => Staff::query()->find($admin->id)?->email))->toBe('admin.new@example.com');
+});
+
+it('refuses a staff change made under an access bound for someone other than the signed-in user', function (): void {
+    [$a] = twoSchools();
+    $librarian = saveStaff($a, ['name' => 'Librarian', 'email' => 'lib@example.com', 'roles' => ['librarian']]);
+    $before = inSchool($a, fn (): array => [Staff::query()->count(), StaffRole::query()->count()]);
+
+    // Bound for one person while another, or nobody, is signed in: refused, never skipped as if unbound (R13).
+    foreach ([fn () => bindStaffManager((string) Str::uuid7()), fn () => bindAccess(new AccessContext((string) Str::uuid7(), [Role::SchoolAdmin], null, [], null, app(PermissionRegistry::class)))] as $bind) {
+        signedInActor();
+        $bind();
+        expect(fn () => saveStaff($a, ['name' => 'Friend', 'roles' => ['librarian']]))->toThrow(AuthorizationException::class)
+            ->and(fn () => saveStaff($a, ['name' => 'Librarian', 'email' => 'lib.new@example.com', 'roles' => ['librarian']], $librarian))->toThrow(AuthorizationException::class)
+            ->and(fn () => archiveIn($a, $librarian))->toThrow(AuthorizationException::class);
+        Auth::guard('web')->logout();
+        expect(fn () => saveStaff($a, ['name' => 'Friend', 'roles' => ['librarian']]))->toThrow(AuthorizationException::class);
+    }
+
+    expect(inSchool($a, fn (): array => [Staff::query()->count(), StaffRole::query()->count()]))->toBe($before)
+        ->and(inSchool($a, fn (): ?string => Staff::query()->find($librarian->id)?->email))->toBe('lib@example.com');
 });
 
 it('with no access bound, any role may be given (first admin, seeders)', function (): void {

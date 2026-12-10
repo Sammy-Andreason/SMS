@@ -856,6 +856,7 @@
     "settings.roles.delete_built_in": "A built-in role can be renamed and edited, not deleted.",
     "settings.roles.delete_held": "Take this role off everyone who holds it first, archived staff included.",
     "settings.roles.gone": "This role was deleted a moment ago. Reload the page.",
+    "settings.roles.changed": "Someone changed what this role may do while you had it open. Reload the page to see the change, then save again.",
     "settings.roles.title": "Roles",
     "settings.roles.subtitle": "What each staff role can do. Give a person a role on their staff record. Each change is recorded under your name.",
     "settings.roles.add": "Add a role",
