@@ -5,34 +5,32 @@ declare(strict_types=1);
 namespace App\Platform\Ui;
 
 /**
- * A document a save made, opened in a new tab on the page the save goes to next (live re-test N4: Save and print on a
- * form opened from a bank statement line goes back to the Reconcile screen, and the voucher or receipt opens from
- * there, as the payment's own page opens it after a plain Save and print). The school layout opens `open` once, and
- * does nothing more when the browser blocks the tab; the flash shows `label`, linked to `link` (a page that stays,
- * where the document can be opened again), either way.
+ * A document a save made, offered on the page the save goes to next (live re-test N4, N7: a save on a form opened from
+ * a bank statement line goes back to the Reconcile screen, and the voucher or receipt is printed from there). The flash
+ * shows `label` as a button beside the status message, a link that opens `url` in a new tab when clicked. Nothing opens
+ * by itself: a browser blocks a tab opened as a page loads, and lets the person's own click open one.
  */
 final class NextPageDocument
 {
     public const string KEY = 'ui.next_page_document';
 
     /**
-     * @param  string|null  $open  what opens in the new tab (a PDF shown in the browser); null opens none
-     * @param  string  $link  the document's own page
-     * @param  string  $label  the link's words
+     * @param  string  $url  what the button opens in a new tab (the PDF itself, or the document's page when there is none yet)
+     * @param  string  $label  the button's words
      */
-    public static function flash(?string $open, string $link, string $label): void
+    public static function flash(string $url, string $label): void
     {
-        session()->flash(self::KEY, ['open' => $open, 'link' => $link, 'label' => $label]);
+        session()->flash(self::KEY, ['url' => $url, 'label' => $label]);
     }
 
-    /** @return array{open: string|null, link: string, label: string}|null the document flashed for this page, if any */
+    /** @return array{url: string, label: string}|null the document flashed for this page, if any */
     public static function current(): ?array
     {
         $document = session(self::KEY);
-        if (! is_array($document) || ! is_string($document['link'] ?? null) || ! is_string($document['label'] ?? null)) {
+        if (! is_array($document) || ! is_string($document['url'] ?? null) || ! is_string($document['label'] ?? null)) {
             return null;
         }
 
-        return ['open' => is_string($document['open'] ?? null) ? $document['open'] : null, 'link' => $document['link'], 'label' => $document['label']];
+        return ['url' => $document['url'], 'label' => $document['label']];
     }
 }

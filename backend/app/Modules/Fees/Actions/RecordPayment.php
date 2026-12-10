@@ -38,6 +38,8 @@ use App\Platform\Money\Money;
 use App\Platform\Numbering\Numbering;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
+use App\Platform\Ui\BankLines;
+use App\Platform\Ui\BankLineSave;
 use Illuminate\Database\QueryException;
 
 /**
@@ -51,7 +53,11 @@ use Illuminate\Database\QueryException;
  * fee enrolment, the newest enrolment not void FOR SHARE and its fee enrolment made (EnsureFeeEnrolment: a payment
  * freezes the fees start month, ruled so, since money received must be recordable), in student id order; every fee
  * enrolment of the students FOR UPDATE, in id order. A double submit is serialised there and finds the first
- * payment (design 5.3). Then the month locked open, then the receipt number, before the journal's (Counter order).
+ * payment (design 5.3). Opened from a bank statement line ($fromLine), that line's bank row next (Banking's lock order
+ * step 5, through the Platform's BankLines): a line matched or set aside already is refused (`form|ui.bank_line.done`),
+ * and so is another account than its bank (`deposit_account_id|fees.payment.line_bank_fixed`); the payment is matched
+ * to the line before the transaction ends (live re-test N9). Then the month locked open, then the receipt number,
+ * before the journal's (Counter order).
  * The new payment's own row is locked by the allocations' line check (its own, seen by nobody else).
  *
  * The duplicate index is the real check of a reference: one saved at the same moment by another clerk makes the
@@ -82,22 +88,20 @@ final readonly class RecordPayment
         private Numbering $numbering,
         private Poster $poster,
         private AuditWriter $audit,
+        private BankLines $bankLines,
     ) {}
 
-    public function handle(RecordPaymentInput $in): FeePayment
+    /** $fromLine: the bank statement line the form was opened from, held and matched here (live re-test N9). */
+    public function handle(RecordPaymentInput $in, ?BankLineSave $fromLine = null): FeePayment
     {
         $this->current->require();
         $userId = AccessContext::require(FeesPermission::PAYMENT_RECORD)->userId;
-        // Opened from a statement line: into that line's bank only, refused before anything is saved or numbered (N6).
-        if ($in->lineBankId !== null && $in->depositAccountId !== $in->lineBankId) {
-            throw new FieldError('deposit_account_id', 'fees.payment.line_bank_fixed');
-        }
         $payment = CheckedPayment::of($in);
 
         try {
             // The form's id (FormId::replayOrRun): a double submit is the payment it recorded, another payload under the
             // id is refused, and so is a payment since voided (phase E review I4), never answered as recorded.
-            return FormId::replayOrRun(FeePayment::query(), $payment->id, $payment->hash(), fn (): FeePayment => $this->record($payment, $userId),
+            return FormId::replayOrRun(FeePayment::query(), $payment->id, $payment->hash(), fn (): FeePayment => $this->record($payment, $userId, $fromLine),
                 new FieldError('form', 'fees.payment.changed'), new FieldError('form', 'fees.payment.id_invalid'), new FieldError('form', 'fees.payment.id_voided'));
         } catch (QueryException $e) {
             // Rolled back: what the other clerk committed can be read now.
@@ -111,7 +115,7 @@ final readonly class RecordPayment
         }
     }
 
-    private function record(CheckedPayment $payment, string $userId): FeePayment
+    private function record(CheckedPayment $payment, string $userId, ?BankLineSave $fromLine): FeePayment
     {
         $studentIds = $payment->studentIds();
         if (FeeEnrolmentLocks::students($studentIds) !== $studentIds) {
@@ -125,6 +129,12 @@ final readonly class RecordPayment
             return $existing;
         }
 
+        // Lock order step 5: the statement line it was opened from, its bank locked until it is matched below; a line
+        // matched or set aside already is refused, and so is another account than the line's bank (live re-test N6, N9).
+        $lineBank = $this->bankLines->hold($fromLine);
+        if ($lineBank !== null && $payment->depositAccountId !== $lineBank) {
+            throw new FieldError('deposit_account_id', 'fees.payment.line_bank_fixed');
+        }
         $this->checkFacts($payment);
 
         $allocations = [];
@@ -166,6 +176,7 @@ final readonly class RecordPayment
             'receipt_no' => $receiptNo, 'amount' => $record->amount->chhetrum, 'method' => $payment->method->value, 'received_on' => $payment->receivedOn->toDateString(), 'entry_date' => $entryDate->toDateString(),
             'students' => count($payment->lines), 'advance' => Money::sum(array_map(fn (AllocationResult $result): Money => $result->advance, $allocations))->chhetrum,
         ]);
+        $this->bankLines->match($fromLine, PaymentRecorded::SOURCE_TYPE, $record->id, $entryDate, $record->amount);
 
         return $record;
     }

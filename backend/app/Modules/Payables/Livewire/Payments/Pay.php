@@ -25,6 +25,7 @@ use App\Platform\Money\Money;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
 use App\Platform\Ui\BankLines;
+use App\Platform\Ui\BankLineSave;
 use App\Platform\Ui\Forms\HandlesFieldErrors;
 use App\Platform\Ui\Forms\OffersPostOnToday;
 use App\Platform\Ui\Forms\RequiresPermission;
@@ -52,12 +53,18 @@ use Livewire\Component;
  * id): the date, the reference and the account (on the first method that takes it) are starting values, each taken
  * only if the form would take it; the amount is shown as a hint, as the bills ticked make the amount. Nothing is paid
  * without the accountant's Save. A line it may still match fixes the account to the line's own bank, whatever the
- * link's `account` says: the only account offered, and the only one PayBills takes (live re-test N6).
+ * link's `account` says: the only account offered, and the only one PayBills takes (live re-test N6), shown as words
+ * with "From the statement line" (N8); the save is Save, not Save and print, and the voucher is printed from the
+ * Reconcile screen (N7). A line matched or set aside already (the browser's Back after a save from it) is said to be,
+ * with a link back to Reconcile, and the form is not offered; PayBills refuses such a line under its lock too (N9).
  */
 #[Layout('ui::layouts.school')]
 class Pay extends Component
 {
     use HandlesFieldErrors, OffersPostOnToday, RequiresPermission;
+
+    /** How long Print voucher's signed link on the Reconcile screen lasts (live re-test N7). */
+    private const int VOUCHER_LINK_MINUTES = 60;
 
     /** The payment's id, made when the form opens (design 5.3). */
     #[Locked]
@@ -116,6 +123,13 @@ class Pay extends Component
     #[Locked]
     public ?string $lineBank = null;
 
+    /**
+     * Opened from a line matched or set aside already (the browser's Back after a save from it, or another tab): the
+     * address of its Reconcile screen. The form then says so and offers no save (live re-test N9).
+     */
+    #[Locked]
+    public ?string $lineDone = null;
+
     /** @var array<string, list<array{bill: Bill, owed: Money}>> this request's owing bills, waiting ones too, by supplier id (owingAll()) */
     private array $owing = [];
 
@@ -125,7 +139,10 @@ class Pay extends Component
         $this->formId = (string) Str::uuid7();
         $this->paidOn = app(SchoolClock::class)->today()->toDateString();
         $this->lineBank = app(BankLines::class)->bankOf($this->lineId);
-        $this->fromBankLine();
+        $this->lineDone = $this->lineBank === null ? app(BankLines::class)->done($this->lineId) : null;
+        if ($this->lineDone === null) {
+            $this->fromBankLine();
+        }
     }
 
     /**
@@ -209,10 +226,12 @@ class Pay extends Component
         }
     }
 
-    /** Save and print. */
+    /** Save and print (from a statement line, Save: the voucher is printed from the Reconcile screen, live re-test N7). */
     public function save(): void
     {
         $this->requirePermission(PayablesPermission::BILL_PAY);
+        // The statement line the form was opened from: held, refused when matched already, and matched by PayBills.
+        $fromLine = $this->lineId === '' ? null : new BankLineSave($this->lineId);
 
         $bills = $this->keepOfferedBills();
         $fields = fn (): array => ['paid_from_account_id' => 'account', ...array_combine(
@@ -233,10 +252,12 @@ class Pay extends Component
             }
         }
         if (! $this->checkAll($checks, $fields)) {
+            $this->sayIfLineDone();
+
             return;
         }
 
-        $payment = $this->handleFieldErrors(function () use ($bills): BillPayment {
+        $payment = $this->handleFieldErrors(function () use ($bills, $fromLine): BillPayment {
             if (! Str::isUuid($this->supplier)) {
                 throw new FieldError('supplier', 'payables.pay.choose_supplier');
             }
@@ -264,29 +285,29 @@ class Pay extends Component
                 CarbonImmutable::parse($this->paidOn),
                 $this->moneyOrNull('withheld') ?? Money::zero(),
                 $this->postOnToday,
-                // The line's bank as it stands now (live re-test N6): another account is refused before anything is saved.
-                app(BankLines::class)->bankOf($this->lineId),
+                $fromLine,
             );
         }, fields: $fields);
 
         if ($payment === null) {
+            $this->sayIfLineDone();
             // Only a closed month the paid date is in is answered by posting on today's date (design 5.4).
             $this->offerPostOnTodayAfter(PayBills::PERIOD_CLOSED);
 
             return;
         }
 
-        // Opened from a bank line: the payment is matched to it and the Reconcile screen opens, saying so (live test M4).
-        $matched = app(BankLines::class)->afterSave($this->lineId, BillPaymentRecorded::SOURCE_TYPE, $payment->id, $payment->entry_date, $payment->amount);
+        // Opened from a bank line: the payment was matched to it by PayBills (or, a double submit of a payment recorded
+        // before, now) and the Reconcile screen opens, saying so (live test M4).
+        $matched = $fromLine->matched ?? app(BankLines::class)->afterSave($this->lineId, BillPaymentRecorded::SOURCE_TYPE, $payment->id, $payment->entry_date, $payment->amount);
         if ($matched !== null) {
-            // The voucher opens from the Reconcile screen in a new tab, linked beside the message (live re-test N4); one
-            // not stored yet (PayBills queued its retry) is opened from the payment's page, which the link goes to.
+            // Print voucher beside the message, for the accountant to click (live re-test N7: a tab opened as a page loads
+            // is blocked); signed for an hour, as the screen may stay open a while. One not stored yet (PayBills queued its
+            // retry) is opened from the payment's page instead.
             $voucher = $payment->refresh()->voucher_file_id === null ? null : StoredFile::query()->find($payment->voucher_file_id);
-            NextPageDocument::flash(
-                $voucher === null ? null : app(FileStore::class)->temporaryUrl($voucher, inline: true),
-                route('payables.payments.show', ['school' => app(CurrentSchool::class)->require(), 'payment' => $payment->id]),
-                __('payables.pay.open_voucher', ['voucher' => $payment->voucher_no]),
-            );
+            NextPageDocument::flash(...($voucher === null
+                ? [route('payables.payments.show', ['school' => app(CurrentSchool::class)->require(), 'payment' => $payment->id]), __('payables.pay.open_voucher', ['voucher' => $payment->voucher_no])]
+                : [app(FileStore::class)->temporaryUrl($voucher, self::VOUCHER_LINK_MINUTES, inline: true), __('payables.pay.print_voucher', ['voucher' => $payment->voucher_no])]));
             $this->finishSave($matched->status, $matched->route, $matched->parameters);
 
             return;
@@ -295,6 +316,15 @@ class Pay extends Component
         // The payment's page opens its voucher once, to print (Show::JUST_PAID).
         session()->flash(Show::JUST_PAID, $payment->id);
         $this->finishSave(__('payables.pay.saved', ['voucher' => $payment->voucher_no]), 'payables.payments.show', ['payment' => $payment->id]);
+    }
+
+    /**
+     * After a refused save: when the statement line the form was opened from was matched or set aside meanwhile (another
+     * tab), the form says so and offers no save (live re-test N9), whatever the refusal was.
+     */
+    private function sayIfLineDone(): void
+    {
+        $this->lineDone = app(BankLines::class)->done($this->lineId);
     }
 
     public function render(): View
@@ -328,6 +358,7 @@ class Pay extends Component
             'methodOptions' => $this->lineBank === null ? PayMethod::options() : array_filter(PayMethod::options(), fn (string $value): bool => $this->accountOptions(PayMethod::from($value)) !== [], ARRAY_FILTER_USE_KEY),
             'accountOptions' => $this->accountOptions($method),
             'lineBankFixed' => $this->lineBank !== null,
+            'lineBankName' => $this->lineBank === null ? null : $this->accountOptions($method)[$this->lineBank] ?? null,
             'needsReference' => $method?->needsReference() ?? true,
             'total' => $this->total($bills),
             'bankLineAmount' => $this->lineAmountShown(),

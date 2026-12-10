@@ -8,7 +8,15 @@
     null.
 --}}
 <x-ui::form-page :eyebrow="__('payables.eyebrow')" :title="__('payables.pay.title')" :back-url="$backUrl" :back-label="__('payables.payments.back')">
-    <x-ui::form submit="save" :submit-label="__('payables.pay.save')">
+    @if ($lineDone !== null)
+        {{-- Opened from a statement line matched already (the browser's Back after a save from it): no second save from it (live re-test N9). --}}
+        <section class="ui-panel flex flex-col gap-3" role="status">
+            <p class="m-0 font-semibold">{{ __('ui.bank_line.done') }}</p>
+            <p class="m-0"><a href="{{ $lineDone }}" class="ui-btn">{{ __('ui.bank_line.back') }}</a></p>
+        </section>
+    @else
+    {{-- From a statement line, Save: the voucher is printed from the Reconcile screen that follows (live re-test N7). --}}
+    <x-ui::form submit="save" :submit-label="$lineBankFixed ? __('ui.form.save') : __('payables.pay.save')">
         <x-ui::field.select name="supplier" :label="__('payables.bill.supplier')" :options="$suppliers" live required full />
         @if ($bank !== null)
             <p class="m-0 text-muted md:col-span-2">{{ __('payables.pay.bank', ['bank' => $bank]) }}</p>
@@ -74,8 +82,19 @@
 
         <x-ui::field.select name="method" :label="__('payables.payment.method')" :options="$methodOptions" :placeholder="false" live required />
         {{-- From a statement line, its bank only: shown, not changeable (live re-test N6). --}}
-        <x-ui::field.select name="account" :label="__('payables.payment.paid_from')" :options="$accountOptions" required
-            :placeholder="$lineBankFixed ? false : null" :hint="$lineBankFixed ? __('payables.pay.line_bank_hint') : null" :disabled="$lineBankFixed" />
+        {{-- From a statement line, its bank only: shown as words, not a field (live re-test N6, N8). --}}
+        @if ($lineBankFixed)
+            <div class="flex flex-col gap-1">
+                <span class="ui-label">{{ __('payables.payment.paid_from') }}</span>
+                <p class="m-0 font-semibold">{{ $lineBankName }}</p>
+                <span class="ui-hint">{{ __('ui.bank_line.from_line') }}</span>
+                @error('account')
+                    <span class="ui-error" role="alert">{{ $message }}</span>
+                @enderror
+            </div>
+        @else
+            <x-ui::field.select name="account" :label="__('payables.payment.paid_from')" :options="$accountOptions" required />
+        @endif
         @if ($needsReference)
             <x-ui::field.text name="reference" :label="__('payables.payment.reference')" :hint="__('payables.payment.reference_hint')" maxlength="50" required />
         @endif
@@ -88,4 +107,5 @@
             <p class="ui-hint m-0 md:col-span-2">{{ __('payables.pay.bank_line_amount', ['amount' => $bankLineAmount]) }}</p>
         @endif
     </x-ui::form>
+    @endif
 </x-ui::form-page>

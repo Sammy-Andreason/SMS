@@ -282,17 +282,55 @@ final readonly class ReconcileLines
      */
     public function openLine(string $id, array $liveBanks): ?array
     {
+        ['line' => $line, 'bank' => $bank] = $this->lineOf($id, $liveBanks) ?? ['line' => null, 'bank' => null];
+        if ($line === null || $bank === null || $this->reads->staleLines([$line->id]) !== []) {
+            return null;
+        }
+        $left = $this->leftOf($bank, $line);
+
+        return $left->isPositive() ? ['line' => $line, 'left' => $left, 'bank' => $bank->ledger_account_id] : null;
+    }
+
+    /**
+     * The statement line $id when it is one a form opened from it may no longer record from (live re-test N9): a line
+     * of a live bank in the books, for a signed-in user who may reconcile, that is set aside or has nothing left to
+     * match. Null otherwise (open, before the books, or no line this user may reconcile).
+     *
+     * @param  array<string, string>  $liveBanks  ledger account id => name (BankingAccounts::banks())
+     */
+    public function doneLine(string $id, array $liveBanks): ?BankStatementLine
+    {
+        ['line' => $line, 'bank' => $bank] = $this->lineOf($id, $liveBanks) ?? ['line' => null, 'bank' => null];
+        if ($line === null || $bank === null || $this->inBooks->beforeBooks($line)) {
+            return null;
+        }
+
+        // A line set aside is outside linesLeft(): nothing left of it.
+        return $this->leftOf($bank, $line)->isPositive() ? null : $line;
+    }
+
+    /**
+     * The statement line $id and its bank, when the signed-in user may reconcile and it is of one of $liveBanks; null
+     * otherwise (no such line in the school, or not a UUID).
+     *
+     * @param  array<string, string>  $liveBanks
+     * @return array{line: BankStatementLine, bank: BankAccount}|null
+     */
+    public function lineOf(string $id, array $liveBanks): ?array
+    {
         if (! Str::isUuid($id) || AccessContext::current()?->can(BankingPermission::RECONCILE) !== true) {
             return null;
         }
         $line = BankStatementLine::query()->with('bankAccount')->find($id);
         $bank = $line?->bankAccount;
-        if ($line === null || $bank === null || ! array_key_exists($bank->ledger_account_id, $liveBanks) || $this->reads->staleLines([$line->id]) !== []) {
-            return null;
-        }
-        $left = $this->linesLeft($bank, [$line->id])[$line->id] ?? Money::zero();
 
-        return $left->isPositive() ? ['line' => $line, 'left' => $left, 'bank' => $bank->ledger_account_id] : null;
+        return $line !== null && $bank !== null && array_key_exists($bank->ledger_account_id, $liveBanks) ? ['line' => $line, 'bank' => $bank] : null;
+    }
+
+    /** What is left of $line, of $bank, to match (nothing when it is set aside or before the books: linesLeft()). */
+    private function leftOf(BankAccount $bank, BankStatementLine $line): Money
+    {
+        return $this->linesLeft($bank, [$line->id])[$line->id] ?? Money::zero();
     }
 
     /**

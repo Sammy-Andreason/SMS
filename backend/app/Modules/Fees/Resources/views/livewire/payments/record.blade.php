@@ -20,7 +20,7 @@
     x-on:payment-form-reset.window="$nextTick(() => document.getElementById('payment-search')?.focus())"
     x-on:payment-student-chosen.window="$nextTick(() => document.getElementById('amount')?.focus())"
     x-on:receipt-print.window="$refs.printer.src = $event.detail.url">
-    <x-ui::page-header :eyebrow="__('fees.payments.eyebrow')" :title="__('fees.payments.record.title')" :subtitle="__('fees.payments.record.intro')" />
+    <x-ui::page-header :eyebrow="__('fees.payments.eyebrow')" :title="__('fees.payments.record.title')" :subtitle="$lineBankFixed ? __('fees.payments.record.intro_from_line') : __('fees.payments.record.intro')" />
 
     <x-ui::flash />
     @if ($saved !== null)
@@ -32,6 +32,13 @@
         style="position: absolute; left: -10000px; top: 0; width: 600px; height: 800px; border: 0;"
         x-on:load="printFrame($el)"></iframe>
 
+    @if ($lineDone !== null)
+        {{-- Opened from a statement line matched already (the browser's Back after a save from it): no second save from it (live re-test N9). --}}
+        <section class="ui-panel flex flex-col gap-3" role="status">
+            <p class="m-0 font-semibold">{{ __('ui.bank_line.done') }}</p>
+            <p class="m-0"><a href="{{ $lineDone }}" class="ui-btn">{{ __('ui.bank_line.back') }}</a></p>
+        </section>
+    @else
     <section class="ui-panel flex flex-col gap-3">
         @if ($studentId === null)
             <label class="ui-label" for="payment-search">{{ __('fees.payments.record.search') }}</label>
@@ -101,7 +108,8 @@
 
     @if ($studentId !== null)
         <div class="ui-panel">
-            <x-ui::form submit="save" :submit-label="__('fees.payments.record.save')">
+            {{-- From a statement line, Save: the receipt is printed from the Reconcile screen that follows (live re-test N7). --}}
+            <x-ui::form submit="save" :submit-label="$lineBankFixed ? __('ui.form.save') : __('fees.payments.record.save')">
                 <x-ui::field.money name="amount" :label="__('fees.payments.record.amount')" modifier=".live.blur" required />
                 <x-ui::field.select name="method" :label="__('fees.payments.record.method')" :options="$methodOptions" :placeholder="false" live required
                     x-on:change="$nextTick(() => useRemembered($event.target.value))" />
@@ -114,9 +122,19 @@
                     </div>
                 @endif
                 <x-ui::field.date name="receivedOn" :label="__('fees.payments.record.received_on')" required />
-                {{-- From a statement line, its bank only: shown, not changeable (live re-test N6). --}}
-                <x-ui::field.select name="depositAccount" :label="__('fees.payments.record.deposit_account')" :options="$accountOptions" live required
-                    :placeholder="$lineBankFixed ? false : null" :hint="$lineBankFixed ? __('fees.payments.record.line_bank_hint') : null" :disabled="$lineBankFixed" />
+                {{-- From a statement line, its bank only: shown as words, not a field (live re-test N6, N8). --}}
+                @if ($lineBankFixed)
+                    <div class="flex flex-col gap-1">
+                        <span class="ui-label">{{ __('fees.payments.record.deposit_account') }}</span>
+                        <p class="m-0 font-semibold">{{ $lineBankName }}</p>
+                        <span class="ui-hint">{{ __('ui.bank_line.from_line') }}</span>
+                        @error('depositAccount')
+                            <span class="ui-error" role="alert">{{ $message }}</span>
+                        @enderror
+                    </div>
+                @else
+                    <x-ui::field.select name="depositAccount" :label="__('fees.payments.record.deposit_account')" :options="$accountOptions" live required />
+                @endif
                 <x-ui::field.post-on-today :offer="$offerPostOnToday" :label="__('fees.payments.record.post_on_today')" :hint="__('fees.payments.record.post_on_today_hint')" />
 
 
@@ -155,5 +173,6 @@
                 @endif
             </x-ui::form>
         </div>
+    @endif
     @endif
 </div>

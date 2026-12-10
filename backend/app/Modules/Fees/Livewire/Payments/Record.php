@@ -29,6 +29,7 @@ use App\Platform\Money\Money;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
 use App\Platform\Ui\BankLines;
+use App\Platform\Ui\BankLineSave;
 use App\Platform\Ui\Forms\HandlesFieldErrors;
 use App\Platform\Ui\Forms\OffersPostOnToday;
 use App\Platform\Ui\Forms\RequiresPermission;
@@ -72,7 +73,10 @@ use Livewire\Component;
  * line's id) has the payment saved matched to that line, and the Reconcile screen opens saying so (Platform\Ui\BankLines,
  * live test M4); without one, or a line no longer to match, the next form is a clean one. A line it may still match
  * fixes the account to the line's own bank, whatever the link's `account` says: the only account offered, and the only
- * one RecordPayment takes (live re-test N6). To use another, the clerk opens the form on its own.
+ * one RecordPayment takes (live re-test N6), shown as words with "From the statement line" (N8); the save is Save, not
+ * Save and print, and the receipt is printed from the Reconcile screen (N7). A line matched or set aside already (the
+ * browser's Back after a save from it) is said to be, with a link back to Reconcile, and the form is not offered;
+ * RecordPayment refuses such a line under its lock too (N9). To use another account, the clerk opens the form on its own.
  */
 #[Layout('ui::layouts.school')]
 class Record extends Component
@@ -170,6 +174,13 @@ class Record extends Component
     #[Locked]
     public ?string $lineBank = null;
 
+    /**
+     * Opened from a line matched or set aside already (the browser's Back after a save from it, or another tab): the
+     * address of its Reconcile screen. The form then says so and offers no save (live re-test N9).
+     */
+    #[Locked]
+    public ?string $lineDone = null;
+
     /** This request changed the amount or a part where that changes what a save records (not kept between requests). */
     private bool $figuresChanged = false;
 
@@ -187,7 +198,10 @@ class Record extends Component
         $this->requirePermission(FeesPermission::PAYMENT_RECORD);
         $this->fresh();
         $this->lineBank = app(BankLines::class)->bankOf($this->lineId);
-        $this->fromBankLine();
+        $this->lineDone = $this->lineBank === null ? app(BankLines::class)->done($this->lineId) : null;
+        if ($this->lineDone === null) {
+            $this->fromBankLine();
+        }
     }
 
     public function updatedSearch(): void
@@ -333,10 +347,12 @@ class Record extends Component
         $this->warnings = array_map(fn (DuplicateWarning $warning): string => $warning->message(), $finding->warnings);
     }
 
-    /** Save and print. */
+    /** Save and print (from a statement line, Save: the receipt is printed from the Reconcile screen, live re-test N7). */
     public function save(): void
     {
         $this->requirePermission(FeesPermission::PAYMENT_RECORD);
+        // The statement line the form was opened from: held, refused when matched already, and matched by RecordPayment.
+        $fromLine = $this->lineId === '' ? null : new BankLineSave($this->lineId);
         if ($this->figuresChanged) {
             // Enter pressed inside the amount or a part: the figures just changed, so they are shown first.
             $this->resetErrorBag();
@@ -346,7 +362,7 @@ class Record extends Component
         }
         $this->checkedFor = null;
 
-        $payment = $this->handleFieldErrors(function (): FeePayment {
+        $payment = $this->handleFieldErrors(function () use ($fromLine): FeePayment {
             if ($this->studentId === null) {
                 throw new FieldError('search', 'fees.payments.record.choose_student');
             }
@@ -365,12 +381,11 @@ class Record extends Component
                 null,
                 $this->lines(),
                 $this->postOnToday,
-                // The line's bank as it stands now (live re-test N6): another account is refused before anything is saved.
-                app(BankLines::class)->bankOf($this->lineId),
-            ));
+            ), $fromLine);
         }, fields: fn (): array => $this->lineFields($this->lineStudents()));
 
         if ($payment === null) {
+            $this->sayIfLineDone();
             // Only a closed month the bank's date is in is answered by posting on today's date (D19, C7b).
             $this->offerPostOnTodayAfter(RecordPayment::PERIOD_CLOSED);
 
@@ -384,11 +399,12 @@ class Record extends Component
 
         session()->put(Receipt::JUST_RECORDED, $payment->id);
 
-        // Opened from a bank line: the payment is matched to it and the Reconcile screen opens, saying so (live test M4),
-        // and the receipt opens from there in a new tab, linked beside the message (live re-test N4).
-        $matched = app(BankLines::class)->afterSave($this->lineId, PaymentRecorded::SOURCE_TYPE, $payment->id, $payment->entry_date, $payment->amount);
+        // Opened from a bank line: the payment was matched to it by RecordPayment (or, a double submit of a payment
+        // recorded before, now) and the Reconcile screen opens, saying so (live test M4), with Print receipt beside the
+        // message for the clerk to click (live re-test N7: a tab opened as a page loads is blocked).
+        $matched = $fromLine->matched ?? app(BankLines::class)->afterSave($this->lineId, PaymentRecorded::SOURCE_TYPE, $payment->id, $payment->entry_date, $payment->amount);
         if ($matched !== null) {
-            NextPageDocument::flash(ReceiptLinks::print($payment), ReceiptLinks::page($payment), __('fees.payments.record.open_receipt', ['receipt' => $payment->receipt_no]));
+            NextPageDocument::flash(ReceiptLinks::print($payment), __('fees.payments.record.print_receipt', ['receipt' => $payment->receipt_no]));
             $this->finishSave($matched->status, $matched->route, $matched->parameters);
 
             return;
@@ -404,6 +420,15 @@ class Record extends Component
         $this->dispatch('payment-form-reset');
     }
 
+    /**
+     * After a refused save: when the statement line the form was opened from was matched or set aside meanwhile (another
+     * tab), the form says so and offers no save (live re-test N9), whatever the refusal was.
+     */
+    private function sayIfLineDone(): void
+    {
+        $this->lineDone = app(BankLines::class)->done($this->lineId);
+    }
+
     public function render(): View
     {
         $method = PaymentMethod::tryFrom($this->method);
@@ -417,6 +442,7 @@ class Record extends Component
             'methodOptions' => $this->methodOptions(),
             'accountOptions' => $this->accountOptions(),
             'lineBankFixed' => $this->lineBank !== null,
+            'lineBankName' => $this->lineBank === null ? null : $this->accountOptions()[$this->lineBank] ?? null,
             'needsReference' => $method?->needsReference() ?? true,
             'isCheque' => $method === PaymentMethod::Cheque,
             'several' => count($this->studentIds()) > 1,

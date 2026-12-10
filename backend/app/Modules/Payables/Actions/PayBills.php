@@ -28,6 +28,8 @@ use App\Platform\Money\Money;
 use App\Platform\Numbering\Numbering;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
+use App\Platform\Ui\BankLines;
+use App\Platform\Ui\BankLineSave;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
@@ -51,7 +53,10 @@ use Illuminate\Support\Facades\DB;
  * Tax deducted below nothing (`withheld|payables.payment.withheld_negative`) and a reference over CheckedBillPayment::REFERENCE_MAX
  * characters (`reference|payables.payment.reference_too_long`) are refused as given (Input\CheckedBillPayment, before
  * any lock). Then the locks (Concerns\LocksBills: the supplier, its bills in id order, the entry month, the voucher
- * counter, the Poster's), and what each bill owes read again under them (BillReads, the one rule of
+ * counter, the Poster's; opened from a bank statement line, that line's bank row after the bills, as Banking's step 5,
+ * a line matched or set aside already refused (`form|ui.bank_line.done`), another account than its bank too
+ * (`paid_from_account_id|payables.payment.line_bank_fixed`), and the payment matched to the line before the
+ * transaction ends: live re-test N9), and what each bill owes read again under them (BillReads, the one rule of
  * what is owed), so two payments of a bill at once never pay it twice (the second reads what the first committed). A
  * fact date after today, before the switch-over date or before the latest day any of its bills was entered in the books
  * is refused; so is a transfer or cheque number already on a standing payment from the same money account
@@ -86,23 +91,20 @@ final readonly class PayBills
         private Poster $poster,
         private AuditWriter $audit,
         private StoreVoucher $voucher,
+        private BankLines $bankLines,
     ) {}
 
     /**
      * @param  array<string, Money>  $billAmounts  bill id => what this payment settles of it
+     * @param  BankLineSave|null  $fromLine  the bank statement line the form was opened from, held and matched here (live re-test N9)
      */
-    public function handle(string $id, string $supplierId, array $billAmounts, PayMethod $method, string $paidFromAccountId, ?string $reference, CarbonImmutable $paidOn, Money $withheld, bool $postToday = false, ?string $lineBankId = null): BillPayment
+    public function handle(string $id, string $supplierId, array $billAmounts, PayMethod $method, string $paidFromAccountId, ?string $reference, CarbonImmutable $paidOn, Money $withheld, bool $postToday = false, ?BankLineSave $fromLine = null): BillPayment
     {
         $this->current->require();
         $userId = AccessContext::require(PayablesPermission::BILL_PAY)->userId;
-        // Opened from a statement line ($lineBankId, its bank's ledger account id): paid from that bank only, refused
-        // before anything is saved or numbered (live re-test N6).
-        if ($lineBankId !== null && $paidFromAccountId !== $lineBankId) {
-            throw new FieldError('paid_from_account_id', 'payables.payment.line_bank_fixed');
-        }
         $in = CheckedBillPayment::of($id, $supplierId, $billAmounts, $method, $paidFromAccountId, $reference, $paidOn, $withheld, $postToday);
 
-        $payment = FormId::replayOrRun(BillPayment::query(), $in->id, $in->hash(), fn (): BillPayment => $this->record($in, $userId),
+        $payment = FormId::replayOrRun(BillPayment::query(), $in->id, $in->hash(), fn (): BillPayment => $this->record($in, $userId, $fromLine),
             new FieldError('form', 'payables.payment.changed'), new FieldError('form', 'payables.payment.id_invalid'), new FieldError('form', 'payables.payment.id_voided'));
 
         // Rendered and stored once the payment has committed (at once when the caller holds no transaction); a failure
@@ -112,12 +114,19 @@ final readonly class PayBills
         return $payment;
     }
 
-    private function record(CheckedBillPayment $in, string $userId): BillPayment
+    private function record(CheckedBillPayment $in, string $userId, ?BankLineSave $fromLine): BillPayment
     {
         $bills = self::lockSupplierBills($in->supplierId, $in->billIds()) ?? throw new FieldError('supplier', 'payables.payment.supplier_unknown');
         $existing = self::same($in);
         if ($existing !== null) {
             return $existing;
+        }
+        // Lock order step 5 (Banking's): the statement line it was opened from, its bank locked until it is matched
+        // below; a line matched or set aside already is refused, and so is another account than the line's bank (live
+        // re-test N6, N9).
+        $lineBank = $this->bankLines->hold($fromLine);
+        if ($lineBank !== null && $in->paidFromAccountId !== $lineBank) {
+            throw new FieldError('paid_from_account_id', 'payables.payment.line_bank_fixed');
         }
 
         $this->checkBills($bills, $in);
@@ -159,6 +168,7 @@ final readonly class PayBills
             'voucher_no' => $voucherNo, 'supplier_id' => $in->supplierId, 'amount' => $amount->chhetrum, 'withheld_amount' => $in->withheld->chhetrum,
             'method' => $in->method->value, 'paid_on' => $in->paidOn->toDateString(), 'entry_date' => $entryDate->toDateString(), 'bills' => count($in->billAmounts),
         ]);
+        $this->bankLines->match($fromLine, BillPaymentRecorded::SOURCE_TYPE, $payment->id, $entryDate, $amount);
 
         return $payment;
     }

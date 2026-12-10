@@ -22,6 +22,8 @@ use App\Platform\Database\FormId;
 use App\Platform\Http\FieldError;
 use App\Platform\Money\Money;
 use App\Platform\Tenancy\CurrentSchool;
+use App\Platform\Ui\BankLines;
+use App\Platform\Ui\BankLineSave;
 use Carbon\CarbonImmutable;
 
 /**
@@ -41,7 +43,11 @@ use Carbon\CarbonImmutable;
  * before the switch-over date (BooksSetup::assertEntryDay()); a closed month refused
  * (`adjusted_on|banking.adjustment.period_closed`) unless the accountant asks to post on today's date instead
  * (`$postToday`; Periods::lockOpenOrToday(), step 6; F1 fix round 1: charges turn up at reconciliation). A bank is
- * not guarded against going below nothing (an overdraft is the bank's to allow). Then the Poster (step 8).
+ * not guarded against going below nothing (an overdraft is the bank's to allow). Then the Poster (step 8). Opened from
+ * a statement line ($fromLine): the line held before the bank's row (Platform BankLines::hold(), which takes that row),
+ * refused when matched or set aside already (`form|ui.bank_line.done`), the adjustment on the line's bank only
+ * (`bank_account|banking.adjustment.line_bank_fixed`), and matched to the line before the transaction ends (live re-test
+ * N9).
  */
 final readonly class RecordBankAdjustment
 {
@@ -62,22 +68,30 @@ final readonly class RecordBankAdjustment
         private Poster $poster,
         private AuditWriter $audit,
         private EnsureBankAccounts $details,
+        private BankLines $bankLines,
     ) {}
 
-    public function handle(string $id, string $bankLedgerAccountId, CarbonImmutable $adjustedOn, AdjustmentDirection $direction, ?string $counterAccountId, Money $amount, string $description, bool $postToday = false): BankAdjustment
+    /** $fromLine: the statement line the form was opened from, held and matched here (live re-test N9). */
+    public function handle(string $id, string $bankLedgerAccountId, CarbonImmutable $adjustedOn, AdjustmentDirection $direction, ?string $counterAccountId, Money $amount, string $description, bool $postToday = false, ?BankLineSave $fromLine = null): BankAdjustment
     {
         $this->current->require();
         $userId = AccessContext::require(BankingPermission::TRANSFER)->userId;
         $in = CheckedBankAdjustment::of($id, $bankLedgerAccountId, $adjustedOn, $direction, $counterAccountId, $amount, $description, $postToday);
 
-        return FormId::replayOrRun(BankAdjustment::query(), $in->id, $in->hash(), fn (): BankAdjustment => $this->record($in, $userId),
+        return FormId::replayOrRun(BankAdjustment::query(), $in->id, $in->hash(), fn (): BankAdjustment => $this->record($in, $userId, $fromLine),
             self::changed(), new FieldError('form', 'banking.adjustment.id_invalid'), self::voided());
     }
 
-    private function record(CheckedBankAdjustment $in, string $userId): BankAdjustment
+    private function record(CheckedBankAdjustment $in, string $userId, ?BankLineSave $fromLine): BankAdjustment
     {
         $this->accounts->assertTakes($in->bankAccountId, MoneyKind::Bank,
             new FieldError('bank_account', 'banking.adjustment.bank_invalid'), new FieldError('bank_account', 'banking.adjustment.bank_kind'));
+        // From a statement line: its bank's row first (step 5, the same row as below), the line refused when matched or
+        // set aside already, and the adjustment on that bank only, so no second bank's row is ever taken (live re-test N9).
+        $lineBank = $this->bankLines->hold($fromLine);
+        if ($lineBank !== null && $in->bankAccountId !== $lineBank) {
+            throw new FieldError('bank_account', 'banking.adjustment.line_bank_fixed');
+        }
         // Step 5: the bank's details row, made when a bank added to the chart since has none (EnsureBankAccounts::lockOne).
         $this->details->lockOne($in->bankAccountId);
         $counter = $in->counterAccountId ?? $this->chart->idForMapping($in->direction->defaultMapping())
@@ -108,6 +122,7 @@ final readonly class RecordBankAdjustment
             'bank_ledger_account_id' => $in->bankAccountId, 'direction' => $in->direction->value, 'counter_account_id' => $counter,
             'amount' => $in->amount->chhetrum, 'adjusted_on' => $in->adjustedOn->toDateString(), 'entry_date' => $entryDate->toDateString(),
         ]);
+        $this->bankLines->match($fromLine, BankAdjustmentRecorded::SOURCE_TYPE, $adjustment->id, $entryDate, $in->amount);
 
         return $adjustment;
     }

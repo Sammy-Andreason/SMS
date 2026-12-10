@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Banking\Actions\MatchByHand;
 use App\Modules\Banking\Actions\RecordBankAdjustment;
 use App\Modules\Banking\Actions\RunMatcher;
+use App\Modules\Banking\Actions\SetLineAside;
 use App\Modules\Banking\Actions\SwitchBankingOn;
 use App\Modules\Banking\AdjustmentDirection;
 use App\Modules\Banking\Livewire\Adjustments\Form as AdjustmentForm;
@@ -19,27 +20,34 @@ use App\Modules\Banking\Models\BankStatementLine;
 use App\Modules\Banking\Models\MoneyTransfer;
 use App\Modules\Banking\Support\BankLineLinks;
 use App\Modules\Banking\Support\MatchFromForm;
+use App\Modules\Fees\Actions\RecordPayment;
 use App\Modules\Fees\Actions\VoidPayment;
 use App\Modules\Fees\Livewire\Payments\Record;
 use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\PaymentMethod;
 use App\Modules\Fees\Posting\PaymentRecorded;
 use App\Modules\Ledger\Actions\AddBankAccount;
+use App\Modules\Ledger\Models\Journal;
+use App\Modules\Payables\Actions\PayBills;
 use App\Modules\Payables\Actions\SwitchPayablesOn;
 use App\Modules\Payables\Livewire\Payments\Pay;
 use App\Modules\Payables\Models\BillPayment;
+use App\Modules\Payables\PayMethod;
 use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Authorization\Role;
+use App\Platform\Http\FieldError;
 use App\Platform\Identity\Models\User;
 use App\Platform\Money\Money;
 use App\Platform\Settings\Actions\SwitchModule;
 use App\Platform\Tenancy\Models\School;
+use App\Platform\Ui\BankLineSave;
 use App\Platform\Ui\NextPageDocument;
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Str;
 use Livewire\Component;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
@@ -321,12 +329,12 @@ it('a fee payment or a bill payment recorded from a line is matched to it and th
     expect(BankMatch::query()->where('bank_statement_line_id', $out->id)->sole()->amount->formatPlain())->toBe('4500.00')
         ->and(session('status'))->toBe(__('banking.reconcile.created_matched_part', ['amount' => 'Nu. 4,500.00', 'left' => 'Nu. 500.00']));
 
-    // A line given that may no longer be matched (matched meanwhile): the form finishes as it does without one.
+    // A line given that is matched already: no second save from it (live re-test N9), nothing paid.
     $again = Bills::submitted($druk, 300, 'INV-2');
-    $saved = Livewire::withQueryParams(['line' => $deposit->id])->test(Pay::class)->set('supplier', $druk->id)->set("bills.{$again->id}.pay", true)
+    $saved = Livewire::withQueryParams(['line' => $deposit->id])->test(Pay::class)->assertSee(__('ui.bank_line.done'))->set('supplier', $druk->id)->set("bills.{$again->id}.pay", true)
         ->set('account', $bank->ledger_account_id)->set('reference', 'FT 7002')->call('save');
-    $saved->assertHasNoErrors();
-    $saved->assertRedirectContains('/payables/payments/');
+    $saved->assertNoRedirect();
+    expect(BillPayment::query()->count())->toBe(1);
 });
 
 it('a bank charge found on the statement is created and matched from the line', function (): void {
@@ -364,15 +372,15 @@ it('a bank charge found on the statement is created and matched from the line', 
     expect(BankMatch::query()->where('bank_statement_line_id', $deposit->id)->sole()->journal_line_id)->toBe(BankMatches::ledgerLine($transfer->id)->id);
 });
 
-it('a form opened from a line the viewer may not match, or that is matched already, is a plain form', function (): void {
+it('a form opened from a line that is matched already takes nothing from it, and one that is no line is a plain form', function (): void {
     reconcileSchool();
     $line = BankMatches::line(0, 150, '2026-11-14', description: 'Service charge');
     Livewire::withQueryParams(['line' => $line->id])->test(AdjustmentForm::class)->call('save')->assertHasNoErrors();
     expect(BankMatch::query()->count())->toBe(1);
 
-    // The line is matched now: the next form opened from it takes nothing from it and matches nothing.
+    // The line is matched now: the next form opened from it takes nothing from it and says so (live re-test N9).
     Livewire::withQueryParams(['line' => $line->id])->test(AdjustmentForm::class)
-        ->assertSet('line', '')->assertSet('amount', '')->assertSet('date', '2026-11-20');
+        ->assertSet('line', '')->assertSet('amount', '')->assertSet('date', '2026-11-20')->assertSee(__('ui.bank_line.done'));
     Livewire::withQueryParams(['line' => 'not an id'])->test(TransferForm::class)->assertSet('line', '')->assertSet('amount', '');
 });
 
@@ -600,7 +608,7 @@ it('from a statement line the bank is the line\'s: shown, not offered for change
     $form->set('method', PaymentMethod::BankTransfer->value)->assertSet('depositAccount', $bank->ledger_account_id);
 
     // Another bank sent by hand: refused on the account, nothing recorded, no receipt number used, nothing matched.
-    $form->call('choose', $pema)->assertSee(__('fees.payments.record.line_bank_hint'))->set('depositAccount', $other->id)->call('save')
+    $form->call('choose', $pema)->assertSee(__('ui.bank_line.from_line'))->set('depositAccount', $other->id)->call('save')
         ->assertHasErrors(['depositAccount' => __('fees.payment.line_bank_fixed')]);
     $form->assertNoRedirect();
     expect(FeePayment::query()->count())->toBe(0)->and(BankMatch::query()->count())->toBe(0);
@@ -615,7 +623,7 @@ it('from a statement line the bank is the line\'s: shown, not offered for change
     $pay = Livewire::withQueryParams(['line' => $out->id, 'amount' => '4500.00', 'date' => '2026-11-14', 'reference' => 'FT 7001', 'account' => $other->id])
         ->test(Pay::class);
     $pay->assertSet('account', $bank->ledger_account_id)->assertSet('lineBank', $bank->ledger_account_id)
-        ->assertSee(__('payables.pay.line_bank_hint'))
+        ->assertSee(__('ui.bank_line.from_line'))
         ->assertViewHas('accountOptions', fn (array $options): bool => array_keys($options) === [$bank->ledger_account_id])
         ->assertViewHas('methodOptions', fn (array $options): bool => ! array_key_exists('cash', $options));
     $pay->set('method', 'cheque')->assertSet('account', $bank->ledger_account_id);
@@ -636,39 +644,7 @@ it('a link with no line it may still match leaves the bank free, as the form ope
 
     Livewire::withQueryParams(['amount' => '3000.00', 'account' => $bank->ledger_account_id])->test(Record::class)
         ->assertSet('lineBank', null)->assertSet('depositAccount', $bank->ledger_account_id)->set('depositAccount', $other->id)
-        ->assertSet('depositAccount', $other->id)->assertDontSee(__('fees.payments.record.line_bank_hint'));
-});
-
-it('Save and print from a statement line opens the voucher or the receipt on the Reconcile screen that follows, with a link to it (live re-test N4)', function (): void {
-    ['school' => $school, 'accountant' => $accountant, 'pema' => $pema] = reconcileSchool();
-    $bank = BankStatements::bank();
-
-    $druk = Bills::supplier();
-    $bill = Bills::submitted($druk, 4_500, 'INV-1');
-    $out = BankMatches::line(0, 4_500, '2026-11-14', reference: 'FT 7001');
-    $pay = Livewire::withQueryParams(['line' => $out->id, 'amount' => '4500.00', 'date' => '2026-11-14', 'reference' => 'FT 7001', 'account' => $bank->ledger_account_id])
-        ->test(Pay::class)->set('supplier', $druk->id)->set("bills.{$bill->id}.pay", true)->call('save');
-    $pay->assertRedirect(route('banking.reconcile', ['school' => $school, 'account' => $bank]));
-    $payment = BillPayment::query()->sole();
-    $document = NextPageDocument::current();
-    $open = $document['open'] ?? '';
-    expect($open)->toContain('/files/')->toContain('inline=1')
-        ->and($document['link'] ?? null)->toBe(route('payables.payments.show', ['school' => $school, 'payment' => $payment]))
-        ->and($document['label'] ?? null)->toBe(__('payables.pay.open_voucher', ['voucher' => $payment->voucher_no]));
-    http()->actingAs($accountant)->get(route('banking.reconcile', ['school' => $school, 'account' => $bank]))->assertOk()
-        ->assertSee(e($open), false)
-        ->assertSee(__('payables.pay.open_voucher', ['voucher' => $payment->voucher_no]));
-    ActsInSchool::signedIn($school, $accountant);
-
-    $deposit = BankMatches::line(3_000, date: '2026-11-13', reference: 'MB 5150');
-    Livewire::withQueryParams(['line' => $deposit->id, 'amount' => '3000.00', 'date' => '2026-11-13', 'reference' => 'MB 5150', 'account' => $bank->ledger_account_id])
-        ->test(Record::class)->call('choose', $pema)->call('save')->assertRedirect(route('banking.reconcile', ['school' => $school, 'account' => $bank]));
-    $receipt = FeePayment::query()->sole();
-    expect(session(NextPageDocument::KEY))->toBe([
-        'open' => route('fees.payments.print', ['school' => $school, 'payment' => $receipt->id]),
-        'link' => route('fees.payments.receipt', ['school' => $school, 'payment' => $receipt->id]),
-        'label' => __('fees.payments.record.open_receipt', ['receipt' => $receipt->receipt_no]),
-    ]);
+        ->assertSet('depositAccount', $other->id)->assertDontSee(__('ui.bank_line.from_line'));
 });
 
 it('a payment from a line that ended on another bank says where it is, not to match it here by hand (live re-test N1)', function (): void {
@@ -735,4 +711,190 @@ it('a form whose viewer may no longer match records the document and says it was
     expect(BankAdjustment::query()->count())->toBe(1)
         ->and(BankMatch::query()->count())->toBe(0)
         ->and(session('status'))->toBe(__('banking.reconcile.created_not_matched', ['amount' => 'Nu. 150.00', 'reason' => __('banking.reconcile.may_not_match')]));
+});
+
+/** The kit form's submit button with the words $label, as the page has it. */
+function reconcileSubmit(string $label): string
+{
+    return "wire:target=\"save\">\n            {$label}\n        </button>";
+}
+
+/** The refusal $run gives, as `field|key`; '' when it goes through. */
+function reconcileRefusal(Closure $run): string
+{
+    try {
+        $run();
+    } catch (FieldError $e) {
+        return $e->field.'|'.$e->messageKey;
+    }
+
+    return '';
+}
+
+it('a statement line matched or set aside already takes no second save from it: each Action refuses it under the line\'s lock, posting nothing and spending no number (live re-test N9)', function (): void {
+    ['pema' => $pema] = reconcileSchool();
+    $bank = BankStatements::bank();
+    $deposit = BankMatches::line(3_000, date: '2026-11-13', reference: 'MB 5150');
+
+    // Saved from the line: the Action itself matches it before its transaction ends, with no step of the form after.
+    $first = new BankLineSave($deposit->id);
+    app(RecordPayment::class)->handle(FeePayments::input([[$pema, 3_000]], on: '2026-11-13', account: $bank->ledger_account_id, ref: 'MB 5150'), $first);
+    expect($first->matched?->status)->toBe(__('banking.reconcile.created_matched', ['amount' => 'Nu. 3,000.00']))
+        ->and(BankMatch::query()->sole()->bank_statement_line_id)->toBe($deposit->id);
+
+    // A second save from it (another tab, or the browser's Back): refused, nothing recorded, posted or numbered.
+    $journals = Journal::query()->count();
+    expect(reconcileRefusal(fn () => app(RecordPayment::class)->handle(FeePayments::input([[$pema, 3_000]], on: '2026-11-13', account: $bank->ledger_account_id, ref: 'MB 5151'), new BankLineSave($deposit->id))))
+        ->toBe('form|ui.bank_line.done')
+        ->and(FeePayment::query()->count())->toBe(1)
+        ->and(Journal::query()->count())->toBe($journals)
+        ->and(BankMatch::query()->count())->toBe(1);
+    expect(FeePayments::record([[$pema, 100]], on: '2026-11-13', ref: 'MB 5152')->receipt_no)->toEndWith('000002');
+
+    // Pay bills: the same.
+    $druk = Bills::supplier();
+    $bill = Bills::submitted($druk, 4_500, 'INV-1');
+    $out = BankMatches::line(0, 4_500, '2026-11-14', reference: 'FT 7001');
+    $pay = fn (string $reference, BankLineSave $save): BillPayment => app(PayBills::class)->handle((string) Str::uuid7(), $druk->id, [$bill->id => Money::ngultrum(1_000)], PayMethod::BankTransfer,
+        $bank->ledger_account_id, $reference, CarbonImmutable::parse('2026-11-14'), Money::zero(), false, $save);
+    $paid = new BankLineSave($out->id);
+    $pay('FT 7001', $paid);
+    expect($paid->matched?->status)->toBe(__('banking.reconcile.created_matched_part', ['amount' => 'Nu. 1,000.00', 'left' => 'Nu. 3,500.00']));
+    // Matched in part: what is left of it may still be recorded from it.
+    $pay('FT 7002', new BankLineSave($out->id));
+    $pay('FT 7003', new BankLineSave($out->id));
+    $last = new BankLineSave($out->id);
+    app(PayBills::class)->handle((string) Str::uuid7(), $druk->id, [$bill->id => Money::ngultrum(1_500)], PayMethod::BankTransfer,
+        $bank->ledger_account_id, 'FT 7004', CarbonImmutable::parse('2026-11-14'), Money::zero(), false, $last);
+    expect($last->matched?->status)->toBe(__('banking.reconcile.created_matched', ['amount' => 'Nu. 1,500.00']));
+    $other = Bills::submitted($druk, 200, 'INV-2');
+    $journals = Journal::query()->count();
+    expect(reconcileRefusal(fn () => app(PayBills::class)->handle((string) Str::uuid7(), $druk->id, [$other->id => Money::ngultrum(200)], PayMethod::BankTransfer,
+        $bank->ledger_account_id, 'FT 7005', CarbonImmutable::parse('2026-11-14'), Money::zero(), false, new BankLineSave($out->id))))->toBe('form|ui.bank_line.done')
+        ->and(BillPayment::query()->count())->toBe(4)
+        ->and(Journal::query()->count())->toBe($journals);
+    expect(Bills::pay($druk, [$other->id => 200])->voucher_no)->toEndWith('000005');
+
+    // A bank charge or interest from a line: the same, and from a line it records on that line's bank only.
+    $charge = BankMatches::line(0, 150, '2026-11-14', description: 'Service charge');
+    $adjust = fn (BankLineSave $save, ?string $on = null): BankAdjustment => app(RecordBankAdjustment::class)->handle((string) Str::uuid7(), $on ?? $bank->ledger_account_id,
+        CarbonImmutable::parse('2026-11-14'), AdjustmentDirection::MoneyOut, null, Money::ngultrum(150), 'Service charge', false, $save);
+    $otherBank = app(AddBankAccount::class)->handle('BNB current');
+    expect(reconcileRefusal(fn () => $adjust(new BankLineSave($charge->id), $otherBank->id)))->toBe('bank_account|banking.adjustment.line_bank_fixed')
+        ->and(BankAdjustment::query()->count())->toBe(0);
+    $charged = new BankLineSave($charge->id);
+    $adjust($charged);
+    expect($charged->matched?->status)->toBe(__('banking.reconcile.created_matched', ['amount' => 'Nu. 150.00']));
+    expect(reconcileRefusal(fn () => $adjust(new BankLineSave($charge->id))))->toBe('form|ui.bank_line.done')
+        ->and(BankAdjustment::query()->count())->toBe(1);
+
+    // A line set aside is refused the same way.
+    $twin = BankMatches::line(800, date: '2026-11-15', description: 'Imported twice');
+    app(SetLineAside::class)->handle($twin, 'Imported twice');
+    expect(reconcileRefusal(fn () => app(RecordPayment::class)->handle(FeePayments::input([[$pema, 800]], on: '2026-11-15', account: $bank->ledger_account_id, ref: 'MB 5160'), new BankLineSave($twin->id))))
+        ->toBe('form|ui.bank_line.done');
+
+    // A line id the school does not have is no line: a plain save, never "already matched".
+    $plain = new BankLineSave((string) Str::uuid7());
+    app(RecordPayment::class)->handle(FeePayments::input([[$pema, 800]], on: '2026-11-15', account: $bank->ledger_account_id, ref: 'MB 5161'), $plain);
+    expect($plain->matched)->toBeNull();
+});
+
+it('a form opened from a statement line matched already says so, links back to Reconcile, fills nothing from it and saves nothing (live re-test N9)', function (): void {
+    ['school' => $school, 'pema' => $pema] = reconcileSchool();
+    $bank = BankStatements::bank();
+    $reconcile = route('banking.reconcile', ['school' => $school, 'account' => $bank]);
+    $deposit = BankMatches::line(3_000, date: '2026-11-13', reference: 'MB 5150');
+    $query = ['line' => $deposit->id, 'amount' => '3000.00', 'date' => '2026-11-13', 'reference' => 'MB 5150', 'account' => $bank->ledger_account_id];
+    Livewire::withQueryParams($query)->test(Record::class)->call('choose', $pema)->call('save')->assertRedirect($reconcile);
+
+    // The browser's Back: the same link again.
+    $again = Livewire::withQueryParams($query)->test(Record::class);
+    $again->assertSee(__('ui.bank_line.done'))->assertSeeHtml('href="'.e($reconcile).'"')->assertSee(__('ui.bank_line.back'))
+        ->assertSet('amount', '')->assertSet('bankRef', '')
+        ->call('choose', $pema)->assertDontSee(__('fees.payments.record.allocation'));
+    $again->call('save');
+    expect(FeePayment::query()->count())->toBe(1);
+
+    // Opened while the line was open, saved after another tab matched it: refused, and the form says why.
+    $druk = Bills::supplier();
+    $bill = Bills::submitted($druk, 4_500, 'INV-1');
+    $out = BankMatches::line(0, 4_500, '2026-11-14', reference: 'FT 7001');
+    $outQuery = ['line' => $out->id, 'amount' => '4500.00', 'date' => '2026-11-14', 'reference' => 'FT 7001', 'account' => $bank->ledger_account_id];
+    $late = Livewire::withQueryParams($outQuery)->test(Pay::class)->set('supplier', $druk->id)->set("bills.{$bill->id}.pay", true);
+    Livewire::withQueryParams($outQuery)->test(Pay::class)->set('supplier', $druk->id)->set("bills.{$bill->id}.pay", true)->call('save')->assertRedirect($reconcile);
+    $late->call('save')->assertNoRedirect();
+    $late->assertSee(__('ui.bank_line.done'))->assertSeeHtml('href="'.e($reconcile).'"');
+    expect(BillPayment::query()->count())->toBe(1);
+    Livewire::withQueryParams($outQuery)->test(Pay::class)->assertSee(__('ui.bank_line.done'))->assertSet('paidOn', '2026-11-20')->assertSet('reference', '');
+
+    // Banking's bank charge or interest: the same.
+    $charge = BankMatches::line(0, 150, '2026-11-14', description: 'Service charge');
+    Livewire::withQueryParams(['line' => $charge->id])->test(AdjustmentForm::class)->call('save')->assertRedirect($reconcile);
+    $form = Livewire::withQueryParams(['line' => $charge->id])->test(AdjustmentForm::class)
+        ->assertSee(__('ui.bank_line.done'))->assertSeeHtml('href="'.e($reconcile).'"')->assertSet('amount', '');
+    $form->call('save');
+    expect(BankAdjustment::query()->count())->toBe(1);
+});
+
+it('from a statement line the form saves without printing, and Reconcile offers Print voucher or Print receipt as a link the click opens (live re-test N7)', function (): void {
+    ['school' => $school, 'accountant' => $accountant, 'pema' => $pema] = reconcileSchool();
+    $bank = BankStatements::bank();
+
+    $druk = Bills::supplier();
+    $bill = Bills::submitted($druk, 4_500, 'INV-1');
+    $out = BankMatches::line(0, 4_500, '2026-11-14', reference: 'FT 7001');
+    $pay = Livewire::withQueryParams(['line' => $out->id, 'amount' => '4500.00', 'date' => '2026-11-14', 'reference' => 'FT 7001', 'account' => $bank->ledger_account_id])
+        ->test(Pay::class)->assertSeeHtml(reconcileSubmit(__('ui.form.save')));
+    $pay->set('supplier', $druk->id)->set("bills.{$bill->id}.pay", true)->call('save');
+    $pay->assertRedirect(route('banking.reconcile', ['school' => $school, 'account' => $bank]));
+    $payment = BillPayment::query()->sole();
+    $document = NextPageDocument::current();
+    $url = $document['url'] ?? '';
+    parse_str((string) parse_url($url, PHP_URL_QUERY), $signed);
+    // The signed link lasts while the Reconcile screen is likely to stay open.
+    expect($url)->toContain('/files/')->toContain('inline=1')
+        ->and((int) ($signed['expires'] ?? 0))->toBeGreaterThanOrEqual(now()->addMinutes(60)->getTimestamp())
+        ->and($document['label'] ?? null)->toBe(__('payables.pay.print_voucher', ['voucher' => $payment->voucher_no]));
+    $page = http()->actingAs($accountant)->get(route('banking.reconcile', ['school' => $school, 'account' => $bank]))->assertOk()
+        ->assertSee('href="'.e($url).'" target="_blank" rel="noopener"', false)
+        ->assertSee(__('payables.pay.print_voucher', ['voucher' => $payment->voucher_no]));
+    // Nothing opens by itself: a browser blocks a tab opened as the page loads.
+    expect($page->getContent())->not->toContain('window.open($el.dataset.open');
+    ActsInSchool::signedIn($school, $accountant);
+
+    $deposit = BankMatches::line(3_000, date: '2026-11-13', reference: 'MB 5150');
+    $record = Livewire::withQueryParams(['line' => $deposit->id, 'amount' => '3000.00', 'date' => '2026-11-13', 'reference' => 'MB 5150', 'account' => $bank->ledger_account_id])
+        ->test(Record::class)->call('choose', $pema)->assertSeeHtml(reconcileSubmit(__('ui.form.save')))->assertDontSee(__('fees.payments.record.save'));
+    $record->call('save')->assertNotDispatched('receipt-print');
+    $record->assertRedirect(route('banking.reconcile', ['school' => $school, 'account' => $bank]));
+    $receipt = FeePayment::query()->sole();
+    expect(session(NextPageDocument::KEY))->toBe([
+        'url' => route('fees.payments.print', ['school' => $school, 'payment' => $receipt->id]),
+        'label' => __('fees.payments.record.print_receipt', ['receipt' => $receipt->receipt_no]),
+    ]);
+
+    // Opened on its own, the form still saves and prints.
+    Livewire::withQueryParams([])->test(Record::class)->call('choose', $pema)->assertSeeHtml(reconcileSubmit(__('fees.payments.record.save')));
+});
+
+it('from a statement line the fixed bank is shown as words, not a field, with the note From the statement line (live re-test N8)', function (): void {
+    ['pema' => $pema] = reconcileSchool();
+    $bank = BankStatements::bank();
+    $deposit = BankMatches::line(3_000, date: '2026-11-13', reference: 'MB 5150');
+    $name = LedgerChart::account('1100')->name;
+
+    Livewire::withQueryParams(['line' => $deposit->id, 'amount' => '3000.00', 'date' => '2026-11-13', 'reference' => 'MB 5150', 'account' => $bank->ledger_account_id])
+        ->test(Record::class)->call('choose', $pema)
+        ->assertSee(__('ui.bank_line.from_line'))->assertSee($name)->assertDontSeeHtml('wire:model.live="depositAccount"')
+        ->assertSet('depositAccount', $bank->ledger_account_id);
+
+    $out = BankMatches::line(0, 4_500, '2026-11-14', reference: 'FT 7001');
+    Livewire::withQueryParams(['line' => $out->id, 'amount' => '4500.00', 'date' => '2026-11-14', 'reference' => 'FT 7001', 'account' => $bank->ledger_account_id])
+        ->test(Pay::class)
+        ->assertSee(__('ui.bank_line.from_line'))->assertSee($name)->assertDontSeeHtml('wire:model="account"')
+        ->set('method', 'cheque')->assertSet('account', $bank->ledger_account_id);
+
+    // Opened on its own: the field to choose from.
+    Livewire::withQueryParams([])->test(Pay::class)->assertSeeHtml('wire:model="account"')->assertDontSee(__('ui.bank_line.from_line'));
 });

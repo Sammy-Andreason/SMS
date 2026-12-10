@@ -17,6 +17,8 @@ use App\Platform\Http\FieldInput;
 use App\Platform\Money\Money;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
+use App\Platform\Ui\BankLines;
+use App\Platform\Ui\BankLineSave;
 use App\Platform\Ui\Forms\HandlesFieldErrors;
 use App\Platform\Ui\Forms\OffersPostOnToday;
 use App\Platform\Ui\Forms\RequiresPermission;
@@ -38,8 +40,10 @@ use Livewire\Component;
  * banking.transfer.create: the accountant's.
  *
  * Opened from a statement line by the Reconcile screen (`line`, plan F3b, Concerns\CreatesFromBankLine): the bank, the
- * day, the direction, what is left of the line and what it says fill the form; after Save the adjustment is matched to
- * the line and the Reconcile screen opens again.
+ * day, the direction, what is left of the line and what it says fill the form; on Save RecordBankAdjustment holds the
+ * line and matches the adjustment to it, and the Reconcile screen opens again. A line matched or set aside already (the
+ * browser's Back after a save from it) is said to be, with a link back to Reconcile, and the form is not offered (live
+ * re-test N9).
  */
 #[Layout('ui::layouts.school')]
 class Form extends Component
@@ -71,6 +75,13 @@ class Form extends Component
     /** The account on the other side (an id), or '' for the default of the direction. */
     public string $counter = '';
 
+    /**
+     * Opened from a line matched or set aside already (the browser's Back after a save from it, or another tab): the
+     * address of its Reconcile screen. The form then says so and offers no save (live re-test N9).
+     */
+    #[Locked]
+    public ?string $lineDone = null;
+
     public function mount(): void
     {
         $this->requirePermission(BankingPermission::TRANSFER);
@@ -81,6 +92,7 @@ class Form extends Component
         if ($this->bank === '') {
             $this->bank = (string) array_key_first($this->banks());
         }
+        $this->lineDone = app(BankLines::class)->done($this->line);
         $this->fillFromLine(function (BankStatementLine $line, Money $left, string $bank): void {
             $this->bank = $bank;
             $this->date = $line->txn_date->toDateString();
@@ -99,8 +111,10 @@ class Form extends Component
     public function save(): void
     {
         $this->requirePermission(BankingPermission::TRANSFER);
+        // The statement line the form was opened from: held, refused when matched already, and matched by the Action.
+        $fromLine = $this->line === '' ? null : new BankLineSave($this->line);
 
-        $adjustment = $this->handleFieldErrors(function (): BankAdjustment {
+        $adjustment = $this->handleFieldErrors(function () use ($fromLine): BankAdjustment {
             $date = FieldInput::requiredDate($this->date, new FieldError('date', 'banking.adjustment.date_invalid'));
             $direction = AdjustmentDirection::tryFrom($this->direction) ?? throw new FieldError('direction', 'banking.adjustment.direction_invalid');
 
@@ -113,10 +127,12 @@ class Form extends Component
                 $this->money('amount'),
                 $this->description,
                 $this->postOnToday,
+                $fromLine,
             );
         }, fields: self::FIELDS);
 
         if ($adjustment === null) {
+            $this->sayIfLineDone();
             // Only a closed month the bank's date is in is answered by posting on today's date (design 5.4).
             $this->offerPostOnTodayAfter(RecordBankAdjustment::PERIOD_CLOSED);
 
@@ -124,7 +140,7 @@ class Form extends Component
         }
 
         $this->finishFromLine(__('banking.adjustment.saved', ['amount' => $adjustment->amount->format()]), 'banking.adjustments',
-            BankAdjustmentRecorded::SOURCE_TYPE, $adjustment->id, $adjustment->entry_date, $adjustment->amount);
+            BankAdjustmentRecorded::SOURCE_TYPE, $adjustment->id, $adjustment->entry_date, $adjustment->amount, $fromLine);
     }
 
     /** @var array<string, string>|null the banks offered, read once a request */
@@ -134,6 +150,15 @@ class Form extends Component
     private function banks(): array
     {
         return $this->banks ??= app(BankingAccounts::class)->banks();
+    }
+
+    /**
+     * After a refused save: when the statement line the form was opened from was matched or set aside meanwhile (another
+     * tab), the form says so and offers no save (live re-test N9), whatever the refusal was.
+     */
+    private function sayIfLineDone(): void
+    {
+        $this->lineDone = app(BankLines::class)->done($this->line);
     }
 
     public function render(): View
