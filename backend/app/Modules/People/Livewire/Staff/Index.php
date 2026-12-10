@@ -7,7 +7,9 @@ namespace App\Modules\People\Livewire\Staff;
 use App\Modules\People\Actions\ArchiveStaff;
 use App\Modules\People\Actions\RestoreStaff;
 use App\Modules\People\Models\Staff;
-use App\Platform\Authorization\Role;
+use App\Modules\People\Models\StaffRole;
+use App\Platform\Authorization\Models\SchoolRole;
+use App\Platform\Authorization\SchoolRoles;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Ui\Forms\RequiresPermission;
 use App\Platform\Ui\Table\Column;
@@ -32,7 +34,7 @@ class Index extends Component
     /** @return Builder<Staff> */
     protected function query(): Builder
     {
-        return Staff::query()->with('roles');
+        return Staff::query()->with('roles.schoolRole');
     }
 
     /** @return list<Column> */
@@ -40,6 +42,8 @@ class Index extends Component
     {
         $school = app(CurrentSchool::class)->require();
         $canEdit = $this->may('people.staff.manage');
+        // Where each role comes in the form's order, so every row lists its roles the same way.
+        $position = app(SchoolRoles::class)->all()->values()->mapWithKeys(fn (SchoolRole $role, int $at): array => [$role->id => $at])->all();
 
         return [
             Column::make('name', 'people.staff.name')->sortable()->searchable()
@@ -49,10 +53,10 @@ class Index extends Component
             Column::make('email', 'people.staff.email')->searchable(),
             Column::make('phone', 'people.staff.phone')->searchable(),
             Column::make('roles', 'people.staff.roles')
-                ->format(fn (Staff $row): string => implode(', ', array_map(
-                    fn (Role $role): string => __('role.'.$role->value),
-                    array_values(array_filter(Role::staff(), fn (Role $role): bool => $row->roles->contains('role', $role))),
-                ))),
+                ->format(fn (Staff $row): string => $row->roles
+                    ->sortBy(fn (StaffRole $held): int => $position[$held->role_id] ?? PHP_INT_MAX)
+                    ->map(fn (StaffRole $held): string => $held->schoolRole->name ?? '')
+                    ->implode(', ')),
             Column::archivedStatus('people.staff.status', 'people.staff.active', 'people.staff.archived'),
         ];
     }
@@ -60,18 +64,16 @@ class Index extends Component
     /** @return list<SelectFilter> */
     protected function filters(): array
     {
-        $roles = [];
-        foreach (Role::staff() as $role) {
-            $roles[$role->value] = 'role.'.$role->value;
-        }
+        // The school's roles by name: the school's own text, shown as it is.
+        $roles = app(SchoolRoles::class)->all()->mapWithKeys(fn (SchoolRole $role): array => [$role->id => $role->name])->all();
 
         return [
             SelectFilter::make(
                 'role',
                 'people.staff.roles',
                 fn (): array => $roles,
-                fn (Builder $query, string $value) => $query->whereHas('roles', fn (Builder $roles) => $roles->where('role', $value)),
-            ),
+                fn (Builder $query, string $value) => $query->whereHas('roles', fn (Builder $roles) => $roles->where('role_id', $value)),
+            )->literalLabels(),
             SelectFilter::archived('people.staff.status', 'people.staff.active', 'people.staff.archived')->default('active'),
         ];
     }

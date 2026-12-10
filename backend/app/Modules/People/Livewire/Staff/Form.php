@@ -7,7 +7,9 @@ namespace App\Modules\People\Livewire\Staff;
 use App\Modules\People\Actions\SaveStaff;
 use App\Modules\People\Models\Staff;
 use App\Modules\People\Models\StaffRole;
+use App\Platform\Authorization\Models\SchoolRole;
 use App\Platform\Authorization\Role;
+use App\Platform\Authorization\SchoolRoles;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Ui\Forms\HandlesFieldErrors;
 use App\Platform\Ui\Forms\RequiresPermission;
@@ -37,7 +39,7 @@ class Form extends Component
 
     public string $phone = '';
 
-    /** @var list<string> role values (checked by the Action) */
+    /** @var list<string> the ids of the school's roles held (checked by the Action), so a custom role survives a save */
     public array $roles = [];
 
     /** The "you are removing your own admin role" question is open (owner decision O19). Set only by save(). */
@@ -54,10 +56,8 @@ class Form extends Component
             $this->staffNo = $staff->staff_no ?? '';
             $this->email = $staff->email ?? '';
             $this->phone = $staff->phone ?? '';
-            $this->roles = array_values(array_map(
-                fn (Role $role): string => $role->value,
-                array_filter(Role::staff(), fn (Role $role): bool => $staff->roles->contains('role', $role)),
-            ));
+            // Read fresh, by id: a custom role the form sends back is kept by the save.
+            $this->roles = array_values($staff->roles()->get()->map(fn (StaffRole $held): string => $held->role_id)->all());
         }
     }
 
@@ -114,21 +114,23 @@ class Form extends Component
             : $this->finishSave(__('people.staff.saved', ['name' => $saved->name]), 'people.staff');
     }
 
-    /** Whether this save takes the school admin role off the signed-in user's own record, as stored. */
+    /** Whether this save takes the built-in school admin role off the signed-in user's own record, as stored. */
     private function removesOwnAdminRole(): bool
     {
-        return $this->recordId !== null
-            && $this->recordId === $this->ownStaffId()
-            && ! in_array(Role::SchoolAdmin->value, $this->roles, true)
-            && StaffRole::query()->where('staff_id', $this->recordId)->where('role', Role::SchoolAdmin)->exists();
+        if ($this->recordId === null || $this->recordId !== $this->ownStaffId()) {
+            return false;
+        }
+
+        $admin = app(SchoolRoles::class)->builtIn(Role::SchoolAdmin)->id;
+
+        return ! in_array($admin, $this->roles, true)
+            && StaffRole::query()->where('staff_id', $this->recordId)->where('role_id', $admin)->exists();
     }
 
     public function render(): View
     {
-        $roles = [];
-        foreach (Role::staff() as $role) {
-            $roles[$role->value] = __('role.'.$role->value);
-        }
+        // The school's roles by their current names, which are the school's own text (escaped by the view).
+        $roles = app(SchoolRoles::class)->all()->mapWithKeys(fn (SchoolRole $role): array => [$role->id => $role->name])->all();
 
         $title = $this->recordId === null ? __('people.staff.add') : __('people.staff.edit', ['name' => $this->name]);
 

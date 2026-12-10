@@ -7,7 +7,12 @@ use App\Modules\People\Livewire\Staff\Form as StaffForm;
 use App\Modules\People\Livewire\Staff\Index as StaffIndex;
 use App\Modules\People\Models\Staff;
 use App\Modules\People\Models\StaffRole;
+use App\Platform\Authorization\Models\SchoolRole;
+use App\Platform\Authorization\Models\SchoolRolePermission;
 use App\Platform\Authorization\Role;
+use App\Platform\Authorization\SchoolRoles;
+use App\Platform\Identity\IdentityBinder;
+use App\Platform\Tenancy\Models\School;
 use App\Platform\Ui\Table\TableView;
 use Illuminate\Support\Str;
 use Livewire\Features\SupportTesting\Testable;
@@ -28,6 +33,12 @@ function staffScreenRoles(Staff $staff): array
     return $roles;
 }
 
+/** The id of $school's built-in $role: the form and the role filter work in role ids. */
+function staffScreenRoleId(School $school, Role $role): string
+{
+    return inSchool($school, fn (): string => app(SchoolRoles::class)->builtIn($role)->id);
+}
+
 it('adds a staff member with facilitator and librarian roles', function (): void {
     [$a] = twoSchools();
     ActsInSchool::setupAdmin($a);
@@ -38,7 +49,7 @@ it('adds a staff member with facilitator and librarian roles', function (): void
         ->set('staffNo', 'T-014')
         ->set('email', 'Karma.W@Example.com')
         ->set('phone', '17 12 34 56')
-        ->set('roles', ['facilitator', 'librarian'])
+        ->set('roles', [staffScreenRoleId($a, Role::Facilitator), staffScreenRoleId($a, Role::Librarian)])
         ->call('save')
         ->assertRedirect(route('people.staff', ['school' => $a]));
 
@@ -48,10 +59,10 @@ it('adds a staff member with facilitator and librarian roles', function (): void
         ->and($staff->phone)->toBe('+97517123456')
         ->and(staffScreenRoles($staff))->toBe(['facilitator', 'librarian']);
 
-    // Only staff roles are offered (no parent, student or support).
+    // Only staff roles are offered (no parent, student or support), by id.
     $form = Livewire::test(StaffForm::class);
     $roles = $form->viewData('roleOptions');
-    expect(is_array($roles) ? array_keys($roles) : [])->toBe(array_map(fn (Role $role): string => $role->value, Role::staff()));
+    expect(is_array($roles) ? array_keys($roles) : [])->toBe(array_map(fn (Role $role): string => staffScreenRoleId($a, $role), Role::staff()));
 });
 
 it('shows the same result for a contact known elsewhere and an unknown one', function (): void {
@@ -63,7 +74,7 @@ it('shows the same result for a contact known elsewhere and an unknown one', fun
 
     $add = function (string $name, string $email) use ($a): array {
         $snapshot = LivewireHttp::snapshot(http()->get("/s/{$a->slug}/staff/create"));
-        $saved = LivewireHttp::call($snapshot, 'save', [], ['name' => $name, 'email' => $email, 'roles' => ['facilitator']]);
+        $saved = LivewireHttp::call($snapshot, 'save', [], ['name' => $name, 'email' => $email, 'roles' => [staffScreenRoleId($a, Role::Facilitator)]]);
         $saved->assertOk();
         $staff = ActsInSchool::staffOf($a, $email);
         $replace = [$staff->id => 'STAFF', $name => 'NAME', $email => 'EMAIL'];
@@ -102,8 +113,8 @@ it('shows the last-admin rule as a field error on roles', function (): void {
     $staff = Staff::query()->where('email', 'only.admin@example.com')->firstOrFail();
 
     $form = Livewire::test(StaffForm::class, ['staff' => $staff])
-        ->assertSet('roles', ['school_admin'])
-        ->set('roles', ['facilitator'])
+        ->assertSet('roles', [staffScreenRoleId($a, Role::SchoolAdmin)])
+        ->set('roles', [staffScreenRoleId($a, Role::Facilitator)])
         ->call('save')
         // Their own admin role: the form asks first (O19); the rule itself answers once they confirm.
         ->call('confirmSave');
@@ -211,7 +222,7 @@ it('searches, filters by role and status, and pages the staff list', function ()
     expect($rows($index))->toHaveCount(12);
     $index->set('search', '0 person');
     expect($rows($index))->toHaveCount(12);
-    $index->set('search', '')->set('filterValues', ['role' => 'librarian']);
+    $index->set('search', '')->set('filterValues', ['role' => staffScreenRoleId($a, Role::Librarian)]);
     expect($rows($index))->toHaveCount(10);
     $index->set('filterValues', ['status' => 'archived']);
     expect($rows($index))->toBe(['Gone Person']);
@@ -231,9 +242,10 @@ it('lists active staff for a role-only URL, and everyone for an explicit "All" s
         return $table instanceof TableView ? array_map(fn ($row): string => $row instanceof Staff ? $row->name : '', $table->rows) : [];
     };
 
-    expect($names(['role' => 'librarian']))->toBe(['Kept Librarian'])
-        ->and($names(['role' => 'librarian', 'status' => 'all']))->toBe(['Gone Librarian', 'Kept Librarian'])
-        ->and($names(['role' => 'librarian', 'status' => '']))->toBe(['Gone Librarian', 'Kept Librarian']);
+    $librarian = staffScreenRoleId($a, Role::Librarian);
+    expect($names(['role' => $librarian]))->toBe(['Kept Librarian'])
+        ->and($names(['role' => $librarian, 'status' => 'all']))->toBe(['Gone Librarian', 'Kept Librarian'])
+        ->and($names(['role' => $librarian, 'status' => '']))->toBe(['Gone Librarian', 'Kept Librarian']);
 });
 
 it('keeps "All" statuses across a reload: the link carries a real value', function (): void {
@@ -376,22 +388,23 @@ it('asks an admin to confirm before removing their own admin role, only then, an
     $theirs = ActsInSchool::staffOf($a, 'other.admin@example.com');
     ActsInSchool::userWithRole($a, Role::SchoolAdmin, 'third.admin@example.com');
     $third = ActsInSchool::staffOf($a, 'third.admin@example.com');
+    [$adminRole, $principalRole, $facilitatorRole] = [staffScreenRoleId($a, Role::SchoolAdmin), staffScreenRoleId($a, Role::Principal), staffScreenRoleId($a, Role::Facilitator)];
     ActsInSchool::signedIn($a, $admin);
 
     // Someone else's admin role: saved at once, no question.
-    Livewire::test(StaffForm::class, ['staff' => $third])->set('roles', ['facilitator'])->call('save')
+    Livewire::test(StaffForm::class, ['staff' => $third])->set('roles', [$facilitatorRole])->call('save')
         ->assertDontSee(__('people.staff.own_role_warning'))
         ->assertRedirect(route('people.staff', ['school' => $a]));
     expect(staffScreenRoles($third))->toBe(['facilitator']);
 
     // My own record, keeping the admin role: saved at once too.
-    Livewire::test(StaffForm::class, ['staff' => $mine])->set('name', 'Renamed Admin')->set('roles', ['school_admin', 'principal'])->call('save')
+    Livewire::test(StaffForm::class, ['staff' => $mine])->set('name', 'Renamed Admin')->set('roles', [$adminRole, $principalRole])->call('save')
         ->assertDontSee(__('people.staff.own_role_warning'))
         ->assertRedirect(route('people.staff', ['school' => $a]));
     expect(staffScreenRoles($mine))->toBe(['principal', 'school_admin']);
 
     // My own admin role unticked: the form warns and waits; nothing is saved yet.
-    $form = Livewire::test(StaffForm::class, ['staff' => $mine])->set('roles', ['principal'])->call('save')
+    $form = Livewire::test(StaffForm::class, ['staff' => $mine])->set('roles', [$principalRole])->call('save')
         ->assertSee(__('people.staff.own_role_warning'))
         ->assertSee(__('people.staff.own_role_confirm'));
     $form->assertNoRedirect();
@@ -417,9 +430,10 @@ it('still refuses the last admin removing their own admin role after confirming,
     $admin = ActsInSchool::userWithRole($a, Role::SchoolAdmin, 'sole@example.com');
     $principal = ActsInSchool::userWithRole($a, Role::Principal);
     $mine = ActsInSchool::staffOf($a, 'sole@example.com');
+    $facilitatorRole = staffScreenRoleId($a, Role::Facilitator);
     ActsInSchool::signedIn($a, $admin);
 
-    $form = Livewire::test(StaffForm::class, ['staff' => $mine])->set('roles', ['facilitator'])->call('save')
+    $form = Livewire::test(StaffForm::class, ['staff' => $mine])->set('roles', [$facilitatorRole])->call('save')
         ->assertSee(__('people.staff.own_role_warning'))
         ->call('confirmSave');
     $form->assertHasErrors(['roles']);
@@ -428,8 +442,177 @@ it('still refuses the last admin removing their own admin role after confirming,
         ->and(staffScreenRoles($mine))->toBe(['school_admin']);
 
     // The confirm call is a save: it needs the permission like save() does.
-    $mounted = Livewire::test(StaffForm::class, ['staff' => $mine])->set('roles', ['facilitator']);
+    $mounted = Livewire::test(StaffForm::class, ['staff' => $mine])->set('roles', [$facilitatorRole]);
     ActsInSchool::signedIn($a, $principal);
     $mounted->call('confirmSave')->assertForbidden();
     expect(staffScreenRoles($mine))->toBe(['school_admin']);
+});
+
+// --- School roles (Task 9): the form and the list use the school's own roles ------------------------------------
+
+/**
+ * A custom role in $school named $name, granted $permissions.
+ *
+ * @param  list<string>  $permissions
+ */
+function staffScreenCustomRole(School $school, string $name, array $permissions = ['people.student.view']): SchoolRole
+{
+    return inSchool($school, function () use ($name, $permissions): SchoolRole {
+        $role = SchoolRole::factory()->create(['name' => $name]);
+        foreach ($permissions as $permission) {
+            SchoolRolePermission::factory()->create(['role_id' => $role->id, 'permission' => $permission, 'granted' => true]);
+        }
+
+        return $role;
+    });
+}
+
+/** Renames $school's built-in $role. */
+function staffScreenRename(School $school, Role $role, string $name): void
+{
+    inSchool($school, fn () => app(SchoolRoles::class)->builtIn($role)->update(['name' => $name]));
+}
+
+/** @return list<string> the ids of the roles $staff holds, sorted */
+function staffScreenRoleIds(School $school, Staff $staff): array
+{
+    $ids = inSchool($school, fn (): array => array_values(StaffRole::query()->where('staff_id', $staff->id)->get()->map(fn (StaffRole $row): string => $row->role_id)->all()));
+    sort($ids);
+
+    return $ids;
+}
+
+it('offers the school\'s roles, built-in and custom, on the staff form, by their current names', function (): void {
+    [$a, $b] = twoSchools();
+    staffScreenRename($a, Role::Facilitator, 'Class guide');
+    $editor = staffScreenCustomRole($a, 'Website editor');
+    $bursar = staffScreenCustomRole($a, 'Bursar');
+    // Another school's role is never offered.
+    staffScreenCustomRole($b, 'Other school role');
+    ActsInSchool::setupAdmin($a);
+
+    $form = Livewire::test(StaffForm::class)
+        ->assertSee('Class guide')
+        ->assertSee('Website editor')
+        ->assertDontSee('Other school role');
+
+    // Built-in roles in their usual order, then the school's own by name; each by id, labelled by its name now.
+    expect($form->viewData('roleOptions'))->toBe([
+        staffScreenRoleId($a, Role::SchoolAdmin) => __('role.school_admin'),
+        staffScreenRoleId($a, Role::Principal) => __('role.principal'),
+        staffScreenRoleId($a, Role::Accountant) => __('role.accountant'),
+        staffScreenRoleId($a, Role::Facilitator) => 'Class guide',
+        staffScreenRoleId($a, Role::Librarian) => __('role.librarian'),
+        $bursar->id => 'Bursar',
+        $editor->id => 'Website editor',
+    ]);
+});
+
+it('saves a custom role on a staff member from the form', function (): void {
+    [$a] = twoSchools();
+    $editor = staffScreenCustomRole($a, 'Website editor');
+    ActsInSchool::userWithRole($a, Role::Facilitator, 'karma@example.com');
+    $staff = ActsInSchool::staffOf($a, 'karma@example.com');
+    $facilitator = staffScreenRoleId($a, Role::Facilitator);
+    ActsInSchool::setupAdmin($a);
+
+    $form = Livewire::test(StaffForm::class, ['staff' => $staff])
+        ->assertSet('roles', [$facilitator])
+        ->set('roles', [$facilitator, $editor->id])
+        ->call('save');
+    $form->assertHasNoErrors();
+    $form->assertRedirect(route('people.staff', ['school' => $a]));
+
+    $both = [$facilitator, $editor->id];
+    sort($both);
+    expect(staffScreenRoleIds($a, $staff))->toBe($both);
+
+    // Opened again, the form holds the custom role; saving another change keeps it (the form sends ids, not keys).
+    $again = Livewire::test(StaffForm::class, ['staff' => $staff]);
+    expect($again->get('roles'))->toEqualCanonicalizing($both);
+    $again->set('name', 'Karma Choden')->call('save')->assertHasNoErrors();
+    expect(staffScreenRoleIds($a, $staff))->toBe($both)
+        ->and($staff->fresh()?->name)->toBe('Karma Choden');
+
+    // A custom role alone is enough.
+    Livewire::test(StaffForm::class, ['staff' => $staff])->set('roles', [$editor->id])->call('save')->assertHasNoErrors();
+    expect(staffScreenRoleIds($a, $staff))->toBe([$editor->id]);
+});
+
+it('shows renamed and custom role names in the staff list and filters by a custom role', function (): void {
+    [$a] = twoSchools();
+    staffScreenRename($a, Role::Librarian, 'Library keeper');
+    $editor = staffScreenCustomRole($a, 'Website editor');
+    ActsInSchool::setupAdmin($a);
+    $both = Staff::factory()->create(['name' => 'Both Roles']);
+    // Given custom first: the list still shows the built-in role first, in the form's order.
+    StaffRole::factory()->forRole($editor)->create(['staff_id' => $both->id]);
+    StaffRole::factory()->create(['staff_id' => $both->id, 'role' => Role::Facilitator]);
+    $keeper = Staff::factory()->create(['name' => 'Keeper Only']);
+    StaffRole::factory()->create(['staff_id' => $keeper->id, 'role' => Role::Librarian]);
+
+    $names = function (Testable $component): array {
+        $table = $component->viewData('table');
+
+        return $table instanceof TableView ? array_map(fn ($row): string => $row instanceof Staff ? $row->name : '', $table->rows) : [];
+    };
+
+    $index = Livewire::test(StaffIndex::class)
+        ->assertSee(__('role.facilitator').', Website editor')
+        ->assertSee('Library keeper')
+        ->assertDontSee(__('role.librarian'));
+
+    // The filter offers the school's roles by name, and narrows the list to holders of the custom role.
+    $table = $index->viewData('table');
+    $filter = $table instanceof TableView ? collect($table->filters)->firstWhere('key', 'role') : null;
+    expect($filter?->labels())->toBe(inSchool($a, fn (): array => app(SchoolRoles::class)->all()->pluck('name', 'id')->all()))
+        ->and($filter?->labels()[$editor->id] ?? null)->toBe('Website editor');
+
+    $index->set('filterValues', ['role' => $editor->id]);
+    expect($names($index))->toBe(['Both Roles']);
+    $index->set('filterValues', ['role' => staffScreenRoleId($a, Role::Librarian)]);
+    expect($names($index))->toBe(['Keeper Only']);
+    // A built-in key is no longer a value of the filter: ignored, everyone listed.
+    $index->set('filterValues', ['role' => 'librarian']);
+    expect($names($index))->toContain('Both Roles', 'Keeper Only');
+});
+
+it('still asks before the signed-in admin takes the school admin role off themselves', function (): void {
+    [$a] = twoSchools();
+    $editor = staffScreenCustomRole($a, 'Website editor');
+    $admin = ActsInSchool::userWithRole($a, Role::SchoolAdmin, 'me.admin@example.com');
+    ActsInSchool::userWithRole($a, Role::SchoolAdmin, 'other.admin@example.com');
+    $mine = ActsInSchool::staffOf($a, 'me.admin@example.com');
+    $adminRole = staffScreenRoleId($a, Role::SchoolAdmin);
+    ActsInSchool::signedIn($a, $admin);
+
+    // Keeping the admin role and adding a custom one: saved at once.
+    Livewire::test(StaffForm::class, ['staff' => $mine])->set('roles', [$adminRole, $editor->id])->call('save')
+        ->assertDontSee(__('people.staff.own_role_warning'))
+        ->assertRedirect(route('people.staff', ['school' => $a]));
+
+    // Keeping only the custom role: asks first, saves nothing yet.
+    $form = Livewire::test(StaffForm::class, ['staff' => $mine])->set('roles', [$editor->id])->call('save')
+        ->assertSee(__('people.staff.own_role_warning'));
+    $form->assertNoRedirect();
+    $kept = [$adminRole, $editor->id];
+    sort($kept);
+    expect(staffScreenRoleIds($a, $mine))->toBe($kept);
+
+    $form->call('confirmSave');
+    $form->assertHasNoErrors();
+    $form->assertRedirect(route('schools'));
+    expect(staffScreenRoleIds($a, $mine))->toBe([$editor->id]);
+});
+
+it('lets a person holding only a custom role sign in and open a screen their ticks allow, and refuses the rest', function (): void {
+    [$a] = twoSchools();
+    $editor = staffScreenCustomRole($a, 'Website editor', ['people.student.view']);
+    inSchool($a, fn () => StaffRole::factory()->forRole($editor)->create(['staff_id' => Staff::factory()->create(['email' => 'editor@example.com'])->id]));
+    $user = app(IdentityBinder::class)->onVerified(identifierOf('editor@example.com'));
+
+    // Through the real web middleware.
+    http()->actingAs($user, 'web')->get("/s/{$a->slug}/students")->assertOk();
+    http()->actingAs($user, 'web')->get("/s/{$a->slug}/staff")->assertForbidden();
+    http()->actingAs($user, 'web')->get("/s/{$a->slug}/staff/create")->assertForbidden();
 });
