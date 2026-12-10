@@ -1,0 +1,76 @@
+<?php
+
+declare(strict_types=1);
+
+use Illuminate\Http\Request;
+use Illuminate\Routing\CompiledRouteCollection;
+use Illuminate\Routing\RouteCollection;
+use Illuminate\Support\Facades\Route;
+use Symfony\Component\HttpKernel\Exception\HttpException;
+
+/*
+ * The public website's host pattern under compiled routes (W2 review, Critical 1). `php artisan route:cache` and
+ * `optimize` compile the routes into Symfony's CompiledUrlMatcher, which matches the host and the path as one string
+ * ("{host}.{path}"), not the host alone as the uncached router does. A staff host must still reach the staff app,
+ * /site/{slug} the site, and a school domain only the site, in both forms. The routes are compiled in memory (as
+ * route:cache does) and never written to bootstrap/cache.
+ */
+
+/** The route each URL reaches, by name (or METHOD uri), or the refusal's status. */
+function reachedBy(RouteCollection|CompiledRouteCollection $routes, string $url): string
+{
+    try {
+        $route = $routes->match(Request::create($url));
+    } catch (HttpException $e) {
+        return (string) $e->getStatusCode();
+    }
+
+    // Compiling names every unnamed route `generated::...` (as route:cache does); those are told by their uri.
+    $name = $route->getName();
+
+    return $name === null || str_starts_with($name, 'generated::') ? $route->uri() : $name;
+}
+
+it('sends staff hosts to the staff app and school domains to their site, with the routes compiled as route:cache does', function (): void {
+    $uncached = Route::getRoutes();
+    if (! $uncached instanceof RouteCollection) {
+        throw new LogicException('The tests run on uncached routes.');
+    }
+    $compiled = $uncached->compile();
+    if (! is_array($compiled['compiled']) || ! is_array($compiled['attributes'])) {
+        throw new LogicException('The routes did not compile.');
+    }
+    $cached = (new CompiledRouteCollection($compiled['compiled'], $compiled['attributes']))->setRouter(app('router'))->setContainer(app());
+
+    // phpunit.xml lists staff.example.test and office.example.test in STAFF_HOSTS; IP literals are staff hosts.
+    $staffHosts = ['localhost', '127.0.0.1', 'staff.example.test', 'office.example.test', '192.168.1.20', '10.0.0.1', '[::1]'];
+    $expected = [];
+    foreach ($staffHosts as $host) {
+        $expected["http://{$host}/"] = '/';
+        $expected["http://{$host}/login"] = 'login';
+        $expected["http://{$host}/schools"] = 'schools';
+        $expected["http://{$host}/s/some-school"] = 'school.home';
+        $expected["http://{$host}/site/some-school"] = 'site.slug.home';
+        $expected["http://{$host}/site/some-school/news"] = 'site.slug.missing';
+    }
+    // School domains, lookalikes of staff hosts included, reach only the site.
+    foreach (['hillview.test', 'www.hillview.test', 'localhost.evil.test', 'staff.example.test.evil.test', '192.168.1.20.example.test'] as $host) {
+        $expected["http://{$host}/"] = 'site.host.home';
+        $expected["http://{$host}/login"] = 'site.host.missing';
+        $expected["http://{$host}/s/some-school"] = 'site.host.missing';
+        $expected["http://{$host}/site/some-school"] = 'site.host.missing';
+    }
+
+    foreach (['uncached' => $uncached, 'cached' => $cached] as $form => $routes) {
+        $reached = [];
+        foreach (array_keys($expected) as $url) {
+            $reached[$url] = reachedBy($routes, $url);
+        }
+
+        expect($reached)->toBe($expected, "with {$form} routes");
+    }
+
+    // Nothing was written: the cached form exists in memory only.
+    expect(app()->routesAreCached())->toBeFalse()
+        ->and(is_file(app()->getCachedRoutesPath()))->toBeFalse();
+});

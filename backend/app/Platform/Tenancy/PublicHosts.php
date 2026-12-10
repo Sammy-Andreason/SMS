@@ -22,6 +22,9 @@ final class PublicHosts
     /** The `www.` a visitor may type before a school's domain; the stored domain never has it. */
     private const string WWW = 'www.';
 
+    /** Where a host ends: the string's end (the host alone), or `./` (the compiled matcher's `{host}.{path}`). */
+    private const string HOST_END = '(?:$|\./)';
+
     /** @return list<string> the staff hosts, lowercase */
     public static function staffHosts(): array
     {
@@ -33,12 +36,18 @@ final class PublicHosts
     /**
      * The route requirement for `{websiteHost}`: any host but a listed staff host, an IPv4 literal (four dotted
      * numbers) or a bracketed IPv6 one. Without anchors (the router adds them) and case-insensitive there, as here.
+     *
+     * It must hold in both forms the router matches it in. Uncached, the host alone is matched, so a host ends at
+     * the string's end. Cached (`route:cache`, `optimize`), Symfony's CompiledUrlMatcher matches the host and the path
+     * as one string, `{host}.{path}`, so a host ends at a `.` followed by the path's `/`. Each exclusion therefore ends
+     * at either (HOST_END), and the host itself never reaches past a `/` (a host has none), so it never spills into
+     * the path. CompiledPublicRoutesTest pins both forms.
      */
     public static function pattern(): string
     {
         $listed = implode('|', array_map(fn (string $host): string => preg_quote($host, '{'), self::staffHosts()));
 
-        return '(?!(?:'.$listed.')$)(?![0-9]{1,3}(?:\.[0-9]{1,3}){3}$)(?!\[).+';
+        return '(?!(?:'.$listed.')'.self::HOST_END.')(?![0-9]{1,3}(?:\.[0-9]{1,3}){3}'.self::HOST_END.')(?!\[)[^/]+';
     }
 
     public static function isStaffHost(string $host): bool
