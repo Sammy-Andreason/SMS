@@ -20,7 +20,8 @@ use Illuminate\Auth\Access\AuthorizationException;
  * own forms (Concerns\CreatesFromBankLine) and, through the Platform's BankLineMatch, Fees' Record payment and
  * Payables' Pay bills. The document's entry on the line's bank is matched by hand (MatchByHand, which checks
  * banking.reconcile itself) for the smaller of what is left of each, saying how much of the line is still to match when
- * that is less than the line; a refusal leaves the document recorded and says why it was not matched. A double submit
+ * that is less than the line, or how much of the document is not matched yet when it is more (review minor 2); a
+ * document with no entry on the line's bank, on its side, is not matched (`banking.reconcile.not_on_line_bank`); a refusal leaves the document recorded and says why it was not matched. A double submit
  * whose match already stands counts as matched; a proposal standing on the pair is said to wait for confirming (F3b
  * review M3). Either way the Reconcile screen of the line's bank opens next.
  */
@@ -41,12 +42,14 @@ final readonly class MatchFromForm implements BankLineMatch
     {
         try {
             $entry = $this->lines->newEntry($line, $sourceType, $sourceId, $entryDate)
-                ?? throw new FieldError('entries', 'banking.match.not_matchable');
+                ?? throw new FieldError('entries', 'banking.reconcile.not_on_line_bank');
             $left = $entry['lineLeft']->minusAllowingNegative($entry['share']);
+            $entryLeft = $entry['entryLeft']->minusAllowingNegative($entry['share']);
             $status = match (true) {
                 $entry['standing'] === MatchStatus::Proposed => __('banking.reconcile.created_proposed', ['amount' => $amount->format()]),
                 $entry['standing'] === MatchStatus::Confirmed => __('banking.reconcile.created_matched', ['amount' => $amount->format()]),
                 $left->isPositive() => __('banking.reconcile.created_matched_part', ['amount' => $amount->format(), 'left' => $left->format()]),
+                $entryLeft->isPositive() => __('banking.reconcile.created_matched_entry_part', ['amount' => $amount->format(), 'matched' => $entry['share']->format(), 'left' => $entryLeft->format()]),
                 default => __('banking.reconcile.created_matched', ['amount' => $amount->format()]),
             };
             if ($entry['standing'] === null) {

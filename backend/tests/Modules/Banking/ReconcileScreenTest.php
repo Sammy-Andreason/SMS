@@ -22,6 +22,7 @@ use App\Modules\Fees\Actions\VoidPayment;
 use App\Modules\Fees\Livewire\Payments\Record;
 use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\PaymentMethod;
+use App\Modules\Ledger\Actions\AddBankAccount;
 use App\Modules\Payables\Actions\SwitchPayablesOn;
 use App\Modules\Payables\Livewire\Payments\Pay;
 use App\Platform\Audit\Models\AuditEvent;
@@ -562,6 +563,42 @@ it('folds away voided entries with nothing matched to their pair, and says a sta
     expect(reconcileSection($screen, 'stale'))->toBe([$deposit->id])
         ->and(data_get($screen->viewData('sections'), 'stale.0.matches.0.waiting'))->toBeTrue();
     $screen->assertSee(__('banking.reconcile.waiting_pair'));
+});
+
+it('a fee payment raised above its line is matched for the line and says how much of it is not matched yet (review minor 2)', function (): void {
+    ['school' => $school, 'pema' => $pema] = reconcileSchool();
+    $bank = BankStatements::bank();
+    $deposit = BankMatches::line(3_000, date: '2026-11-13', reference: 'MB 5150');
+
+    Livewire::withQueryParams(['line' => $deposit->id, 'amount' => '3000.00', 'date' => '2026-11-13', 'reference' => 'MB 5150', 'account' => $bank->ledger_account_id])
+        ->test(Record::class)->call('choose', $pema)->set('amount', '3500.00')->call('save')->assertHasNoErrors()
+        ->assertRedirect(route('banking.reconcile', ['school' => $school, 'account' => $bank]));
+
+    expect(BankMatch::query()->sole()->amount->formatPlain())->toBe('3000.00')
+        ->and(session('status'))->toBe(__('banking.reconcile.created_matched_entry_part', ['amount' => 'Nu. 3,500.00', 'matched' => 'Nu. 3,000.00', 'left' => 'Nu. 500.00']));
+});
+
+it('a fee payment or a bill payment from another bank than the line\'s is recorded, not matched, and says why (review minor 2)', function (): void {
+    ['school' => $school, 'pema' => $pema] = reconcileSchool();
+    $bank = BankStatements::bank();
+    $other = app(AddBankAccount::class)->handle('BNB current');
+    $deposit = BankMatches::line(3_000, date: '2026-11-13', reference: 'MB 5150');
+
+    Livewire::withQueryParams(['line' => $deposit->id, 'amount' => '3000.00', 'date' => '2026-11-13', 'reference' => 'MB 5150', 'account' => $bank->ledger_account_id])
+        ->test(Record::class)->call('choose', $pema)->set('depositAccount', $other->id)->call('save')->assertHasNoErrors()
+        ->assertRedirect(route('banking.reconcile', ['school' => $school, 'account' => $bank]));
+    expect(FeePayment::query()->sole()->deposit_account_id)->toBe($other->id)
+        ->and(BankMatch::query()->count())->toBe(0)
+        ->and(session('status'))->toBe(__('banking.reconcile.created_not_matched', ['amount' => 'Nu. 3,000.00', 'reason' => __('banking.reconcile.not_on_line_bank')]));
+
+    $druk = Bills::supplier();
+    $bill = Bills::submitted($druk, 4_500, 'INV-1');
+    $out = BankMatches::line(0, 4_500, '2026-11-14', reference: 'FT 7001');
+    Livewire::withQueryParams(['line' => $out->id, 'amount' => '4500.00', 'date' => '2026-11-14', 'reference' => 'FT 7001', 'account' => $bank->ledger_account_id])
+        ->test(Pay::class)->set('supplier', $druk->id)->set("bills.{$bill->id}.pay", true)->set('account', $other->id)->call('save')->assertHasNoErrors()
+        ->assertRedirect(route('banking.reconcile', ['school' => $school, 'account' => $bank]));
+    expect(BankMatch::query()->count())->toBe(0)
+        ->and(session('status'))->toBe(__('banking.reconcile.created_not_matched', ['amount' => 'Nu. 4,500.00', 'reason' => __('banking.reconcile.not_on_line_bank')]));
 });
 
 it('a form opened from a line whose amount is changed says how much of the line is still to match (F3b review M3)', function (): void {
