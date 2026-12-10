@@ -44,7 +44,7 @@ final class ScreenPermissions
      * row action there may need the route's own permission (ScreenPermissionsTest). Pinned: a permission joins this
      * list only for a screen no viewer should open.
      */
-    public const array SETUP_SCREEN_PERMISSIONS = ['fees.setup.manage', 'fees.concession.approve', 'fees.cancellation.approve', 'fees.refund.approve', 'fees.refund.request', 'fees.concession.manage', 'fees.charge.adjust', 'ledger.control.override', 'payables.supplier.manage', 'payables.bill.manage', 'payables.bill.approve', 'ledger.budget.approve'];
+    public const array SETUP_SCREEN_PERMISSIONS = ['fees.setup.manage', 'fees.concession.approve', 'fees.cancellation.approve', 'fees.refund.approve', 'fees.refund.request', 'fees.concession.manage', 'fees.charge.adjust', 'ledger.control.override', 'payables.supplier.manage', 'payables.bill.manage', 'payables.bill.approve', 'ledger.budget.approve', 'school.roles.manage'];
 
     /**
      * The probeable web school routes that render $component.

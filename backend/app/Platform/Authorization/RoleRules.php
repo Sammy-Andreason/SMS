@@ -48,9 +48,13 @@ final class RoleRules
     /** @var list<array{maker: string, approver: string}> */
     private array $moneyPairs = [];
 
+    /** @var array<string, string> permission key => label translation key, a together set's first key => the set's label */
+    private array $labels;
+
     public function __construct(private readonly ModuleList $modules, PermissionRegistry $registry)
     {
         $this->groups['platform'] = array_keys(PermissionRegistry::PLATFORM_PERMISSIONS);
+        $this->labels = $registry->permissions();
         $adminKeeps = PermissionRegistry::ADMIN_KEEPS;
 
         foreach ($modules->all as $manifest) {
@@ -66,6 +70,7 @@ final class RoleRules
                 }
                 $first = $set['permissions'][0];
                 $this->together[$first] = $set['permissions'];
+                $this->labels[$first] = $set['labelKey'];
                 foreach (array_slice($set['permissions'], 1) as $member) {
                     $this->tiedOff[$member] = true;
                 }
@@ -192,6 +197,15 @@ final class RoleRules
         sort($ticks);
 
         return $ticks;
+    }
+
+    /**
+     * The translation key of $tick's label on the form: a together set's own label for its first key (the one tick
+     * stands for the set), else the permission's label; the key itself for one no manifest declares.
+     */
+    public function labelKey(string $tick): string
+    {
+        return $this->labels[$tick] ?? $tick;
     }
 
     /**

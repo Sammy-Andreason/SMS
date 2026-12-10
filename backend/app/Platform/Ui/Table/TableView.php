@@ -36,6 +36,19 @@ final readonly class TableView
         public ?string $emptyTitle = null,
     ) {}
 
+    /**
+     * The same view showing $rows instead: for a screen that arranges its one page itself (the Roles list, in an order
+     * no column of its table gives).
+     *
+     * @param  list<Model>  $rows
+     */
+    public function withRows(array $rows): self
+    {
+        return new self($this->columns, $rows, $this->nextCursor, $this->previousCursor, $this->filters, $this->searchable, $this->sort,
+            $this->direction, $this->hasActions, $this->actionsFor, $this->confirming, $this->confirmingWarning, $this->maxReason,
+            $this->rowClass, $this->emptyTitle);
+    }
+
     /** The row's extra classes, or null. */
     public function rowClass(Model $row): ?string
     {

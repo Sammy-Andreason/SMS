@@ -19,6 +19,7 @@ final class SettingsPages
         'school' => ['route' => 'platform.settings.school', 'label' => 'settings.tabs.school', 'permission' => PermissionRegistry::SETTINGS_SCHOOL],
         'modules' => ['route' => 'platform.settings.modules', 'label' => 'settings.tabs.modules', 'permission' => PermissionRegistry::SETTINGS_MODULES],
         'money' => ['route' => 'platform.settings.money', 'label' => 'settings.tabs.money', 'permission' => PermissionRegistry::SETTINGS_MONEY],
+        'roles' => ['route' => 'platform.settings.roles', 'label' => 'settings.tabs.roles', 'permission' => PermissionRegistry::ROLES_MANAGE],
     ];
 
     /**

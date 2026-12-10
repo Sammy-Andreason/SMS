@@ -63,6 +63,7 @@ use App\Platform\Identity\Models\User;
 use App\Platform\Owner\Http\EnsurePlatformOwner;
 use App\Platform\Settings\Livewire\Modules;
 use App\Platform\Settings\Livewire\MoneySettings;
+use App\Platform\Settings\Livewire\RoleForm;
 use App\Platform\Settings\Livewire\SchoolProfile;
 use App\Platform\Settings\SchoolModules;
 use App\Platform\Tenancy\Models\School;
@@ -222,6 +223,8 @@ it('refuses every row action of every kit table to a role that may only view the
             'Concessions.end' => 'fees.concession.manage',
             'FeeHeads.archive' => 'fees.setup.manage',
             'FeeHeads.restore' => 'fees.setup.manage',
+            // Settings, Roles (named after its directory); the route is school.roles.manage's too.
+            'Livewire.delete' => 'school.roles.manage',
             // The Needs attention worklist (C11), a kit table a tab; each route is fees.charge.adjust's too.
             'NeedsAttention.accept' => 'fees.charge.adjust',
             'NeedsAttention.apply' => 'fees.charge.adjust',
@@ -333,6 +336,7 @@ it('refuses mount and save on every form screen without its permission', functio
         ClassSubjects::class => 'school.subject.manage',
         SubjectForm::class => 'school.subject.manage',
         MoneySettings::class => 'settings.money.manage',
+        RoleForm::class => 'school.roles.manage',
         SchoolProfile::class => 'settings.school.manage',
     ]);
 });
