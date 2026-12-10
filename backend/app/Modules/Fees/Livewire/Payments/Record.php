@@ -32,6 +32,7 @@ use App\Platform\Ui\BankLines;
 use App\Platform\Ui\Forms\HandlesFieldErrors;
 use App\Platform\Ui\Forms\OffersPostOnToday;
 use App\Platform\Ui\Forms\RequiresPermission;
+use App\Platform\Ui\NextPageDocument;
 use App\Platform\Ui\Table\Column;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\View\View;
@@ -379,18 +380,21 @@ class Record extends Component
         // Rendered and stored after the commit; a failure leaves the payment and queues a retry (the print view
         // shows the receipt from its rows meanwhile).
         app(RenderReceipt::class)->handle($payment);
-        $this->dispatch('receipt-print', url: ReceiptLinks::print($payment));
         $this->dispatch('payment-saved', method: $payment->method->value, account: (string) $payment->deposit_account_id);
 
         session()->put(Receipt::JUST_RECORDED, $payment->id);
 
-        // Opened from a bank line: the payment is matched to it and the Reconcile screen opens, saying so (live test M4).
+        // Opened from a bank line: the payment is matched to it and the Reconcile screen opens, saying so (live test M4),
+        // and the receipt opens from there in a new tab, linked beside the message (live re-test N4).
         $matched = app(BankLines::class)->afterSave($this->lineId, PaymentRecorded::SOURCE_TYPE, $payment->id, $payment->entry_date, $payment->amount);
         if ($matched !== null) {
+            NextPageDocument::flash(ReceiptLinks::print($payment), ReceiptLinks::page($payment), __('fees.payments.record.open_receipt', ['receipt' => $payment->receipt_no]));
             $this->finishSave($matched->status, $matched->route, $matched->parameters);
 
             return;
         }
+
+        $this->dispatch('receipt-print', url: ReceiptLinks::print($payment));
 
         // The bank line's values were for this payment only.
         $this->reset('lineAmount', 'lineDate', 'lineReference', 'lineAccount', 'lineId', 'lineBank');

@@ -2997,6 +2997,7 @@
     "payables.pay.title": "Pay bills",
     "payables.pay.save": "Save and print",
     "payables.pay.saved": "Payment :voucher saved.",
+    "payables.pay.open_voucher": "Open voucher :voucher",
     "payables.pay.choose_supplier": "Choose the supplier to pay.",
     "payables.pay.date_invalid": "Enter the day paid as a date.",
     "payables.pay.bank": "Their bank: :bank",

@@ -16,6 +16,8 @@ use App\Modules\Payables\Posting\BillPaymentRecorded;
 use App\Modules\Payables\Queries\BillReads;
 use App\Modules\Payables\Queries\SupplierOptions;
 use App\Modules\Payables\Support\PaymentAccounts;
+use App\Platform\Files\FileStore;
+use App\Platform\Files\Models\StoredFile;
 use App\Platform\Http\FieldError;
 use App\Platform\Http\FieldInput;
 use App\Platform\Money\InvalidAmount;
@@ -26,6 +28,7 @@ use App\Platform\Ui\BankLines;
 use App\Platform\Ui\Forms\HandlesFieldErrors;
 use App\Platform\Ui\Forms\OffersPostOnToday;
 use App\Platform\Ui\Forms\RequiresPermission;
+use App\Platform\Ui\NextPageDocument;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\View\View;
 use Illuminate\Support\Str;
@@ -276,6 +279,14 @@ class Pay extends Component
         // Opened from a bank line: the payment is matched to it and the Reconcile screen opens, saying so (live test M4).
         $matched = app(BankLines::class)->afterSave($this->lineId, BillPaymentRecorded::SOURCE_TYPE, $payment->id, $payment->entry_date, $payment->amount);
         if ($matched !== null) {
+            // The voucher opens from the Reconcile screen in a new tab, linked beside the message (live re-test N4); one
+            // not stored yet (PayBills queued its retry) is opened from the payment's page, which the link goes to.
+            $voucher = $payment->refresh()->voucher_file_id === null ? null : StoredFile::query()->find($payment->voucher_file_id);
+            NextPageDocument::flash(
+                $voucher === null ? null : app(FileStore::class)->temporaryUrl($voucher, inline: true),
+                route('payables.payments.show', ['school' => app(CurrentSchool::class)->require(), 'payment' => $payment->id]),
+                __('payables.pay.open_voucher', ['voucher' => $payment->voucher_no]),
+            );
             $this->finishSave($matched->status, $matched->route, $matched->parameters);
 
             return;

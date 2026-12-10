@@ -34,6 +34,7 @@ use App\Platform\Identity\Models\User;
 use App\Platform\Money\Money;
 use App\Platform\Settings\Actions\SwitchModule;
 use App\Platform\Tenancy\Models\School;
+use App\Platform\Ui\NextPageDocument;
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Carbon;
@@ -636,6 +637,38 @@ it('a link with no line it may still match leaves the bank free, as the form ope
     Livewire::withQueryParams(['amount' => '3000.00', 'account' => $bank->ledger_account_id])->test(Record::class)
         ->assertSet('lineBank', null)->assertSet('depositAccount', $bank->ledger_account_id)->set('depositAccount', $other->id)
         ->assertSet('depositAccount', $other->id)->assertDontSee(__('fees.payments.record.line_bank_hint'));
+});
+
+it('Save and print from a statement line opens the voucher or the receipt on the Reconcile screen that follows, with a link to it (live re-test N4)', function (): void {
+    ['school' => $school, 'accountant' => $accountant, 'pema' => $pema] = reconcileSchool();
+    $bank = BankStatements::bank();
+
+    $druk = Bills::supplier();
+    $bill = Bills::submitted($druk, 4_500, 'INV-1');
+    $out = BankMatches::line(0, 4_500, '2026-11-14', reference: 'FT 7001');
+    $pay = Livewire::withQueryParams(['line' => $out->id, 'amount' => '4500.00', 'date' => '2026-11-14', 'reference' => 'FT 7001', 'account' => $bank->ledger_account_id])
+        ->test(Pay::class)->set('supplier', $druk->id)->set("bills.{$bill->id}.pay", true)->call('save');
+    $pay->assertRedirect(route('banking.reconcile', ['school' => $school, 'account' => $bank]));
+    $payment = BillPayment::query()->sole();
+    $document = NextPageDocument::current();
+    $open = $document['open'] ?? '';
+    expect($open)->toContain('/files/')->toContain('inline=1')
+        ->and($document['link'] ?? null)->toBe(route('payables.payments.show', ['school' => $school, 'payment' => $payment]))
+        ->and($document['label'] ?? null)->toBe(__('payables.pay.open_voucher', ['voucher' => $payment->voucher_no]));
+    http()->actingAs($accountant)->get(route('banking.reconcile', ['school' => $school, 'account' => $bank]))->assertOk()
+        ->assertSee(e($open), false)
+        ->assertSee(__('payables.pay.open_voucher', ['voucher' => $payment->voucher_no]));
+    ActsInSchool::signedIn($school, $accountant);
+
+    $deposit = BankMatches::line(3_000, date: '2026-11-13', reference: 'MB 5150');
+    Livewire::withQueryParams(['line' => $deposit->id, 'amount' => '3000.00', 'date' => '2026-11-13', 'reference' => 'MB 5150', 'account' => $bank->ledger_account_id])
+        ->test(Record::class)->call('choose', $pema)->call('save')->assertRedirect(route('banking.reconcile', ['school' => $school, 'account' => $bank]));
+    $receipt = FeePayment::query()->sole();
+    expect(session(NextPageDocument::KEY))->toBe([
+        'open' => route('fees.payments.print', ['school' => $school, 'payment' => $receipt->id]),
+        'link' => route('fees.payments.receipt', ['school' => $school, 'payment' => $receipt->id]),
+        'label' => __('fees.payments.record.open_receipt', ['receipt' => $receipt->receipt_no]),
+    ]);
 });
 
 it('a payment from a line that ended on another bank says where it is, not to match it here by hand (live re-test N1)', function (): void {
