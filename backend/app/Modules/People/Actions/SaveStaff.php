@@ -9,11 +9,13 @@ use App\Modules\People\Models\StaffRole;
 use App\Platform\Authorization\Models\SchoolRole;
 use App\Platform\Authorization\Role;
 use App\Platform\Authorization\SchoolRoles;
+use App\Platform\Database\Violation;
 use App\Platform\Http\FieldError;
 use App\Platform\Http\FieldInput;
 use App\Platform\Identity\IdentityBinder;
 use App\Platform\Identity\SubjectKind;
 use App\Platform\Tenancy\CurrentSchool;
+use Illuminate\Database\QueryException;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -30,7 +32,8 @@ use Illuminate\Support\Str;
  *  - joined_on: Y-m-d or blank;
  *  - roles: list of the school's roles, each given as its school_roles id, a built-in Role or its key; synced
  *    exactly. A role of another school is not found and refused as invalid. Removing the built-in school admin
- *    role from the school's last active admin is refused (LastSchoolAdmin).
+ *    role from the school's last active admin is refused (LastSchoolAdmin). A role deleted by a request that
+ *    commits first is refused as invalid too (the foreign key, caught).
  * Nobody changes a record stronger than they are (WithinOwnRoles): giving or taking a role beyond the actor's own,
  * or changing the email or phone of someone who holds or is given one, is refused.
  * Every refusal is a FieldError naming the field, thrown before anything is written.
@@ -63,6 +66,14 @@ final readonly class SaveStaff
             // rolled back; answer as the check would have.
             if (str_contains($e->getMessage(), 'staff_no')) {
                 throw new FieldError('staff_no', 'people.staff.staff_no_taken');
+            }
+
+            throw $e;
+        } catch (QueryException $e) {
+            // A role given here was deleted by another request that committed first (DeleteSchoolRole): the
+            // staff_roles insert waited on the role's row, then found it gone. Answer as an unknown role.
+            if (Violation::is($e, 'staff_roles_school_id_role_id_foreign')) {
+                throw new FieldError('roles', 'people.staff.role_invalid');
             }
 
             throw $e;

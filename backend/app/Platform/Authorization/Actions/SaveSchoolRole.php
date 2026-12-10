@@ -1,0 +1,147 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Platform\Authorization\Actions;
+
+use App\Platform\Audit\AuditWriter;
+use App\Platform\Authorization\AccessContext;
+use App\Platform\Authorization\Models\SchoolRole;
+use App\Platform\Authorization\Models\SchoolRolePermission;
+use App\Platform\Authorization\PermissionRegistry;
+use App\Platform\Authorization\RoleRules;
+use App\Platform\Database\Violation;
+use App\Platform\Http\FieldError;
+use App\Platform\Http\FieldInput;
+use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * Creates a school role (custom: built_in null) or saves one, built-in or custom, with what it may do. Needs
+ * school.roles.manage. Keys of $data:
+ *  - name: required, trimmed, at most 60 characters, unique in the school whatever its case;
+ *  - description: optional, trimmed, at most 200 characters; blank means none;
+ *  - permissions: the ticks, a list of keys RoleRules::offered() offers on the role. Anything else (a key not offered,
+ *    so school.roles.manage on any role but the built-in school admin, a derived key, a parent's, an unknown one, or
+ *    no list at all) is refused before anything is written.
+ * Stored: RoleRules::normalise() of the ticks, so the school admin keeps its locked ticks whatever is sent. A newly
+ * granted key gets a row (or its false row set true); a key no longer granted has its row set false, never deleted,
+ * so the sync keeps the school's decision. Every row write is audited by the model, the role's name and description
+ * too, and the change as a whole once, as `platform.school_role.permissions_changed`.
+ *
+ * An existing role's row is locked first, so two saves of one role run one after the other and each reads the rows
+ * the other left.
+ */
+final readonly class SaveSchoolRole
+{
+    public const string AUDIT_ACTION = 'platform.school_role.permissions_changed';
+
+    public const int NAME_MAX = 60;
+
+    public const int DESCRIPTION_MAX = 200;
+
+    public function __construct(private RoleRules $rules, private AuditWriter $audit) {}
+
+    /**
+     * @param  array<string, mixed>  $data
+     */
+    public function handle(array $data, ?SchoolRole $role = null): SchoolRole
+    {
+        AccessContext::require(PermissionRegistry::ROLES_MANAGE);
+
+        $role ??= new SchoolRole;
+        $name = FieldInput::requiredText($data['name'] ?? null, new FieldError('name', 'settings.roles.name_required'), self::NAME_MAX);
+        $description = FieldInput::text($data['description'] ?? null, new FieldError('description', 'settings.roles.description_invalid'), self::DESCRIPTION_MAX);
+        $ticks = $this->ticks($role, $data['permissions'] ?? null);
+
+        try {
+            return DB::transaction(fn (): SchoolRole => $this->save($role, $name, $description, $ticks));
+        } catch (UniqueConstraintViolationException $e) {
+            // Two saves checked the name at the same moment and the other one won. The transaction has rolled back;
+            // answer as the check would have.
+            if (Violation::is($e, 'school_roles_name_unique')) {
+                throw new FieldError('name', 'settings.roles.name_taken');
+            }
+
+            throw $e;
+        }
+    }
+
+    /**
+     * @param  list<string>  $ticks
+     */
+    private function save(SchoolRole $role, string $name, ?string $description, array $ticks): SchoolRole
+    {
+        $stored = $role->exists
+            ? SchoolRole::query()->whereKey($role->getKey())->lockForUpdate()->first() ?? throw new FieldError('role', 'settings.roles.gone')
+            : $role;
+
+        $taken = SchoolRole::query()
+            ->whereRaw('lower(name) = lower(?)', [$name])
+            ->when($stored->exists, fn ($query) => $query->whereKeyNot($stored->getKey()))
+            ->exists();
+        if ($taken) {
+            throw new FieldError('name', 'settings.roles.name_taken');
+        }
+
+        $stored->fill(['name' => $name, 'description' => $description])->save();
+
+        // Read after the lock: the rows another save of this role left, not what the caller loaded.
+        /** @var array<string, SchoolRolePermission> $rows */
+        $rows = $stored->permissions()->get()->keyBy('permission')->all();
+        $held = array_keys(array_filter($rows, fn (SchoolRolePermission $row): bool => $row->granted));
+        $granted = $this->rules->normalise($stored, $ticks);
+
+        $added = array_values(array_diff($granted, $held));
+        $removed = array_values(array_diff($held, $granted));
+        sort($removed);
+
+        foreach ($added as $permission) {
+            if (isset($rows[$permission])) {
+                $rows[$permission]->update(['granted' => true]);
+            } else {
+                $stored->permissions()->create(['permission' => $permission, 'granted' => true]);
+            }
+        }
+
+        foreach ($removed as $permission) {
+            $rows[$permission]->update(['granted' => false]);
+        }
+
+        if ($added !== [] || $removed !== []) {
+            $this->audit->record(self::AUDIT_ACTION, $stored, after: ['added' => $added, 'removed' => $removed]);
+        }
+
+        if ($stored !== $role) {
+            $role->setRawAttributes($stored->getAttributes(), sync: true);
+        }
+
+        return $role;
+    }
+
+    /**
+     * The ticks sent: a list of keys, each offered on $role.
+     *
+     * @return list<string>
+     */
+    private function ticks(SchoolRole $role, mixed $value): array
+    {
+        $invalid = new FieldError('permissions', 'settings.roles.permission_invalid');
+
+        if (! is_array($value) || ! array_is_list($value)) {
+            throw $invalid;
+        }
+
+        $offered = array_flip(array_merge(...array_values($this->rules->offered($role))));
+
+        $ticks = [];
+        foreach ($value as $key) {
+            if (! is_string($key) || ! isset($offered[$key])) {
+                throw $invalid;
+            }
+            $ticks[$key] = $key;
+        }
+
+        return array_values($ticks);
+    }
+}

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\People;
 
 use App\Modules\People\Authorization\ParentRoles;
+use App\Modules\People\Authorization\RoleHolders;
 use App\Modules\People\Authorization\StaffNames;
 use App\Modules\People\Authorization\StaffRoles;
 use App\Modules\People\Console\ExpireStudentImportsCommand;
@@ -28,6 +29,7 @@ use App\Modules\People\Support\PlacementsInSections;
 use App\Modules\School\Contracts\ClassFacilitators;
 use App\Modules\School\Contracts\SectionPlacements;
 use App\Platform\Authorization\Contracts\ParentRoleSource;
+use App\Platform\Authorization\Contracts\RoleHolders as RoleHoldersContract;
 use App\Platform\Authorization\Contracts\StaffNames as StaffNamesContract;
 use App\Platform\Authorization\Contracts\StaffRoleSource;
 use App\Platform\Notifications\Contracts\ActiveStudentCount;
@@ -43,6 +45,8 @@ class PeopleServiceProvider extends ServiceProvider
         $this->app->bind(StaffRoleSource::class, StaffRoles::class);
         $this->app->bind(ParentRoleSource::class, ParentRoles::class);
         $this->app->bind(StaffNamesContract::class, StaffNames::class);
+        // The Roles screen counts holders, and a role still held is not deleted.
+        $this->app->bind(RoleHoldersContract::class, RoleHolders::class);
         // School asks before it voids a section; People holds the placements.
         $this->app->bind(SectionPlacements::class, PlacementsInSections::class);
         // School's section form picks a class facilitator from People's staff.
