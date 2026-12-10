@@ -206,14 +206,15 @@ it('marks every cell that is not a figure under it, whatever else the grid holds
     // A figure already in one row: a new row typed in reaches the server as the whole grid, as the browser sends it.
     $form = Livewire::test(BudgetForm::class)->set("cells.{$stationery}.m1", '5000');
     $form->set('cells', [$stationery => ['m1' => '5000'], $fees => ['m3' => 'abc']])
-        ->assertHasErrors(["cells.{$fees}.m3" => __('ui.money.invalid')])
-        ->assertSeeHtml('aria-invalid="true"');
+        ->assertHasErrors(["cells.{$fees}.m3" => __('ui.money.invalid')]);
+    $form->assertSeeHtml('aria-invalid="true"');
     // ... or as the one row, when only that row is new to it.
     $form->set("cells.{$other}", ['m3' => 'x1'])
         ->assertHasErrors(["cells.{$other}.m3" => __('ui.money.invalid'), "cells.{$fees}.m3" => __('ui.money.invalid')]);
     // Put right, each message goes; the figure in the first row never had one.
     $form->set('cells', [$stationery => ['m1' => '5000'], $fees => ['m3' => '100'], $other => ['m3' => 'x1']])
-        ->assertHasNoErrors(["cells.{$fees}.m3", "cells.{$stationery}.m1"])->assertHasErrors(["cells.{$other}.m3"]);
+        ->assertHasNoErrors(["cells.{$fees}.m3", "cells.{$stationery}.m1"]);
+    $form->assertHasErrors(["cells.{$other}.m3"]);
     $form->set("cells.{$other}", ['m3' => '7'])->assertHasNoErrors();
 });
 
