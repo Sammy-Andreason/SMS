@@ -205,7 +205,7 @@ it('refuses app.children.view, a derived key and an unknown key', function (): v
     ActsInSchool::setupAdmin($school);
 
     // A parent's permission, a derived one, a together set's other member, every staff role's, an unknown key.
-    foreach (['app.children.view', 'app.student.self', 'approvals.view', 'fees.reminder.schedule', 'fees.cancellation.approve', 'platform.files.download', 'website.manage'] as $key) {
+    foreach (['app.children.view', 'app.student.self', 'approvals.view', 'fees.reminder.schedule', 'fees.cancellation.approve', 'platform.files.download', 'newsletter.manage'] as $key) {
         expect(refusedWith(fn () => ssrSave(['name' => 'Website editor', 'permissions' => ['people.student.view', $key]])))->toBe('permissions|settings.roles.permission_invalid');
     }
 

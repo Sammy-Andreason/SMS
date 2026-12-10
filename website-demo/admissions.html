@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Admissions — Nazhoen Pelri School</title>
+  <meta name="description" content="How to enrol at Nazhoen Pelri School — admission steps, requirements, FAQ, and an inquiry form.">
+  <link rel="icon" href="assets/logo.jpg">
+  <script>document.documentElement.classList.add('js')</script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@700;800&family=Inter:wght@400;600&display=swap" rel="stylesheet" media="print" onload="this.media='all'"><noscript><link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@700;800&family=Inter:wght@400;600&display=swap" rel="stylesheet"></noscript>
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+
+<header class="site-header">
+  <div class="container header-inner">
+    <a class="brand" href="index.html">
+      <img src="assets/logo.jpg" alt="Nazhoen Pelri School logo">
+      <span>Nazhoen Pelri<br><small>School</small></span>
+    </a>
+    <button class="nav-toggle" aria-expanded="false" aria-controls="site-nav" aria-label="Menu">
+      <span></span><span></span><span></span>
+    </button>
+    <nav class="nav" id="site-nav">
+      <a href="index.html">Home</a>
+      <a href="about.html">About</a>
+      <a href="academics.html">Academics</a>
+      <a href="admissions.html" class="active">Admissions</a>
+      <a href="events.html">Events</a>
+      <a href="news.html">News &amp; Updates</a>
+      <a href="gallery.html">Gallery</a>
+      <a href="contact.html">Contact</a>
+      <a href="admissions.html#inquiry" class="btn btn--solid nav-cta">Enrol Now</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+<section class="page-head">
+  <div class="container">
+    <span class="eyebrow">Admissions</span>
+    <h1>Joining Nazhoen Pelri School</h1>
+    <p class="page-sub">Four simple steps from first hello to first day of school.</p>
+  </div>
+</section>
+
+<section class="section">
+  <div class="container">
+    <div class="steps reveal">
+      <div class="step"><span class="step-num">1</span><strong>Enquire</strong><p>Send the inquiry form below — we respond within two working days.</p></div>
+      <div class="step"><span class="step-num">2</span><strong>Visit</strong><p>Tour the campus with your child and meet our facilitators.</p></div>
+      <div class="step"><span class="step-num">3</span><strong>Apply</strong><p>Complete the application form and submit the required documents.</p></div>
+      <div class="step"><span class="step-num">4</span><strong>Enrol</strong><p>Receive your offer, confirm the place, and join the NPS family.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="section section--tint">
+  <div class="container split">
+    <div>
+      <h2>What you'll need</h2>
+      <ul class="points">
+        <li><b>Birth certificate</b> or CID copy of the child.</li>
+        <li><b>Two passport photos</b> of the child.</li>
+        <li><b>Parent/guardian CID</b> copies.</li>
+        <li><b>Previous school records</b> if transferring.</li>
+        <li><b>Immunisation record</b> from your health centre.</li>
+      </ul>
+      <!-- CONFIRM with school: document list -->
+    </div>
+    <div>
+      <h2>Frequently asked</h2>
+      <div class="faq">
+        <details>
+          <summary>Which grades does NPS offer?</summary>
+          <p>Six grade levels across the primary years. Contact the office to confirm availability in your child's grade for the coming intake.</p>
+        </details>
+        <details>
+          <summary>What are the school fees?</summary>
+          <p>Fee structure is shared during your visit or on request from the school office.</p><!-- CONFIRM with school -->
+        </details>
+        <details>
+          <summary>What are the school hours?</summary>
+          <p>Regular classes run on weekday mornings and afternoons; Academy programs follow after school.</p><!-- CONFIRM with school -->
+        </details>
+        <details>
+          <summary>Are the Academies included?</summary>
+          <p>The after-school Academies (Sports, Performing Arts, Fine Arts &amp; Crafts) are part of NPS life — the office can advise on schedules and any additional costs.</p>
+        </details>
+        <details>
+          <summary>Is there a behaviour policy?</summary>
+          <p>Yes — our behaviour policy is available from the school office and centres on wellbeing, respect, and restorative practice.</p>
+        </details>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="inquiry">
+  <div class="container form-wrap">
+    <div class="section-head">
+      <h2>Admission inquiry</h2>
+      <p>Tell us a little about your child — someone will be in touch.</p>
+    </div>
+    <form class="form" data-demo-form novalidate>
+      <div class="field-row">
+        <label class="field">Parent/guardian name
+          <input type="text" name="parent" required placeholder="Your full name">
+        </label>
+        <label class="field">Email or phone
+          <input type="text" name="contact" required placeholder="How we reach you">
+        </label>
+      </div>
+      <div class="field-row">
+        <label class="field">Child's name
+          <input type="text" name="child" required placeholder="Child's full name">
+        </label>
+        <label class="field">Child's age / grade applying for
+          <input type="text" name="grade" required placeholder="e.g. 6 years — Grade 1">
+        </label>
+      </div>
+      <label class="field">Message
+        <textarea name="message" rows="4" placeholder="Anything you'd like us to know"></textarea>
+      </label>
+      <button class="btn btn--solid" type="submit">Send inquiry</button>
+      <noscript><p class="form-note">This demo form needs JavaScript; on the live site it will submit normally.</p></noscript>
+      <p class="form-success" role="status" hidden>Thank you — your inquiry has been noted. <strong>(Demo mode:</strong> on the live site this will reach the school office.)</p>
+    </form>
+  </div>
+</section>
+</main>
+
+<footer class="site-footer">
+  <div class="container footer-grid">
+    <div class="footer-col footer-col--brand">
+      <a class="brand" href="index.html">
+        <img src="assets/logo.jpg" alt="Nazhoen Pelri School logo">
+        <span>Nazhoen Pelri<br><small>School</small></span>
+      </a>
+      <p>Locally rooted. Globally competent.<br>YDF Campus, Thimphu, Bhutan</p>
+    </div>
+    <div class="footer-col">
+      <p class="footer-col-head">Explore</p>
+      <a href="about.html">About</a>
+      <a href="academics.html">Academics</a>
+      <a href="admissions.html">Admissions</a>
+      <a href="gallery.html">Gallery</a>
+    </div>
+    <div class="footer-col">
+      <p class="footer-col-head">Updates</p>
+      <a href="events.html">Events</a>
+      <a href="news.html">News &amp; Updates</a>
+    </div>
+    <div class="footer-col">
+      <p class="footer-col-head">Contact</p>
+      <a href="mailto:admin@nazhoenpelri.com">admin@nazhoenpelri.com</a>
+      <a href="https://www.facebook.com/nazhoenpelrischool" target="_blank" rel="noopener">Facebook</a>
+      <a href="contact.html">Find us on the map</a>
+    </div>
+  </div>
+  <div class="container footer-bottom">
+    <p>© 2026 Nazhoen Pelri School · Youth Development Fund</p>
+  </div>
+</footer>
+
+<script src="js/main.js"></script>
+</body>
+</html>

@@ -38,12 +38,13 @@ it('maps every role exactly as Stage 1 specifies', function (): void {
         'people.student.import', 'people.student.manage', 'people.student.partnership.view', 'people.student.readmit', 'people.student.view', 'platform.files.download', 'platform.support.manage',
         'school.class.manage', 'school.roles.manage', 'school.section.edit_closed', 'school.structure.view', 'school.subject.manage',
         'school.year.manage', 'school.year.reopen', 'settings.modules.manage', 'settings.money.manage', 'settings.school.manage',
+        'website.manage',
     ];
 
     expect(registry()->map())->toBe([
         'school_admin' => $admin,
         // The approvals inbox: exactly the holders of a queue's permission (InboxTest walks it).
-        'principal' => ['approvals.view', 'banking.report.view', 'banking.transfer.void', 'fees.cancellation.approve', 'fees.concession.approve', 'fees.payment.void', 'fees.refund.approve', 'fees.reminder.schedule', 'fees.report.view', 'fees.status.view', 'fees.writeoff.approve', 'ledger.budget.approve', 'ledger.control.override', 'ledger.journal.view', 'ledger.period.reopen', 'ledger.report.view', 'payables.bill.approve', 'payables.report.view', 'people.staff.view', 'people.student.health.view', 'people.student.partnership.view', 'people.student.view', 'platform.files.download', 'school.structure.view', 'settings.money.manage'],
+        'principal' => ['approvals.view', 'banking.report.view', 'banking.transfer.void', 'fees.cancellation.approve', 'fees.concession.approve', 'fees.payment.void', 'fees.refund.approve', 'fees.reminder.schedule', 'fees.report.view', 'fees.status.view', 'fees.writeoff.approve', 'ledger.budget.approve', 'ledger.control.override', 'ledger.journal.view', 'ledger.period.reopen', 'ledger.report.view', 'payables.bill.approve', 'payables.report.view', 'people.staff.view', 'people.student.health.view', 'people.student.partnership.view', 'people.student.view', 'platform.files.download', 'school.structure.view', 'settings.money.manage', 'website.manage'],
         'accountant' => ['banking.account.manage', 'banking.reconcile', 'banking.report.view', 'banking.statement.import', 'banking.transfer.create', 'fees.charge.adjust', 'fees.concession.manage', 'fees.enrolment.manage', 'fees.payment.record', 'fees.refund.request', 'fees.reminder.manage', 'fees.reminder.schedule', 'fees.report.view', 'fees.setup.manage', 'fees.status.view', 'fees.writeoff.request', 'ledger.budget.manage', 'ledger.journal.post', 'ledger.journal.view', 'ledger.period.close', 'ledger.report.view', 'ledger.setup.manage', 'payables.bill.manage', 'payables.bill.pay', 'payables.pettycash.spend', 'payables.report.view', 'payables.supplier.manage', 'people.student.view', 'platform.files.download', 'school.structure.view'],
         'facilitator' => ['app.sections.view', 'people.student.view', 'platform.files.download', 'school.structure.view'],
         'librarian' => ['platform.files.download', 'school.structure.view'],
@@ -53,7 +54,7 @@ it('maps every role exactly as Stage 1 specifies', function (): void {
         // own (owner decisions O11, O14, O18). Health information and the partnership answers are not support's to
         // see (O21: the school admin and the principal). The settings are the school's own to set (§6.1, ruling R2).
         // Every staff role and support may follow a signed file link (platform.files.download).
-        'support' => array_values(array_diff($admin, ['platform.support.manage', 'people.student.readmit', 'school.year.reopen', 'school.section.edit_closed', 'people.student.health.view', 'people.student.partnership.view', 'settings.modules.manage', 'settings.money.manage', 'settings.school.manage', 'fees.reminder.schedule', 'school.roles.manage'])),
+        'support' => array_values(array_diff($admin, ['platform.support.manage', 'people.student.readmit', 'school.year.reopen', 'school.section.edit_closed', 'people.student.health.view', 'people.student.partnership.view', 'settings.modules.manage', 'settings.money.manage', 'settings.school.manage', 'fees.reminder.schedule', 'school.roles.manage', 'website.manage'])),
     ]);
 
     expect(array_keys(registry()->permissions()))->toEqualCanonicalizing([
@@ -72,6 +73,7 @@ it('maps every role exactly as Stage 1 specifies', function (): void {
         'fees.reminder.manage', 'fees.reminder.schedule', 'fees.report.view',
         'payables.supplier.manage', 'payables.bill.manage', 'payables.bill.approve', 'payables.bill.pay', 'payables.pettycash.spend', 'payables.report.view',
         'banking.account.manage', 'banking.transfer.create', 'banking.transfer.void', 'banking.statement.import', 'banking.reconcile', 'banking.report.view',
+        'website.manage',
     ]);
 });
 

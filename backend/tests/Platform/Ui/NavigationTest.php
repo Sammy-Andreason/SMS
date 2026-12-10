@@ -41,14 +41,14 @@ it('builds navigation only from items the user may see', function (): void {
     // In a school with no module switched on: a switchable module's entries (the principal's Fee approvals) ask it.
     ActsInSchool::as(School::factory()->create());
     // Home, then each module's entries in module order (People's students, staff and promotion, School's setup), then
-    // the fixture's, then the Platform's settings and support access (the school admin's alone: support may not grant
-    // itself).
-    expect(navRoutes([Role::SchoolAdmin]))->toBe(['school.home', 'people.students', 'people.staff', 'people.promotion', 'school.setup.years', 'fixture.things', 'fixture.things.new', 'platform.settings.school', 'platform.support'])
+    // the fixture's, then the Website start page (shown while the website is off: it is how it gets switched on), then
+    // the Platform's settings and support access (the school admin's alone: support may not grant itself).
+    expect(navRoutes([Role::SchoolAdmin]))->toBe(['school.home', 'people.students', 'people.staff', 'people.promotion', 'school.setup.years', 'fixture.things', 'fixture.things.new', 'website.start', 'platform.settings.school', 'platform.support'])
         ->and(navRoutes([Role::Support]))->not->toContain('platform.settings.school')
         ->and(navRoutes([Role::Support]))->not->toContain('platform.support')
         ->and(navRoutes([Role::Facilitator]))->toBe(['school.home', 'people.students', 'school.setup.years', 'fixture.things'])
         // The principal's one settings page is the money settings (settings.money.manage).
-        ->and(navRoutes([Role::Principal]))->toBe(['school.home', 'people.students', 'people.staff', 'school.setup.years', 'fixture.things', 'platform.settings.money'])
+        ->and(navRoutes([Role::Principal]))->toBe(['school.home', 'people.students', 'people.staff', 'school.setup.years', 'fixture.things', 'website.start', 'platform.settings.money'])
         // A parent may sign in to the school but holds none of these permissions.
         ->and(navRoutes([Role::Parent]))->toBe([])
         ->and(navRoutes([]))->toBe([]);

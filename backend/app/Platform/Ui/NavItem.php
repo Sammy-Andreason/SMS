@@ -13,9 +13,10 @@ final readonly class NavItem
 {
     /**
      * The menu's headings, in the order they show (live test M14): Home and approvals; the school's people and set-up;
-     * Fees; Books (the ledger and its reports); Payables; Banking; Settings. A manifest's nav entry names one as `group`.
+     * Fees; Books (the ledger and its reports); Payables; Banking; Website (the school's public site); Settings. A
+     * manifest's nav entry names one as `group`.
      */
-    public const array GROUPS = ['home', 'school', 'fees', 'books', 'payables', 'banking', 'settings'];
+    public const array GROUPS = ['home', 'school', 'fees', 'books', 'payables', 'banking', 'website', 'settings'];
 
     /** @var list<string> the route patterns this entry is current on */
     public array $active;

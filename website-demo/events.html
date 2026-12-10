@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Events — Nazhoen Pelri School</title>
+  <meta name="description" content="Events calendar for Nazhoen Pelri School — school days, celebrations, holidays and parent meetings.">
+  <link rel="icon" href="assets/logo.jpg">
+  <script>document.documentElement.classList.add('js')</script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@700;800&family=Inter:wght@400;600&display=swap" rel="stylesheet" media="print" onload="this.media='all'"><noscript><link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@700;800&family=Inter:wght@400;600&display=swap" rel="stylesheet"></noscript>
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+
+<header class="site-header">
+  <div class="container header-inner">
+    <a class="brand" href="index.html">
+      <img src="assets/logo.jpg" alt="Nazhoen Pelri School logo">
+      <span>Nazhoen Pelri<br><small>School</small></span>
+    </a>
+    <button class="nav-toggle" aria-expanded="false" aria-controls="site-nav" aria-label="Menu">
+      <span></span><span></span><span></span>
+    </button>
+    <nav class="nav" id="site-nav">
+      <a href="index.html">Home</a>
+      <a href="about.html">About</a>
+      <a href="academics.html">Academics</a>
+      <a href="admissions.html">Admissions</a>
+      <a href="events.html" class="active">Events</a>
+      <a href="news.html">News &amp; Updates</a>
+      <a href="gallery.html">Gallery</a>
+      <a href="contact.html">Contact</a>
+      <a href="admissions.html#inquiry" class="btn btn--solid nav-cta">Enrol Now</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+<section class="page-head">
+  <div class="container">
+    <span class="eyebrow">Events</span>
+    <h1>School calendar</h1>
+    <p class="page-sub">Celebrations, school days, holidays and parent meetings. For announcements and vacancies, see <a href="news.html">News &amp; Updates</a>.</p>
+  </div>
+</section>
+
+<section class="section">
+  <div class="container events-page">
+    <div class="calendar" data-calendar hidden>
+      <div class="cal-head">
+        <button type="button" class="cal-nav" data-cal-prev aria-label="Previous month">‹</button>
+        <h2 class="cal-title" aria-live="polite"></h2>
+        <button type="button" class="cal-nav" data-cal-next aria-label="Next month">›</button>
+      </div>
+      <div class="cal-grid"></div>
+      <ul class="cal-legend" aria-label="Event types">
+        <li><i class="dot-school"></i>School event</li>
+        <li><i class="dot-parents"></i>Parents</li>
+        <li><i class="dot-academic"></i>Academic</li>
+        <li><i class="dot-holiday"></i>Holiday</li>
+      </ul>
+    </div>
+    <div>
+      <h2 class="events-list-head">Upcoming events</h2>
+      <ul class="events events--page" id="event-list">
+        <li class="event-row" data-date="2026-11-20" data-type="school"><time class="date-badge" datetime="2026-11-20"><b>20</b>Nov</time><div><strong>Annual Sports Day</strong><small>School grounds · 9:00 am</small></div><span class="chip chip--school">School event</span></li>
+        <li class="event-row" data-date="2026-11-27" data-type="parents"><time class="date-badge" datetime="2026-11-27"><b>27</b>Nov</time><div><strong>Place-Based Learning Showcase</strong><small>Parents &amp; community · 10:00 am</small></div><span class="chip chip--parents">Parents</span></li>
+        <li class="event-row" data-date="2026-12-01" data-type="academic"><time class="date-badge" datetime="2026-12-01"><b>01</b>Dec</time><div><strong>Annual examinations begin</strong><small>All grades</small></div><span class="chip chip--academic">Academic</span></li>
+        <li class="event-row" data-date="2026-12-12" data-type="parents"><time class="date-badge" datetime="2026-12-12"><b>12</b>Dec</time><div><strong>Parent–teacher conferences</strong><small>By appointment</small></div><span class="chip chip--parents">Parents</span></li>
+        <li class="event-row" data-date="2026-12-17" data-type="holiday"><time class="date-badge" datetime="2026-12-17"><b>17</b>Dec</time><div><strong>National Day</strong><small>School closed</small></div><span class="chip chip--holiday">Holiday</span></li>
+        <li class="event-row" data-date="2026-12-18" data-type="school"><time class="date-badge" datetime="2026-12-18"><b>18</b>Dec</time><div><strong>Prize-giving &amp; closing ceremony</strong><small>All families welcome</small></div><span class="chip chip--school">School event</span></li>
+        <li class="event-row" data-date="2026-12-19" data-type="holiday"><time class="date-badge" datetime="2026-12-19"><b>19</b>Dec</time><div><strong>Winter break begins</strong><small>Whole school</small></div><span class="chip chip--holiday">Holiday</span></li>
+        <li class="event-row" data-date="2027-02-15" data-type="parents"><time class="date-badge" datetime="2027-02-15"><b>15</b>Feb</time><div><strong>Orientation for new families</strong><small>2027 intake · 10:00 am</small></div><span class="chip chip--parents">Parents</span></li>
+        <li class="event-row" data-date="2027-02-22" data-type="academic"><time class="date-badge" datetime="2027-02-22"><b>22</b>Feb</time><div><strong>2027 academic year begins</strong><small>Whole school</small></div><span class="chip chip--academic">Academic</span></li>
+      </ul>
+      <p class="form-note">Demo note: dates are placeholders until the school calendar is confirmed.</p>
+    </div>
+  </div>
+</section>
+
+<section class="section section--tint" id="past-events">
+  <div class="container">
+    <div class="section-head"><h2>Past events</h2><p>Moments from recent school events — tap a photo to view it large.</p></div>
+    <div class="past-grid reveal">
+      <article class="past-event" data-date="2026-10-23" data-type="academic">
+        <div class="past-photos">
+          <a class="album-item past-cover" href="assets/img/events/science-fair-2026/01.jpg" aria-label="Science fair — photo 1 of 4"><span class="photo" data-label="event photo" style="background-image:url('assets/img/events/science-fair-2026/01.jpg')"></span></a>
+          <a class="album-item" href="assets/img/events/science-fair-2026/02.jpg" aria-label="Science fair — photo 2 of 4"><span class="photo" data-label="02" style="background-image:url('assets/img/events/science-fair-2026/02.jpg')"></span></a>
+          <a class="album-item" href="assets/img/events/science-fair-2026/03.jpg" aria-label="Science fair — photo 3 of 4"><span class="photo" data-label="03" style="background-image:url('assets/img/events/science-fair-2026/03.jpg')"></span></a>
+          <a class="album-item" href="assets/img/events/science-fair-2026/04.jpg" aria-label="Science fair — photo 4 of 4"><span class="photo" data-label="04" style="background-image:url('assets/img/events/science-fair-2026/04.jpg')"></span></a>
+        </div>
+        <div class="past-body">
+          <p class="past-meta"><time datetime="2026-10-23">23 Oct 2026</time><span class="chip chip--academic">Academic</span></p>
+          <h3>Science fair</h3>
+          <p>Students demonstrated their own experiments and projects to families, facilitators and visitors.</p>
+        </div>
+      </article>
+      <article class="past-event" data-date="2026-09-18" data-type="academic">
+        <div class="past-photos">
+          <a class="album-item past-cover" href="assets/img/events/field-study-week-2026/01.jpg" aria-label="Field study week — photo 1 of 4"><span class="photo" data-label="event photo" style="background-image:url('assets/img/events/field-study-week-2026/01.jpg')"></span></a>
+          <a class="album-item" href="assets/img/events/field-study-week-2026/02.jpg" aria-label="Field study week — photo 2 of 4"><span class="photo" data-label="02" style="background-image:url('assets/img/events/field-study-week-2026/02.jpg')"></span></a>
+          <a class="album-item" href="assets/img/events/field-study-week-2026/03.jpg" aria-label="Field study week — photo 3 of 4"><span class="photo" data-label="03" style="background-image:url('assets/img/events/field-study-week-2026/03.jpg')"></span></a>
+          <a class="album-item" href="assets/img/events/field-study-week-2026/04.jpg" aria-label="Field study week — photo 4 of 4"><span class="photo" data-label="04" style="background-image:url('assets/img/events/field-study-week-2026/04.jpg')"></span></a>
+        </div>
+        <div class="past-body">
+          <p class="past-meta"><time datetime="2026-09-18">18 Sep 2026</time><span class="chip chip--academic">Academic</span></p>
+          <h3>Field study week</h3>
+          <p>Learning outdoors — gardening on campus, forest walks and exploring the streams of our valley.</p>
+        </div>
+      </article>
+      <article class="past-event" data-date="2026-05-28" data-type="school">
+        <div class="past-photos">
+          <a class="album-item past-cover" href="assets/img/events/menstrual-hygiene-day-2026/01.jpg" aria-label="Menstrual Hygiene Day — photo 1 of 1"><span class="photo" data-label="event photo" style="background-image:url('assets/img/events/menstrual-hygiene-day-2026/01.jpg')"></span></a>
+        </div>
+        <div class="past-body">
+          <p class="past-meta"><time datetime="2026-05-28">28 May 2026</time><span class="chip chip--school">School event</span></p>
+          <h3>Menstrual Hygiene Day</h3>
+          <p>Staff marked the day with an awareness drive and distribution of hygiene supplies.</p>
+        </div>
+      </article>
+      <article class="past-event" data-date="2025-11-21" data-type="school">
+        <div class="past-photos">
+          <a class="album-item past-cover" href="assets/img/events/sports-day-2025/01.jpg" aria-label="Annual Sports Day 2025 — photo 1 of 4"><span class="photo" data-label="event photo" style="background-image:url('assets/img/events/sports-day-2025/01.jpg')"></span></a>
+          <a class="album-item" href="assets/img/events/sports-day-2025/02.jpg" aria-label="Annual Sports Day 2025 — photo 2 of 4"><span class="photo" data-label="02" style="background-image:url('assets/img/events/sports-day-2025/02.jpg')"></span></a>
+          <a class="album-item" href="assets/img/events/sports-day-2025/03.jpg" aria-label="Annual Sports Day 2025 — photo 3 of 4"><span class="photo" data-label="03" style="background-image:url('assets/img/events/sports-day-2025/03.jpg')"></span></a>
+          <a class="album-item" href="assets/img/events/sports-day-2025/04.jpg" aria-label="Annual Sports Day 2025 — photo 4 of 4"><span class="photo" data-label="04" style="background-image:url('assets/img/events/sports-day-2025/04.jpg')"></span></a>
+        </div>
+        <div class="past-body">
+          <p class="past-meta"><time datetime="2025-11-21">21 Nov 2025</time><span class="chip chip--school">School event</span></p>
+          <h3>Annual Sports Day 2025</h3>
+          <p>Basketball, team games, a gymnastics display and the much-loved parents' race.</p>
+        </div>
+      </article>
+    </div>
+  </div>
+</section>
+
+<dialog class="lightbox" id="lightbox" aria-label="Photo viewer">
+  <button class="lightbox-close" aria-label="Close">×</button>
+  <img alt="Event photo, full size">
+</dialog>
+</main>
+
+<footer class="site-footer">
+  <div class="container footer-grid">
+    <div class="footer-col footer-col--brand">
+      <a class="brand" href="index.html">
+        <img src="assets/logo.jpg" alt="Nazhoen Pelri School logo">
+        <span>Nazhoen Pelri<br><small>School</small></span>
+      </a>
+      <p>Locally rooted. Globally competent.<br>YDF Campus, Thimphu, Bhutan</p>
+    </div>
+    <div class="footer-col">
+      <p class="footer-col-head">Explore</p>
+      <a href="about.html">About</a>
+      <a href="academics.html">Academics</a>
+      <a href="admissions.html">Admissions</a>
+      <a href="gallery.html">Gallery</a>
+    </div>
+    <div class="footer-col">
+      <p class="footer-col-head">Updates</p>
+      <a href="events.html">Events</a>
+      <a href="news.html">News &amp; Updates</a>
+    </div>
+    <div class="footer-col">
+      <p class="footer-col-head">Contact</p>
+      <a href="mailto:admin@nazhoenpelri.com">admin@nazhoenpelri.com</a>
+      <a href="https://www.facebook.com/nazhoenpelrischool" target="_blank" rel="noopener">Facebook</a>
+      <a href="contact.html">Find us on the map</a>
+    </div>
+  </div>
+  <div class="container footer-bottom">
+    <p>© 2026 Nazhoen Pelri School · Youth Development Fund</p>
+  </div>
+</footer>
+
+<script src="js/main.js"></script>
+</body>
+</html>

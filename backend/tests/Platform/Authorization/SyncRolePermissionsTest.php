@@ -30,11 +30,11 @@ use Tests\Support\RaceConnection;
 use Tests\Support\RaceHolder;
 
 /** A later release's module: one permission, granted to the principal. */
-const SR_WEBSITE_MANIFEST = [
-    'key' => 'website',
+const SR_NEWSLETTER_MANIFEST = [
+    'key' => 'newsletter',
     'tier' => 'feature',
-    'permissions' => ['website.manage' => 'website.manage'],
-    'roleGrants' => ['principal' => ['website.manage']],
+    'permissions' => ['newsletter.manage' => 'newsletter.manage'],
+    'roleGrants' => ['principal' => ['newsletter.manage']],
     'provider' => GoodServiceProvider::class,
 ];
 
@@ -55,10 +55,10 @@ function srBind(array $manifests): void
     }
 }
 
-/** The real modules plus a website module granting website.manage to the principal. */
-function srBindWebsite(): void
+/** The real modules plus a newsletter module granting newsletter.manage to the principal. */
+function srBindNewsletter(): void
 {
-    srBind([...ModuleRegistry::all(), ModuleManifest::fromArray(SR_WEBSITE_MANIFEST)]);
+    srBind([...ModuleRegistry::all(), ModuleManifest::fromArray(SR_NEWSLETTER_MANIFEST)]);
 }
 
 /**
@@ -133,14 +133,14 @@ function srCustom(string $name, array $ticks): SchoolRole
 it('grants a newly declared permission to the built-in roles its manifest names, in every school, inactive ones too', function (): void {
     $active = School::factory()->create();
     $inactive = School::factory()->create(['is_active' => false]);
-    srBindWebsite();
+    srBindNewsletter();
 
     expect(srSync())->toBe(2);
 
     foreach ([$active, $inactive] as $school) {
         inSchool($school, function (): void {
-            expect(srBuiltIn(Role::Principal)->grantedKeys())->toContain('website.manage')
-                ->and(srBuiltIn(Role::Facilitator)->grantedKeys())->not->toContain('website.manage');
+            expect(srBuiltIn(Role::Principal)->grantedKeys())->toContain('newsletter.manage')
+                ->and(srBuiltIn(Role::Facilitator)->grantedKeys())->not->toContain('newsletter.manage');
             foreach (Role::staff() as $role) {
                 expect(srBuiltIn($role)->grantedKeys())->toBe(app(PermissionRegistry::class)->map()[$role->value]);
             }
@@ -150,12 +150,12 @@ it('grants a newly declared permission to the built-in roles its manifest names,
 
 it('never grants it again to a role the school took it from', function (): void {
     $school = School::factory()->create();
-    srBindWebsite();
+    srBindNewsletter();
     expect(srSync())->toBe(1);
-    inSchool($school, fn () => srRow(srBuiltIn(Role::Principal), 'website.manage')?->update(['granted' => false]));
+    inSchool($school, fn () => srRow(srBuiltIn(Role::Principal), 'newsletter.manage')?->update(['granted' => false]));
 
     expect(srSync())->toBe(0)
-        ->and(inSchool($school, fn (): ?bool => srRow(srBuiltIn(Role::Principal), 'website.manage')?->granted))->toBeFalse();
+        ->and(inSchool($school, fn (): ?bool => srRow(srBuiltIn(Role::Principal), 'newsletter.manage')?->granted))->toBeFalse();
 });
 
 it('gives a custom role no tick', function (): void {
@@ -164,11 +164,11 @@ it('gives a custom role no tick', function (): void {
     $custom = srCustom('Website editor', ['school.structure.view', 'payables.bill.approve']);
     $before = $custom->grantedKeys();
     expect($before)->toBe(['approvals.view', 'payables.bill.approve', 'platform.files.download', 'school.structure.view']);
-    srBindWebsite();
+    srBindNewsletter();
 
     $granted = app(SyncRolePermissions::class)->syncCurrentSchool();
 
-    expect($granted)->toBe([['role' => srBuiltIn(Role::Principal)->id, 'permission' => 'website.manage']])
+    expect($granted)->toBe([['role' => srBuiltIn(Role::Principal)->id, 'permission' => 'newsletter.manage']])
         ->and($custom->grantedKeys())->toBe($before);
 });
 
@@ -178,7 +178,7 @@ it('is idempotent: a second run changes nothing and records no event', function 
     // A custom role missing its rule-given keys (made by hand): the first run gives them back.
     $custom = SchoolRole::factory()->create(['name' => 'Bursar']);
     SchoolRolePermission::factory()->create(['role_id' => $custom->id, 'permission' => 'payables.bill.approve', 'granted' => true]);
-    srBindWebsite();
+    srBindNewsletter();
 
     expect(srSync())->toBe(1)
         ->and($custom->grantedKeys())->toBe(['approvals.view', 'payables.bill.approve', 'platform.files.download']);
@@ -321,7 +321,7 @@ it('reads a custom role\'s set from its rows when a release puts a new permissio
 
 it('names the school that failed and stops there, its writes rolled back', function (): void {
     $broken = School::factory()->create(['slug' => 'zz-sync-broken']);
-    srBindWebsite();
+    srBindNewsletter();
     DB::listen(function (QueryExecuted $query) use ($broken): void {
         if (app(CurrentSchool::class)->id() === $broken->id && str_starts_with($query->sql, 'insert into "school_role_permissions"')) {
             throw new RuntimeException('disk full');
@@ -331,14 +331,14 @@ it('names the school that failed and stops there, its writes rolled back', funct
     expect(fn () => srSync())->toThrow(RuntimeException::class, 'zz-sync-broken')
         // The school's own error is in the message too, so the operator sees why.
         ->and(fn () => srSync())->toThrow(RuntimeException::class, 'disk full');
-    expect(inSchool($broken, fn (): array => srBuiltIn(Role::Principal)->grantedKeys()))->not->toContain('website.manage');
+    expect(inSchool($broken, fn (): array => srBuiltIn(Role::Principal)->grantedKeys()))->not->toContain('newsletter.manage');
 });
 
 it('runs after migrations go up, also when none were pending, and not after a rollback or a pretend run', function (): void {
     $school = School::factory()->create();
-    srBindWebsite();
+    srBindNewsletter();
     $listener = app(SyncRolesAfterMigrating::class);
-    $principalHolds = fn (): bool => inSchool($school, fn (): bool => in_array('website.manage', srBuiltIn(Role::Principal)->grantedKeys(), true));
+    $principalHolds = fn (): bool => inSchool($school, fn (): bool => in_array('newsletter.manage', srBuiltIn(Role::Principal)->grantedKeys(), true));
 
     $listener->handle(new MigrationsEnded('down'));
     $listener->handle(new MigrationsEnded('up', ['pretend' => true]));
@@ -348,26 +348,26 @@ it('runs after migrations go up, also when none were pending, and not after a ro
     $listener->handle(new MigrationsEnded('up'));
     expect($principalHolds())->toBeTrue();
 
-    inSchool($school, fn () => srRow(srBuiltIn(Role::Principal), 'website.manage')?->delete());
+    inSchool($school, fn () => srRow(srBuiltIn(Role::Principal), 'newsletter.manage')?->delete());
     $listener->handle(new NoPendingMigrations('up'));
     expect($principalHolds())->toBeTrue();
 });
 
 it('is wired to the migration events', function (): void {
     $school = School::factory()->create();
-    srBindWebsite();
+    srBindNewsletter();
 
     event(new NoPendingMigrations('up'));
 
-    expect(inSchool($school, fn (): array => srBuiltIn(Role::Principal)->grantedKeys()))->toContain('website.manage');
+    expect(inSchool($school, fn (): array => srBuiltIn(Role::Principal)->grantedKeys()))->toContain('newsletter.manage');
 });
 
 it('audits each school it changed as platform.school_role.permissions_synced with the permissions granted', function (): void {
     $changed = School::factory()->create();
     $untouched = School::factory()->create();
     inSchool($untouched, fn () => srRow(srBuiltIn(Role::Principal), 'fees.status.view')?->update(['granted' => false]));
-    srBindWebsite();
-    inSchool($untouched, fn () => SchoolRolePermission::factory()->create(['role_id' => srBuiltIn(Role::Principal)->id, 'permission' => 'website.manage', 'granted' => false]));
+    srBindNewsletter();
+    inSchool($untouched, fn () => SchoolRolePermission::factory()->create(['role_id' => srBuiltIn(Role::Principal)->id, 'permission' => 'newsletter.manage', 'granted' => false]));
 
     expect(srSync())->toBe(1);
 
@@ -376,7 +376,7 @@ it('audits each school it changed as platform.school_role.permissions_synced wit
     $events = $synced($changed);
     expect($events)->toHaveCount(1);
     $principal = inSchool($changed, fn (): string => srBuiltIn(Role::Principal)->id);
-    expect($events[0]->after)->toBe(['granted' => [['role' => $principal, 'permission' => 'website.manage']]])
+    expect($events[0]->after)->toBe(['granted' => [['role' => $principal, 'permission' => 'newsletter.manage']]])
         ->and($events[0]->subject_type)->toBeNull();
     // Each row it wrote is audited by the model.
     expect(inSchool($changed, fn (): int => AuditEvent::query()->where('action', 'platform.school_role_permission.created')->count()))->toBe(1);
@@ -392,7 +392,7 @@ it('seeds a school\'s missing built-in roles first', function (): void {
 
 it('syncs every school from roles:sync and prints how many changed', function (): void {
     School::factory()->create();
-    srBindWebsite();
+    srBindNewsletter();
 
     expect(Artisan::call('roles:sync'))->toBe(0)
         ->and(Artisan::output())->toContain(__('console.roles_synced', ['count' => 1]));
@@ -429,14 +429,14 @@ it('does not tick a permission a school saved off when a release makes it a defa
 it('respects a save made before the sync ran (R29)', function (): void {
     $school = School::factory()->create();
     ActsInSchool::setupAdmin($school);
-    // New code is live, its migrate not yet run: the form offers website.manage, unticked, and the admin saves.
-    srBindWebsite();
+    // New code is live, its migrate not yet run: the form offers newsletter.manage, unticked, and the admin saves.
+    srBindNewsletter();
     srSaveAsShown(srBuiltIn(Role::Principal));
     ActsInSchool::none();
 
     expect(srSync())->toBe(0)
-        ->and(inSchool($school, fn (): array => srBuiltIn(Role::Principal)->grantedKeys()))->not->toContain('website.manage')
-        ->and(inSchool($school, fn (): ?bool => srRow(srBuiltIn(Role::Principal), 'website.manage')?->granted))->toBeFalse();
+        ->and(inSchool($school, fn (): array => srBuiltIn(Role::Principal)->grantedKeys()))->not->toContain('newsletter.manage')
+        ->and(inSchool($school, fn (): ?bool => srRow(srBuiltIn(Role::Principal), 'newsletter.manage')?->granted))->toBeFalse();
 });
 
 it('grants a new derived default only to a role holding one of its sources', function (): void {
@@ -467,13 +467,13 @@ it('locks each role before it reads its rows, so a role save running at the same
         RaceConnection::open();
         $school = School::factory()->create();
         app(CurrentSchool::class)->set($school);
-        srBindWebsite();
+        srBindNewsletter();
         $principal = srBuiltIn(Role::Principal);
 
-        // A role save in another request: it locks the principal, records website.manage off, and holds a second.
+        // A role save in another request: it locks the principal, records newsletter.manage off, and holds a second.
         $holder = RaceHolder::start('roles_sync_race_holder', <<<'PHP'
             $pdo->prepare('select id from school_roles where id = ? for no key update')->execute([$c['role']]);
-            $pdo->prepare("insert into school_role_permissions (id, school_id, role_id, permission, granted, created_at, updated_at) values (?, ?, ?, 'website.manage', false, now(), now())")->execute([$c['id'], $c['school'], $c['role']]);
+            $pdo->prepare("insert into school_role_permissions (id, school_id, role_id, permission, granted, created_at, updated_at) values (?, ?, ?, 'newsletter.manage', false, now(), now())")->execute([$c['id'], $c['school'], $c['role']]);
             PHP, ['school' => $school->id, 'role' => $principal->id, 'id' => (string) Str::uuid7()]);
 
         $started = microtime(true);
@@ -483,7 +483,7 @@ it('locks each role before it reads its rows, so a role save running at the same
         // The sync waited for the save, then read its row: the school's decision stands, and no duplicate was tried.
         expect($waited)->toBeGreaterThan(0.5)
             ->and($granted)->toBe([])
-            ->and(srRow($principal, 'website.manage')?->granted)->toBeFalse();
+            ->and(srRow($principal, 'newsletter.manage')?->granted)->toBeFalse();
     } finally {
         $holder?->close();
         while (DB::transactionLevel() > 0) {

@@ -56,6 +56,7 @@ use App\Modules\School\Livewire\Sections\Index as SectionIndex;
 use App\Modules\School\Livewire\Subjects\ClassSubjects;
 use App\Modules\School\Livewire\Subjects\Form as SubjectForm;
 use App\Modules\School\Livewire\Subjects\Index as SubjectIndex;
+use App\Modules\Website\Livewire\Start as WebsiteStart;
 use App\Platform\Audit\Models\PlatformAuditEvent;
 use App\Platform\Authorization\PermissionRegistry;
 use App\Platform\Authorization\Role;
@@ -335,6 +336,7 @@ it('refuses mount and save on every form screen without its permission', functio
         SectionForm::class => 'school.class.manage',
         ClassSubjects::class => 'school.subject.manage',
         SubjectForm::class => 'school.subject.manage',
+        WebsiteStart::class => 'website.manage',
         MoneySettings::class => 'settings.money.manage',
         RoleForm::class => 'school.roles.manage',
         SchoolProfile::class => 'settings.school.manage',
