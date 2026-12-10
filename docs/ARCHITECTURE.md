@@ -601,7 +601,7 @@ Statement parsers are one class per bank format behind a `StatementParser` inter
 ```
 staff               id, school_id, staff_no, name, cid_encrypted, cid_hash, email, phone, joined_on, left_on,
                     employment_type, status, custom jsonb
-staff_roles         school_id, staff_id, role                         -- replaces memberships
+staff_roles         school_id, staff_id, role_id -> school_roles, role (legacy key, kept in step; null for a custom role)
 staff_positions     school_id, staff_id, title, department, effective_from
 staff_bank_accounts school_id, staff_id, bank, account_no_encrypted, effective_from
 staff_documents     school_id, staff_id, kind, file_id, expires_on null
@@ -658,6 +658,29 @@ payslips              id, school_id, payroll_run_item_id, payslip_no, file_id
 - **Segregation**: the user who calculates cannot be the only approver if the school has a principal; approval permission is separate (`payroll.run.approve`).
 
 ---
+
+### 5.4 School roles (built 2026-12-11; module `Platform\Authorization`)
+
+Each school's staff roles are rows, not code. Plan: `docs/superpowers/plans/2026-12-10-school-roles.md`; design: `docs/superpowers/specs/2026-12-10-school-roles-design.md`.
+
+```
+school_roles             school_id, name, description null, built_in null    -- built_in: one of the five Role keys, never changed
+school_role_permissions  school_id, role_id, permission, granted             -- one row per role and key; role_id and permission never change
+```
+
+- **What a row means.** `granted = true` holds the permission; `false` records that the school took it away; no row means the school never decided. A role's permissions are its true rows. Unticking stores `false`; a row is never deleted on save.
+- **Defaults.** Every school, new or old, has the five built-in roles (school admin, principal, accountant, facilitator, librarian), seeded with the modules' `roleGrants` (`BuiltInRoles`, run when a school is created and by the migration that brought roles in). A school may rename a built-in role and change what it does; it cannot delete one. A custom role can be deleted only when nobody holds it, archived staff included.
+- **Checks.** `SchoolAccess` reads the permissions of the roles a person holds once per request (`SchoolRoles::grantsOf`, one query) into `AccessContext`; every gate after that is a lookup in memory. Nothing is cached past the request, so a change takes effect on the next request. Parent, student and support still get the permission registry's fixed grants. A person whose only role is a custom one is staff.
+- **Rules** (`RoleRules`, read from each manifest's `roleRules` and Platform's own):
+  - *locked*: the built-in school admin always keeps `school.roles.manage`, `people.staff.view` and `people.staff.manage`, so nobody can lock the school out;
+  - *admin only*: `school.roles.manage` is offered on the built-in school admin alone;
+  - *every staff role*: `platform.files.download`, never a tick;
+  - *together*: the four Fees approve permissions are one tick;
+  - *derived*: `approvals.view` (from every approval queue's permission) and `fees.reminder.schedule` are held exactly when a source is, never ticked;
+  - *money controls*: pairs a maker and an approver should not hold together. The Roles screen warns when one role holds both; it does not block. The maker-is-never-the-approver rule stays in code (`ApprovalGuard`, `SameDayRule`) whatever the roles say. A guard rail derives the approver side from every approval rule, so a new approval cannot ship without its pair.
+- **New permissions later.** After every `migrate` (and by hand with `php artisan roles:sync`), `SyncRolePermissions` brings a release's new permissions into every school, active or not. It only adds: a permission the school took away stays away, and a together set's decision is read from the role's rows for the whole set. A failure in one school stops the run and names the school.
+- **Who may change what.** Saving or deleting a role needs `school.roles.manage` (`SaveSchoolRole`, `DeleteSchoolRole`, both lock the role's row first). Without it, a staff manager may not give or take a role stronger than their own, nor change the email or phone of, archive or restore someone who holds one (`WithinOwnRoles`, used by `SaveStaff`, `ArchiveStaff`, `RestoreStaff`, which lock the staff row first). Support is exempt, as it acts for the school admin. Every change is audited.
+- **Legacy column.** `staff_roles.role` is kept in step for built-in roles and is null for a custom one. Nothing in `app/` reads it; a go-live cleanup may drop it.
 
 ## 6. Offline attendance sync
 
@@ -890,7 +913,7 @@ CI runs everything on every push; nothing merges red. That includes **Larastan (
 
 **Security**
 - Default deny: a school route without a declared permission fails a test (§10.2).
-- Roles stay fixed (PRD), but code checks permissions and each module maps roles to permissions. Custom roles later become data, not a rewrite.
+- Code checks permissions, never role names. Staff roles are each school's own data since 2026-12-11 (§5.4): five built-in roles start with today's defaults, and a school may rename them, change what they do and add its own. Parent, student and support stay fixed, as each module maps them.
 - OTP: as in the plan (hashed, 10 minutes, 5 attempts, throttled), plus per-IP throttling and a constant response for unknown identifiers.
 - Sanctum tokens hashed at rest; per-device; revocable. **Owner decision 2026-11-13:** tokens do not expire on their own; they end on sign-out, revocation, or when the bound record is removed (access is re-checked on every request).
 - Encrypted CID and bank numbers (§3.10). Files private with signed URLs. No personal data in push payloads.

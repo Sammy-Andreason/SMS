@@ -3,6 +3,7 @@
 **Written:** 2026-11-13 (evening). **Updated:** 2026-11-15 for owner decision O26 (the stages change; see `docs/ROADMAP.md`).
 **Where things stand (2026-12-04):** foundation Tasks 1 to 16, 21, 22 and 23 are done, and Fees Phases A to C are done. Everything is committed on `main`; nothing is pushed.
 **Accounting (2026-12-08):** the accounting plan (Phases L, E, F and G, `docs/superpowers/plans/2026-12-04-accounting.md`) is built: its last task, G6, gave both demo schools a year of books (`DemoSeeder` with `database/seeders/Demo/`) and wrote `docs/accounting-go-live-checklist.md`. Left: the code carries marked G6 in the ledger (`.superpowers/sdd/2026-12-04-accounting/`), Phase G's whole-phase review and fix wave, and the browser checks of the Payables, Banking and Phase G screens. The dev database's demo schools were seeded before the books and are left as they are; seed a fresh scratch database to see the books.
+**School roles (2026-12-11):** the school roles plan (`docs/superpowers/plans/2026-12-10-school-roles.md`) is built and through its phase end (ledger `.superpowers/sdd/2026-12-10-school-roles/`). Each school's staff roles are now its own data (ARCHITECTURE §5.4): five built-in roles with today's permissions, renamable and editable, plus the school's own roles, on Settings > Roles. Left: Fable's whole-phase review and its fix wave, then the owner's end report (rulings R1 to R26 in the plan's ledger, and the PRD wording proposed there; `docs/PRD.md` is not edited by the build). Next plan: the school website (`docs/superpowers/plans/2026-12-10-school-website.md`), which uses a custom "Website editor" role.
 **Next:** the accounting go-live checklist with the accountant, then go-live. Open owner items: the amended ARCHITECTURE §3.12 (a parent has the role only while linked to a child), and the decisions report at `.superpowers/sdd/2026-11-15-fees/owner-decisions-draft.md`.
 
 The mobile app (the plan's Tasks 17–20) is Stage 2 now, with attendance and staff leave. Ask the owner how far to go before starting.
@@ -95,6 +96,11 @@ The Task 14 carries were taken up in Task 14; anything deferred is in the ledger
   - two queue workers (fees plan Phase A review G17): the main one on the `database` connection (`--queue=notifications,default,imports`) and a second on the `reports` connection (`queue:work reports --queue=reports`), so a heavy export never waits behind the other queues; without the second, heavy runs sit `queued` with no message. `php artisan dev` (composer dev) already starts both;
   - PHP extensions `ext-bcmath` (Money percentages: a missing one is a fatal on the first percentage), `ext-exif` (photo orientation), `ext-gd` (image re-encoding) and `ext-fileinfo` (upload type sniffing);
   - `memory_limit` of at least 256M (the image pixel limit is worked out from it, and dompdf holds a whole document).
+  - the first real deploy that runs the school roles migrations (`2027_01_05_000003` to `000005`) runs with `php artisan down`: if old code wrote a `staff_roles` row between the backfill (000004) and `000005`, `000005` would fail and a plain rerun would not fill that row (school roles minor T3-m3).
+- **School roles on any database (dev included):**
+  - `php artisan migrate --database=pgsql_owner` brings the roles tables, seeds the five built-in roles in every school and links existing staff roles; after every migrate the sync (`SyncRolePermissions`) brings new permissions into every school's roles, keeping what each school took away;
+  - `php artisan roles:sync` runs the same sync by hand and prints how many schools gained a permission (0 when nothing is new);
+  - a new module that adds permissions needs nothing more: its `roleGrants` reach the built-in roles on the next migrate, and its money pairs go in its manifest's `roleRules` (`MoneyControlsTest` fails a new approval without one).
 
 ## 5. Still open
 
