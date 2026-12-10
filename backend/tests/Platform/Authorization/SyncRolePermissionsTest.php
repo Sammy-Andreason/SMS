@@ -14,10 +14,13 @@ use App\Platform\Authorization\SyncRolesAfterMigrating;
 use App\Platform\Modules\ModuleList;
 use App\Platform\Modules\ModuleManifest;
 use App\Platform\Modules\ModuleRegistry;
+use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
 use Illuminate\Database\Events\MigrationsEnded;
 use Illuminate\Database\Events\NoPendingMigrations;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
 use Tests\Fixtures\Modules\Good\GoodServiceProvider;
 use Tests\Support\ActsInSchool;
 use Tests\Support\Fixtures;
@@ -72,18 +75,25 @@ function srBindChanged(string $key, Closure $change): void
     srBind($manifests);
 }
 
-/** Fees with a fifth approve permission in the together set, granted to the principal as the other four are. */
-function srBindFifthFeesApprove(): void
+/**
+ * Fees with a fifth approve permission in the together set, granted to the principal as the other four are: last in
+ * the set, or first when $first (a release that puts a new permission at the front, ruling R21).
+ */
+function srBindFifthFeesApprove(bool $first = false): void
 {
-    srBindChanged('fees', function (array $data): array {
+    srBindChanged('fees', function (array $data) use ($first): array {
         /** @var array{permissions: array<string, string>, roleGrants: array<string, list<string>>, roleRules: array{together: list<array{permissions: list<string>}>}} $data */
         $data['permissions'][SR_FIFTH] = SR_FIFTH;
         $data['roleGrants']['principal'][] = SR_FIFTH;
-        $data['roleRules']['together'][0]['permissions'][] = SR_FIFTH;
+        $set = $data['roleRules']['together'][0]['permissions'];
+        $data['roleRules']['together'][0]['permissions'] = $first ? [SR_FIFTH, ...$set] : [...$set, SR_FIFTH];
 
         return $data;
     });
 }
+
+/** The four Fees approve permissions as today's release ships them. */
+const SR_FEES_SET = ['fees.concession.approve', 'fees.cancellation.approve', 'fees.writeoff.approve', 'fees.refund.approve'];
 
 function srSync(): int
 {
@@ -259,13 +269,63 @@ it('grants a new member of a tied set to every role holding the set\'s first per
         ->and($rules->normalise($holder, $rules->ticksOf($holder)))->toBe($holder->grantedKeys());
 });
 
-it('follows the set\'s first permission where a member was split from it by hand (R16)', function (): void {
+it('reads a set split by hand as taken away and leaves it so (R21)', function (): void {
     $school = School::factory()->create();
     ActsInSchool::as($school);
     srRow(srBuiltIn(Role::Principal), 'fees.refund.approve')?->update(['granted' => false]);
 
-    expect(srSync())->toBe(1)
-        ->and(srRow(srBuiltIn(Role::Principal), 'fees.refund.approve')?->granted)->toBeTrue();
+    expect(srSync())->toBe(0)
+        ->and(srRow(srBuiltIn(Role::Principal), 'fees.refund.approve')?->granted)->toBeFalse();
+});
+
+it('does not give back a set the school took from the principal when a release puts a new permission first in it (R21)', function (): void {
+    $school = School::factory()->create();
+    ActsInSchool::as($school);
+    foreach (SR_FEES_SET as $permission) {
+        srRow(srBuiltIn(Role::Principal), $permission)?->update(['granted' => false]);
+    }
+    srBindFifthFeesApprove(first: true);
+
+    expect(srSync())->toBe(0);
+
+    $principal = srBuiltIn(Role::Principal);
+    expect(srRow($principal, SR_FIFTH)?->granted)->toBeFalse()
+        ->and(array_intersect($principal->grantedKeys(), [...SR_FEES_SET, SR_FIFTH]))->toBe([])
+        ->and(srSync())->toBe(0);
+});
+
+it('reads a custom role\'s set from its rows when a release puts a new permission first in it (R21, R20)', function (): void {
+    $school = School::factory()->create();
+    ActsInSchool::as($school);
+    $holder = srCustom('Bursar', ['fees.concession.approve']);
+    $unticked = srCustom('Clerk', ['fees.concession.approve']);
+    foreach (SR_FEES_SET as $permission) {
+        srRow($unticked, $permission)?->update(['granted' => false]);
+    }
+    $untickedBefore = $unticked->grantedKeys();
+    srBindFifthFeesApprove(first: true);
+
+    srSync();
+
+    $rules = app(RoleRules::class);
+    expect($holder->grantedKeys())->toContain(SR_FIFTH, ...SR_FEES_SET)
+        ->and($rules->ticksOf($holder))->toContain(SR_FIFTH)
+        ->and($rules->normalise($holder, $rules->ticksOf($holder)))->toBe($holder->grantedKeys())
+        ->and($unticked->grantedKeys())->toBe($untickedBefore)
+        ->and($unticked->grantedKeys())->not->toContain(SR_FIFTH);
+});
+
+it('names the school that failed and stops there, its writes rolled back', function (): void {
+    $broken = School::factory()->create(['slug' => 'zz-sync-broken']);
+    srBindWebsite();
+    DB::listen(function (QueryExecuted $query) use ($broken): void {
+        if (app(CurrentSchool::class)->id() === $broken->id && str_starts_with($query->sql, 'insert into "school_role_permissions"')) {
+            throw new RuntimeException('disk full');
+        }
+    });
+
+    expect(fn () => srSync())->toThrow(RuntimeException::class, 'zz-sync-broken');
+    expect(inSchool($broken, fn (): array => srBuiltIn(Role::Principal)->grantedKeys()))->not->toContain('website.manage');
 });
 
 it('runs after migrations go up, also when none were pending, and not after a rollback or a pretend run', function (): void {
