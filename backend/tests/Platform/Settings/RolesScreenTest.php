@@ -186,10 +186,13 @@ it('creates a role from grouped ticks and shows it in the list', function (): vo
         ->call('save')
         ->assertHasNoErrors();
 
-    expect(rsRows($role))->toBe([
+    // Every other tick left off is stored false too (R29); only the ticked and every role's are true.
+    expect(array_intersect_key(rsRows($role), array_flip(['approvals.view', 'fees.cancellation.approve', 'fees.concession.approve', 'fees.refund.approve', 'fees.writeoff.approve', 'people.student.view', 'platform.files.download'])))->toBe([
         'approvals.view' => false, 'fees.cancellation.approve' => false, 'fees.concession.approve' => false, 'fees.refund.approve' => false,
         'fees.writeoff.approve' => false, 'people.student.view' => true, 'platform.files.download' => true,
-    ]);
+    ])
+        ->and(array_keys(array_filter(rsRows($role))))->toBe(['people.student.view', 'platform.files.download'])
+        ->and(rsRows($role))->toHaveKey('school.class.manage', false);
 
     // A refusal shows on the form, and nothing is saved.
     $taken = Livewire::test(RoleForm::class)->set('name', 'website EDITOR')->call('save');
@@ -266,7 +269,11 @@ it('saves the Principal role unchanged from its form without a refusal or a chan
     $form->assertSet('name', $principal->name)->call('save')->assertHasNoErrors();
     $form->assertRedirect(route('platform.settings.roles', ['school' => $a]));
 
-    expect(rsRows($principal))->toBe($before)
+    // What it holds is unchanged; each tick it was shown off is now recorded off (R29), with no summary event.
+    $after = rsRows($principal);
+    expect(array_filter($after))->toBe(array_filter($before))
+        ->and(array_intersect_key($after, $before))->toBe($before)
+        ->and(array_values(array_unique(array_diff_key($after, $before))))->toBe([false])
         ->and(AuditEvent::query()->where('action', SaveSchoolRole::AUDIT_ACTION)->where('subject_id', $principal->id)->exists())->toBeFalse();
 });
 

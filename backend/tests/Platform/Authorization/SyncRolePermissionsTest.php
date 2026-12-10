@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Platform\Audit\Models\AuditEvent;
+use App\Platform\Authorization\Actions\SaveSchoolRole;
 use App\Platform\Authorization\Models\SchoolRole;
 use App\Platform\Authorization\Models\SchoolRolePermission;
 use App\Platform\Authorization\PermissionRegistry;
@@ -392,6 +393,47 @@ it('syncs every school from roles:sync and prints how many changed', function ()
 
     expect(Artisan::call('roles:sync'))->toBe(0)
         ->and(Artisan::output())->toContain(__('console.roles_synced', ['count' => 1]));
+});
+
+/** Saves $role through the Roles screen's Action with its ticks as shown, so every offered tick left off is a decision. */
+function srSaveAsShown(SchoolRole $role): void
+{
+    app(SaveSchoolRole::class)->handle(['name' => $role->name, 'permissions' => app(RoleRules::class)->ticksOf($role)], $role);
+}
+
+it('does not tick a permission a school saved off when a release makes it a default for the role (R29)', function (): void {
+    $saved = School::factory()->create();
+    $untouched = School::factory()->create();
+    ActsInSchool::setupAdmin($saved);
+    srSaveAsShown(srBuiltIn(Role::Principal));
+    ActsInSchool::none();
+
+    // A later release lets principals pay bills too.
+    srBindChanged('payables', function (array $data): array {
+        /** @var array{roleGrants: array<string, list<string>>} $data */
+        $data['roleGrants']['principal'][] = 'payables.bill.pay';
+
+        return $data;
+    });
+    srSync();
+
+    // The school that saved the principal with the tick off keeps it off; the one that never decided gets the default.
+    expect(inSchool($saved, fn (): array => srBuiltIn(Role::Principal)->grantedKeys()))->not->toContain('payables.bill.pay')
+        ->and(inSchool($saved, fn (): ?bool => srRow(srBuiltIn(Role::Principal), 'payables.bill.pay')?->granted))->toBeFalse()
+        ->and(inSchool($untouched, fn (): array => srBuiltIn(Role::Principal)->grantedKeys()))->toContain('payables.bill.pay');
+});
+
+it('respects a save made before the sync ran (R29)', function (): void {
+    $school = School::factory()->create();
+    ActsInSchool::setupAdmin($school);
+    // New code is live, its migrate not yet run: the form offers website.manage, unticked, and the admin saves.
+    srBindWebsite();
+    srSaveAsShown(srBuiltIn(Role::Principal));
+    ActsInSchool::none();
+
+    expect(srSync())->toBe(0)
+        ->and(inSchool($school, fn (): array => srBuiltIn(Role::Principal)->grantedKeys()))->not->toContain('website.manage')
+        ->and(inSchool($school, fn (): ?bool => srRow(srBuiltIn(Role::Principal), 'website.manage')?->granted))->toBeFalse();
 });
 
 it('gives a school made before the fixtures are enabled the fixture module\'s grants', function (): void {

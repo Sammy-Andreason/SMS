@@ -25,8 +25,10 @@ use Illuminate\Support\Facades\DB;
  *    so school.roles.manage on any role but the built-in school admin, a derived key, a parent's, an unknown one, or
  *    no list at all) is refused before anything is written.
  * Stored: RoleRules::normalise() of the ticks, so the school admin keeps its locked ticks whatever is sent. A newly
- * granted key gets a row (or its false row set true); a key no longer granted has its row set false, never deleted,
- * so the sync keeps the school's decision. Every row write is audited by the model, the role's name and description
+ * granted key gets a row (or its false row set true); a key no longer granted has its row set false, never deleted;
+ * and every offered tick left off (a together set, all its members) is stored false where it has no row (ruling R29),
+ * so what the form showed is what is stored and the sync, which grants only where there is no row, never ticks it.
+ * The audit summary names only what the role gained or lost (a new false row changes no access). Every row write is audited by the model, the role's name and description
  * too, and the change as a whole once, as `platform.school_role.permissions_changed`.
  *
  * An existing role's row is locked first (FOR NO KEY UPDATE: a staff save giving the role is not held up), so two
@@ -113,6 +115,14 @@ final readonly class SaveSchoolRole
             $rows[$permission]->update(['granted' => false]);
         }
 
+        // Every offered tick left off is a decision too (ruling R29): stored false where there is no row yet, so a
+        // later release that makes it a default, or a sync run after this save, never ticks it.
+        foreach ($this->offPermissions($stored, $granted) as $permission) {
+            if (! isset($rows[$permission])) {
+                $stored->permissions()->create(['permission' => $permission, 'granted' => false]);
+            }
+        }
+
         if ($added !== [] || $removed !== []) {
             $this->audit->record(self::AUDIT_ACTION, $stored, after: ['added' => $added, 'removed' => $removed]);
         }
@@ -122,6 +132,23 @@ final readonly class SaveSchoolRole
         }
 
         return $role;
+    }
+
+    /**
+     * Each permission an offered tick on $role stands for (a together set, all its members) that $granted leaves out.
+     *
+     * @param  list<string>  $granted
+     * @return list<string>
+     */
+    private function offPermissions(SchoolRole $role, array $granted): array
+    {
+        $sets = $this->rules->togetherSets();
+        $permissions = [];
+        foreach ($this->rules->offeredKeys($role) as $tick) {
+            $permissions = [...$permissions, ...$sets[$tick] ?? [$tick]];
+        }
+
+        return array_values(array_diff($permissions, $granted));
     }
 
     /**
