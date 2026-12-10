@@ -570,9 +570,10 @@ it('a fee payment raised above its line is matched for the line and says how muc
     $bank = BankStatements::bank();
     $deposit = BankMatches::line(3_000, date: '2026-11-13', reference: 'MB 5150');
 
-    Livewire::withQueryParams(['line' => $deposit->id, 'amount' => '3000.00', 'date' => '2026-11-13', 'reference' => 'MB 5150', 'account' => $bank->ledger_account_id])
-        ->test(Record::class)->call('choose', $pema)->set('amount', '3500.00')->call('save')->assertHasNoErrors()
-        ->assertRedirect(route('banking.reconcile', ['school' => $school, 'account' => $bank]));
+    $saved = Livewire::withQueryParams(['line' => $deposit->id, 'amount' => '3000.00', 'date' => '2026-11-13', 'reference' => 'MB 5150', 'account' => $bank->ledger_account_id])
+        ->test(Record::class)->call('choose', $pema)->set('amount', '3500.00')->call('save');
+    $saved->assertHasNoErrors();
+    $saved->assertRedirect(route('banking.reconcile', ['school' => $school, 'account' => $bank]));
 
     expect(BankMatch::query()->sole()->amount->formatPlain())->toBe('3000.00')
         ->and(session('status'))->toBe(__('banking.reconcile.created_matched_entry_part', ['amount' => 'Nu. 3,500.00', 'matched' => 'Nu. 3,000.00', 'left' => 'Nu. 500.00']));
@@ -584,9 +585,10 @@ it('a fee payment or a bill payment from another bank than the line\'s is record
     $other = app(AddBankAccount::class)->handle('BNB current');
     $deposit = BankMatches::line(3_000, date: '2026-11-13', reference: 'MB 5150');
 
-    Livewire::withQueryParams(['line' => $deposit->id, 'amount' => '3000.00', 'date' => '2026-11-13', 'reference' => 'MB 5150', 'account' => $bank->ledger_account_id])
-        ->test(Record::class)->call('choose', $pema)->set('depositAccount', $other->id)->call('save')->assertHasNoErrors()
-        ->assertRedirect(route('banking.reconcile', ['school' => $school, 'account' => $bank]));
+    $saved = Livewire::withQueryParams(['line' => $deposit->id, 'amount' => '3000.00', 'date' => '2026-11-13', 'reference' => 'MB 5150', 'account' => $bank->ledger_account_id])
+        ->test(Record::class)->call('choose', $pema)->set('depositAccount', $other->id)->call('save');
+    $saved->assertHasNoErrors();
+    $saved->assertRedirect(route('banking.reconcile', ['school' => $school, 'account' => $bank]));
     expect(FeePayment::query()->sole()->deposit_account_id)->toBe($other->id)
         ->and(BankMatch::query()->count())->toBe(0)
         ->and(session('status'))->toBe(__('banking.reconcile.created_not_matched', ['amount' => 'Nu. 3,000.00', 'reason' => __('banking.reconcile.not_on_line_bank')]));
@@ -594,9 +596,10 @@ it('a fee payment or a bill payment from another bank than the line\'s is record
     $druk = Bills::supplier();
     $bill = Bills::submitted($druk, 4_500, 'INV-1');
     $out = BankMatches::line(0, 4_500, '2026-11-14', reference: 'FT 7001');
-    Livewire::withQueryParams(['line' => $out->id, 'amount' => '4500.00', 'date' => '2026-11-14', 'reference' => 'FT 7001', 'account' => $bank->ledger_account_id])
-        ->test(Pay::class)->set('supplier', $druk->id)->set("bills.{$bill->id}.pay", true)->set('account', $other->id)->call('save')->assertHasNoErrors()
-        ->assertRedirect(route('banking.reconcile', ['school' => $school, 'account' => $bank]));
+    $saved = Livewire::withQueryParams(['line' => $out->id, 'amount' => '4500.00', 'date' => '2026-11-14', 'reference' => 'FT 7001', 'account' => $bank->ledger_account_id])
+        ->test(Pay::class)->set('supplier', $druk->id)->set("bills.{$bill->id}.pay", true)->set('account', $other->id)->call('save');
+    $saved->assertHasNoErrors();
+    $saved->assertRedirect(route('banking.reconcile', ['school' => $school, 'account' => $bank]));
     expect(BankMatch::query()->count())->toBe(0)
         ->and(session('status'))->toBe(__('banking.reconcile.created_not_matched', ['amount' => 'Nu. 4,500.00', 'reason' => __('banking.reconcile.not_on_line_bank')]));
 });
