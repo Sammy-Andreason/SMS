@@ -6,6 +6,7 @@ namespace Tests\Support;
 
 use App\Platform\Authorization\PermissionRegistry;
 use App\Platform\Authorization\RoleRules;
+use App\Platform\Authorization\SyncRolePermissions;
 use App\Platform\Modules\ModuleList;
 use App\Platform\Modules\ModuleManifest;
 use App\Platform\Modules\ModuleRegistry;
@@ -192,8 +193,9 @@ final class Fixtures
     /**
      * Binds, for this application, a ModuleList of the real manifests plus every fixture manifest bound so far and
      * $extra (once each, by key), and drops what was built from the old one (the permission registry, whose gates
-     * are defined again, navigation, the setting definitions, and the request's settings and module switches), so
-     * each is rebuilt from the new list when next asked for.
+     * are defined again, the role rules, navigation, the setting definitions, and the request's settings and module
+     * switches), so each is rebuilt from the new list when next asked for. Then syncs every school's roles
+     * (SyncRolePermissions), so a school made before this call holds the fixture modules' grants.
      *
      * @param  list<ModuleManifest>  $extra
      */
@@ -214,6 +216,8 @@ final class Fixtures
             app()->forgetInstance($built);
         }
         app(PermissionRegistry::class)->defineGates();
+        // Schools made before this call gain the fixture modules' grants, as a release's reach every school.
+        app(SyncRolePermissions::class)->syncEverySchool();
     }
 
     /**

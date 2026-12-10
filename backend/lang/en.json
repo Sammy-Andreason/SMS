@@ -4,6 +4,8 @@
     "Run for the school with this slug": "Run for the school with this slug",
     "Run once for every active school": "Run once for every active school",
     "console.school_failed": "Failed for the school \":slug\": :message",
+    "console.roles_sync_description": "Give every school's roles the permissions a release added, keeping what each school decided",
+    "console.roles_synced": "Schools whose roles gained permissions: :count",
     "auth.sms_code": "Your school app login code is :code. It expires in 10 minutes.",
     "auth.mail_subject": "Your school app login code",
     "auth.mail_body": "Your school app login code is :code. It expires in 10 minutes. If you did not ask for it, you can ignore this message.",

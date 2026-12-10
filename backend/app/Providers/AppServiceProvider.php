@@ -7,11 +7,13 @@ namespace App\Providers;
 use App\Platform\Approvals\ApprovalQueues;
 use App\Platform\Audit\AuditContext;
 use App\Platform\Authorization\BuiltInRoles;
+use App\Platform\Authorization\Console\SyncRolesCommand;
 use App\Platform\Authorization\Http\SetSchoolTenant;
 use App\Platform\Authorization\Models\SchoolRole;
 use App\Platform\Authorization\Models\SchoolRolePermission;
 use App\Platform\Authorization\PermissionRegistry;
 use App\Platform\Authorization\RoleRules;
+use App\Platform\Authorization\SyncRolesAfterMigrating;
 use App\Platform\Database\BlueprintMacros;
 use App\Platform\Database\DryRunDatabases;
 use App\Platform\Files\Http\NoStoreFilePreview;
@@ -42,6 +44,8 @@ use App\Platform\Tenancy\Models\School;
 use App\Platform\Ui\Navigation;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Database\Events\ConnectionEstablished;
+use Illuminate\Database\Events\MigrationsEnded;
+use Illuminate\Database\Events\NoPendingMigrations;
 use Illuminate\Foundation\DevCommands;
 use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\Event;
@@ -128,6 +132,10 @@ class AppServiceProvider extends ServiceProvider
         // throws SchoolSwitchInTransaction; createQuietly() skips this (tests of the migration path).
         School::created(fn (School $school) => $this->app->make(BuiltInRoles::class)->seedFor($school));
 
+        // The deploy step (plan P8): after every migrate that goes up, even with nothing pending, a release's new
+        // permissions reach every school's roles, keeping what each school decided (SyncRolePermissions).
+        Event::listen([MigrationsEnded::class, NoPendingMigrations::class], SyncRolesAfterMigrating::class);
+
         // The one place migrations are registered (beside database/migrations): every module's directory, plus
         // the test fixtures while running tests. `composer test` runs migrate:fresh with no --path, so it runs
         // exactly what `php artisan migrate` runs.
@@ -139,7 +147,7 @@ class AppServiceProvider extends ServiceProvider
         $this->bootStaffWeb();
 
         if ($this->app->runningInConsole()) {
-            $this->commands([MakePlatformOwner::class, RebuildSmsUsageCommand::class, LocalSignInLink::class]);
+            $this->commands([MakePlatformOwner::class, RebuildSmsUsageCommand::class, LocalSignInLink::class, SyncRolesCommand::class]);
 
             // `php artisan dev` (composer dev): the framework's worker serves `default` only, and login codes go
             // to `notifications`. Replace it with one that serves every queue.

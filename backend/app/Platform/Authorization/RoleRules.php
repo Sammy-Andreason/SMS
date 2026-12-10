@@ -195,6 +195,25 @@ final class RoleRules
     }
 
     /**
+     * The first permission of the together set $permission belongs to (itself when it is the first), or null when it is
+     * in no set. The sync reads a set's decision from its first permission (ruling R16).
+     */
+    public function firstOfSet(string $permission): ?string
+    {
+        if (isset($this->together[$permission])) {
+            return $permission;
+        }
+
+        foreach ($this->together as $first => $set) {
+            if (in_array($permission, $set, true)) {
+                return $first;
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * Every declared money control pair, in module order.
      *
      * @return list<array{maker: string, approver: string}>
