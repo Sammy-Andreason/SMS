@@ -1,7 +1,8 @@
 {{--
     A supplier's bill as a draft (Bills\Form): its supplier ($suppliers), their bill number (a number already on another
     bill links to it: $duplicateUrl), its dates, description and photo ($hasPhoto: one is held), and the line grid
-    (account from $accounts, what it was for, amount) with its running $total. Save draft, or Submit.
+    (account from $accounts, what it was for, amount) with its running $total ($totalUnreadable: it leaves out an amount
+    that is not one, and says so). Save draft, or Submit.
 --}}
 <x-ui::form-page :eyebrow="__('payables.eyebrow')" :title="$title" :back-url="$backUrl" :back-label="__('payables.bills.back')">
     <x-ui::form submit="save" :submit-label="__('payables.bills.save')">
@@ -64,7 +65,12 @@
                     <tfoot>
                         <tr class="font-semibold">
                             <td colspan="2">{{ __('payables.bill.total') }}</td>
-                            <td class="text-right tabular-nums" aria-live="polite">{{ $total }}</td>
+                            <td class="text-right tabular-nums" aria-live="polite">
+                                {{ $total }}
+                                @if ($totalUnreadable)
+                                    <span class="ui-pill ui-pill-warn">{{ __('ui.money.totals_leave_out') }}</span>
+                                @endif
+                            </td>
                             <td></td>
                         </tr>
                     </tfoot>

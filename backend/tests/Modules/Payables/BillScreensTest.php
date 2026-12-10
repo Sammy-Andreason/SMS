@@ -115,6 +115,24 @@ it('writes a bill with its photo and lines, and submits it', function (): void {
     Livewire::test(BillForm::class, ['bill' => $bill])->call('save')->assertHasErrors(['formError']);
 });
 
+it('says at once that a line amount is not one, and its total says it leaves it out (review minor 8, live test M11)', function (): void {
+    [$a] = twoSchools();
+    Bills::books($a);
+
+    $form = Livewire::test(BillForm::class)
+        ->set('lines.0.account', LedgerChart::account('5120')->id)->set('lines.0.amount', '4,500')
+        ->call('addLine')->set('lines.1.account', LedgerChart::account('5230')->id);
+    $form->set('lines.1.amount', '8,0o0')
+        ->assertHasErrors(['lines.1.amount' => __('ui.money.invalid')])
+        ->assertSee(__('ui.money.totals_leave_out'))
+        ->assertViewHas('totalUnreadable', true);
+    $form->set('lines.1.amount', '8,000')
+        ->assertHasNoErrors()
+        ->assertDontSee(__('ui.money.totals_leave_out'))
+        ->assertViewHas('total', 'Nu. 12,500.00');
+    expect(Bill::query()->count())->toBe(0);
+});
+
 it('shows a refusal under its field or line', function (): void {
     [$a] = twoSchools();
     Bills::books($a);

@@ -126,6 +126,14 @@ class Form extends Component
         }
     }
 
+    /** A line's amount as the person leaves it (live test M11, review minor 8): one that is not an amount says so under it. */
+    public function updatedLines(mixed $value, ?string $key = null): void
+    {
+        if ($key !== null && str_ends_with($key, '.amount')) {
+            $this->checkAmountTyped("lines.{$key}");
+        }
+    }
+
     /** Saves the bill as a draft, and opens its page. */
     public function save(): void
     {
@@ -163,12 +171,14 @@ class Form extends Component
         $school = app(CurrentSchool::class)->require();
         $bill = $this->current();
         $title = $bill === null ? __('payables.bills.new') : __('payables.bills.edit', ['description' => $bill->description]);
+        [$total, $unreadable] = $this->total();
 
         return view('payables::livewire.bills.form', [
             'title' => $title,
             'suppliers' => app(SupplierOptions::class)->live() + ($bill === null ? [] : [$bill->supplier_id => $bill->supplier->name]),
             'accounts' => app(SupplierAccounts::class)->billOptions(),
-            'total' => $this->total()->format(),
+            'total' => $total->format(),
+            'totalUnreadable' => $unreadable,
             'hasPhoto' => $bill?->photo_file_id !== null,
             'duplicateUrl' => $this->duplicateOf === '' ? null : route('payables.bills.show', ['school' => $school, 'bill' => $this->duplicateOf]),
             'backUrl' => $bill === null ? route('payables.bills', ['school' => $school]) : route('payables.bills.show', ['school' => $school, 'bill' => $bill]),
@@ -281,18 +291,25 @@ class Form extends Component
         return $typed;
     }
 
-    /** The running total of the lines, read leniently (an amount not yet readable counts as nothing). */
-    private function total(): Money
+    /**
+     * The running total of the lines, read leniently (an amount not yet readable is left out), and whether one was left
+     * out, which the total then says (live test M11).
+     *
+     * @return array{Money, bool}
+     */
+    private function total(): array
     {
         $total = Money::zero();
+        $unreadable = false;
         foreach ($this->lines as $line) {
             try {
                 $total = $total->plus(trim($line['amount']) === '' ? Money::zero() : Money::parse(trim($line['amount'])));
             } catch (InvalidAmount) {
+                $unreadable = true;
             }
         }
 
-        return $total;
+        return [$total, $unreadable];
     }
 
     /** @return array{key: string, account: string, description: string, amount: string} */
