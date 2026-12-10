@@ -117,11 +117,12 @@ final readonly class PayBills
 
         $this->checkBills($bills, $in);
         $this->checkFacts($bills, $in);
-        self::checkReferenceFree($in);
         // The paid date, or today's when its month is closed and the accountant asked (design 5.4), its month locked
         // open (step 6) before the voucher number (step 7).
         [$entryDate, $year] = $this->periods->lockOpenOrToday($in->paidOn, $in->postToday, 'paid_on', self::PERIOD_CLOSED, self::PERIOD_MISSING);
         $voucherNo = $this->numbering->formatted(self::COUNTER, self::FORMAT, $year)->number;
+        // Asked under the voucher counter's lock, so payments of the same financial year wait for each other (review minor 1).
+        self::checkReferenceFree($in);
 
         $amount = $in->amount();
         $payment = new BillPayment([
@@ -223,8 +224,9 @@ final readonly class PayBills
      * A transfer or cheque number already on a standing (not voided) payment from the same money account, compared by
      * its key (ReferenceKey: case, spaces and dashes ignored), is refused naming that payment's voucher, as Fees refuses
      * a repeated journal number (live test M5, controller's ruling). Asked after the replay check, so a double submit
-     * is still the one payment. Read under the supplier's lock only: two payments of two suppliers keyed at the same
-     * instant could both pass, which nothing stores as a rule (no unique index), so the check is the screen's guard.
+     * is still the one payment. Read under the voucher counter's row lock, taken per financial year, so a second payment
+     * in the same year reads after the first has committed (READ COMMITTED). Two payments in different financial years
+     * could still both pass: nothing stores the rule as a unique index. A refusal rolls back the counter.
      */
     private static function checkReferenceFree(CheckedBillPayment $in): void
     {

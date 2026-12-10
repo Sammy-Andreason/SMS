@@ -496,3 +496,25 @@ it('refuses a transfer or cheque number already on a standing payment from the s
     $again = Bills::pay($druk, [$ink->id => 900], reference: 'TRF-LT31434', id: $id);
     expect(Bills::pay($druk, [$ink->id => 900], reference: 'TRF-LT31434', id: $id)->id)->toBe($again->id);
 });
+
+it('refuses a number another supplier\'s payment from the same bank already carries, and gives its voucher number again (review minor 1)', function (): void {
+    Bills::books();
+    $druk = Bills::supplier();
+    $tashi = Bills::supplier('Tashi Hardware');
+    $paper = Bills::submitted($druk, 4_500, 'INV-1');
+    $nails = Bills::submitted($tashi, 800, 'TH-7');
+    $first = Bills::pay($druk, [$paper->id => 1_000], reference: 'CHQ-552');
+
+    $refused = null;
+    try {
+        Bills::pay($tashi, [$nails->id => 800], reference: 'chq 552');
+    } catch (FieldError $e) {
+        $refused = $e;
+    }
+    expect($refused?->field)->toBe('reference')->and($refused?->messageKey)->toBe('payables.payment.reference_taken')
+        ->and($refused?->message())->toContain($first->voucher_no)->toContain('Druk Stationers')
+        ->and(BillPayment::query()->count())->toBe(1);
+
+    // The refusal rolled its voucher number back: the next payment takes it, with no gap.
+    expect(Bills::pay($tashi, [$nails->id => 800], reference: 'CHQ-553')->voucher_no)->toBe('PV-2026-000002');
+});
