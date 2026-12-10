@@ -2,9 +2,12 @@
 
 declare(strict_types=1);
 
+use App\Modules\Ledger\Models\FiscalYear;
+use App\Modules\Payables\Actions\PayBills;
 use App\Modules\Payables\Actions\VoidBillPayment;
 use App\Modules\Payables\Models\BillPayment;
 use App\Platform\Authorization\Role;
+use App\Platform\Numbering\Numbering;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -82,5 +85,43 @@ it('a supplier archived while a payment of theirs is being voided: the void wait
             ->and($refused)->toBe('payment|payables.payment.void.supplier_archived')
             ->and(BillPayment::query()->whereKey($payment->id)->value('voided_at'))->toBeNull()
             ->and(DB::table('journals')->where('source_type', 'payables.bill_payment')->where('source_event', VoidBillPayment::EVENT)->count())->toBe(0);
+    });
+});
+
+it('two payments of two suppliers with the same number from the same bank at once: the second waits on the voucher counter, then refuses (review minor 1)', function (): void {
+    BillRace::run(function (BillRace $r): void {
+        $paper = Bills::submitted($r->supplier, 4_500, 'INV-1');
+        $tashi = Bills::supplier('Tashi Hardware');
+        $nails = Bills::submitted($tashi, 800, 'TH-7');
+        $year = FiscalYear::query()->where('starts_on', '<=', '2026-11-15')->where('ends_on', '>=', '2026-11-15')->value('name');
+
+        // The other request pays Druk Stationers with transfer FT-9, holding the year's voucher counter until it commits.
+        $holder = RaceHolder::start('payables_same_reference_holder', <<<'PHP'
+            $pdo->prepare('select id from suppliers where id = ? for update')->execute([$c['supplier']]);
+            $pdo->prepare('select id from bills where id = ? for update')->execute([$c['bill']]);
+            $pdo->prepare($c['next'])->execute([$c['counter'], $c['school'], $c['counter_key'], $c['year']]);
+            $pdo->prepare("insert into bill_payments (id, school_id, supplier_id, voucher_no, paid_on, entry_date, method, paid_from_account_id, reference, reference_key, amount, withheld_amount, recorded_by_user_id, recorded_at, payload_hash, created_at, updated_at)
+                values (?, ?, ?, 'PV-RACE-1', '2026-11-15', '2026-11-15', 'bank_transfer', ?, 'FT-9', 'FT9', 450000, 0, ?, now(), 'race', now(), now())")
+                ->execute([$c['payment'], $c['school'], $c['supplier'], $c['bank'], $c['user']]);
+            $pdo->prepare('insert into bill_payment_allocations (id, school_id, bill_payment_id, bill_id, amount, created_at, updated_at) values (?, ?, ?, ?, 450000, now(), now())')
+                ->execute([$c['allocation'], $c['school'], $c['payment'], $c['bill']]);
+            echo 'paid';
+            PHP, [
+            'school' => $r->school->id, 'supplier' => $r->supplier->id, 'bill' => $paper->id, 'user' => $r->other->id,
+            'payment' => (string) Str::uuid7(), 'allocation' => (string) Str::uuid7(), 'bank' => LedgerChart::account('1100')->id,
+            'next' => Numbering::NEXT, 'counter' => (string) Str::uuid7(), 'counter_key' => PayBills::COUNTER, 'year' => is_string($year) ? $year : '',
+        ]);
+
+        // Tashi Hardware is paid from the same bank with the same number, keyed at the same moment.
+        BillRace::actAs($r->accountant, Role::Accountant);
+        $started = microtime(true);
+        $refused = refusedWith(fn () => Bills::pay($tashi, [$nails->id => 800], reference: 'ft 9'));
+        $waited = microtime(true) - $started;
+
+        expect($holder->output())->toBe('paid')
+            ->and($waited)->toBeGreaterThan(0.5)
+            ->and($refused)->toBe('reference|payables.payment.reference_taken')
+            ->and(BillPayment::query()->pluck('voucher_no')->all())->toBe(['PV-RACE-1'])
+            ->and(DB::table('journals')->where('source_type', 'payables.bill_payment')->count())->toBe(0);
     });
 });
