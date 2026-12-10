@@ -21,6 +21,7 @@ use LogicException;
  *  - actor: the authenticated user; in a queued job, the user whose school request dispatched it (the user_id
  *    ResolveSchool puts in Context, which Laravel carries into the job); none in a command or a scheduled job;
  *  - actor_role: the first role of the request's AccessContext, which is in Role case order, i.e. highest privilege first;
+ *    `staff` for a person holding only custom school roles (a custom role's name can change, so it is not recorded);
  *  - via: job inside a queued job; support when the actor's only role in the school is Support; else api or web
  *    for a request (AssignRequestContext), console otherwise;
  *  - request_id: from Context (carried into jobs by Laravel); ip: the request's, for api and web only.
@@ -87,7 +88,7 @@ class AuditWriter
         return [
             'occurred_at' => now(),
             'actor_user_id' => $user instanceof User ? $user->id : (is_string($starter) ? $starter : null),
-            'actor_role' => ($inJob ? null : $access?->roles[0] ?? null)?->value,
+            'actor_role' => $inJob ? null : $this->actorRole($access),
             'via' => $via,
             'request_id' => is_string($requestId) ? $requestId : null,
             'action' => $action,
@@ -98,5 +99,15 @@ class AuditWriter
             'reason' => $reason,
             'ip' => ! $inJob && is_string($channel) ? request()->ip() : null,
         ];
+    }
+
+    /** The first role (highest privilege first), or `staff` for someone holding only custom school roles. */
+    private function actorRole(?AccessContext $access): ?string
+    {
+        if ($access === null) {
+            return null;
+        }
+
+        return $access->roles[0]->value ?? ($access->isStaff() ? 'staff' : null);
     }
 }

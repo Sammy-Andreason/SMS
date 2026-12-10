@@ -3,13 +3,17 @@
 declare(strict_types=1);
 
 use App\Modules\People\Models\Staff;
+use App\Modules\People\Models\StaffRole;
 use App\Platform\Audit\AuditVia;
 use App\Platform\Audit\AuditWriter;
 use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Audit\Models\PlatformAuditEvent;
 use App\Platform\Authorization\AccessContext;
+use App\Platform\Authorization\Models\SchoolRole;
+use App\Platform\Authorization\Models\SchoolRolePermission;
 use App\Platform\Authorization\PermissionRegistry;
 use App\Platform\Authorization\Role;
+use App\Platform\Identity\IdentityBinder;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\MissingSchoolContext;
 use App\Platform\Tenancy\Models\School;
@@ -92,6 +96,27 @@ it('marks events made under a support-only role as via=support', function (): vo
     expect($support->via)->toBe(AuditVia::Support)->and($support->actor_role)->toBe('support')
         ->and($mixed->via)->toBe(AuditVia::Console)->and($mixed->actor_role)->toBe('school_admin')
         ->and($support->school_id)->toBe($school->id);
+});
+
+it('writes actor_role staff for a custom-only holder and the built-in key otherwise', function (): void {
+    $school = School::factory()->create();
+    inSchool($school, function (): void {
+        $role = SchoolRole::factory()->create(['name' => 'Website editor']);
+        SchoolRolePermission::factory()->create(['role_id' => $role->id, 'permission' => 'people.student.view', 'granted' => true]);
+        StaffRole::factory()->forRole($role)->create(['staff_id' => Staff::factory()->create(['email' => 'audit-editor@example.com'])->id]);
+    });
+    $editor = app(IdentityBinder::class)->onVerified(identifierOf('audit-editor@example.com'));
+    $librarian = ActsInSchool::userWithRole($school, Role::Librarian);
+
+    ActsInSchool::signedIn($school, $editor);
+    $custom = app(AuditWriter::class)->record('probe.custom');
+    ActsInSchool::signedIn($school, $librarian);
+    $builtIn = app(AuditWriter::class)->record('probe.built_in');
+    ActsInSchool::none();
+
+    expect($custom->actor_role)->toBe('staff')
+        ->and($custom->actor_user_id)->toBe($editor->id)
+        ->and($builtIn->actor_role)->toBe('librarian');
 });
 
 it('records via=console with no actor, request id or ip outside a request', function (): void {

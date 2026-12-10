@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Platform\Authorization;
 
 use App\Platform\Authorization\Models\SchoolRole;
+use Illuminate\Database\Query\JoinClause;
 use Illuminate\Support\Collection;
 use LogicException;
 
@@ -18,6 +19,49 @@ final class SchoolRoles
     {
         return SchoolRole::query()->where('built_in', $role->value)->first()
             ?? throw new LogicException("The current school has no built-in [{$role->value}] role.");
+    }
+
+    /**
+     * What the roles $roleIds give, in one query: the built-in Role of each built-in one (in Role case order; one
+     * with no granted permission still counts) and the permissions granted to any of them (sorted, unique). An id
+     * that is not a role of the current school gives nothing. Read fresh on every call: nothing is cached.
+     *
+     * @param  list<string>  $roleIds
+     * @return array{builtIns: list<Role>, permissions: list<string>}
+     */
+    public function grantsOf(array $roleIds): array
+    {
+        if ($roleIds === []) {
+            return ['builtIns' => [], 'permissions' => []];
+        }
+
+        $rows = SchoolRole::query()
+            ->leftJoin('school_role_permissions', function (JoinClause $join): void {
+                $join->on('school_role_permissions.role_id', '=', 'school_roles.id')->where('school_role_permissions.granted', true);
+            })
+            ->whereIn('school_roles.id', $roleIds)
+            ->toBase()
+            ->get(['school_roles.built_in', 'school_role_permissions.permission']);
+
+        $held = [];
+        $permissions = [];
+        foreach ($rows as $row) {
+            $builtIn = isset($row->built_in) && is_string($row->built_in) ? Role::tryFrom($row->built_in) : null;
+            if ($builtIn !== null) {
+                $held[$builtIn->value] = true;
+            }
+            if (isset($row->permission) && is_string($row->permission)) {
+                $permissions[$row->permission] = true;
+            }
+        }
+
+        $permissions = array_keys($permissions);
+        sort($permissions);
+
+        return [
+            'builtIns' => array_values(array_filter(Role::cases(), fn (Role $role): bool => isset($held[$role->value]))),
+            'permissions' => $permissions,
+        ];
     }
 
     /**

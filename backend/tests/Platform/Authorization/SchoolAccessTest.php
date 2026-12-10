@@ -9,6 +9,8 @@ use App\Modules\People\Models\StaffRole;
 use App\Modules\People\Models\Student;
 use App\Modules\People\StudentStatus;
 use App\Platform\Authorization\AccessContext;
+use App\Platform\Authorization\Models\SchoolRole;
+use App\Platform\Authorization\Models\SchoolRolePermission;
 use App\Platform\Authorization\Role;
 use App\Platform\Authorization\SchoolAccess;
 use App\Platform\Identity\IdentityBinder;
@@ -192,4 +194,45 @@ it('requireUser and requireAny hand back the signed-in user\'s own access, and r
     expect(fn () => AccessContext::requireUser())->toThrow(AuthorizationException::class);
 
     ActsInSchool::none();
+});
+
+/** A user whose one staff record in $school holds only a custom role granted people.student.view. */
+function customRoleHolder(School $school, string $email): User
+{
+    inSchool($school, function () use ($email): void {
+        $role = SchoolRole::factory()->create(['name' => 'Website editor']);
+        SchoolRolePermission::factory()->create(['role_id' => $role->id, 'permission' => 'people.student.view', 'granted' => true]);
+        SchoolRolePermission::factory()->create(['role_id' => $role->id, 'permission' => 'people.staff.view', 'granted' => false]);
+        StaffRole::factory()->forRole($role)->create(['staff_id' => Staff::factory()->create(['email' => $email])->id]);
+    });
+
+    return app(IdentityBinder::class)->onVerified(identifierOf($email));
+}
+
+it('treats a person whose only role is custom as staff, with exactly that role\'s ticks', function (): void {
+    [$a] = twoSchools();
+    $user = customRoleHolder($a, 'editor@example.com');
+    $staff = inSchool($a, fn (): Staff => Staff::query()->where('email', 'editor@example.com')->sole());
+
+    $access = accessIn($a, $user);
+    expect($access->roles)->toBe([])
+        ->and($access->hasAnyRole())->toBeTrue()
+        ->and($access->isStaff())->toBeTrue()
+        ->and($access->isSupportOnly())->toBeFalse()
+        ->and($access->staffId)->toBe($staff->id)
+        ->and($access->can('people.student.view'))->toBeTrue()
+        ->and($access->can('people.staff.view'))->toBeFalse();
+});
+
+it('gives a custom role held by an archived staff record nothing', function (): void {
+    [$a] = twoSchools();
+    $user = customRoleHolder($a, 'archived-editor@example.com');
+    inSchool($a, fn () => Staff::query()->update(['archived_at' => now()]));
+
+    $access = accessIn($a, $user);
+    expect($access->roles)->toBe([])
+        ->and($access->hasAnyRole())->toBeFalse()
+        ->and($access->isStaff())->toBeFalse()
+        ->and($access->staffId)->toBeNull()
+        ->and($access->can('people.student.view'))->toBeFalse();
 });

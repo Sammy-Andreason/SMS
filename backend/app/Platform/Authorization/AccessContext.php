@@ -13,11 +13,21 @@ use Illuminate\Support\Facades\Auth;
  */
 final readonly class AccessContext
 {
+    /** @var array<string, true> the permissions held, looked up by can(); built once here */
+    private array $granted;
+
+    private bool $staff;
+
     /**
      * @param  string  $userId  the user this was resolved for; the permission gates answer for nobody else
-     * @param  list<Role>  $roles  in Role case order, no duplicates
+     * @param  list<Role>  $roles  in Role case order, no duplicates: the built-in staff roles held, then Parent, Student,
+     *                             Support (a custom school role is not a Role and is not listed)
      * @param  list<string>  $guardianIds  the guardian records the user is bound to that are a parent here: with a current
      *                                     (not ended) link to a student of the school (ParentRoleSource)
+     * @param  list<string>|null  $granted  the permissions held (SchoolAccess passes the school's stored roles' grants);
+     *                                      null means the permission registry's grants for $roles. A key no manifest
+     *                                      declares is dropped.
+     * @param  bool|null  $staff  whether any staff role, custom included, is held; null means any of $roles is a staff role
      */
     public function __construct(
         public string $userId,
@@ -25,8 +35,26 @@ final readonly class AccessContext
         public ?string $staffId,
         public array $guardianIds,
         public ?string $studentId,
-        private PermissionRegistry $permissions,
-    ) {}
+        PermissionRegistry $permissions,
+        ?array $granted = null,
+        ?bool $staff = null,
+    ) {
+        $declared = $permissions->permissions();
+        $granted ??= array_keys(array_filter(
+            $declared,
+            fn (string $label, string $permission): bool => array_any($roles, fn (Role $role): bool => $permissions->allows($role, $permission)),
+            ARRAY_FILTER_USE_BOTH,
+        ));
+
+        $set = [];
+        foreach ($granted as $permission) {
+            if (isset($declared[$permission])) {
+                $set[$permission] = true;
+            }
+        }
+        $this->granted = $set;
+        $this->staff = $staff ?? array_any($roles, fn (Role $role): bool => $role->isStaff());
+    }
 
     /** The access bound for this request (by the tenant middleware), or null outside a school. */
     public static function current(): ?self
@@ -94,21 +122,16 @@ final readonly class AccessContext
         return $access;
     }
 
+    /** Whether the user holds anything here: a role, or a custom school role (which is not listed in $roles). */
     public function hasAnyRole(): bool
     {
-        return $this->roles !== [];
+        return $this->roles !== [] || $this->staff;
     }
 
-    /** Whether this is a staff member's access (any staff role) or support's: what the staff web is for. */
+    /** Whether this is a staff member's access (any staff role, custom included) or support's: what the staff web is for. */
     public function isStaff(): bool
     {
-        foreach ($this->roles as $role) {
-            if ($role->isStaff() || $role === Role::Support) {
-                return true;
-            }
-        }
-
-        return false;
+        return $this->staff || $this->has(Role::Support);
     }
 
     /** Support and nothing else: a platform owner under a support grant. What `via = support` and the request audit key off. */
@@ -122,15 +145,9 @@ final readonly class AccessContext
         return in_array($role, $this->roles, true);
     }
 
-    /** Whether any of the user's roles here is granted the permission. */
+    /** Whether the user's roles here grant the permission: a lookup in the set built once; it never queries. */
     public function can(string $permission): bool
     {
-        foreach ($this->roles as $role) {
-            if ($this->permissions->allows($role, $permission)) {
-                return true;
-            }
-        }
-
-        return false;
+        return isset($this->granted[$permission]);
     }
 }

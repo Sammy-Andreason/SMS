@@ -20,8 +20,9 @@ use LogicException;
  * record no longer carries the proved contact, or is no longer login-eligible, counts for nothing. A guardian
  * binding makes a parent only while the guardian has a current link to a student here (ParentRoleSource; a
  * guardian with none is like a staff member with no roles: the binding stays and gives nothing). A platform
- * owner holds Support while the school has an active support grant, and nothing else, ever. Called
- * fresh on every request; nothing is cached.
+ * owner holds Support while the school has an active support grant, and nothing else, ever. A staff
+ * member's permissions are what the school's own roles grant (SchoolRoles::grantsOf, custom roles included); a parent's
+ * and a student's, and support's, are the permission registry's. Called fresh on every request; nothing is cached.
  */
 final readonly class SchoolAccess
 {
@@ -31,6 +32,7 @@ final readonly class SchoolAccess
         private ParentRoleSource $parents,
         private IdentityBinder $binder,
         private PermissionRegistry $permissions,
+        private SchoolRoles $schoolRoles,
     ) {}
 
     /** $school must be the current school, so RLS shows only its rows. */
@@ -53,6 +55,7 @@ final readonly class SchoolAccess
         }
 
         $roles = [];
+        $roleIds = [];
         $staffId = null;
         $guardianIds = [];
         $studentId = null;
@@ -62,10 +65,10 @@ final readonly class SchoolAccess
 
             switch ($binding['kind']) {
                 case SubjectKind::Staff:
-                    $staffRoles = $this->staffRoles->rolesFor($subjectId);
-                    if ($staffRoles !== []) {
+                    $held = $this->staffRoles->roleIdsFor($subjectId);
+                    if ($held !== []) {
                         $staffId ??= $subjectId;
-                        array_push($roles, ...$staffRoles);
+                        array_push($roleIds, ...$held);
                     }
                     break;
                 case SubjectKind::Guardian:
@@ -81,6 +84,16 @@ final readonly class SchoolAccess
             }
         }
 
+        // One lookup for every staff role held, built-in and custom alike: the school's stored grants decide.
+        $grants = $this->schoolRoles->grantsOf(array_values(array_unique($roleIds)));
+        $granted = $grants['permissions'];
+        foreach ([Role::Parent, Role::Student] as $role) {
+            if (in_array($role, $roles, true)) {
+                array_push($granted, ...$this->permissions->map()[$role->value]);
+            }
+        }
+        $roles = [...$grants['builtIns'], ...$roles];
+
         return new AccessContext(
             $user->id,
             array_values(array_filter(Role::cases(), fn (Role $role): bool => in_array($role, $roles, true))),
@@ -88,6 +101,8 @@ final readonly class SchoolAccess
             $guardianIds,
             $studentId,
             $this->permissions,
+            array_values(array_unique($granted)),
+            $roleIds !== [],
         );
     }
 }
