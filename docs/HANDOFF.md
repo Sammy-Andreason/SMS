@@ -98,8 +98,9 @@ The Task 14 carries were taken up in Task 14; anything deferred is in the ledger
   - `memory_limit` of at least 256M (the image pixel limit is worked out from it, and dompdf holds a whole document).
   - the first real deploy that runs the school roles migrations (`2027_01_05_000003` to `000005`) runs with `php artisan down`: if old code wrote a `staff_roles` row between the backfill (000004) and `000005`, `000005` would fail and a plain rerun would not fill that row (school roles minor T3-m3).
 - **School roles on any database (dev included):**
-  - `php artisan migrate --database=pgsql_owner` brings the roles tables, seeds the five built-in roles in every school and links existing staff roles; after every migrate the sync (`SyncRolePermissions`) brings new permissions into every school's roles, keeping what each school took away;
+  - `php artisan migrate --database=pgsql_owner` brings the roles tables, seeds the five built-in roles in every school and links existing staff roles; after every migrate the sync (`SyncRolePermissions`) brings new permissions into every school's roles, keeping what each school left off when it saved a role;
   - `php artisan roles:sync` runs the same sync by hand and prints how many schools gained a permission (0 when nothing is new);
+  - on every deploy, run the migrate (or `roles:sync`) before the new code serves requests: a role a school saves in between records the new permission as left off (ruling R29), so that release's new default does not reach that role (the tick is on the Roles screen to switch on);
   - a new module that adds permissions needs nothing more: its `roleGrants` reach the built-in roles on the next migrate, and its money pairs go in its manifest's `roleRules` (`MoneyControlsTest` fails a new approval without one).
 
 ## 5. Still open
