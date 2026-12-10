@@ -8,6 +8,7 @@ use App\Modules\Ledger\Contracts\AccountTotals;
 use App\Modules\Ledger\Contracts\BooksSetup;
 use App\Modules\Ledger\Contracts\CashCounts;
 use App\Modules\Ledger\Contracts\CloseCheckResult;
+use App\Modules\Ledger\Contracts\Finding;
 use App\Modules\Ledger\Contracts\MoneyAccounts;
 use App\Modules\Ledger\Contracts\MoneyKind;
 use App\Modules\Ledger\JournalDraftStatus;
@@ -23,7 +24,7 @@ use Carbon\CarbonImmutable;
 /**
  * The Ledger's own items of a month's close checklist (design 3.15; plan G4), asked first by CloseChecklist:
  * - `ledger.verified` (blocks): ledger:verify passes for the month (LedgerVerifier::run($period); the subledger ties
- *   run whole).
+ *   run whole). What it found is shown in words, without the check's name.
  * - `ledger.no_drafts` (blocks): no manual journal draft dated in the month is a draft, submitted or approved. A
  *   rejected or discarded one is final and a posted one is done, so none of those holds the month.
  * - `ledger.earlier_closed` (blocks): every earlier month from the switch-over month on is closed. Months before the
@@ -78,7 +79,9 @@ final readonly class LedgerCloseChecks
     {
         $result = $this->verifier->run($period);
 
-        return new CloseCheckResult(self::VERIFIED, $result->passed(), true, $result->passed() ? null : implode(' ', $result->lines()));
+        // Each finding's words only: the check's internal name (`[payables.owed_per_supplier]`) is for ledger:verify's
+        // output, never the person closing the month (live re-test N3).
+        return new CloseCheckResult(self::VERIFIED, $result->passed(), true, $result->passed() ? null : implode(' ', array_map(fn (Finding $finding): string => $finding->message, $result->findings())));
     }
 
     private function noDrafts(FiscalPeriod $period): CloseCheckResult

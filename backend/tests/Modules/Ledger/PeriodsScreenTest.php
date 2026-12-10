@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 use App\Modules\Ledger\Actions\DiscardJournalDraft;
 use App\Modules\Ledger\Contracts\BooksSetup;
+use App\Modules\Ledger\Contracts\Finding;
+use App\Modules\Ledger\Contracts\SubledgerCheck;
+use App\Modules\Ledger\Contracts\SubledgerChecks;
 use App\Modules\Ledger\Livewire\MonthEndPackPanel;
 use App\Modules\Ledger\Livewire\Periods;
 use App\Modules\Ledger\Models\FiscalPeriod;
@@ -144,6 +147,41 @@ it('a warning on the screen takes a reason, kept with the close', function (): v
         'banking.reconciled' => 'The statement comes in December',
     ]);
     $screen->assertSee('Counted Nu. 12,000 on 30 Nov by Sonam');
+});
+
+it('a failed check of the books shows its words only, never the check\'s internal name in brackets (live re-test N3)', function (): void {
+    periodsScreen();
+    // A subledger check that fails while the screen is read, then passes again (the harness verifies after the test).
+    $failing = new class implements SubledgerCheck, SubledgerChecks
+    {
+        public bool $fails = true;
+
+        public function checks(): array
+        {
+            return [$this];
+        }
+
+        public function name(): string
+        {
+            return 'payables.owed_per_supplier';
+        }
+
+        public function run(): array
+        {
+            return $this->fails ? [new Finding('payables.owed_per_supplier', 'Accounts payable for Valley Power is Nu. 7,754.00, but their bills owe Nu. 7,433.00.')] : [];
+        }
+    };
+    app()->instance('periods-test.failing-check', $failing);
+    app()->tag(['periods-test.failing-check'], SubledgerChecks::TAG);
+
+    $html = Livewire::test(Periods::class)
+        ->assertSee(__('ledger.periods.blocks'))
+        ->assertSee('Accounts payable for Valley Power is Nu. 7,754.00, but their bills owe Nu. 7,433.00.')
+        ->assertDontSee('[payables.owed_per_supplier]')
+        ->html();
+    // No internal check name, `[module.some_check]`, anywhere in the checklist's text.
+    expect(preg_match('/\[[a-z_]+\.[a-z_]+\]/', strip_tags($html)))->toBe(0);
+    $failing->fails = false;
 });
 
 it('offers no Close for a month that has not ended, and says when it can be', function (): void {
