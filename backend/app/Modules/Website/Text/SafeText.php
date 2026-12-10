@@ -1,0 +1,208 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Website\Text;
+
+use InvalidArgumentException;
+use League\CommonMark\CommonMarkConverter;
+use Symfony\Component\HtmlSanitizer\HtmlSanitizer;
+use Symfony\Component\HtmlSanitizer\HtmlSanitizerConfig;
+
+/**
+ * The safe text format (website plan W3, Review Focus 3, N31): what staff type for news and page text, and the HTML
+ * the public site shows of it. A few marks only: a blank line starts a paragraph, `**bold**`, `*italic*`,
+ * `[words](https://...)` and a line starting `- ` for a bulleted list. Everything else typed is shown as text.
+ *
+ * fromSource() keeps the source (what the editor shows again) and the HTML (what the site shows). clean() is the
+ * sanitizer alone, run again on every render of stored HTML (components/safe-text.blade.php), so HTML in the database
+ * is never trusted as it is.
+ */
+final readonly class SafeText
+{
+    /** The longest source, in characters. */
+    public const int MAX_SOURCE = 20000;
+
+    /**
+     * The longest HTML, in bytes (N31): ten bytes for each source character. The sanitizer cuts its input at a
+     * default of 20,000 bytes without saying so; it is told this instead, and fromSource refuses longer HTML.
+     */
+    public const int MAX_HTML_BYTES = 200_000;
+
+    private function __construct(public string $source, public string $html) {}
+
+    /**
+     * The text staff typed, with its HTML.
+     *
+     * @throws InvalidArgumentException when the source is over MAX_SOURCE characters, or its HTML over MAX_HTML_BYTES
+     */
+    public static function fromSource(string $source): self
+    {
+        if (mb_strlen($source) > self::MAX_SOURCE) {
+            throw new InvalidArgumentException('The text is longer than '.self::MAX_SOURCE.' characters.');
+        }
+
+        $parsed = self::converter()->convert(self::plainLines($source))->getContent();
+        self::refuseLongHtml($parsed);
+
+        $html = trim(self::clean($parsed));
+        self::refuseLongHtml($html);
+
+        return new self($source, $html);
+    }
+
+    /**
+     * Stored HTML made safe: only p, strong, em, ul, li, br and links (http, https, mailto or root-relative, each
+     * with rel="noopener nofollow"); other elements keep their words, or are dropped with them (script, style, ...).
+     */
+    public static function clean(string $html): string
+    {
+        $clean = self::sanitizer()->sanitize($html);
+
+        // Keep the words of a link the sanitizer left without an address (a refused scheme) or with one that is
+        // neither absolute nor root-relative (`gallery`, `../x`, `#top`, `//host`): only `/gallery`, `/news/x` pass.
+        return (string) preg_replace_callback(
+            '~<a\b([^>]*)>(.*?)</a>~s',
+            fn (array $link): string => self::keepsLink($link[1]) ? $link[0] : $link[2],
+            $clean,
+        );
+    }
+
+    /**
+     * Stored HTML as a public page shows it: clean(), then every root-relative link prefixed with $base (the site's
+     * address, SiteUrls::base(): empty on the school's domain, `/site/{slug}` under a staff host), so `/gallery`
+     * opens the gallery in both address modes.
+     */
+    public static function forPage(string $html, string $base): string
+    {
+        return (string) preg_replace_callback(
+            '~(<a\b[^>]*?\shref=")/(?![/\\\\])~',
+            fn (array $link): string => $link[1].e($base).'/',
+            self::clean($html),
+        );
+    }
+
+    /** Whether a cleaned link's attributes carry an address it keeps: http, https, mailto or root-relative. */
+    private static function keepsLink(string $attributes): bool
+    {
+        if (preg_match('~\shref="([^"]+)"~', $attributes, $href) !== 1) {
+            return false;
+        }
+
+        $address = html_entity_decode($href[1], ENT_QUOTES | ENT_HTML5, 'UTF-8');
+
+        return preg_match('~^(?:https?://|mailto:|/(?![/\\\\]))[^\s\x00-\x1F\x7F\\\\]*$~i', $address) === 1;
+    }
+
+    private static function refuseLongHtml(string $html): void
+    {
+        if (strlen($html) > self::MAX_HTML_BYTES) {
+            throw new InvalidArgumentException('The text makes more than '.self::MAX_HTML_BYTES.' bytes of HTML.');
+        }
+    }
+
+    /**
+     * The source, line by line, so text pasted from Word, Google Docs or an email makes only paragraphs and bulleted
+     * lists (Review Focus 3): leading spaces and tabs go (no code blocks, no nesting); a bullet glyph (`•`, `·`,
+     * `*`, `–`, `+`) and a space become `- `; then the marks that would start another block are escaped, after a
+     * bullet too, so they show as typed.
+     */
+    private static function plainLines(string $source): string
+    {
+        $lines = explode("\n", str_replace(["\r\n", "\r"], "\n", $source));
+
+        foreach ($lines as $index => $line) {
+            $line = ltrim($line, " \t");
+
+            if (! self::isMarksOnly($line) && preg_match('/^(?:[-*+•·–])[ \t]+(.*)$/u', $line, $bullet) === 1) {
+                $line = '- '.self::escapeBlockStart(ltrim($bullet[1], " \t"), true);
+            } else {
+                $line = self::escapeBlockStart($line, false);
+            }
+
+            // An image (`![words](address)`) would be dropped with its words: shown as typed instead.
+            $lines[$index] = str_replace('![', '!\[', $line);
+        }
+
+        return implode("\n", $lines);
+    }
+
+    /**
+     * $text with a backslash before what would make it a heading (`#`, or a line of `-`, `=`, `*`, `_` under text),
+     * a quote (`>`), code (backticks, `~`), a numbered list (`1.`, `2)`), a link definition (`[x]: ...`) or, after a
+     * bullet ($inBullet), a nested list.
+     */
+    private static function escapeBlockStart(string $text, bool $inBullet): string
+    {
+        if (self::isMarksOnly($text)) {
+            return '\\'.$text;
+        }
+
+        // One mark at the start: `#`, `>`, `~`, the `.` or `)` after a number, the `[` of `[x]:`, and in a bullet a
+        // second bullet mark.
+        $mark = '/^(?:[#>~]|\d+\K[.)]|\[(?=[^\]]*\]:)'.($inBullet ? '|[-*+](?=[ \t]|$)' : '').')/';
+        $text = (string) preg_replace($mark, '\\\\$0', $text);
+
+        // Every backtick of a leading run.
+        return (string) preg_replace_callback('/^`+/', fn (array $run): string => str_repeat('\\`', strlen($run[0])), $text);
+    }
+
+    /** A line of only `-`, `=`, `*`, `_` and spaces: a rule, or the underline of a heading. */
+    private static function isMarksOnly(string $text): bool
+    {
+        return preg_match('/^[-=*_][-=*_ \t]*$/', $text) === 1;
+    }
+
+    private static function converter(): CommonMarkConverter
+    {
+        static $converter = null;
+
+        if ($converter instanceof CommonMarkConverter) {
+            return $converter;
+        }
+
+        // The CommonMark core only (no tables, no strikethrough): HTML typed is shown as text, unsafe links lose
+        // their address, and a single line break stays one.
+        return $converter = new CommonMarkConverter([
+            'html_input' => 'escape',
+            'allow_unsafe_links' => false,
+            'max_nesting_level' => 10,
+            'renderer' => ['soft_break' => "<br />\n"],
+        ]);
+    }
+
+    private static function sanitizer(): HtmlSanitizer
+    {
+        static $sanitizer = null;
+
+        if ($sanitizer instanceof HtmlSanitizer) {
+            return $sanitizer;
+        }
+
+        $config = (new HtmlSanitizerConfig)
+            // Its default (20,000 bytes) would cut a long article's HTML short.
+            ->withMaxInputLength(self::MAX_HTML_BYTES)
+            ->allowElement('p')
+            ->allowElement('strong')
+            ->allowElement('em')
+            ->allowElement('ul')
+            ->allowElement('li')
+            ->allowElement('br')
+            ->allowElement('a', ['href'])
+            ->allowLinkSchemes(['https', 'http', 'mailto'])
+            ->allowRelativeLinks()
+            ->forceAttribute('a', 'rel', 'noopener nofollow');
+
+        // Kept as their words: what pasted or older HTML may carry. Every other element is dropped with its words.
+        foreach (['div', 'span', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote', 'ol', 'pre', 'code', 'b', 'i', 'u',
+            'section', 'article', 'font', 'table', 'thead', 'tbody', 'tfoot', 'tr', 'td', 'th', 'hr'] as $element) {
+            $config = $config->blockElement($element);
+        }
+
+        foreach (['script', 'style', 'iframe', 'object', 'embed', 'form', 'img', 'svg', 'math'] as $element) {
+            $config = $config->dropElement($element);
+        }
+
+        return $sanitizer = new HtmlSanitizer($config);
+    }
+}

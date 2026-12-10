@@ -13,6 +13,8 @@ it('keeps at least the scope the plan has reached', function (): void {
     expect(MutationScope::NAMESPACES)->toContain('App\Platform\Money')
         // C16: the whole of the fees arithmetic and the fee posting recipes (design 10.3), every mutant killed.
         ->and(MutationScope::NAMESPACES)->toContain('App\Modules\Fees\Calculation', 'App\Modules\Fees\Posting')
+        // Website W3: the safe text format, what public pages show of staff's text.
+        ->and(MutationScope::NAMESPACES)->toContain('App\Modules\Website\Text')
         // School roles phase end: the classes that decide who may do what, every mutant killed (the rest of
         // Platform\Authorization is screens, models and plumbing, covered by the suite, not mutated).
         ->and(MutationScope::FILES)->toContain(

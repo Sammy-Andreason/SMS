@@ -34,6 +34,7 @@ final class MutationScope
         'App\Modules\Payables\Posting',
         'App\Modules\Banking\Calculation',
         'App\Modules\Banking\Posting',
+        'App\Modules\Website\Text',
     ];
 
     /**

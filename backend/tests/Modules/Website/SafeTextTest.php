@@ -1,0 +1,321 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Website\Site\SiteContext;
+use App\Modules\Website\Site\SiteUrls;
+use App\Modules\Website\Text\SafeText;
+use App\Platform\Tenancy\Http\SetPublicSchool;
+use Dom\Element;
+use Dom\HTMLDocument;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Blade;
+use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Facades\URL;
+use Tests\Support\Website;
+
+/*
+ * The safe text format (website plan W3, Review Focus 3, N31): what staff type for news and page text, turned into
+ * HTML that is safe to show on the public site, and cleaned again on every render.
+ */
+
+afterEach(function (): void {
+    URL::defaults([SetPublicSchool::SLUG_PARAMETER => null, SetPublicSchool::HOST_PARAMETER => null]);
+});
+
+dataset('site modes', ['host', 'slug']);
+
+/** Plain text as it arrives pasted from Word, Google Docs or an email: indents, tabs, numbers, glyphs, backticks. */
+function pastedSample(): string
+{
+    return implode("\n", [
+        '    Annual Sports Day',
+        "\tThe whole school gathers on the field.",
+        '',
+        '# Wordone is not a heading',
+        '> Wordtwo is not a quote',
+        '```',
+        'Wordthree is not code',
+        '```',
+        '~~~',
+        'Wordfour is not code either',
+        '~~~',
+        '1. Wordfive is not numbered',
+        '2) Wordsix is not numbered',
+        '',
+        '• Wordseven in a bullet',
+        '· Wordeight in a bullet',
+        '* Wordnine in a bullet',
+        '– Wordten in a bullet',
+        '- # Wordeleven inside a bullet',
+        '- > Wordtwelve inside a bullet',
+        '• 1. Wordthirteen inside a bullet',
+        '- ```Wordfourteen inside a bullet',
+        '- - Wordfifteen inside a bullet',
+        '',
+        'Wordsixteen above a line',
+        '---',
+        'Wordseventeen above equals',
+        '===',
+        '***',
+        '___',
+        '[Wordeighteen]: http://example.test/ref',
+        'Look ![Wordnineteen](/x.png) here',
+        '        Wordtwenty indented far',
+    ]);
+}
+
+/** @return list<string> */
+function pastedWords(): array
+{
+    return ['Annual', 'Sports', 'field', 'Wordone', 'Wordtwo', 'Wordthree', 'Wordfour', 'Wordfive', 'Wordsix', 'Wordseven',
+        'Wordeight', 'Wordnine', 'Wordten', 'Wordeleven', 'Wordtwelve', 'Wordthirteen', 'Wordfourteen', 'Wordfifteen',
+        'Wordsixteen', 'Wordseventeen', 'Wordeighteen', 'Wordnineteen', 'Wordtwenty'];
+}
+
+/**
+ * The element names of $html's top level and of every element's children, as `parent>child` pairs.
+ *
+ * @return list<string>
+ */
+function elementPairs(string $html): array
+{
+    $document = HTMLDocument::createFromString('<!DOCTYPE html><body>'.$html.'</body>', LIBXML_NOERROR);
+    $pairs = [];
+    $walk = function (Element $parent) use (&$walk, &$pairs): void {
+        foreach ($parent->children as $child) {
+            $pairs[] = strtolower($parent->tagName).'>'.strtolower($child->tagName);
+            $walk($child);
+        }
+    };
+    $walk($document->body ?? throw new LogicException('No body.'));
+
+    return $pairs;
+}
+
+/** The text of $html as a reader sees it. */
+function visibleText(string $html): string
+{
+    return html_entity_decode(strip_tags($html), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+}
+
+it('keeps paragraphs, bold, italic, links and bulleted lists', function (): void {
+    $text = SafeText::fromSource("First **bold** and *italic*.\n\nSee [our site](https://example.test/a).\n\n- one\n- two");
+
+    expect($text->source)->toBe("First **bold** and *italic*.\n\nSee [our site](https://example.test/a).\n\n- one\n- two")
+        ->and($text->html)->toContain('<p>First <strong>bold</strong> and <em>italic</em>.</p>')
+        ->and($text->html)->toContain('<a href="https://example.test/a" rel="noopener nofollow">our site</a>')
+        ->and($text->html)->toContain('<ul>')
+        ->and($text->html)->toContain('<li>one</li>')
+        ->and($text->html)->toContain('<li>two</li>')
+        // A render never changes what was stored.
+        ->and(SafeText::clean($text->html))->toBe($text->html);
+});
+
+it('shows typed HTML as text, never as markup', function (): void {
+    $text = SafeText::fromSource('<script>alert(1)</script> and <b onclick="x">bold</b> and <a href="/x">x</a>');
+
+    expect($text->html)->not->toContain('<script')
+        ->and($text->html)->not->toContain('<b')
+        ->and($text->html)->not->toContain('<a')
+        ->and($text->html)->toContain('&lt;script&gt;alert(1)&lt;/script&gt;')
+        ->and(visibleText($text->html))->toContain('<script>alert(1)</script>');
+});
+
+it('removes javascript:, data: and vbscript: links but keeps their words', function (): void {
+    $text = SafeText::fromSource('[one](javascript:alert(1)) [two](data:text/html;base64,PHNjcmlwdD4=) [three](vbscript:x) [four](JaVaScRiPt:x)');
+
+    expect($text->html)->not->toContain('<a')
+        ->and($text->html)->not->toContain('href')
+        ->and(visibleText($text->html))->toContain('one')
+        ->and(visibleText($text->html))->toContain('two')
+        ->and(visibleText($text->html))->toContain('three')
+        ->and(visibleText($text->html))->toContain('four');
+
+    // The same links in stored HTML, cleaned on render, and other hostile addresses: every link left is
+    // https, http, mailto or root-relative; the words stay.
+    $hostile = ['javascript:alert(1)', 'JaVaScRiPt:x', 'java&#9;script:x', ' javascript:x', 'data:text/html,x', 'vbscript:x',
+        '//evil.test', '///evil.test', ' //evil.test', '/\evil.test', '/&#9;/evil.test', 'https:evil.test', '#top', '?q=1', '',
+        'gallery', '../x', 'ftp://example.test/x'];
+    foreach ($hostile as $index => $href) {
+        $clean = SafeText::clean("<p><a href=\"{$href}\">word{$index}</a></p>");
+
+        expect($clean)->toBe("<p>word{$index}</p>", $href);
+    }
+});
+
+it('strips every on* attribute and style from stored HTML on clean()', function (): void {
+    expect(SafeText::clean('<p onclick="x" style="color:red" class="c" id="i">Hello</p>'))->toBe('<p>Hello</p>')
+        ->and(SafeText::clean('<a href="https://example.test" onmouseover="x" style="x" target="_blank" title="t">Go</a>'))
+        ->toBe('<a href="https://example.test" rel="noopener nofollow">Go</a>')
+        ->and(SafeText::clean('<strong onload="x">B</strong><em onfocus="x">I</em><ul onclick="x"><li onclick="x">L</li></ul><br onclick="x" />'))
+        ->toBe('<strong>B</strong><em>I</em><ul><li>L</li></ul><br />');
+});
+
+it('drops script, style, iframe, img and svg with their contents', function (): void {
+    $clean = SafeText::clean('<p>Keep</p><script>Bad1</script><style>Bad2</style><iframe src="https://x.test">Bad3</iframe>'
+        .'<img src="x" alt="Bad4"><svg><text>Bad5</text></svg><object>Bad6</object><embed src="x"><form>Bad7</form>'
+        .'<math><mi>Bad8</mi></math><p>Too</p>');
+
+    expect($clean)->toBe('<p>Keep</p><p>Too</p>');
+});
+
+it('keeps every word of plain text pasted with indents, tabs, numbered lines, bullet glyphs and backticks', function (): void {
+    $html = SafeText::fromSource(pastedSample())->html;
+    $text = visibleText($html);
+
+    foreach (pastedWords() as $word) {
+        expect($text)->toContain($word);
+    }
+
+    // Nothing of the paste's own marks turned into markup, and its numbers, quotes and fences are shown as typed.
+    expect($text)->toContain('1. Wordfive')
+        ->and($text)->toContain('2) Wordsix')
+        ->and($text)->toContain('# Wordone')
+        ->and($text)->toContain('> Wordtwo')
+        ->and($text)->toContain('```')
+        ->and($text)->toContain('1. Wordthirteen')
+        ->and($text)->toContain('Look ![Wordnineteen](/x.png) here')
+        ->and($text)->toContain('[Wordeighteen]: http://example.test/ref')
+        ->and(SafeText::clean($html))->toBe($html);
+});
+
+it('makes only p and ul at the top level, and li only inside ul, from pasted text', function (): void {
+    $html = SafeText::fromSource(pastedSample())->html;
+    $pairs = array_values(array_unique(elementPairs($html)));
+
+    $top = array_values(array_unique(array_map(fn (string $pair): string => substr($pair, strlen('body>')), array_filter($pairs, fn (string $pair): bool => str_starts_with($pair, 'body>')))));
+    sort($top);
+    $allowed = ['body>p', 'body>ul', 'ul>li', 'p>br', 'li>br', 'p>strong', 'p>em', 'li>strong', 'li>em', 'strong>em', 'em>strong'];
+
+    expect($top)->toBe(['p', 'ul'])
+        ->and(array_diff($pairs, $allowed))->toBe([])
+        // No text outside a paragraph or a list item at the top level.
+        ->and(trim((string) preg_replace('~<(p|ul)>.*?</\1>~s', '', $html)))->toBe('')
+        // Seven items: the four glyph bullets and the five bullets with marks after them, one list.
+        ->and(substr_count($html, '<li>'))->toBe(9)
+        ->and(substr_count($html, '<ul>'))->toBe(1);
+});
+
+it('keeps a single line break inside a paragraph as br', function (): void {
+    $html = SafeText::fromSource("Nazhoen Lane\nUpper Town\n  Thimphu")->html;
+
+    expect($html)->toBe("<p>Nazhoen Lane<br />\nUpper Town<br />\nThimphu</p>");
+});
+
+it('keeps the words of headings, numbered lists and pasted spans and divs in stored HTML on clean()', function (): void {
+    $clean = SafeText::clean('<h1>Head1</h1><h2>Head2</h2><h6>Head6</h6><ol><li>Num1</li></ol><div><span style="x">Span1</span></div>'
+        .'<blockquote>Quote1</blockquote><pre><code>Code1</code></pre><b>B1</b><i>I1</i><u>U1</u><section>Sec1</section>'
+        .'<article>Art1</article><font color="red">Font1</font><table><tr><td>Td1</td><th>Th1</th></tr></table><hr>');
+
+    foreach (['Head1', 'Head2', 'Head6', 'Num1', 'Span1', 'Quote1', 'Code1', 'B1', 'I1', 'U1', 'Sec1', 'Art1', 'Font1', 'Td1', 'Th1'] as $word) {
+        expect($clean)->toContain($word);
+    }
+
+    expect(elementPairs($clean))->each->toBe('body>li')
+        ->and($clean)->not->toContain('<h1')
+        ->and($clean)->not->toContain('<ol')
+        ->and($clean)->not->toContain('<table')
+        ->and($clean)->not->toContain('<hr');
+});
+
+it('refuses a source longer than 20,000 characters', function (): void {
+    expect(SafeText::MAX_SOURCE)->toBe(20000)
+        ->and(SafeText::MAX_HTML_BYTES)->toBe(200_000);
+
+    // 20,000 characters (multi-byte ones) pass; one more is refused.
+    $longest = str_repeat('ཀ', SafeText::MAX_SOURCE);
+    expect(SafeText::fromSource($longest)->source)->toBe($longest);
+
+    expect(fn () => SafeText::fromSource($longest.'a'))->toThrow(InvalidArgumentException::class);
+});
+
+it('keeps the last word of a 20,000 character source made of quotes, line breaks and Dzongkha', function (): void {
+    $unit = "\"ཀ\"\n";
+    $source = substr(str_repeat($unit, intdiv(SafeText::MAX_SOURCE, mb_strlen($unit))), 0, -1);
+    $source = mb_substr($source, 0, SafeText::MAX_SOURCE - mb_strlen('LASTWORD')).'LASTWORD';
+    expect(mb_strlen($source))->toBe(SafeText::MAX_SOURCE);
+
+    $html = SafeText::fromSource($source)->html;
+
+    // Longer than the sanitizer's own default cut (20,000 bytes), and kept whole, on save and again on render.
+    expect(strlen($html))->toBeGreaterThan(80_000)
+        ->and($html)->toEndWith('LASTWORD</p>')
+        ->and(SafeText::clean($html))->toBe($html);
+
+    // Stored HTML at the limit is kept whole; HTML longer than any source can make is refused, never cut short.
+    $atLimit = '<p>'.str_repeat('a', SafeText::MAX_HTML_BYTES - strlen('<p>LAST</p>')).'LAST</p>';
+    expect(SafeText::clean($atLimit))->toBe($atLimit);
+});
+
+it('refuses a source whose HTML would pass 200,000 bytes rather than cut it', function (): void {
+    // A web address typed in angle brackets is shown twice (as the address and as its words), and each Dzongkha
+    // letter in it is nine bytes once percent-encoded: under 20,000 characters, over 200,000 bytes of HTML.
+    $source = '<https://example.test/'.str_repeat('ཀ', SafeText::MAX_SOURCE - 30).'>';
+    expect(mb_strlen($source))->toBeLessThanOrEqual(SafeText::MAX_SOURCE);
+
+    expect(fn () => SafeText::fromSource($source))->toThrow(InvalidArgumentException::class);
+});
+
+it('forces rel="noopener nofollow" on every link and keeps root-relative and mailto links', function (): void {
+    $html = SafeText::fromSource('[a](https://example.test) [b](http://example.test) [c](mailto:office@example.test) [d](/gallery) [e](/news/x)')->html;
+
+    expect(substr_count($html, 'rel="noopener nofollow"'))->toBe(5)
+        ->and(substr_count($html, '<a '))->toBe(5)
+        ->and($html)->toContain('href="mailto:office&#64;example.test"')
+        ->and($html)->toContain('<a href="/gallery" rel="noopener nofollow">d</a>')
+        ->and($html)->toContain('<a href="/news/x" rel="noopener nofollow">e</a>')
+        // A rel typed into stored HTML is replaced, never added to.
+        ->and(SafeText::clean('<a href="/x" rel="opener">x</a>'))->toBe('<a href="/x" rel="noopener nofollow">x</a>');
+});
+
+it('drops the link but keeps the words of a relative link that is not root-relative, and of //host', function (): void {
+    expect(SafeText::fromSource('[gallery](gallery)')->html)->toBe('<p>gallery</p>')
+        ->and(SafeText::fromSource('[up](../x)')->html)->toBe('<p>up</p>')
+        ->and(SafeText::fromSource('[away](//evil.test/x)')->html)->toBe('<p>away</p>')
+        ->and(SafeText::fromSource('[top](#top)')->html)->toBe('<p>top</p>')
+        ->and(SafeText::fromSource('Before [**bold** words](gallery) after')->html)->toBe('<p>Before <strong>bold</strong> words after</p>');
+});
+
+it('opens the gallery from an article link to /gallery in both address modes', function (string $mode): void {
+    $school = Website::school('hillview.test');
+    $stored = SafeText::fromSource('See [the gallery](/gallery) and [our partner](https://example.test/gallery). Typed: href="/x"')->html;
+
+    // What SetPublicSchool sets on a public request of this mode.
+    URL::defaults($mode === 'host'
+        ? [SetPublicSchool::HOST_PARAMETER => 'hillview.test']
+        : [SetPublicSchool::SLUG_PARAMETER => $school->slug]);
+    $urls = new SiteUrls(new SiteContext($school, $mode === 'host' ? SiteContext::HOST : SiteContext::SLUG, false));
+
+    $rendered = Blade::render('<x-site::safe-text :html="$html" :urls="$urls" />', ['html' => $stored, 'urls' => $urls]);
+
+    $gallery = siteUrl($school, $mode, '/gallery');
+    $path = (string) parse_url($gallery, PHP_URL_PATH);
+    expect($rendered)->toContain('<a href="'.$path.'" rel="noopener nofollow">the gallery</a>')
+        ->and($rendered)->toContain('<a href="https://example.test/gallery" rel="noopener nofollow">our partner</a>')
+        // Text that looks like a link is shown as typed, never prefixed.
+        ->and($rendered)->toContain('href&#61;&#34;/x&#34;');
+
+    // The link, made absolute against the page's own address, is the school's gallery in that mode, and is
+    // answered by that school's site.
+    $page = siteUrl($school, $mode, '/');
+    $absolute = (string) preg_replace('~^(https?://[^/]+).*$~', '$1', $page).$path;
+    expect($absolute)->toBe($gallery);
+
+    $route = Route::getRoutes()->match(Request::create($absolute));
+    expect((string) $route->getName())->toStartWith("site.{$mode}.");
+})->with('site modes');
+
+it('leaves no {!! !!} in the Website views but the safe-text component', function (): void {
+    $views = new RecursiveIteratorIterator(new RecursiveDirectoryIterator(base_path('app/Modules/Website/Resources/views'), FilesystemIterator::SKIP_DOTS));
+    $raw = [];
+    /** @var SplFileInfo $view */
+    foreach ($views as $view) {
+        $source = (string) file_get_contents($view->getPathname());
+        if (str_contains($source, '{!!') || str_contains($source, '@php echo') || str_contains($source, '<?php') || str_contains($source, '<?=')) {
+            $raw[] = substr($view->getPathname(), strlen(base_path()) + 1);
+        }
+    }
+
+    expect($raw)->toBe(['app/Modules/Website/Resources/views/components/safe-text.blade.php']);
+});
