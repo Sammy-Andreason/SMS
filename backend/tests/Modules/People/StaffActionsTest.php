@@ -709,6 +709,15 @@ it('refuses a staff change made under an access bound for someone other than the
         ->and(inSchool($a, fn (): ?string => Staff::query()->find($librarian->id)?->email))->toBe('lib@example.com');
 });
 
+it('lets support, signed in the real way, give the school admin role (R12 with the signed-in check)', function (): void {
+    [$a] = twoSchools();
+    ActsInSchool::asSupport($a);
+
+    $staff = saveStaff($a, ['name' => 'New Admin', 'roles' => ['school_admin']]);
+
+    expect(staffRoleRows($a, $staff)[0]['role'])->toBe('school_admin');
+});
+
 it('with no access bound, any role may be given (first admin, seeders)', function (): void {
     [$a] = twoSchools();
     unbindAccess();

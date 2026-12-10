@@ -29,7 +29,7 @@ use Illuminate\Support\Facades\DB;
  * Stored: RoleRules::normalise() of the ticks, so the school admin keeps its locked ticks whatever is sent. A newly
  * granted key gets a row (or its false row set true); a key no longer granted has its row set false, never deleted;
  * and every offered tick left off (a together set, all its members) is stored false where it has no row (ruling R29),
- * so what the form showed is what is stored and the sync, which grants only where there is no row, never ticks it.
+ * so what the form showed is what is stored and the sync, which grants a tick only where there is no row, never ticks it.
  * The audit summary names only what the role gained or lost (a new false row changes no access). Every row write is audited by the model, the role's name and description
  * too, and the change as a whole once, as `platform.school_role.permissions_changed`.
  *
