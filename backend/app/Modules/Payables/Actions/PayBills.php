@@ -91,10 +91,15 @@ final readonly class PayBills
     /**
      * @param  array<string, Money>  $billAmounts  bill id => what this payment settles of it
      */
-    public function handle(string $id, string $supplierId, array $billAmounts, PayMethod $method, string $paidFromAccountId, ?string $reference, CarbonImmutable $paidOn, Money $withheld, bool $postToday = false): BillPayment
+    public function handle(string $id, string $supplierId, array $billAmounts, PayMethod $method, string $paidFromAccountId, ?string $reference, CarbonImmutable $paidOn, Money $withheld, bool $postToday = false, ?string $lineBankId = null): BillPayment
     {
         $this->current->require();
         $userId = AccessContext::require(PayablesPermission::BILL_PAY)->userId;
+        // Opened from a statement line ($lineBankId, its bank's ledger account id): paid from that bank only, refused
+        // before anything is saved or numbered (live re-test N6).
+        if ($lineBankId !== null && $paidFromAccountId !== $lineBankId) {
+            throw new FieldError('paid_from_account_id', 'payables.payment.line_bank_fixed');
+        }
         $in = CheckedBillPayment::of($id, $supplierId, $billAmounts, $method, $paidFromAccountId, $reference, $paidOn, $withheld, $postToday);
 
         $payment = FormId::replayOrRun(BillPayment::query(), $in->id, $in->hash(), fn (): BillPayment => $this->record($in, $userId),

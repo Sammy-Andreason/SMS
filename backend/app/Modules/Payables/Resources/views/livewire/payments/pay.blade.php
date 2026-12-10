@@ -73,7 +73,9 @@
         @endif
 
         <x-ui::field.select name="method" :label="__('payables.payment.method')" :options="$methodOptions" :placeholder="false" live required />
-        <x-ui::field.select name="account" :label="__('payables.payment.paid_from')" :options="$accountOptions" required />
+        {{-- From a statement line, its bank only: shown, not changeable (live re-test N6). --}}
+        <x-ui::field.select name="account" :label="__('payables.payment.paid_from')" :options="$accountOptions" required
+            :placeholder="$lineBankFixed ? false : null" :hint="$lineBankFixed ? __('payables.pay.line_bank_hint') : null" :disabled="$lineBankFixed" />
         @if ($needsReference)
             <x-ui::field.text name="reference" :label="__('payables.payment.reference')" :hint="__('payables.payment.reference_hint')" maxlength="50" required />
         @endif

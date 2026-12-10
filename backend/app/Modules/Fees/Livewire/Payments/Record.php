@@ -69,7 +69,9 @@ use Livewire\Component;
  * method, on a method that takes it; a real day; an amount above nothing; a reference of at most 255 characters), and
  * the amount stays when the student is chosen. Nothing is recorded without the clerk's Save. The query's `line` (the
  * line's id) has the payment saved matched to that line, and the Reconcile screen opens saying so (Platform\Ui\BankLines,
- * live test M4); without one, or a line no longer to match, the next form is a clean one.
+ * live test M4); without one, or a line no longer to match, the next form is a clean one. A line it may still match
+ * fixes the account to the line's own bank, whatever the link's `account` says: the only account offered, and the only
+ * one RecordPayment takes (live re-test N6). To use another, the clerk opens the form on its own.
  */
 #[Layout('ui::layouts.school')]
 class Record extends Component
@@ -160,6 +162,13 @@ class Record extends Component
     #[Url(as: 'line', except: '')]
     public string $lineId = '';
 
+    /**
+     * Opened from a line it may still match: the ledger account id of the line's own bank (Platform\Ui\BankLines, never
+     * the link's `account`), the only account offered and the only one RecordPayment takes (live re-test N6).
+     */
+    #[Locked]
+    public ?string $lineBank = null;
+
     /** This request changed the amount or a part where that changes what a save records (not kept between requests). */
     private bool $figuresChanged = false;
 
@@ -176,6 +185,7 @@ class Record extends Component
     {
         $this->requirePermission(FeesPermission::PAYMENT_RECORD);
         $this->fresh();
+        $this->lineBank = app(BankLines::class)->bankOf($this->lineId);
         $this->fromBankLine();
     }
 
@@ -289,7 +299,10 @@ class Record extends Component
 
     public function updatedDepositAccount(): void
     {
-        $this->keepAccountOfMethod();
+        // Another account sent from a line's form is left for the save to refuse (live re-test N6).
+        if ($this->lineBank === null) {
+            $this->keepAccountOfMethod();
+        }
         $this->checkReference();
     }
 
@@ -351,6 +364,8 @@ class Record extends Component
                 null,
                 $this->lines(),
                 $this->postOnToday,
+                // The line's bank as it stands now (live re-test N6): another account is refused before anything is saved.
+                app(BankLines::class)->bankOf($this->lineId),
             ));
         }, fields: fn (): array => $this->lineFields($this->lineStudents()));
 
@@ -378,7 +393,7 @@ class Record extends Component
         }
 
         // The bank line's values were for this payment only.
-        $this->reset('lineAmount', 'lineDate', 'lineReference', 'lineAccount', 'lineId');
+        $this->reset('lineAmount', 'lineDate', 'lineReference', 'lineAccount', 'lineId', 'lineBank');
         $this->fresh();
         $this->savedPaymentId = $payment->id;
         $this->showSaved(__('fees.payments.record.saved', ['receipt' => $payment->receipt_no]));
@@ -395,8 +410,9 @@ class Record extends Component
             'found' => $this->studentId === null ? $this->found() : [],
             'students' => $this->studentRows(),
             'siblings' => $this->studentId === null ? [] : $this->siblings(),
-            'methodOptions' => PaymentMethod::options(receivedOnly: true),
+            'methodOptions' => $this->methodOptions(),
             'accountOptions' => $this->accountOptions(),
+            'lineBankFixed' => $this->lineBank !== null,
             'needsReference' => $method?->needsReference() ?? true,
             'isCheque' => $method === PaymentMethod::Cheque,
             'several' => count($this->studentIds()) > 1,
@@ -432,17 +448,18 @@ class Record extends Component
      */
     private function fromBankLine(): void
     {
-        if (Str::isUuid($this->lineAccount)) {
-            if (! array_key_exists($this->lineAccount, $this->accountOptions())) {
+        $account = $this->lineBank ?? $this->lineAccount;
+        if (Str::isUuid($account)) {
+            if (! array_key_exists($account, $this->accountOptions())) {
                 foreach (array_keys(PaymentMethod::options(receivedOnly: true)) as $method) {
-                    if (array_key_exists($this->lineAccount, app(DepositAccounts::class)->forMethod(PaymentMethod::from($method)))) {
+                    if (array_key_exists($account, app(DepositAccounts::class)->forMethod(PaymentMethod::from($method)))) {
                         $this->method = $method;
                         break;
                     }
                 }
             }
-            if (array_key_exists($this->lineAccount, $this->accountOptions())) {
-                $this->depositAccount = $this->lineAccount;
+            if (array_key_exists($account, $this->accountOptions())) {
+                $this->depositAccount = $account;
             }
         }
         if (FieldInput::isDate($this->lineDate)) {
@@ -506,7 +523,26 @@ class Record extends Component
      */
     private function accountOptions(): array
     {
-        return $this->accountsMemo[$this->method] ??= app(DepositAccounts::class)->forMethod(PaymentMethod::tryFrom($this->method));
+        $options = $this->accountsMemo[$this->method] ??= app(DepositAccounts::class)->forMethod(PaymentMethod::tryFrom($this->method));
+
+        // From a statement line, its bank only (live re-test N6).
+        return $this->lineBank === null ? $options : array_intersect_key($options, [$this->lineBank => true]);
+    }
+
+    /**
+     * The methods offered: every method a payment is received by, or from a statement line only those that pay into
+     * its bank (live re-test N6), so the clerk is never offered one the save would refuse.
+     *
+     * @return array<string, string>
+     */
+    private function methodOptions(): array
+    {
+        $options = PaymentMethod::options(receivedOnly: true);
+        if ($this->lineBank === null) {
+            return $options;
+        }
+
+        return array_filter($options, fn (string $method): bool => array_key_exists((string) $this->lineBank, app(DepositAccounts::class)->forMethod(PaymentMethod::from($method))), ARRAY_FILTER_USE_KEY);
     }
 
     /** @return list<string> the students on the form: the one chosen, then the siblings ticked, in name order */

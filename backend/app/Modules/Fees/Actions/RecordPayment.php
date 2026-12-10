@@ -88,6 +88,10 @@ final readonly class RecordPayment
     {
         $this->current->require();
         $userId = AccessContext::require(FeesPermission::PAYMENT_RECORD)->userId;
+        // Opened from a statement line: into that line's bank only, refused before anything is saved or numbered (N6).
+        if ($in->lineBankId !== null && $in->depositAccountId !== $in->lineBankId) {
+            throw new FieldError('deposit_account_id', 'fees.payment.line_bank_fixed');
+        }
         $payment = CheckedPayment::of($in);
 
         try {

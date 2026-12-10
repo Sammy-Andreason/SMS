@@ -21,7 +21,8 @@ use Illuminate\Auth\Access\AuthorizationException;
  * Payables' Pay bills. The document's entry on the line's bank is matched by hand (MatchByHand, which checks
  * banking.reconcile itself) for the smaller of what is left of each, saying how much of the line is still to match when
  * that is less than the line, or how much of the document is not matched yet when it is more (review minor 2); a
- * document with no entry on the line's bank, on its side, is not matched (`banking.reconcile.not_on_line_bank`); a refusal leaves the document recorded and says why it was not matched. A double submit
+ * document with no entry on the line's bank, on its side, is not matched and the message says where it is instead (the
+ * other bank's Reconcile screen; live re-test N1); a refusal leaves the document recorded and says why it was not matched. A double submit
  * whose match already stands counts as matched; a proposal standing on the pair is said to wait for confirming (F3b
  * review M3). Either way the Reconcile screen of the line's bank opens next.
  */
@@ -37,12 +38,26 @@ final readonly class MatchFromForm implements BankLineMatch
         return $open === null ? null : $this->match($open['line'], $sourceType, $sourceId, $entryDate, $amount);
     }
 
+    public function bankOf(string $lineId): ?string
+    {
+        $open = $this->modules->isOn('banking') ? $this->lines->openLine($lineId, $this->accounts->banks()) : null;
+
+        return $open['bank'] ?? null;
+    }
+
     /** $line matched to the entry on its bank of the document $sourceType $sourceId; what to say, on its bank's Reconcile screen. */
     public function match(BankStatementLine $line, string $sourceType, string $sourceId, CarbonImmutable $entryDate, Money $amount): BankLineMatched
     {
         try {
-            $entry = $this->lines->newEntry($line, $sourceType, $sourceId, $entryDate)
-                ?? throw new FieldError('entries', 'banking.reconcile.not_on_line_bank');
+            $entry = $this->lines->newEntry($line, $sourceType, $sourceId, $entryDate);
+            if ($entry === null) {
+                // Not on this bank (live re-test N1): it cannot be matched here by hand, so say where it is instead.
+                $other = $this->lines->otherBankOf($line, $sourceType, $sourceId, $entryDate, $this->accounts->banks());
+
+                return new BankLineMatched((string) ($other === null
+                    ? __('banking.reconcile.created_not_on_bank', ['amount' => $amount->format()])
+                    : __('banking.reconcile.created_on_other_bank', ['amount' => $amount->format(), 'bank' => $other])), 'banking.reconcile', ['account' => $line->bank_account_id]);
+            }
             $left = $entry['lineLeft']->minusAllowingNegative($entry['share']);
             $entryLeft = $entry['entryLeft']->minusAllowingNegative($entry['share']);
             $status = match (true) {

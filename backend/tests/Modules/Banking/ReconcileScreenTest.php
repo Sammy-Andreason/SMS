@@ -18,13 +18,16 @@ use App\Modules\Banking\Models\BankMatch;
 use App\Modules\Banking\Models\BankStatementLine;
 use App\Modules\Banking\Models\MoneyTransfer;
 use App\Modules\Banking\Support\BankLineLinks;
+use App\Modules\Banking\Support\MatchFromForm;
 use App\Modules\Fees\Actions\VoidPayment;
 use App\Modules\Fees\Livewire\Payments\Record;
 use App\Modules\Fees\Models\FeePayment;
 use App\Modules\Fees\PaymentMethod;
+use App\Modules\Fees\Posting\PaymentRecorded;
 use App\Modules\Ledger\Actions\AddBankAccount;
 use App\Modules\Payables\Actions\SwitchPayablesOn;
 use App\Modules\Payables\Livewire\Payments\Pay;
+use App\Modules\Payables\Models\BillPayment;
 use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Authorization\Role;
 use App\Platform\Identity\Models\User;
@@ -579,29 +582,79 @@ it('a fee payment raised above its line is matched for the line and says how muc
         ->and(session('status'))->toBe(__('banking.reconcile.created_matched_entry_part', ['amount' => 'Nu. 3,500.00', 'matched' => 'Nu. 3,000.00', 'left' => 'Nu. 500.00']));
 });
 
-it('a fee payment or a bill payment from another bank than the line\'s is recorded, not matched, and says why (review minor 2)', function (): void {
+it('from a statement line the bank is the line\'s: shown, not offered for change, and another refused before anything is saved (live re-test N6)', function (): void {
     ['school' => $school, 'pema' => $pema] = reconcileSchool();
     $bank = BankStatements::bank();
     $other = app(AddBankAccount::class)->handle('BNB current');
     $deposit = BankMatches::line(3_000, date: '2026-11-13', reference: 'MB 5150');
 
-    $saved = Livewire::withQueryParams(['line' => $deposit->id, 'amount' => '3000.00', 'date' => '2026-11-13', 'reference' => 'MB 5150', 'account' => $bank->ledger_account_id])
-        ->test(Record::class)->call('choose', $pema)->set('depositAccount', $other->id)->call('save');
-    $saved->assertHasNoErrors();
-    $saved->assertRedirect(route('banking.reconcile', ['school' => $school, 'account' => $bank]));
-    expect(FeePayment::query()->sole()->deposit_account_id)->toBe($other->id)
-        ->and(BankMatch::query()->count())->toBe(0)
-        ->and(session('status'))->toBe(__('banking.reconcile.created_not_matched', ['amount' => 'Nu. 3,000.00', 'reason' => __('banking.reconcile.not_on_line_bank')]));
+    // The line's own bank is what counts, whatever bank the link carries.
+    $form = Livewire::withQueryParams(['line' => $deposit->id, 'amount' => '3000.00', 'date' => '2026-11-13', 'reference' => 'MB 5150', 'account' => $other->id])
+        ->test(Record::class);
+    $form->assertSet('depositAccount', $bank->ledger_account_id)->assertSet('lineBank', $bank->ledger_account_id)
+        ->assertViewHas('accountOptions', fn (array $options): bool => array_keys($options) === [$bank->ledger_account_id]);
+    // Cash goes into no bank: it is not offered here.
+    $form->assertViewHas('methodOptions', fn (array $options): bool => ! array_key_exists(PaymentMethod::Cash->value, $options));
+    // A method that takes the bank keeps it.
+    $form->set('method', PaymentMethod::BankTransfer->value)->assertSet('depositAccount', $bank->ledger_account_id);
+
+    // Another bank sent by hand: refused on the account, nothing recorded, no receipt number used, nothing matched.
+    $form->call('choose', $pema)->assertSee(__('fees.payments.record.line_bank_hint'))->set('depositAccount', $other->id)->call('save')
+        ->assertHasErrors(['depositAccount' => __('fees.payment.line_bank_fixed')]);
+    $form->assertNoRedirect();
+    expect(FeePayment::query()->count())->toBe(0)->and(BankMatch::query()->count())->toBe(0);
+    $form->set('depositAccount', $bank->ledger_account_id)->call('save')->assertHasNoErrors();
+    $form->assertRedirect(route('banking.reconcile', ['school' => $school, 'account' => $bank]));
+    expect(FeePayment::query()->sole()->receipt_no)->toEndWith('000001')
+        ->and(BankMatch::query()->count())->toBe(1);
 
     $druk = Bills::supplier();
     $bill = Bills::submitted($druk, 4_500, 'INV-1');
     $out = BankMatches::line(0, 4_500, '2026-11-14', reference: 'FT 7001');
-    $saved = Livewire::withQueryParams(['line' => $out->id, 'amount' => '4500.00', 'date' => '2026-11-14', 'reference' => 'FT 7001', 'account' => $bank->ledger_account_id])
-        ->test(Pay::class)->set('supplier', $druk->id)->set("bills.{$bill->id}.pay", true)->set('account', $other->id)->call('save');
-    $saved->assertHasNoErrors();
-    $saved->assertRedirect(route('banking.reconcile', ['school' => $school, 'account' => $bank]));
-    expect(BankMatch::query()->count())->toBe(0)
-        ->and(session('status'))->toBe(__('banking.reconcile.created_not_matched', ['amount' => 'Nu. 4,500.00', 'reason' => __('banking.reconcile.not_on_line_bank')]));
+    $pay = Livewire::withQueryParams(['line' => $out->id, 'amount' => '4500.00', 'date' => '2026-11-14', 'reference' => 'FT 7001', 'account' => $other->id])
+        ->test(Pay::class);
+    $pay->assertSet('account', $bank->ledger_account_id)->assertSet('lineBank', $bank->ledger_account_id)
+        ->assertSee(__('payables.pay.line_bank_hint'))
+        ->assertViewHas('accountOptions', fn (array $options): bool => array_keys($options) === [$bank->ledger_account_id])
+        ->assertViewHas('methodOptions', fn (array $options): bool => ! array_key_exists('cash', $options));
+    $pay->set('method', 'cheque')->assertSet('account', $bank->ledger_account_id);
+    $pay->set('supplier', $druk->id)->set("bills.{$bill->id}.pay", true)->set('account', $other->id)->call('save')
+        ->assertHasErrors(['account' => __('payables.payment.line_bank_fixed')]);
+    $pay->assertNoRedirect();
+    expect(BillPayment::query()->count())->toBe(0);
+    $pay->set('account', $bank->ledger_account_id)->call('save')->assertHasNoErrors();
+    $pay->assertRedirect(route('banking.reconcile', ['school' => $school, 'account' => $bank]));
+    expect(BillPayment::query()->sole()->voucher_no)->toEndWith('000001')
+        ->and(BankMatch::query()->count())->toBe(2);
+});
+
+it('a link with no line it may still match leaves the bank free, as the form opened on its own (live re-test N6)', function (): void {
+    reconcileSchool();
+    $bank = BankStatements::bank();
+    $other = app(AddBankAccount::class)->handle('BNB current');
+
+    Livewire::withQueryParams(['amount' => '3000.00', 'account' => $bank->ledger_account_id])->test(Record::class)
+        ->assertSet('lineBank', null)->assertSet('depositAccount', $bank->ledger_account_id)->set('depositAccount', $other->id)
+        ->assertSet('depositAccount', $other->id)->assertDontSee(__('fees.payments.record.line_bank_hint'));
+});
+
+it('a payment from a line that ended on another bank says where it is, not to match it here by hand (live re-test N1)', function (): void {
+    ['pema' => $pema] = reconcileSchool();
+    $other = app(AddBankAccount::class)->handle('BNB current');
+    $deposit = BankMatches::line(3_000, date: '2026-11-13', reference: 'MB 5150');
+
+    // Recorded into the other bank: the line's screen cannot match it, so the message names where it is.
+    $payment = FeePayments::record([[$pema, 3_000]], on: '2026-11-13', account: $other->id, ref: 'MB 5150');
+    $done = app(MatchFromForm::class)->match($deposit, PaymentRecorded::SOURCE_TYPE, $payment->id, $payment->entry_date, $payment->amount);
+    expect($done->status)->toBe(__('banking.reconcile.created_on_other_bank', ['amount' => 'Nu. 3,000.00', 'bank' => 'BNB current']))
+        ->and($done->status)->not->toContain('Match it here by hand')
+        ->and($done->parameters)->toBe(['account' => BankStatements::bank()->id])
+        ->and(BankMatch::query()->count())->toBe(0);
+
+    // Recorded as cash: on no bank, and the message says only that it was not paid through this bank.
+    $cash = FeePayments::record([[$pema, 3_000]], on: '2026-11-13', method: PaymentMethod::Cash, ref: null);
+    expect(app(MatchFromForm::class)->match($deposit, PaymentRecorded::SOURCE_TYPE, $cash->id, $cash->entry_date, $cash->amount)->status)
+        ->toBe(__('banking.reconcile.created_not_on_bank', ['amount' => 'Nu. 3,000.00']));
 });
 
 it('a form opened from a line whose amount is changed says how much of the line is still to match (F3b review M3)', function (): void {

@@ -13,7 +13,7 @@
         remembered(method) { try { return localStorage.getItem(this.key(method)) } catch (e) { return null } },
         remember(method, account) { try { localStorage.setItem(this.key(method), account) } catch (e) {} },
         printFrame(frame) { if (! frame.getAttribute('src')) { return } try { frame.contentWindow.focus(); frame.contentWindow.print() } catch (e) { window.open(frame.src, '_blank') } document.getElementById('payment-search')?.focus() },
-        useRemembered(method) { const account = this.remembered(method); if (account && account !== $wire.depositAccount) { $wire.set('depositAccount', account) } },
+        useRemembered(method) { if ({{ $lineBankFixed ? 'true' : 'false' }}) { return } const account = this.remembered(method); if (account && account !== $wire.depositAccount) { $wire.set('depositAccount', account) } },
     }"
     x-init="useRemembered($wire.method)"
     x-on:payment-saved.window="remember($event.detail.method, $event.detail.account)"
@@ -114,7 +114,9 @@
                     </div>
                 @endif
                 <x-ui::field.date name="receivedOn" :label="__('fees.payments.record.received_on')" required />
-                <x-ui::field.select name="depositAccount" :label="__('fees.payments.record.deposit_account')" :options="$accountOptions" live required />
+                {{-- From a statement line, its bank only: shown, not changeable (live re-test N6). --}}
+                <x-ui::field.select name="depositAccount" :label="__('fees.payments.record.deposit_account')" :options="$accountOptions" live required
+                    :placeholder="$lineBankFixed ? false : null" :hint="$lineBankFixed ? __('fees.payments.record.line_bank_hint') : null" :disabled="$lineBankFixed" />
                 <x-ui::field.post-on-today :offer="$offerPostOnToday" :label="__('fees.payments.record.post_on_today')" :hint="__('fees.payments.record.post_on_today_hint')" />
 
 

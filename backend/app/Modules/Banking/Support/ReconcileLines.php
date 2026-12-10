@@ -296,6 +296,30 @@ final readonly class ReconcileLines
     }
 
     /**
+     * Which of $liveBanks (ledger account id => name, BankingAccounts::banks()) other than $line's own holds the live
+     * entry of the document $sourceType $sourceId entered on $entryDate (live re-test N1: a payment from a line recorded on
+     * another bank is on that bank's Reconcile screen); its name, or null when none does (cash, or not found).
+     *
+     * @param  array<string, string>  $liveBanks
+     */
+    public function otherBankOf(BankStatementLine $line, string $sourceType, string $sourceId, CarbonImmutable $entryDate, array $liveBanks): ?string
+    {
+        $own = $line->bankAccount()->firstOrFail()->ledger_account_id;
+        foreach ($liveBanks as $accountId => $name) {
+            if ($accountId === $own) {
+                continue;
+            }
+            foreach ($this->moneyLines->on($accountId, $entryDate, $entryDate) as $entry) {
+                if ($entry->sourceType === $sourceType && $entry->sourceId === $sourceId && ! $entry->cancelled) {
+                    return $name;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * The entry on $line's bank of the document $sourceType $sourceId just recorded with entry date $entryDate, on the
      * line's side: its id, the share of it to match to the line (the smaller of what is left of each), what is left of
      * the line and of the entry, and the status of a match of the two that already stands (a double submit), null when none does. Null

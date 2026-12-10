@@ -48,7 +48,8 @@ use Livewire\Component;
  * no Banking), the query may carry the line's `amount`, `date`, `reference` and `account` (the bank's ledger account
  * id): the date, the reference and the account (on the first method that takes it) are starting values, each taken
  * only if the form would take it; the amount is shown as a hint, as the bills ticked make the amount. Nothing is paid
- * without the accountant's Save.
+ * without the accountant's Save. A line it may still match fixes the account to the line's own bank, whatever the
+ * link's `account` says: the only account offered, and the only one PayBills takes (live re-test N6).
  */
 #[Layout('ui::layouts.school')]
 class Pay extends Component
@@ -105,6 +106,13 @@ class Pay extends Component
     #[Url(as: 'line', except: '')]
     public string $lineId = '';
 
+    /**
+     * Opened from a line it may still match: the ledger account id of the line's own bank (Platform\Ui\BankLines, never
+     * the link's `account`), the only account offered and the only one PayBills takes (live re-test N6).
+     */
+    #[Locked]
+    public ?string $lineBank = null;
+
     /** @var array<string, list<array{bill: Bill, owed: Money}>> this request's owing bills, waiting ones too, by supplier id (owingAll()) */
     private array $owing = [];
 
@@ -113,6 +121,7 @@ class Pay extends Component
         $this->requirePermission(PayablesPermission::BILL_PAY);
         $this->formId = (string) Str::uuid7();
         $this->paidOn = app(SchoolClock::class)->today()->toDateString();
+        $this->lineBank = app(BankLines::class)->bankOf($this->lineId);
         $this->fromBankLine();
     }
 
@@ -122,11 +131,12 @@ class Pay extends Component
      */
     private function fromBankLine(): void
     {
-        if (Str::isUuid($this->lineAccount)) {
+        $account = $this->lineBank ?? $this->lineAccount;
+        if (Str::isUuid($account)) {
             foreach (PayMethod::cases() as $method) {
-                if (array_key_exists($this->lineAccount, app(PaymentAccounts::class)->forMethod($method))) {
+                if (array_key_exists($account, app(PaymentAccounts::class)->forMethod($method))) {
                     $this->method = $method->value;
-                    $this->account = $this->lineAccount;
+                    $this->account = $account;
                     break;
                 }
             }
@@ -186,8 +196,10 @@ class Pay extends Component
     public function updatedMethod(): void
     {
         $method = PayMethod::tryFrom($this->method);
-        if ($method === null || ! array_key_exists($this->account, app(PaymentAccounts::class)->forMethod($method))) {
-            $this->account = '';
+        $offered = $this->accountOptions($method);
+        if (! array_key_exists($this->account, $offered)) {
+            // From a statement line, its bank stays when the method takes it (live re-test N6).
+            $this->account = $this->lineBank !== null && array_key_exists($this->lineBank, $offered) ? $this->lineBank : '';
         }
         if ($method === PayMethod::Cash) {
             $this->reference = '';
@@ -249,6 +261,8 @@ class Pay extends Component
                 CarbonImmutable::parse($this->paidOn),
                 $this->moneyOrNull('withheld') ?? Money::zero(),
                 $this->postOnToday,
+                // The line's bank as it stands now (live re-test N6): another account is refused before anything is saved.
+                app(BankLines::class)->bankOf($this->lineId),
             );
         }, fields: $fields);
 
@@ -300,13 +314,27 @@ class Pay extends Component
             'rows' => $rows,
             'waitingConfirmation' => $this->waitingConfirmation(),
             'bank' => $supplier === null ? null : VoucherPdf::bankOf($supplier->bank_name, $supplier->account_no_last4),
-            'methodOptions' => PayMethod::options(),
-            'accountOptions' => $method === null ? [] : app(PaymentAccounts::class)->forMethod($method),
+            'methodOptions' => $this->lineBank === null ? PayMethod::options() : array_filter(PayMethod::options(), fn (string $value): bool => $this->accountOptions(PayMethod::from($value)) !== [], ARRAY_FILTER_USE_KEY),
+            'accountOptions' => $this->accountOptions($method),
+            'lineBankFixed' => $this->lineBank !== null,
             'needsReference' => $method?->needsReference() ?? true,
             'total' => $this->total($bills),
             'bankLineAmount' => $this->lineAmountShown(),
             'backUrl' => route('payables.payments', ['school' => app(CurrentSchool::class)->require()]),
         ])->title(__('payables.pay.title'));
+    }
+
+    /**
+     * The money accounts offered for $method (of its kind), or from a statement line its bank only, when the method
+     * takes it (live re-test N6).
+     *
+     * @return array<string, string>
+     */
+    private function accountOptions(?PayMethod $method): array
+    {
+        $options = $method === null ? [] : app(PaymentAccounts::class)->forMethod($method);
+
+        return $this->lineBank === null ? $options : array_intersect_key($options, [$this->lineBank => true]);
     }
 
     /**

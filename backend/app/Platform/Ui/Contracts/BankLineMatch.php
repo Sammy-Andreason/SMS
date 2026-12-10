@@ -23,4 +23,11 @@ interface BankLineMatch
      * form finishes as it does without a line.
      */
     public function afterSave(string $lineId, string $sourceType, string $sourceId, CarbonImmutable $entryDate, Money $amount): ?BankLineMatched;
+
+    /**
+     * The ledger account id of statement line $lineId's bank, when the line is one the signed-in person may still match
+     * here (as afterSave() asks): the form opened from it records on that bank only (live re-test N6). Null otherwise,
+     * and the form takes any account, as it does without a line.
+     */
+    public function bankOf(string $lineId): ?string;
 }
