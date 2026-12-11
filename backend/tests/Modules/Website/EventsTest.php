@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Website\Actions\DeleteEvent;
 use App\Modules\Website\Actions\PublishEvent;
 use App\Modules\Website\Actions\ReorderPhotos;
+use App\Modules\Website\Actions\RetryPublicPhoto;
 use App\Modules\Website\Actions\SaveEvent;
 use App\Modules\Website\Actions\SaveEventWriteUp;
 use App\Modules\Website\Actions\SetCoverPhoto;
@@ -305,6 +306,7 @@ it('refuses every Action and screen to a role without website.manage', function 
         fn () => app(UnpublishEvent::class)->handle($event),
         fn () => app(DeleteEvent::class)->handle($event),
         fn () => app(SaveEventWriteUp::class)->handle($event, 'Words.'),
+        fn () => app(RetryPublicPhoto::class)->handle($photo),
     ] as $action) {
         expect($action)->toThrow(AuthorizationException::class);
     }
@@ -374,4 +376,23 @@ it('refuses in words, never with a 500, an event that loses a race for its slug'
 
     $raced = true;
     expect(app(SaveEvent::class)->handle($draft->refresh(), eventInput(['title' => 'Sports Day']))->slug)->toBe('sports-day');
+});
+
+it('refuses in words to try again for a draft event\'s photo, which is not on the website', function (): void {
+    eventEditor();
+    $event = app(SaveEvent::class)->handle(null, eventInput());
+    [$photo] = eventPhotos($event, 1);
+    expect($photo->refresh()->public)->toBeFalse();
+
+    $refused = eventRefusal(fn () => app(RetryPublicPhoto::class)->handle($photo));
+    expect([$refused->field, $refused->messageKey])->toBe(['photo', 'website.photos.not_public'])
+        ->and(__('website.photos.not_public'))->not->toBe('website.photos.not_public')
+        ->and($photo->refresh()->public)->toBeFalse();
+    expect(Website::publicDisk()->allFiles())->toBe([]);
+
+    // The form shows no mark and no "Try again" for it, and refuses the call in words above the photos.
+    $form = Livewire::test(EventForm::class, ['event' => $event]);
+    $form->assertDontSee(__('website.photo_panel.not_on_site'))->assertDontSee(__('website.photo_panel.retry'));
+    $form->call('retryPhoto', $photo->id)->assertHasErrors(['photoError']);
+    $form->assertSee(__('website.photos.not_public'));
 });

@@ -36,7 +36,7 @@ class Form extends Component
     use HandlesFieldErrors, PhotoPanel, RequiresPermission, WithFileUploads;
 
     /** Every method the screen writes through (ScreenPermissionsTest's form walk calls each with no arguments). */
-    public const array SUBMITS = ['save', 'saveWriteUp', 'uploadPhotos', 'savePhoto', 'movePhoto', 'setCover', 'deletePhoto'];
+    public const array SUBMITS = ['save', 'saveWriteUp', 'uploadPhotos', 'savePhoto', 'movePhoto', 'setCover', 'retryPhoto', 'deletePhoto'];
 
     #[Locked]
     public ?string $recordId = null;

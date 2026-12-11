@@ -5,10 +5,12 @@ declare(strict_types=1);
 use App\Modules\Website\Actions\DeleteAlbum;
 use App\Modules\Website\Actions\ReorderAlbums;
 use App\Modules\Website\Actions\ReorderPhotos;
+use App\Modules\Website\Actions\RetryPublicPhoto;
 use App\Modules\Website\Actions\SaveAlbum;
 use App\Modules\Website\Actions\SetCoverPhoto;
 use App\Modules\Website\Actions\UpdatePhoto;
 use App\Modules\Website\Actions\UploadPhotos;
+use App\Modules\Website\Jobs\WritePhotoRenditions;
 use App\Modules\Website\Livewire\Gallery\Album as AlbumScreen;
 use App\Modules\Website\Livewire\Gallery\Index as GalleryIndex;
 use App\Modules\Website\Models\WebsiteAlbum;
@@ -25,6 +27,7 @@ use App\Platform\Tenancy\Models\School;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
@@ -302,6 +305,7 @@ it('refuses every Action and screen to a role without website.manage', function 
         fn () => app(SaveAlbum::class)->handle($album, 'Renamed'),
         fn () => app(ReorderAlbums::class)->handle([$album->id]),
         fn () => app(DeleteAlbum::class)->handle($album),
+        fn () => app(RetryPublicPhoto::class)->handle($photo),
     ] as $action) {
         expect($action)->toThrow(AuthorizationException::class);
     }
@@ -384,4 +388,37 @@ it('refuses in the album\'s words to delete an album whose photo a post shows, a
         ->call('deleteAlbum')
         ->assertSee(__('website.album.photo_in_use'))
         ->assertHasErrors(['albumError']);
+});
+
+it('marks a photo whose public copies were never written and writes them on "Try again"', function (): void {
+    galleryEditor();
+    $album = app(SaveAlbum::class)->handle(null, 'Sports day');
+    // The queue worker is down: the upload queues the write, and it never runs.
+    Queue::fake();
+    [$missing, $written] = albumPhotos($album, 2);
+    app()->call([new WritePhotoRenditions($written->id), 'handle']);
+    expect([$missing->refresh()->public, $missing->public_at, $written->refresh()->public_at === null])->toBe([true, null, false]);
+
+    // The album screen says which photo is not on the website yet, and offers to try again for that one only.
+    $screen = Livewire::test(AlbumScreen::class, ['album' => $album]);
+    $screen->assertSeeInOrder([__('website.photo_panel.not_on_site'), __('website.photo_panel.retry')]);
+    expect(substr_count($screen->html(), __('website.photo_panel.not_on_site')))->toBe(1)
+        ->and(substr_count($screen->html(), "retryPhoto('{$missing->id}')"))->toBe(1)
+        ->and($screen->html())->not->toContain("retryPhoto('{$written->id}')");
+
+    $screen->call('retryPhoto', $missing->id)->assertHasNoErrors();
+    $screen->assertSee(__('website.photo_panel.retried'));
+    $jobs = Queue::pushed(WritePhotoRenditions::class, fn (WritePhotoRenditions $job): bool => $job->photoId === $missing->id);
+    expect($jobs)->toHaveCount(2);
+    $retry = $jobs->last();
+    assert($retry instanceof WritePhotoRenditions);
+    app()->call([$retry, 'handle']);
+
+    Website::publicDisk()->assertExists(Website::copies($missing));
+    expect($missing->refresh()->public_at)->not->toBeNull();
+    Livewire::test(AlbumScreen::class, ['album' => $album])->assertDontSee(__('website.photo_panel.not_on_site'))->assertDontSee(__('website.photo_panel.retry'));
+
+    // A photo already on the website: trying again queues nothing.
+    app(RetryPublicPhoto::class)->handle($missing);
+    expect(Queue::pushed(WritePhotoRenditions::class, fn (WritePhotoRenditions $job): bool => $job->photoId === $missing->id))->toHaveCount(2);
 });

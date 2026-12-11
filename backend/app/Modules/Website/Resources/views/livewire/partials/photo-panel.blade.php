@@ -1,7 +1,8 @@
 {{--
     The photo panel of an album's screen and an event's form (Livewire\PhotoPanel): $panelPhotos, each ['photo' =>
     WebsitePhoto, 'url' => its private preview link], by position; $intro and $altHint, the owner's own lines. Upload
-    several, describe and caption each, move, make cover, delete (confirmed).
+    several, describe and caption each, move, make cover, delete (confirmed). A photo that should be on the website and
+    is not (public, its copies never written) is marked, with "Try again".
 --}}
 <section class="mt-6 flex flex-col gap-4 border-t border-line pt-6" aria-labelledby="photo-panel-head">
     <div>
@@ -35,6 +36,10 @@
                         @error("photoText.{$photo->id}.caption")<span class="ui-error" role="alert">{{ $message }}</span>@enderror
                     </div>
                     <div class="flex flex-wrap items-center gap-2">
+                        @if ($photo->public && $photo->public_at === null)
+                            <span class="ui-pill ui-pill-warn">{{ __('website.photo_panel.not_on_site') }}</span>
+                            <button type="button" class="ui-btn ui-btn-sm" wire:click="retryPhoto('{{ $photo->id }}')">{{ __('website.photo_panel.retry') }}</button>
+                        @endif
                         @if ($photo->is_cover)
                             <span class="ui-pill ui-pill-good">{{ __('website.photo_panel.cover') }}</span>
                         @else

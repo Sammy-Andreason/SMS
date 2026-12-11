@@ -103,6 +103,7 @@ The Task 14 carries were taken up in Task 14; anything deferred is in the ledger
     - the queue worker's `memory_limit` must be at least the web workers' (and 256M or more): the worker decodes and resizes the photos, and the largest picture allowed is worked out from the memory limit, so a lower one in the worker fails photos the upload accepted;
     - copies are served with a one-year cache header, so a CDN or proxy in front of the bucket may keep showing a withdrawn photo: unpublishing removes it from our storage, not from caches, and a real takedown also needs a CDN purge;
     - `php artisan storage:link` on each deploy target that uses the local public disk (it links `public/website-media`);
+    - the main queue worker must be running (it serves the `default` queue, which writes the copies): with it stopped, a newly published photo stays off the site, marked "Not on the website yet" in its album's or event's photo panel, where "Try again" queues it again once the worker runs (W1 review I2);
     - every school domain pointed at the server (DNS and TLS), set by the platform owner on the Schools screen; uptime checks use a staff host, since on a school's domain `/up` is the site's not-found page (WR3);
     - `php artisan route:cache` is safe: a guard-rail test checks the public host pattern with the routes compiled.
 - **School roles on any database (dev included):**

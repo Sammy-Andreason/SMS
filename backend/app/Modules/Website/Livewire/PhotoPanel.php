@@ -6,6 +6,7 @@ namespace App\Modules\Website\Livewire;
 
 use App\Modules\Website\Actions\DeletePhoto;
 use App\Modules\Website\Actions\ReorderPhotos;
+use App\Modules\Website\Actions\RetryPublicPhoto;
 use App\Modules\Website\Actions\SetCoverPhoto;
 use App\Modules\Website\Actions\UpdatePhoto;
 use App\Modules\Website\Actions\UploadPhotos;
@@ -21,10 +22,11 @@ use Livewire\Attributes\Locked;
 
 /**
  * The photo panel of an album's screen and an event's form (website plan W7, W8; views/livewire/photo-panel): several
- * photos uploaded at once, each described and captioned, moved up or down, made the cover, or deleted once confirmed.
+ * photos uploaded at once, each described and captioned, moved up or down, made the cover, or deleted once confirmed;
+ * a photo that should be on the website and is not (its copies were never written) is marked, with "Try again".
  * Every method re-checks website.manage first and finds a photo only among the owner's own (photoOwner()): a photo of
  * another album or event, or of none, is not found. For a component using HandlesFieldErrors, RequiresPermission and
- * WithFileUploads; its SUBMITS list names uploadPhotos, savePhoto, movePhoto, setCover and deletePhoto.
+ * WithFileUploads; its SUBMITS list names uploadPhotos, savePhoto, movePhoto, setCover, retryPhoto and deletePhoto.
  */
 trait PhotoPanel
 {
@@ -103,6 +105,17 @@ trait PhotoPanel
 
         if ($this->attempt(fn () => app(SetCoverPhoto::class)->handle($photo), fields: ['photo' => 'photoError'])) {
             $this->showSaved(__('website.photo_panel.cover_set'));
+        }
+    }
+
+    /** Queues again the public copies of a photo that should be on the website and is not (RetryPublicPhoto). */
+    public function retryPhoto(string $photoId = ''): void
+    {
+        $this->requirePermission(WebsitePermission::MANAGE);
+        $photo = $this->panelPhoto($photoId);
+
+        if ($this->attempt(fn () => app(RetryPublicPhoto::class)->handle($photo), fields: ['photo' => 'photoError'])) {
+            $this->showSaved(__('website.photo_panel.retried'));
         }
     }
 
