@@ -15,13 +15,16 @@ use App\Platform\Authorization\AccessContext;
 use App\Platform\Database\Transactions;
 use App\Platform\Http\FieldError;
 use App\Platform\Tenancy\CurrentSchool;
+use App\Platform\Tenancy\Models\School;
 use Illuminate\Http\UploadedFile;
 
 /**
  * Loads the school's starting content (website plan W12, StartingContent): every page's text published, the demo's
  * posts, events and albums published, Our People's groups and rows. Run by SwitchWebsiteOn the first time the website
  * is switched on, and from the start page while the website holds nothing (`Queries\WebsiteContent::isEmpty`);
- * refused otherwise (`form|website.start.has_content`).
+ * refused otherwise (`form|website.start.has_content`). Only for the school the content belongs to (`isFor`, config
+ * `sites.starting_content_school`, WR100): any other school is refused (`form|website.start.not_offered`), since the
+ * content carries that school's name, contact email and people.
  *
  * Every row goes through the module's own Actions (so each photo through FileStore::putImage and PublicPhotos, its
  * public copies written by the queued job after commit), all in one transaction: a refusal anywhere loads nothing.
@@ -51,10 +54,24 @@ final readonly class LoadStartingContent
         private SavePerson $savePerson,
     ) {}
 
+    /**
+     * Whether the starting content is $school's to load: its slug is config `sites.starting_content_school`. With
+     * none named, no school's.
+     */
+    public static function isFor(School $school): bool
+    {
+        $slug = config('sites.starting_content_school');
+
+        return is_string($slug) && trim($slug) !== '' && trim($slug) === $school->slug;
+    }
+
     public function handle(?string $photoRoot = null): void
     {
-        $this->current->require();
+        $school = $this->current->require();
         AccessContext::require(WebsitePermission::MANAGE);
+        if (! self::isFor($school)) {
+            throw new FieldError('form', 'website.start.not_offered');
+        }
         $root = $photoRoot ?? config('sites.starting_photos');
         $root = is_string($root) && is_dir($root) ? rtrim($root, '/') : null;
 

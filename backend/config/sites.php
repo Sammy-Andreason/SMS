@@ -19,6 +19,15 @@ return [
         [...explode(',', (string) env('STAFF_HOSTS', '')), is_string($appHost) ? $appHost : '', 'localhost', '127.0.0.1'],
     ), fn (string $host): bool => $host !== ''))),
 
+    // The slug of the one school the starting content belongs to (website plan W12, phase W2 fix wave, WR100): only it
+    // is offered or loaded the starting content (its name, contact email and people). Any other school's website
+    // switches on empty, for its staff to fill in. Unset (the default), no school is offered it.
+    'starting_content_school' => (static function (): ?string {
+        $slug = trim((string) env('WEBSITE_STARTING_CONTENT_SCHOOL', ''));
+
+        return $slug === '' ? null : $slug;
+    })(),
+
     // Where the website's starting content reads its photos (website plan W12, N28): the frozen demo's assets folder
     // at the repository's root, beside backend/. A deploy that ships only backend/ sets WEBSITE_STARTING_PHOTOS to a
     // folder holding them (a relative path is from backend/); without them the starting content loads with no photos.

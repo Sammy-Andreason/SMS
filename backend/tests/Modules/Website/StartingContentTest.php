@@ -10,6 +10,7 @@ use App\Modules\Website\Jobs\WritePhotoRenditions;
 use App\Modules\Website\Livewire\Start;
 use App\Modules\Website\Models\WebsiteAlbum;
 use App\Modules\Website\Models\WebsiteEvent;
+use App\Modules\Website\Models\WebsiteMessage;
 use App\Modules\Website\Models\WebsitePage;
 use App\Modules\Website\Models\WebsitePeopleGroup;
 use App\Modules\Website\Models\WebsitePerson;
@@ -18,14 +19,19 @@ use App\Modules\Website\Models\WebsitePost;
 use App\Modules\Website\PageKey;
 use App\Modules\Website\Pages\PageContent;
 use App\Modules\Website\Pages\PageSchema;
+use App\Modules\Website\Queries\PublicSite;
 use App\Modules\Website\Queries\WebsiteContent;
 use App\Modules\Website\StartingContent\StartingContent;
 use App\Platform\Authorization\Role;
 use App\Platform\Http\FieldError;
+use App\Platform\Notifications\Mail\NoticeMail;
+use App\Platform\Notifications\Models\NotificationDelivery;
 use App\Platform\Settings\Actions\SwitchModule;
+use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
 use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
@@ -44,10 +50,16 @@ afterEach(function (): void {
 
 dataset('site modes', ['host', 'slug']);
 
-/** A school with its own domain, the website on unless $on is false, and a principal of it signed in. */
-function startingSchool(bool $on = true): School
+/**
+ * A school with its own domain, the website on unless $on is false, and a principal of it signed in. It is the school
+ * the starting content belongs to (config `sites.starting_content_school`) unless $named is false.
+ */
+function startingSchool(bool $on = true, string $domain = 'hillview.test', bool $named = true): School
 {
-    $school = Website::school('hillview.test', on: $on);
+    $school = Website::school($domain, on: $on);
+    if ($named) {
+        config(['sites.starting_content_school' => $school->slug]);
+    }
     ActsInSchool::signedIn($school, ActsInSchool::userWithRole($school, Role::Principal));
 
     return $school;
@@ -152,6 +164,7 @@ it('loads the demo\'s pages, posts, events, albums and people when the website i
 
 it('offers the load on the start page when the website was switched on from the Settings modules screen', function (): void {
     $school = Website::school('hillview.test', on: false);
+    config(['sites.starting_content_school' => $school->slug]);
     ActsInSchool::setupAdmin($school);
     Queue::fake();
 
@@ -415,4 +428,62 @@ it('keeps a page\'s saved draft and its photo, and fills the pages with nothing 
         ->and(startingPage(PageKey::About)->text('head.title'))->toBe('A school built around the child')
         ->and(WebsitePage::query()->whereNotNull('published_at')->count())->toBe(8)
         ->and(WebsitePost::query()->count())->toBe(8);
+});
+
+it('switches another school\'s website on empty, offers it no starting content, and never emails its enquiries to the named school', function (): void {
+    // School A is the one the starting content belongs to, and has it loaded. No Queue::fake here: it would swallow
+    // the email notice below, and the test would prove nothing.
+    $a = startingSchool(on: false);
+    app(SwitchWebsiteOn::class)->handle();
+    expect(WebsitePost::query()->count())->toBe(8);
+    ActsInSchool::none();
+
+    // School B's principal opens the start page: it says the website starts empty, and switching on loads nothing.
+    $b = startingSchool(on: false, domain: 'riverside.test', named: false);
+    expect(config('sites.starting_content_school'))->toBe($a->slug);
+    Livewire::test(Start::class)->assertSee(__('website.start.intro_empty'))->assertDontSee(__('website.start.intro'))
+        ->call('save')->assertHasNoErrors();
+    expect(app(WebsiteContent::class)->isEmpty())->toBeTrue()
+        ->and(WebsitePage::query()->whereNotNull('published_at')->count())->toBe(0)
+        ->and(WebsitePost::query()->count())->toBe(0)
+        ->and(WebsitePerson::query()->count())->toBe(0)
+        ->and(WebsitePhoto::query()->count())->toBe(0);
+
+    // On and empty: no load is offered, and one sent by hand is refused in words and loads nothing.
+    Livewire::test(Start::class)->assertSee(__('website.start.on'))->assertSee(__('website.start.empty_intro'))
+        ->assertDontSee(__('website.start.load'))->assertDontSee(__('website.start.load_intro'))
+        ->call('load')->assertHasErrors(['formError' => __('website.start.not_offered')]);
+    expect(fn () => app(LoadStartingContent::class)->handle())
+        ->toThrow(fn (FieldError $e) => expect([$e->field, $e->messageKey])->toBe(['form', 'website.start.not_offered']));
+    expect(app(WebsiteContent::class)->isEmpty())->toBeTrue();
+    ActsInSchool::none();
+
+    // An enquiry on B's site is kept in B, with no email notice at all (B has no site email yet): never to A's.
+    Mail::fake();
+    http()->withServerVariables(['REMOTE_ADDR' => '198.51.100.77'])
+        ->post(siteUrl($b, 'host', '/admissions/enquiry'), ['name' => 'Sonam Dema', 'reach' => 'sonam@example.test', 'child_name' => 'Karma Dema', 'grade' => 'Grade 1', 'message' => 'Is there a bus?'])
+        ->assertRedirect();
+    $pilotEmail = demoText('site.email', raw: true);
+    Mail::assertNotSent(NoticeMail::class, fn (NoticeMail $mail): bool => $mail->hasTo($pilotEmail));
+    Mail::assertNothingSent();
+    app(CurrentSchool::class)->run($b, function (): void {
+        expect(WebsiteMessage::query()->sole()->noticed)->toBeFalse()
+            ->and(NotificationDelivery::query()->where('type', 'website.new_message')->count())->toBe(0)
+            ->and(app(PublicSite::class)->page(PageKey::Site)->text('email'))->toBe('');
+    });
+    http()->get(siteUrl($b, 'host', '/'))->assertOk()->assertDontSee($pilotEmail)->assertDontSee(demoText('site.footer.copyright'));
+});
+
+it('offers and loads the starting content to no school while none is named', function (): void {
+    startingSchool(on: false, named: false);
+    expect(config('sites.starting_content_school'))->toBeNull();
+    Queue::fake();
+
+    Livewire::test(Start::class)->assertSee(__('website.start.intro_empty'));
+    app(SwitchWebsiteOn::class)->handle();
+
+    expect(app(WebsiteContent::class)->isEmpty())->toBeTrue();
+    expect(fn () => app(LoadStartingContent::class)->handle())
+        ->toThrow(fn (FieldError $e) => expect([$e->field, $e->messageKey])->toBe(['form', 'website.start.not_offered']));
+    Queue::assertNothingPushed();
 });

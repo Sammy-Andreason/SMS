@@ -1,7 +1,8 @@
 {{--
     The Website start page. On ($on): says so and links the website's screens; holding nothing yet ($empty), it
-    offers the starting content. Switched off by the school admin ($switchedOff): a note. Never switched: the button
-    that switches it on (which loads the starting content too).
+    offers the starting content to the school it belongs to ($starting, WR100) and tells any other school its website
+    starts empty. Switched off by the school admin ($switchedOff): a note. Never switched: the button that switches it
+    on (which loads the starting content too, for that school only).
 --}}
 <div class="flex flex-col gap-5">
     <x-ui::page-header :eyebrow="__('website.eyebrow')" :title="__('website.start.title')" :subtitle="__('website.start.subtitle')" />
@@ -19,14 +20,16 @@
                 <a href="{{ route('website.posts', ['school' => app(\App\Platform\Tenancy\CurrentSchool::class)->require()]) }}" class="ui-btn">{{ __('website.nav.posts') }}</a>
                 <a href="{{ route('website.events', ['school' => app(\App\Platform\Tenancy\CurrentSchool::class)->require()]) }}" class="ui-btn">{{ __('website.nav.events') }}</a>
             </div>
-            @if ($empty)
+            @if ($empty && $starting)
                 <p class="m-0">{{ __('website.start.load_intro') }}</p>
                 <div><button type="button" class="ui-btn ui-btn-primary" wire:click="load">{{ __('website.start.load') }}</button></div>
+            @elseif ($empty)
+                <p class="m-0">{{ __('website.start.empty_intro') }}</p>
             @endif
         @elseif ($switchedOff)
             <p class="ui-note ui-note-warn m-0">{{ __('website.start.off_hint') }}</p>
         @else
-            <p class="m-0">{{ __('website.start.intro') }}</p>
+            <p class="m-0">{{ $starting ? __('website.start.intro') : __('website.start.intro_empty') }}</p>
             <div><button type="button" class="ui-btn ui-btn-primary" wire:click="save">{{ __('website.start.switch_on') }}</button></div>
         @endif
         @error('formError')
