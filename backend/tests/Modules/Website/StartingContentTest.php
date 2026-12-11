@@ -475,8 +475,13 @@ it('switches another school\'s website on empty, offers it no starting content, 
 });
 
 it('offers and loads the starting content to no school while none is named', function (): void {
-    startingSchool(on: false, named: false);
+    $school = startingSchool(on: false, named: false);
+    // phpunit.xml forces the setting blank, so a developer's .env never names a school here.
     expect(config('sites.starting_content_school'))->toBeNull();
+    foreach ([null, '', '  '] as $blank) {
+        config(['sites.starting_content_school' => $blank]);
+        expect(LoadStartingContent::isFor($school))->toBeFalse();
+    }
     Queue::fake();
 
     Livewire::test(Start::class)->assertSee(__('website.start.intro_empty'));

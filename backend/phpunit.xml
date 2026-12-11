@@ -49,6 +49,7 @@
         <!-- The website's starting photos (sites.starting_photos, website plan N28): three small fixture images, so a
              test that switches the website on loads quickly. One test reads the real set from website-demo/assets. -->
         <env name="WEBSITE_STARTING_PHOTOS" value="tests/Fixtures/website-photos" force="true"/>
+        <env name="WEBSITE_STARTING_CONTENT_SCHOOL" value="" force="true"/>
         <env name="PULSE_ENABLED" value="false"/>
         <env name="TELESCOPE_ENABLED" value="false"/>
         <env name="NIGHTWATCH_ENABLED" value="false"/>
