@@ -22,7 +22,7 @@ use Throwable;
 final readonly class EmailChannel
 {
     /** The error of a delivery whose job died without an outcome: whether the mailer sent it is not known. */
-    public const string LOST = 'unknown';
+    public const string LOST = LostDelivery::ERROR;
 
     public function __construct(private SchoolClock $clock) {}
 
@@ -66,14 +66,6 @@ final readonly class EmailChannel
     /** Marks an email delivery that is still queued failed with error LOST (its job died); any other is left as it is. */
     public function markLost(string $deliveryId): void
     {
-        DB::transaction(function () use ($deliveryId): void {
-            $delivery = NotificationDelivery::query()->whereKey($deliveryId)->lockForUpdate()->first();
-
-            if ($delivery?->channel === Channel::Email && $delivery->status === DeliveryStatus::Queued) {
-                $delivery->status = DeliveryStatus::Failed;
-                $delivery->error = self::LOST;
-                $delivery->save();
-            }
-        });
+        LostDelivery::mark($deliveryId, Channel::Email);
     }
 }

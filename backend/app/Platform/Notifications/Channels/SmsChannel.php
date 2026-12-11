@@ -33,7 +33,7 @@ final readonly class SmsChannel
     private const string GSM_EXTENDED = "^{}\\[~]|€\f";
 
     /** The error of a delivery whose job died without an outcome: whether the gateway sent it is not known. */
-    public const string LOST = 'unknown';
+    public const string LOST = LostDelivery::ERROR;
 
     public function __construct(private Container $container, private SchoolClock $clock) {}
 
@@ -123,14 +123,6 @@ final readonly class SmsChannel
     /** Marks a delivery that is still queued failed with error LOST (its job died); any other is left as it is. */
     public function markLost(string $deliveryId): void
     {
-        DB::transaction(function () use ($deliveryId): void {
-            $delivery = NotificationDelivery::query()->whereKey($deliveryId)->lockForUpdate()->first();
-
-            if ($delivery?->status === DeliveryStatus::Queued) {
-                $delivery->status = DeliveryStatus::Failed;
-                $delivery->error = self::LOST;
-                $delivery->save();
-            }
-        });
+        LostDelivery::mark($deliveryId);
     }
 }

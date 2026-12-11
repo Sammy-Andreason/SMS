@@ -7,6 +7,7 @@ namespace App\Modules\Website\Livewire\Gallery;
 use App\Modules\Website\Actions\DeleteAlbum;
 use App\Modules\Website\Actions\ReorderAlbums;
 use App\Modules\Website\Actions\SaveAlbum;
+use App\Modules\Website\Livewire\OneStep;
 use App\Modules\Website\Models\WebsiteAlbum;
 use App\Modules\Website\Site\SiteContext;
 use App\Modules\Website\Site\SiteUrls;
@@ -66,19 +67,10 @@ class Index extends Component
         $this->requirePermission(WebsitePermission::MANAGE);
         $album = $this->album($albumId);
 
-        $ids = array_values(array_map(fn (WebsiteAlbum $each): string => $each->id, $this->albums()->all()));
-        $at = array_search($album->id, $ids, true);
-        $to = match ($direction) {
-            'up' => is_int($at) ? $at - 1 : -1,
-            'down' => is_int($at) ? $at + 1 : -1,
-            default => -1,
-        };
-        if (! is_int($at) || ! isset($ids[$to])) {
-            return;
+        $ids = OneStep::move(array_values(array_map(fn (WebsiteAlbum $each): string => $each->id, $this->albums()->all())), $album->id, $direction);
+        if ($ids !== null) {
+            $this->attempt(fn () => app(ReorderAlbums::class)->handle($ids), fields: ['albums' => 'albumError']);
         }
-        [$ids[$at], $ids[$to]] = [$ids[$to], $ids[$at]];
-
-        $this->attempt(fn () => app(ReorderAlbums::class)->handle(array_values($ids)), fields: ['albums' => 'albumError']);
     }
 
     /** Asks to confirm the delete of an album (deleteAlbum() does it). */

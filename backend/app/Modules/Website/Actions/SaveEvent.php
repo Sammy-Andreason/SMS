@@ -7,6 +7,7 @@ namespace App\Modules\Website\Actions;
 use App\Modules\Website\EventType;
 use App\Modules\Website\Models\WebsiteEvent;
 use App\Modules\Website\PublishStatus;
+use App\Modules\Website\Slugs;
 use App\Modules\Website\WebsitePermission;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Database\Transactions;
@@ -15,7 +16,6 @@ use App\Platform\Http\FieldError;
 use App\Platform\Http\FieldInput;
 use App\Platform\Tenancy\CurrentSchool;
 use Illuminate\Database\QueryException;
-use Illuminate\Support\Str;
 
 /**
  * Writes a website event (website plan W7): a new one as a draft, or $event as it is now. Title 1 to MAX_TITLE
@@ -74,7 +74,7 @@ final readonly class SaveEvent
                     $event->status = PublishStatus::Draft;
                 }
                 if (! $event->exists || (! $event->isPublished() && $event->title !== $title)) {
-                    $event->slug = $this->slugFor($title, $event->id);
+                    $event->slug = Slugs::free(WebsiteEvent::query(), $title, 'event', $event->id);
                 }
 
                 $event->fill([
@@ -94,21 +94,5 @@ final readonly class SaveEvent
             // Another one took the same address between the check and the save: save again for the next free one.
             throw Violation::is($e, self::SLUG_INDEX) ? new FieldError('title', 'website.events.slug_taken') : $e;
         }
-    }
-
-    /** The title's slug, or `event-` and the id's first 8 characters, with `-2`, `-3` while another event has it. */
-    private function slugFor(string $title, string $id): string
-    {
-        $base = Str::slug($title);
-        if ($base === '') {
-            $base = 'event-'.substr($id, 0, 8);
-        }
-
-        $slug = $base;
-        for ($n = 2; WebsiteEvent::query()->where('slug', $slug)->whereKeyNot($id)->exists(); $n++) {
-            $slug = $base.'-'.$n;
-        }
-
-        return $slug;
     }
 }

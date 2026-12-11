@@ -9,6 +9,7 @@ use App\Modules\Website\Models\WebsitePost;
 use App\Modules\Website\Photos\PublicPhotos;
 use App\Modules\Website\PostKind;
 use App\Modules\Website\PublishStatus;
+use App\Modules\Website\Slugs;
 use App\Modules\Website\Text\SafeText;
 use App\Modules\Website\WebsitePermission;
 use App\Platform\Authorization\AccessContext;
@@ -19,7 +20,6 @@ use App\Platform\Http\FieldInput;
 use App\Platform\Tenancy\CurrentSchool;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\UploadedFile;
-use Illuminate\Support\Str;
 use InvalidArgumentException;
 
 /**
@@ -88,7 +88,7 @@ final readonly class SavePost
                     $post->status = PublishStatus::Draft;
                 }
                 if (! $post->exists || (! $post->isPublished() && $post->title !== $title)) {
-                    $post->slug = $this->slugFor($title, $post->id);
+                    $post->slug = Slugs::free(WebsitePost::query(), $title, 'post', $post->id);
                 }
 
                 $post->fill([
@@ -144,21 +144,5 @@ final readonly class SavePost
                 default => $e,
             };
         }
-    }
-
-    /** The title's slug, or `post-` and the id's first 8 characters, with `-2`, `-3` while another post has it. */
-    private function slugFor(string $title, string $id): string
-    {
-        $base = Str::slug($title);
-        if ($base === '') {
-            $base = 'post-'.substr($id, 0, 8);
-        }
-
-        $slug = $base;
-        for ($n = 2; WebsitePost::query()->where('slug', $slug)->whereKeyNot($id)->exists(); $n++) {
-            $slug = $base.'-'.$n;
-        }
-
-        return $slug;
     }
 }
