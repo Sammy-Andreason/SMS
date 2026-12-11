@@ -180,7 +180,8 @@ it('gives an article its title, description and Open Graph tags with its cover',
         ->and($page)->toContain('<meta property="og:title" content="Sports Academy wins the meet">')
         ->and($page)->toContain('<meta property="og:description" content="Our team took the overall trophy.">')
         ->and($page)->toContain('<meta property="og:type" content="article">')
-        ->and($page)->toContain('<meta property="og:url" content="'.$url.'">')
+        // In host mode the stored domain over https (WR102), whatever scheme the request used.
+        ->and($page)->toContain('<meta property="og:url" content="'.($mode === 'host' ? 'https://hillview.test/news/'.$post->slug : $url).'">')
         ->and($page)->toContain('<meta property="og:image" content="'.$host.'/website-media/schools/'.$a->id.'/website/'.$cover->id.'/1600.jpg">')
         ->and($page)->toContain('<meta name="twitter:card" content="summary_large_image">')
         // The article: its kind, date, cover and words, the link through the safe text in this mode.

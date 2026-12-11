@@ -65,23 +65,23 @@ it('lists the pages, published posts and published events, and no draft, on the 
     }
 
     expect(array_keys($locs))->toBe([
-        'http://hillview.test',
-        'http://hillview.test/about',
-        'http://hillview.test/academics',
-        'http://hillview.test/admissions',
-        'http://hillview.test/events',
-        'http://hillview.test/news',
-        'http://hillview.test/gallery',
-        'http://hillview.test/contact',
-        'http://hillview.test/news/library-opens',
-        'http://hillview.test/events/sports-day',
+        'https://hillview.test',
+        'https://hillview.test/about',
+        'https://hillview.test/academics',
+        'https://hillview.test/admissions',
+        'https://hillview.test/events',
+        'https://hillview.test/news',
+        'https://hillview.test/gallery',
+        'https://hillview.test/contact',
+        'https://hillview.test/news/library-opens',
+        'https://hillview.test/events/sports-day',
     ])
         ->and($dates)->not->toContain(null)
-        ->and($locs['http://hillview.test/about'])->toBe($dates['about'])
-        ->and($locs['http://hillview.test/news/library-opens'])->toBe($dates['post'])
-        ->and($locs['http://hillview.test/events/sports-day'])->toBe($dates['event'])
+        ->and($locs['https://hillview.test/about'])->toBe($dates['about'])
+        ->and($locs['https://hillview.test/news/library-opens'])->toBe($dates['post'])
+        ->and($locs['https://hillview.test/events/sports-day'])->toBe($dates['event'])
         // A page never published has no date to give.
-        ->and($locs['http://hillview.test/academics'])->toBe('');
+        ->and($locs['https://hillview.test/academics'])->toBe('');
     expect($xml)->toStartWith('<?xml version="1.0" encoding="UTF-8"?>')
         ->and($xml)->toContain('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">')
         ->and($xml)->not->toContain('draft-post')
@@ -90,7 +90,7 @@ it('lists the pages, published posts and published events, and no draft, on the 
 
     $robots = http()->get('http://hillview.test/robots.txt')->assertOk();
     expect($robots->headers->get('Content-Type'))->toStartWith('text/plain')
-        ->and((string) $robots->getContent())->toBe("User-agent: *\nAllow: /\n\nSitemap: http://hillview.test/sitemap.xml\n");
+        ->and((string) $robots->getContent())->toBe("User-agent: *\nAllow: /\n\nSitemap: https://hillview.test/sitemap.xml\n");
 });
 
 it('answers /sitemap.xml and /robots.txt with the not-found page under /site/{slug}', function (): void {
@@ -123,7 +123,7 @@ it('marks slug-mode pages noindex and gives host-mode pages a canonical link', f
     WebsitePost::factory()->published()->create(['slug' => 'library-opens']);
     ActsInSchool::none();
 
-    foreach (['/' => 'http://hillview.test', '/news' => 'http://hillview.test/news', '/news?kind=news&page=1' => 'http://hillview.test/news', '/news/library-opens' => 'http://hillview.test/news/library-opens', '/about' => 'http://hillview.test/about'] as $path => $canonical) {
+    foreach (['/' => 'https://hillview.test', '/news' => 'https://hillview.test/news', '/news?kind=news&page=1' => 'https://hillview.test/news', '/news/library-opens' => 'https://hillview.test/news/library-opens', '/about' => 'https://hillview.test/about'] as $path => $canonical) {
         $html = (string) http()->get(siteUrl($school, $mode, $path))->assertOk()->getContent();
         if ($mode === 'slug') {
             expect($html)->toContain('<meta name="robots" content="noindex">')->and($html)->not->toContain('rel="canonical"');
@@ -136,3 +136,26 @@ it('marks slug-mode pages noindex and gives host-mode pages a canonical link', f
     $missing = (string) http()->get(siteUrl($school, $mode, '/news/no-such-post'))->assertNotFound()->getContent();
     expect($missing)->not->toContain('rel="canonical"');
 })->with('site modes');
+
+it('builds the sitemap, robots.txt, canonical and og:url from the stored domain over https, whatever host and scheme the visitor used', function (): void {
+    $school = sitemapSchool();
+    $post = WebsitePost::factory()->published()->create(['slug' => 'library-opens']);
+    ActsInSchool::none();
+    expect($school->website_domain)->toBe('hillview.test');
+
+    foreach (['http://www.hillview.test', 'http://WWW.Hillview.Test', 'https://hillview.test'] as $origin) {
+        $xml = (string) http()->get($origin.'/sitemap.xml')->assertOk()->getContent();
+        expect($xml)->toContain('<loc>https://hillview.test</loc>', '<loc>https://hillview.test/news/library-opens</loc>')
+            ->and($xml)->not->toContain('www.', 'http://hillview', 'Hillview.Test');
+
+        expect((string) http()->get($origin.'/robots.txt')->assertOk()->getContent())
+            ->toBe("User-agent: *\nAllow: /\n\nSitemap: https://hillview.test/sitemap.xml\n");
+
+        $article = (string) http()->get($origin.'/news/'.$post->slug)->assertOk()->getContent();
+        expect($article)->toContain('<link rel="canonical" href="https://hillview.test/news/library-opens">')
+            ->and($article)->toContain('<meta property="og:url" content="https://hillview.test/news/library-opens">');
+
+        expect((string) http()->get($origin.'/')->assertOk()->getContent())
+            ->toContain('<link rel="canonical" href="https://hillview.test">', '<meta property="og:url" content="https://hillview.test">');
+    }
+});

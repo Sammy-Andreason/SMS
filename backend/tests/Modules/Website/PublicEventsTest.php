@@ -212,7 +212,8 @@ it('gives each event a page with Open Graph tags and its cover photo', function 
     expect($page)->toContain('<title>Annual Sports Day | '.e($a->name).'</title>')
         ->and($page)->toContain('<meta name="description" content="Families welcome.">')
         ->and($page)->toContain('<meta property="og:title" content="Annual Sports Day">')
-        ->and($page)->toContain('<meta property="og:url" content="'.$url.'">')
+        // In host mode the stored domain over https (WR102), whatever scheme the request used.
+        ->and($page)->toContain('<meta property="og:url" content="'.($mode === 'host' ? 'https://hillview.test/events/annual-sports-day' : $url).'">')
         ->and($page)->toContain('<meta property="og:image" content="'.$host.'/website-media/schools/'.$a->id.'/website/'.$second->id.'/1600.jpg">')
         ->and($page)->toContain('<h1>Annual Sports Day</h1>')
         ->and($page)->toContain('10–12 Mar')

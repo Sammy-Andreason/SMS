@@ -14,7 +14,9 @@ use Illuminate\Support\Facades\Route;
  * Links between a school's public pages, for the mode the page is in (SiteContext). Every public route has two names,
  * `site.host.{name}` (the school's domain) and `site.slug.{name}` (/site/{slug}):
  *
- *  - host: root paths (`/`, `/news`), the host filled by the URL default SetPublicSchool set;
+ *  - host: root paths (`/`, `/news`), the host filled by the URL default SetPublicSchool set; an absolute address
+ *    (canonical, sitemap, robots.txt's sitemap line, og:url) is on the school's stored domain over https, never the
+ *    host or scheme the visitor used (`www.`, plain http behind a proxy; WR102);
  *  - slug: `/site/{slug}/...` paths, the slug filled the same way;
  *  - preview: SetPublicSchool has not run and there are no URL defaults, so the host or the slug is passed here, and a
  *    link goes to the public address of the same page: on the school's domain if it has one, else /site/{slug}.
@@ -108,13 +110,25 @@ final readonly class SiteUrls
         $school = $this->site->school;
 
         return match ($this->site->mode) {
-            SiteContext::HOST => route('site.host.'.$name, $parameters, $absolute),
+            SiteContext::HOST => $absolute && $school->website_domain !== null
+                ? self::onDomain('https', $school->website_domain, $name, $parameters)
+                : route('site.host.'.$name, $parameters, $absolute),
             SiteContext::SLUG => route('site.slug.'.$name, $parameters, $absolute),
             // The school's domain is another host than the staff one the preview is on, so its links are absolute, in
             // the preview's scheme and on the default port (never the staff address's port).
             default => $school->website_domain !== null
-                ? request()->getScheme().'://'.$school->website_domain.rtrim(route('site.host.'.$name, ['websiteHost' => $school->website_domain, ...$parameters], false), '/')
+                ? self::onDomain(request()->getScheme(), $school->website_domain, $name, $parameters)
                 : route('site.slug.'.$name, ['site' => $school->slug, ...$parameters], $absolute),
         };
+    }
+
+    /**
+     * The address of the host-mode page $name on $domain in $scheme, on the default port, with no trailing slash.
+     *
+     * @param  array<string, mixed>  $parameters
+     */
+    private static function onDomain(string $scheme, string $domain, string $name, array $parameters): string
+    {
+        return $scheme.'://'.$domain.rtrim(route('site.host.'.$name, ['websiteHost' => $domain, ...$parameters], false), '/');
     }
 }
