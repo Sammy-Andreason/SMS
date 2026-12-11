@@ -519,3 +519,7 @@ p { margin: 0 0 1em; color: var(--text-soft); }
 
 /* The news list's pager (W6): "Newer" on the left, "Older" on the right. */
 .pager { display: flex; justify-content: space-between; gap: 16px; margin-top: 24px; }
+
+/* Events (W7): an event's title links to its page, in the title's own colour. */
+.event-row strong a, .past-body h3 a { color: inherit; text-decoration: none; }
+.event-row strong a:hover, .past-body h3 a:hover { text-decoration: underline; }

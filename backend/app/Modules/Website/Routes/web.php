@@ -2,8 +2,10 @@
 
 declare(strict_types=1);
 
+use App\Modules\Website\Http\Preview\PreviewEvent;
 use App\Modules\Website\Http\Preview\PreviewPages;
 use App\Modules\Website\Http\Preview\PreviewPost;
+use App\Modules\Website\Livewire\Events;
 use App\Modules\Website\Livewire\Posts;
 use App\Modules\Website\Livewire\Start;
 use Illuminate\Support\Facades\Route;
@@ -19,9 +21,15 @@ Route::prefix('website')->name('website.')->middleware(['can:website.manage', 'm
     // The preview of the public pages (PreviewPages): each content task adds its page here.
     Route::get('/preview', [PreviewPages::class, 'home'])->name('preview.home');
     Route::get('/preview/posts/{post}', PreviewPost::class)->name('preview.post');
+    Route::get('/preview/events/{event}', PreviewEvent::class)->name('preview.event');
 
     // News & Updates (W6): the list (publish, unpublish, delete) and the form.
     Route::livewire('/posts', Posts\Index::class)->name('posts');
     Route::livewire('/posts/new', Posts\Form::class)->name('posts.create');
     Route::livewire('/posts/{post}/edit', Posts\Form::class)->name('posts.edit');
+
+    // Events (W7): the list (publish, unpublish, delete) and the form with its photo panel and write-up.
+    Route::livewire('/events', Events\Index::class)->name('events');
+    Route::livewire('/events/new', Events\Form::class)->name('events.create');
+    Route::livewire('/events/{event}/edit', Events\Form::class)->name('events.edit');
 });

@@ -30,6 +30,8 @@ return [
         ['group' => 'website', 'route' => 'website.start', 'labelKey' => 'website.nav.website', 'icon' => 'list', 'permission' => 'website.manage', 'active' => ['website.start', 'website.preview.home']],
         // News & Updates (W6): the posts list, current on a post's form and preview too.
         ['group' => 'website', 'route' => 'website.posts', 'labelKey' => 'website.nav.posts', 'icon' => 'list', 'permission' => 'website.manage', 'active' => ['website.posts', 'website.posts.*', 'website.preview.post']],
+        // Events (W7): the events list, current on an event's form and preview too.
+        ['group' => 'website', 'route' => 'website.events', 'labelKey' => 'website.nav.events', 'icon' => 'list', 'permission' => 'website.manage', 'active' => ['website.events', 'website.events.*', 'website.preview.event']],
     ],
     'switch' => [
         // Switches the website on the first time only (R2); after the school admin switches it off, only they switch back.

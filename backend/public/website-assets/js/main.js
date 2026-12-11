@@ -127,6 +127,9 @@
 })();
 
 // --- events calendar (JS off: the event list alone is shown) ---
+/* System change (plan N8 change 3): a row's data-end, when it has one, is its last day. Every day from data-date to
+   data-end is marked, a row is past once its last day is, and the first month shown is that of the first event not
+   yet over (today's month when that event began earlier). */
 (() => {
   const cal = document.querySelector('[data-calendar]');
   const list = document.getElementById('event-list');
@@ -136,13 +139,15 @@
   const parse = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
   const key = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   const today = new Date(); today.setHours(0, 0, 0, 0);
+  const lastDay = r => parse(r.dataset.end || r.dataset.date);
   const byDay = {};
   rows.forEach(r => {
-    (byDay[r.dataset.date] ||= []).push(r);
-    if (parse(r.dataset.date) < today) r.classList.add('is-past');
+    const end = lastDay(r);
+    for (let d = parse(r.dataset.date); d <= end; d.setDate(d.getDate() + 1)) (byDay[key(d)] ||= []).push(r);
+    if (end < today) r.classList.add('is-past');
   });
-  const upcoming = rows.map(r => parse(r.dataset.date)).filter(d => d >= today).sort((a, b) => a - b)[0];
-  const start = upcoming || today;
+  const nextStart = rows.filter(r => lastDay(r) >= today).map(r => parse(r.dataset.date)).sort((a, b) => a - b)[0];
+  const start = nextStart && nextStart > today ? nextStart : today;
   let y = start.getFullYear(), m = start.getMonth();
   const grid = cal.querySelector('.cal-grid');
   const title = cal.querySelector('.cal-title');
@@ -151,9 +156,10 @@
 
   function select(k, btn) {
     grid.querySelectorAll('.is-selected').forEach(b => b.classList.remove('is-selected'));
-    rows.forEach(r => r.classList.toggle('is-highlight', r.dataset.date === k));
+    const evs = byDay[k] || [];
+    rows.forEach(r => r.classList.toggle('is-highlight', evs.includes(r)));
     if (btn) btn.classList.add('is-selected');
-    const first = byDay[k] && byDay[k][0];
+    const first = evs[0];
     /* past cards sit below the fold at every width; upcoming rows only on the stacked layout */
     const offscreen = first && (first.classList.contains('past-event') || window.matchMedia('(max-width: 899px)').matches);
     if (offscreen) first.scrollIntoView({ behavior: 'smooth', block: 'center' });

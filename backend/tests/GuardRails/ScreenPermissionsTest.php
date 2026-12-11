@@ -56,6 +56,7 @@ use App\Modules\School\Livewire\Sections\Index as SectionIndex;
 use App\Modules\School\Livewire\Subjects\ClassSubjects;
 use App\Modules\School\Livewire\Subjects\Form as SubjectForm;
 use App\Modules\School\Livewire\Subjects\Index as SubjectIndex;
+use App\Modules\Website\Livewire\Events\Form as EventForm;
 use App\Modules\Website\Livewire\Posts\Form as PostForm;
 use App\Modules\Website\Livewire\Start as WebsiteStart;
 use App\Platform\Audit\Models\PlatformAuditEvent;
@@ -223,6 +224,10 @@ it('refuses every row action of every kit table to a role that may only view the
             'ConcessionTypes.archive' => 'fees.setup.manage',
             'ConcessionTypes.restore' => 'fees.setup.manage',
             'Concessions.end' => 'fees.concession.manage',
+            // Events (W7); the route is website.manage's too (N22).
+            'Events.delete' => 'website.manage',
+            'Events.publish' => 'website.manage',
+            'Events.unpublish' => 'website.manage',
             'FeeHeads.archive' => 'fees.setup.manage',
             'FeeHeads.restore' => 'fees.setup.manage',
             // Settings, Roles (named after its directory); the route is school.roles.manage's too.
@@ -341,6 +346,7 @@ it('refuses mount and save on every form screen without its permission', functio
         SectionForm::class => 'school.class.manage',
         ClassSubjects::class => 'school.subject.manage',
         SubjectForm::class => 'school.subject.manage',
+        EventForm::class => 'website.manage',
         PostForm::class => 'website.manage',
         WebsiteStart::class => 'website.manage',
         MoneySettings::class => 'settings.money.manage',
