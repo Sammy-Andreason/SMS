@@ -508,3 +508,41 @@ it('keeps https, http and mailto links and nothing else', function (): void {
         ->and(SafeText::clean('<a href="https://example.test" title="t" target="_blank" class="c">Five</a>'))
         ->toBe('<a href="https://example.test" rel="noopener nofollow">Five</a>');
 });
+
+/*
+ * Phase W1 fix wave (review M4): stored HTML nested too deep for the sanitizer, which walks it recursively.
+ */
+
+it('renders nothing of stored HTML nested 10,000 levels deep, in a separate process so a crash fails the test', function (): void {
+    $script = 'require $argv[1]; echo "[".App\Modules\Website\Text\SafeText::clean((string) stream_get_contents(STDIN))."]";';
+
+    $process = new Process([PHP_BINARY, '-r', $script, base_path('vendor/autoload.php')]);
+    $process->setInput(str_repeat('<div>', 10000).'x')->setTimeout(60)->run();
+
+    expect($process->getExitCode())->toBe(0, $process->getErrorOutput())
+        ->and($process->getOutput())->toBe('[]');
+});
+
+it('keeps stored HTML nested 256 levels deep and renders nothing of one level more', function (): void {
+    expect(SafeText::MAX_STORED_DEPTH)->toBe(256)
+        ->and(SafeText::clean(str_repeat('<div>', 256).'Kept'))->toBe('Kept')
+        ->and(SafeText::clean(str_repeat('<DIV>', 257).'Kept'))->toBe('')
+        ->and(SafeText::forPage(str_repeat('<span>', 257).'Kept', '/site/x'))->toBe('')
+        // `<div/>` opens a div in HTML, so it counts as one.
+        ->and(SafeText::clean(str_repeat('<div/>', 257).'Kept'))->toBe('');
+});
+
+it('counts only open elements: closed ones, and closing tags before any opening, do not add up', function (): void {
+    expect(SafeText::clean(str_repeat('<p>Kept</p>', 300)))->toBe(str_repeat('<p>Kept</p>', 300))
+        ->and(SafeText::clean(str_repeat('</div>', 300).str_repeat('<div>', 256).'Kept'))->toBe('Kept')
+        ->and(SafeText::clean(str_repeat('</div>', 300).str_repeat('<div>', 257).'Kept'))->toBe('')
+        // Two opened and one closed, again and again: one level deeper each time, the last time 256 and 257 deep.
+        ->and(SafeText::clean(str_repeat('<div><div></div>', 255).'Kept'))->toBe('Kept')
+        ->and(SafeText::clean(str_repeat('<div><div></div>', 256).'Kept'))->toBe('');
+});
+
+it('does not count an element that has no closing tag', function (string $element): void {
+    $tags = str_repeat("<{$element}>", 300).str_repeat('<'.strtoupper($element).'>', 300);
+
+    expect(SafeText::clean("<p>{$tags}Kept</p>"))->toContain('Kept');
+})->with(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr']);

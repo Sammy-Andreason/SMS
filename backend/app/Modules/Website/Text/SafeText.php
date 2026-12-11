@@ -40,6 +40,17 @@ final readonly class SafeText
      */
     public const int MAX_DEPTH = 32;
 
+    /**
+     * The deepest nesting of stored HTML that clean() renders. The sanitizer walks the HTML recursively, and HTML
+     * nested about 10,000 levels deep (written straight into the database: fromSource never makes more than
+     * MAX_DEPTH) crashes PHP; deeper HTML than this renders as nothing. Far above what fromSource makes, far below
+     * the crash.
+     */
+    public const int MAX_STORED_DEPTH = 256;
+
+    /** The elements HTML never closes: each is counted as no level. */
+    private const array VOID_ELEMENTS = ['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr'];
+
     private function __construct(public string $source, public string $html) {}
 
     /**
@@ -74,9 +85,14 @@ final readonly class SafeText
     /**
      * Stored HTML made safe: only p, strong, em, ul, li, br and links (http, https, mailto or root-relative, each
      * with rel="noopener nofollow"); other elements keep their words, or are dropped with them (script, style, ...).
+     * HTML nested deeper than MAX_STORED_DEPTH gives nothing.
      */
     public static function clean(string $html): string
     {
+        if (self::nestsTooDeep($html)) {
+            return '';
+        }
+
         $clean = self::sanitizer()->sanitize($html);
 
         // Keep the words of a link the sanitizer left without an address (a refused scheme) or with one that is
@@ -147,6 +163,28 @@ final readonly class SafeText
                 throw new InvalidArgumentException('The text is nested deeper than '.self::MAX_DEPTH.' levels.');
             }
         }
+    }
+
+    /**
+     * Whether $html opens more than MAX_STORED_DEPTH elements inside each other, counted from its tags alone (no
+     * parsing, which would recurse too): each opening tag but a void element's is one level deeper, each closing tag
+     * one level back, never below the top. An element HTML closes by itself (a `<p>` before another) counts as open,
+     * so the count is never lower than the real depth.
+     */
+    private static function nestsTooDeep(string $html): bool
+    {
+        preg_match_all('~<(/?)([a-z][a-z0-9]*)[^>]*>~i', $html, $tags, PREG_SET_ORDER);
+
+        $depth = 0;
+        foreach ($tags as [, $closing, $name]) {
+            if ($closing !== '') {
+                $depth = max(0, $depth - 1);
+            } elseif (! in_array(strtolower($name), self::VOID_ELEMENTS, true) && ++$depth > self::MAX_STORED_DEPTH) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static function refuseLongHtml(string $html): void
