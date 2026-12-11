@@ -8,6 +8,7 @@ use App\Modules\Website\Actions\SetCoverPhoto;
 use App\Modules\Website\Actions\UpdatePhoto;
 use App\Modules\Website\Actions\UploadPhoto;
 use App\Modules\Website\Actions\UploadPhotos;
+use App\Modules\Website\Jobs\DeletePhotoRenditions;
 use App\Modules\Website\Jobs\WritePhotoRenditions;
 use App\Modules\Website\Models\WebsiteAlbum;
 use App\Modules\Website\Models\WebsiteEvent;
@@ -30,6 +31,9 @@ use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Log\Events\MessageLogged;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Tests\Support\ActsInSchool;
@@ -192,9 +196,14 @@ it('writes nothing when the job runs after a withdraw', function (): void {
         ->and($photo->refresh()->public_at?->format('Y-m-d H:i:s.u'))->toBe($writtenAt?->format('Y-m-d H:i:s.u'))
         ->and(photoDisk()->allFiles())->toHaveCount(3);
 
-    // A deleted photo's job finds nothing to write.
+    // A deleted photo's write job finds nothing to write; its delete job (queued, run here) removes the copies.
     app(DeletePhoto::class)->handle($photo);
     app()->call([new WritePhotoRenditions($photo->id), 'handle']);
+    foreach (Queue::pushed(DeletePhotoRenditions::class) as $delete) {
+        expect($delete)->toBeInstanceOf(DeletePhotoRenditions::class);
+        assert($delete instanceof DeletePhotoRenditions);
+        app()->call([$delete, 'handle']);
+    }
     expect(photoDisk()->allFiles())->toBe([]);
 });
 
@@ -355,4 +364,99 @@ it('refuses every photo Action without website.manage', function (): void {
     ] as $action) {
         expect($action)->toThrow(AuthorizationException::class);
     }
+});
+
+it('removes every width in a queued job that needs only the school and the paths, and runs twice harmlessly', function (): void {
+    $school = photoEditor();
+    [$photo] = app(UploadPhotos::class)->handle([photoUpload()], WebsiteAlbum::factory()->create(), null, '');
+    $photo->refresh();
+    $copies = photoCopies($photo);
+    Queue::fake();
+
+    app(DeletePhoto::class)->handle($photo);
+
+    $jobs = Queue::pushed(DeletePhotoRenditions::class);
+    expect($jobs)->toHaveCount(1);
+    $job = $jobs->first();
+    assert($job instanceof DeletePhotoRenditions);
+    expect($job->schoolId)->toBe($school->id)
+        ->and($job->photoId)->toBe($photo->id)
+        ->and($job->paths)->toBe($copies)
+        ->and($job->tries)->toBeGreaterThanOrEqual(3)
+        ->and($job->backoff())->not->toBe([]);
+    // Queued, not yet run: the row is gone, the copies wait for the job.
+    expect(WebsitePhoto::query()->whereKey($photo->id)->exists())->toBeFalse();
+    photoDisk()->assertExists($copies);
+
+    app()->call([$job, 'handle']);
+    photoDisk()->assertMissing($copies);
+    // Run again (a retry after a partial delete, say): the objects are already gone, and that is success.
+    app()->call([$job, 'handle']);
+    expect(photoDisk()->allFiles())->toBe([]);
+});
+
+it('leaves the copies of a photo published again and written since the withdraw', function (): void {
+    photoEditor();
+    [$photo] = app(UploadPhotos::class)->handle([photoUpload()], WebsiteAlbum::factory()->create(), null, '');
+    $photo->refresh();
+    Queue::fake();
+    app(PublicPhotos::class)->withdraw($photo);
+    $job = Queue::pushed(DeletePhotoRenditions::class)->first();
+    assert($job instanceof DeletePhotoRenditions);
+
+    // Published again and its copies written before the delete job runs.
+    app(PublicPhotos::class)->publish($photo);
+    app()->call([new WritePhotoRenditions($photo->id), 'handle']);
+    app()->call([$job, 'handle']);
+
+    photoDisk()->assertExists(photoCopies($photo));
+});
+
+it('fails, to be retried, when the storage refuses the delete, and logs its last failure', function (): void {
+    photoEditor();
+    [$photo] = app(UploadPhotos::class)->handle([photoUpload()], WebsiteAlbum::factory()->create(), null, '');
+    $photo->refresh();
+    Queue::fake();
+    app(DeletePhoto::class)->handle($photo);
+    $job = Queue::pushed(DeletePhotoRenditions::class)->first();
+    assert($job instanceof DeletePhotoRenditions);
+
+    $refusing = Mockery::mock(Filesystem::class);
+    $refusing->shouldReceive('delete')->andReturnFalse();
+    Storage::set(config()->string('files.public_disk'), $refusing);
+
+    expect(fn () => app()->call([$job, 'handle']))->toThrow(RuntimeException::class);
+
+    $logged = [];
+    Event::listen(MessageLogged::class, function (MessageLogged $log) use (&$logged): void {
+        $logged[] = $log;
+    });
+    $job->failed(new RuntimeException('The bucket timed out.'));
+    $errors = array_values(array_filter($logged, fn (MessageLogged $log): bool => $log->level === 'error' && str_contains($log->message, 'public copies')));
+    expect($errors)->toHaveCount(1)
+        ->and($errors[0]->context['photo_id'] ?? null)->toBe($photo->id)
+        ->and($errors[0]->context['paths'] ?? null)->toBe(photoCopies($photo));
+});
+
+it('queues nothing and keeps the copies when the delete or the withdraw is rolled back', function (): void {
+    photoEditor();
+    [$deleted, $withdrawn] = app(UploadPhotos::class)->handle([photoUpload('a.jpg'), photoUpload('b.jpg')], WebsiteAlbum::factory()->create(), null, '');
+    $deleted->refresh();
+    $withdrawn->refresh();
+
+    foreach ([fn () => app(DeletePhoto::class)->handle($deleted), fn () => app(PublicPhotos::class)->withdraw($withdrawn)] as $change) {
+        try {
+            DB::transaction(function () use ($change): void {
+                $change();
+
+                throw new RuntimeException('rolled back');
+            });
+        } catch (RuntimeException) {
+        }
+    }
+
+    // The queue runs inline here: had either job been queued, the copies would be gone.
+    photoDisk()->assertExists([...photoCopies($deleted), ...photoCopies($withdrawn)]);
+    expect(WebsitePhoto::query()->whereKey($deleted->id)->exists())->toBeTrue()
+        ->and($withdrawn->refresh()->public_at)->not->toBeNull();
 });

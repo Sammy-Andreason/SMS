@@ -90,6 +90,48 @@ final readonly class PublicImages
         return $url;
     }
 
+    /**
+     * The object paths of every copy of the photo $photoId, one per width: what a delete must remove even after the
+     * photo's row is gone (the Website module's DeletePhotoRenditions carries them).
+     *
+     * @return list<string>
+     */
+    public function paths(string $schoolId, string $photoId, string $extension): array
+    {
+        if (! in_array($extension, self::EXTENSIONS, true)) {
+            throw new LogicException("[{$extension}] is not an extension the public area writes.");
+        }
+        $folder = self::folder($schoolId, $photoId);
+
+        return array_map(fn (int $width): string => "{$folder}/{$width}.{$extension}", self::WIDTHS);
+    }
+
+    /**
+     * Deletes the given copies of the current school's photos. Each path must be one paths() gives (a copy's exact
+     * path in the current school's folder), so nothing else can be deleted through it. A copy already gone counts as
+     * deleted, so a retry after a partial delete succeeds.
+     *
+     * @param  list<string>  $paths
+     *
+     * @throws RuntimeException when the disk refuses a delete (the caller's job is retried)
+     */
+    public function deletePaths(string $schoolId, array $paths): void
+    {
+        if ($schoolId !== $this->school->require()->id) {
+            throw new LogicException("The school [{$schoolId}] is not the current school.");
+        }
+        $copy = '~^schools/'.preg_quote(strtolower($schoolId), '~').'/website/[0-9a-f-]{36}/('.implode('|', self::WIDTHS).')\.('.implode('|', self::EXTENSIONS).')$~';
+        foreach ($paths as $path) {
+            if (preg_match($copy, $path) !== 1 || ! Str::isUuid(explode('/', $path)[3])) {
+                throw new LogicException("[{$path}] is not a public copy of the current school's photo.");
+            }
+        }
+
+        if ($paths !== [] && ! self::disk()->delete($paths)) {
+            throw new RuntimeException('The public copies could not all be deleted.');
+        }
+    }
+
     /** Deletes every copy of the photo $photoId (its whole folder) of the current school. */
     public function delete(string $schoolId, string $photoId): void
     {
@@ -97,7 +139,9 @@ final readonly class PublicImages
             throw new LogicException("The school [{$schoolId}] is not the current school.");
         }
 
-        self::disk()->deleteDirectory(self::folder($schoolId, $photoId));
+        if (! self::disk()->deleteDirectory(self::folder($schoolId, $photoId))) {
+            throw new RuntimeException("The public copies of the photo [{$photoId}] could not be deleted.");
+        }
     }
 
     /** `schools/{school_id}/website/{photo_id}`, each id checked to be a UUID (never a path of its own). */
