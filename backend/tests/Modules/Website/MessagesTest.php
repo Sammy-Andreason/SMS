@@ -44,7 +44,9 @@ it('lists messages newest first and marks one handled with a note, audited', fun
         ->assertSeeInOrder(['Third sender', 'Second sender', 'First sender'])
         ->assertSee(['Admission enquiry', 'Contact message', '+442079460958', 'Karma Dema, Grade 1', 'Is there a bus?', 'pema@example.test', 'Not handled'])
         // The time in the school's zone (Asia/Thimphu, UTC+6): 04:30 UTC is 10:30 there.
-        ->assertSee(now()->format('j M Y').', 10:30');
+        ->assertSee(now()->format('j M Y').', 10:30')
+        // A message keeps its line breaks in the list (one cell per row keeps them; the other columns do not).
+        ->assertSeeHtml('class="whitespace-pre-line"');
 
     // Mark handled asks for a note of what was done (the kit's reason box, in this screen's words) and keeps it with
     // who and when.

@@ -239,16 +239,19 @@ it('shows each album with "N photos", its photos in order, and lightbox links to
 it('labels each photo link "Album: photo n of N" and uses the caption, else the alt text', function (string $mode): void {
     $a = galleryEditor();
     $album = app(SaveAlbum::class)->handle(null, 'Sports & games');
-    [$captioned, $described] = albumPhotos($album, 2);
+    [$captioned, $described, $named] = albumPhotos($album, 3);
     app(UpdatePhoto::class)->handle($captioned, 'Runners on the track', 'The relay final');
     app(UpdatePhoto::class)->handle($described, 'Children on the field', null);
+    // An alt text that only repeats the album's name (as the starting content's do) is not said twice.
+    app(UpdatePhoto::class)->handle($named, ' sports & Games ', null);
     ActsInSchool::none();
 
     $page = (string) http()->get(siteUrl($a, $mode, '/gallery'))->assertOk()->getContent();
 
     expect(array_map(fn (array $link): array => [$link[1], $link[2]], galleryLinks($page)))->toBe([
-        ['Sports & games: photo 1 of 2. The relay final', 'The relay final'],
-        ['Sports & games: photo 2 of 2. Children on the field', 'Children on the field'],
+        ['Sports & games: photo 1 of 3. The relay final', 'The relay final'],
+        ['Sports & games: photo 2 of 3. Children on the field', 'Children on the field'],
+        ['Sports & games: photo 3 of 3.', 'sports & Games'],
     ]);
 })->with('site modes');
 

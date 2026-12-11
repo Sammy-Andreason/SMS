@@ -185,7 +185,10 @@ it('edits a page on its form: boxes, a photo in a list, save draft, publish, dis
     expect(WebsitePage::query()->count())->toBe(count(PageKey::cases()));
 
     $form = Livewire::test(PageForm::class, ['page' => $page])->assertOk()
-        ->assertDontSee(__('website.pages.view_on_site'));
+        ->assertDontSee(__('website.pages.view_on_site'))
+        // A photo box says "Photo" once, as its heading; its file input says what to do.
+        ->assertSee('Choose a photo')
+        ->assertDontSeeHtml('<span>Photo </span>');
     $form->set('content.hero.headline', 'Locally rooted.')
         ->set('content.quotes.0.text', 'Education unlocks possibilities.')
         ->set('content.quotes.0.name', 'The principal')

@@ -36,6 +36,8 @@ final class Column
 
     private ?Closure $link = null;
 
+    private bool $keepsLines = false;
+
     private function __construct(public readonly string $key, public readonly string $labelKey) {}
 
     /** @param  string  $labelKey  translation key of the header */
@@ -60,6 +62,19 @@ final class Column
 
             return $value instanceof DateTimeInterface ? $value->format(self::DATE_FORMAT) : '';
         });
+    }
+
+    /** The cell keeps the text's line breaks (a message of several paragraphs). */
+    public function keepLines(): self
+    {
+        $this->keepsLines = true;
+
+        return $this;
+    }
+
+    public function keepsLines(): bool
+    {
+        return $this->keepsLines;
     }
 
     /** Sortable on its key, or on another table's value ($by; the key is then only the column's name in the URL). */

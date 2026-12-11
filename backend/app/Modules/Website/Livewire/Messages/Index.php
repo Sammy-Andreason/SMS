@@ -50,7 +50,7 @@ class Index extends Component
             Column::make('email', 'website.messages.reach')->format(fn (WebsiteMessage $row): string => $row->reach()),
             Column::make('child_name', 'website.messages.child')
                 ->format(fn (WebsiteMessage $row): string => $row->child_name === null ? '' : $row->child_name.', '.$row->grade),
-            Column::make('message', 'website.messages.message'),
+            Column::make('message', 'website.messages.message')->keepLines(),
             Column::make('handled_at', 'website.messages.status')
                 ->format(fn (WebsiteMessage $row): string => (string) __($row->isHandled() ? 'website.messages.handled' : 'website.messages.waiting'))
                 ->badge(fn (WebsiteMessage $row): string => $row->isHandled() ? 'good' : 'warn'),
