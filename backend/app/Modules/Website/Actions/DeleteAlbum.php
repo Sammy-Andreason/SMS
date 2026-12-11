@@ -29,6 +29,9 @@ final readonly class DeleteAlbum
 
         try {
             Transactions::run(function () use ($album): void {
+                // The album's row locked first, as UploadPhotos locks it: a photo being added waits, or is added
+                // before these are read, never between (its foreign key would then refuse the delete).
+                WebsiteAlbum::query()->lockForUpdate()->findOrFail($album->id);
                 // The photos first: their foreign key to the album would refuse its delete.
                 foreach ($album->photos()->get() as $photo) {
                     $this->deletePhoto->handle($photo);

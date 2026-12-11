@@ -24,6 +24,8 @@ use App\Platform\Http\FieldError;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
@@ -395,4 +397,24 @@ it('refuses in words to try again for a draft event\'s photo, which is not on th
     $form->assertDontSee(__('website.photo_panel.not_on_site'))->assertDontSee(__('website.photo_panel.retry'));
     $form->call('retryPhoto', $photo->id)->assertHasErrors(['photoError']);
     $form->assertSee(__('website.photos.not_public'));
+});
+
+it('locks the event before reading its photos to delete (review M2)', function (): void {
+    // A photo added after the delete has read the event's photos would make it fail on its foreign key: UploadPhotos
+    // locks the event's row first, and so does the delete.
+    eventEditor();
+    $event = app(SaveEvent::class)->handle(null, eventInput());
+    eventPhotos($event, 1);
+
+    $queries = [];
+    DB::listen(function (QueryExecuted $query) use (&$queries): void {
+        $queries[] = $query->sql;
+    });
+    app(DeleteEvent::class)->handle($event);
+
+    $lock = array_key_first(array_filter($queries, fn (string $sql): bool => preg_match('~^select .* from "website_events" .* for update$~', $sql) === 1)) ?? PHP_INT_MAX;
+    $photos = array_key_first(array_filter($queries, fn (string $sql): bool => preg_match('~^select .* from "website_photos"~', $sql) === 1)) ?? -1;
+    expect($photos)->toBeGreaterThanOrEqual(0)
+        ->and($lock)->toBeLessThan($photos)
+        ->and(WebsiteEvent::query()->whereKey($event->id)->exists())->toBeFalse();
 });

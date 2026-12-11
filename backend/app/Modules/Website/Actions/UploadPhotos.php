@@ -60,8 +60,12 @@ final readonly class UploadPhotos
             ?? FieldInput::text($album->name ?? $event->title ?? null, $missing, PHP_INT_MAX) ?? throw $missing;
 
         return Transactions::run(function () use ($files, $album, $event, $alt): array {
-            // The event's status as stored, under its row lock, not the caller's copy: an unpublish that committed
+            // The owner's row locked, so a delete of it waits for these photos (or they wait for it, and its row is
+            // gone). The event's status as stored, under that lock, not the caller's copy: an unpublish that committed
             // since keeps these photos private, and one still running waits and then withdraws them with the rest.
+            if ($album !== null) {
+                WebsiteAlbum::query()->lockForUpdate()->findOrFail($album->id);
+            }
             $publish = $event === null || WebsiteEvent::query()->lockForUpdate()->findOrFail($event->id)->isPublished();
             $owner = WebsitePhoto::query();
             $owner = $album !== null ? $owner->where('album_id', $album->id) : $owner->where('event_id', $event?->id);

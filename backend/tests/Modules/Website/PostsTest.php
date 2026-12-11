@@ -332,3 +332,60 @@ it('refuses in words, never with a 500, a post that loses a race for its slug', 
     $raced = true;
     expect(app(SavePost::class)->handle($draft->refresh(), postInput(['title' => 'Sports Day']))->slug)->toBe('sports-day');
 });
+
+/*
+ * Phase W1 review M1: two editors on one post. Each Action decides from the post's row as stored, under its lock,
+ * never from the caller's copy, which another editor may have changed since it was read.
+ */
+
+it('publishes a new cover only when the post is published as stored, whatever the caller\'s copy says', function (): void {
+    postEditor();
+    $disk = Website::publicDisk();
+    $post = app(SavePost::class)->handle(null, postInput());
+
+    // (a) Read while published; another editor unpublishes; a save with a new cover keeps it private.
+    app(PublishPost::class)->handle($post);
+    $stalePublished = WebsitePost::query()->findOrFail($post->id);
+    app(UnpublishPost::class)->handle(WebsitePost::query()->findOrFail($post->id));
+    $saved = app(SavePost::class)->handle($stalePublished, postInput(['cover' => Website::jpeg('a.jpg')]));
+    $privateCover = WebsitePhoto::query()->findOrFail($saved->cover_photo_id);
+    expect($saved->status)->toBe(PublishStatus::Draft)
+        ->and($privateCover->public)->toBeFalse()
+        ->and($disk->allFiles())->toBe([]);
+
+    // (b) Read as a draft; another editor publishes; a save with a new cover and a new title publishes the cover and
+    // keeps the published address.
+    $staleDraft = WebsitePost::query()->findOrFail($post->id);
+    app(PublishPost::class)->handle(WebsitePost::query()->findOrFail($post->id));
+    $slug = $post->refresh()->slug;
+    $saved = app(SavePost::class)->handle($staleDraft, postInput(['title' => 'A new title', 'cover' => Website::jpeg('b.jpg')]));
+    $publicCover = WebsitePhoto::query()->findOrFail($saved->cover_photo_id);
+    expect($saved->status)->toBe(PublishStatus::Published)
+        ->and($saved->slug)->toBe($slug)
+        ->and($publicCover->refresh()->public_at)->not->toBeNull()
+        ->and(WebsitePhoto::query()->whereKey($privateCover->id)->exists())->toBeFalse();
+    $disk->assertExists(Website::copies($publicCover));
+});
+
+it('publishes and unpublishes the cover the post has as stored, after another editor replaced it', function (): void {
+    postEditor();
+    $disk = Website::publicDisk();
+    $post = app(SavePost::class)->handle(null, postInput(['cover' => Website::jpeg('old.jpg')]));
+
+    // (c) Read with the old cover; another editor replaces it (the old photo's row is deleted); publish, then
+    // unpublish, from the copy read before.
+    $stale = WebsitePost::query()->findOrFail($post->id);
+    $current = app(SavePost::class)->handle(WebsitePost::query()->findOrFail($post->id), postInput(['cover' => Website::jpeg('new.jpg')]));
+    $cover = WebsitePhoto::query()->findOrFail($current->cover_photo_id);
+
+    app(PublishPost::class)->handle($stale);
+    expect($post->refresh()->status)->toBe(PublishStatus::Published);
+    $disk->assertExists(Website::copies($cover));
+
+    $staleAgain = WebsitePost::query()->findOrFail($post->id);
+    $staleAgain->status = PublishStatus::Draft;
+    // A caller's copy that says draft does not stop the unpublish of a post published as stored.
+    app(UnpublishPost::class)->handle($staleAgain);
+    expect($post->refresh()->status)->toBe(PublishStatus::Draft);
+    $disk->assertMissing(Website::copies($cover));
+});

@@ -15,7 +15,8 @@ use App\Platform\Tenancy\CurrentSchool;
 
 /**
  * Takes a post off the site: it is a draft again (audited as `website.post.unpublished`), its address answers the
- * site's not-found page, and its cover's public copies are deleted after commit. A draft is left as it is. Needs
+ * site's not-found page, and its cover's public copies are deleted after commit. A draft as stored is left as it is.
+ * Decided from the post's row under its lock, not the caller's copy. Needs
  * website.manage.
  */
 final readonly class UnpublishPost
@@ -27,11 +28,12 @@ final readonly class UnpublishPost
         $this->current->require();
         AccessContext::require(WebsitePermission::MANAGE);
 
-        if (! $post->isPublished()) {
-            return;
-        }
-
         Transactions::run(function () use ($post): void {
+            $post->lockAsStored();
+            if (! $post->isPublished()) {
+                return;
+            }
+
             $post->status = PublishStatus::Draft;
             $post->published_at = null;
             $post->save();

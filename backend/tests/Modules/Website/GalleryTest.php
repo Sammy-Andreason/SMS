@@ -25,6 +25,7 @@ use App\Platform\Http\FieldError;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
@@ -421,4 +422,54 @@ it('marks a photo whose public copies were never written and writes them on "Try
     // A photo already on the website: trying again queues nothing.
     app(RetryPublicPhoto::class)->handle($missing);
     expect(Queue::pushed(WritePhotoRenditions::class, fn (WritePhotoRenditions $job): bool => $job->photoId === $missing->id))->toHaveCount(2);
+});
+
+/**
+ * The SQL $callback runs, in order.
+ *
+ * @return list<string>
+ */
+function albumQueries(callable $callback): array
+{
+    $queries = [];
+    DB::listen(function (QueryExecuted $query) use (&$queries): void {
+        $queries[] = $query->sql;
+    });
+    $callback();
+
+    return $queries;
+}
+
+/**
+ * The index of the first of $queries that matches $pattern, or -1.
+ *
+ * @param  list<string>  $queries
+ */
+function firstQuery(array $queries, string $pattern): int
+{
+    foreach ($queries as $index => $sql) {
+        if (preg_match($pattern, $sql) === 1) {
+            return $index;
+        }
+    }
+
+    return -1;
+}
+
+it('locks the album before reading its photos to delete, and before adding photos to it (review M2)', function (): void {
+    // A photo added after a delete has read the album's photos would make the delete fail on its foreign key (a
+    // server error): both lock the album's row first, so one waits for the other.
+    galleryEditor();
+    $album = app(SaveAlbum::class)->handle(null, 'Sports day');
+
+    $upload = albumQueries(fn () => albumPhotos($album, 1));
+    $lock = firstQuery($upload, '~^select .* from "website_albums" .* for update$~');
+    expect($lock)->toBeGreaterThanOrEqual(0)
+        ->and($lock)->toBeLessThan(firstQuery($upload, '~^insert into "website_photos"~'));
+
+    $delete = albumQueries(fn () => app(DeleteAlbum::class)->handle($album));
+    $lock = firstQuery($delete, '~^select .* from "website_albums" .* for update$~');
+    expect($lock)->toBeGreaterThanOrEqual(0)
+        ->and($lock)->toBeLessThan(firstQuery($delete, '~^select .* from "website_photos"~'))
+        ->and(WebsiteAlbum::query()->whereKey($album->id)->exists())->toBeFalse();
 });

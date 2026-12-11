@@ -26,6 +26,9 @@ final readonly class DeleteEvent
         AccessContext::require(WebsitePermission::MANAGE);
 
         Transactions::run(function () use ($event): void {
+            // The event's row locked first, as UploadPhotos locks it: a photo being added waits, or is added before
+            // these are read, never between (its foreign key would then refuse the delete).
+            WebsiteEvent::query()->lockForUpdate()->findOrFail($event->id);
             // The photos first: their foreign key to the event would refuse its delete.
             foreach ($event->photos()->get() as $photo) {
                 $this->deletePhoto->handle($photo);

@@ -83,7 +83,10 @@ final readonly class SavePost
         try {
             return Transactions::run(function () use ($post, $input, $kind, $title, $shownOn, $summary, $body, $jobType, $applyBy, $coverAlt): WebsitePost {
                 $post ??= new WebsitePost;
-                if (! $post->exists) {
+                if ($post->exists) {
+                    // Its status, slug and cover as stored, under its lock: another editor may have changed them.
+                    $post->lockAsStored();
+                } else {
                     $post->id = $post->newUniqueId();
                     $post->status = PublishStatus::Draft;
                 }

@@ -55,6 +55,16 @@ class WebsitePost extends Model
         return $this->status === PublishStatus::Published;
     }
 
+    /**
+     * Locks this post's row FOR UPDATE until the transaction ends and reads it again as stored, so an Action decides
+     * from the stored status and cover, not from a copy another editor has changed since (review M1). A post deleted
+     * since is not found.
+     */
+    public function lockAsStored(): void
+    {
+        $this->setRawAttributes(self::query()->lockForUpdate()->findOrFail($this->id)->getAttributes(), sync: true);
+    }
+
     /** @return BelongsTo<WebsitePhoto, $this> */
     public function cover(): BelongsTo
     {

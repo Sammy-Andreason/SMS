@@ -15,7 +15,8 @@ use App\Platform\Tenancy\CurrentSchool;
 
 /**
  * Publishes a post: visitors see it at once (audited as `website.post.published`), and its cover gets its public
- * copies (written after commit). Already published, nothing changes. Needs website.manage.
+ * copies (written after commit). Already published as stored, nothing changes. Decided from the post's row under
+ * its lock, not the caller's copy. Needs website.manage.
  */
 final readonly class PublishPost
 {
@@ -26,11 +27,12 @@ final readonly class PublishPost
         $this->current->require();
         AccessContext::require(WebsitePermission::MANAGE);
 
-        if ($post->isPublished()) {
-            return;
-        }
-
         Transactions::run(function () use ($post): void {
+            $post->lockAsStored();
+            if ($post->isPublished()) {
+                return;
+            }
+
             $post->status = PublishStatus::Published;
             $post->published_at = now()->toImmutable();
             $post->save();
