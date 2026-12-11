@@ -6,6 +6,7 @@ use App\Modules\Website\Http\Preview\PreviewEvent;
 use App\Modules\Website\Http\Preview\PreviewPages;
 use App\Modules\Website\Http\Preview\PreviewPost;
 use App\Modules\Website\Livewire\Events;
+use App\Modules\Website\Livewire\Gallery;
 use App\Modules\Website\Livewire\Posts;
 use App\Modules\Website\Livewire\Start;
 use Illuminate\Support\Facades\Route;
@@ -32,4 +33,8 @@ Route::prefix('website')->name('website.')->middleware(['can:website.manage', 'm
     Route::livewire('/events', Events\Index::class)->name('events');
     Route::livewire('/events/new', Events\Form::class)->name('events.create');
     Route::livewire('/events/{event}/edit', Events\Form::class)->name('events.edit');
+
+    // The gallery (W8): the albums (add, order, delete) and one album's screen (rename, its photo panel).
+    Route::livewire('/gallery', Gallery\Index::class)->name('gallery');
+    Route::livewire('/gallery/{album}', Gallery\Album::class)->name('gallery.album');
 });

@@ -32,6 +32,8 @@ return [
         ['group' => 'website', 'route' => 'website.posts', 'labelKey' => 'website.nav.posts', 'icon' => 'list', 'permission' => 'website.manage', 'active' => ['website.posts', 'website.posts.*', 'website.preview.post']],
         // Events (W7): the events list, current on an event's form and preview too.
         ['group' => 'website', 'route' => 'website.events', 'labelKey' => 'website.nav.events', 'icon' => 'list', 'permission' => 'website.manage', 'active' => ['website.events', 'website.events.*', 'website.preview.event']],
+        // The gallery (W8): the albums list, current on an album's screen too.
+        ['group' => 'website', 'route' => 'website.gallery', 'labelKey' => 'website.nav.gallery', 'icon' => 'list', 'permission' => 'website.manage', 'active' => ['website.gallery', 'website.gallery.*']],
     ],
     'switch' => [
         // Switches the website on the first time only (R2); after the school admin switches it off, only they switch back.

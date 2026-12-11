@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\Modules\Website\Queries;
 
+use App\Modules\Website\Models\WebsiteAlbum;
 use App\Modules\Website\Models\WebsiteEvent;
+use App\Modules\Website\Models\WebsitePhoto;
 use App\Modules\Website\Models\WebsitePost;
 use App\Modules\Website\PostKind;
 use App\Modules\Website\PublishStatus;
@@ -118,8 +120,9 @@ final readonly class PublicSite
     }
 
     /**
-     * An event's photos as its pages show them: the cover first, then by position. Public: only those whose copies
-     * are written (the staff preview loads them all, through the same order).
+     * An event's photos as its pages show them (and an album's, to find its cover: albumCovers()): the cover first,
+     * then by position. Public: only those whose copies are written (the staff preview loads them all, through the
+     * same order).
      *
      * @template TRelation of HasMany
      *
@@ -129,10 +132,69 @@ final readonly class PublicSite
     public static function publicPhotos(HasMany $query, bool $onlyPublic = true): HasMany
     {
         if ($onlyPublic) {
-            $query->where('public', true)->whereNotNull('public_at');
+            self::onlyPublic($query);
         }
 
         return $query->orderByDesc('is_cover')->orderBy('position')->orderBy('id');
+    }
+
+    /**
+     * The gallery (W8): the albums with at least one public photo, in the gallery's order, each with its public photos
+     * in the album's own order (by position: the cover leads only the home page's mosaic, albumCovers()). Albums have
+     * no draft; a photo is public once its copies are written.
+     *
+     * @return Collection<int, WebsiteAlbum>
+     */
+    public function albums(): Collection
+    {
+        return $this->albumsWithPublicPhotos()
+            ->with(['photos' => fn (HasMany $query) => self::onlyPublic($query)->orderBy('position')->orderBy('id')])
+            ->get();
+    }
+
+    /**
+     * The home page's mosaic (W9): the first $count albums in the gallery's order that have a public photo, each as its
+     * cover, else (no cover chosen, or the cover not public) its first public photo by position, with its album.
+     *
+     * @return Collection<int, WebsitePhoto>
+     */
+    public function albumCovers(int $count): Collection
+    {
+        $albums = $this->albumsWithPublicPhotos()
+            ->limit(max(0, $count))
+            ->with(['photos' => fn (HasMany $query) => self::publicPhotos($query)])
+            ->get();
+
+        return new Collection($albums->map(function (WebsiteAlbum $album): ?WebsitePhoto {
+            $cover = $album->photos->first();
+            $cover?->setRelation('album', $album);
+
+            return $cover;
+        })->filter()->values()->all());
+    }
+
+    /** @return Builder<WebsiteAlbum> the albums with a public photo, in the gallery's order */
+    private function albumsWithPublicPhotos(): Builder
+    {
+        return WebsiteAlbum::query()
+            ->whereHas('photos', fn (Builder $query) => $query->where('public', true)->whereNotNull('public_at'))
+            ->orderBy('position')
+            ->orderBy('id');
+    }
+
+    /**
+     * Only the photos whose public copies are written.
+     *
+     * @template TRelation of HasMany
+     *
+     * @param  TRelation  $query
+     * @return TRelation
+     */
+    private static function onlyPublic(HasMany $query): HasMany
+    {
+        $query->where('public', true)->whereNotNull('public_at');
+
+        return $query;
     }
 
     /** @return Builder<WebsiteEvent> */

@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\Website\Http\Public\EventPages;
+use App\Modules\Website\Http\Public\GalleryPage;
 use App\Modules\Website\Http\Public\NewsPages;
 use App\Modules\Website\Http\Public\NotFound;
 use App\Modules\Website\Http\Public\SitePages;
@@ -22,6 +23,9 @@ Route::get('/news/{slug}', [NewsPages::class, 'show'])->where('slug', '[a-z0-9]+
 // Events (W7): the calendar page (upcoming and past events) and one event's page by its slug.
 Route::get('/events', [EventPages::class, 'index'])->name('events');
 Route::get('/events/{slug}', [EventPages::class, 'show'])->where('slug', '[a-z0-9]+(?:-[a-z0-9]+)*')->name('events.show');
+
+// The gallery (W8): every album with a public photo, each photo opening large in the lightbox.
+Route::get('/gallery', GalleryPage::class)->name('gallery');
 
 // Last: any other path is the site's not-found page (404), so on a school's domain nothing of the staff side answers.
 Route::get('/{path}', NotFound::class)->where('path', '.*')->name('missing');
