@@ -518,3 +518,64 @@ it('renders the refusal page for a body over PHP\'s post_max_size, which the fra
         ->assertStatus(413)->assertSee(__('website.public.refused.too_large'));
     expect(messagesOf($school))->toBe([]);
 });
+
+it('writes the notice as plain lines: the kind, who, how to reach them, the child, the message and the link', function (): void {
+    $school = formsSchool();
+    Mail::fake();
+    // An APP_URL typed with a slash at its end still makes one slash before the path.
+    config()->set('app.url', 'http://staff.example.test/');
+
+    postForm($school, 'host', '/admissions/enquiry', enquiryFields())->assertSessionHasNoErrors();
+
+    Mail::assertSent(NoticeMail::class, function (NoticeMail $mail) use ($school): bool {
+        expect($mail->text)->toBe(implode("\n", [
+            'A new Admission enquiry came in through the school\'s website.',
+            '',
+            'From: Sonam Dema',
+            'How to reach them: sonam@example.test',
+            'Child: Karma Dema',
+            'Age or grade: 6 years, Grade 1',
+            '',
+            'Message:',
+            "Is there a bus?\nWe live near the dzong.",
+            '',
+            "Every message is on the Messages list: http://staff.example.test/s/{$school->slug}/website/messages",
+        ]));
+
+        return true;
+    });
+});
+
+it('keeps what was typed as it is kept: trimmed, a lone carriage return a line break, a missing child field required', function (): void {
+    $input = ['name' => "  Tashi \t Wangdi  ", 'reach' => ' 17123456 ', 'child_name' => 'Karma', 'grade' => 'Grade 1', 'message' => "  One\rTwo\r\nThree  "];
+
+    [$problems, $clean] = ReceiveMessage::check(MessageKind::Enquiry, $input);
+    expect($problems)->toBe([])
+        ->and([$clean['name'], $clean['phone'], $clean['message']])->toBe(['Tashi Wangdi', '+97517123456', "One\nTwo\nThree"]);
+
+    // A child's field given as nothing (null) is required, as an empty one is.
+    [$problems] = ReceiveMessage::check(MessageKind::Enquiry, [...$input, 'child_name' => null]);
+    expect(array_keys($problems))->toBe(['child_name'])
+        ->and($problems['child_name']->message())->toBe('Fill this in.');
+});
+
+it('counts a field with no value, a number and a true or false at their own size, and an empty file input as nothing', function (): void {
+    $max = LimitFormBody::MAX_BYTES;
+    $noFile = ['name' => '', 'type' => '', 'tmp_name' => '', 'error' => UPLOAD_ERR_NO_FILE, 'size' => 0];
+
+    // An empty field reaches the limit as null (the framework makes '' null): its name counts, nothing else.
+    expect(limitStatus(['a' => str_repeat('x', $max - 2), 'b' => null]))->toBe(200)
+        ->and(limitStatus(['a' => str_repeat('x', $max - 1), 'b' => null]))->toBe(413)
+        // A JSON body's number or true counts as its digits or 1.
+        ->and(limitStatus(['a' => str_repeat('x', $max - 7), 'n' => 12345]))->toBe(200)
+        ->and(limitStatus(['a' => str_repeat('x', $max - 6), 'n' => 12345]))->toBe(413)
+        ->and(limitStatus(['a' => str_repeat('x', $max - 3), 't' => true]))->toBe(200)
+        // A file input sent empty (as PHP hands it over) is null among the files: nothing.
+        ->and(limitStatus(['a' => str_repeat('x', $max - 1)], '', ['photo' => $noFile]))->toBe(200)
+        ->and(limitStatus(['a' => str_repeat('x', $max)], '', ['photo' => $noFile]))->toBe(413);
+});
+
+it('refuses to pass on anything but a response from the route', function (): void {
+    expect(fn () => (new LimitFormBody)->handle(Request::create('/contact', 'POST'), fn (): string => 'not a response'))
+        ->toThrow(LogicException::class, 'A route answered without a response.');
+});

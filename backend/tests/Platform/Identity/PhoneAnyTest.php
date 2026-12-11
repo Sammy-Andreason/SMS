@@ -59,3 +59,18 @@ it('normalises Bhutan mobiles and landlines, +44 and 0044 numbers, keeps 9812345
         expect(Phone::normalizeAny($junk))->toBeNull(var_export($junk, true));
     }
 });
+
+it('reads a number as a spreadsheet or a person might hand it over: signs, spaces round a +, and a doubled country code', function (): void {
+    // A negative whole number is refused, never read as its digits, as a float too.
+    expect(Phone::normalize(-17123456.0))->toBeNull()
+        ->and(Phone::normalizeWithLandline(-2322456.0))->toBeNull()
+        ->and(Phone::normalizeAny(-9812345678.0))->toBeNull()
+        // Spaces round the whole number go before anything else is read.
+        ->and(Phone::normalizeAny(" +44 20 7946 0958 \t"))->toBe('+442079460958')
+        ->and(Phone::normalize(' 17123456.0 '))->toBe('+97517123456')
+        // A space inside the country code is a separator like any other.
+        ->and(Phone::normalize('+ 975 17 12 34 56'))->toBe('+97517123456')
+        // The country code is taken off once: 975 typed twice is not a Bhutan number.
+        ->and(Phone::normalize('0097597517123456'))->toBeNull()
+        ->and(Phone::normalize('97597517123456'))->toBeNull();
+});

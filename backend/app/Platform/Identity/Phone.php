@@ -75,7 +75,8 @@ final class Phone
             return null;
         }
 
-        $digits = (string) preg_replace('/[\s.\-()]/', '', $typed);
+        // The (string) casts on preg_replace here and below differ only when PCRE fails, which no number does.
+        $digits = (string) preg_replace('/[\s.\-()]/', '', $typed); // @pest-mutate-ignore: RemoveStringCast
 
         $international = match (true) {
             str_starts_with($digits, '+') => substr($digits, 1),
@@ -93,18 +94,22 @@ final class Phone
     /**
      * $raw as the text typed, trimmed: a whole number (a spreadsheet cell can hand over 17123456.0) as its digits;
      * null for nothing, a negative number or one with a fraction.
+     *
+     * Mutants ignored here, as no input tells them apart: the bounds `< 0` moved to `<= 0`, `< -1` or `< 1` change
+     * only how 0 and -1 are read, which are never a phone number either way; and a whole number is the only one that
+     * floor, round and ceil all leave as it is.
      */
     private static function typed(string|int|float|null $raw): ?string
     {
         if (is_float($raw)) {
-            if (! is_finite($raw) || $raw < 0 || floor($raw) !== $raw) {
+            if (! is_finite($raw) || $raw < 0 || floor($raw) !== $raw) { // @pest-mutate-ignore: SmallerToSmallerOrEqual,DecrementInteger,IncrementInteger,FloorToRound,FloorToCiel
                 return null;
             }
 
             $raw = sprintf('%.0f', $raw);
         }
 
-        return $raw === null || (is_int($raw) && $raw < 0) ? null : trim((string) $raw);
+        return $raw === null || (is_int($raw) && $raw < 0) ? null : trim((string) $raw); // @pest-mutate-ignore: SmallerToSmallerOrEqual,DecrementInteger,IncrementInteger
     }
 
     /** The number without separators, country code or a spreadsheet's ".0": its national digits, or null. */
@@ -117,15 +122,15 @@ final class Phone
 
         // A spreadsheet suffix: the whole input is digits then ".0". Dots inside a number are separators.
         if (preg_match('/^\d+\.0+$/', $digits) === 1) {
-            $digits = (string) preg_replace('/\.0+$/', '', $digits);
+            $digits = (string) preg_replace('/\.0+$/', '', $digits); // @pest-mutate-ignore: RemoveStringCast
         }
 
         // A leading + is accepted only for the Bhutan country code.
-        if (str_starts_with($digits, '+') && ! str_starts_with((string) preg_replace('/[\s\-.()]/', '', $digits), '+975')) {
+        if (str_starts_with($digits, '+') && ! str_starts_with((string) preg_replace('/[\s\-.()]/', '', $digits), '+975')) { // @pest-mutate-ignore: RemoveStringCast
             return null;
         }
 
-        $digits = (string) preg_replace('/[\s\-.()]/', '', $digits);
+        $digits = (string) preg_replace('/[\s\-.()]/', '', $digits); // @pest-mutate-ignore: RemoveStringCast
 
         if (str_starts_with($digits, '+')) {
             $digits = substr($digits, 1);

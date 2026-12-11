@@ -90,16 +90,20 @@ final readonly class ReceiveMessage
         $problems = [];
         $enquiry = $kind === MessageKind::Enquiry;
         $fields = $enquiry ? ['name', 'reach', 'child_name', 'grade', 'message'] : ['name', 'reach', 'message'];
-        $values = ['name' => '', 'reach' => '', 'child_name' => '', 'grade' => '', 'message' => ''];
+        // Every value read below is set by the loop first (or read only while no field was refused), so these
+        // starting values change no outcome: their mutants are ignored.
+        $values = ['name' => '', 'reach' => '', 'child_name' => '', 'grade' => '', 'message' => '']; // @pest-mutate-ignore: RemoveArrayItem,EmptyStringToNotEmpty
 
         foreach ($fields as $field) {
-            $value = self::text((string) ($input[$field] ?? ''), oneLine: $field !== 'message');
-            $values[$field] = $value ?? '';
+            // `?? ''` already makes a string; a null $value always comes with a refusal, and then $values is not read.
+            $value = self::text((string) ($input[$field] ?? ''), oneLine: $field !== 'message'); // @pest-mutate-ignore: RemoveStringCast
+            $values[$field] = $value ?? ''; // @pest-mutate-ignore: EmptyStringToNotEmpty
 
             $problem = match (true) {
                 $value === null => new FieldError($field, 'website.form.text_invalid'),
                 $value === '' => new FieldError($field, 'website.form.required'),
-                mb_strlen($value) > self::MAX[$field] => new FieldError($field, 'website.form.too_long', ['max' => (string) self::MAX[$field]]),
+                // The translator writes the number the same with or without the cast.
+                mb_strlen($value) > self::MAX[$field] => new FieldError($field, 'website.form.too_long', ['max' => (string) self::MAX[$field]]), // @pest-mutate-ignore: RemoveStringCast
                 default => null,
             };
 
@@ -142,9 +146,10 @@ final readonly class ReceiveMessage
             return null;
         }
 
-        $value = (string) preg_replace('/[\x00-\x08\x0B-\x1F\x7F]/u', '', str_replace(["\r\n", "\r"], "\n", $value));
+        // The (string) casts differ only when PCRE fails, which valid UTF-8 of this size never makes it do.
+        $value = (string) preg_replace('/[\x00-\x08\x0B-\x1F\x7F]/u', '', str_replace(["\r\n", "\r"], "\n", $value)); // @pest-mutate-ignore: RemoveStringCast
 
-        return trim($oneLine ? (string) preg_replace('/\s+/u', ' ', $value) : $value);
+        return trim($oneLine ? (string) preg_replace('/\s+/u', ' ', $value) : $value); // @pest-mutate-ignore: RemoveStringCast
     }
 
     /**
@@ -162,8 +167,9 @@ final readonly class ReceiveMessage
         ];
 
         if ($message->kind === MessageKind::Enquiry) {
-            $lines[] = __('website.notice.child', ['child' => (string) $message->child_name]);
-            $lines[] = __('website.notice.grade', ['grade' => (string) $message->grade]);
+            // An enquiry's child and grade are never null (required), so the casts change nothing.
+            $lines[] = __('website.notice.child', ['child' => (string) $message->child_name]); // @pest-mutate-ignore: RemoveStringCast
+            $lines[] = __('website.notice.grade', ['grade' => (string) $message->grade]); // @pest-mutate-ignore: RemoveStringCast
         }
 
         $lines[] = '';
@@ -172,6 +178,7 @@ final readonly class ReceiveMessage
         $lines[] = '';
         $lines[] = __('website.notice.link', ['url' => rtrim(config()->string('app.url'), '/').route('website.messages', ['school' => $school], false)]);
 
-        return implode("\n", array_map(fn (mixed $line): string => is_string($line) ? $line : '', $lines));
+        // Every key above exists, so each line is a string: the map only tells PHPStan so.
+        return implode("\n", array_map(fn (mixed $line): string => is_string($line) ? $line : '', $lines)); // @pest-mutate-ignore: UnwrapArrayMap,EmptyStringToNotEmpty
     }
 }

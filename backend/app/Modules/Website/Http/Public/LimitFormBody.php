@@ -27,13 +27,15 @@ final class LimitFormBody
         $parsed = self::bytesOf($request->request->all()) + self::bytesOf($request->query->all());
         $files = $request->allFiles();
         array_walk_recursive($files, function (mixed $file) use (&$parsed): void {
-            $parsed += $file instanceof UploadedFile ? (int) $file->getSize() : 0;
+            // getSize() is false only for a file gone from disk, and false adds as 0: the cast changes nothing.
+            $parsed += $file instanceof UploadedFile ? (int) $file->getSize() : 0; // @pest-mutate-ignore: RemoveIntegerCast
         });
 
         // The raw body too, percent-decoded (percent-encoding triples a letter of Dzongkha), for what PHP parsed into no
         // field: a pair with no name, anything past max_input_vars, a body that is not a form. A multipart body is
         // not kept by PHP (empty here); its fields and files are measured above.
-        $raw = strlen(urldecode((string) $request->getContent()));
+        // getContent() is a string unless asked for a resource, so the cast changes nothing.
+        $raw = strlen(urldecode((string) $request->getContent())); // @pest-mutate-ignore: RemoveStringCast
 
         if (max($parsed, $raw) > self::MAX_BYTES) {
             abort(413);
