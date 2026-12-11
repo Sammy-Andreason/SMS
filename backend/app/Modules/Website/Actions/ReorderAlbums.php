@@ -30,6 +30,8 @@ final readonly class ReorderAlbums
         AccessContext::require(WebsitePermission::MANAGE);
         $mismatch = new FieldError('albums', 'website.album.reorder_mismatch');
 
+        Positions::refuseMalformed($albumIds, $mismatch);
+
         Transactions::run(function () use ($albumIds, $mismatch): void {
             Positions::apply(WebsiteAlbum::query()->lockForUpdate()->get()->keyBy('id'), $albumIds, $mismatch);
         });

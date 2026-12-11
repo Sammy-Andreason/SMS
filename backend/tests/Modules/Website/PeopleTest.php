@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 use App\Modules\Website\Actions\DeletePerson;
 use App\Modules\Website\Actions\DeletePhoto;
+use App\Modules\Website\Actions\ReorderAlbums;
 use App\Modules\Website\Actions\ReorderPeople;
 use App\Modules\Website\Actions\ReorderPeopleGroups;
+use App\Modules\Website\Actions\SaveAlbum;
 use App\Modules\Website\Actions\SavePeopleGroup;
 use App\Modules\Website\Actions\SavePerson;
 use App\Modules\Website\Jobs\WritePhotoRenditions;
@@ -21,8 +23,11 @@ use App\Platform\Files\Models\StoredFile;
 use App\Platform\Http\FieldError;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Str;
 use Livewire\Livewire;
 use Tests\Support\ActsInSchool;
 use Tests\Support\LockOrder;
@@ -357,4 +362,32 @@ it('marks a person\'s photo whose public copies were never written and writes th
 
     Website::publicDisk()->assertExists(Website::copies($photo));
     Livewire::test(People::class)->assertDontSee(__('website.photo_panel.not_on_site'));
+});
+
+it('refuses an empty or repeated reorder in words before any row is locked, even for a group deleted meanwhile', function (): void {
+    peopleEditor();
+    $board = app(SavePeopleGroup::class)->handle(null, 'Board members');
+    $chair = app(SavePerson::class)->handle(null, $board, personInput());
+    $album = app(SaveAlbum::class)->handle(null, 'Campus');
+
+    $locks = [];
+    DB::listen(function (QueryExecuted $query) use (&$locks): void {
+        if (str_contains(strtolower($query->sql), 'for update')) {
+            $locks[] = $query->sql;
+        }
+    });
+    foreach ([[], [$chair->id, $chair->id]] as $ids) {
+        expect([peopleRefusal(fn () => app(ReorderPeople::class)->handle($board, $ids))->messageKey,
+            peopleRefusal(fn () => app(ReorderPeopleGroups::class)->handle(array_map(fn (): string => $board->id, $ids)))->messageKey,
+            peopleRefusal(fn () => app(ReorderAlbums::class)->handle(array_map(fn (): string => $album->id, $ids)))->messageKey,
+        ])->toBe(['website.people.reorder_mismatch', 'website.people.groups_reorder_mismatch', 'website.album.reorder_mismatch']);
+    }
+    expect($locks)->toBe([]);
+
+    // A group deleted meanwhile: an empty or repeated list is still the mismatch in words, not a not-found.
+    $gone = new WebsitePeopleGroup;
+    $gone->forceFill(['id' => (string) Str::uuid7()]);
+    foreach ([[], [$chair->id, $chair->id]] as $ids) {
+        expect(peopleRefusal(fn () => app(ReorderPeople::class)->handle($gone, $ids))->messageKey)->toBe('website.people.reorder_mismatch');
+    }
 });

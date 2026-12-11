@@ -31,6 +31,8 @@ final readonly class ReorderPeople
         AccessContext::require(WebsitePermission::MANAGE);
         $mismatch = new FieldError('people', 'website.people.reorder_mismatch');
 
+        Positions::refuseMalformed($personIds, $mismatch);
+
         Transactions::run(function () use ($group, $personIds, $mismatch): void {
             WebsitePeopleGroup::query()->lockForUpdate()->findOrFail($group->id);
             $people = WebsitePerson::query()->where('group_id', $group->id)->orderBy('id')->lockForUpdate()->get()->keyBy('id');
