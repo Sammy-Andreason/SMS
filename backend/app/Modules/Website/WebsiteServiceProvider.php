@@ -7,6 +7,7 @@ namespace App\Modules\Website;
 use App\Modules\Website\Models\WebsiteAlbum;
 use App\Modules\Website\Models\WebsiteEvent;
 use App\Modules\Website\Models\WebsitePhoto;
+use App\Modules\Website\Models\WebsitePost;
 use App\Modules\Website\Site\SiteContext;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\PublicAddress;
@@ -58,6 +59,7 @@ class WebsiteServiceProvider extends ServiceProvider
             'website.album' => WebsiteAlbum::class,
             'website.event' => WebsiteEvent::class,
             'website.photo' => WebsitePhoto::class,
+            'website.post' => WebsitePost::class,
         ]);
 
         $this->callAfterResolving(ExceptionHandler::class, function (ExceptionHandler $handler): void {

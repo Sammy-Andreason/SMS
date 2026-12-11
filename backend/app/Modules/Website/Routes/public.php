@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Website\Http\Public\NewsPages;
 use App\Modules\Website\Http\Public\NotFound;
 use App\Modules\Website\Http\Public\SitePages;
 use Illuminate\Support\Facades\Route;
@@ -12,6 +13,10 @@ use Illuminate\Support\Facades\Route;
 // only through Queries\PublicSite. Each content task adds its pages above the last route.
 
 Route::get('/', [SitePages::class, 'home'])->name('home');
+
+// News & Updates (W6): the list, its kind as ?kind= and its page as ?page=, and one article by its slug.
+Route::get('/news', [NewsPages::class, 'index'])->name('news');
+Route::get('/news/{slug}', [NewsPages::class, 'show'])->where('slug', '[a-z0-9]+(?:-[a-z0-9]+)*')->name('news.show');
 
 // Last: any other path is the site's not-found page (404), so on a school's domain nothing of the staff side answers.
 Route::get('/{path}', NotFound::class)->where('path', '.*')->name('missing');

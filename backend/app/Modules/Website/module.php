@@ -26,8 +26,10 @@ return [
     ],
     'nav' => [
         // The Website group: the start page (switch.startRoute, so it shows while the website is off too), current on
-        // every page of the module; the start page links the rest once the website is on.
-        ['group' => 'website', 'route' => 'website.start', 'labelKey' => 'website.nav.website', 'icon' => 'list', 'permission' => 'website.manage', 'active' => ['website.*']],
+        // itself and the home page's preview; each content screen has its own entry, shown while the website is on.
+        ['group' => 'website', 'route' => 'website.start', 'labelKey' => 'website.nav.website', 'icon' => 'list', 'permission' => 'website.manage', 'active' => ['website.start', 'website.preview.home']],
+        // News & Updates (W6): the posts list, current on a post's form and preview too.
+        ['group' => 'website', 'route' => 'website.posts', 'labelKey' => 'website.nav.posts', 'icon' => 'list', 'permission' => 'website.manage', 'active' => ['website.posts', 'website.posts.*', 'website.preview.post']],
     ],
     'switch' => [
         // Switches the website on the first time only (R2); after the school admin switches it off, only they switch back.

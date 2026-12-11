@@ -4,9 +4,14 @@ declare(strict_types=1);
 
 namespace Tests\Support;
 
+use App\Modules\Website\Models\WebsitePhoto;
+use App\Platform\Files\PublicImages;
 use App\Platform\Settings\Models\SchoolModule;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
+use Illuminate\Contracts\Filesystem\Filesystem;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
 use LogicException;
 
 /**
@@ -47,6 +52,33 @@ final class Website
         app(CurrentSchool::class)->run($school, function (): void {
             SchoolModule::query()->updateOrCreate(['module_key' => 'website'], ['enabled_at' => now()]);
         });
+    }
+
+    /** A JPEG made by GD (the brand blue), uploaded as $name. */
+    public static function jpeg(string $name = 'photo.jpg', int $width = 1200, int $height = 800): UploadedFile
+    {
+        $image = imagecreatetruecolor(max(1, $width), max(1, $height));
+        imagefilledrectangle($image, 0, 0, $width - 1, $height - 1, (int) imagecolorallocate($image, 3, 198, 246));
+        ob_start();
+        imagejpeg($image);
+
+        return UploadedFile::fake()->createWithContent($name, (string) ob_get_clean());
+    }
+
+    /** The disk website photos' public copies are written to. */
+    public static function publicDisk(): Filesystem
+    {
+        return Storage::disk(config()->string('files.public_disk'));
+    }
+
+    /**
+     * The public paths of every width of $photo.
+     *
+     * @return list<string>
+     */
+    public static function copies(WebsitePhoto $photo): array
+    {
+        return array_map(fn (int $width): string => "schools/{$photo->school_id}/website/{$photo->id}/{$width}.{$photo->extension}", PublicImages::WIDTHS);
     }
 
     /**

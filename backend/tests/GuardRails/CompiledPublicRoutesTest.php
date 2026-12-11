@@ -51,7 +51,8 @@ it('sends staff hosts to the staff app and school domains to their site, with th
         $expected["http://{$host}/schools"] = 'schools';
         $expected["http://{$host}/s/some-school"] = 'school.home';
         $expected["http://{$host}/site/some-school"] = 'site.slug.home';
-        $expected["http://{$host}/site/some-school/news"] = 'site.slug.missing';
+        $expected["http://{$host}/site/some-school/news"] = 'site.slug.news';
+        $expected["http://{$host}/site/some-school/no-such-page"] = 'site.slug.missing';
     }
     // School domains, lookalikes of staff hosts included, reach only the site.
     foreach (['hillview.test', 'www.hillview.test', 'localhost.evil.test', 'staff.example.test.evil.test', '192.168.1.20.example.test'] as $host) {

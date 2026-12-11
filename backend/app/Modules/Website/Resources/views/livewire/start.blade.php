@@ -1,5 +1,5 @@
 {{--
-    The Website start page. On ($on): says so (later tasks link the website's screens here). Switched off by the school
+    The Website start page. On ($on): says so and links the website's screens. Switched off by the school
     admin ($switchedOff): a note. Never switched: the button that switches it on.
 --}}
 <div class="flex flex-col gap-5">
@@ -14,6 +14,9 @@
                 <span class="ui-pill ui-pill-good">{{ __('website.start.on') }}</span>
             </div>
             <p class="m-0 text-muted">{{ __('website.start.on_intro') }}</p>
+            <div class="flex flex-wrap gap-2">
+                <a href="{{ route('website.posts', ['school' => app(\App\Platform\Tenancy\CurrentSchool::class)->require()]) }}" class="ui-btn">{{ __('website.nav.posts') }}</a>
+            </div>
         @elseif ($switchedOff)
             <p class="ui-note ui-note-warn m-0">{{ __('website.start.off_hint') }}</p>
         @else

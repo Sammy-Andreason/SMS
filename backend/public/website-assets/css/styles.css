@@ -516,3 +516,6 @@ p { margin: 0 0 1em; color: var(--text-soft); }
 @media (prefers-reduced-motion: reduce) {
   .js .reveal { opacity: 1; transform: none; transition: none; }
 }
+
+/* The news list's pager (W6): "Newer" on the left, "Older" on the right. */
+.pager { display: flex; justify-content: space-between; gap: 16px; margin-top: 24px; }

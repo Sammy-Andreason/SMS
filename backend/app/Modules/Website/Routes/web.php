@@ -3,6 +3,8 @@
 declare(strict_types=1);
 
 use App\Modules\Website\Http\Preview\PreviewPages;
+use App\Modules\Website\Http\Preview\PreviewPost;
+use App\Modules\Website\Livewire\Posts;
 use App\Modules\Website\Livewire\Start;
 use Illuminate\Support\Facades\Route;
 
@@ -16,4 +18,10 @@ Route::livewire('/website/start', Start::class)->middleware('can:website.manage'
 Route::prefix('website')->name('website.')->middleware(['can:website.manage', 'module:website'])->group(function (): void {
     // The preview of the public pages (PreviewPages): each content task adds its page here.
     Route::get('/preview', [PreviewPages::class, 'home'])->name('preview.home');
+    Route::get('/preview/posts/{post}', PreviewPost::class)->name('preview.post');
+
+    // News & Updates (W6): the list (publish, unpublish, delete) and the form.
+    Route::livewire('/posts', Posts\Index::class)->name('posts');
+    Route::livewire('/posts/new', Posts\Form::class)->name('posts.create');
+    Route::livewire('/posts/{post}/edit', Posts\Form::class)->name('posts.edit');
 });

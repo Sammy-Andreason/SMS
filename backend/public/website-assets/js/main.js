@@ -105,21 +105,6 @@
   });
 })();
 
-// --- news category filter (JS off: all posts simply show) ---
-(() => {
-  const tabs = document.querySelectorAll('.filter-tabs .tab');
-  const rows = document.querySelectorAll('#news-list .news-row');
-  if (!tabs.length || !rows.length) return;
-  tabs.forEach(tab => tab.addEventListener('click', () => {
-    tabs.forEach(t => {
-      t.classList.toggle('current', t === tab);
-      t.setAttribute('aria-pressed', String(t === tab));
-    });
-    const f = tab.dataset.filter;
-    rows.forEach(r => { r.hidden = f !== 'all' && r.dataset.cat !== f; });
-  }));
-})();
-
 // --- gallery lightbox (JS off: links open the image file directly) ---
 (() => {
   const box = document.getElementById('lightbox');
