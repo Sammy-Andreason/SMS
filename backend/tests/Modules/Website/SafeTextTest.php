@@ -378,3 +378,113 @@ it('makes no HtmlString and no Htmlable anywhere in the Website module', functio
 
     expect($found)->toBe([]);
 });
+
+/*
+ * Phase W1 end: tests added to kill the mutants that the mutation run left in App\Modules\Website\Text.
+ */
+
+it('says in words why a source is refused', function (): void {
+    expect(fn () => SafeText::fromSource(str_repeat('a', SafeText::MAX_SOURCE + 1)))
+        ->toThrow(InvalidArgumentException::class, 'The text is longer than 20000 characters.')
+        ->and(fn () => SafeText::fromSource('**'.str_repeat('*', 60).'a'.str_repeat('*', 60).'**'))
+        ->toThrow(InvalidArgumentException::class, 'The text is nested deeper than 32 levels.')
+        ->and(fn () => SafeText::fromSource('See <https://example.test/'.str_repeat('ཀ', SafeText::MAX_SOURCE - 30).'>'))
+        ->toThrow(InvalidArgumentException::class, 'The text makes more than 200000 bytes of HTML.');
+});
+
+it('refuses HTML of 200,001 bytes and keeps HTML of exactly 200,000, counting what the sanitizer adds', function (): void {
+    // A long address in angle brackets makes about twelve bytes of HTML for each Dzongkha letter; plain letters in a
+    // paragraph after it make one byte each, so the length can be walked up to the limit one byte at a time.
+    $link = 'See <https://example.test/'.str_repeat('ཀ', 16500).'>';
+    $make = fn (int $letters): string => $link."\n\n".str_repeat('a', $letters);
+    $fits = function (int $letters) use ($make): bool {
+        try {
+            SafeText::fromSource($make($letters));
+
+            return true;
+        } catch (InvalidArgumentException) {
+            return false;
+        }
+    };
+
+    expect($fits(0))->toBeTrue()
+        ->and($fits(3000))->toBeFalse();
+
+    [$low, $high] = [0, 3000];
+    while ($high - $low > 1) {
+        $middle = intdiv($low + $high, 2);
+        [$low, $high] = $fits($middle) ? [$middle, $high] : [$low, $middle];
+    }
+
+    // The sanitizer adds ` rel="noopener nofollow"` to the link, so the stored HTML is longer than what CommonMark
+    // made; the limit is on the stored HTML.
+    expect(strlen(SafeText::fromSource($make($low))->html))->toBe(SafeText::MAX_HTML_BYTES)
+        ->and($fits($high))->toBeFalse();
+});
+
+it('refuses HTML over 200,000 bytes before the sanitizer can cut it short', function (): void {
+    // Twelve bytes of HTML for each of 19,000 emoji in an address: the sanitizer would cut the input inside the
+    // address, and what is left of it must never be stored as if it were the whole text.
+    $source = 'See <https://example.test/'.str_repeat('😀', 19000).'>';
+    expect(mb_strlen($source))->toBeLessThanOrEqual(SafeText::MAX_SOURCE);
+
+    expect(fn () => SafeText::fromSource($source))->toThrow(InvalidArgumentException::class, 'bytes of HTML');
+});
+
+it('reads a Windows line end and a lone carriage return as one line break', function (): void {
+    expect(SafeText::fromSource("line one\r\nline two")->html)->toBe("<p>line one<br />\nline two</p>")
+        ->and(SafeText::fromSource("line one\rline two")->html)->toBe("<p>line one<br />\nline two</p>");
+
+    // Each line after a lone carriage return is made safe too.
+    $html = SafeText::fromSource("x\r# Wordx\r> Wordy")->html;
+    expect($html)->not->toContain('<h1')
+        ->and($html)->not->toContain('<blockquote')
+        ->and($html)->toBe("<p>x<br />\n# Wordx<br />\n&gt; Wordy</p>");
+});
+
+it('shows a line of only marks, and a lone plus, as typed', function (): void {
+    expect(SafeText::fromSource("Above\n---\nBelow")->html)->toBe("<p>Above<br />\n---<br />\nBelow</p>")
+        ->and(SafeText::fromSource("a\n===\nb")->html)->toBe("<p>a<br />\n&#61;&#61;&#61;<br />\nb</p>")
+        ->and(SafeText::fromSource('+')->html)->toBe('<p>&#43;</p>')
+        ->and(SafeText::fromSource("- one\n- two")->html)->toBe("<ul>\n<li>one</li>\n<li>two</li>\n</ul>");
+});
+
+it('counts the depth of one block at a time: many blocks pass, and a deep one after a plain one is refused', function (): void {
+    // 60 paragraphs and 60 list items, each with bold: far more than 32 nodes in all, never 32 levels at once.
+    $many = implode("\n\n", array_fill(0, 60, 'A **bold** word'))."\n\n".implode("\n", array_fill(0, 60, '- *item*'));
+    expect(SafeText::fromSource($many)->html)->toContain('<strong>bold</strong>');
+
+    $deepest = str_repeat('*', 60).'a'.str_repeat('*', 60);
+    expect(fn () => SafeText::fromSource("Plain words first.\n\n**".$deepest.'**'))
+        ->toThrow(InvalidArgumentException::class, 'nested deeper')
+        ->and(fn () => SafeText::fromSource("Plain words first.\n\n- one\n\nMore plain words.\n\n**".$deepest.'**'))
+        ->toThrow(InvalidArgumentException::class, 'nested deeper');
+});
+
+it('keeps the words of every element the safe text lets through as words', function (string $element): void {
+    $clean = SafeText::clean("<{$element}>Words</{$element}>");
+
+    expect($clean)->toContain('Words')
+        ->and($clean)->not->toContain("<{$element}");
+})->with(['div', 'span', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote', 'ol', 'pre', 'code', 'b', 'i', 'u', 'section', 'article', 'font']);
+
+it('keeps the words of every table element', function (): void {
+    $clean = SafeText::clean('<table><thead><tr><th>HeadWord</th></tr></thead><tbody><tr><td>BodyWord</td></tr></tbody>'
+        .'<tfoot><tr><td>FootWord</td></tr></tfoot></table>');
+
+    expect($clean)->toContain('HeadWord')->toContain('BodyWord')->toContain('FootWord')
+        ->and($clean)->not->toContain('<t');
+});
+
+it('drops script, style, iframe, object, form, svg and math with their words', function (string $element): void {
+    expect(SafeText::clean("<p>Before</p><{$element}>Hidden</{$element}><p>After</p>"))->toBe('<p>Before</p><p>After</p>');
+})->with(['script', 'style', 'iframe', 'object', 'form', 'svg', 'math']);
+
+it('keeps https, http and mailto links and nothing else', function (): void {
+    expect(SafeText::clean('<a href="https://example.test/a">One</a>'))->toBe('<a href="https://example.test/a" rel="noopener nofollow">One</a>')
+        ->and(SafeText::clean('<a href="http://example.test/a">Two</a>'))->toBe('<a href="http://example.test/a" rel="noopener nofollow">Two</a>')
+        ->and(SafeText::clean('<a href="mailto:a@example.test">Three</a>'))->toBe('<a href="mailto:a&#64;example.test" rel="noopener nofollow">Three</a>')
+        ->and(SafeText::clean('<a href="ftp://example.test/a">Four</a>'))->toBe('Four')
+        ->and(SafeText::clean('<a href="https://example.test" title="t" target="_blank" class="c">Five</a>'))
+        ->toBe('<a href="https://example.test" rel="noopener nofollow">Five</a>');
+});

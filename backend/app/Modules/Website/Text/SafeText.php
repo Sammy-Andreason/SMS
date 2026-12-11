@@ -81,9 +81,12 @@ final readonly class SafeText
 
         // Keep the words of a link the sanitizer left without an address (a refused scheme) or with one that is
         // neither absolute nor root-relative (`gallery`, `../x`, `#top`, `//host`): only `/gallery`, `/news/x` pass.
-        return (string) preg_replace_callback(
+        // The (string) casts here and below differ from the bare call only when PCRE itself fails (null), which no
+        // input of this size reaches, and the words after a link's attributes are escaped, so searching the whole
+        // link for its href finds the same one: those mutants are ignored on their lines.
+        return (string) preg_replace_callback( // @pest-mutate-ignore: RemoveStringCast
             '~<a\b([^>]*)>(.*?)</a>~s',
-            fn (array $link): string => self::keepsLink($link[1]) ? $link[0] : $link[2],
+            fn (array $link): string => self::keepsLink($link[1]) ? $link[0] : $link[2], // @pest-mutate-ignore: DecrementInteger
             $clean,
         );
     }
@@ -95,7 +98,7 @@ final readonly class SafeText
      */
     public static function forPage(string $html, string $base): string
     {
-        return (string) preg_replace_callback(
+        return (string) preg_replace_callback( // @pest-mutate-ignore: RemoveStringCast
             '~(<a\b[^>]*?\shref=")/(?![/\\\\])~',
             fn (array $link): string => $link[1].e($base).'/',
             self::clean($html),
@@ -109,7 +112,9 @@ final readonly class SafeText
             return false;
         }
 
-        $address = html_entity_decode($href[1], ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        // Defensive: the sanitizer decodes entities and writes back only `&#NN;` for symbols that the pattern below
+        // allows anyway, so no input makes these two mutants differ.
+        $address = html_entity_decode($href[1], ENT_QUOTES | ENT_HTML5, 'UTF-8'); // @pest-mutate-ignore: BitwiseOrToBitwiseAnd UnwrapHtmlEntityDecode
 
         return preg_match('~^(?:https?://|mailto:|/(?![/\\\\]))[^\s\x00-\x1F\x7F\\\\]*$~i', $address) === 1;
     }
@@ -122,12 +127,15 @@ final readonly class SafeText
 
         while (($event = $walker->next()) !== null) {
             $node = $event->getNode();
-            if (! $node instanceof AbstractBlock && ! $node->hasChildren()) {
+            // A block without children (an empty list item) cannot sit deeper than its parents allow, so skipping it
+            // too changes no outcome.
+            if (! $node instanceof AbstractBlock && ! $node->hasChildren()) { // @pest-mutate-ignore: InstanceOfToFalse
                 continue;
             }
 
             if (! $event->isEntering()) {
-                array_pop($open);
+                // Only count($open) is read, so shifting the first element instead is the same.
+                array_pop($open); // @pest-mutate-ignore: ArrayPopToArrayShift
 
                 continue;
             }
@@ -160,9 +168,9 @@ final readonly class SafeText
             $line = ltrim($line, " \t");
 
             if (! self::isMarksOnly($line) && preg_match('/^(?:[-*+•·–])[ \t]+(.*)$/u', $line, $bullet) === 1) {
-                $line = '- '.self::escapeBlockStart(ltrim($bullet[1], " \t"), true);
+                $line = '- '.self::escapeBlockStart($bullet[1]);
             } else {
-                $line = self::escapeBlockStart($line, false);
+                $line = self::escapeBlockStart($line);
             }
 
             // An image (`![words](address)`) would be dropped with its words: shown as typed instead.
@@ -176,21 +184,21 @@ final readonly class SafeText
      * $text with a backslash before what would make it a heading (`#`, or a line of `-`, `=`, `*`, `_` under text),
      * a quote (`>`), code (backticks, `~`), a block of HTML (`<div>`, `<p>`, `<!-- -->`: CommonMark would show it as
      * text outside any paragraph and run its lines together; a typed `<https://...>` then shows as typed too), a
-     * numbered list (`1.`, `2)`), a link definition (`[x]: ...`) or, after a bullet ($inBullet), a nested list.
+     * numbered list (`1.`, `2)`), a link definition (`[x]: ...`) or a bullet mark followed by a space or nothing (a
+     * nested list after a bullet; a lone `+` would otherwise start an empty list).
      */
-    private static function escapeBlockStart(string $text, bool $inBullet): string
+    private static function escapeBlockStart(string $text): string
     {
         if (self::isMarksOnly($text)) {
             return '\\'.$text;
         }
 
-        // One mark at the start: `#`, `>`, `~`, `<`, the `.` or `)` after a number, the `[` of `[x]:`, and in a bullet
-        // a second bullet mark.
-        $mark = '/^(?:[#>~<]|\d+\K[.)]|\[(?=[^\]]*\]:)'.($inBullet ? '|[-*+](?=[ \t]|$)' : '').')/';
-        $text = (string) preg_replace($mark, '\\\\$0', $text);
+        // One mark at the start: `#`, `>`, `~`, `<`, the `.` or `)` after a number, the `[` of `[x]:`, a bullet mark.
+        $mark = '/^(?:[#>~<]|\d+\K[.)]|\[(?=[^\]]*\]:)|[-*+](?=[ \t]|$))/';
+        $text = (string) preg_replace($mark, '\\\\$0', $text); // @pest-mutate-ignore: RemoveStringCast
 
         // Every backtick of a leading run.
-        return (string) preg_replace_callback('/^`+/', fn (array $run): string => str_repeat('\\`', strlen($run[0])), $text);
+        return (string) preg_replace_callback('/^`+/', fn (array $run): string => str_repeat('\\`', strlen($run[0])), $text); // @pest-mutate-ignore: RemoveStringCast
     }
 
     /** A line of only `-`, `=`, `*`, `_` and spaces: a rule, or the underline of a heading. */
@@ -201,30 +209,24 @@ final readonly class SafeText
 
     private static function converter(): CommonMarkConverter
     {
-        static $converter = null;
-
-        if ($converter instanceof CommonMarkConverter) {
-            return $converter;
-        }
-
+        // Built on each call, not kept in a static: a kept one is built inside whichever test runs first, so the
+        // mutation run would credit these lines to that one test alone.
+        //
         // The CommonMark core only (no tables, no strikethrough): HTML typed is shown as text, unsafe links lose
         // their address, and a single line break stays one.
-        return $converter = new CommonMarkConverter([
+        return new CommonMarkConverter([
             'html_input' => 'escape',
-            'allow_unsafe_links' => false,
-            'max_nesting_level' => 10,
+            // The sanitizer drops an unsafe address again, so this setting alone changes no output.
+            'allow_unsafe_links' => false, // @pest-mutate-ignore: FalseToTrue RemoveArrayItem
+            // Only blocks nest by this count and the escaped text above never makes more than three levels of them
+            // (document, list, item), so no input reaches the limit: a backstop only.
+            'max_nesting_level' => 10, // @pest-mutate-ignore: DecrementInteger IncrementInteger RemoveArrayItem
             'renderer' => ['soft_break' => "<br />\n"],
         ]);
     }
 
     private static function sanitizer(): HtmlSanitizer
     {
-        static $sanitizer = null;
-
-        if ($sanitizer instanceof HtmlSanitizer) {
-            return $sanitizer;
-        }
-
         $config = (new HtmlSanitizerConfig)
             // Its default (20,000 bytes) would cut a long article's HTML short.
             ->withMaxInputLength(self::MAX_HTML_BYTES)
@@ -241,14 +243,16 @@ final readonly class SafeText
 
         // Kept as their words: what pasted or older HTML may carry. Every other element is dropped with its words.
         foreach (['div', 'span', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote', 'ol', 'pre', 'code', 'b', 'i', 'u',
-            'section', 'article', 'font', 'table', 'thead', 'tbody', 'tfoot', 'tr', 'td', 'th', 'hr'] as $element) {
+            'section', 'article', 'font', 'table', 'thead', 'tbody', 'tfoot', 'tr', 'td', 'th'] as $element) {
             $config = $config->blockElement($element);
         }
 
-        foreach (['script', 'style', 'iframe', 'object', 'embed', 'form', 'img', 'svg', 'math'] as $element) {
+        // The sanitizer drops an element it was not told about, with its words, so this list only says so out loud
+        // (a library default that changed would not let one of them through): its mutants are ignored.
+        foreach (['script', 'style', 'iframe', 'object', 'embed', 'form', 'img', 'svg', 'math'] as $element) { // @pest-mutate-ignore: ForeachEmptyIterable RemoveArrayItem
             $config = $config->dropElement($element);
         }
 
-        return $sanitizer = new HtmlSanitizer($config);
+        return new HtmlSanitizer($config);
     }
 }
