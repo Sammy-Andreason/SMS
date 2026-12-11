@@ -513,15 +513,20 @@ it('keeps https, http and mailto links and nothing else', function (): void {
  * Phase W1 fix wave (review M4): stored HTML nested too deep for the sanitizer, which walks it recursively.
  */
 
-it('renders nothing of stored HTML nested 10,000 levels deep, in a separate process so a crash fails the test', function (): void {
+it('renders nothing of stored HTML nested 10,000 levels deep, in a separate process so a crash fails the test', function (string $html): void {
     $script = 'require $argv[1]; echo "[".App\Modules\Website\Text\SafeText::clean((string) stream_get_contents(STDIN))."]";';
 
     $process = new Process([PHP_BINARY, '-r', $script, base_path('vendor/autoload.php')]);
-    $process->setInput(str_repeat('<div>', 10000).'x')->setTimeout(60)->run();
+    $process->setInput($html)->setTimeout(60)->run();
 
     expect($process->getExitCode())->toBe(0, $process->getErrorOutput())
         ->and($process->getOutput())->toBe('[]');
-});
+})->with([
+    'plain' => str_repeat('<div>', 10000).'x',
+    // A closing tag that closes nothing, or one in a comment, is ignored by the parser: the nesting goes on.
+    'stray closing tags' => str_repeat('<div></span>', 10000).'x',
+    'closing tags in comments' => str_repeat('<div><!--</div>-->', 8000).'x',
+]);
 
 it('keeps stored HTML nested 256 levels deep and renders nothing of one level more', function (): void {
     expect(SafeText::MAX_STORED_DEPTH)->toBe(256)
@@ -538,7 +543,23 @@ it('counts only open elements: closed ones, and closing tags before any opening,
         ->and(SafeText::clean(str_repeat('</div>', 300).str_repeat('<div>', 257).'Kept'))->toBe('')
         // Two opened and one closed, again and again: one level deeper each time, the last time 256 and 257 deep.
         ->and(SafeText::clean(str_repeat('<div><div></div>', 255).'Kept'))->toBe('Kept')
-        ->and(SafeText::clean(str_repeat('<div><div></div>', 256).'Kept'))->toBe('');
+        ->and(SafeText::clean(str_repeat('<div><div></div>', 256).'Kept'))->toBe('')
+        // A closing tag that closes nothing does not take a level back.
+        ->and(SafeText::clean(str_repeat('<div></span>', 256).'Kept'))->toBe('Kept')
+        ->and(SafeText::clean(str_repeat('<div></span>', 257).'Kept'))->toBe('')
+        // Side by side, many deep branches pass: the depth is counted back up each time.
+        ->and(SafeText::clean(str_repeat(str_repeat('<div>', 200).'Kept'.str_repeat('</div>', 200), 3)))->toBe('KeptKeptKept')
+        // A deep branch after shallow ones is found.
+        ->and(SafeText::clean('<p>a</p><div><p>b</p></div>'.str_repeat('<div>', 257).'Kept'))->toBe('');
+});
+
+it('counts the depth as the sanitizer parses it, in standards mode, where a table closes the paragraph it starts in', function (): void {
+    // Each `<p><table><td>` nests four levels (table, tbody, tr, td): 240 for 60 of them. A parse in quirks mode (no
+    // doctype first) would keep each table inside its paragraph, five levels each: 300.
+    $html = SafeText::clean(str_repeat('<p><table><td>', 60).'Kept');
+
+    expect($html)->toContain('Kept')
+        ->and(SafeText::clean(str_repeat('<p><table><td>', 65).'Kept'))->toBe('');
 });
 
 it('does not count an element that has no closing tag', function (string $element): void {

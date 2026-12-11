@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Website\Text;
 
+use Dom\HTMLDocument;
 use InvalidArgumentException;
 use League\CommonMark\CommonMarkConverter;
 use League\CommonMark\Node\Block\AbstractBlock;
@@ -47,9 +48,6 @@ final readonly class SafeText
      * the crash.
      */
     public const int MAX_STORED_DEPTH = 256;
-
-    /** The elements HTML never closes: each is counted as no level. */
-    private const array VOID_ELEMENTS = ['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr'];
 
     private function __construct(public string $source, public string $html) {}
 
@@ -166,21 +164,25 @@ final readonly class SafeText
     }
 
     /**
-     * Whether $html opens more than MAX_STORED_DEPTH elements inside each other, counted from its tags alone (no
-     * parsing, which would recurse too): each opening tag but a void element's is one level deeper, each closing tag
-     * one level back, never below the top. An element HTML closes by itself (a `<p>` before another) counts as open,
-     * so the count is never lower than the real depth.
+     * Whether $html, parsed as the sanitizer parses it (an HTML5 document in standards mode), has elements nested more
+     * than MAX_STORED_DEPTH deep inside its body. The parser itself does not recurse, and the tree is walked here
+     * from a list of the elements still to visit, not by recursion. Counting the tags instead would be fooled by a
+     * closing tag that closes nothing (`<div></span>`) or one inside a comment, which the parser ignores.
      */
     private static function nestsTooDeep(string $html): bool
     {
-        preg_match_all('~<(/?)([a-z][a-z0-9]*)[^>]*>~i', $html, $tags, PREG_SET_ORDER);
+        // The document is -2 deep, so <html> is -1, <body> 0, and the stored HTML's own elements 1 and below.
+        $toVisit = [[HTMLDocument::createFromString('<!DOCTYPE html><body>'.$html, LIBXML_NOERROR, 'UTF-8'), -2]];
 
-        $depth = 0;
-        foreach ($tags as [, $closing, $name]) {
-            if ($closing !== '') {
-                $depth = max(0, $depth - 1);
-            } elseif (! in_array(strtolower($name), self::VOID_ELEMENTS, true) && ++$depth > self::MAX_STORED_DEPTH) {
+        // Which element is visited next changes no outcome, only the order: taking the first instead is the same.
+        while (($next = array_pop($toVisit)) !== null) { // @pest-mutate-ignore: ArrayPopToArrayShift
+            [$node, $depth] = $next;
+            if ($depth > self::MAX_STORED_DEPTH) {
                 return true;
+            }
+
+            foreach ($node->children as $child) {
+                $toVisit[] = [$child, $depth + 1];
             }
         }
 
