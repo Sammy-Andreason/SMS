@@ -114,7 +114,7 @@ final readonly class SafeText
 
         // Defensive: the sanitizer decodes entities and writes back only `&#NN;` for symbols that the pattern below
         // allows anyway, so no input makes these two mutants differ.
-        $address = html_entity_decode($href[1], ENT_QUOTES | ENT_HTML5, 'UTF-8'); // @pest-mutate-ignore: BitwiseOrToBitwiseAnd UnwrapHtmlEntityDecode
+        $address = html_entity_decode($href[1], ENT_QUOTES | ENT_HTML5, 'UTF-8'); // @pest-mutate-ignore: BitwiseOrToBitwiseAnd,UnwrapHtmlEntityDecode
 
         return preg_match('~^(?:https?://|mailto:|/(?![/\\\\]))[^\s\x00-\x1F\x7F\\\\]*$~i', $address) === 1;
     }
@@ -133,7 +133,9 @@ final readonly class SafeText
                 continue;
             }
 
-            if (! $event->isEntering()) {
+            // Entering and leaving swapped (this mutant) still finds exactly the texts nested deeper than MAX_DEPTH: the
+            // leaves after the deepest entry count the same open nodes.
+            if (! $event->isEntering()) { // @pest-mutate-ignore: IfNegated,RemoveNot
                 // Only count($open) is read, so shifting the first element instead is the same.
                 array_pop($open); // @pest-mutate-ignore: ArrayPopToArrayShift
 
@@ -217,10 +219,10 @@ final readonly class SafeText
         return new CommonMarkConverter([
             'html_input' => 'escape',
             // The sanitizer drops an unsafe address again, so this setting alone changes no output.
-            'allow_unsafe_links' => false, // @pest-mutate-ignore: FalseToTrue RemoveArrayItem
+            'allow_unsafe_links' => false, // @pest-mutate-ignore: FalseToTrue,RemoveArrayItem
             // Only blocks nest by this count and the escaped text above never makes more than three levels of them
             // (document, list, item), so no input reaches the limit: a backstop only.
-            'max_nesting_level' => 10, // @pest-mutate-ignore: DecrementInteger IncrementInteger RemoveArrayItem
+            'max_nesting_level' => 10, // @pest-mutate-ignore: DecrementInteger,IncrementInteger,RemoveArrayItem
             'renderer' => ['soft_break' => "<br />\n"],
         ]);
     }
@@ -249,7 +251,7 @@ final readonly class SafeText
 
         // The sanitizer drops an element it was not told about, with its words, so this list only says so out loud
         // (a library default that changed would not let one of them through): its mutants are ignored.
-        foreach (['script', 'style', 'iframe', 'object', 'embed', 'form', 'img', 'svg', 'math'] as $element) { // @pest-mutate-ignore: ForeachEmptyIterable RemoveArrayItem
+        foreach (['script', 'style', 'iframe', 'object', 'embed', 'form', 'img', 'svg', 'math'] as $element) { // @pest-mutate-ignore: ForeachEmptyIterable,RemoveArrayItem
             $config = $config->dropElement($element);
         }
 

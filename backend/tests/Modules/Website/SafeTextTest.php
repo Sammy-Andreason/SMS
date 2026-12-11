@@ -444,6 +444,8 @@ it('reads a Windows line end and a lone carriage return as one line break', func
 
 it('shows a line of only marks, and a lone plus, as typed', function (): void {
     expect(SafeText::fromSource("Above\n---\nBelow")->html)->toBe("<p>Above<br />\n---<br />\nBelow</p>")
+        // At the end of a paragraph a backslash would show, so the rule's words must come after it.
+        ->and(SafeText::fromSource("Above\n---")->html)->toBe("<p>Above<br />\n---</p>")
         ->and(SafeText::fromSource("a\n===\nb")->html)->toBe("<p>a<br />\n&#61;&#61;&#61;<br />\nb</p>")
         ->and(SafeText::fromSource('+')->html)->toBe('<p>&#43;</p>')
         ->and(SafeText::fromSource("- one\n- two")->html)->toBe("<ul>\n<li>one</li>\n<li>two</li>\n</ul>");
