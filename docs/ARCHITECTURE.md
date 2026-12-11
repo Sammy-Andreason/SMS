@@ -784,7 +784,10 @@ Check: a table-driven test of the conflict rule (clock skew, ties, replays, late
 
 ### 8.3 Notifications
 
-One entry point: `Notifier::send(type, recipients, data)`. Modules never call a channel directly.
+One entry point per channel, in Platform's `Notifier`. Modules never call a channel directly.
+
+- `Notifier::send(type, recipient, text)` sends one SMS: the delivery is written and the school metered inside the caller's transaction, and the text is queued only once that commits. The monthly cap is checked first (below).
+- `Notifier::email(type, recipient, subject, text)` sends one email (school website plan W5): the type must name the `email` channel and the recipient must have an email address. The delivery is written inside the caller's transaction (cost 0, never metered or capped), and `SendEmailDelivery` is queued once it commits, on the `notifications` queue, encrypted. The subject is a fixed line the caller writes, one line only; the mail has no Reply-To and no From of its own (`mail.from`). A mailer's error marks the delivery failed with the error's class; the report names only the delivery and that class, never the address or the text.
 
 - Each notification type is registered in a module manifest with its default channels (PRD §6.3: push for routine, SMS for OTP and fee reminders, email where present).
 - Recipient resolution lives in Platform: "guardians of this student and the student if they have a login" is one function, so the PRD rule (§5) is implemented once.
