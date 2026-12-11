@@ -162,6 +162,34 @@ it('tells a staff host from a school domain, the route pattern and the check agr
     expect(config('sites.staff_hosts'))->toContain('localhost', '127.0.0.1', 'staff.example.test', 'office.example.test');
 });
 
+it('reads a STAFF_HOSTS entry typed with a scheme, a port or a path as its host alone (review M6)', function (): void {
+    $before = [$_SERVER['STAFF_HOSTS'] ?? null, $_ENV['STAFF_HOSTS'] ?? null];
+    $_SERVER['STAFF_HOSTS'] = $_ENV['STAFF_HOSTS'] = ' https://Web.Example.Test/ ,port.example.test:8443, http://both.example.test:8080/login, [::1]:8000,plain.example.test';
+
+    try {
+        $config = require config_path('sites.php');
+    } finally {
+        $_SERVER['STAFF_HOSTS'] = $before[0];
+        $_ENV['STAFF_HOSTS'] = $before[1];
+    }
+    if ($before[0] === null) {
+        unset($_SERVER['STAFF_HOSTS']);
+    }
+    if ($before[1] === null) {
+        unset($_ENV['STAFF_HOSTS']);
+    }
+    $hosts = is_array($config) && is_array($config['staff_hosts'] ?? null) ? array_values(array_filter($config['staff_hosts'], is_string(...))) : [];
+
+    expect($hosts)->toContain('web.example.test', 'port.example.test', 'both.example.test', '[::1]', 'plain.example.test', 'localhost', '127.0.0.1')
+        ->and(array_filter($hosts, fn (string $host): bool => preg_match('~[/]|:\d+$~', $host) === 1))->toBe([]);
+});
+
+it('names STAFF_HOSTS and WEBSITE_DISK in .env.example (review M6)', function (): void {
+    $example = (string) file_get_contents(base_path('.env.example'));
+
+    expect($example)->toMatch('~^STAFF_HOSTS=~m')->toMatch('~^WEBSITE_DISK=website$~m');
+});
+
 it('knows a site request by its host or a path under site/, with no route matched', function (): void {
     expect(PublicHosts::isSiteRequest(Request::create('http://hillview.test/anything')))->toBeTrue()
         ->and(PublicHosts::isSiteRequest(Request::create('http://localhost/site/x')))->toBeTrue()
