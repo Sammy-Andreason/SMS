@@ -16,6 +16,7 @@ use App\Modules\Website\Pages\PageSchema;
 use App\Modules\Website\PostKind;
 use App\Modules\Website\PublishStatus;
 use App\Platform\Tenancy\SchoolClock;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
@@ -224,6 +225,39 @@ final readonly class PublicSite
             ->orderBy('position')
             ->orderBy('id')
             ->get();
+    }
+
+    /**
+     * The sitemap's dates (W12): when each page's text was last published, by PageKey value; a page never published
+     * (or with no row) is left out.
+     *
+     * @return array<string, CarbonImmutable>
+     */
+    public function pagesPublishedAt(): array
+    {
+        $dates = [];
+        foreach (WebsitePage::query()->whereNotNull('published_at')->get(['key', 'published_at']) as $page) {
+            if ($page->published_at !== null) {
+                $dates[$page->key->value] = $page->published_at;
+            }
+        }
+
+        return $dates;
+    }
+
+    /**
+     * Every published post's and event's address and last change (W12's sitemap): posts as News & Updates orders them,
+     * events by their first day, the latest first.
+     *
+     * @return array{posts: Collection<int, WebsitePost>, events: Collection<int, WebsiteEvent>}
+     */
+    public function sitemapItems(): array
+    {
+        return [
+            'posts' => WebsitePost::query()->where('status', PublishStatus::Published)
+                ->orderByDesc('shown_on')->orderByDesc('published_at')->orderByDesc('id')->get(['id', 'slug', 'updated_at']),
+            'events' => $this->publishedEvents()->orderByDesc('starts_on')->orderBy('id')->get(['id', 'slug', 'updated_at']),
+        ];
     }
 
     /** @return Builder<WebsiteEvent> */

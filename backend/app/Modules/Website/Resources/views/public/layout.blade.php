@@ -9,6 +9,9 @@
     content until main.js shows it) and takes it away again after 3 seconds unless main.js has set
     window.__siteReady as its last line; a main.js that fails to load takes it away at once (onerror). So content is
     never left hidden when main.js is blocked, throws or never finishes.
+
+    Search (W12, N30): a page under /site/{slug} (and the preview) carries noindex; a page on the school's own domain
+    a canonical link to its own address, except the not-found page ($notFound, NotFound::page).
 --}}
 @php
     $explore = ['about' => 'website.public.nav.about', 'academics' => 'website.public.nav.academics', 'admissions' => 'website.public.nav.admissions', 'gallery' => 'website.public.nav.gallery'];
@@ -21,6 +24,8 @@
     $footerLines = array_filter([$siteText->text('footer.line'), $siteText->text('footer.address')], 'filled');
     $email = $siteText->text('email');
     $facebook = $siteText->text('facebook');
+    $noindex = $site->preview || $site->mode === \App\Modules\Website\Site\SiteContext::SLUG;
+    $canonical = ($notFound ?? false) ? null : $urls->canonical();
 @endphp
 <!DOCTYPE html>
 <html lang="en">
@@ -29,8 +34,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>@hasSection('title')@yield('title')@else{{ filled($siteText->text('seo.title')) ? $siteText->text('seo.title') : $site->school->name }}@endif</title>
   @hasSection('description')<meta name="description" content="@yield('description')">@elseif (filled($siteText->text('seo.description')))<meta name="description" content="{{ $siteText->text('seo.description') }}">@endif
-  @if ($site->preview)
+  @if ($noindex)
   <meta name="robots" content="noindex">
+  @elseif ($canonical !== null)
+  <link rel="canonical" href="{{ $canonical }}">
   @endif
   @yield('og')
   <script>document.documentElement.classList.add('js'); setTimeout(function () { if (!window.__siteReady) { document.documentElement.classList.remove('js'); } }, 3000);</script>

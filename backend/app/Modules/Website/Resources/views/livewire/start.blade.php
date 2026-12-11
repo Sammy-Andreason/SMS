@@ -1,6 +1,7 @@
 {{--
-    The Website start page. On ($on): says so and links the website's screens. Switched off by the school
-    admin ($switchedOff): a note. Never switched: the button that switches it on.
+    The Website start page. On ($on): says so and links the website's screens; holding nothing yet ($empty), it
+    offers the starting content. Switched off by the school admin ($switchedOff): a note. Never switched: the button
+    that switches it on (which loads the starting content too).
 --}}
 <div class="flex flex-col gap-5">
     <x-ui::page-header :eyebrow="__('website.eyebrow')" :title="__('website.start.title')" :subtitle="__('website.start.subtitle')" />
@@ -18,6 +19,10 @@
                 <a href="{{ route('website.posts', ['school' => app(\App\Platform\Tenancy\CurrentSchool::class)->require()]) }}" class="ui-btn">{{ __('website.nav.posts') }}</a>
                 <a href="{{ route('website.events', ['school' => app(\App\Platform\Tenancy\CurrentSchool::class)->require()]) }}" class="ui-btn">{{ __('website.nav.events') }}</a>
             </div>
+            @if ($empty)
+                <p class="m-0">{{ __('website.start.load_intro') }}</p>
+                <div><button type="button" class="ui-btn ui-btn-primary" wire:click="load">{{ __('website.start.load') }}</button></div>
+            @endif
         @elseif ($switchedOff)
             <p class="ui-note ui-note-warn m-0">{{ __('website.start.off_hint') }}</p>
         @else

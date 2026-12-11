@@ -22,6 +22,6 @@ final readonly class NotFound
 
     public static function page(SiteContext $site): Response
     {
-        return SitePages::render('website::public.not-found', $site, status: 404);
+        return SitePages::render('website::public.not-found', $site, ['notFound' => true], 404);
     }
 }

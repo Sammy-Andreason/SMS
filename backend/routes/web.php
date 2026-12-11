@@ -1,6 +1,7 @@
 <?php
 
 use App\Platform\Http\DryRunCheck;
+use App\Platform\Http\StaffRobots;
 use App\Platform\Identity\Http\WebLogoutController;
 use App\Platform\Identity\Livewire\NotLinked;
 use App\Platform\Identity\Livewire\OtpLogin;
@@ -27,6 +28,11 @@ foreach (app(ModuleList::class)->routeFiles('public.php') as $module => $file) {
 // The staff web (ARCHITECTURE 1.6), on the staff hosts.
 
 Route::redirect('/', '/schools');
+
+// The staff host's robots.txt (website plan N30): nothing here is for search engines, the schools' sites under
+// /site/{slug} included (a school's own domain answers its own robots.txt). public/robots.txt is gone, since the web
+// server would serve it before PHP on every host.
+Route::get('/robots.txt', StaffRobots::class)->name('robots');
 
 // The pilot dry run's check (C16): which database the served app is on, in that environment only.
 if (app()->environment(DryRunCheck::ENVIRONMENT)) {

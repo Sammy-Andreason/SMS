@@ -53,6 +53,11 @@ it('sends staff hosts to the staff app and school domains to their site, with th
         $expected["http://{$host}/site/some-school"] = 'site.slug.home';
         $expected["http://{$host}/site/some-school/news"] = 'site.slug.news';
         $expected["http://{$host}/site/some-school/no-such-page"] = 'site.slug.missing';
+        // Dotted paths (W12): the staff host's own robots.txt; the site's under /site/{slug} (its controller answers 404).
+        $expected["http://{$host}/robots.txt"] = 'robots';
+        $expected["http://{$host}/sitemap.xml"] = '404';
+        $expected["http://{$host}/site/some-school/robots.txt"] = 'site.slug.robots';
+        $expected["http://{$host}/site/some-school/sitemap.xml"] = 'site.slug.sitemap';
     }
     // School domains, lookalikes of staff hosts included, reach only the site.
     foreach (['hillview.test', 'www.hillview.test', 'localhost.evil.test', 'staff.example.test.evil.test', '192.168.1.20.example.test'] as $host) {
@@ -60,6 +65,8 @@ it('sends staff hosts to the staff app and school domains to their site, with th
         $expected["http://{$host}/login"] = 'site.host.missing';
         $expected["http://{$host}/s/some-school"] = 'site.host.missing';
         $expected["http://{$host}/site/some-school"] = 'site.host.missing';
+        $expected["http://{$host}/robots.txt"] = 'site.host.robots';
+        $expected["http://{$host}/sitemap.xml"] = 'site.host.sitemap';
     }
 
     // Edge forms (W2 re-review minor): a port and an uppercase host are still the staff host; a trailing dot makes

@@ -7,6 +7,7 @@ namespace App\Modules\Website\Site;
 use App\Modules\Website\Models\WebsitePhoto;
 use App\Modules\Website\Pages\PageSchema;
 use App\Modules\Website\Photos\PhotoUrls;
+use Illuminate\Routing\Route as MatchedRoute;
 use Illuminate\Support\Facades\Route;
 
 /**
@@ -62,6 +63,29 @@ final readonly class SiteUrls
     public function absolute(string $name, array $parameters = []): string
     {
         return $this->url($name, $parameters, true);
+    }
+
+    /**
+     * The page's canonical address (W12, N30): on the school's own domain only, the absolute address of the route the
+     * request reached, with its slug but no query (a news list's kind and page are views of /news). Null in slug mode
+     * and the preview (those pages carry noindex instead), and for the not-found catch-all.
+     */
+    public function canonical(): ?string
+    {
+        $route = request()->route();
+        $name = $route instanceof MatchedRoute ? $route->getName() : null;
+        if ($this->site->mode !== SiteContext::HOST || $name === null || ! str_starts_with($name, 'site.host.') || $name === 'site.host.missing') {
+            return null;
+        }
+
+        $parameters = [];
+        foreach ($route->parameters() as $key => $value) {
+            if (is_string($key) && $key !== 'websiteHost') {
+                $parameters[$key] = $value;
+            }
+        }
+
+        return $this->absolute(substr($name, strlen('site.host.')), $parameters);
     }
 
     /**

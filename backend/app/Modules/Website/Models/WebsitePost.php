@@ -38,6 +38,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property CarbonImmutable|null $apply_by a vacancy's only
  * @property PublishStatus $status
  * @property CarbonImmutable|null $published_at set exactly when published
+ * @property CarbonImmutable|null $updated_at its last change (the sitemap's lastmod)
  * @property-read WebsitePhoto|null $cover
  */
 #[Fillable(['kind', 'title', 'slug', 'shown_on', 'summary', 'body_source', 'body_html', 'cover_photo_id', 'job_type', 'apply_by', 'status', 'published_at'])]

@@ -46,6 +46,9 @@
         <!-- A staff host of the tests beside APP_URL's (sites.staff_hosts): the public routes' host pattern is fixed
              when the routes register, so it is set before the application boots. -->
         <env name="STAFF_HOSTS" value="staff.example.test, Office.Example.Test"/>
+        <!-- The website's starting photos (sites.starting_photos, website plan N28): three small fixture images, so a
+             test that switches the website on loads quickly. One test reads the real set from website-demo/assets. -->
+        <env name="WEBSITE_STARTING_PHOTOS" value="tests/Fixtures/website-photos" force="true"/>
         <env name="PULSE_ENABLED" value="false"/>
         <env name="TELESCOPE_ENABLED" value="false"/>
         <env name="NIGHTWATCH_ENABLED" value="false"/>

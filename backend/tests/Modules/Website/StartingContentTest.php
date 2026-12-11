@@ -1,0 +1,354 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Modules\Website\Actions\EnsurePages;
+use App\Modules\Website\Actions\LoadStartingContent;
+use App\Modules\Website\Actions\SwitchWebsiteOn;
+use App\Modules\Website\Jobs\WritePhotoRenditions;
+use App\Modules\Website\Livewire\Start;
+use App\Modules\Website\Models\WebsiteAlbum;
+use App\Modules\Website\Models\WebsiteEvent;
+use App\Modules\Website\Models\WebsitePage;
+use App\Modules\Website\Models\WebsitePeopleGroup;
+use App\Modules\Website\Models\WebsitePerson;
+use App\Modules\Website\Models\WebsitePhoto;
+use App\Modules\Website\Models\WebsitePost;
+use App\Modules\Website\PageKey;
+use App\Modules\Website\Pages\PageContent;
+use App\Modules\Website\Pages\PageSchema;
+use App\Modules\Website\Queries\WebsiteContent;
+use App\Modules\Website\StartingContent\StartingContent;
+use App\Platform\Authorization\Role;
+use App\Platform\Http\FieldError;
+use App\Platform\Settings\Actions\SwitchModule;
+use App\Platform\Tenancy\Models\School;
+use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Queue;
+use Livewire\Livewire;
+use Tests\Support\ActsInSchool;
+use Tests\Support\ArchitectureRules;
+use Tests\Support\Website;
+
+/**
+ * The starting content (website plan W12, design "Starting content"): the frozen demo's pages, posts, events, albums
+ * and Our People, loaded through the module's own Actions when the website is first switched on, or from the start
+ * page while the website holds nothing. Its photos are read from the configured root (phpunit.xml points it at three
+ * small fixture images under tests/Fixtures/website-photos; one test reads the real set from website-demo/assets).
+ */
+afterEach(function (): void {
+    ActsInSchool::none();
+});
+
+dataset('site modes', ['host', 'slug']);
+
+/** A school with its own domain, the website on unless $on is false, and a principal of it signed in. */
+function startingSchool(bool $on = true): School
+{
+    $school = Website::school('hillview.test', on: $on);
+    ActsInSchool::signedIn($school, ActsInSchool::userWithRole($school, Role::Principal));
+
+    return $school;
+}
+
+/** Every text of the starting content, as one string. */
+function startingText(): string
+{
+    return (string) json_encode([
+        StartingContent::pages(), StartingContent::posts(), StartingContent::events(), StartingContent::albums(), StartingContent::people(),
+    ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+}
+
+/** Every text the current school's website holds, as one string. */
+function storedWebsiteText(): string
+{
+    return (string) json_encode([
+        WebsitePage::query()->get(['published', 'draft'])->toArray(),
+        WebsitePost::query()->get(['title', 'summary', 'body_source', 'body_html', 'job_type'])->toArray(),
+        WebsiteEvent::query()->get(['title', 'place', 'note', 'write_up_source', 'write_up_html'])->toArray(),
+        WebsiteAlbum::query()->pluck('name')->all(),
+        WebsitePhoto::query()->get(['alt', 'caption'])->toArray(),
+        WebsitePeopleGroup::query()->pluck('name')->all(),
+        WebsitePerson::query()->get(['name', 'role'])->toArray(),
+    ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+}
+
+/**
+ * What the starting content may never carry into public text.
+ *
+ * @return list<string>
+ */
+function demoLeftovers(): array
+{
+    return ["\u{2014}", 'Name Surname', 'Demo note', 'REPLACE', 'CONFIRM', '(Demo mode'];
+}
+
+/** The photo id in the published box at $path of the current school's page $key. */
+function startingPhotoId(PageKey $key, string $path): ?string
+{
+    $id = data_get(WebsitePage::query()->where('key', $key)->firstOrFail()->published, $path.'.id');
+
+    return is_string($id) ? $id : null;
+}
+
+/** The published text of the current school's page $key. */
+function startingPage(PageKey $key): PageContent
+{
+    return PageContent::of(WebsitePage::query()->where('key', $key)->firstOrFail()->published, []);
+}
+
+it('loads the demo\'s pages, posts, events, albums and people when the website is switched on, once', function (): void {
+    startingSchool(on: false);
+    Queue::fake();
+
+    app(SwitchWebsiteOn::class)->handle();
+
+    // Every page published, as the demo has it.
+    expect(WebsitePage::query()->whereNotNull('published_at')->whereNull('draft')->count())->toBe(9)
+        ->and(startingPage(PageKey::Home)->text('hero.headline'))->toBe("Locally rooted.\nGlobally competent.")
+        ->and(startingPage(PageKey::Site)->text('email'))->toBe('admin@nazhoenpelri.com')
+        ->and(startingPage(PageKey::Admissions)->items('faq.items'))->toHaveCount(5)
+        ->and(startingPage(PageKey::Admissions)->items('documents.items'))->toHaveCount(5);
+
+    // The eight posts, the thirteen events and the three albums, all published; the three groups and twelve people.
+    expect(WebsitePost::query()->where('status', 'published')->count())->toBe(8)
+        ->and(WebsitePost::query()->where('title', 'Sports Academy wins inter-school meet')->sole()->body_source)->toContain('[gallery](/gallery)')
+        ->and(WebsitePost::query()->where('kind', 'vacancy')->whereNotNull('apply_by')->count())->toBe(2)
+        ->and(WebsiteEvent::query()->where('status', 'published')->count())->toBe(13)
+        ->and(WebsiteEvent::query()->where('title', 'Science fair')->sole()->write_up_source)->toContain('experiments and projects')
+        ->and(WebsiteAlbum::query()->orderBy('position')->pluck('name')->all())->toBe(['Academies & clubs', 'Outdoor learning', 'Campus life'])
+        ->and(WebsitePeopleGroup::query()->orderBy('position')->pluck('name')->all())->toBe(['Board members', 'Management team', 'Facilitators'])
+        ->and(WebsitePerson::query()->count())->toBe(12);
+
+    // The three fixture photos (logo, hero, principal) where the content names them: the logo, the hero, the home
+    // quote's and the welcome's portrait, the principal's row; each published one queued for its public copies.
+    expect(WebsitePhoto::query()->count())->toBe(5)
+        ->and(startingPhotoId(PageKey::Site, 'logo'))->not->toBeNull()
+        ->and(startingPhotoId(PageKey::Home, 'hero.photo'))->not->toBeNull()
+        ->and(startingPhotoId(PageKey::Home, 'why.photo'))->toBeNull();
+    Queue::assertPushed(WritePhotoRenditions::class, 5);
+    expect(app(WebsiteContent::class)->isEmpty())->toBeFalse();
+
+    // Once: switching on again changes nothing, and a second load is refused in words.
+    app(SwitchWebsiteOn::class)->handle();
+    expect(WebsitePost::query()->count())->toBe(8)->and(WebsitePhoto::query()->count())->toBe(5);
+    expect(fn () => app(LoadStartingContent::class)->handle())
+        ->toThrow(fn (FieldError $e) => expect([$e->field, $e->messageKey])->toBe(['form', 'website.start.has_content']));
+    expect(WebsitePost::query()->count())->toBe(8);
+});
+
+it('offers the load on the start page when the website was switched on from the Settings modules screen', function (): void {
+    $school = Website::school('hillview.test', on: false);
+    ActsInSchool::setupAdmin($school);
+    Queue::fake();
+
+    // The school admin's switch on the Settings modules screen loads nothing.
+    app(SwitchModule::class)->handle('website', true);
+    expect(app(WebsiteContent::class)->isEmpty())->toBeTrue();
+
+    Livewire::test(Start::class)->assertSee(__('website.start.on'))->assertSee(__('website.start.load'))
+        ->call('load')->assertHasNoErrors();
+
+    expect(WebsitePost::query()->count())->toBe(8)
+        ->and(WebsitePage::query()->whereNotNull('published_at')->count())->toBe(9);
+    Livewire::test(Start::class)->assertSee(__('website.start.on'))->assertDontSee(__('website.start.load'));
+
+    // Not offered, and refused, once the website holds content.
+    Livewire::test(Start::class)->call('load')->assertHasErrors(['formError' => __('website.start.has_content')]);
+});
+
+it('still loads after the Pages screen was opened first and made empty page rows', function (): void {
+    startingSchool();
+    Queue::fake();
+    app(EnsurePages::class)->handle();
+    expect(WebsitePage::query()->count())->toBe(9)
+        ->and(app(WebsiteContent::class)->isEmpty())->toBeTrue();
+
+    app(LoadStartingContent::class)->handle();
+
+    expect(WebsitePage::query()->count())->toBe(9)
+        ->and(WebsitePage::query()->whereNotNull('published_at')->count())->toBe(9)
+        ->and(startingPage(PageKey::About)->text('head.title'))->toBe('A school built around the child');
+});
+
+it('says facilitator in the four reworded places and never the banned word', function (): void {
+    $pages = StartingContent::pages();
+    $events = collect(StartingContent::events())->pluck('title')->all();
+
+    expect($events)->toContain('Parent–facilitator conferences')
+        ->and(data_get($pages, 'home.why.points.2.text'))->toBe('facilitators guide the learning, so children feel in control of their education.')
+        ->and(data_get($pages, 'academics.pbe.steps.2.text'))->toBe('Community organisations and businesses join as real-world guides.')
+        ->and(data_get($pages, 'academics.curriculum.clusters.4.subjects'))->toContain('expert facilitators from around the world');
+
+    $word = 'teach'.'er';
+    expect(ArchitectureRules::containsBannedWord(startingText()))->toBeFalse()
+        ->and(mb_stripos(startingText(), $word))->toBeFalse();
+
+    // And as stored, once loaded.
+    startingSchool();
+    Queue::fake();
+    app(LoadStartingContent::class)->handle();
+    expect(ArchitectureRules::containsBannedWord(storedWebsiteText()))->toBeFalse()
+        ->and(storedWebsiteText())->toContain('Parent–facilitator conferences', 'real-world guides', 'expert facilitators from around the world');
+});
+
+it('carries no em dash, no "Name Surname" and no "Demo note" into any public text', function (): void {
+    foreach (demoLeftovers() as $leftover) {
+        expect(startingText())->not->toContain($leftover);
+    }
+
+    // Each page's text is valid as SavePageDraft takes it (its photo boxes' files aside).
+    foreach (StartingContent::pages() as $key => $input) {
+        $page = PageKey::from($key);
+        foreach (PageSchema::expanded($page, $input) as $path => $box) {
+            $photo = $box->kind === 'photo' ? data_get($input, $path) : null;
+            if (is_array($photo)) {
+                expect(array_keys($photo))->toBe(['id', 'alt', 'upload']);
+                unset($photo['upload']);
+                $input = PageSchema::set($input, $path, $photo);
+            }
+        }
+        expect(PageContent::validated($page, $input))->toBeArray();
+    }
+
+    startingSchool();
+    Queue::fake();
+    app(LoadStartingContent::class)->handle();
+    foreach (demoLeftovers() as $leftover) {
+        expect(storedWebsiteText())->not->toContain($leftover);
+    }
+});
+
+it('hides the people without a real name and keeps their rows for staff to fill in', function (string $mode): void {
+    $school = startingSchool();
+    app(LoadStartingContent::class)->handle();
+
+    expect(WebsitePerson::query()->count())->toBe(12)
+        ->and(WebsitePerson::query()->whereNull('name')->count())->toBe(10)
+        ->and(WebsitePerson::query()->whereNotNull('name')->orderBy('name')->pluck('name')->all())->toBe(['James Senge Gattuso', 'Tshewang Choden Wangdi'])
+        ->and(WebsitePerson::query()->whereNull('name')->pluck('role')->all())->toContain('Chairperson', 'Head of Early Years', 'Music & Movement Facilitator');
+    ActsInSchool::none();
+
+    http()->get(siteUrl($school, $mode, '/about'))->assertOk()
+        ->assertSeeInOrder(['Our people', 'Management team', 'Tshewang Choden Wangdi', 'Principal', 'James Senge Gattuso', 'Artistic Director, The Academies'], false)
+        ->assertDontSee('Board members')
+        ->assertDontSee('Chairperson')
+        ->assertDontSee('Head of Early Years')
+        ->assertDontSee('Early Years Facilitator');
+})->with('site modes');
+
+it('leaves the missing fine-arts photo\'s card without a photo', function (string $mode): void {
+    // A root holding the two academy photos the demo has; the fine-arts one is missing there, as in the demo.
+    $root = sys_get_temp_dir().'/sms-starting-'.bin2hex(random_bytes(4));
+    File::ensureDirectoryExists($root.'/img/academies');
+    copy(base_path('tests/Fixtures/website-photos/img/hero/hero-1.jpg'), $root.'/img/academies/sports.jpg');
+    copy(base_path('tests/Fixtures/website-photos/img/hero/hero-1.jpg'), $root.'/img/academies/performing-arts.jpg');
+
+    $school = startingSchool();
+    try {
+        app(LoadStartingContent::class)->handle($root);
+    } finally {
+        File::deleteDirectory($root);
+    }
+
+    foreach ([PageKey::Home, PageKey::Academics] as $key) {
+        $cards = startingPage($key);
+        expect(startingPhotoId($key, 'academies.cards.0.photo'))->not->toBeNull()
+            ->and(startingPhotoId($key, 'academies.cards.1.photo'))->not->toBeNull()
+            ->and(startingPhotoId($key, 'academies.cards.2.photo'))->toBeNull()
+            ->and($cards->text('academies.cards.2.title'))->toBe('Fine Arts & Crafts');
+    }
+    ActsInSchool::none();
+
+    $html = (string) http()->get(siteUrl($school, $mode, '/'))->assertOk()
+        ->assertSeeInOrder(['role="img" aria-label="Sports"', '<h3>Sports</h3>', 'role="img" aria-label="Performing Arts"', '<h3>Performing Arts</h3>', '<h3>Fine Arts &amp; Crafts</h3>'], false)
+        ->getContent();
+    expect($html)->not->toContain('aria-label="Fine Arts &amp; Crafts"');
+    http()->get(siteUrl($school, $mode, '/academics'))->assertOk()
+        ->assertSee('<h3>Fine Arts &amp; Crafts</h3>', false)
+        ->assertDontSee('aria-label="Fine Arts &amp; Crafts"', false);
+})->with('site modes');
+
+it('serves the home page after loading with the demo\'s text and photos', function (string $mode): void {
+    $school = startingSchool();
+    // Before the demo's first upcoming event, so the home column shows it.
+    http()->travelTo(CarbonImmutable::parse('2026-11-15 10:00', 'Asia/Thimphu'));
+    app(LoadStartingContent::class)->handle();
+    ActsInSchool::none();
+    $prefix = $mode === 'host' ? '' : '/site/'.$school->slug;
+
+    $html = (string) http()->get(siteUrl($school, $mode, '/'))->assertOk()
+        ->assertSee('<title>Nazhoen Pelri School: Locally rooted. Globally competent.</title>', false)
+        ->assertSeeInOrder([
+            '<a class="brand" href="', '<img src="', '/480.jpg" alt="Nazhoen Pelri School logo">', 'Nazhoen Pelri<br><small>School</small>',
+            '<section class="hero"', '/1600.jpg', 'ན་གཞོན་དཔལ་རི་སློབ་གྲ། · Thimphu, Bhutan', '<h1>Locally rooted.<br>Globally competent.</h1>',
+            'Place-based education that connects Bhutanese values with modern learning, where the classroom extends into our own valley.',
+            '<a class="btn btn--white" href="'.$prefix.'/admissions#inquiry">Enrol your child</a>',
+            '<div class="stat"><b>150+</b><span>Students</span></div>', '<div class="stat"><b>10+</b><span>Academy programs</span></div>',
+            '"The youth comprise more than half of our total population.', 'Her Majesty Gyalyum Ashi Tseyring Pem Wangchuck <small>Founder</small>',
+            'quote-portrait', 'Tshewang Choden Wangdi <small>Principal</small>',
+            '<span class="eyebrow">Why NPS</span>', '<li><b>Real-world projects</b>: learning happens inside and outside the classroom, on themes students can touch.</li>',
+            '<li><b>Learner agency</b>: facilitators guide the learning, so children feel in control of their education.</li>',
+            '<h2>The Academies</h2>', '<h3>Sports</h3>', '<h3>Performing Arts</h3>', '<h3>Fine Arts &amp; Crafts</h3>',
+            'Annual Sports Day', 'Place-Based Learning Showcase', 'Hiring: Mathematics facilitator',
+            '<h2>Ready to give your child a locally rooted education?</h2>', 'Start admission',
+            'Locally rooted. Globally competent.<br>YDF Campus, Thimphu, Bhutan', 'mailto:admin@nazhoenpelri.com', 'https://www.facebook.com/nazhoenpelrischool',
+            '© 2026 Nazhoen Pelri School · Youth Development Fund',
+        ], false)
+        ->getContent();
+
+    // The hero, the logo and the principal's portrait are the fixture photos; the founder's is not in the root.
+    expect(substr_count($html, 'quote-portrait'))->toBe(1)
+        ->and($html)->not->toContain("\u{2014}");
+})->with('site modes');
+
+it('loads the real photo set from website-demo/assets', function (): void {
+    $root = base_path('../website-demo/assets');
+    config(['sites.starting_photos' => $root]);
+    $hashes = fn (): array => collect(File::allFiles($root))->mapWithKeys(fn (SplFileInfo $file): array => [$file->getPathname() => md5_file($file->getPathname())])->sort()->all();
+    $before = $hashes();
+    expect($before)->toHaveCount(40);
+
+    startingSchool();
+    Queue::fake();
+    app(LoadStartingContent::class)->handle();
+
+    // Every photo the content names that the demo has: 11 page photos (the fine-arts card twice missing), the
+    // article's cover, 13 past-event photos, 18 album photos and the principal's portrait on Our People.
+    expect(WebsitePhoto::query()->count())->toBe(44)
+        ->and(WebsitePhoto::query()->whereNotNull('event_id')->count())->toBe(13)
+        ->and(WebsitePhoto::query()->whereNotNull('album_id')->count())->toBe(18)
+        ->and(WebsitePost::query()->whereNotNull('cover_photo_id')->count())->toBe(1)
+        ->and(WebsitePerson::query()->whereNotNull('photo_id')->count())->toBe(1)
+        ->and(startingPhotoId(PageKey::Home, 'quotes.0.portrait'))->not->toBeNull()
+        ->and(startingPhotoId(PageKey::Home, 'academies.cards.2.photo'))->toBeNull();
+    Queue::assertPushed(WritePhotoRenditions::class, 44);
+
+    // Read, never moved or changed.
+    expect($hashes())->toBe($before);
+});
+
+it('fetches every public page after loading and finds no em dash and no banned word in the rendered HTML', function (string $mode): void {
+    $school = startingSchool();
+    app(LoadStartingContent::class)->handle();
+    $paths = ['/', '/about', '/academics', '/admissions', '/events', '/news', '/news?kind=vacancy', '/gallery', '/contact', '/no-such-page'];
+    foreach (WebsitePost::query()->get() as $post) {
+        $paths[] = '/news/'.$post->slug;
+    }
+    foreach (WebsiteEvent::query()->get() as $event) {
+        $paths[] = '/events/'.$event->slug;
+    }
+    ActsInSchool::none();
+
+    expect($paths)->toHaveCount(10 + 8 + 13);
+    foreach ($paths as $path) {
+        $response = http()->get(siteUrl($school, $mode, $path));
+        expect($response->status())->toBe($path === '/no-such-page' ? 404 : 200, $path);
+        $html = (string) $response->getContent();
+        expect(ArchitectureRules::containsBannedWord($html))->toBeFalse($path);
+        foreach (demoLeftovers() as $leftover) {
+            expect(str_contains($html, $leftover))->toBeFalse("{$path} carries [{$leftover}]");
+        }
+    }
+})->with('site modes');

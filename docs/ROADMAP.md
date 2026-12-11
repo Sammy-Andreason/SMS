@@ -117,6 +117,7 @@ Short stage. It can follow the foundation plan, so the pilot uses setup, staff a
 - Error monitoring and basic uptime alerts.
 - Onboarding pack for the pilot: the Excel template and a short guide for staff to sign in.
 - The app's distribution and the parents' sign-in guide move to Stage 2 (O26).
+- The school website: collect the Our People names (board, management, facilitators) and the Academies fine-arts photo from the school for staff to fill in; list every staff address in STAFF_HOSTS, then point nazhoenpelri.com and www at the server and set it with Website domain in the owner area; set `upload_max_filesize` 12M, `post_max_size` 256M and `max_file_uploads` 20 on the server; make the public disk a public bucket; ship `website-demo/assets` with the deploy or set `WEBSITE_STARTING_PHOTOS` before switching the website on.
 
 **Decisions needed from the owner**
 - Hosting provider, and whether data must be hosted in Bhutan. The pilot's yearly running cost (Nu. 53,000 from the second year, PRD §8c; the Nu. 53,700 yearly maintenance is separate) was estimated on a DigitalOcean 4 GB server with backups and file storage; the provider is not formally chosen.

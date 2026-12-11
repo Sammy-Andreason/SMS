@@ -38,6 +38,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property string|null $write_up_html
  * @property PublishStatus $status
  * @property CarbonImmutable|null $published_at set exactly when published
+ * @property CarbonImmutable|null $updated_at its last change (the sitemap's lastmod)
  */
 #[Fillable(['title', 'slug', 'starts_on', 'ends_on', 'starts_at', 'place', 'type', 'note', 'write_up_source', 'write_up_html', 'status', 'published_at'])]
 #[Classified(DataClass::Config)]

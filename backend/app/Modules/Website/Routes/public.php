@@ -7,7 +7,9 @@ use App\Modules\Website\Http\Public\GalleryPage;
 use App\Modules\Website\Http\Public\LimitFormBody;
 use App\Modules\Website\Http\Public\NewsPages;
 use App\Modules\Website\Http\Public\NotFound;
+use App\Modules\Website\Http\Public\Robots;
 use App\Modules\Website\Http\Public\SiteForms;
+use App\Modules\Website\Http\Public\Sitemap;
 use App\Modules\Website\Http\Public\SitePages;
 use Illuminate\Support\Facades\Route;
 
@@ -43,6 +45,11 @@ Route::middleware(['throttle:website.forms', LimitFormBody::class])->group(funct
     Route::post('/admissions/enquiry', [SiteForms::class, 'enquiry'])->name('forms.enquiry');
     Route::post('/contact', [SiteForms::class, 'contact'])->name('forms.contact');
 });
+
+// Sharing and search (W12, N30): the sitemap and robots.txt, answered on the school's own domain only; under
+// /site/{slug} their controllers render the not-found page (one route file feeds both groups).
+Route::get('/sitemap.xml', Sitemap::class)->name('sitemap');
+Route::get('/robots.txt', Robots::class)->name('robots');
 
 // Last: any other path is the site's not-found page (404), so on a school's domain nothing of the staff side answers.
 Route::get('/{path}', NotFound::class)->where('path', '.*')->name('missing');

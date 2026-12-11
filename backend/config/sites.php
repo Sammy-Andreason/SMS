@@ -17,4 +17,17 @@ return [
         fn (string $host): string => strtolower((string) preg_replace(['~^[a-z][a-z0-9+.-]*://~i', '~/.*$~', '~:\d+$~'], '', trim($host))),
         [...explode(',', (string) env('STAFF_HOSTS', '')), is_string($appHost) ? $appHost : '', 'localhost', '127.0.0.1'],
     ), fn (string $host): bool => $host !== ''))),
+
+    // Where the website's starting content reads its photos (website plan W12, N28): the frozen demo's assets folder
+    // at the repository's root, beside backend/. A deploy that ships only backend/ sets WEBSITE_STARTING_PHOTOS to a
+    // folder holding them (a relative path is from backend/); without them the starting content loads with no photos.
+    'starting_photos' => (static function (): string {
+        $path = (string) env('WEBSITE_STARTING_PHOTOS', '');
+
+        return match (true) {
+            $path === '' => base_path('../website-demo/assets'),
+            str_starts_with($path, '/') => $path,
+            default => base_path($path),
+        };
+    })(),
 ];
