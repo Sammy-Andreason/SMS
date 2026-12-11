@@ -12,9 +12,10 @@ return [
     // is a comma-separated list, merged with APP_URL's host, localhost and 127.0.0.1; any IP-literal host is a staff
     // host as well (a phone on the LAN). List every staff address here before a school's domain is pointed at the
     // server: a staff address missing from it would answer as a site's 404. An entry typed as an address keeps only
-    // its host: a scheme (`https://`), a path and a port (`:8443`) are dropped, since a request's host has none.
+    // its host: a scheme (`https://`, or a bare `//`), a path, a query, a fragment, a user (`me@`) and a port
+    // (`:8443`) are dropped, since a request's host has none.
     'staff_hosts' => array_values(array_unique(array_filter(array_map(
-        fn (string $host): string => strtolower((string) preg_replace(['~^[a-z][a-z0-9+.-]*://~i', '~/.*$~', '~:\d+$~'], '', trim($host))),
+        fn (string $host): string => strtolower((string) preg_replace(['~^(?:[a-z][a-z0-9+.-]*:)?//~i', '~[/?#].*$~', '~^[^@]*@~', '~:\d+$~'], '', trim($host))),
         [...explode(',', (string) env('STAFF_HOSTS', '')), is_string($appHost) ? $appHost : '', 'localhost', '127.0.0.1'],
     ), fn (string $host): bool => $host !== ''))),
 

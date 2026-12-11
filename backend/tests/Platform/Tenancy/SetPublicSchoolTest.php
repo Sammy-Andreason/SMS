@@ -164,7 +164,9 @@ it('tells a staff host from a school domain, the route pattern and the check agr
 
 it('reads a STAFF_HOSTS entry typed with a scheme, a port or a path as its host alone (review M6)', function (): void {
     $before = [$_SERVER['STAFF_HOSTS'] ?? null, $_ENV['STAFF_HOSTS'] ?? null];
-    $_SERVER['STAFF_HOSTS'] = $_ENV['STAFF_HOSTS'] = ' https://Web.Example.Test/ ,port.example.test:8443, http://both.example.test:8080/login, [::1]:8000,plain.example.test';
+    $_SERVER['STAFF_HOSTS'] = $_ENV['STAFF_HOSTS'] = ' https://Web.Example.Test/ ,port.example.test:8443, http://both.example.test:8080/login, [::1]:8000,plain.example.test'
+        // Re-review RR-m3: no scheme but `//`, a user before the host, a query or a fragment.
+        .',//slash.example.test,me@user.example.test,query.example.test?x=1,https://a:b@cred.example.test:9/x?y#z,frag.example.test#top';
 
     try {
         $config = require config_path('sites.php');
@@ -181,7 +183,8 @@ it('reads a STAFF_HOSTS entry typed with a scheme, a port or a path as its host 
     $hosts = is_array($config) && is_array($config['staff_hosts'] ?? null) ? array_values(array_filter($config['staff_hosts'], is_string(...))) : [];
 
     expect($hosts)->toContain('web.example.test', 'port.example.test', 'both.example.test', '[::1]', 'plain.example.test', 'localhost', '127.0.0.1')
-        ->and(array_filter($hosts, fn (string $host): bool => preg_match('~[/]|:\d+$~', $host) === 1))->toBe([]);
+        ->toContain('slash.example.test', 'user.example.test', 'query.example.test', 'cred.example.test', 'frag.example.test')
+        ->and(array_filter($hosts, fn (string $host): bool => preg_match('~[/?#@]|:\d+$~', $host) === 1))->toBe([]);
 });
 
 it('names STAFF_HOSTS and WEBSITE_DISK in .env.example (review M6)', function (): void {

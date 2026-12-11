@@ -168,16 +168,45 @@ it('reports a public route that skips school.public (canary)', function (): void
     ]);
 });
 
-it('gives PublicSite no switch to read what is not public: none of its methods takes a true or false', function (): void {
-    // Review M10: an `onlyPublic: false` on PublicSite would let a public page read a photo with no public copies.
+/**
+ * The methods of $class with a parameter that could carry a true or false: typed bool, ?bool, true, false or a union
+ * holding one, mixed, or untyped (re-review RR-m4: not only a bare `bool`). A true or false default needs one of
+ * those types, so it is caught with them.
+ *
+ * @param  class-string  $class
+ * @return list<string>
+ */
+function boolSwitches(string $class): array
+{
     $switches = [];
-    foreach ((new ReflectionClass(PublicSite::class))->getMethods() as $method) {
+    foreach ((new ReflectionClass($class))->getMethods() as $method) {
         foreach ($method->getParameters() as $parameter) {
-            if ((string) $parameter->getType() === 'bool') {
+            $type = $parameter->getType();
+            $names = match (true) {
+                $type instanceof ReflectionNamedType => [$type->getName()],
+                $type instanceof ReflectionUnionType, $type instanceof ReflectionIntersectionType => array_map(fn (ReflectionType $part): string => (string) $part, $type->getTypes()),
+                default => ['mixed'],
+            };
+            if (array_intersect($names, ['bool', 'true', 'false', 'mixed']) !== []) {
                 $switches[] = $method->getName().'($'.$parameter->getName().')';
             }
         }
     }
 
-    expect($switches)->toBe([]);
+    return $switches;
+}
+
+it('gives PublicSite no switch to read what is not public: none of its methods takes a true or false', function (): void {
+    // Review M10: an `onlyPublic: false` on PublicSite would let a public page read a photo with no public copies.
+    expect(boolSwitches(PublicSite::class))->toBe([]);
+
+    // The canary: every way a method can take a true or false is caught; a string or a number is not.
+    $canary = new class
+    {
+        /** @param  mixed  $untyped  no native type: the reflection sees none */
+        public function a(bool $plain, ?bool $nullable, int|bool $union, false $false, mixed $any, $untyped, int|string $fine, ?string $alsoFine = null, int|string $defaulted = 1): void {}
+
+        public function b(int|string $flag = 0, ?string $text = null, ?bool $last = false): void {}
+    };
+    expect(boolSwitches($canary::class))->toBe(['a($plain)', 'a($nullable)', 'a($union)', 'a($false)', 'a($any)', 'a($untyped)', 'b($last)']);
 });
