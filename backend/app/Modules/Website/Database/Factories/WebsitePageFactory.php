@@ -9,13 +9,18 @@ use App\Modules\Website\PageKey;
 use App\Modules\Website\Pages\PageSchema;
 use App\Platform\Tenancy\CurrentSchool;
 use Illuminate\Database\Eloquent\Factories\Factory;
+use LogicException;
 
 /**
  * A page of the current school with empty (valid) text, never published: the first PageKey the school has no row for,
- * so the route walkers can make several in one school. Keys handed out but not yet saved (count(n)->create() makes
- * every model before it saves any) are skipped too. A key given as an attribute is used as given. When the school has
- * the row already (every page has one once the Pages list was opened: EnsurePages), that row is handed back as
- * stored, unchanged: a walker needs one of the school's pages, and a second row for one page cannot exist.
+ * so the route walkers can make several in one school. Keys this factory handed out but has not saved yet
+ * (count(n)->create() makes every model before it saves any) are skipped too; that list lives on the factory object,
+ * never across factories.
+ *
+ * A key the caller names is used as given, and refused (LogicException) when the school has that page already: its
+ * other attributes are never dropped. Only when no key is named and every page is taken (the Pages list made them
+ * all: EnsurePages) is the school's stored home page handed back, unchanged: a route walker needs one of the school's
+ * pages, and a second row for one page cannot exist.
  *
  * @extends Factory<WebsitePage>
  */
@@ -23,8 +28,11 @@ class WebsitePageFactory extends Factory
 {
     protected $model = WebsitePage::class;
 
-    /** @var array<string, list<string>> the keys handed out, by school id */
-    private static array $handedOut = [];
+    /** @var list<string> the keys this factory handed out */
+    private array $handedOut = [];
+
+    /** How many models of this factory found every key taken, each to be the stored home page. */
+    private int $exhausted = 0;
 
     /**
      * @return array<string, mixed>
@@ -32,7 +40,7 @@ class WebsitePageFactory extends Factory
     public function definition(): array
     {
         return [
-            'key' => fn (): PageKey => $this->freeKey() ?? PageKey::Home,
+            'key' => fn (): PageKey => $this->freeKey(),
             'published' => fn (array $attributes): array => PageSchema::blank(self::keyOf($attributes['key'])),
             'draft' => null,
             'published_at' => null,
@@ -40,34 +48,46 @@ class WebsitePageFactory extends Factory
     }
 
     /**
-     * The school's own row for the key when it has one (stored, unchanged), else a new page.
+     * A new page; the stored home page for a model that found every key taken; refused for a named key that is taken.
      *
      * @param  array<string, mixed>  $attributes
      */
     public function newModel(array $attributes = [])
     {
-        $existing = isset($attributes['key']) ? WebsitePage::query()->where('key', self::keyOf($attributes['key']))->first() : null;
+        $key = isset($attributes['key']) ? self::keyOf($attributes['key']) : null;
+        $existing = $key === null ? null : WebsitePage::query()->where('key', $key)->first();
+        if ($existing === null) {
+            return parent::newModel($attributes);
+        }
 
-        return $existing ?? parent::newModel($attributes);
+        if ($key === PageKey::Home && $this->exhausted > 0) {
+            $this->exhausted--;
+
+            return $existing;
+        }
+
+        throw new LogicException("The school already has its {$existing->key->value} page; load the stored row instead of making one.");
     }
 
-    private function freeKey(): ?PageKey
+    private function freeKey(): PageKey
     {
-        $school = app(CurrentSchool::class)->require()->id;
+        app(CurrentSchool::class)->require();
         $taken = [
             ...WebsitePage::query()->get()->map(fn (WebsitePage $page): string => $page->key->value)->all(),
-            ...self::$handedOut[$school] ?? [],
+            ...$this->handedOut,
         ];
 
         foreach (PageKey::cases() as $key) {
             if (! in_array($key->value, $taken, true)) {
-                self::$handedOut[$school][] = $key->value;
+                $this->handedOut[] = $key->value;
 
                 return $key;
             }
         }
 
-        return null;
+        $this->exhausted++;
+
+        return PageKey::Home;
     }
 
     private static function keyOf(mixed $key): PageKey

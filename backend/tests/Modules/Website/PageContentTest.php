@@ -164,6 +164,27 @@ it('makes nine factory pages in one school without a clash', function (): void {
         $home = WebsitePage::query()->where('key', PageKey::Home)->sole();
         expect(WebsitePage::factory()->create()->id)->toBe($home->id)
             ->and(WebsitePage::query()->count())->toBe(count(PageKey::cases()));
+
+        // A key named by the caller whose row exists is refused loudly: its attributes are never dropped.
+        expect(fn () => WebsitePage::factory()->create(['key' => PageKey::Contact, 'published_at' => now()]))
+            ->toThrow(LogicException::class, 'already has its contact page');
+        expect(fn () => WebsitePage::factory()->make(['key' => PageKey::About]))
+            ->toThrow(LogicException::class, 'already has its about page');
+    });
+});
+
+it('keeps no factory state between factories: a page made but not saved reserves no key', function (): void {
+    $school = Website::school();
+
+    app(CurrentSchool::class)->run($school, function (): void {
+        expect(WebsitePage::factory()->make()->key)->toBe(PageKey::Home)
+            ->and(WebsitePage::factory()->create()->key)->toBe(PageKey::Home)
+            ->and(WebsitePage::factory()->create()->key)->toBe(PageKey::About);
+
+        // A named key with no row yet is made with every attribute given.
+        $contact = WebsitePage::factory()->create(['key' => PageKey::Contact, 'published' => PageContent::validated(PageKey::Contact, ['heading' => 'Visit us']), 'published_at' => now()]);
+        expect($contact->refresh()->isPublished())->toBeTrue()
+            ->and(data_get($contact->published, 'heading'))->toBe('Visit us');
     });
 });
 
