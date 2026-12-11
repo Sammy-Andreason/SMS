@@ -236,6 +236,8 @@ it('refuses every row action of every kit table to a role that may only view the
             'FeeHeads.restore' => 'fees.setup.manage',
             // Settings, Roles (named after its directory); the route is school.roles.manage's too.
             'Livewire.delete' => 'school.roles.manage',
+            // Messages (W11), the note as the kit's reason; the route is website.manage's too (N22).
+            'Messages.mark_handled' => 'website.manage',
             // The Needs attention worklist (C11), a kit table a tab; each route is fees.charge.adjust's too.
             'NeedsAttention.accept' => 'fees.charge.adjust',
             'NeedsAttention.apply' => 'fees.charge.adjust',

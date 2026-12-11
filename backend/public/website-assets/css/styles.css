@@ -523,3 +523,6 @@ p { margin: 0 0 1em; color: var(--text-soft); }
 /* Events (W7): an event's title links to its page, in the title's own colour. */
 .event-row strong a, .past-body h3 a { color: inherit; text-decoration: none; }
 .event-row strong a:hover, .past-body h3 a:hover { text-decoration: underline; }
+
+/* The forms (W11): a refused field's reason, as a line under its input, in a red that reads on white. */
+.field .form-note { display: block; margin-top: 6px; color: #b42318; font-family: var(--font-body); font-weight: 600; }

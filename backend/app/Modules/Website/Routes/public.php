@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 use App\Modules\Website\Http\Public\EventPages;
 use App\Modules\Website\Http\Public\GalleryPage;
+use App\Modules\Website\Http\Public\LimitFormBody;
 use App\Modules\Website\Http\Public\NewsPages;
 use App\Modules\Website\Http\Public\NotFound;
+use App\Modules\Website\Http\Public\SiteForms;
 use App\Modules\Website\Http\Public\SitePages;
 use Illuminate\Support\Facades\Route;
 
@@ -32,8 +34,15 @@ Route::get('/about', [SitePages::class, 'about'])->name('about');
 Route::get('/academics', [SitePages::class, 'academics'])->name('academics');
 Route::get('/admissions', [SitePages::class, 'admissions'])->name('admissions');
 
-// Contact (W9): the map, the contact details and the quick message form (W11 makes it post).
+// Contact (W9): the map, the contact details and the quick message form.
 Route::get('/contact', [SitePages::class, 'contact'])->name('contact');
+
+// The forms (W11): the admission enquiry and the contact message, each behind the forms' throttle (3 a minute and 20
+// a day per IP, WebsiteServiceProvider) and the 16 KB body limit; CSRF comes with the web group.
+Route::middleware(['throttle:website.forms', LimitFormBody::class])->group(function (): void {
+    Route::post('/admissions/enquiry', [SiteForms::class, 'enquiry'])->name('forms.enquiry');
+    Route::post('/contact', [SiteForms::class, 'contact'])->name('forms.contact');
+});
 
 // Last: any other path is the site's not-found page (404), so on a school's domain nothing of the staff side answers.
 Route::get('/{path}', NotFound::class)->where('path', '.*')->name('missing');

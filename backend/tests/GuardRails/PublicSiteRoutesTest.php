@@ -102,11 +102,13 @@ function publicSiteAccessProblems(): array
 it('catches a public controller that reads other than through PublicSite (the rule\'s canary)', function (): void {
     // The rule itself runs on the real files in ArchitectureTest.
     expect(ArchitectureRules::publicSiteReads([
-        SourceFile::snippet('app/Modules/Website/Http/Public/Leaky.php', 'namespace App\Modules\Website\Http\Public; use App\Modules\Website\Models\WebsitePost; use App\Modules\Website\Actions\SwitchWebsiteOn; use App\Modules\Website\Queries\PublicSite; use App\Modules\Website\Site\SiteContext; use Illuminate\Support\Facades\DB; class Leaky { function f(PublicSite $site, SiteContext $c, WebsitePost $typed) { WebsitePost::query()->get(); WebsitePost::findOrFail(1); WebsitePost::whereSlug("x"); return DB::select("select 1"); } }'),
+        SourceFile::snippet('app/Modules/Website/Http/Public/Leaky.php', 'namespace App\Modules\Website\Http\Public; use App\Modules\Website\Models\WebsitePost; use App\Modules\Website\Actions\SwitchWebsiteOn; use App\Modules\Website\Actions\MarkMessageHandled; use App\Modules\Website\Actions\ReceiveMessage; use App\Modules\Website\Queries\PublicSite; use App\Modules\Website\Site\SiteContext; use Illuminate\Support\Facades\DB; class Leaky { function f(PublicSite $site, SiteContext $c, WebsitePost $typed) { WebsitePost::query()->get(); WebsitePost::findOrFail(1); WebsitePost::whereSlug("x"); return DB::select("select 1"); } }'),
         // Outside Http\Public the rule does not apply (an Action writes through its models).
         SourceFile::snippet('app/Modules/Website/Actions/Fine.php', 'namespace App\Modules\Website\Actions; use App\Modules\Website\Models\WebsitePost; class Fine { function f() { return WebsitePost::query()->get(); } }'),
     ]))->toBe([
         'app/Modules/Website/Http/Public/Leaky.php:1 uses [App\Modules\Website\Actions\SwitchWebsiteOn]; a public page reads through PublicSite',
+        // ReceiveMessage, the public forms' write (W11), is the one Action allowed; any other is still refused.
+        'app/Modules/Website/Http/Public/Leaky.php:1 uses [App\Modules\Website\Actions\MarkMessageHandled]; a public page reads through PublicSite',
         'app/Modules/Website/Http/Public/Leaky.php:1 calls App\Modules\Website\Models\WebsitePost::query(); a public page reads through PublicSite',
         'app/Modules/Website/Http/Public/Leaky.php:1 calls App\Modules\Website\Models\WebsitePost::findOrFail(); a public page reads through PublicSite',
         'app/Modules/Website/Http/Public/Leaky.php:1 calls App\Modules\Website\Models\WebsitePost::whereSlug(); a public page reads through PublicSite',

@@ -81,16 +81,15 @@
   els.forEach(el => io.observe(el));
 })();
 
-// --- demo forms: validate required fields, show success, no network ---
+// --- forms: mark empty required fields; a form with every one filled posts normally (the server checks it) ---
 (() => {
-  document.querySelectorAll('[data-demo-form]').forEach(form => {
+  document.querySelectorAll('[data-site-form]').forEach(form => {
     form.querySelectorAll('[required]').forEach(f => {
       f.addEventListener('input', () => {
         if (f.value.trim()) { f.classList.remove('invalid'); f.setAttribute('aria-invalid', 'false'); }
       });
     });
     form.addEventListener('submit', e => {
-      e.preventDefault();
       let ok = true;
       form.querySelectorAll('[required]').forEach(f => {
         const bad = !f.value.trim();
@@ -98,9 +97,7 @@
         f.setAttribute('aria-invalid', String(bad));
         if (bad) ok = false;
       });
-      if (!ok) return;
-      form.querySelector('.form-success').hidden = false;
-      form.querySelector('[type="submit"]').disabled = true;
+      if (!ok) e.preventDefault();
     });
   });
 })();

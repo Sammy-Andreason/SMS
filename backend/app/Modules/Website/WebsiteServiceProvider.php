@@ -6,6 +6,7 @@ namespace App\Modules\Website;
 
 use App\Modules\Website\Models\WebsiteAlbum;
 use App\Modules\Website\Models\WebsiteEvent;
+use App\Modules\Website\Models\WebsiteMessage;
 use App\Modules\Website\Models\WebsitePage;
 use App\Modules\Website\Models\WebsitePeopleGroup;
 use App\Modules\Website\Models\WebsitePerson;
@@ -15,12 +16,14 @@ use App\Modules\Website\Site\SiteContext;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\PublicAddress;
 use App\Platform\Tenancy\PublicHosts;
+use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Foundation\Exceptions\Handler;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Blade;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 use Livewire\Livewire;
 use Symfony\Component\HttpFoundation\Response;
@@ -41,6 +44,11 @@ class WebsiteServiceProvider extends ServiceProvider
         429 => 'website.public.refused.too_many',
         413 => 'website.public.refused.too_large',
     ];
+
+    /** The public forms' allowance per IP (W11, N25); a refused form counts as a try. */
+    public const int FORMS_PER_MINUTE = 3;
+
+    public const int FORMS_PER_DAY = 20;
 
     public function register(): void
     {
@@ -63,11 +71,20 @@ class WebsiteServiceProvider extends ServiceProvider
         Relation::morphMap([
             'website.album' => WebsiteAlbum::class,
             'website.event' => WebsiteEvent::class,
+            'website.message' => WebsiteMessage::class,
             'website.page' => WebsitePage::class,
             'website.people_group' => WebsitePeopleGroup::class,
             'website.person' => WebsitePerson::class,
             'website.photo' => WebsitePhoto::class,
             'website.post' => WebsitePost::class,
+        ]);
+
+        // The public forms' throttle (W11, N25): by the visitor's IP alone, so the school's domain and /site/{slug} share
+        // one allowance. It runs before SetPublicSchool (ThrottleRequests sorts before SubstituteBindings), so it needs
+        // no school. The two limits have keys of their own: one key would share one counter between them.
+        RateLimiter::for('website.forms', fn (Request $request): array => [
+            Limit::perMinute(self::FORMS_PER_MINUTE)->by('minute|'.$request->ip()),
+            Limit::perDay(self::FORMS_PER_DAY)->by('day|'.$request->ip()),
         ]);
 
         $this->callAfterResolving(ExceptionHandler::class, function (ExceptionHandler $handler): void {

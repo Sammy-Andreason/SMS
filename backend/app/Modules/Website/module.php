@@ -38,6 +38,8 @@ return [
         ['group' => 'website', 'route' => 'website.gallery', 'labelKey' => 'website.nav.gallery', 'icon' => 'list', 'permission' => 'website.manage', 'active' => ['website.gallery', 'website.gallery.*']],
         // Our People (W10): the groups and people of the About page.
         ['group' => 'website', 'route' => 'website.people', 'labelKey' => 'website.nav.people', 'icon' => 'list', 'permission' => 'website.manage', 'active' => ['website.people']],
+        // Messages (W11): the enquiries and contact messages the public forms keep.
+        ['group' => 'website', 'route' => 'website.messages', 'labelKey' => 'website.nav.messages', 'icon' => 'list', 'permission' => 'website.manage', 'active' => ['website.messages']],
     ],
     'switch' => [
         // Switches the website on the first time only (R2); after the school admin switches it off, only they switch back.

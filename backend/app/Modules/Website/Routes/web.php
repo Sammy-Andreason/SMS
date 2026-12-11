@@ -8,6 +8,7 @@ use App\Modules\Website\Http\Preview\PreviewPages;
 use App\Modules\Website\Http\Preview\PreviewPost;
 use App\Modules\Website\Livewire\Events;
 use App\Modules\Website\Livewire\Gallery;
+use App\Modules\Website\Livewire\Messages;
 use App\Modules\Website\Livewire\Pages;
 use App\Modules\Website\Livewire\People;
 use App\Modules\Website\Livewire\Posts;
@@ -49,4 +50,7 @@ Route::prefix('website')->name('website.')->middleware(['can:website.manage', 'm
 
     // Our People (W10): the groups and people of the About page, on one screen.
     Route::livewire('/people', People::class)->name('people');
+
+    // Messages (W11): the enquiries and contact messages from the public forms, newest first; Mark handled with a note.
+    Route::livewire('/messages', Messages\Index::class)->name('messages');
 });

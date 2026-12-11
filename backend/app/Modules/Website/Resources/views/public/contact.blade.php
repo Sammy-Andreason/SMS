@@ -53,7 +53,7 @@
         @endif
       </ul>
       @endif
-      <x-site::contact-form :heading="$contact->text('message.heading')" :action="$urls->to('contact')" />
+      <x-site::contact-form :heading="$contact->text('message.heading')" :action="$urls->to('forms.contact')" />
     </div>
   </div>
 </section>

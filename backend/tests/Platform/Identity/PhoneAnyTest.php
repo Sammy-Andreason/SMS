@@ -1,0 +1,57 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Platform\Identity\Phone;
+
+/*
+ * Phone::normalizeAny (website plan W11, N11, N23): the number a visitor of a school's website types on a form. A Bhutan
+ * mobile or landline is stored as normalizeWithLandline stores it; a number from abroad written with + or 00 is stored
+ * with +; 9 to 15 digits typed without a country code (a number from abroad: Bhutan numbers have 7 or 8) are kept as
+ * typed. Everything stored matches STORED_ANY_PATTERN, the database CHECK.
+ */
+
+it('normalises Bhutan mobiles and landlines, +44 and 0044 numbers, keeps 9812345678 as typed, and refuses letters and too few digits', function (): void {
+    $stored = [
+        // Bhutan, as normalizeWithLandline stores it.
+        '17123456' => '+97517123456',
+        '+975 17 12 34 56' => '+97517123456',
+        '0097577123456' => '+97577123456',
+        '02-322456' => '+9752322456',
+        '+975 8 271234' => '+9758271234',
+        // From abroad, with + or 00: stored with +; spaces, dots, dashes and brackets ignored.
+        '+44 20 7946 0958' => '+442079460958',
+        '0044 (20) 7946-0958' => '+442079460958',
+        '+91 98123 45678' => '+919812345678',
+        '+1.212.555.0100' => '+12125550100',
+        // Typed without a country code: 9 to 15 digits, kept as typed (digits only, no +).
+        '9812345678' => '9812345678',
+        '98123 45678' => '9812345678',
+        '07946 095812' => '07946095812',
+        '123456789012345' => '123456789012345',
+    ];
+
+    foreach ($stored as $typed => $expected) {
+        expect(Phone::normalizeAny($typed))->toBe($expected, (string) $typed)
+            ->and(preg_match('/'.Phone::STORED_ANY_PATTERN.'/', $expected))->toBe(1, $expected);
+    }
+
+    // Numbers as a spreadsheet or a JSON body might hand them over.
+    expect(Phone::normalizeAny(17123456))->toBe('+97517123456')
+        ->and(Phone::normalizeAny(9812345678))->toBe('9812345678')
+        ->and(Phone::normalizeAny(9812345678.0))->toBe('9812345678');
+
+    foreach ([
+        null, '', '   ', 'abc', '17123456x', 'call me', '98123 4567 ext 2',
+        // Too few digits, with or without a country code, and too many.
+        '12345', '+44 1234', '0044 1234', '1234567890123456', '+1234567890123456',
+        // A Bhutan number that is neither a mobile nor a landline: a mistyped one is refused, not kept as foreign.
+        '+975 1712345', '0097512', '7712345', '1712345', '99123456',
+        // A + anywhere but first, two of them, or a + then 00.
+        '44+2079460958', '++442079460958', '+0044 2079460958',
+        // A negative or fractional number.
+        -9812345678, 1.5, NAN, INF,
+    ] as $junk) {
+        expect(Phone::normalizeAny($junk))->toBeNull(var_export($junk, true));
+    }
+});

@@ -1,8 +1,8 @@
 {{--
     Admissions (website plan W10, Demo to views), in the demo's sections and classes: the page head, the four steps,
     what to bring (`documents.items`) beside the FAQ (`faq.items`, WR56) as native `details` (they open without
-    JavaScript; each answer is safe text), and the `#inquiry` section the Enrol buttons link to, always there. The
-    enquiry form itself comes with W11 (components/enquiry-form). $admissions (the page's text: published, or the
+    JavaScript; each answer is safe text), and the `#inquiry` section the Enrol buttons link to, always there, with
+    the enquiry form (W11, components/enquiry-form). $admissions (the page's text: published, or the
     draft in the staff preview). A section with nothing in it is left out.
 --}}
 @extends('website::public.layout')
@@ -84,6 +84,7 @@
       @endif
     </div>
     @endif
+    <x-site::enquiry-form :action="$urls->to('forms.enquiry')" />
   </div>
 </section>
 @endsection

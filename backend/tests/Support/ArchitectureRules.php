@@ -1447,7 +1447,8 @@ final class ArchitectureRules
 
     /**
      * What a public website controller may not do (website plan W2, "Public reads"): of its own module it uses only
-     * Queries\PublicSite, Site\*, its own Http\Public classes, the module's root enums and its Models\ (as types); and
+     * Queries\PublicSite, Site\*, its own Http\Public classes, the module's root enums and its Models\ (as types), and
+     * the one Action a visitor writes through, Actions\ReceiveMessage (the public forms, W11; no other Action); and
      * it calls no `::query`, `::find*`, `::where*` and nothing on `DB::`, on any class. So every read a visitor
      * causes goes through PublicSite, whose methods return published rows only. Files outside
      * app/Modules/Website/Http/Public are not checked.
@@ -1459,6 +1460,7 @@ final class ArchitectureRules
     {
         $module = 'App\\Modules\\Website\\';
         $allowed = fn (string $name): bool => $name === $module.'Queries\\PublicSite'
+            || $name === $module.'Actions\\ReceiveMessage'
             || str_starts_with($name, $module.'Site\\')
             || $name === self::PUBLIC_SITE_HTTP || str_starts_with($name, self::PUBLIC_SITE_HTTP.'\\')
             || str_starts_with($name, $module.'Models\\')
