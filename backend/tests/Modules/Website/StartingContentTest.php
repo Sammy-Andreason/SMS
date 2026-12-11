@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Modules\Website\Actions\EnsurePages;
 use App\Modules\Website\Actions\LoadStartingContent;
+use App\Modules\Website\Actions\SavePageDraft;
 use App\Modules\Website\Actions\SwitchWebsiteOn;
 use App\Modules\Website\Jobs\WritePhotoRenditions;
 use App\Modules\Website\Livewire\Start;
@@ -381,4 +382,26 @@ it('loads every text with no photos when the photo root is missing', function ()
         ->and(WebsiteEvent::query()->where('status', 'published')->count())->toBe(13)
         ->and(WebsitePerson::query()->count())->toBe(12);
     Queue::assertNothingPushed();
+});
+
+it('keeps a page\'s saved draft and its photo, and fills the pages with nothing in them', function (): void {
+    startingSchool();
+    Queue::fake();
+    app(EnsurePages::class)->handle();
+    $home = WebsitePage::query()->where('key', PageKey::Home)->firstOrFail();
+    app(SavePageDraft::class)->handle($home, ['hero' => ['headline' => 'Our own words', 'photo' => ['id' => null, 'alt' => 'Our hero', 'upload' => Website::jpeg('hero.jpg')]]]);
+    $draft = $home->refresh()->draft;
+    $photoId = data_get($draft, 'hero.photo.id');
+    expect($photoId)->toBeString()
+        ->and(app(WebsiteContent::class)->isEmpty())->toBeTrue();
+
+    app(LoadStartingContent::class)->handle();
+
+    $home->refresh();
+    expect($home->draft)->toBe($draft)
+        ->and($home->published_at)->toBeNull()
+        ->and(WebsitePhoto::query()->whereKey($photoId)->exists())->toBeTrue()
+        ->and(startingPage(PageKey::About)->text('head.title'))->toBe('A school built around the child')
+        ->and(WebsitePage::query()->whereNotNull('published_at')->count())->toBe(8)
+        ->and(WebsitePost::query()->count())->toBe(8);
 });

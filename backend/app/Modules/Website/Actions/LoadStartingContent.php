@@ -27,8 +27,10 @@ use Illuminate\Http\UploadedFile;
  * public copies written by the queued job after commit), all in one transaction: a refusal anywhere loads nothing.
  * The photos are read (never moved) from $photoRoot, by default config `sites.starting_photos` (N28): a path the root
  * does not hold, or no root at all, leaves that photo out (N12). A file there that is not a photo refuses the load
- * with the store's message. The page rows are made first (EnsurePages) and locked before the emptiness check, so two
- * loads at once load once. Needs website.manage.
+ * with the store's message. Only a page with no saved draft and no published text is filled: a draft an editor
+ * saved before the load (WebsiteContent::isEmpty counts a draft as no content) is kept, with its photos. The page
+ * rows are made first (EnsurePages) and locked before the emptiness check, so two loads at once load once. Needs
+ * website.manage.
  */
 final readonly class LoadStartingContent
 {
@@ -76,6 +78,11 @@ final readonly class LoadStartingContent
     {
         foreach (StartingContent::pages() as $key => $input) {
             $page = PageKey::from($key);
+            $row = WebsitePage::query()->where('key', $page)->firstOrFail();
+            // Staff work is never replaced: a page with a saved draft (or published text) keeps it, and its photos.
+            if ($row->draft !== null || $row->isPublished()) {
+                continue;
+            }
             // Each photo box's path swapped for its file, or dropped when the root does not hold it.
             foreach (PageSchema::expanded($page, $input) as $path => $box) {
                 $photo = $box->kind === Box::PHOTO ? data_get($input, $path) : null;
@@ -85,7 +92,6 @@ final readonly class LoadStartingContent
                 }
             }
 
-            $row = WebsitePage::query()->where('key', $page)->firstOrFail();
             $this->savePageDraft->handle($row, $input);
             $this->publishPage->handle($row);
         }
