@@ -60,6 +60,7 @@ use App\Modules\Website\Livewire\Events\Form as EventForm;
 use App\Modules\Website\Livewire\Gallery\Album as GalleryAlbum;
 use App\Modules\Website\Livewire\Gallery\Index as GalleryIndex;
 use App\Modules\Website\Livewire\Pages\Form as PageForm;
+use App\Modules\Website\Livewire\People as WebsitePeople;
 use App\Modules\Website\Livewire\Posts\Form as PostForm;
 use App\Modules\Website\Livewire\Start as WebsiteStart;
 use App\Platform\Audit\Models\PlatformAuditEvent;
@@ -355,6 +356,8 @@ it('refuses mount and save on every form screen without its permission', functio
         GalleryIndex::class => 'website.manage',
         // Page text (W9): a page's boxes (save draft, publish, discard, a page photo's Try again).
         PageForm::class => 'website.manage',
+        // Our People (W10): groups (add, rename, move) and people (save, move, delete, a photo's Try again).
+        WebsitePeople::class => 'website.manage',
         PostForm::class => 'website.manage',
         WebsiteStart::class => 'website.manage',
         MoneySettings::class => 'settings.money.manage',

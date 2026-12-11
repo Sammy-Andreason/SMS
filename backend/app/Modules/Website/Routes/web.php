@@ -9,6 +9,7 @@ use App\Modules\Website\Http\Preview\PreviewPost;
 use App\Modules\Website\Livewire\Events;
 use App\Modules\Website\Livewire\Gallery;
 use App\Modules\Website\Livewire\Pages;
+use App\Modules\Website\Livewire\People;
 use App\Modules\Website\Livewire\Posts;
 use App\Modules\Website\Livewire\Start;
 use Illuminate\Support\Facades\Route;
@@ -45,4 +46,7 @@ Route::prefix('website')->name('website.')->middleware(['can:website.manage', 'm
     // The gallery (W8): the albums (add, order, delete) and one album's screen (rename, its photo panel).
     Route::livewire('/gallery', Gallery\Index::class)->name('gallery');
     Route::livewire('/gallery/{album}', Gallery\Album::class)->name('gallery.album');
+
+    // Our People (W10): the groups and people of the About page, on one screen.
+    Route::livewire('/people', People::class)->name('people');
 });

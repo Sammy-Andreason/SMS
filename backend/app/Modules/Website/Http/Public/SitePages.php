@@ -14,13 +14,29 @@ use Illuminate\Http\Response;
 /**
  * The school's public pages (website plan W2 on). Each reads only through Queries\PublicSite (an architecture rule
  * pins it) and renders a view under `website::public`. A draft or an unknown slug renders NotFound::page(), never a
- * bare 404. Home and Contact (W9) are rendered from their published page text.
+ * bare 404. Home and Contact (W9), About, Academics and Admissions (W10) are rendered
+ * from their published page text.
  */
 final readonly class SitePages
 {
     public function home(SiteContext $site, PublicSite $reads): Response
     {
         return self::render('website::public.home', $site, self::homeData($reads, $reads->page(PageKey::Home)));
+    }
+
+    public function about(SiteContext $site, PublicSite $reads): Response
+    {
+        return self::render('website::public.about', $site, ['about' => $reads->page(PageKey::About), 'groups' => $reads->peopleGroups()]);
+    }
+
+    public function academics(SiteContext $site, PublicSite $reads): Response
+    {
+        return self::render('website::public.academics', $site, ['academics' => $reads->page(PageKey::Academics)]);
+    }
+
+    public function admissions(SiteContext $site, PublicSite $reads): Response
+    {
+        return self::render('website::public.admissions', $site, ['admissions' => $reads->page(PageKey::Admissions)]);
     }
 
     public function contact(SiteContext $site, PublicSite $reads): Response

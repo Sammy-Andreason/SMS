@@ -7,6 +7,7 @@ namespace App\Modules\Website\Queries;
 use App\Modules\Website\Models\WebsiteAlbum;
 use App\Modules\Website\Models\WebsiteEvent;
 use App\Modules\Website\Models\WebsitePage;
+use App\Modules\Website\Models\WebsitePeopleGroup;
 use App\Modules\Website\Models\WebsitePhoto;
 use App\Modules\Website\Models\WebsitePost;
 use App\Modules\Website\PageKey;
@@ -204,6 +205,25 @@ final readonly class PublicSite
         $query->where('public', true)->whereNotNull('public_at');
 
         return $query;
+    }
+
+    /**
+     * Our People on the About page (W10): the groups in order, each with its people who have a name, in order, and
+     * their photos; a group with no one named is left out. A person without a name is hidden from the public. A photo
+     * shows only once its public copies are written (PhotoUrls::public).
+     *
+     * @return Collection<int, WebsitePeopleGroup>
+     */
+    public function peopleGroups(): Collection
+    {
+        $named = fn (Builder|HasMany $query) => $query->whereNotNull('name');
+
+        return WebsitePeopleGroup::query()
+            ->whereHas('people', $named)
+            ->with(['people' => fn (HasMany $query) => $named($query)->with('photo')->orderBy('position')->orderBy('id')])
+            ->orderBy('position')
+            ->orderBy('id')
+            ->get();
     }
 
     /** @return Builder<WebsiteEvent> */

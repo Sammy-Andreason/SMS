@@ -7,6 +7,8 @@ namespace App\Modules\Website;
 use App\Modules\Website\Models\WebsiteAlbum;
 use App\Modules\Website\Models\WebsiteEvent;
 use App\Modules\Website\Models\WebsitePage;
+use App\Modules\Website\Models\WebsitePeopleGroup;
+use App\Modules\Website\Models\WebsitePerson;
 use App\Modules\Website\Models\WebsitePhoto;
 use App\Modules\Website\Models\WebsitePost;
 use App\Modules\Website\Site\SiteContext;
@@ -62,6 +64,8 @@ class WebsiteServiceProvider extends ServiceProvider
             'website.album' => WebsiteAlbum::class,
             'website.event' => WebsiteEvent::class,
             'website.page' => WebsitePage::class,
+            'website.people_group' => WebsitePeopleGroup::class,
+            'website.person' => WebsitePerson::class,
             'website.photo' => WebsitePhoto::class,
             'website.post' => WebsitePost::class,
         ]);

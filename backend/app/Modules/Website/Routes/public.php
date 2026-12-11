@@ -27,6 +27,11 @@ Route::get('/events/{slug}', [EventPages::class, 'show'])->where('slug', '[a-z0-
 // The gallery (W8): every album with a public photo, each photo opening large in the lightbox.
 Route::get('/gallery', GalleryPage::class)->name('gallery');
 
+// About (with Our People), Academics and Admissions (W10), from their page text.
+Route::get('/about', [SitePages::class, 'about'])->name('about');
+Route::get('/academics', [SitePages::class, 'academics'])->name('academics');
+Route::get('/admissions', [SitePages::class, 'admissions'])->name('admissions');
+
 // Contact (W9): the map, the contact details and the quick message form (W11 makes it post).
 Route::get('/contact', [SitePages::class, 'contact'])->name('contact');
 
