@@ -300,23 +300,13 @@ class Form extends Component
             'sections' => $this->sections($page->key, $boxes),
             'photos' => $this->photoRows($page, $boxes),
             'targets' => ['' => __('website.pages.no_target'), ...array_combine(array_keys(PageSchema::TARGETS), array_map(fn (string $target): string => (string) __('website.pages.target.'.$target), array_keys(PageSchema::TARGETS)))],
-            'status' => self::status($page),
+            'status' => $page->statusLabel(),
             'hasDraft' => $page->draft !== null,
             // The page on the site (its public address), once published and once its page exists there.
             'siteUrl' => $page->isPublished() && SiteUrls::has($page->key->routeName()) ? (new SiteUrls(SiteContext::forPreview(app(CurrentSchool::class))))->to($page->key->routeName()) : null,
             'previewUrl' => route('website.preview.page', ['school' => $school, 'page' => $page]),
             'backUrl' => route('website.pages', ['school' => $school]),
         ])->title($title);
-    }
-
-    /** The page's state in words: not published yet, published, or published with a draft. */
-    public static function status(WebsitePage $page): string
-    {
-        return (string) __(match (true) {
-            ! $page->isPublished() => 'website.pages.status.never',
-            $page->draft !== null => 'website.pages.status.changed',
-            default => 'website.pages.status.published',
-        });
     }
 
     /**

@@ -14,7 +14,7 @@
                     <a href="{{ route('website.pages.edit', ['school' => $school, 'page' => $page]) }}" class="font-semibold">{{ $page->key->label() }}</a>
                     <span class="ui-hint">{{ $page->key->description() }}</span>
                 </div>
-                <span @class(['ui-pill', 'ui-pill-good' => $page->isPublished() && $page->draft === null, 'ui-pill-warn' => $page->draft !== null])>{{ \App\Modules\Website\Livewire\Pages\Form::status($page) }}</span>
+                <span @class(['ui-pill', 'ui-pill-good' => $page->isPublished() && $page->draft === null, 'ui-pill-warn' => $page->draft !== null])>{{ $page->statusLabel() }}</span>
             </li>
         @endforeach
     </ul>

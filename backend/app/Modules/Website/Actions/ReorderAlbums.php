@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Website\Actions;
 
 use App\Modules\Website\Models\WebsiteAlbum;
+use App\Modules\Website\Positions;
 use App\Modules\Website\WebsitePermission;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Database\Transactions;
@@ -29,25 +30,8 @@ final readonly class ReorderAlbums
         AccessContext::require(WebsitePermission::MANAGE);
         $mismatch = new FieldError('albums', 'website.album.reorder_mismatch');
 
-        if ($albumIds === [] || count(array_unique($albumIds)) !== count($albumIds)) {
-            throw $mismatch;
-        }
-
         Transactions::run(function () use ($albumIds, $mismatch): void {
-            $albums = WebsiteAlbum::query()->lockForUpdate()->get()->keyBy('id');
-            $given = $albumIds;
-            sort($given);
-            if ($albums->keys()->sort()->values()->all() !== $given) {
-                throw $mismatch;
-            }
-
-            foreach ($albumIds as $index => $id) {
-                $album = $albums->get($id) ?? throw $mismatch;
-                if ($album->position !== $index + 1) {
-                    $album->position = $index + 1;
-                    $album->save();
-                }
-            }
+            Positions::apply(WebsiteAlbum::query()->lockForUpdate()->get()->keyBy('id'), $albumIds, $mismatch);
         });
     }
 }

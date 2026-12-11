@@ -6,6 +6,7 @@ namespace App\Modules\Website\Actions;
 
 use App\Modules\Website\Models\WebsitePeopleGroup;
 use App\Modules\Website\Models\WebsitePerson;
+use App\Modules\Website\Positions;
 use App\Modules\Website\WebsitePermission;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Database\Transactions;
@@ -30,26 +31,10 @@ final readonly class ReorderPeople
         AccessContext::require(WebsitePermission::MANAGE);
         $mismatch = new FieldError('people', 'website.people.reorder_mismatch');
 
-        if ($personIds === [] || count(array_unique($personIds)) !== count($personIds)) {
-            throw $mismatch;
-        }
-
         Transactions::run(function () use ($group, $personIds, $mismatch): void {
             WebsitePeopleGroup::query()->lockForUpdate()->findOrFail($group->id);
             $people = WebsitePerson::query()->where('group_id', $group->id)->orderBy('id')->lockForUpdate()->get()->keyBy('id');
-            $given = $personIds;
-            sort($given);
-            if ($people->keys()->sort()->values()->all() !== $given) {
-                throw $mismatch;
-            }
-
-            foreach ($personIds as $index => $id) {
-                $person = $people->get($id) ?? throw $mismatch;
-                if ($person->position !== $index + 1) {
-                    $person->position = $index + 1;
-                    $person->save();
-                }
-            }
+            Positions::apply($people, $personIds, $mismatch);
         });
     }
 }

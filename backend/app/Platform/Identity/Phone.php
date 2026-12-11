@@ -70,20 +70,8 @@ final class Phone
             return $bhutan;
         }
 
-        if (is_float($raw)) {
-            if (! is_finite($raw) || $raw < 0 || floor($raw) !== $raw) {
-                return null;
-            }
-
-            $raw = sprintf('%.0f', $raw);
-        }
-
-        if ($raw === null || (is_int($raw) && $raw < 0)) {
-            return null;
-        }
-
-        $typed = trim((string) $raw);
-        if (preg_match('/^\+?[0-9\s.\-()]+$/', $typed) !== 1) {
+        $typed = self::typed($raw);
+        if ($typed === null || preg_match('/^\+?[0-9\s.\-()]+$/', $typed) !== 1) {
             return null;
         }
 
@@ -102,15 +90,13 @@ final class Phone
         return preg_match('/^[0-9]{7,15}$/', $digits) === 1 ? $digits : null;
     }
 
-    /** The number without separators, country code or a spreadsheet's ".0": its national digits, or null. */
-    private static function national(string|int|float|null $raw): ?string
+    /**
+     * $raw as the text typed, trimmed: a whole number (a spreadsheet cell can hand over 17123456.0) as its digits;
+     * null for nothing, a negative number or one with a fraction.
+     */
+    private static function typed(string|int|float|null $raw): ?string
     {
-        if ($raw === null) {
-            return null;
-        }
-
         if (is_float($raw)) {
-            // A spreadsheet cell can hand over 17123456.0.
             if (! is_finite($raw) || $raw < 0 || floor($raw) !== $raw) {
                 return null;
             }
@@ -118,15 +104,16 @@ final class Phone
             $raw = sprintf('%.0f', $raw);
         }
 
-        if (is_int($raw)) {
-            if ($raw < 0) {
-                return null;
-            }
+        return $raw === null || (is_int($raw) && $raw < 0) ? null : trim((string) $raw);
+    }
 
-            $raw = (string) $raw;
+    /** The number without separators, country code or a spreadsheet's ".0": its national digits, or null. */
+    private static function national(string|int|float|null $raw): ?string
+    {
+        $digits = self::typed($raw);
+        if ($digits === null) {
+            return null;
         }
-
-        $digits = trim($raw);
 
         // A spreadsheet suffix: the whole input is digits then ".0". Dots inside a number are separators.
         if (preg_match('/^\d+\.0+$/', $digits) === 1) {

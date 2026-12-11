@@ -52,6 +52,16 @@ class WebsitePage extends Model
         return $this->published_at !== null;
     }
 
+    /** The page's state in words: not published yet, published, or published with a draft. */
+    public function statusLabel(): string
+    {
+        return (string) __(match (true) {
+            ! $this->isPublished() => 'website.pages.status.never',
+            $this->draft !== null => 'website.pages.status.changed',
+            default => 'website.pages.status.published',
+        });
+    }
+
     /** @return array<mixed> the text staff are editing: the draft, else the published text */
     public function editing(): array
     {

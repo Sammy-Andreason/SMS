@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Website\Actions;
 
 use App\Modules\Website\Models\WebsitePeopleGroup;
+use App\Modules\Website\Positions;
 use App\Modules\Website\WebsitePermission;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Database\Transactions;
@@ -29,25 +30,8 @@ final readonly class ReorderPeopleGroups
         AccessContext::require(WebsitePermission::MANAGE);
         $mismatch = new FieldError('groups', 'website.people.groups_reorder_mismatch');
 
-        if ($groupIds === [] || count(array_unique($groupIds)) !== count($groupIds)) {
-            throw $mismatch;
-        }
-
         Transactions::run(function () use ($groupIds, $mismatch): void {
-            $groups = WebsitePeopleGroup::query()->orderBy('id')->lockForUpdate()->get()->keyBy('id');
-            $given = $groupIds;
-            sort($given);
-            if ($groups->keys()->sort()->values()->all() !== $given) {
-                throw $mismatch;
-            }
-
-            foreach ($groupIds as $index => $id) {
-                $group = $groups->get($id) ?? throw $mismatch;
-                if ($group->position !== $index + 1) {
-                    $group->position = $index + 1;
-                    $group->save();
-                }
-            }
+            Positions::apply(WebsitePeopleGroup::query()->orderBy('id')->lockForUpdate()->get()->keyBy('id'), $groupIds, $mismatch);
         });
     }
 }
