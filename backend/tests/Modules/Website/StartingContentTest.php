@@ -93,6 +93,17 @@ function startingPhotoId(PageKey $key, string $path): ?string
     return is_string($id) ? $id : null;
 }
 
+/**
+ * The starting content's text at $path (`site.email`), escaped as a page shows it unless $raw: the demo school's own
+ * name, links and initials are read from the content, never typed in a test.
+ */
+function demoText(string $path, bool $raw = false): string
+{
+    $value = data_get(StartingContent::pages(), $path);
+
+    return is_string($value) ? ($raw ? $value : e($value)) : throw new LogicException("No starting text at {$path}.");
+}
+
 /** The published text of the current school's page $key. */
 function startingPage(PageKey $key): PageContent
 {
@@ -108,7 +119,7 @@ it('loads the demo\'s pages, posts, events, albums and people when the website i
     // Every page published, as the demo has it.
     expect(WebsitePage::query()->whereNotNull('published_at')->whereNull('draft')->count())->toBe(9)
         ->and(startingPage(PageKey::Home)->text('hero.headline'))->toBe("Locally rooted.\nGlobally competent.")
-        ->and(startingPage(PageKey::Site)->text('email'))->toBe('admin@nazhoenpelri.com')
+        ->and(startingPage(PageKey::Site)->text('email'))->toBe(demoText('site.email', raw: true))
         ->and(startingPage(PageKey::Admissions)->items('faq.items'))->toHaveCount(5)
         ->and(startingPage(PageKey::Admissions)->items('documents.items'))->toHaveCount(5);
 
@@ -280,22 +291,22 @@ it('serves the home page after loading with the demo\'s text and photos', functi
     $prefix = $mode === 'host' ? '' : '/site/'.$school->slug;
 
     $html = (string) http()->get(siteUrl($school, $mode, '/'))->assertOk()
-        ->assertSee('<title>Nazhoen Pelri School: Locally rooted. Globally competent.</title>', false)
+        ->assertSee('<title>'.demoText('site.seo.title').'</title>', false)
         ->assertSeeInOrder([
-            '<a class="brand" href="', '<img src="', '/480.jpg" alt="Nazhoen Pelri School logo">', 'Nazhoen Pelri<br><small>School</small>',
-            '<section class="hero"', '/1600.jpg', 'ན་གཞོན་དཔལ་རི་སློབ་གྲ། · Thimphu, Bhutan', '<h1>Locally rooted.<br>Globally competent.</h1>',
+            '<a class="brand" href="', '<img src="', '/480.jpg" alt="'.demoText('site.logo.alt').'">', demoText('site.name.line1').'<br><small>School</small>',
+            '<section class="hero"', '/1600.jpg', demoText('home.hero.eyebrow'), '<h1>Locally rooted.<br>Globally competent.</h1>',
             'Place-based education that connects Bhutanese values with modern learning, where the classroom extends into our own valley.',
             '<a class="btn btn--white" href="'.$prefix.'/admissions#inquiry">Enrol your child</a>',
             '<div class="stat"><b>150+</b><span>Students</span></div>', '<div class="stat"><b>10+</b><span>Academy programs</span></div>',
             '"The youth comprise more than half of our total population.', 'Her Majesty Gyalyum Ashi Tseyring Pem Wangchuck <small>Founder</small>',
             'quote-portrait', 'Tshewang Choden Wangdi <small>Principal</small>',
-            '<span class="eyebrow">Why NPS</span>', '<li><b>Real-world projects</b>: learning happens inside and outside the classroom, on themes students can touch.</li>',
+            '<span class="eyebrow">'.demoText('home.why.eyebrow').'</span>', '<li><b>Real-world projects</b>: learning happens inside and outside the classroom, on themes students can touch.</li>',
             '<li><b>Learner agency</b>: facilitators guide the learning, so children feel in control of their education.</li>',
             '<h2>The Academies</h2>', '<h3>Sports</h3>', '<h3>Performing Arts</h3>', '<h3>Fine Arts &amp; Crafts</h3>',
             'Annual Sports Day', 'Place-Based Learning Showcase', 'Hiring: Mathematics facilitator',
             '<h2>Ready to give your child a locally rooted education?</h2>', 'Start admission',
-            'Locally rooted. Globally competent.<br>YDF Campus, Thimphu, Bhutan', 'mailto:admin@nazhoenpelri.com', 'https://www.facebook.com/nazhoenpelrischool',
-            '© 2026 Nazhoen Pelri School · Youth Development Fund',
+            'Locally rooted. Globally competent.<br>YDF Campus, Thimphu, Bhutan', 'mailto:'.demoText('site.email'), demoText('site.facebook'),
+            demoText('site.footer.copyright'),
         ], false)
         ->getContent();
 

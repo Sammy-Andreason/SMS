@@ -214,12 +214,19 @@ it('makes no empty list item and keeps the paragraph above for a bullet mark wit
     'a middle dot between lines' => ["Line one\nLine two\n· \nLine three", "<p>Line one<br />\nLine two<br />\n·<br />\nLine three</p>"],
     'an en dash between bullets' => ["- a\n– \n- b", "<ul>\n<li>a<br />\n–</li>\n<li>b</li>\n</ul>"],
     'plus under a line of text' => ["Above\n+ ", "<p>Above<br />\n&#43;</p>"],
+    // Invisible characters are nothing after a bullet mark too: a zero-width space, a byte-order mark.
+    'a dash and a zero-width space' => ["- \u{200B}", "<p>- \u{200B}</p>"],
+    'a bullet glyph and a byte-order mark' => ["Above\n• \u{FEFF}\u{200B}", "<p>Above<br />\n• \u{FEFF}\u{200B}</p>"],
 ]);
 
-it('keeps a single line break inside a paragraph as br', function (): void {
-    $html = SafeText::fromSource("Nazhoen Lane\nUpper Town\n  Thimphu")->html;
+it('keeps a bullet whose words follow a zero-width space', function (): void {
+    expect(SafeText::fromSource("- \u{200B}Water")->html)->toBe("<ul>\n<li>\u{200B}Water</li>\n</ul>");
+});
 
-    expect($html)->toBe("<p>Nazhoen Lane<br />\nUpper Town<br />\nThimphu</p>");
+it('keeps a single line break inside a paragraph as br', function (): void {
+    $html = SafeText::fromSource("Hillview Lane\nUpper Town\n  Thimphu")->html;
+
+    expect($html)->toBe("<p>Hillview Lane<br />\nUpper Town<br />\nThimphu</p>");
 });
 
 it('keeps the words of headings, numbered lists and pasted spans and divs in stored HTML on clean()', function (): void {
