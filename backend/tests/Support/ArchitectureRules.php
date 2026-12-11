@@ -1448,7 +1448,8 @@ final class ArchitectureRules
     /**
      * What a public website controller may not do (website plan W2, "Public reads"): of its own module it uses only
      * Queries\PublicSite, Site\*, its own Http\Public classes, the module's root enums and its Models\ (as types), and
-     * the one Action a visitor writes through, Actions\ReceiveMessage (the public forms, W11; no other Action); and
+     * in SiteForms.php alone the one Action a visitor writes through, Actions\ReceiveMessage (the public forms, W11;
+     * no other Action, and no other controller); and
      * it calls no `::query`, `::find*`, `::where*` and nothing on `DB::`, on any class. So every read a visitor
      * causes goes through PublicSite, whose methods return published rows only. Files outside
      * app/Modules/Website/Http/Public are not checked.
@@ -1459,8 +1460,8 @@ final class ArchitectureRules
     public static function publicSiteReads(array $files): array
     {
         $module = 'App\\Modules\\Website\\';
-        $allowed = fn (string $name): bool => $name === $module.'Queries\\PublicSite'
-            || $name === $module.'Actions\\ReceiveMessage'
+        $allowed = fn (string $name, string $path): bool => $name === $module.'Queries\\PublicSite'
+            || ($name === $module.'Actions\\ReceiveMessage' && $path === 'app/Modules/Website/Http/Public/SiteForms.php')
             || str_starts_with($name, $module.'Site\\')
             || $name === self::PUBLIC_SITE_HTTP || str_starts_with($name, self::PUBLIC_SITE_HTTP.'\\')
             || str_starts_with($name, $module.'Models\\')
@@ -1473,7 +1474,7 @@ final class ArchitectureRules
             }
 
             foreach ($file->references() as $reference) {
-                if (str_starts_with($reference['name'], $module) && ! $allowed($reference['name'])) {
+                if (str_starts_with($reference['name'], $module) && ! $allowed($reference['name'], $file->path)) {
                     $problems[] = "{$file->path}:{$reference['line']} uses [{$reference['name']}]; a public page reads through PublicSite";
                 }
             }

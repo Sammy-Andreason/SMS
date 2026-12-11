@@ -105,10 +105,13 @@ it('catches a public controller that reads other than through PublicSite (the ru
         SourceFile::snippet('app/Modules/Website/Http/Public/Leaky.php', 'namespace App\Modules\Website\Http\Public; use App\Modules\Website\Models\WebsitePost; use App\Modules\Website\Actions\SwitchWebsiteOn; use App\Modules\Website\Actions\MarkMessageHandled; use App\Modules\Website\Actions\ReceiveMessage; use App\Modules\Website\Queries\PublicSite; use App\Modules\Website\Site\SiteContext; use Illuminate\Support\Facades\DB; class Leaky { function f(PublicSite $site, SiteContext $c, WebsitePost $typed) { WebsitePost::query()->get(); WebsitePost::findOrFail(1); WebsitePost::whereSlug("x"); return DB::select("select 1"); } }'),
         // Outside Http\Public the rule does not apply (an Action writes through its models).
         SourceFile::snippet('app/Modules/Website/Actions/Fine.php', 'namespace App\Modules\Website\Actions; use App\Modules\Website\Models\WebsitePost; class Fine { function f() { return WebsitePost::query()->get(); } }'),
+        // ReceiveMessage, the public forms' write (W11), is the one Action allowed, and only in SiteForms.
+        SourceFile::snippet('app/Modules/Website/Http/Public/SiteForms.php', 'namespace App\Modules\Website\Http\Public; use App\Modules\Website\Actions\ReceiveMessage; class SiteForms { function f(ReceiveMessage $receive) {} }'),
     ]))->toBe([
         'app/Modules/Website/Http/Public/Leaky.php:1 uses [App\Modules\Website\Actions\SwitchWebsiteOn]; a public page reads through PublicSite',
-        // ReceiveMessage, the public forms' write (W11), is the one Action allowed; any other is still refused.
         'app/Modules/Website/Http/Public/Leaky.php:1 uses [App\Modules\Website\Actions\MarkMessageHandled]; a public page reads through PublicSite',
+        // Any other public controller is refused ReceiveMessage too.
+        'app/Modules/Website/Http/Public/Leaky.php:1 uses [App\Modules\Website\Actions\ReceiveMessage]; a public page reads through PublicSite',
         'app/Modules/Website/Http/Public/Leaky.php:1 calls App\Modules\Website\Models\WebsitePost::query(); a public page reads through PublicSite',
         'app/Modules/Website/Http/Public/Leaky.php:1 calls App\Modules\Website\Models\WebsitePost::findOrFail(); a public page reads through PublicSite',
         'app/Modules/Website/Http/Public/Leaky.php:1 calls App\Modules\Website\Models\WebsitePost::whereSlug(); a public page reads through PublicSite',

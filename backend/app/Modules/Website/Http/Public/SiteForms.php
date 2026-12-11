@@ -22,7 +22,7 @@ use Illuminate\Http\Request;
 final readonly class SiteForms
 {
     /** The honeypot field (N24): hidden off-screen, a name no browser fills by itself. */
-    public const string HONEYPOT = 'nps_office_note';
+    public const string HONEYPOT = 'office_note';
 
     /** The session key the thank-you line is flashed under, holding the kind sent. */
     public const string SENT = 'website.form.sent';
@@ -57,7 +57,8 @@ final readonly class SiteForms
                 ->withInput(array_map(fn (string $value): string => mb_check_encoding($value, 'UTF-8') ? $value : '', array_intersect_key($input, array_flip(self::FIELDS))));
         }
 
-        $receive->handle($kind, $input, suspectedSpam: trim(self::field($request, self::HONEYPOT)) !== '');
+        // The framework has trimmed every field already (TrimStrings), so blanks alone are an empty honeypot.
+        $receive->handle($kind, $input, suspectedSpam: self::field($request, self::HONEYPOT) !== '');
 
         return redirect()->to($back)->with(self::SENT, $kind->value);
     }

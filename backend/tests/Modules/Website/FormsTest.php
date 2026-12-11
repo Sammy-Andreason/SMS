@@ -8,15 +8,19 @@ use App\Modules\Website\MessageKind;
 use App\Modules\Website\Models\WebsiteMessage;
 use App\Modules\Website\Models\WebsitePage;
 use App\Modules\Website\PageKey;
+use App\Platform\Http\FieldError;
 use App\Platform\Notifications\Mail\NoticeMail;
 use App\Platform\Notifications\Models\NotificationDelivery;
 use App\Platform\Tenancy\Models\School;
 use Illuminate\Contracts\Encryption\Encrypter;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
+use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Testing\TestResponse;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 use Tests\Support\ActsInSchool;
 use Tests\Support\Website;
 
@@ -209,19 +213,22 @@ it('keeps a foreign number typed without a country code as typed', function (): 
     expect(array_map(fn (WebsiteMessage $message): ?string => $message->phone, messagesOf($school)))->toBe(['9812345678', '1712345']);
 });
 
-it('stores a message as possible spam when nps_office_note is filled, emails nothing, and answers as success', function (string $mode): void {
+it('stores a message as possible spam when office_note is filled, emails nothing, and answers as success', function (string $mode): void {
     $school = formsSchool();
     Mail::fake();
 
     // The honeypot is in both forms: off-screen by an inline style, out of the tab order and of autofill.
     foreach (['/admissions', '/contact'] as $path) {
-        expect((string) http()->get(siteUrl($school, $mode, $path))->getContent())
+        $page = (string) http()->get(siteUrl($school, $mode, $path))->getContent();
+        expect($page)
             ->toContain('<div style="position:absolute;left:-10000px;top:auto;width:1px;height:1px;overflow:hidden;" aria-hidden="true">')
-            ->toContain('<input type="text" name="nps_office_note" value="" tabindex="-1" autocomplete="off">');
+            ->toContain('<input type="text" name="office_note" value="" tabindex="-1" autocomplete="off">');
+        // A name no school's initials are in, the same for every school.
+        expect($page)->not->toContain('nps_');
     }
 
     $ip = '198.51.100.201';
-    http()->followingRedirects()->withServerVariables(['REMOTE_ADDR' => $ip])->post(siteUrl($school, $mode, '/admissions/enquiry'), enquiryFields(['nps_office_note' => 'Buy now']))
+    http()->followingRedirects()->withServerVariables(['REMOTE_ADDR' => $ip])->post(siteUrl($school, $mode, '/admissions/enquiry'), enquiryFields(['office_note' => 'Buy now']))
         ->assertOk()->assertSee('Thank you. Your inquiry has been noted.');
 
     [$message] = messagesOf($school);
@@ -278,7 +285,8 @@ it('refuses a body over 16 KB and a message over 2,000 characters', function (st
         ->assertStatus(413)->assertSee(__('website.public.refused.too_large'));
     postForm($school, $mode, '/admissions/enquiry', enquiryFields(['message' => ['x' => str_repeat('y', LimitFormBody::MAX_BYTES)]]))->assertStatus(413);
     // The raw body is measured too (decoded), for what PHP leaves unparsed (a pair with no name, past max_input_vars).
-    http()->call('POST', siteUrl($school, $mode, '/contact'), [], [], [], ['CONTENT_TYPE' => 'application/x-www-form-urlencoded', 'REMOTE_ADDR' => '198.51.100.250'], 'name=x&='.str_repeat('z', LimitFormBody::MAX_BYTES))
+    // Fields are parsed as well, so a limit that read the raw body only when nothing was parsed would let this through.
+    http()->call('POST', siteUrl($school, $mode, '/contact'), ['name' => 'x'], [], [], ['CONTENT_TYPE' => 'application/x-www-form-urlencoded', 'REMOTE_ADDR' => '198.51.100.250'], 'name=x&='.str_repeat('z', LimitFormBody::MAX_BYTES))
         ->assertStatus(413);
 
     // 2,001 characters: refused on the message in words; 2,000 are kept, in Dzongkha too (about 6 KB of UTF-8).
@@ -393,4 +401,120 @@ it('stores the message in the host\'s school only, and the other school cannot r
         ->and(inSchool($riverside, fn (): bool => WebsiteMessage::query()->whereKey($message->id)->exists()))->toBeFalse();
     Mail::assertSent(NoticeMail::class, fn (NoticeMail $mail): bool => $mail->hasTo('office@hillview.test') && str_contains($mail->text, 'Only Hillview'));
     Mail::assertSent(NoticeMail::class, fn (NoticeMail $mail): bool => $mail->hasTo('office@riverside.test') && str_contains($mail->text, 'Only Riverside'));
+});
+
+it('takes a honeypot holding only white space as no honeypot: the message is not possible spam', function (): void {
+    $school = formsSchool();
+    Mail::fake();
+
+    // The framework trims every posted field first, so blanks in the hidden field are no sign of a robot.
+    postForm($school, 'host', '/contact', contactFields(['office_note' => " \t "]))->assertSessionHasNoErrors();
+
+    [$message] = messagesOf($school);
+    expect([$message->suspected_spam, $message->noticed])->toBe([false, true]);
+});
+
+it('refuses each field one character over its limit, in words', function (string $field): void {
+    $input = ['name' => 'Sonam Dema', 'reach' => 'sonam@example.test', 'child_name' => 'Karma Dema', 'grade' => 'Grade 1', 'message' => 'Hello'];
+    $max = ReceiveMessage::MAX[$field];
+
+    [$problems] = ReceiveMessage::check(MessageKind::Enquiry, [...$input, $field => str_repeat('7', $max + 1)]);
+    expect(array_keys($problems))->toBe([$field])
+        ->and($problems[$field]->message())->toBe("Keep this to {$max} characters or fewer.");
+
+    // At the limit, no refusal for its length.
+    [$problems] = ReceiveMessage::check(MessageKind::Enquiry, [...$input, $field => str_repeat('7', $max)]);
+    expect(isset($problems[$field]) ? $problems[$field]->message() : null)->not->toBe("Keep this to {$max} characters or fewer.");
+})->with(['name', 'reach', 'child_name', 'grade', 'message']);
+
+it('refuses an email address it cannot read, as it refuses a number', function (): void {
+    foreach (['a@', '@example.test', 'two@@example.test'] as $reach) {
+        [$problems, $clean] = ReceiveMessage::check(MessageKind::Contact, ['name' => 'Tashi', 'reach' => $reach, 'child_name' => null, 'grade' => null, 'message' => 'Hello']);
+        expect(array_keys($problems))->toBe(['reach'])
+            ->and($problems['reach']->message())->toBe(__('website.form.reach_invalid'))
+            ->and([$clean['email'], $clean['phone']])->toBe([null, null]);
+    }
+});
+
+it('throws the first refused field when called directly, and keeps nothing', function (): void {
+    $school = formsSchool();
+
+    $thrown = inSchool($school, function (): ?FieldError {
+        try {
+            app(ReceiveMessage::class)->handle(MessageKind::Enquiry, ['name' => 'Sonam', 'reach' => 'not a number', 'child_name' => '', 'grade' => 'Grade 1', 'message' => 'Hello']);
+        } catch (FieldError $error) {
+            return $error;
+        }
+
+        return null;
+    });
+
+    // The reach and the child's name are both refused; the first in the form's order is thrown.
+    expect($thrown?->field)->toBe('child_name')
+        ->and(messagesOf($school))->toBe([]);
+});
+
+it('counts the 30 notices an hour per school: another school is still emailed', function (): void {
+    $full = formsSchool('hillview.test', 'office@hillview.test');
+    $other = formsSchool('riverside.test', 'office@riverside.test');
+    Mail::fake();
+
+    inSchool($full, fn () => WebsiteMessage::factory()->count(ReceiveMessage::NOTICES_PER_HOUR)->create());
+
+    postForm($full, 'host', '/contact', contactFields(['name' => 'Over the cap']))->assertSessionHasNoErrors();
+    postForm($other, 'host', '/contact', contactFields(['name' => 'Other school']))->assertSessionHasNoErrors();
+
+    expect(messagesOf($full)[ReceiveMessage::NOTICES_PER_HOUR]->noticed)->toBeFalse()
+        ->and(messagesOf($other)[0]->noticed)->toBeTrue();
+    Mail::assertSent(NoticeMail::class, 1);
+    Mail::assertSent(NoticeMail::class, fn (NoticeMail $mail): bool => $mail->hasTo('office@riverside.test'));
+});
+
+/**
+ * Runs LimitFormBody on a request made of $fields, $query, $files and $raw body: the status it answers, 200 when it
+ * lets the request through.
+ *
+ * @param  array<string, mixed>  $fields
+ * @param  array<string, mixed>  $files
+ */
+function limitStatus(array $fields = [], string $query = '', array $files = [], ?string $raw = null): int
+{
+    $request = Request::create('/contact'.($query === '' ? '' : '?'.$query), 'POST', $fields, [], $files, [], $raw);
+
+    try {
+        return (new LimitFormBody)->handle($request, fn (): Response => new Response('passed'))->getStatusCode();
+    } catch (HttpException $refused) {
+        return $refused->getStatusCode();
+    }
+}
+
+it('lets a body of exactly 16 KB through and refuses one byte more, whichever part carries the byte', function (): void {
+    $max = LimitFormBody::MAX_BYTES;
+
+    // A field: its name and its value count (one byte of name, the rest value).
+    expect(limitStatus(['a' => str_repeat('x', $max - 1)]))->toBe(200)
+        ->and(limitStatus(['a' => str_repeat('x', $max)]))->toBe(413)
+        // A nested field: every key on the way counts.
+        ->and(limitStatus(['a' => ['b' => str_repeat('x', $max - 2)]]))->toBe(200)
+        ->and(limitStatus(['a' => ['bb' => str_repeat('x', $max - 2)]]))->toBe(413)
+        // The query string counts with the fields.
+        ->and(limitStatus(['a' => str_repeat('x', $max - 2)], 'q='))->toBe(200)
+        ->and(limitStatus(['a' => str_repeat('x', $max - 2)], 'q=y'))->toBe(413)
+        // An uploaded file counts by its size, however deep in the files.
+        ->and(limitStatus([], '', ['photos' => [UploadedFile::fake()->createWithContent('a.txt', str_repeat('x', $max))]]))->toBe(200)
+        ->and(limitStatus([], '', ['photos' => [UploadedFile::fake()->createWithContent('a.txt', str_repeat('x', $max + 1))]]))->toBe(413)
+        ->and(limitStatus(['a' => ''], '', ['photo' => UploadedFile::fake()->createWithContent('a.txt', str_repeat('x', $max))]))->toBe(413)
+        // The raw body, percent-decoded: three encoded bytes of Dzongkha count as one letter's three bytes.
+        ->and(limitStatus([], '', [], str_repeat('z', $max)))->toBe(200)
+        ->and(limitStatus([], '', [], str_repeat('z', $max + 1)))->toBe(413)
+        ->and(limitStatus([], '', [], str_repeat('%E0%BD%80', intdiv($max, 3)).'z'))->toBe(200)
+        ->and(limitStatus([], '', [], str_repeat('%E0%BD%80', intdiv($max, 3)).'zz'))->toBe(413);
+});
+
+it('renders the refusal page for a body over PHP\'s post_max_size, which the framework refuses before the route', function (): void {
+    $school = formsSchool();
+
+    http()->call('POST', siteUrl($school, 'host', '/contact'), [], [], [], ['CONTENT_LENGTH' => (string) (1024 ** 4), 'REMOTE_ADDR' => '198.51.100.251'])
+        ->assertStatus(413)->assertSee(__('website.public.refused.too_large'));
+    expect(messagesOf($school))->toBe([]);
 });
