@@ -6,6 +6,7 @@ namespace App\Platform\Notifications;
 
 use App\Platform\Money\Money;
 use App\Platform\Notifications\Channels\SmsChannel;
+use App\Platform\Notifications\Jobs\SendEmailDelivery;
 use App\Platform\Notifications\Jobs\SendSmsDelivery;
 use App\Platform\Notifications\Models\NotificationDelivery;
 use App\Platform\Tenancy\CurrentSchool;
@@ -17,8 +18,8 @@ use LogicException;
  * The one way a school sends a notification (ARCHITECTURE 8.3). Modules never reach a channel, or the SmsSender,
  * themselves. Login codes are not notifications: Identity sends them, metered to the platform, never to a school.
  *
- * Stage 1 builds the SMS channel only. Email (and push, with the app) join later; a type whose channels hold none
- * that is built is refused.
+ * Two channels are built: SMS (send(), metered and capped) and email (email(), neither). Push joins with the app.
+ * Each method refuses a type whose manifest does not name its channel.
  */
 final readonly class Notifier
 {
@@ -58,7 +59,7 @@ final readonly class Notifier
         $notification = NotificationType::named($type);
 
         if (! $notification->uses(Channel::Sms)) {
-            throw new LogicException("The notification type [{$type}] names no channel that is built yet (SMS only, for now).");
+            throw new LogicException("The notification type [{$type}] does not name the SMS channel.");
         }
 
         if ($to->phone === null) {
@@ -109,5 +110,54 @@ final readonly class Notifier
         }
 
         return $delivery;
+    }
+
+    /**
+     * Emails $text to $to as the registered $type, in the current school, under $subject: a fixed line the caller
+     * writes, never text a visitor typed (NoticeMail sets no other header from the caller). Within the caller's
+     * transaction, if any: the delivery (cost 0, one segment) is written in it and the email queued only once it
+     * commits, so a rolled-back caller sends nothing. Email is not metered and never capped.
+     */
+    public function email(string $type, Recipient $to, string $subject, string $text): NotificationDelivery
+    {
+        $this->current->require();
+        $notification = NotificationType::named($type);
+
+        if (! $notification->uses(Channel::Email)) {
+            throw new LogicException("The notification type [{$type}] does not name the email channel.");
+        }
+
+        if ($to->email === null) {
+            throw new LogicException("The [{$to->kind}] recipient has no email; the sending module checks first.");
+        }
+
+        if (trim($subject) === '' || preg_match('/[\r\n]/', $subject) === 1) {
+            throw new LogicException('An email notice needs a subject of one line.');
+        }
+
+        if (trim($text) === '') {
+            throw new LogicException('A notification needs a text.');
+        }
+
+        $at = $this->clock->now();
+
+        return DB::transaction(function () use ($type, $to, $subject, $text, $at): NotificationDelivery {
+            $delivery = NotificationDelivery::query()->create([
+                'type' => $type,
+                'channel' => Channel::Email,
+                'recipient_kind' => $to->kind,
+                'recipient_id' => $to->id,
+                'to_value' => $to->email,
+                'status' => DeliveryStatus::Queued,
+                'segments' => 1,
+                'cost_amount' => Money::zero(),
+                'created_at' => $at,
+                'updated_at' => $at,
+            ]);
+
+            SendEmailDelivery::dispatch($delivery->id, $subject, $text);
+
+            return $delivery;
+        });
     }
 }

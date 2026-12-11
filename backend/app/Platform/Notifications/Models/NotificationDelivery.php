@@ -20,8 +20,8 @@ use Illuminate\Support\Carbon;
 
 /**
  * One message the Notifier sent or skipped (table `notification_deliveries`): a log row, which nothing points at by
- * foreign key. Written by the Notifier, moved to sent or failed by SendSmsDelivery, and otherwise frozen. It holds
- * whom it went to but not the text.
+ * foreign key. Written by the Notifier, moved to sent or failed by SendSmsDelivery or SendEmailDelivery, and
+ * otherwise frozen. It holds whom it went to but not the text.
  *
  * @property string $id
  * @property string $school_id

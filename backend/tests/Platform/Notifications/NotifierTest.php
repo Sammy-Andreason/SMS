@@ -205,7 +205,7 @@ it('refuses a type with no channel it can use, and a recipient with no phone', f
     [$a] = twoSchools();
     withCap($a, 100);
 
-    // There is no email channel yet (Stage 2); a type that only emails cannot be sent.
+    // send() is the SMS channel; a type that only emails goes through Notifier::email() (EmailNoticeTest).
     expect(fn () => notify($a, type: 'notice.letter'))->toThrow(LogicException::class);
     expect(fn () => notify($a, to: guardianRecipient(null)))->toThrow(LogicException::class);
     expect(inSchool($a, fn (): int => NotificationDelivery::query()->count()))->toBe(0);
