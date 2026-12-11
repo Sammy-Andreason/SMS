@@ -200,12 +200,14 @@ final readonly class PageContent
     {
         foreach ($input as $key => $value) {
             $path = $prefix === '' ? (string) $key : $prefix.'.'.$key;
-            if (isset($schema[$path])) {
+            // A dot inside one key would name a box path that is never read from it (`['hero.headline' => ...]`).
+            $dotted = str_contains((string) $key, '.');
+            if (isset($schema[$path]) && ! $dotted) {
                 continue;
             }
 
             $holdsBoxes = array_any(array_keys($schema), fn (string $box): bool => str_starts_with($box, $path.'.'));
-            if (! $holdsBoxes || ! is_array($value)) {
+            if ($dotted || ! $holdsBoxes || ! is_array($value)) {
                 throw new FieldError($path, 'website.pages.unknown_box');
             }
             self::refuseUnknown($value, $schema, $path);

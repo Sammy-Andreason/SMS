@@ -188,13 +188,23 @@ final readonly class Box
             throw new FieldError($path, 'website.pages.text_invalid');
         }
 
-        $value = str_replace(["\r\n", "\r"], "\n", $value);
+        $value = self::withoutControls(str_replace(["\r\n", "\r"], "\n", $value));
         $value = trim($multiline ? $value : (string) preg_replace('/\v+/u', ' ', $value));
         if (mb_strlen($value) > $this->max) {
             throw new FieldError($path, 'website.pages.too_long', ['max' => (string) $this->max]);
         }
 
         return $value;
+    }
+
+    /**
+     * $value (valid UTF-8) without the control characters a keyboard never types: the tab and the line breaks stay
+     * (and the vertical tab and form feed, which a line box makes a space). Postgres refuses a NUL in jsonb text, so
+     * a crafted update would otherwise be a server error, not a refusal.
+     */
+    private static function withoutControls(string $value): string
+    {
+        return (string) preg_replace('/[\x00-\x08\x0E-\x1F\x7F]/', '', $value);
     }
 
     /** @return array{source: string, html: string} */
@@ -211,8 +221,11 @@ final readonly class Box
         if (! is_string($value)) {
             throw new FieldError($path, 'website.pages.text_invalid');
         }
-        if (mb_check_encoding($value, 'UTF-8') && mb_strlen($value) > $this->max) {
-            throw new FieldError($path, 'website.pages.too_long', ['max' => (string) $this->max]);
+        if (mb_check_encoding($value, 'UTF-8')) {
+            $value = self::withoutControls($value);
+            if (mb_strlen($value) > $this->max) {
+                throw new FieldError($path, 'website.pages.too_long', ['max' => (string) $this->max]);
+            }
         }
 
         try {

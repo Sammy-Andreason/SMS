@@ -310,3 +310,31 @@ it('gives every box of every page a label, and every page its search title and d
 
     expect(array_values(array_unique($missing)))->toBe([]);
 });
+
+it('refuses a box name with a dot in it, rather than drop what it carries', function (): void {
+    pageEditor();
+
+    // `hero.headline` as one key would read as the box at that path but is never stored there.
+    foreach ([
+        'hero.headline' => ['hero.headline' => 'Welcome'],
+        'hero.primary.label' => ['hero' => ['primary.label' => 'Visit']],
+        // A dotted key that holds boxes is refused too, not walked into.
+        'hero.primary' => ['hero.primary' => ['label' => 'Visit']],
+    ] as $path => $input) {
+        $refused = pageRefusal(fn () => PageContent::validated(PageKey::Home, $input));
+        expect([$refused->field, $refused->messageKey])->toBe([$path, 'website.pages.unknown_box'], $path);
+    }
+});
+
+it('drops a NUL and other control characters from typed words, so they save without a server error', function (): void {
+    pageEditor();
+
+    $page = app(SavePageDraft::class)->handle(WebsitePage::factory()->create(['key' => PageKey::About]), [
+        'story' => ['heading' => "Our\x00 story\x07", 'text' => "First\x00 line.\tTabbed.\n\nSecond\x1B line."],
+    ]);
+
+    $draft = $page->refresh()->draft;
+    expect(data_get($draft, 'story.heading'))->toBe('Our story')
+        ->and(data_get($draft, 'story.text.source'))->toBe("First line.\tTabbed.\n\nSecond line.")
+        ->and(data_get($draft, 'story.text.html'))->toBe("<p>First line.\tTabbed.</p>\n<p>Second line.</p>");
+});
