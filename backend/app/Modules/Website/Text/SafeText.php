@@ -29,8 +29,8 @@ final readonly class SafeText
     public const int MAX_SOURCE = 20000;
 
     /**
-     * The longest HTML, in bytes (N31): ten bytes for each source character. The sanitizer cuts its input at a
-     * default of 20,000 bytes without saying so; it is told this instead, and fromSource refuses longer HTML.
+     * The longest HTML, in bytes (N31). The sanitizer cuts its input at a default of 20,000 bytes without saying so;
+     * it is told this instead. fromSource refuses longer HTML, and clean() renders nothing of longer stored HTML.
      */
     public const int MAX_HTML_BYTES = 200_000;
 
@@ -83,11 +83,12 @@ final readonly class SafeText
     /**
      * Stored HTML made safe: only p, strong, em, ul, li, br and links (http, https, mailto or root-relative, each
      * with rel="noopener nofollow"); other elements keep their words, or are dropped with them (script, style, ...).
-     * HTML nested deeper than MAX_STORED_DEPTH gives nothing.
+     * HTML over MAX_HTML_BYTES, or nested deeper than MAX_STORED_DEPTH, gives nothing: only HTML written straight
+     * into the database can be either, and the first is checked before any parsing, which is the cost.
      */
     public static function clean(string $html): string
     {
-        if (self::nestsTooDeep($html)) {
+        if (strlen($html) > self::MAX_HTML_BYTES || self::nestsTooDeep($html)) {
             return '';
         }
 

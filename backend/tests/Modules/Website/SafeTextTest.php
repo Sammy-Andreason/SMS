@@ -528,6 +528,19 @@ it('renders nothing of stored HTML nested 10,000 levels deep, in a separate proc
     'closing tags in comments' => str_repeat('<div><!--</div>-->', 8000).'x',
 ]);
 
+it('renders stored HTML of exactly 200,000 bytes and nothing of one byte more, rather than a cut part of it', function (): void {
+    // Written straight into the database: the editor never stores more (fromSource refuses it). The sanitizer would
+    // cut the HTML at the limit without saying so; the page shows nothing instead, and parses nothing of it.
+    $html = fn (int $bytes): string => '<p>'.str_repeat('a', $bytes - 7).'</p>';
+    expect(strlen($html(SafeText::MAX_HTML_BYTES)))->toBe(SafeText::MAX_HTML_BYTES)
+        ->and(SafeText::clean($html(SafeText::MAX_HTML_BYTES)))->toBe($html(SafeText::MAX_HTML_BYTES))
+        ->and(SafeText::clean($html(SafeText::MAX_HTML_BYTES + 1)))->toBe('')
+        ->and(SafeText::forPage($html(SafeText::MAX_HTML_BYTES + 1), '/site/x'))->toBe('')
+        // Bytes, not characters: 66,667 Dzongkha letters are 200,001 bytes.
+        ->and(SafeText::clean(str_repeat('ཀ', 66667)))->toBe('')
+        ->and(SafeText::clean(str_repeat('ཀ', 66666)))->toBe(str_repeat('ཀ', 66666));
+});
+
 it('keeps stored HTML nested 256 levels deep and renders nothing of one level more', function (): void {
     expect(SafeText::MAX_STORED_DEPTH)->toBe(256)
         ->and(SafeText::clean(str_repeat('<div>', 256).'Kept'))->toBe('Kept')
