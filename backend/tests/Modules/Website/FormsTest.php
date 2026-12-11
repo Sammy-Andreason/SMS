@@ -202,10 +202,11 @@ it('keeps a foreign number typed without a country code as typed', function (): 
     $school = formsSchool();
 
     postForm($school, 'slug', '/contact', contactFields(['reach' => '98123 45678']))->assertSessionHasNoErrors();
-    // A Bhutan mobile missing a digit is refused in words, not kept as a foreign number.
-    postForm($school, 'slug', '/contact', contactFields(['reach' => '1712345']))->assertSessionHasErrors(['reach' => __('website.form.reach_invalid')]);
+    // Seven digits are kept too (N23: no enquiry is turned away); letters are refused in words.
+    postForm($school, 'slug', '/contact', contactFields(['reach' => '1712345']))->assertSessionHasNoErrors();
+    postForm($school, 'slug', '/contact', contactFields(['reach' => 'ring me']))->assertSessionHasErrors(['reach' => __('website.form.reach_invalid')]);
 
-    expect(array_map(fn (WebsiteMessage $message): ?string => $message->phone, messagesOf($school)))->toBe(['9812345678']);
+    expect(array_map(fn (WebsiteMessage $message): ?string => $message->phone, messagesOf($school)))->toBe(['9812345678', '1712345']);
 });
 
 it('stores a message as possible spam when nps_office_note is filled, emails nothing, and answers as success', function (string $mode): void {
@@ -276,6 +277,9 @@ it('refuses a body over 16 KB and a message over 2,000 characters', function (st
     postForm($school, $mode, '/contact', contactFields(['padding' => str_repeat('x', LimitFormBody::MAX_BYTES)]))
         ->assertStatus(413)->assertSee(__('website.public.refused.too_large'));
     postForm($school, $mode, '/admissions/enquiry', enquiryFields(['message' => ['x' => str_repeat('y', LimitFormBody::MAX_BYTES)]]))->assertStatus(413);
+    // The raw body is measured too (decoded), for what PHP leaves unparsed (a pair with no name, past max_input_vars).
+    http()->call('POST', siteUrl($school, $mode, '/contact'), [], [], [], ['CONTENT_TYPE' => 'application/x-www-form-urlencoded', 'REMOTE_ADDR' => '198.51.100.250'], 'name=x&='.str_repeat('z', LimitFormBody::MAX_BYTES))
+        ->assertStatus(413);
 
     // 2,001 characters: refused on the message in words; 2,000 are kept, in Dzongkha too (about 6 KB of UTF-8).
     postForm($school, $mode, '/contact', contactFields(['message' => str_repeat('a', 2001)]))->assertRedirect()

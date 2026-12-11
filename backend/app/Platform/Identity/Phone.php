@@ -58,11 +58,9 @@ final class Phone
     /**
      * A number typed on a public form, never throws:
      *  - a Bhutan mobile or landline, as normalizeWithLandline() stores it (`+975...`);
-     *  - else a number written with `+` or `00` and 7 to 15 digits, stored with `+` (`+442079460958`); one that starts
-     *    with 975 is a mistyped Bhutan number and is refused;
-     *  - else 9 to 15 digits typed without a country code (a number from abroad: `9812345678`), kept as typed, digits
-     *    only and no `+`. Seven or eight digits are what a Bhutan number has, so a 7 or 8 digit number that is not one
-     *    (a mobile missing a digit) is refused rather than kept as foreign;
+     *  - else a number written with `+` or `00` and 7 to 15 digits, stored with `+` (`+442079460958`);
+     *  - else 7 to 15 digits typed without a country code (a number from abroad: `9812345678`), kept as typed, digits
+     *    only and no `+` (N23: staff may have to guess its country, but no enquiry is turned away);
      *  - anything else null. Spaces, dots, dashes and brackets are ignored.
      */
     public static function normalizeAny(string|int|float|null $raw): ?string
@@ -98,12 +96,10 @@ final class Phone
         };
 
         if ($international !== null) {
-            return preg_match('/^[1-9][0-9]{6,14}$/', $international) === 1 && ! str_starts_with($international, '975')
-                ? '+'.$international
-                : null;
+            return preg_match('/^[1-9][0-9]{6,14}$/', $international) === 1 ? '+'.$international : null;
         }
 
-        return preg_match('/^[0-9]{9,15}$/', $digits) === 1 ? $digits : null;
+        return preg_match('/^[0-9]{7,15}$/', $digits) === 1 ? $digits : null;
     }
 
     /** The number without separators, country code or a spreadsheet's ".0": its national digits, or null. */

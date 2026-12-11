@@ -7,8 +7,7 @@ use App\Platform\Identity\Phone;
 /*
  * Phone::normalizeAny (website plan W11, N11, N23): the number a visitor of a school's website types on a form. A Bhutan
  * mobile or landline is stored as normalizeWithLandline stores it; a number from abroad written with + or 00 is stored
- * with +; 9 to 15 digits typed without a country code (a number from abroad: Bhutan numbers have 7 or 8) are kept as
- * typed. Everything stored matches STORED_ANY_PATTERN, the database CHECK.
+ * with +; 7 to 15 digits typed without a country code are kept as typed (N23: no enquiry is turned away). Everything stored matches STORED_ANY_PATTERN, the database CHECK.
  */
 
 it('normalises Bhutan mobiles and landlines, +44 and 0044 numbers, keeps 9812345678 as typed, and refuses letters and too few digits', function (): void {
@@ -24,11 +23,17 @@ it('normalises Bhutan mobiles and landlines, +44 and 0044 numbers, keeps 9812345
         '0044 (20) 7946-0958' => '+442079460958',
         '+91 98123 45678' => '+919812345678',
         '+1.212.555.0100' => '+12125550100',
-        // Typed without a country code: 9 to 15 digits, kept as typed (digits only, no +).
+        // Typed without a country code: 7 to 15 digits, kept as typed (digits only, no +), a short or mistyped Bhutan
+        // number too (N23: no enquiry is turned away; staff may have to guess its country).
         '9812345678' => '9812345678',
         '98123 45678' => '9812345678',
         '07946 095812' => '07946095812',
         '123456789012345' => '123456789012345',
+        '1712345' => '1712345',
+        '77 12345' => '7712345',
+        '99123456' => '99123456',
+        // With a country code, 7 to 15 digits, a +975 number that is neither a mobile nor a landline included.
+        '+975 1712345' => '+9751712345',
     ];
 
     foreach ($stored as $typed => $expected) {
@@ -45,8 +50,7 @@ it('normalises Bhutan mobiles and landlines, +44 and 0044 numbers, keeps 9812345
         null, '', '   ', 'abc', '17123456x', 'call me', '98123 4567 ext 2',
         // Too few digits, with or without a country code, and too many.
         '12345', '+44 1234', '0044 1234', '1234567890123456', '+1234567890123456',
-        // A Bhutan number that is neither a mobile nor a landline: a mistyped one is refused, not kept as foreign.
-        '+975 1712345', '0097512', '7712345', '1712345', '99123456',
+        '0097512', '123456',
         // A + anywhere but first, two of them, or a + then 00.
         '44+2079460958', '++442079460958', '+0044 2079460958',
         // A negative or fractional number.
