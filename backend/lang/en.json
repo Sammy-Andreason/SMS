@@ -3740,6 +3740,7 @@
     "website.start.load_intro": "The website holds nothing yet. Load the starting content to begin from the school's demo site: every page, its news, events, gallery and Our People, ready for you to edit.",
     "website.start.empty_intro": "The website holds nothing yet. Fill in its pages, news, events, gallery and Our People from the Website menu.",
     "website.start.not_offered": "This school's website starts empty, for you to fill in. There is no starting content to load.",
+    "website.start.website_off": "The website is off, so the starting content was not loaded. Switch the website on first.",
     "website.start.loaded": "The starting content is loaded.",
     "website.start.has_content": "The website already holds content, so the starting content was not loaded.",
     "website.photos.required": "Choose at least one photo.",

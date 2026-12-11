@@ -14,6 +14,7 @@ use App\Modules\Website\WebsitePermission;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Database\Transactions;
 use App\Platform\Http\FieldError;
+use App\Platform\Settings\SchoolModules;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
 use Illuminate\Http\UploadedFile;
@@ -24,7 +25,9 @@ use Illuminate\Http\UploadedFile;
  * is switched on, and from the start page while the website holds nothing (`Queries\WebsiteContent::isEmpty`);
  * refused otherwise (`form|website.start.has_content`). Only for the school the content belongs to (`isFor`, config
  * `sites.starting_content_school`, WR100): any other school is refused (`form|website.start.not_offered`), since the
- * content carries that school's name, contact email and people.
+ * content carries that school's name, contact email and people. Refused while the website is off
+ * (`form|website.start.website_off`, WR101), so a load sent by hand never writes public photo copies for a switched-off
+ * module; inside SwitchWebsiteOn it is on by then.
  *
  * Every row goes through the module's own Actions (so each photo through FileStore::putImage and PublicPhotos, its
  * public copies written by the queued job after commit), all in one transaction: a refusal anywhere loads nothing.
@@ -39,6 +42,7 @@ final readonly class LoadStartingContent
 {
     public function __construct(
         private CurrentSchool $current,
+        private SchoolModules $modules,
         private WebsiteContent $content,
         private EnsurePages $ensurePages,
         private SavePageDraft $savePageDraft,
@@ -69,6 +73,9 @@ final readonly class LoadStartingContent
     {
         $school = $this->current->require();
         AccessContext::require(WebsitePermission::MANAGE);
+        if (! $this->modules->isOn('website')) {
+            throw new FieldError('form', 'website.start.website_off');
+        }
         if (! self::isFor($school)) {
             throw new FieldError('form', 'website.start.not_offered');
         }

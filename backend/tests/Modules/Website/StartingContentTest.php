@@ -487,3 +487,27 @@ it('offers and loads the starting content to no school while none is named', fun
         ->toThrow(fn (FieldError $e) => expect([$e->field, $e->messageKey])->toBe(['form', 'website.start.not_offered']));
     Queue::assertNothingPushed();
 });
+
+it('refuses to load the starting content while the website is off, never switched or switched off', function (): void {
+    $school = startingSchool(on: false);
+    Queue::fake();
+
+    // Never switched: a load sent by hand from the start page is refused in words and loads nothing.
+    Livewire::test(Start::class)->call('load')->assertHasErrors(['formError' => __('website.start.website_off')]);
+    expect(fn () => app(LoadStartingContent::class)->handle())
+        ->toThrow(fn (FieldError $e) => expect([$e->field, $e->messageKey])->toBe(['form', 'website.start.website_off']));
+
+    // Switched on from Settings (empty) and off again by the school admin: still refused.
+    ActsInSchool::none();
+    ActsInSchool::setupAdmin($school);
+    app(SwitchModule::class)->handle('website', true);
+    app(SwitchModule::class)->handle('website', false);
+    ActsInSchool::signedIn($school, ActsInSchool::userWithRole($school, Role::Principal));
+    expect(fn () => app(LoadStartingContent::class)->handle())
+        ->toThrow(fn (FieldError $e) => expect([$e->field, $e->messageKey])->toBe(['form', 'website.start.website_off']));
+
+    expect(app(WebsiteContent::class)->isEmpty())->toBeTrue()
+        ->and(WebsitePost::query()->count())->toBe(0)
+        ->and(WebsitePhoto::query()->count())->toBe(0);
+    Queue::assertNothingPushed();
+});
