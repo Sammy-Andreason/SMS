@@ -418,3 +418,17 @@ it('locks the event before reading its photos to delete (review M2)', function (
         ->and($lock)->toBeLessThan($photos)
         ->and(WebsiteEvent::query()->whereKey($event->id)->exists())->toBeFalse();
 });
+
+it('refuses an event longer than 366 days, which the calendar would walk day by day (review M5)', function (): void {
+    eventEditor();
+
+    foreach (['2028-03-10', '9999-12-31'] as $endsOn) {
+        $refused = eventRefusal(fn () => app(SaveEvent::class)->handle(null, eventInput(['ends_on' => $endsOn])));
+        expect([$refused->field, $refused->messageKey])->toBe(['ends_on', 'website.events.too_long'])
+            ->and($refused->message())->not->toBe('website.events.too_long');
+    }
+    expect(SaveEvent::MAX_DAYS)->toBe(366)
+        ->and(WebsiteEvent::query()->count())->toBe(0)
+        // 2027-03-10 to 2028-03-09: 366 days, 2028 being a leap year.
+        ->and(app(SaveEvent::class)->handle(null, eventInput(['ends_on' => '2028-03-09']))->ends_on?->toDateString())->toBe('2028-03-09');
+});

@@ -15,12 +15,13 @@ use App\Platform\Database\Violation;
 use App\Platform\Http\FieldError;
 use App\Platform\Http\FieldInput;
 use App\Platform\Tenancy\CurrentSchool;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\QueryException;
 
 /**
  * Writes a website event (website plan W7): a new one as a draft, or $event as it is now. Title 1 to MAX_TITLE
  * characters; the first day; the last day (blank, or the first day itself: a one-day event, stored as none; never
- * before the first); the time as HH:MM (blank: all day); a place or short line up to MAX_PLACE ("By appointment");
+ * before the first, and at most MAX_DAYS in all); the time as HH:MM (blank: all day); a place or short line up to MAX_PLACE ("By appointment");
  * the type; a short note up to MAX_NOTE. Saving a published event keeps it published: the change is live at once.
  *
  * The slug as a post's (SavePost): from the title, or `event-` and the id's first 8 characters for a title that gives
@@ -35,6 +36,9 @@ final readonly class SaveEvent
     public const int MAX_PLACE = 150;
 
     public const int MAX_NOTE = 300;
+
+    /** The longest event, in days, first and last included: the public calendar walks an event day by day. */
+    public const int MAX_DAYS = 366;
 
     /** A time typed as HH:MM, 00:00 to 23:59. */
     private const string TIME = '/^(?:[01]\d|2[0-3]):[0-5]\d$/';
@@ -57,6 +61,9 @@ final readonly class SaveEvent
         $endsOn = FieldInput::date($input['ends_on'], new FieldError('ends_on', 'website.events.ends_on_invalid'));
         if ($endsOn !== null && $endsOn < $startsOn) {
             throw new FieldError('ends_on', 'website.events.ends_before_start');
+        }
+        if ($endsOn !== null && CarbonImmutable::parse($startsOn)->addDays(self::MAX_DAYS - 1)->toDateString() < $endsOn) {
+            throw new FieldError('ends_on', 'website.events.too_long');
         }
         $startsAt = FieldInput::text($input['starts_at'], new FieldError('starts_at', 'website.events.starts_at_invalid'), 5);
         if ($startsAt !== null && preg_match(self::TIME, $startsAt) !== 1) {

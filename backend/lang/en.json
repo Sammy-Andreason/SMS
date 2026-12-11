@@ -3867,6 +3867,7 @@
     "website.events.starts_on_invalid": "Enter the event's first day.",
     "website.events.ends_on_invalid": "Enter the last day as a date, or leave it blank.",
     "website.events.ends_before_start": "The last day cannot be before the first day.",
+    "website.events.too_long": "An event can last at most 366 days. Check the last day.",
     "website.events.starts_at_invalid": "Enter the time as hours and minutes, such as 09:30, or leave it blank for all day.",
     "website.events.place_too_long": "Keep the place to 150 characters or fewer.",
     "website.events.type_invalid": "Choose School event, Parents, Academic or Holiday.",
