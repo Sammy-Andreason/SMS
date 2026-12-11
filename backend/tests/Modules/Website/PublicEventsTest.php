@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Modules\Website\Actions\PublishEvent;
 use App\Modules\Website\Actions\SaveEventWriteUp;
 use App\Modules\Website\Actions\SetCoverPhoto;
+use App\Modules\Website\Actions\UnpublishEvent;
 use App\Modules\Website\Actions\UploadPhotos;
 use App\Modules\Website\Models\WebsiteEvent;
 use App\Modules\Website\Models\WebsitePhoto;
@@ -171,6 +172,19 @@ it('never shows a draft event or its photos', function (string $mode): void {
         app(PublicSite::class)->upcomingEvents()->pluck('title')->all(),
         app(PublicSite::class)->pastEvents()->all(),
     ]))->toBe([null, ['Hillview fair'], []]);
+
+    // Published, then unpublished: its page answers 404 again, it leaves the list, and its photos leave the disk.
+    $was = draftEvent($a, ['title' => 'Was public', 'slug' => 'was-public', 'starts_on' => '2027-03-05']);
+    $wasPhotos = photosOfEvent($a, $was, 2);
+    http()->get(siteUrl($a, $mode, '/events/was-public'))->assertOk()->assertSee('Was public');
+    expect(pastTitles((string) http()->get(siteUrl($a, $mode, '/events'))->getContent()))->toBe(['Was public']);
+    Website::publicDisk()->assertExists(Website::copies($wasPhotos[0]));
+    ActsInSchool::signedIn($a, ActsInSchool::userWithRole($a, Role::Principal));
+    app(UnpublishEvent::class)->handle($was);
+    ActsInSchool::none();
+    http()->get(siteUrl($a, $mode, '/events/was-public'))->assertNotFound()->assertDontSee('Was public');
+    expect((string) http()->get(siteUrl($a, $mode, '/events'))->getContent())->not->toContain('Was public')
+        ->and(Website::publicDisk()->allFiles())->toBe([]);
 
     // A draft shows only in the staff preview, to website.manage, with its photos through private links.
     http()->actingAs(ActsInSchool::userWithRole($a, Role::Principal));

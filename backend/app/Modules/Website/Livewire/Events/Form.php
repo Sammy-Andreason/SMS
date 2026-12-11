@@ -73,6 +73,9 @@ class Form extends Component
     /** @var array<string, array{alt: string, caption: string}> each photo's description and caption, by its id */
     public array $photoText = [];
 
+    /** Where a refusal about one photo (`photo|...`, `photos|...` from a reorder) shows, above the photo list. */
+    public string $photoError = '';
+
     /** The photo whose delete is being confirmed. */
     #[Locked]
     public ?string $deletingPhotoId = null;
@@ -184,7 +187,7 @@ class Form extends Component
         }
         [$ids[$at], $ids[$to]] = [$ids[$to], $ids[$at]];
 
-        $this->attempt(fn () => app(ReorderPhotos::class)->handle(array_values($ids)));
+        $this->attempt(fn () => app(ReorderPhotos::class)->handle(array_values($ids)), fields: ['photos' => 'photoError']);
     }
 
     public function setCover(string $photoId = ''): void
@@ -192,7 +195,7 @@ class Form extends Component
         $this->requirePermission(WebsitePermission::MANAGE);
         $photo = $this->photo($photoId);
 
-        if ($this->attempt(fn () => app(SetCoverPhoto::class)->handle($photo))) {
+        if ($this->attempt(fn () => app(SetCoverPhoto::class)->handle($photo), fields: ['photo' => 'photoError'])) {
             $this->showSaved(__('website.events.cover_set'));
         }
     }
@@ -216,7 +219,7 @@ class Form extends Component
         $photo = $this->photo($this->deletingPhotoId ?? '');
         $this->deletingPhotoId = null;
 
-        if ($this->attempt(fn () => app(DeletePhoto::class)->handle($photo))) {
+        if ($this->attempt(fn () => app(DeletePhoto::class)->handle($photo), fields: ['photo' => 'photoError'])) {
             unset($this->photoText[$photo->id]);
             $this->showSaved(__('website.events.photo_deleted'));
         }

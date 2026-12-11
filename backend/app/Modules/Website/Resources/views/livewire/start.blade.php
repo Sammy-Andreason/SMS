@@ -16,6 +16,7 @@
             <p class="m-0 text-muted">{{ __('website.start.on_intro') }}</p>
             <div class="flex flex-wrap gap-2">
                 <a href="{{ route('website.posts', ['school' => app(\App\Platform\Tenancy\CurrentSchool::class)->require()]) }}" class="ui-btn">{{ __('website.nav.posts') }}</a>
+                <a href="{{ route('website.events', ['school' => app(\App\Platform\Tenancy\CurrentSchool::class)->require()]) }}" class="ui-btn">{{ __('website.nav.events') }}</a>
             </div>
         @elseif ($switchedOff)
             <p class="ui-note ui-note-warn m-0">{{ __('website.start.off_hint') }}</p>

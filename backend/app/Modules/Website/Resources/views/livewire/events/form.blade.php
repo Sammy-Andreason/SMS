@@ -38,6 +38,9 @@
                 <x-ui::field.text name="photoAlt" :label="__('website.events.photo_alt')" :hint="__('website.events.photo_alt_hint')" maxlength="255" full />
             </x-ui::form>
 
+            @error('photoError')
+                <p class="ui-note ui-note-bad m-0" role="alert">{{ $message }}</p>
+            @enderror
             @if ($eventPhotos === [])
                 <p class="ui-hint m-0">{{ __('website.events.no_photos') }}</p>
             @else
@@ -74,9 +77,6 @@
                     @endforeach
                 </ul>
             @endif
-            @error('photo')
-                <p class="ui-note ui-note-bad m-0" role="alert">{{ $message }}</p>
-            @enderror
         </section>
 
         <section class="mt-6 flex flex-col gap-4 border-t border-line pt-6" aria-labelledby="event-write-up-head">
