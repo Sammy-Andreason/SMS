@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Website\Queries\PublicSite;
 use App\Platform\Modules\ModuleList;
 use Illuminate\Routing\Route;
 use Illuminate\Support\Facades\Route as RouteFacade;
@@ -160,4 +161,18 @@ it('reports a public route that skips school.public (canary)', function (): void
         '/site/{site}/unswitched runs school.public without module:website',
         '{websiteHost} /stray takes a site address without school.public',
     ]);
+});
+
+it('gives PublicSite no switch to read what is not public: none of its methods takes a true or false', function (): void {
+    // Review M10: an `onlyPublic: false` on PublicSite would let a public page read a photo with no public copies.
+    $switches = [];
+    foreach ((new ReflectionClass(PublicSite::class))->getMethods() as $method) {
+        foreach ($method->getParameters() as $parameter) {
+            if ((string) $parameter->getType() === 'bool') {
+                $switches[] = $method->getName().'($'.$parameter->getName().')';
+            }
+        }
+    }
+
+    expect($switches)->toBe([]);
 });

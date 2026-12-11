@@ -6,7 +6,6 @@ namespace App\Modules\Website\Http\Preview;
 
 use App\Modules\Website\Http\Public\EventPages;
 use App\Modules\Website\Models\WebsiteEvent;
-use App\Modules\Website\Queries\PublicSite;
 use App\Modules\Website\Site\SiteContext;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
@@ -22,7 +21,7 @@ final readonly class PreviewEvent
 {
     public function __invoke(CurrentSchool $current, School $school, WebsiteEvent $event): Response
     {
-        $event->load(['photos' => fn (HasMany $query) => PublicSite::publicPhotos($query, onlyPublic: false)]);
+        $event->load(['photos' => fn (HasMany $query) => $query->coverFirst()]);
 
         return EventPages::page(SiteContext::forPreview($current), $event);
     }

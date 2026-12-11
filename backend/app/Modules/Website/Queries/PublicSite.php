@@ -13,6 +13,7 @@ use App\Modules\Website\PublishStatus;
 use App\Platform\Tenancy\SchoolClock;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Pagination\LengthAwarePaginator;
 
@@ -120,22 +121,14 @@ final readonly class PublicSite
     }
 
     /**
-     * An event's photos as its pages show them (and an album's, to find its cover: albumCovers()): the cover first,
-     * then by position. Public: only those whose copies are written (the staff preview loads them all, through the
-     * same order).
+     * An event's public photos as its pages show them (and an album's, to find its cover: albumCovers()): only those
+     * whose copies are written, the cover first, then by position (WebsitePhoto::coverFirst).
      *
-     * @template TRelation of HasMany
-     *
-     * @param  TRelation  $query
-     * @return TRelation
+     * @param  HasMany<WebsitePhoto, covariant Model>  $query
      */
-    public static function publicPhotos(HasMany $query, bool $onlyPublic = true): HasMany
+    private static function publicPhotos(HasMany $query): void
     {
-        if ($onlyPublic) {
-            self::onlyPublic($query);
-        }
-
-        return $query->orderByDesc('is_cover')->orderBy('position')->orderBy('id');
+        self::onlyPublic($query)->coverFirst();
     }
 
     /**

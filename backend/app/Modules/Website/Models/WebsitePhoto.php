@@ -12,7 +12,9 @@ use App\Platform\Files\Models\StoredFile;
 use App\Platform\Tenancy\BelongsToSchool;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Attributes\Scope;
 use Illuminate\Database\Eloquent\Attributes\UseFactory;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -65,6 +67,18 @@ class WebsitePhoto extends Model
     public function event(): BelongsTo
     {
         return $this->belongsTo(WebsiteEvent::class, 'event_id');
+    }
+
+    /**
+     * The order an event's pages show its photos in (and an album's, to find its cover): the cover first, then by
+     * position. It picks no photos: PublicSite adds its own filter to public ones, the staff preview shows them all.
+     *
+     * @param  Builder<self>  $query
+     */
+    #[Scope]
+    protected function coverFirst(Builder $query): void
+    {
+        $query->orderByDesc('is_cover')->orderBy('position')->orderBy('id');
     }
 
     /**
