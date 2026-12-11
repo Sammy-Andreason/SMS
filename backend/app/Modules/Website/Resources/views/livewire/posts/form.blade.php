@@ -1,8 +1,8 @@
 {{--
-    A News & Updates post ($title, $kinds, $hasCover, $siteUrl the post on the site once published, $previewUrl its
+    A News & Updates post ($heading, the page heading; $kinds, $hasCover, $siteUrl the post on the site once published, $previewUrl its
     staff preview once saved, $backUrl). A vacancy's job type and apply-by date show only for a vacancy.
 --}}
-<x-ui::form-page :eyebrow="__('website.eyebrow')" :title="$title" :back-url="$backUrl" :back-label="__('website.posts.back')">
+<x-ui::form-page :eyebrow="__('website.eyebrow')" :title="$heading" :back-url="$backUrl" :back-label="__('website.posts.back')">
     @if ($siteUrl !== null || $previewUrl !== null)
         <div class="mb-4 flex flex-wrap gap-2">
             @if ($siteUrl !== null)

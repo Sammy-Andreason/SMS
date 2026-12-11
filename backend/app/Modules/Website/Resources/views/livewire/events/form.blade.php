@@ -1,9 +1,9 @@
 {{--
-    A website event ($title, $types, $panelPhotos for the photo panel partial, $siteUrl the event on the site once
+    A website event ($heading, the page heading; $types, $panelPhotos for the photo panel partial, $siteUrl the event on the site once
     published, $previewUrl its staff preview once saved, $backUrl). The event's own fields first; once saved, its photo
     panel (upload several, describe, move, cover, delete) and its write-up.
 --}}
-<x-ui::form-page :eyebrow="__('website.eyebrow')" :title="$title" :back-url="$backUrl" :back-label="__('website.events.back')">
+<x-ui::form-page :eyebrow="__('website.eyebrow')" :title="$heading" :back-url="$backUrl" :back-label="__('website.events.back')">
     @if ($siteUrl !== null || $previewUrl !== null)
         <div class="mb-4 flex flex-wrap gap-2">
             @if ($siteUrl !== null)

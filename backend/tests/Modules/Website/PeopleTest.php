@@ -140,7 +140,7 @@ it('adds, renames and orders the three groups, and people within them', function
     }
 
     // Each write is audited on its row.
-    expect(AuditEvent::query()->where('subject_id', $management->id)->pluck('action')->all())->toBe(['website.people_group.created', 'website.people_group.updated', 'website.people_group.updated'])
+    expect(AuditEvent::query()->where('subject_id', $management->id)->orderBy('id')->pluck('action')->all())->toBe(['website.people_group.created', 'website.people_group.updated', 'website.people_group.updated'])
         ->and(AuditEvent::query()->where('subject_id', $chair->id)->pluck('action')->unique()->values()->all())->toBe(['website.person.created', 'website.person.updated']);
 });
 

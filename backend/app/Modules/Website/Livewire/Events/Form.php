@@ -131,7 +131,8 @@ class Form extends Component
         $title = $event === null ? __('website.events.add') : __('website.events.edit', ['title' => $event->title]);
 
         return view('website::livewire.events.form', [
-            'title' => $title,
+            // Not `title`: the public $title (the item's title field) would shadow it in the view.
+            'heading' => $title,
             'types' => array_combine(array_column(EventType::cases(), 'value'), array_map(fn (EventType $type): string => $type->label(), EventType::cases())),
             'panelPhotos' => $event === null ? [] : $this->panelPhotoRows(),
             // The event on the site (its public address), once published; its preview, once saved.

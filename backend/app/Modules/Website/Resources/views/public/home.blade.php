@@ -69,7 +69,12 @@
 
 @if ($quotes !== [])
 <section class="section section--tint">
+  {{-- The carousel only for two quotes or more: main.js leaves a lone quote alone, which the carousel's CSS would hide. --}}
+  @if (count($quotes) > 1)
   <div class="container quotes" data-carousel>
+  @else
+  <div class="container quotes">
+  @endif
     @foreach ($quotes as $quote)
     <blockquote class="quote">
       @if ($quote->filled('text'))
@@ -81,7 +86,9 @@
       @endif
     </blockquote>
     @endforeach
+    @if (count($quotes) > 1)
     <div class="dots" role="group" aria-label="{{ __('website.public.home.choose_quote') }}"></div>
+    @endif
   </div>
 </section>
 @endif
@@ -147,7 +154,7 @@
       @if ($upcoming->isNotEmpty())
       <ul class="events">
         @foreach ($upcoming as $event)
-        <x-site::event-row :event="$event" :urls="$urls" />
+        <x-site::event-row :event="$event" :urls="$urls" :chip="false" />
         @endforeach
       </ul>
       @else

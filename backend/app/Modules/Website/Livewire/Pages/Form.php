@@ -139,7 +139,7 @@ class Form extends Component
         $this->requirePermission(WebsitePermission::MANAGE);
         if ($this->boxAt($path)?->kind === Box::PHOTO) {
             $this->content = PageSchema::set($this->content, $path.'.id', null);
-            unset($this->uploads[self::uploadKey($path)]);
+            $this->uploads[self::uploadKey($path)] = null;
         }
     }
 
@@ -191,7 +191,20 @@ class Form extends Component
         $this->content = PageSchema::set($this->content, $path, array_values($items));
         // The new photos chosen for its items would land on another item: they are chosen again.
         $prefix = self::uploadKey($path).'_';
-        $this->uploads = array_filter($this->uploads, fn (string $key): bool => ! str_starts_with($key, $prefix), ARRAY_FILTER_USE_KEY);
+        foreach (array_keys($this->uploads) as $key) {
+            if (str_starts_with((string) $key, $prefix)) {
+                $this->uploads[$key] = null;
+            }
+        }
+    }
+
+    /**
+     * Drops every chosen photo. Each is set to null, not removed, so the browser clears its file input too (Livewire
+     * clears one only when its value turns null; a key that is gone leaves the chosen file showing).
+     */
+    private function clearUploads(): void
+    {
+        $this->uploads = array_map(fn (): null => null, $this->uploads);
     }
 
     private function boxAt(string $path): ?Box
@@ -203,7 +216,7 @@ class Form extends Component
     private function show(WebsitePage $page): void
     {
         $this->content = self::forForm(PageSchema::for($page->key), array_replace_recursive(PageSchema::blank($page->key), $page->editing()));
-        $this->uploads = [];
+        $this->clearUploads();
     }
 
     /**

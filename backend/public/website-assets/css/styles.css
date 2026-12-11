@@ -526,3 +526,10 @@ p { margin: 0 0 1em; color: var(--text-soft); }
 
 /* The forms (W11): a refused field's reason, as a line under its input, in a red that reads on white. */
 .field .form-note { display: block; margin-top: 6px; color: #b42318; font-family: var(--font-body); font-weight: 600; }
+
+/* The home page's upcoming events (W13): the demo's rows are divs; ours are list items, so the list's own indent and
+   bullets go, as `.events--page` does on the events page. */
+ul.events { list-style: none; padding: 0; margin-top: 0; }
+
+/* Past events (W13): a past event with no photos keeps its own height beside one with an album, not a tall empty card. */
+.past-event:not(:has(.past-photos)) { align-self: start; }

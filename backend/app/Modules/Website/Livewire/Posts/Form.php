@@ -112,7 +112,8 @@ class Form extends Component
         $title = $post === null ? __('website.posts.add') : __('website.posts.edit', ['title' => $post->title]);
 
         return view('website::livewire.posts.form', [
-            'title' => $title,
+            // Not `title`: the public $title (the item's title field) would shadow it in the view.
+            'heading' => $title,
             'kinds' => array_combine(array_column(PostKind::cases(), 'value'), array_map(fn (PostKind $kind): string => $kind->label(), PostKind::cases())),
             'hasCover' => $post?->cover_photo_id !== null,
             // The post on the site (its public address), once published; its preview, once saved.

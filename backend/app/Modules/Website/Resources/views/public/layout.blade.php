@@ -41,9 +41,7 @@
   @endif
   @yield('og')
   <script>document.documentElement.classList.add('js'); setTimeout(function () { if (!window.__siteReady) { document.documentElement.classList.remove('js'); } }, 3000);</script>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@700;800&family=Inter:wght@400;600&display=swap" rel="stylesheet" media="print" onload="this.media='all'"><noscript><link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@700;800&family=Inter:wght@400;600&display=swap" rel="stylesheet"></noscript>
+  <x-site::fonts />
   <link rel="stylesheet" href="{{ asset('website-assets/css/styles.css') }}">
 </head>
 <body>

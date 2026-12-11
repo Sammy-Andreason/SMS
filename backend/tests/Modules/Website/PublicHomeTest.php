@@ -100,7 +100,7 @@ it('renders the home page from its published content in the demo\'s sections and
             '<section class="hero" aria-label="', 'linear-gradient(rgba(2,140,190,.45), rgba(3,198,246,.55)), url(', '/1600.jpg', '<span class="eyebrow eyebrow--light">Thimphu, Bhutan</span>',
             '<h1>Locally rooted.<br>Globally competent.</h1>', '<p class="lede">Place-based education.</p>',
             '<section class="stats"', '<div class="stat"><b>150+</b><span>Students</span></div>', '<div class="stat"><b>10+</b><span>Academy programs</span></div>',
-            '<div class="container quotes" data-carousel>', '<blockquote class="quote">', '<p>Education is the key.</p>', 'quote-portrait', '<cite>A Principal <small>Principal</small></cite>',
+            '<div class="container quotes">', '<blockquote class="quote">', '<p>Education is the key.</p>', 'quote-portrait', '<cite>A Principal <small>Principal</small></cite>',
             '<div class="container split reveal">', 'role="img" aria-label="Hands-on learning"', '<span class="eyebrow">Why us</span>', '<h2>Learning that starts in our own valley</h2>', '<ul class="points">', '<li><b>Real-world projects</b>: learning happens inside and outside the classroom.</li>',
             '<h2>The Academies</h2>', '<div class="cards reveal">', '<a class="card" href="'.$prefix.'/academics#academies">', 'role="img" aria-label="Sports"', '<h3>Sports</h3><p>Coaching and play.</p>', '<h3>Performing Arts</h3>', '<h3>Fine Arts</h3>',
             '<section class="cta-band">', '<h2>Ready to give your child a locally rooted education?</h2>', '<a class="btn btn--white" href="'.$prefix.'/admissions#inquiry">Start admission</a>',

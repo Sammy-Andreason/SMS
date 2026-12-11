@@ -58,8 +58,9 @@
             <button type="button" class="ui-btn" wire:click="publish" wire:loading.attr="disabled" wire:target="publish">{{ __('website.pages.publish') }}</button>
         </x-slot:secondary>
     </x-ui::form>
-</x-ui::form-page>
 
-@if ($discarding)
-    <x-ui::confirm-dialog :message="__('website.pages.discard_confirm')" danger confirm="discard" cancel="cancelDiscard" :confirm-label="__('website.pages.discard')" />
-@endif
+    {{-- Inside the component's root element: Livewire renders nothing placed after it. --}}
+    @if ($discarding)
+        <x-ui::confirm-dialog :message="__('website.pages.discard_confirm')" danger confirm="discard" cancel="cancelDiscard" :confirm-label="__('website.pages.discard')" />
+    @endif
+</x-ui::form-page>
