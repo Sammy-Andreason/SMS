@@ -102,7 +102,7 @@
     @endif
 
     @if ($table->confirming !== null && $table->confirming->confirmKey() !== null)
-        <x-ui::confirm-dialog :message="__($table->confirming->confirmKey())" :warning="$table->confirmingWarning" :reason="$table->confirming->needsReason()" :max-reason="$table->maxReason"
+        <x-ui::confirm-dialog :message="__($table->confirming->confirmKey())" :warning="$table->confirmingWarning" :reason="$table->confirming->needsReason()" :reason-label="__($table->confirming->reasonKey('label'))" :reason-hint="__($table->confirming->reasonKey('hint'))" :max-reason="$table->maxReason"
             :danger="$table->confirming->isDanger()" :confirm-label="__($table->confirming->labelKey)" />
     @endif
 </div>

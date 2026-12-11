@@ -2,6 +2,8 @@
     'message',
     'warning' => null,
     'reason' => false,
+    'reasonLabel' => null,
+    'reasonHint' => null,
     'maxReason' => null,
     'danger' => false,
     'confirm' => 'confirmRowAction',
@@ -10,9 +12,9 @@
 ])
 {{--
     A modal asking to confirm an action, with an optional warning and an optional required reason. The message and
-    the warning are already translated (they come from the action). The reason binds to the component's `reason`
-    property; its error shows under it. The slot holds any other fields the question needs (an amount, a month),
-    above the reason.
+    the warning are already translated (they come from the action), as are the reason box's label and hint when given
+    (the kit's "Reason" words otherwise). The reason binds to the component's `reason` property; its error shows
+    under it. The slot holds any other fields the question needs (an amount, a month), above the reason.
 
     Keyboard: while it is open, focus is held inside it (Alpine's x-trap, bundled with Livewire) and the page behind
     is hidden from assistive technology (x-trap.inert sets aria-hidden on everything else); it opens with focus on
@@ -34,11 +36,11 @@
 
         @if ($reason)
             <label class="ui-label" for="confirm-dialog-reason">
-                {{ __('ui.confirm.reason_label') }}
+                {{ $reasonLabel ?? __('ui.confirm.reason_label') }}
                 <textarea id="confirm-dialog-reason" class="ui-input resize-y" rows="3" wire:model="reason"
                     @if ($maxReason !== null) maxlength="{{ $maxReason }}" @endif
                     @error('reason') aria-invalid="true" aria-describedby="confirm-dialog-reason-error" @enderror></textarea>
-                <span class="ui-hint">{{ __('ui.confirm.reason_hint') }}</span>
+                <span class="ui-hint">{{ $reasonHint ?? __('ui.confirm.reason_hint') }}</span>
                 @error('reason')
                     <span id="confirm-dialog-reason-error" class="ui-error" role="alert">{{ $message }}</span>
                 @enderror

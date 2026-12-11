@@ -30,6 +30,8 @@ it('requires a reason when the row action asks for one', function (): void {
         // The dialog shows the action's own (translated) message and a reason box.
         ->assertSee('fixture.things.close_confirm')
         ->assertSeeHtml('wire:model="reason"')
+        // The kit's own words for the box, unless the action names others (RowAction::reasonWords).
+        ->assertSee([__('ui.confirm.reason_label'), __('ui.confirm.reason_hint')])
         ->assertSet('confirmingAction', 'close')
         ->assertSet('confirmingRowId', $thing->id);
 
@@ -37,7 +39,7 @@ it('requires a reason when the row action asks for one', function (): void {
     expect($status())->toBe('open');
 
     // Fewer than five characters (after trimming) is not a reason.
-    $table->set('reason', '  abc  ')->call('confirmRowAction')->assertHasErrors('reason');
+    $table->set('reason', '  abc  ')->call('confirmRowAction')->assertHasErrors(['reason' => __('ui.confirm.reason_required', ['min' => 5])]);
     expect($status())->toBe('open');
 
     $table->set('reason', 'Closed after review')->call('confirmRowAction')->assertHasNoErrors();

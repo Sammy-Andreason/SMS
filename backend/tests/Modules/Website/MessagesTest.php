@@ -46,8 +46,13 @@ it('lists messages newest first and marks one handled with a note, audited', fun
         // The time in the school's zone (Asia/Thimphu, UTC+6): 04:30 UTC is 10:30 there.
         ->assertSee(now()->format('j M Y').', 10:30');
 
-    // Mark handled asks for a note (the kit's reason) and keeps it with who and when.
-    $screen = Livewire::test(MessagesIndex::class)->call('askRowAction', 'mark_handled', $enquiry->id);
+    // Mark handled asks for a note of what was done (the kit's reason box, in this screen's words) and keeps it with
+    // who and when.
+    $screen = Livewire::test(MessagesIndex::class)->call('askRowAction', 'mark_handled', $enquiry->id)
+        ->assertSee(['What was done', 'Kept with the message, for everyone who opens this list.'])
+        ->assertDontSee([__('ui.confirm.reason_label'), __('ui.confirm.reason_hint')]);
+    $screen->set('reason', 'Rang')->call('confirmRowAction')->assertHasErrors(['reason' => 'Write what was done, in at least 5 characters.']);
+    $screen->set('reason', str_repeat('n', 501))->call('confirmRowAction')->assertHasErrors(['reason' => 'Keep the note to 500 characters or fewer.']);
     $screen->set('reason', 'Called back; visit on Monday.')->call('confirmRowAction')->assertHasNoErrors();
     $screen->assertSee('Marked handled.');
     $enquiry->refresh();

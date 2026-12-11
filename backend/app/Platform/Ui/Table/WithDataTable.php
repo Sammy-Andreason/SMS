@@ -202,14 +202,14 @@ trait WithDataTable
         $reason = AuditReason::normalise($reason);
 
         if ($action->needsReason() && mb_strlen($reason ?? '') < self::minReason()) {
-            $this->addError('reason', __('ui.confirm.reason_required', ['min' => self::minReason()]));
+            $this->addError('reason', __($action->reasonKey('required'), ['min' => self::minReason()]));
 
             return false;
         }
 
         // audit_events is insert-only: an over-long reason would stay for good.
         if (mb_strlen($reason ?? '') > self::maxReason()) {
-            $this->addError('reason', __('ui.confirm.reason_too_long', ['max' => self::maxReason()]));
+            $this->addError('reason', __($action->reasonKey('too_long'), ['max' => self::maxReason()]));
 
             return false;
         }

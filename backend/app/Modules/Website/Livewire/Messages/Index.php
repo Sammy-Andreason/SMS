@@ -21,7 +21,7 @@ use Livewire\Component;
 /**
  * `/website/messages`: the admission enquiries and contact messages from the public forms (website plan W11), newest
  * first: when, the kind, who, how to reach them, the child and grade, the message, and whether it was handled, with the
- * note. Mark handled asks for a note (the kit's confirm with a reason) and calls MarkMessageHandled (website.manage, the
+ * note. Mark handled asks for a note of what was done (the kit's confirm with a reason, in this screen's words) and calls MarkMessageHandled (website.manage, the
  * screen's own permission: only the website's editors open it, N22). Possible spam is hidden unless its filter is
  * chosen. Above the table, how many messages not yet handled were not emailed (spam not counted). Its only write is
  * the row action, which the row-action walk covers, so it has no SUBMITS.
@@ -87,7 +87,7 @@ class Index extends Component
     {
         return [
             RowAction::make('mark_handled', 'website.messages.mark_handled')->permission(WebsitePermission::MANAGE)
-                ->confirm('website.messages.mark_handled_confirm', reason: true)
+                ->confirm('website.messages.mark_handled_confirm', reason: true)->reasonWords('website.messages.handled_note')
                 ->visible(fn (WebsiteMessage $row): bool => ! $row->isHandled())
                 ->handle(fn (WebsiteMessage $row, ?string $note) => app(MarkMessageHandled::class)->handle($row, (string) $note))
                 ->done('website.messages.marked_handled'),

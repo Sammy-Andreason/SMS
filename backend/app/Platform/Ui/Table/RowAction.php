@@ -21,6 +21,8 @@ final class RowAction
 
     private bool $needsReason = false;
 
+    private string $reasonWords = 'ui.confirm.reason';
+
     private string $tone = 'default';
 
     private ?Closure $visible = null;
@@ -76,6 +78,18 @@ final class RowAction
     {
         $this->confirmKey = $messageKey;
         $this->needsReason = $reason;
+
+        return $this;
+    }
+
+    /**
+     * The words of the reason box, for an action whose "reason" is better called something else (a note of what was
+     * done): the translation keys `{$prefix}_label`, `_hint`, `_required` (with :min) and `_too_long` (with :max).
+     * The kit's own are `ui.confirm.reason_*`.
+     */
+    public function reasonWords(string $prefix): self
+    {
+        $this->reasonWords = $prefix;
 
         return $this;
     }
@@ -157,6 +171,12 @@ final class RowAction
     public function needsReason(): bool
     {
         return $this->needsReason;
+    }
+
+    /** The reason box's translation key for $part (`label`, `hint`, `required`, `too_long`). */
+    public function reasonKey(string $part): string
+    {
+        return "{$this->reasonWords}_{$part}";
     }
 
     public function isDanger(): bool
