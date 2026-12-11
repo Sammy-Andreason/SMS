@@ -6,8 +6,12 @@ namespace App\Modules\Website\Queries;
 
 use App\Modules\Website\Models\WebsiteAlbum;
 use App\Modules\Website\Models\WebsiteEvent;
+use App\Modules\Website\Models\WebsitePage;
 use App\Modules\Website\Models\WebsitePhoto;
 use App\Modules\Website\Models\WebsitePost;
+use App\Modules\Website\PageKey;
+use App\Modules\Website\Pages\PageContent;
+use App\Modules\Website\Pages\PageSchema;
 use App\Modules\Website\PostKind;
 use App\Modules\Website\PublishStatus;
 use App\Platform\Tenancy\SchoolClock;
@@ -20,8 +24,7 @@ use Illuminate\Pagination\LengthAwarePaginator;
 /**
  * The only class the public website's controllers read through (website plan, Global Constraints, "Public reads"; an
  * architecture rule pins it): every method returns published rows of the current school only, under RLS. Drafts are
- * read only by the staff preview routes, under website.manage. The layout reads only the current school's name until
- * the site's own page text exists (W9).
+ * read only by the staff preview routes, under website.manage.
  */
 final readonly class PublicSite
 {
@@ -29,6 +32,19 @@ final readonly class PublicSite
     public const int POSTS_PER_PAGE = 10;
 
     public function __construct(private SchoolClock $clock) {}
+
+    /**
+     * The published text of the page $key (W9), with the photos it shows whose public copies are written (one
+     * query). A page with no row (the website switched on from the Settings modules screen, before anyone opened the
+     * Pages list) reads as empty, so every page still renders, its sections left out.
+     */
+    public function page(PageKey $key): PageContent
+    {
+        $content = array_replace_recursive(PageSchema::blank($key), WebsitePage::query()->where('key', $key)->first()->published ?? []);
+        $ids = array_values(PageSchema::photoIds($key, $content));
+
+        return PageContent::of($content, $ids === [] ? [] : WebsitePhoto::query()->whereKey($ids)->where('public', true)->whereNotNull('public_at')->get());
+    }
 
     /**
      * Page $page of the published posts, of $kind or of every kind: the date shown, newest first, then the one

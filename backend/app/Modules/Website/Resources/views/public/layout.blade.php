@@ -1,9 +1,9 @@
 {{--
     Every public page (website plan, Demo to views): the demo's head, header and footer, with the demo's own stylesheet
     and script under public/website-assets (never the staff UI kit's). Sections: title, description, og (Open Graph
-    tags), nav (the active nav entry's key) and main. Reads only $site (SiteContext) and $urls (SiteUrls); the school's
-    name stands in for the logo and footer text until the site's own page text exists (W9). The nav shows the pages
-    the site has (SiteUrls::has).
+    tags), nav (the active nav entry's key) and main. Reads $site (SiteContext), $urls (SiteUrls) and $siteText (the
+    `site` page's text, W9: logo, name, footer lines, email, Facebook, the site's own title and description); the
+    school's name stands in where the name is blank. The nav shows the pages the site has (SiteUrls::has).
 
     The script guard (Review Focus 2): the head script adds `js` (which lets scroll-reveal and the quotes carousel hide
     content until main.js shows it) and takes it away again after 3 seconds unless main.js has set
@@ -15,14 +15,20 @@
     $updates = ['events' => 'website.public.nav.events', 'news' => 'website.public.nav.news'];
     $nav = ['home' => 'website.public.nav.home', 'about' => 'website.public.nav.about', 'academics' => 'website.public.nav.academics', 'admissions' => 'website.public.nav.admissions', 'events' => 'website.public.nav.events', 'news' => 'website.public.nav.news', 'gallery' => 'website.public.nav.gallery', 'contact' => 'website.public.nav.contact'];
     $active = trim($__env->yieldContent('nav'));
+    $logo = $urls->photo($siteText->photo('logo'), 480);
+    $nameLine = $siteText->text('name.line1');
+    $smallLine = $siteText->text('name.line2');
+    $footerLines = array_filter([$siteText->text('footer.line'), $siteText->text('footer.address')], 'filled');
+    $email = $siteText->text('email');
+    $facebook = $siteText->text('facebook');
 @endphp
 <!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>@hasSection('title')@yield('title')@else{{ $site->school->name }}@endif</title>
-  @hasSection('description')<meta name="description" content="@yield('description')">@endif
+  <title>@hasSection('title')@yield('title')@else{{ filled($siteText->text('seo.title')) ? $siteText->text('seo.title') : $site->school->name }}@endif</title>
+  @hasSection('description')<meta name="description" content="@yield('description')">@elseif (filled($siteText->text('seo.description')))<meta name="description" content="{{ $siteText->text('seo.description') }}">@endif
   @if ($site->preview)
   <meta name="robots" content="noindex">
   @endif
@@ -42,7 +48,14 @@
 <header class="site-header">
   <div class="container header-inner">
     <a class="brand" href="{{ $urls->to('home') }}">
+      @if ($logo !== null)
+      <img src="{{ $logo }}" alt="{{ $siteText->alt('logo') }}">
+      @endif
+      @if (filled($nameLine))
+      <span>{{ $nameLine }}@if (filled($smallLine))<br><small>{{ $smallLine }}</small>@endif</span>
+      @else
       <span>{{ $site->school->name }}</span>
+      @endif
     </a>
     <button class="nav-toggle" aria-expanded="false" aria-controls="site-nav" aria-label="{{ __('website.public.nav.menu') }}">
       <span></span><span></span><span></span>
@@ -68,8 +81,18 @@
   <div class="container footer-grid">
     <div class="footer-col footer-col--brand">
       <a class="brand" href="{{ $urls->to('home') }}">
+        @if ($logo !== null)
+        <img src="{{ $logo }}" alt="{{ $siteText->alt('logo') }}">
+        @endif
+        @if (filled($nameLine))
+        <span>{{ $nameLine }}@if (filled($smallLine))<br><small>{{ $smallLine }}</small>@endif</span>
+        @else
         <span>{{ $site->school->name }}</span>
+        @endif
       </a>
+      @if ($footerLines !== [])
+      <p>@foreach ($footerLines as $line)@if (! $loop->first)<br>@endif{{ $line }}@endforeach</p>
+      @endif
     </div>
     @foreach (['website.public.footer.explore' => $explore, 'website.public.footer.updates' => $updates] as $head => $links)
       @php $shown = array_filter($links, fn (string $label, string $page): bool => $urls::has($page), ARRAY_FILTER_USE_BOTH); @endphp
@@ -82,9 +105,27 @@
         </div>
       @endif
     @endforeach
+    @if (filled($email) || filled($facebook) || $urls::has('contact'))
+    <div class="footer-col">
+      <p class="footer-col-head">{{ __('website.public.footer.contact') }}</p>
+      @if (filled($email))
+      <a href="mailto:{{ $email }}">{{ $email }}</a>
+      @endif
+      @if (filled($facebook))
+      <a href="{{ $facebook }}" target="_blank" rel="noopener">{{ __('website.public.footer.facebook') }}</a>
+      @endif
+      @if ($urls::has('contact'))
+      <a href="{{ $urls->to('contact') }}">{{ __('website.public.footer.map') }}</a>
+      @endif
+    </div>
+    @endif
   </div>
   <div class="container footer-bottom">
+    @if (filled($siteText->text('footer.copyright')))
+    <p>{{ $siteText->text('footer.copyright') }}</p>
+    @else
     <p>&copy; {{ $site->school->name }}</p>
+    @endif
   </div>
 </footer>
 

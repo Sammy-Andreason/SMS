@@ -27,5 +27,8 @@ Route::get('/events/{slug}', [EventPages::class, 'show'])->where('slug', '[a-z0-
 // The gallery (W8): every album with a public photo, each photo opening large in the lightbox.
 Route::get('/gallery', GalleryPage::class)->name('gallery');
 
+// Contact (W9): the map, the contact details and the quick message form (W11 makes it post).
+Route::get('/contact', [SitePages::class, 'contact'])->name('contact');
+
 // Last: any other path is the site's not-found page (404), so on a school's domain nothing of the staff side answers.
 Route::get('/{path}', NotFound::class)->where('path', '.*')->name('missing');

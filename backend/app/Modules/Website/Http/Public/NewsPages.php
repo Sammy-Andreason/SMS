@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Website\Http\Public;
 
 use App\Modules\Website\Models\WebsitePost;
+use App\Modules\Website\PageKey;
 use App\Modules\Website\PostKind;
 use App\Modules\Website\Queries\PublicSite;
 use App\Modules\Website\Site\SiteContext;
@@ -31,7 +32,7 @@ final readonly class NewsPages
             return NotFound::page($site);
         }
 
-        return SitePages::render('website::public.news', $site, ['posts' => $posts, 'kind' => $kind]);
+        return SitePages::render('website::public.news', $site, ['posts' => $posts, 'kind' => $kind, 'text' => $reads->page(PageKey::News)]);
     }
 
     public function show(SiteContext $site, PublicSite $reads, string $slug): Response
@@ -44,6 +45,6 @@ final readonly class NewsPages
     /** One post's article page, as the public site and the staff preview show it. */
     public static function article(SiteContext $site, WebsitePost $post): Response
     {
-        return SitePages::render('website::public.article', $site, ['post' => $post]);
+        return SitePages::render('website::public.article', $site, ['post' => $post, 'heroPhoto' => SitePages::heroPhoto()]);
     }
 }

@@ -1,0 +1,1 @@
+{{-- Words typed over several lines ($text), escaped, each line break shown as the demo's <br> (no raw output). Kept on one line: a component's output is not trimmed. --}}@props(['text'])@foreach (explode("\n", (string) $text) as $line)@if (! $loop->first)<br>@endif{{ $line }}@endforeach

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Website\Http\Public;
 
+use App\Modules\Website\PageKey;
 use App\Modules\Website\Queries\PublicSite;
 use App\Modules\Website\Site\SiteContext;
 use Illuminate\Http\Response;
@@ -17,6 +18,6 @@ final readonly class GalleryPage
 {
     public function __invoke(SiteContext $site, PublicSite $reads): Response
     {
-        return SitePages::render('website::public.gallery', $site, ['albums' => $reads->albums()]);
+        return SitePages::render('website::public.gallery', $site, ['albums' => $reads->albums(), 'text' => $reads->page(PageKey::Gallery)]);
     }
 }

@@ -1,7 +1,7 @@
 {{--
     One News & Updates post (website plan W6), in the demo's article markup: the page head (the kind, the title, its
     chip and date, a vacancy's job type and apply-by date), the cover photo, the article through the safe text, and the
-    link back to the list. Its title, description and Open Graph tags (the cover's 1600 copy). $post (WebsitePost).
+    link back to the list. Its title, description and Open Graph tags (the cover's 1600 copy, else the home page's hero's, $heroPhoto). $post (WebsitePost).
 --}}
 @extends('website::public.layout')
 
@@ -9,7 +9,7 @@
 @section('title', $post->title.' | '.$site->school->name)
 @section('description', filled($post->summary) ? $post->summary : $post->title)
 @section('og')
-<x-site::og :title="$post->title" :description="filled($post->summary) ? $post->summary : $post->title" type="article" :url="$urls->absolute('news.show', ['slug' => $post->slug])" :image="$urls->photo($post->cover, 1600)" />
+<x-site::og :title="$post->title" :description="filled($post->summary) ? $post->summary : $post->title" type="article" :url="$urls->absolute('news.show', ['slug' => $post->slug])" :image="$urls->photo($post->cover, 1600) ?? $urls->photo($heroPhoto ?? null, 1600)" />
 @endsection
 
 @section('main')

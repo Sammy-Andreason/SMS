@@ -1,7 +1,7 @@
 {{--
     Open Graph and Twitter card tags for a page's link preview (website plan W6): its title and description, its type
     (`article` for a post), its absolute address, and its photo's absolute address when it has one ($image null: no
-    og:image; the home hero's becomes the fallback once the page text exists, W9).
+    og:image). An article or an event with no photo of its own passes the home page's hero photo (W9).
 --}}
 @props(['title', 'description', 'type' => 'website', 'url', 'image' => null])
 <meta property="og:title" content="{{ $title }}">

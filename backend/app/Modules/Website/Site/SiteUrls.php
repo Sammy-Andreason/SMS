@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Website\Site;
 
 use App\Modules\Website\Models\WebsitePhoto;
+use App\Modules\Website\Pages\PageSchema;
 use App\Modules\Website\Photos\PhotoUrls;
 use Illuminate\Support\Facades\Route;
 
@@ -40,6 +41,21 @@ final readonly class SiteUrls
     public function to(string $name, array $parameters = []): string
     {
         return $this->url($name, $parameters, false);
+    }
+
+    /**
+     * The address of a button's target (a key of PageSchema::TARGETS, W9) for this page's mode: built from the fixed
+     * path only, never from typed text. Null for none (blank, or a key the list does not have).
+     */
+    public function target(string $target): ?string
+    {
+        $path = PageSchema::TARGETS[$target] ?? null;
+
+        return match ($path) {
+            null => null,
+            '/' => $this->to('home'),
+            default => $this->base().$path,
+        };
     }
 
     /** @param  array<string, mixed>  $parameters */

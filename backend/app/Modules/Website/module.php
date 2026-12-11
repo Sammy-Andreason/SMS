@@ -28,6 +28,8 @@ return [
         // The Website group: the start page (switch.startRoute, so it shows while the website is off too), current on
         // itself and the home page's preview; each content screen has its own entry, shown while the website is on.
         ['group' => 'website', 'route' => 'website.start', 'labelKey' => 'website.nav.website', 'icon' => 'list', 'permission' => 'website.manage', 'active' => ['website.start', 'website.preview.home']],
+        // Page text (W9): the pages list, current on a page's form and preview too.
+        ['group' => 'website', 'route' => 'website.pages', 'labelKey' => 'website.nav.pages', 'icon' => 'list', 'permission' => 'website.manage', 'active' => ['website.pages', 'website.pages.*', 'website.preview.page']],
         // News & Updates (W6): the posts list, current on a post's form and preview too.
         ['group' => 'website', 'route' => 'website.posts', 'labelKey' => 'website.nav.posts', 'icon' => 'list', 'permission' => 'website.manage', 'active' => ['website.posts', 'website.posts.*', 'website.preview.post']],
         // Events (W7): the events list, current on an event's form and preview too.

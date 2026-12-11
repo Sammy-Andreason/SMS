@@ -3,10 +3,12 @@
 declare(strict_types=1);
 
 use App\Modules\Website\Http\Preview\PreviewEvent;
+use App\Modules\Website\Http\Preview\PreviewPage;
 use App\Modules\Website\Http\Preview\PreviewPages;
 use App\Modules\Website\Http\Preview\PreviewPost;
 use App\Modules\Website\Livewire\Events;
 use App\Modules\Website\Livewire\Gallery;
+use App\Modules\Website\Livewire\Pages;
 use App\Modules\Website\Livewire\Posts;
 use App\Modules\Website\Livewire\Start;
 use Illuminate\Support\Facades\Route;
@@ -23,6 +25,12 @@ Route::prefix('website')->name('website.')->middleware(['can:website.manage', 'm
     Route::get('/preview', [PreviewPages::class, 'home'])->name('preview.home');
     Route::get('/preview/posts/{post}', PreviewPost::class)->name('preview.post');
     Route::get('/preview/events/{event}', PreviewEvent::class)->name('preview.event');
+    Route::get('/preview/pages/{page}', PreviewPage::class)->name('preview.page');
+
+    // Page text (W9): the pages (each one's row made on opening the list) and one page's boxes, with Save draft,
+    // Preview, Publish and Discard. {page} is the page's row id.
+    Route::livewire('/pages', Pages\Index::class)->name('pages');
+    Route::livewire('/pages/{page}', Pages\Form::class)->name('pages.edit');
 
     // News & Updates (W6): the list (publish, unpublish, delete) and the form.
     Route::livewire('/posts', Posts\Index::class)->name('posts');

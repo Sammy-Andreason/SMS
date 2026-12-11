@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Website\Http\Public;
 
 use App\Modules\Website\Models\WebsiteEvent;
+use App\Modules\Website\PageKey;
 use App\Modules\Website\Queries\PublicSite;
 use App\Modules\Website\Site\SiteContext;
 use Illuminate\Http\Response;
@@ -22,6 +23,7 @@ final readonly class EventPages
         return SitePages::render('website::public.events', $site, [
             'upcoming' => $reads->upcomingEvents(),
             'past' => $reads->pastEvents(),
+            'text' => $reads->page(PageKey::Events),
         ]);
     }
 
@@ -35,6 +37,6 @@ final readonly class EventPages
     /** One event's page, as the public site and the staff preview show it ($event's photos loaded, cover first). */
     public static function page(SiteContext $site, WebsiteEvent $event): Response
     {
-        return SitePages::render('website::public.event', $site, ['event' => $event]);
+        return SitePages::render('website::public.event', $site, ['event' => $event, 'heroPhoto' => SitePages::heroPhoto()]);
     }
 }
