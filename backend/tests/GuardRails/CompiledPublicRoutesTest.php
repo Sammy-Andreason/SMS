@@ -62,6 +62,16 @@ it('sends staff hosts to the staff app and school domains to their site, with th
         $expected["http://{$host}/site/some-school"] = 'site.host.missing';
     }
 
+    // Edge forms (W2 re-review minor): a port and an uppercase host are still the staff host; a trailing dot makes
+    // a host that is not a staff one (the site's, unknown school); a `./` in the path is a path no route has.
+    $expected['http://localhost:8000/login'] = 'login';
+    $expected['http://LOCALHOST/login'] = 'login';
+    $expected['http://Staff.Example.Test/site/some-school'] = 'site.slug.home';
+    $expected['http://localhost./login'] = 'site.host.missing';
+    $expected['http://staff.example.test./'] = 'site.host.home';
+    $expected['http://localhost/./login'] = '404';
+    $expected['http://hillview.test/./login'] = 'site.host.missing';
+
     foreach (['uncached' => $uncached, 'cached' => $cached] as $form => $routes) {
         $reached = [];
         foreach (array_keys($expected) as $url) {

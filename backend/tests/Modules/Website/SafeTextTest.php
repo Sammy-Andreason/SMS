@@ -251,8 +251,9 @@ it('keeps the last word of a 20,000 character source made of quotes, line breaks
 
 it('refuses a source whose HTML would pass 200,000 bytes rather than cut it', function (): void {
     // A web address typed in angle brackets is shown twice (as the address and as its words), and each Dzongkha
-    // letter in it is nine bytes once percent-encoded: under 20,000 characters, over 200,000 bytes of HTML.
-    $source = '<https://example.test/'.str_repeat('ཀ', SafeText::MAX_SOURCE - 30).'>';
+    // letter in it is nine bytes once percent-encoded: under 20,000 characters, over 200,000 bytes of HTML. (Not at
+    // the start of a line, where a `<` is shown as typed.)
+    $source = 'See <https://example.test/'.str_repeat('ཀ', SafeText::MAX_SOURCE - 30).'>';
     expect(mb_strlen($source))->toBeLessThanOrEqual(SafeText::MAX_SOURCE);
 
     expect(fn () => SafeText::fromSource($source))->toThrow(InvalidArgumentException::class);
@@ -350,4 +351,30 @@ it('leaves no {!! !!} in the Website views but the safe-text component', functio
     }
 
     expect($raw)->toBe(['app/Modules/Website/Resources/views/components/safe-text.blade.php']);
+});
+
+it('shows a pasted line that is an HTML tag as typed, inside its paragraph, with the line breaks kept', function (): void {
+    // CommonMark starts an HTML block at a line such as `<div ...>`, `<p>` or `<!-- -->`, outside any paragraph
+    // (phase W1 end, W3-m2): the `<` is escaped first, so the words stay one paragraph with their line breaks.
+    expect(SafeText::fromSource("<div onclick=x>\nhi\n</div>")->html)->toBe("<p>&lt;div onclick&#61;x&gt;<br />\nhi<br />\n&lt;/div&gt;</p>")
+        ->and(SafeText::fromSource("<!-- note -->\nRoad 4, Thimphu")->html)->toBe("<p>&lt;!-- note --&gt;<br />\nRoad 4, Thimphu</p>")
+        ->and(SafeText::fromSource("- <p>item\n- two")->html)->toBe("<ul>\n<li>&lt;p&gt;item</li>\n<li>two</li>\n</ul>")
+        // A typed autolink at the start of a line is shown as typed too.
+        ->and(SafeText::fromSource('<https://example.test>')->html)->toBe('<p>&lt;https://example.test&gt;</p>');
+});
+
+it('makes no HtmlString and no Htmlable anywhere in the Website module', function (): void {
+    // Blade does not escape an Htmlable in {{ }}: stored HTML reaches a page only through SafeText::forPage in the
+    // safe-text component (W3-m4).
+    $files = new RecursiveIteratorIterator(new RecursiveDirectoryIterator(base_path('app/Modules/Website'), FilesystemIterator::SKIP_DOTS));
+    $found = [];
+    /** @var SplFileInfo $file */
+    foreach ($files as $file) {
+        $source = (string) file_get_contents($file->getPathname());
+        if (preg_match('/\b(?:HtmlString|Htmlable|toHtml)\b/', $source) === 1) {
+            $found[] = substr($file->getPathname(), strlen(base_path()) + 1);
+        }
+    }
+
+    expect($found)->toBe([]);
 });

@@ -98,9 +98,8 @@ function publicSiteAccessProblems(): array
     return $problems;
 }
 
-it('lets public controllers read only through PublicSite (architecture rule), and catches one that queries a model (canary)', function (): void {
-    expect(ArchitectureRules::publicSiteReads(SourceFile::cached(['app'])))->toBe([]);
-
+it('catches a public controller that reads other than through PublicSite (the rule\'s canary)', function (): void {
+    // The rule itself runs on the real files in ArchitectureTest.
     expect(ArchitectureRules::publicSiteReads([
         SourceFile::snippet('app/Modules/Website/Http/Public/Leaky.php', 'namespace App\Modules\Website\Http\Public; use App\Modules\Website\Models\WebsitePost; use App\Modules\Website\Actions\SwitchWebsiteOn; use App\Modules\Website\Queries\PublicSite; use App\Modules\Website\Site\SiteContext; use Illuminate\Support\Facades\DB; class Leaky { function f(PublicSite $site, SiteContext $c, WebsitePost $typed) { WebsitePost::query()->get(); WebsitePost::findOrFail(1); WebsitePost::whereSlug("x"); return DB::select("select 1"); } }'),
         // Outside Http\Public the rule does not apply (an Action writes through its models).

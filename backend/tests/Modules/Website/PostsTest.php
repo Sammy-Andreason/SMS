@@ -305,3 +305,30 @@ it('writes a post through the screens: the form saves, the list publishes, unpub
     Livewire::test(PostIndex::class)->call('runRowAction', 'delete', $post->id);
     expect(WebsitePost::query()->count())->toBe(0);
 });
+
+it('refuses in words, never with a 500, a post that loses a race for its slug', function (): void {
+    postEditor();
+    $draft = app(SavePost::class)->handle(null, postInput(['title' => 'Old title']));
+    // Another editor saves a post with the same slug after this save chose it: the unique index refuses the save.
+    $raced = false;
+    WebsitePost::saving(function (WebsitePost $post) use (&$raced): void {
+        if ($raced || $post->title !== 'Sports Day') {
+            return;
+        }
+        $raced = true;
+        WebsitePost::factory()->create(['title' => 'Rival', 'slug' => $post->slug]);
+    });
+
+    foreach ([null, $draft] as $saving) {
+        $raced = false;
+        $refused = postRefusal(fn () => app(SavePost::class)->handle($saving, postInput(['title' => 'Sports Day'])));
+        expect([$refused->field, $refused->messageKey])->toBe(['title', 'website.posts.slug_taken']);
+    }
+    expect(__('website.posts.slug_taken'))->not->toBe('website.posts.slug_taken')
+        ->and(WebsitePost::query()->where('slug', 'sports-day')->exists())->toBeFalse()
+        ->and($draft->refresh()->title)->toBe('Old title');
+
+    // Saved again, it takes its slug.
+    $raced = true;
+    expect(app(SavePost::class)->handle($draft->refresh(), postInput(['title' => 'Sports Day']))->slug)->toBe('sports-day');
+});

@@ -100,7 +100,7 @@ class Index extends Component
         $album = $this->album($this->deletingAlbumId ?? '');
         $this->deletingAlbumId = null;
 
-        if ($this->attempt(fn () => app(DeleteAlbum::class)->handle($album), fields: ['photo' => 'albumError'])) {
+        if ($this->attempt(fn () => app(DeleteAlbum::class)->handle($album), fields: ['album' => 'albumError'])) {
             $this->showSaved(__('website.gallery.deleted', ['name' => $album->name]));
         }
     }

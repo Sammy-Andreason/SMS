@@ -13,9 +13,11 @@ use App\Modules\Website\Text\SafeText;
 use App\Modules\Website\WebsitePermission;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Database\Transactions;
+use App\Platform\Database\Violation;
 use App\Platform\Http\FieldError;
 use App\Platform\Http\FieldInput;
 use App\Platform\Tenancy\CurrentSchool;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
@@ -28,7 +30,9 @@ use InvalidArgumentException;
  *
  * The slug comes from the title (Str::slug; for a title that gives none, as one in Dzongkha, `post-` and the first 8
  * characters of the id), with `-2`, `-3` added while the school has it taken. A draft takes a new one when its title
- * changes; a published post keeps its own (its address is out in the world).
+ * changes; a published post keeps its own (its address is out in the world). Another post saved with the same slug in
+ * the same instant makes the unique index refuse this save, in words (`title|website.posts.slug_taken`): saved again,
+ * it takes the next free one.
  *
  * The cover: a new file replaces it (stored by UploadPhoto, alt the typed one or else the title; published at once on
  * a published post); `remove_cover` takes it off; either way the old photo is withdrawn and its row deleted
@@ -42,6 +46,9 @@ final readonly class SavePost
     public const int MAX_SUMMARY = 300;
 
     public const int MAX_JOB_TYPE = 100;
+
+    /** The unique index on the school and the slug. */
+    private const string SLUG_INDEX = 'website_posts_school_id_slug_unique';
 
     public function __construct(
         private CurrentSchool $current,
@@ -73,48 +80,53 @@ final readonly class SavePost
         $applyBy = $vacancy ? FieldInput::date($input['apply_by'], new FieldError('apply_by', 'website.posts.apply_by_invalid')) : null;
         $coverAlt = FieldInput::text($input['cover_alt'], new FieldError('cover_alt', 'website.posts.cover_alt_invalid'));
 
-        return Transactions::run(function () use ($post, $input, $kind, $title, $shownOn, $summary, $body, $jobType, $applyBy, $coverAlt): WebsitePost {
-            $post ??= new WebsitePost;
-            if (! $post->exists) {
-                $post->id = $post->newUniqueId();
-                $post->status = PublishStatus::Draft;
-            }
-            if (! $post->exists || (! $post->isPublished() && $post->title !== $title)) {
-                $post->slug = $this->slugFor($title, $post->id);
-            }
+        try {
+            return Transactions::run(function () use ($post, $input, $kind, $title, $shownOn, $summary, $body, $jobType, $applyBy, $coverAlt): WebsitePost {
+                $post ??= new WebsitePost;
+                if (! $post->exists) {
+                    $post->id = $post->newUniqueId();
+                    $post->status = PublishStatus::Draft;
+                }
+                if (! $post->exists || (! $post->isPublished() && $post->title !== $title)) {
+                    $post->slug = $this->slugFor($title, $post->id);
+                }
 
-            $post->fill([
-                'kind' => $kind,
-                'title' => $title,
-                'shown_on' => $shownOn,
-                'summary' => $summary,
-                'body_source' => $body->source,
-                'body_html' => $body->html,
-                'job_type' => $jobType,
-                'apply_by' => $applyBy,
-            ]);
+                $post->fill([
+                    'kind' => $kind,
+                    'title' => $title,
+                    'shown_on' => $shownOn,
+                    'summary' => $summary,
+                    'body_source' => $body->source,
+                    'body_html' => $body->html,
+                    'job_type' => $jobType,
+                    'apply_by' => $applyBy,
+                ]);
 
-            $old = $post->cover_photo_id === null ? null : WebsitePhoto::query()->findOrFail($post->cover_photo_id);
-            $new = $input['cover'] === null ? null : $this->upload($input['cover'], $coverAlt ?? $title);
-            if ($new !== null) {
-                $post->cover_photo_id = $new->id;
-            } elseif ($input['remove_cover']) {
-                $post->cover_photo_id = null;
-            } elseif ($old !== null && $coverAlt !== null && $coverAlt !== $old->alt) {
-                $this->updatePhoto->handle($old, $coverAlt, $old->caption);
-            }
-            $post->save();
+                $old = $post->cover_photo_id === null ? null : WebsitePhoto::query()->findOrFail($post->cover_photo_id);
+                $new = $input['cover'] === null ? null : $this->upload($input['cover'], $coverAlt ?? $title);
+                if ($new !== null) {
+                    $post->cover_photo_id = $new->id;
+                } elseif ($input['remove_cover']) {
+                    $post->cover_photo_id = null;
+                } elseif ($old !== null && $coverAlt !== null && $coverAlt !== $old->alt) {
+                    $this->updatePhoto->handle($old, $coverAlt, $old->caption);
+                }
+                $post->save();
 
-            if ($new !== null && $post->isPublished()) {
-                $this->publicPhotos->publish($new);
-            }
-            // Only once the post no longer points at it (its foreign key would refuse the delete).
-            if ($old !== null && $post->cover_photo_id !== $old->id) {
-                $this->deletePhoto->handle($old);
-            }
+                if ($new !== null && $post->isPublished()) {
+                    $this->publicPhotos->publish($new);
+                }
+                // Only once the post no longer points at it (its foreign key would refuse the delete).
+                if ($old !== null && $post->cover_photo_id !== $old->id) {
+                    $this->deletePhoto->handle($old);
+                }
 
-            return $post;
-        });
+                return $post;
+            });
+        } catch (QueryException $e) {
+            // Another one took the same address between the check and the save: save again for the next free one.
+            throw Violation::is($e, self::SLUG_INDEX) ? new FieldError('title', 'website.posts.slug_taken') : $e;
+        }
     }
 
     /** The cover's photo, the store's refusals shown on the cover's fields. */

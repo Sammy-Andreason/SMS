@@ -349,3 +349,29 @@ it('writes an event through the screens: the form saves, the list publishes, the
     expect($event->refresh()->status)->toBe(PublishStatus::Draft);
     Livewire::test(EventForm::class, ['event' => $event])->assertDontSee(__('website.events.view_on_site'));
 });
+
+it('refuses in words, never with a 500, an event that loses a race for its slug', function (): void {
+    eventEditor();
+    $draft = app(SaveEvent::class)->handle(null, eventInput(['title' => 'Old title']));
+    // Another editor saves an event with the same slug after this save chose it: the unique index refuses the save.
+    $raced = false;
+    WebsiteEvent::saving(function (WebsiteEvent $event) use (&$raced): void {
+        if ($raced || $event->title !== 'Sports Day') {
+            return;
+        }
+        $raced = true;
+        WebsiteEvent::factory()->create(['title' => 'Rival', 'slug' => $event->slug]);
+    });
+
+    foreach ([null, $draft] as $saving) {
+        $raced = false;
+        $refused = eventRefusal(fn () => app(SaveEvent::class)->handle($saving, eventInput(['title' => 'Sports Day'])));
+        expect([$refused->field, $refused->messageKey])->toBe(['title', 'website.events.slug_taken']);
+    }
+    expect(__('website.events.slug_taken'))->not->toBe('website.events.slug_taken')
+        ->and(WebsiteEvent::query()->where('slug', 'sports-day')->exists())->toBeFalse()
+        ->and($draft->refresh()->title)->toBe('Old title');
+
+    $raced = true;
+    expect(app(SaveEvent::class)->handle($draft->refresh(), eventInput(['title' => 'Sports Day']))->slug)->toBe('sports-day');
+});

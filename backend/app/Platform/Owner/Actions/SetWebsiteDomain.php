@@ -37,7 +37,14 @@ final readonly class SetWebsiteDomain
     {
         EnsurePlatformOwner::authorize();
 
-        $domain = self::normalize($domain);
+        $typed = $domain;
+        $domain = self::normalize($typed);
+
+        // Only blank input removes the domain: typed text that normalises to nothing (a path, a query, a bare scheme)
+        // is a typo, refused rather than clearing a live domain.
+        if ($domain === null && trim((string) $typed) !== '') {
+            throw new FieldError('domain', 'owner.schools.domain_invalid');
+        }
 
         if ($domain !== null) {
             self::check($domain, $school);
@@ -64,7 +71,7 @@ final readonly class SetWebsiteDomain
             });
         } catch (UniqueConstraintViolationException $e) {
             // Another school took the domain between the check and the save; answer as the check would have.
-            if (Violation::is($e, 'schools_website_domain_unique') || str_contains($e->getMessage(), 'Key (website_domain)=')) {
+            if (Violation::is($e, 'schools_website_domain_unique')) {
                 throw new FieldError('domain', 'owner.schools.domain_taken');
             }
 

@@ -32,6 +32,8 @@ class WebsiteServiceProvider extends ServiceProvider
      */
     public const array REFUSALS = [
         404 => 'website.public.refused.not_found',
+        // A method no site page takes (a POST to a page): the site's pages answer GET only.
+        405 => 'website.public.refused.not_found',
         419 => 'website.public.refused.expired',
         429 => 'website.public.refused.too_many',
         413 => 'website.public.refused.too_large',

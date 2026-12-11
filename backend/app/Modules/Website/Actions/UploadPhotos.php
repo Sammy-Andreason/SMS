@@ -45,8 +45,8 @@ final readonly class UploadPhotos
         $this->current->require();
         AccessContext::require(WebsitePermission::MANAGE);
 
-        if ($album !== null && $event !== null) {
-            throw new LogicException('A website photo belongs to an album or an event, never both.');
+        if (($album === null) === ($event === null)) {
+            throw new LogicException('Photos added in a batch belong to an album or an event: one of them, never both.');
         }
         if ($files === []) {
             throw new FieldError('photos', 'website.photos.required');
@@ -56,10 +56,13 @@ final readonly class UploadPhotos
         }
 
         $missing = new FieldError('alt', 'website.photos.alt_required');
-        $alt = FieldInput::text($defaultAlt, $missing) ?? FieldInput::text($album->name ?? $event->title ?? null, $missing, PHP_INT_MAX) ?? throw $missing;
-        $publish = $album !== null || ($event?->isPublished() ?? false);
+        $alt = FieldInput::text($defaultAlt, new FieldError('alt', 'website.photos.alt_too_long'))
+            ?? FieldInput::text($album->name ?? $event->title ?? null, $missing, PHP_INT_MAX) ?? throw $missing;
 
-        return Transactions::run(function () use ($files, $album, $event, $alt, $publish): array {
+        return Transactions::run(function () use ($files, $album, $event, $alt): array {
+            // The event's status as stored, under its row lock, not the caller's copy: an unpublish that committed
+            // since keeps these photos private, and one still running waits and then withdraws them with the rest.
+            $publish = $event === null || WebsiteEvent::query()->lockForUpdate()->findOrFail($event->id)->isPublished();
             $owner = WebsitePhoto::query();
             $owner = $album !== null ? $owner->where('album_id', $album->id) : $owner->where('event_id', $event?->id);
             $last = $owner->max('position');

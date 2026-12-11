@@ -885,7 +885,7 @@ it('catches Banking reaching past the ledger\'s contracts or into Payables (cana
 });
 
 it('lets the public website\'s controllers read only through PublicSite', function (): void {
-    // The canary is in PublicSiteRoutesTest, beside the public routes' own rules.
+    // The canary is in PublicSiteRoutesTest, beside the public routes' own rules; the rule runs on the real files here only.
     expect(ArchitectureRules::publicSiteReads(appFiles()))->toBe([]);
 });
 

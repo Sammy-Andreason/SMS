@@ -10,9 +10,11 @@ use App\Modules\Website\PublishStatus;
 use App\Modules\Website\WebsitePermission;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Database\Transactions;
+use App\Platform\Database\Violation;
 use App\Platform\Http\FieldError;
 use App\Platform\Http\FieldInput;
 use App\Platform\Tenancy\CurrentSchool;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Str;
 
 /**
@@ -23,7 +25,8 @@ use Illuminate\Support\Str;
  *
  * The slug as a post's (SavePost): from the title, or `event-` and the id's first 8 characters for a title that gives
  * none, with `-2`, `-3` while the school has it taken; a draft takes a new one when its title changes, a published
- * event keeps its own. Its photos and write-up are kept by their own Actions. Needs website.manage.
+ * event keeps its own; a race for the same slug is refused in words, as a post's (`title|website.events.slug_taken`).
+ * Its photos and write-up are kept by their own Actions. Needs website.manage.
  */
 final readonly class SaveEvent
 {
@@ -35,6 +38,9 @@ final readonly class SaveEvent
 
     /** A time typed as HH:MM, 00:00 to 23:59. */
     private const string TIME = '/^(?:[01]\d|2[0-3]):[0-5]\d$/';
+
+    /** The unique index on the school and the slug. */
+    private const string SLUG_INDEX = 'website_events_school_id_slug_unique';
 
     public function __construct(private CurrentSchool $current) {}
 
@@ -60,29 +66,34 @@ final readonly class SaveEvent
         $type = FieldInput::enum($input['type'], EventType::class, new FieldError('type', 'website.events.type_invalid'));
         $note = FieldInput::text($input['note'], new FieldError('note', 'website.events.note_too_long'), self::MAX_NOTE);
 
-        return Transactions::run(function () use ($event, $title, $startsOn, $endsOn, $startsAt, $place, $type, $note): WebsiteEvent {
-            $event ??= new WebsiteEvent;
-            if (! $event->exists) {
-                $event->id = $event->newUniqueId();
-                $event->status = PublishStatus::Draft;
-            }
-            if (! $event->exists || (! $event->isPublished() && $event->title !== $title)) {
-                $event->slug = $this->slugFor($title, $event->id);
-            }
+        try {
+            return Transactions::run(function () use ($event, $title, $startsOn, $endsOn, $startsAt, $place, $type, $note): WebsiteEvent {
+                $event ??= new WebsiteEvent;
+                if (! $event->exists) {
+                    $event->id = $event->newUniqueId();
+                    $event->status = PublishStatus::Draft;
+                }
+                if (! $event->exists || (! $event->isPublished() && $event->title !== $title)) {
+                    $event->slug = $this->slugFor($title, $event->id);
+                }
 
-            $event->fill([
-                'title' => $title,
-                'starts_on' => $startsOn,
-                'ends_on' => $endsOn === $startsOn ? null : $endsOn,
-                'starts_at' => $startsAt,
-                'place' => $place,
-                'type' => $type,
-                'note' => $note,
-            ]);
-            $event->save();
+                $event->fill([
+                    'title' => $title,
+                    'starts_on' => $startsOn,
+                    'ends_on' => $endsOn === $startsOn ? null : $endsOn,
+                    'starts_at' => $startsAt,
+                    'place' => $place,
+                    'type' => $type,
+                    'note' => $note,
+                ]);
+                $event->save();
 
-            return $event;
-        });
+                return $event;
+            });
+        } catch (QueryException $e) {
+            // Another one took the same address between the check and the save: save again for the next free one.
+            throw Violation::is($e, self::SLUG_INDEX) ? new FieldError('title', 'website.events.slug_taken') : $e;
+        }
     }
 
     /** The title's slug, or `event-` and the id's first 8 characters, with `-2`, `-3` while another event has it. */

@@ -13,6 +13,7 @@ use App\Modules\Website\Livewire\Gallery\Album as AlbumScreen;
 use App\Modules\Website\Livewire\Gallery\Index as GalleryIndex;
 use App\Modules\Website\Models\WebsiteAlbum;
 use App\Modules\Website\Models\WebsitePhoto;
+use App\Modules\Website\Models\WebsitePost;
 use App\Modules\Website\Photos\PhotoUrls;
 use App\Modules\Website\Queries\PublicSite;
 use App\Platform\Audit\Models\AuditEvent;
@@ -23,6 +24,7 @@ use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
@@ -358,4 +360,28 @@ it('keeps albums through the screens: the list adds, moves and deletes, the albu
     $list->call('deleteAlbum')->assertHasNoErrors();
     expect(albumOrder())->toBe(['Academies & clubs'])
         ->and(WebsitePhoto::query()->whereKey($b->id)->exists())->toBeFalse();
+});
+
+it('refuses in the album\'s words to delete an album whose photo a post shows, and keeps everything', function (): void {
+    galleryEditor();
+    $album = app(SaveAlbum::class)->handle(null, 'Sports');
+    [$photo] = albumPhotos($album, 1);
+    // A post points at the album's photo (no screen does this today; W9 and W10 may): its foreign key refuses.
+    $post = WebsitePost::factory()->create();
+    DB::table('website_posts')->where('id', $post->id)->update(['cover_photo_id' => $photo->id]);
+
+    $refused = albumRefusal(fn () => app(DeleteAlbum::class)->handle($album));
+
+    expect([$refused->field, $refused->messageKey])->toBe(['album', 'website.album.photo_in_use'])
+        ->and(__('website.album.photo_in_use'))->not->toBe('website.album.photo_in_use')
+        ->and(WebsiteAlbum::query()->whereKey($album->id)->exists())->toBeTrue()
+        ->and($photo->refresh()->public_at)->not->toBeNull();
+    Website::publicDisk()->assertExists(Website::copies($photo));
+
+    // The list shows it above the albums.
+    Livewire::test(GalleryIndex::class)
+        ->call('askDeleteAlbum', $album->id)
+        ->call('deleteAlbum')
+        ->assertSee(__('website.album.photo_in_use'))
+        ->assertHasErrors(['albumError']);
 });

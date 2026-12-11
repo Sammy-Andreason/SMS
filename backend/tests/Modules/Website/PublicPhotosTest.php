@@ -460,3 +460,86 @@ it('queues nothing and keeps the copies when the delete or the withdraw is rolle
     expect(WebsitePhoto::query()->whereKey($deleted->id)->exists())->toBeTrue()
         ->and($withdrawn->refresh()->public_at)->not->toBeNull();
 });
+
+// Phase W1 end, minors W4-m1, m2, m4, m8 and m10.
+
+it('reads the event\'s status from the database under a lock when photos are added, not from the caller\'s copy', function (): void {
+    photoEditor();
+    $event = WebsiteEvent::factory()->published()->create();
+    $stalePublished = WebsiteEvent::query()->findOrFail($event->id);
+    $event->status = PublishStatus::Draft;
+    $event->published_at = null;
+    $event->save();
+
+    // The caller's copy still says published, but the event was unpublished meanwhile: the photo is not published.
+    [$photo] = app(UploadPhotos::class)->handle([photoUpload()], null, $stalePublished, '');
+    expect($photo->refresh()->public)->toBeFalse();
+    photoDisk()->assertMissing(photoCopies($photo));
+
+    // The other way round: published meanwhile, the photo goes public with it.
+    $staleDraft = WebsiteEvent::query()->findOrFail($event->id);
+    $event->status = PublishStatus::Published;
+    $event->published_at = now()->toImmutable();
+    $event->save();
+    [$late] = app(UploadPhotos::class)->handle([photoUpload()], null, $staleDraft, '');
+    expect($late->refresh()->public_at)->not->toBeNull();
+});
+
+it('refuses photos for neither an album nor an event', function (): void {
+    photoEditor();
+
+    expect(fn () => app(UploadPhotos::class)->handle([photoUpload()], null, null, 'Hall'))->toThrow(LogicException::class)
+        ->and(WebsitePhoto::query()->count())->toBe(0);
+});
+
+it('refuses an over-long alt text as too long, not as missing', function (): void {
+    photoEditor();
+    $long = str_repeat('a', 256);
+    $album = WebsiteAlbum::factory()->create();
+    $photo = app(UploadPhoto::class)->handle(photoUpload(), 'Hall');
+
+    foreach ([
+        fn () => app(UploadPhotos::class)->handle([photoUpload()], $album, null, $long),
+        fn () => app(UploadPhoto::class)->handle(photoUpload(), $long),
+        fn () => app(UpdatePhoto::class)->handle($photo, $long, null),
+    ] as $call) {
+        $refused = photoRefusal($call);
+        expect([$refused->field, $refused->messageKey])->toBe(['alt', 'website.photos.alt_too_long']);
+    }
+    expect(__('website.photos.alt_too_long'))->not->toBe('website.photos.alt_too_long');
+});
+
+it('retries writing the public copies with a backoff, and logs the last failure', function (): void {
+    photoEditor();
+    $job = new WritePhotoRenditions('a-photo-id');
+
+    expect($job->tries)->toBe(WritePhotoRenditions::TRIES)
+        ->and(WritePhotoRenditions::TRIES)->toBeGreaterThan(1)
+        ->and($job->backoff())->toBe([10, 60, 300, 900]);
+
+    $logged = [];
+    Event::listen(MessageLogged::class, function (MessageLogged $log) use (&$logged): void {
+        $logged[] = $log;
+    });
+    $job->failed(new RuntimeException('The bucket timed out.'));
+    $errors = array_values(array_filter($logged, fn (MessageLogged $log): bool => $log->level === 'error' && str_contains($log->message, 'public copies')));
+    expect($errors)->toHaveCount(1)
+        ->and($errors[0]->context['photo_id'] ?? null)->toBe('a-photo-id');
+});
+
+it('refuses in words a cover chosen while another was made the cover in the same instant', function (): void {
+    photoEditor();
+    $album = WebsiteAlbum::factory()->create();
+    [$a, $b] = app(UploadPhotos::class)->handle([photoUpload('a.jpg', 8, 8), photoUpload('b.jpg', 8, 8)], $album, null, '');
+    // Another editor makes $b the cover after this one read the covers: the one-cover index refuses the save.
+    WebsitePhoto::saving(function (WebsitePhoto $photo) use ($a, $b): void {
+        if ($photo->id === $a->id && $photo->is_cover) {
+            DB::table('website_photos')->where('id', $b->id)->update(['is_cover' => true]);
+        }
+    });
+
+    $refused = photoRefusal(fn () => app(SetCoverPhoto::class)->handle($a));
+
+    expect([$refused->field, $refused->messageKey])->toBe(['photo', 'website.photos.cover_changed'])
+        ->and(WebsitePhoto::query()->where('is_cover', true)->count())->toBe(0);
+});

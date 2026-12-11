@@ -11,8 +11,10 @@ use App\Platform\Files\PublicImages;
 
 /**
  * The addresses of a website photo: its public copy (only once written), or, for the staff preview, a short-lived
- * signed link to its private original, shown inline. Neither ever holds a quote, a parenthesis or a backslash (they
- * go inside CSS url('...'): the public photo component).
+ * signed link to its private original, shown inline. Both go inside CSS url('...') (the public photo component), so
+ * neither may hold a quote, a parenthesis, a backslash or a space: the public address is checked for them by
+ * PublicImages::url; the preview's is the signed files route of the school's slug and the file's UUID, which cannot hold them
+ * (PublicPhotosTest pins both against a strict pattern).
  */
 final readonly class PhotoUrls
 {

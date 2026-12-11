@@ -71,7 +71,8 @@ it('refuses a domain another school has, an invalid one and a staff host', funct
     expect(refusedWith(fn () => app(SetWebsiteDomain::class)->handle($a, 'riverside.test')))->toBe('domain|owner.schools.domain_taken')
         ->and(refusedWith(fn () => app(SetWebsiteDomain::class)->handle($a, 'https://www.Riverside.test/')))->toBe('domain|owner.schools.domain_taken');
 
-    foreach (['hillview', 'hill view.test', 'hillview..test', '-hillview.test', 'hillview-.test', 'hillview.test:8080', 'hill_view.test', 'hillview.test.', 'javascript:alert(1)', str_repeat('a', 250).'.test'] as $invalid) {
+    // Typed text that is only a path, a query or a scheme would otherwise clear a live domain (phase W1 end, W2-m1).
+    foreach (['hillview', '/hillview.test', '//hillview.test', 'https://', '/about', '?x=1', '#top', 'hill view.test', 'hillview..test', '-hillview.test', 'hillview-.test', 'hillview.test:8080', 'hill_view.test', 'hillview.test.', 'javascript:alert(1)', str_repeat('a', 250).'.test'] as $invalid) {
         expect(refusedWith(fn () => app(SetWebsiteDomain::class)->handle($a, $invalid)))->toBe('domain|owner.schools.domain_invalid', $invalid);
     }
 

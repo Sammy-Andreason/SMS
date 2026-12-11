@@ -223,3 +223,13 @@ it('carries the reduced-motion rule and no reveal animation in the stylesheet', 
         ->and($css)->not->toContain('@keyframes')
         ->and($css)->not->toMatch('#animation\s*:#');
 });
+
+it('answers a request in a method no site page takes with the refusal page, not the framework\'s', function (string $mode): void {
+    $a = Website::school('hillview.test');
+
+    // The site's pages answer GET only: a POST to one is refused (405) on the site's own page (phase W1 end, W2-m3).
+    http()->post(siteUrl($a, $mode, '/news'))
+        ->assertStatus(405)
+        ->assertSee(__('website.public.refused.not_found'))
+        ->assertSee('website-assets/css/styles.css', false);
+})->with('site modes');

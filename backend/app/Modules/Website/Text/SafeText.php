@@ -174,8 +174,9 @@ final readonly class SafeText
 
     /**
      * $text with a backslash before what would make it a heading (`#`, or a line of `-`, `=`, `*`, `_` under text),
-     * a quote (`>`), code (backticks, `~`), a numbered list (`1.`, `2)`), a link definition (`[x]: ...`) or, after a
-     * bullet ($inBullet), a nested list.
+     * a quote (`>`), code (backticks, `~`), a block of HTML (`<div>`, `<p>`, `<!-- -->`: CommonMark would show it as
+     * text outside any paragraph and run its lines together; a typed `<https://...>` then shows as typed too), a
+     * numbered list (`1.`, `2)`), a link definition (`[x]: ...`) or, after a bullet ($inBullet), a nested list.
      */
     private static function escapeBlockStart(string $text, bool $inBullet): string
     {
@@ -183,9 +184,9 @@ final readonly class SafeText
             return '\\'.$text;
         }
 
-        // One mark at the start: `#`, `>`, `~`, the `.` or `)` after a number, the `[` of `[x]:`, and in a bullet a
-        // second bullet mark.
-        $mark = '/^(?:[#>~]|\d+\K[.)]|\[(?=[^\]]*\]:)'.($inBullet ? '|[-*+](?=[ \t]|$)' : '').')/';
+        // One mark at the start: `#`, `>`, `~`, `<`, the `.` or `)` after a number, the `[` of `[x]:`, and in a bullet
+        // a second bullet mark.
+        $mark = '/^(?:[#>~<]|\d+\K[.)]|\[(?=[^\]]*\]:)'.($inBullet ? '|[-*+](?=[ \t]|$)' : '').')/';
         $text = (string) preg_replace($mark, '\\\\$0', $text);
 
         // Every backtick of a leading run.
