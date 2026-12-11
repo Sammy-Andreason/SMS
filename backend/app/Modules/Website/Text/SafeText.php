@@ -159,8 +159,9 @@ final readonly class SafeText
     /**
      * The source, line by line, so text pasted from Word, Google Docs or an email makes only paragraphs and bulleted
      * lists (Review Focus 3): leading spaces and tabs go (no code blocks, no nesting); a bullet glyph (`•`, `·`,
-     * `*`, `–`, `+`) and a space become `- `; then the marks that would start another block are escaped, after a
-     * bullet too, so they show as typed.
+     * `*`, `–`, `+`), a space and some words become `- `; a bullet glyph with nothing after it is shown as typed (an
+     * empty list item, or under a line of text a heading's underline, would come of it); then the marks that would
+     * start another block are escaped, after a bullet too, so they show as typed.
      */
     private static function plainLines(string $source): string
     {
@@ -169,7 +170,7 @@ final readonly class SafeText
         foreach ($lines as $index => $line) {
             $line = ltrim($line, " \t");
 
-            if (! self::isMarksOnly($line) && preg_match('/^(?:[-*+•·–])[ \t]+(.*)$/u', $line, $bullet) === 1) {
+            if (! self::isMarksOnly($line) && preg_match('/^(?:[-*+•·–])[ \t]+(\S.*)$/u', $line, $bullet) === 1) {
                 $line = '- '.self::escapeBlockStart($bullet[1]);
             } else {
                 $line = self::escapeBlockStart($line);

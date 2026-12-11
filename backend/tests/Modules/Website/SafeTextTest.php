@@ -198,6 +198,24 @@ it('makes only p and ul at the top level, and li only inside ul, from pasted tex
         ->and(substr_count($html, '<ul>'))->toBe(1);
 });
 
+it('makes no empty list item and keeps the paragraph above for a bullet mark with nothing after it', function (string $source, string $expected): void {
+    $html = SafeText::fromSource($source)->html;
+
+    expect($html)->toBe($expected)
+        ->and($html)->not->toContain('<li></li>')
+        // No text outside a paragraph or a list item at the top level.
+        ->and(trim((string) preg_replace('~<(p|ul)>.*?</\1>~s', '', $html)))->toBe('')
+        ->and(array_diff(array_unique(elementPairs($html)), ['body>p', 'body>ul', 'ul>li', 'p>br', 'li>br']))->toBe([]);
+})->with([
+    'plus and a space' => ['+ ', '<p>&#43;</p>'],
+    'plus and a tab' => ["+\t", '<p>&#43;</p>'],
+    'a bullet glyph and a space' => ['• ', '<p>•</p>'],
+    'a glyph under a line of text' => ["Bring:\n• \n• Water", "<p>Bring:<br />\n•</p>\n<ul>\n<li>Water</li>\n</ul>"],
+    'a middle dot between lines' => ["Line one\nLine two\n· \nLine three", "<p>Line one<br />\nLine two<br />\n·<br />\nLine three</p>"],
+    'an en dash between bullets' => ["- a\n– \n- b", "<ul>\n<li>a<br />\n–</li>\n<li>b</li>\n</ul>"],
+    'plus under a line of text' => ["Above\n+ ", "<p>Above<br />\n&#43;</p>"],
+]);
+
 it('keeps a single line break inside a paragraph as br', function (): void {
     $html = SafeText::fromSource("Nazhoen Lane\nUpper Town\n  Thimphu")->html;
 
