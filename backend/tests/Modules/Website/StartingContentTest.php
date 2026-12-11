@@ -330,8 +330,21 @@ it('loads the real photo set from website-demo/assets', function (): void {
 });
 
 it('fetches every public page after loading and finds no em dash and no banned word in the rendered HTML', function (string $mode): void {
+    // A root with a photo for the gallery, a past event and the article too, so their photo markup (link labels,
+    // lightbox) is rendered; the clock before the demo's first upcoming event, so the upcoming rows are too.
+    $root = sys_get_temp_dir().'/sms-starting-'.bin2hex(random_bytes(4));
+    File::copyDirectory(base_path('tests/Fixtures/website-photos'), $root);
+    foreach (['img/gallery/campus/01.jpg', 'img/events/science-fair-2026/01.jpg', 'img/academies/sports.jpg'] as $path) {
+        File::ensureDirectoryExists(dirname($root.'/'.$path));
+        copy(base_path('tests/Fixtures/website-photos/img/hero/hero-1.jpg'), $root.'/'.$path);
+    }
+    http()->travelTo(CarbonImmutable::parse('2026-11-15 10:00', 'Asia/Thimphu'));
     $school = startingSchool();
-    app(LoadStartingContent::class)->handle();
+    try {
+        app(LoadStartingContent::class)->handle($root);
+    } finally {
+        File::deleteDirectory($root);
+    }
     $paths = ['/', '/about', '/academics', '/admissions', '/events', '/news', '/news?kind=vacancy', '/gallery', '/contact', '/no-such-page'];
     foreach (WebsitePost::query()->get() as $post) {
         $paths[] = '/news/'.$post->slug;
@@ -346,9 +359,26 @@ it('fetches every public page after loading and finds no em dash and no banned w
         $response = http()->get(siteUrl($school, $mode, $path));
         expect($response->status())->toBe($path === '/no-such-page' ? 404 : 200, $path);
         $html = (string) $response->getContent();
+        if (in_array($path, ['/gallery', '/events'], true)) {
+            expect($html)->toContain('album-item');
+        }
         expect(ArchitectureRules::containsBannedWord($html))->toBeFalse($path);
         foreach (demoLeftovers() as $leftover) {
             expect(str_contains($html, $leftover))->toBeFalse("{$path} carries [{$leftover}]");
         }
     }
 })->with('site modes');
+
+it('loads every text with no photos when the photo root is missing', function (): void {
+    startingSchool();
+    Queue::fake();
+
+    app(LoadStartingContent::class)->handle('/no/such/starting-photos');
+
+    expect(WebsitePhoto::query()->count())->toBe(0)
+        ->and(WebsitePage::query()->whereNotNull('published_at')->count())->toBe(9)
+        ->and(WebsitePost::query()->where('status', 'published')->count())->toBe(8)
+        ->and(WebsiteEvent::query()->where('status', 'published')->count())->toBe(13)
+        ->and(WebsitePerson::query()->count())->toBe(12);
+    Queue::assertNothingPushed();
+});
