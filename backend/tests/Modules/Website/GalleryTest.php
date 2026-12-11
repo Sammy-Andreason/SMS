@@ -473,3 +473,23 @@ it('locks the album before reading its photos to delete, and before adding photo
         ->and($lock)->toBeLessThan(firstQuery($delete, '~^select .* from "website_photos"~'))
         ->and(WebsiteAlbum::query()->whereKey($album->id)->exists())->toBeFalse();
 });
+
+it('shows a photo on the website by its small public copy in the panel, and reads the stored files in one query (review M7)', function (): void {
+    galleryEditor();
+    $album = app(SaveAlbum::class)->handle(null, 'Sports day');
+    $photos = albumPhotos($album, 3);
+    Queue::fake();
+    // One more whose copies are not written yet: its thumbnail is the private original, through a signed link.
+    [$waiting] = albumPhotos($album, 1);
+
+    $queries = albumQueries(fn () => Livewire::test(AlbumScreen::class, ['album' => $album]));
+    $html = Livewire::test(AlbumScreen::class, ['album' => $album])->html();
+
+    foreach ($photos as $photo) {
+        // The public copy, not a signed link to the original (whose address holds the file's id).
+        expect($html)->toContain(e((string) app(PhotoUrls::class)->public($photo, 480)))
+            ->and($html)->not->toContain($photo->file_id);
+    }
+    expect($html)->toContain($waiting->file_id)
+        ->and(count(array_filter($queries, fn (string $sql): bool => preg_match('~^select .* from "files"~', $sql) === 1)))->toBeLessThanOrEqual(1);
+});

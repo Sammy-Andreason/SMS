@@ -15,6 +15,7 @@ use App\Modules\Website\Models\WebsiteEvent;
 use App\Modules\Website\Models\WebsitePhoto;
 use App\Modules\Website\Photos\PhotoUrls;
 use App\Modules\Website\WebsitePermission;
+use App\Platform\Files\PublicImages;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\UploadedFile;
@@ -153,16 +154,21 @@ trait PhotoPanel
     }
 
     /**
-     * The owner's photos by position (the order Up and Down change), each with a short-lived private link for its
-     * thumbnail: what the photo panel view lists.
+     * The owner's photos by position (the order Up and Down change), each with its thumbnail's address: its smallest
+     * public copy once written, else a short-lived private link to the original (the stored files read in one query):
+     * what the photo panel view lists.
      *
      * @return list<array{photo: WebsitePhoto, url: string}>
      */
     private function panelPhotoRows(): array
     {
         $urls = app(PhotoUrls::class);
+        $thumbnail = min(PublicImages::WIDTHS);
 
-        return array_values($this->panelPhotos()->map(fn (WebsitePhoto $photo): array => ['photo' => $photo, 'url' => $urls->preview($photo)])->all());
+        return array_values($this->panelPhotos()->load('file')->map(fn (WebsitePhoto $photo): array => [
+            'photo' => $photo,
+            'url' => $urls->public($photo, $thumbnail) ?? $urls->preview($photo),
+        ])->all());
     }
 
     /** One of the owner's photos (a photo of another album or event, or of none, is not found). */

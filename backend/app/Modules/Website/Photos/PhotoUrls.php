@@ -36,7 +36,9 @@ final readonly class PhotoUrls
     /** A signed link to the private original, shown inline: for the staff preview only (it checks website.manage). */
     public function preview(WebsitePhoto $photo): string
     {
-        $file = StoredFile::query()->findOrFail($photo->file_id);
+        // The stored file loaded with the photo (the photo panel loads them for every photo at once), else read here.
+        $file = $photo->relationLoaded('file') ? $photo->file : null;
+        $file ??= StoredFile::query()->findOrFail($photo->file_id);
 
         return $this->files->temporaryUrl($file, self::PREVIEW_MINUTES, inline: true);
     }
