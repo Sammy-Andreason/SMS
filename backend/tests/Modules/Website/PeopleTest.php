@@ -185,6 +185,23 @@ it('hides a person without a name from the public, and shows them once named', f
         ->assertSeeInOrder(['<div class="person">', 'class="photo photo--round has-img" role="img" aria-label="Pema Lhamo"', '/480.jpg', '<strong>Pema Lhamo</strong><br><small>Board Member</small>', '<strong>Karma Dorji</strong>'], false);
 })->with('site modes');
 
+it('shows a blank circle, hidden from screen readers, for a named person without a photo, so names line up', function (string $mode): void {
+    $school = peopleEditor();
+    $board = app(SavePeopleGroup::class)->handle(null, 'Board members');
+    app(SavePerson::class)->handle(null, $board, personInput(['name' => 'Pema Lhamo', 'role' => 'Board Member', 'photo' => Website::jpeg('board.jpg')]));
+    app(SavePerson::class)->handle(null, $board, personInput(['name' => 'Karma Dorji', 'role' => 'Chairperson']));
+    ActsInSchool::none();
+
+    $blank = '<div class="photo photo--round photo--blank" aria-hidden="true"></div>';
+    $html = (string) http()->get(siteUrl($school, $mode, '/about'))->assertOk()
+        ->assertSeeInOrder([
+            '<div class="person">', 'class="photo photo--round has-img" role="img" aria-label="Pema Lhamo"', '<strong>Pema Lhamo</strong>',
+            '<div class="person">', $blank, '<strong>Karma Dorji</strong>',
+        ], false)
+        ->getContent();
+    expect(substr_count($html, 'photo--blank'))->toBe(1);
+})->with('site modes');
+
 it('copies a named person\'s photo to the public disk and removes every width on replace, on remove, on DeletePerson and when the name is cleared', function (): void {
     peopleEditor();
     $disk = Website::publicDisk();

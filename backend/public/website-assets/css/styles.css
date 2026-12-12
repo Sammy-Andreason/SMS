@@ -533,3 +533,8 @@ ul.events { list-style: none; padding: 0; margin-top: 0; }
 
 /* Past events (W13): a past event with no photos keeps its own height beside one with an album, not a tall empty card. */
 .past-event:not(:has(.past-photos)) { align-self: start; }
+
+/* Our People (owner follow-up 2026-12-12, WR105): a person without a photo gets a blank circle of the photo's size, so
+   their name lines up with their neighbours'; plain, with no stripes and no label pill. */
+.photo--blank { background-image: none; background-color: var(--line); }
+.photo--blank::after { display: none; }
