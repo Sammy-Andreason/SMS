@@ -30,7 +30,7 @@ beforeEach(function (): void {
 
 /**
  * @param  TestResponse<Response>  $response
- * @return array<string, list<string|null>>
+ * @return array<list<string|null>> keyed as HeaderBag::all() keys them (PHP makes a numeric header name an int key)
  */
 function headersBesidesDate(TestResponse $response): array
 {

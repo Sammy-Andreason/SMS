@@ -70,7 +70,7 @@ it('sends staff hosts to the staff app and school domains to their site, with th
     }
 
     // Edge forms (W2 re-review minor): a port and an uppercase host are still the staff host; a trailing dot makes
-    // a host that is not a staff one (the site's, unknown school); a `./` in the path is a path no route has.
+    // a host that is not a staff one (the site's, unknown school); a `./` in the path is a path no staff route has.
     $expected['http://localhost:8000/login'] = 'login';
     $expected['http://LOCALHOST/login'] = 'login';
     $expected['http://Staff.Example.Test/site/some-school'] = 'site.slug.home';
@@ -79,13 +79,19 @@ it('sends staff hosts to the staff app and school domains to their site, with th
     $expected['http://localhost/./login'] = '404';
     $expected['http://hillview.test/./login'] = 'site.host.missing';
 
-    foreach (['uncached' => $uncached, 'cached' => $cached] as $form => $routes) {
+    // Symfony routing 8.2.1's compiled matcher refuses any path with a `.` or `..` segment (browsers resolve them
+    // before sending), so the cached form never binds a route for one. Laravel then tries the other verbs with its own
+    // matcher, finds the site's catch-all under HEAD, and answers 405 (Allow: HEAD), which a school's domain renders as
+    // the site's not-found page (WebsiteServiceProvider::REFUSALS). No route runs, the staff /login least of all.
+    $expectedCached = array_replace($expected, ['http://hillview.test/./login' => '405']);
+
+    foreach (['uncached' => [$uncached, $expected], 'cached' => [$cached, $expectedCached]] as $form => [$routes, $wanted]) {
         $reached = [];
-        foreach (array_keys($expected) as $url) {
+        foreach (array_keys($wanted) as $url) {
             $reached[$url] = reachedBy($routes, $url);
         }
 
-        expect($reached)->toBe($expected, "with {$form} routes");
+        expect($reached)->toBe($wanted, "with {$form} routes");
     }
 
     // Nothing was written: the cached form exists in memory only.
