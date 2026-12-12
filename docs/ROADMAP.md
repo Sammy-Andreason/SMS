@@ -11,7 +11,7 @@ Each stage gets its own detailed design (where needed) and implementation plan i
 |-------|------|--------------|--------------|----------------|----------------|
 | 1 | Foundation, Fees and Accounting | Schools, logins, setup, staff, students, import, tenancy and safety guard rails (`docs/ARCHITECTURE.md`); then fees, the ledger and full accounting on the staff web. The pilot drops the fee Excel sheet, and the books, bank reconciliation and month-end reports come from the system | 10–13 weeks: the foundation plan 4–5 weeks (17 tasks, ~20 build days; **Tasks 1–14 done 2026-11-14**), then the fees and accounting plan about 6–8 weeks | foundation: go-live in 1A; fees and accounts ~month 4½–5½ | 31 January 2027 |
 | 1A | Go-live | Hosted, backed up with point-in-time recovery, real email (no SMS for the pilot), pilot onboarded on the staff web | a few days | ~week 7–8 | before 31 January 2027 |
-| 2 | Attendance, Staff leave and the Mobile app | Pilot drops the paper registers and the leave register; parents, students and facilitators use the app; parents send payment proof in the app | 4–6 weeks | ~month 7–8, after app-store review | 31 January 2027, with the app released on the app stores |
+| 2 | Attendance, Staff leave and the Mobile app | Pilot drops the paper registers and the leave register; parents, students and facilitators use the app; parents send payment proof and ask leave for a child in the app; discipline notes (added 2026-12-12) | 4–6 weeks | ~month 7–8, after app-store review | 31 January 2027, with the app released on the app stores |
 | 3 | Timetable, Assignments, Class diary | Timetable built by the system with substitutes, assignments, the paper diary replaced | about 3 weeks (part of the old 4–5 week teaching stage) | from the first weeks of the school year | 31 January 2027 |
 | 4 | Results, rubrics and performance | Term report cards and growth views from the system | about 2 weeks (the rest of the old teaching stage) | after the first exams of the year | 31 March 2027 |
 | 5 | Library, Admissions, Enrichment, Appraisal | Barcode lending, online applications, after-school programs, staff appraisal and hiring | 3 weeks | ~month 12–13 | 30 April 2027 |
@@ -157,6 +157,14 @@ The pain the product was started for. Attendance needs the app, so the app arriv
 - Full staff profile on top of Stage 1's staff list: employment type, contract and probation dates, qualifications, bank account, documents.
 - Daily staff attendance; who is present and on leave today on the school overview.
 - School-set leave types, entitlements and carry-forward; leave requests in the app, approval by the principal, automatic balances.
+
+**Delivers — Parent leave requests for a child (owner, 2026-12-12)**
+- A parent asks in the app for leave for their child (dates and reason); the class facilitator sees it, and approved days show as "on leave" in attendance.
+
+**Delivers — Discipline notes (owner, 2026-12-12; was shown with Stage 3 in the prototype)**
+- Staff add a note to a student's record in the app or on the web: the day (today or the last school day), what happened, and how serious (minor or serious). Saving tells the parents.
+- Parents see their child's notes and tick "I have read this".
+- The class facilitator and the principal see the full record; another facilitator sees only the notes they wrote. The principal has a school-wide list with a "serious only" filter.
 
 **Must be answered before the Stage 2 design** (PRD §8b)
 - Leave types, entitlements and carry-forward rules.
