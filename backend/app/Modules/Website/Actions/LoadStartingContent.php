@@ -59,14 +59,14 @@ final readonly class LoadStartingContent
     ) {}
 
     /**
-     * Whether the starting content is $school's to load: its slug is config `sites.starting_content_school`. With
-     * none named, no school's.
+     * Whether the starting content is $school's to load: its slug is config `sites.starting_content_school`, read in
+     * any letter case (a slug is always lower case, CreateSchool). With none named, no school's.
      */
     public static function isFor(School $school): bool
     {
         $slug = config('sites.starting_content_school');
 
-        return is_string($slug) && trim($slug) !== '' && trim($slug) === $school->slug;
+        return is_string($slug) && trim($slug) !== '' && strtolower(trim($slug)) === $school->slug;
     }
 
     public function handle(?string $photoRoot = null): void

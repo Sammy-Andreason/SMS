@@ -21,9 +21,10 @@ return [
 
     // The slug of the one school the starting content belongs to (website plan W12, phase W2 fix wave, WR100): only it
     // is offered or loaded the starting content (its name, contact email and people). Any other school's website
-    // switches on empty, for its staff to fill in. Unset (the default), no school is offered it.
+    // switches on empty, for its staff to fill in. Unset (the default), no school is offered it. Typed in any letter
+    // case: a slug is always lower case.
     'starting_content_school' => (static function (): ?string {
-        $slug = trim((string) env('WEBSITE_STARTING_CONTENT_SCHOOL', ''));
+        $slug = strtolower(trim((string) env('WEBSITE_STARTING_CONTENT_SCHOOL', '')));
 
         return $slug === '' ? null : $slug;
     })(),

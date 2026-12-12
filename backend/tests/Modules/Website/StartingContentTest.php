@@ -493,6 +493,26 @@ it('offers and loads the starting content to no school while none is named', fun
     Queue::assertNothingPushed();
 });
 
+it('offers the starting content to the named school whatever the case its slug is typed in, and to no other school', function (): void {
+    $school = startingSchool(on: false, named: false);
+    $other = Website::school('riverside.test', on: false);
+    config(['sites.starting_content_school' => ' '.strtoupper($school->slug).' ']);
+    expect($school->slug)->toBe(strtolower($school->slug))
+        ->and(LoadStartingContent::isFor($school))->toBeTrue()
+        ->and(LoadStartingContent::isFor($other))->toBeFalse();
+    config(['sites.starting_content_school' => ucfirst($school->slug)]);
+    expect(LoadStartingContent::isFor($school))->toBeTrue();
+    Queue::fake();
+
+    Livewire::test(Start::class)->assertSee(__('website.start.intro'))->assertDontSee(__('website.start.intro_empty'));
+    app(SwitchWebsiteOn::class)->handle();
+
+    expect(WebsitePost::query()->count())->toBe(8);
+    app(CurrentSchool::class)->run($other, function (): void {
+        expect(WebsitePost::query()->count())->toBe(0);
+    });
+});
+
 it('refuses to load the starting content while the website is off, never switched or switched off', function (): void {
     $school = startingSchool(on: false);
     Queue::fake();
