@@ -33,11 +33,11 @@ use Livewire\WithFileUploads;
 
 /**
  * `/website/people`: Our People on the About page (website plan W10). The groups in the page's order (added by name,
- * renamed, moved up or down, an empty one deleted once confirmed), each with its people in order (added, edited, moved, deleted once confirmed). A person
- * without a name is kept for staff to fill in and marked as hidden from the website. A named person's photo that
- * should be on the website and is not (its copies never written) is marked, with "Try again". Every write re-checks
- * website.manage first (the route checks it too, plan N22) and goes through an Action; a group or person is found
- * only in this school.
+ * renamed, moved up or down, an empty one deleted once confirmed), each with its people in order (added, edited,
+ * moved, deleted once confirmed). A person without a name is kept for staff to fill in and marked as hidden from the
+ * website. A named person's photo that should be on the website and is not (its copies never written) is marked, with
+ * "Try again". Every write re-checks website.manage first (the route checks it too, plan N22) and goes through an
+ * Action; a group or person is found only in this school.
  */
 #[Layout('ui::layouts.school')]
 class People extends Component
@@ -143,7 +143,10 @@ class People extends Component
     public function deleteGroup(): void
     {
         $this->requirePermission(WebsitePermission::MANAGE);
-        $group = $this->group($this->deletingGroupId ?? '');
+        if ($this->deletingGroupId === null) {
+            return; // Nothing asked about: a second Confirm after the first did its work.
+        }
+        $group = $this->group($this->deletingGroupId);
         $this->deletingGroupId = null;
 
         if ($this->attempt(fn () => app(DeletePeopleGroup::class)->handle($group), fields: ['group' => 'listError'])) {
@@ -231,7 +234,10 @@ class People extends Component
     public function deletePerson(): void
     {
         $this->requirePermission(WebsitePermission::MANAGE);
-        $person = $this->person($this->deletingPersonId ?? '');
+        if ($this->deletingPersonId === null) {
+            return; // Nothing asked about: a second Confirm after the first did its work.
+        }
+        $person = $this->person($this->deletingPersonId);
         $this->deletingPersonId = null;
 
         if ($this->attempt(fn () => app(DeletePerson::class)->handle($person), fields: ['photo' => 'listError'])) {

@@ -1,9 +1,10 @@
 {{--
-    Every public page (website plan, Demo to views): the demo's head, header and footer, with the demo's own stylesheet
-    and script under public/website-assets (never the staff UI kit's). Sections: title, description, og (Open Graph
-    tags), nav (the active nav entry's key) and main. Reads $site (SiteContext), $urls (SiteUrls) and $siteText (the
-    `site` page's text, W9: logo, name, footer lines, email, Facebook, the site's own title and description); the
-    school's name stands in where the name is blank. The nav shows the pages the site has (SiteUrls::has).
+    Every public page (website plan, Demo to views): the demo's head, header and footer, with the demo's own
+    stylesheet and script under public/website-assets (never the staff UI kit's), each linked with its version
+    (SiteAssets). Sections: title, description, og (Open Graph tags), nav (the active nav entry's key) and main.
+    Reads $site (SiteContext), $urls (SiteUrls) and $siteText (the `site` page's text, W9: logo, name, footer lines,
+    email, Facebook, the site's own title and description); the school's name stands in where the name is blank. The
+    nav shows the pages the site has (SiteUrls::has).
 
     The script guard (Review Focus 2): the head script adds `js` (which lets scroll-reveal and the quotes carousel hide
     content until main.js shows it) and takes it away again after 3 seconds unless main.js has set
@@ -42,7 +43,7 @@
   @yield('og')
   <script>document.documentElement.classList.add('js'); setTimeout(function () { if (!window.__siteReady) { document.documentElement.classList.remove('js'); } }, 3000);</script>
   <x-site::fonts />
-  <link rel="stylesheet" href="{{ asset('website-assets/css/styles.css') }}">
+  <link rel="stylesheet" href="{{ \App\Modules\Website\Site\SiteAssets::url('css/styles.css') }}">
 </head>
 <body>
 
@@ -134,6 +135,6 @@
   </div>
 </footer>
 
-<script src="{{ asset('website-assets/js/main.js') }}" onerror="document.documentElement.classList.remove('js')"></script>
+<script src="{{ \App\Modules\Website\Site\SiteAssets::url('js/main.js') }}" onerror="document.documentElement.classList.remove('js')"></script>
 </body>
 </html>

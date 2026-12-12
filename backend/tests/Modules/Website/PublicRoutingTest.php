@@ -6,6 +6,8 @@ use App\Platform\Authorization\Role;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
 use App\Platform\Tenancy\PublicAddress;
+use Illuminate\Routing\CompiledRouteCollection;
+use Illuminate\Routing\RouteCollection;
 use Tests\Support\ActsInSchool;
 use Tests\Support\Website;
 
@@ -209,7 +211,7 @@ it('the layout removes the js class when main.js fails or never finishes', funct
     // The head script adds `js`, and a 3 second timer takes it away again unless main.js said it finished.
     expect($page)->toMatch('#<script>document\.documentElement\.classList\.add\(\'js\'\);\s*setTimeout\(function \(\) \{ if \(! ?window\.__siteReady\) \{ document\.documentElement\.classList\.remove\(\'js\'\); \} \}, 3000\);</script>#')
         // A main.js that fails to load takes it away at once.
-        ->and($page)->toMatch('#<script src="[^"]*website-assets/js/main\.js" onerror="document\.documentElement\.classList\.remove\(\'js\'\)"></script>#');
+        ->and($page)->toMatch('#<script src="[^"]*website-assets/js/main\.js\?v=[0-9a-f]{12}" onerror="document\.documentElement\.classList\.remove\(\'js\'\)"></script>#');
 
     // main.js's last line says it finished: a script that throws before it never says so.
     $lines = array_values(array_filter(array_map(trim(...), file(public_path('website-assets/js/main.js')) ?: []), fn (string $line): bool => $line !== ''));
@@ -224,12 +226,52 @@ it('carries the reduced-motion rule and no reveal animation in the stylesheet', 
         ->and($css)->not->toMatch('#animation\s*:#');
 });
 
-it('answers a request in a method no site page takes with the refusal page, not the framework\'s', function (string $mode): void {
+it('answers a request in a method no site page takes with the not-found page, not the framework\'s', function (string $mode): void {
     $a = Website::school('hillview.test');
 
-    // The site's pages answer GET only: a POST to one is refused (405) on the site's own page (phase W1 end, W2-m3).
+    // The site's pages answer GET only: a POST to one is refused on the site's own page (phase W1 end, W2-m3), as the
+    // site's not-found, status 404 and no Allow header (followups M7).
     http()->post(siteUrl($a, $mode, '/news'))
-        ->assertStatus(405)
+        ->assertStatus(404)
+        ->assertHeaderMissing('Allow')
         ->assertSee(__('website.public.refused.not_found'))
         ->assertSee('website-assets/css/styles.css', false);
+})->with('site modes');
+
+it('answers a path with a dot segment on a school domain as the site\'s not-found, with routes cached or not', function (bool $cached): void {
+    $a = Website::school('hillview.test');
+
+    // Cached routes (route:cache) refuse a `.` segment in the matcher and fall back to a 405 under HEAD, sent as the
+    // site's refusal page; uncached ones reach the site's own not-found page. Both are a 404 in the site's design with
+    // no Allow header (followups M7).
+    if ($cached) {
+        $routes = app('router')->getRoutes();
+        if (! $routes instanceof RouteCollection) {
+            throw new LogicException('The tests run on uncached routes.');
+        }
+        app('router')->setCompiledRoutes($routes->compile());
+        expect(app('router')->getRoutes())->toBeInstanceOf(CompiledRouteCollection::class);
+    }
+
+    foreach (['http://hillview.test/./login', 'http://hillview.test/news/./x', 'http://localhost/site/'.$a->slug.'/./x'] as $url) {
+        http()->get($url)
+            ->assertStatus(404)
+            ->assertHeaderMissing('Allow')
+            ->assertSee('website-assets/css/styles.css', false);
+    }
+})->with(['uncached' => false, 'cached' => true]);
+
+it('links the site\'s stylesheet and script with a version taken from their content, on pages and refusals', function (string $mode): void {
+    $a = Website::school('hillview.test');
+    $version = fn (string $path): string => substr((string) hash_file('xxh3', public_path('website-assets/'.$path)), 0, 12);
+
+    // A returning visitor's browser fetches a changed stylesheet or script again rather than keeping its old copy
+    // (followups M9): the version changes with the file's content.
+    $css = 'website-assets/css/styles.css?v='.$version('css/styles.css').'">';
+    $js = 'website-assets/js/main.js?v='.$version('js/main.js').'"';
+    http()->get(siteUrl($a, $mode, '/'))->assertOk()->assertSee($css, false)->assertSee($js, false);
+    // The refusal page (a POST to a page), standalone, links the stylesheet the same way.
+    http()->post(siteUrl($a, $mode, '/news'))->assertNotFound()
+        ->assertSee(__('website.public.refused.not_found'))
+        ->assertSee($css, false);
 })->with('site modes');

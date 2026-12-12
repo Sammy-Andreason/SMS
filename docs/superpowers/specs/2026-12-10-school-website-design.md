@@ -88,7 +88,7 @@ The pilot school (Nazhoen Pelri School, Thimphu) gets its public website from th
 ### Forms on the public site
 
 - Admission enquiry: parent or guardian name, email or phone, child's name, grade, message. Contact: name, email or phone, message.
-- **Phone numbers (controller's call):** the forms accept any phone number a visitor types, including landlines and numbers from abroad, so no enquiry is turned away. Stored under its own pattern and CHECK, as suppliers' landlines are (`Phone::STORED_WITH_LANDLINE_PATTERN` is the precedent), not the +975 mobile-only rule.
+- **Phone numbers (controller's call, narrowed by the owner 2026-12-12):** the forms accept a Bhutan mobile or landline and a number from abroad, written with its country code or typed as 9 to 15 digits without one. A number that looks like a Bhutan number mistyped is refused with "Check the number or add the country code.": 7 or 8 digits without a country code that are not a Bhutan number (WR104), or a number written with +975 or 00975 that is not one (WR107). Stored under its own pattern and CHECK, as suppliers' landlines are (`Phone::STORED_WITH_LANDLINE_PATTERN` is the precedent), not the +975 mobile-only rule.
 - Protected against spam with a hidden honeypot field, a per-address rate limit, and a size limit. A sent form shows the demo's thank-you line.
 - The emailed notice goes out through the queue like other notices.
 

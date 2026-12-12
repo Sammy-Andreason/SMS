@@ -22,7 +22,9 @@ it('keeps at least the scope the plan has reached', function (): void {
             'app/Platform/Authorization/RoleRules.php',
             'app/Platform/Authorization/SchoolAccess.php',
             'app/Platform/Authorization/SyncRolePermissions.php',
-        );
+        )
+        // Website follow-ups (M8): how a phone number is read, and the one write a website visitor can make.
+        ->and(MutationScope::FILES)->toContain('app/Platform/Identity/Phone.php', 'app/Modules/Website/Actions/ReceiveMessage.php');
 });
 
 it('takes in every module\'s Posting and Calculation directory, and the ledger\'s Verify', function (): void {

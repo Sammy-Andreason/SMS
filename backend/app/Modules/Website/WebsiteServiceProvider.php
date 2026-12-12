@@ -38,7 +38,7 @@ class WebsiteServiceProvider extends ServiceProvider
      */
     public const array REFUSALS = [
         404 => 'website.public.refused.not_found',
-        // A method no site page takes (a POST to a page): the site's pages answer GET only.
+        // A method no site page takes (a POST to a page): the site's pages answer GET only. Sent as a 404 (refused()).
         405 => 'website.public.refused.not_found',
         419 => 'website.public.refused.expired',
         429 => 'website.public.refused.too_many',
@@ -98,8 +98,10 @@ class WebsiteServiceProvider extends ServiceProvider
      * A refusal on a public site (PublicHosts::isSiteRequest: a school's domain, or under /site/ on a staff host), in
      * the site's design with the same status, whether or not a route matched or SetPublicSchool ran (429 comes from
      * the throttle before it, 413 before routing). It reads no school content, so the four 404s (unknown host,
-     * unknown slug, inactive school, website off) are one page. The rest is left to the framework, and so is an API
-     * or JSON request (its problem response).
+     * unknown slug, inactive school, website off) are one page. A 405 is answered as that 404, status 404 and no
+     * Allow header (followups M7): cached routes refuse a path with a `.` segment as a 405 where uncached ones give a
+     * 404, and a site has no other verb worth offering. The rest is left to the framework, and so is an API or JSON
+     * request (its problem response).
      */
     private static function refused(HttpException $e, Request $request): ?Response
     {
@@ -109,7 +111,9 @@ class WebsiteServiceProvider extends ServiceProvider
             return null;
         }
 
-        return response()->view('website::public.refused', ['line' => $line, 'home' => self::homeOf($request)], $e->getStatusCode(), $e->getHeaders());
+        [$status, $headers] = $e->getStatusCode() === 405 ? [404, []] : [$e->getStatusCode(), $e->getHeaders()];
+
+        return response()->view('website::public.refused', ['line' => $line, 'home' => self::homeOf($request)], $status, $headers);
     }
 
     /**

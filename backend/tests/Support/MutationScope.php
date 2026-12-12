@@ -40,7 +40,8 @@ final class MutationScope
     /**
      * Classes mutated on their own, relative to backend/: who may do what, from the school's roles (school roles phase
      * end, ruling R27). The rest of Platform\Authorization (the role Actions, PermissionRegistry, SchoolRoles,
-     * BuiltInRoles, models, console and plumbing) is run by the suite but not mutated.
+     * BuiltInRoles, models, console and plumbing) is run by the suite but not mutated. Also how a phone number is read
+     * and the one write a website visitor can make (website follow-ups, M8): Phone and ReceiveMessage.
      *
      * @var list<string>
      */
@@ -49,6 +50,8 @@ final class MutationScope
         'app/Platform/Authorization/RoleRules.php',
         'app/Platform/Authorization/SchoolAccess.php',
         'app/Platform/Authorization/SyncRolePermissions.php',
+        'app/Platform/Identity/Phone.php',
+        'app/Modules/Website/Actions/ReceiveMessage.php',
     ];
 
     /**

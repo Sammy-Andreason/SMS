@@ -16,11 +16,13 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
  * route:cache does) and never written to bootstrap/cache.
  */
 
-/** The route each URL reaches, by name (or METHOD uri), or the refusal's status. */
+/** The route each URL (GET, or `POST http://...`) reaches, by name (or METHOD uri), or the refusal's status. */
 function reachedBy(RouteCollection|CompiledRouteCollection $routes, string $url): string
 {
+    [$method, $url] = str_starts_with($url, 'POST ') ? ['POST', substr($url, 5)] : ['GET', $url];
+
     try {
-        $route = $routes->match(Request::create($url));
+        $route = $routes->match(Request::create($url, $method));
     } catch (HttpException $e) {
         return (string) $e->getStatusCode();
     }
@@ -78,12 +80,32 @@ it('sends staff hosts to the staff app and school domains to their site, with th
     $expected['http://staff.example.test./'] = 'site.host.home';
     $expected['http://localhost/./login'] = '404';
     $expected['http://hillview.test/./login'] = 'site.host.missing';
+    // The dotted forms probed by hand at the Symfony 8.2.1 upgrade (followups M5): `..`, an encoded `.`, a POST,
+    // under /site/{slug}, and a staff page. Each is a refusal or the site's catch-all, never a staff route.
+    $expected['http://localhost/../login'] = '404';
+    $expected['http://localhost/%2e/login'] = '404';
+    $expected['POST http://localhost/./login'] = '404';
+    $expected['http://localhost/site/x/./foo'] = 'site.slug.missing';
+    $expected['http://localhost/./schools'] = '404';
+    $expected['http://hillview.test/../login'] = 'site.host.missing';
+    $expected['http://hillview.test/%2e/login'] = 'site.host.missing';
+    $expected['POST http://hillview.test/./login'] = '405';
+    $expected['http://hillview.test/site/x/./foo'] = 'site.host.missing';
+    $expected['http://hillview.test/./schools'] = 'site.host.missing';
 
-    // Symfony routing 8.2.1's compiled matcher refuses any path with a `.` or `..` segment (browsers resolve them
-    // before sending), so the cached form never binds a route for one. Laravel then tries the other verbs with its own
-    // matcher, finds the site's catch-all under HEAD, and answers 405 (Allow: HEAD), which a school's domain renders as
-    // the site's not-found page (WebsiteServiceProvider::REFUSALS). No route runs, the staff /login least of all.
-    $expectedCached = array_replace($expected, ['http://hillview.test/./login' => '405']);
+    // Symfony routing 8.2.1's compiled matcher refuses any path with a `.` or `..` segment (an encoded one included;
+    // browsers resolve them before sending), so the cached form never binds a route for one. Laravel then tries the
+    // other verbs with its own matcher, finds the site's catch-all under HEAD, and the router throws 405 (Allow: HEAD).
+    // On a site request WebsiteServiceProvider sends that as the site's not-found page, status 404 and no Allow header
+    // (followups M7, WR109), as the uncached catch-all does. No route runs, the staff /login least of all.
+    $expectedCached = array_replace($expected, [
+        'http://hillview.test/./login' => '405',
+        'http://hillview.test/../login' => '405',
+        'http://hillview.test/%2e/login' => '405',
+        'http://hillview.test/site/x/./foo' => '405',
+        'http://hillview.test/./schools' => '405',
+        'http://localhost/site/x/./foo' => '405',
+    ]);
 
     foreach (['uncached' => [$uncached, $expected], 'cached' => [$cached, $expectedCached]] as $form => [$routes, $wanted]) {
         $reached = [];

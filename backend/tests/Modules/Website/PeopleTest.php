@@ -495,3 +495,36 @@ it('deletes an empty group on the People screen once confirmed, and says why a g
         ->assertHasErrors(['listError' => 'Move or delete the people in this group first.']);
     expect(groupOrder())->toBe(['Board members']);
 });
+
+it('offers Delete group only for a group with no one in it; the action still refuses one with people', function (): void {
+    peopleEditor();
+    $board = app(SavePeopleGroup::class)->handle(null, 'Board members');
+    $advisers = app(SavePeopleGroup::class)->handle(null, 'Advisers');
+    app(SavePerson::class)->handle(null, $board, personInput());
+
+    Livewire::test(People::class)
+        ->assertSee("askDeleteGroup('{$advisers->id}')", false)
+        ->assertDontSee("askDeleteGroup('{$board->id}')", false)
+        ->assertSee(__('website.people.delete_group_label', ['name' => 'Advisers']))
+        ->assertDontSee(__('website.people.delete_group_label', ['name' => 'Board members']));
+});
+
+it('does nothing when Confirm is pressed with no group or person asked about (a double click)', function (): void {
+    peopleEditor();
+    $board = app(SavePeopleGroup::class)->handle(null, 'Board members');
+    app(SavePerson::class)->handle(null, $board, personInput());
+
+    $screen = Livewire::test(People::class);
+    $screen->call('deleteGroup')->assertHasNoErrors();
+    $screen->call('deletePerson')->assertHasNoErrors();
+    $screen->assertOk();
+
+    // A second Confirm after the first did its work.
+    $advisers = app(SavePeopleGroup::class)->handle(null, 'Advisers');
+    $screen = Livewire::test(People::class)->call('askDeleteGroup', $advisers->id)->call('deleteGroup');
+    $screen->call('deleteGroup')->assertHasNoErrors();
+    $screen->assertOk();
+
+    expect(groupOrder())->toBe(['Board members'])
+        ->and(peopleOrder($board))->toBe(['Karma Dorji']);
+});

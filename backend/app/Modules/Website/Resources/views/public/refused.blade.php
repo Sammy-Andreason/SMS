@@ -12,7 +12,7 @@
   <meta name="robots" content="noindex">
   <title>{{ __($line) }}</title>
   <x-site::fonts />
-  <link rel="stylesheet" href="{{ asset('website-assets/css/styles.css') }}">
+  <link rel="stylesheet" href="{{ \App\Modules\Website\Site\SiteAssets::url('css/styles.css') }}">
 </head>
 <body>
 <main>

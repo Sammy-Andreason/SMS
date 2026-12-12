@@ -2,7 +2,8 @@
     Our People ($rows: each group in order with its people, each person's thumbnail url and whether their photo is
     stuck; $groupOptions for the person form's group; $deleting the person and $deletingGroup the group whose delete is
     being confirmed; $hasPhoto whether the person being edited has a photo; $siteUrl the About page on the site): an
-    add-group line, then each group (rename, Up, Down, Add person, Delete group) with its people (Edit, Up, Down, Delete, Try again), and the person form.
+    add-group line, then each group (rename, Up, Down, Add person, and Delete group when no one is in it) with its
+    people (Edit, Up, Down, Delete, Try again), and the person form.
 --}}
 <div class="flex flex-col gap-5">
     <x-ui::page-header :eyebrow="__('website.eyebrow')" :title="__('website.people.title')" :subtitle="__('website.people.intro')">
@@ -66,7 +67,9 @@
                     <button type="button" class="ui-btn ui-btn-sm" wire:click="moveGroup('{{ $group->id }}', 'down')" aria-label="{{ __('website.people.move_down', ['name' => $group->name]) }}">{{ __('website.people.down') }}</button>
                 @endif
                 <button type="button" class="ui-btn ui-btn-sm" wire:click="newPerson('{{ $group->id }}')">{{ __('website.people.add_person') }}</button>
-                <button type="button" class="ui-btn ui-btn-sm ui-btn-danger" wire:click="askDeleteGroup('{{ $group->id }}')" aria-label="{{ __('website.people.delete_group_label', ['name' => $group->name]) }}">{{ __('website.people.delete_group') }}</button>
+                @if ($people === [])
+                    <button type="button" class="ui-btn ui-btn-sm ui-btn-danger" wire:click="askDeleteGroup('{{ $group->id }}')" aria-label="{{ __('website.people.delete_group_label', ['name' => $group->name]) }}">{{ __('website.people.delete_group') }}</button>
+                @endif
             </div>
 
             @if ($people === [])

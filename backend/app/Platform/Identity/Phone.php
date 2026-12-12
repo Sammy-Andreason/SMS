@@ -59,11 +59,13 @@ final class Phone
     /**
      * A number typed on a public form, never throws:
      *  - a Bhutan mobile or landline, as normalizeWithLandline() stores it (`+975...`);
-     *  - else a number written with `+` or `00` and 7 to 15 digits, stored with `+` (`+442079460958`);
+     *  - else a number written with `+` or `00` and 7 to 15 digits, stored with `+` (`+442079460958`), but never one
+     *    written with the Bhutan code (`+975`, `00975`), which is a Bhutan number mistyped (WR107; `975` typed without
+     *    `+` or `00` is not taken as the code, as 10 digits may be an Indian mobile);
      *  - else 9 to 15 digits typed without a country code (a number from abroad: `9812345678`), kept as typed, digits
      *    only and no `+` (N23: staff may have to guess its country);
      *  - anything else null, 7 or 8 digits typed without a country code included: not a Bhutan number, so most likely
-     *    one mistyped (`1712345`; WR104, isShortWithoutCountryCode()). Spaces, dots, dashes and brackets are ignored.
+     *    one mistyped (`1712345`; WR104, isMistypedBhutan()). Spaces, dots, dashes and brackets are ignored.
      */
     public static function normalizeAny(string|int|float|null $raw): ?string
     {
@@ -84,22 +86,22 @@ final class Phone
         };
 
         if ($international !== null) {
-            return preg_match('/^[1-9][0-9]{6,14}$/', $international) === 1 ? '+'.$international : null;
+            return preg_match('/^[1-9][0-9]{6,14}$/', $international) === 1 && ! str_starts_with($international, '975') ? '+'.$international : null;
         }
 
         return preg_match('/^[0-9]{9,15}$/', $digits) === 1 ? $digits : null;
     }
 
     /**
-     * Whether $raw is 7 or 8 digits typed without a country code (no `+`, no `00`) that are not a Bhutan mobile or
-     * landline: the number normalizeAny() refuses as most likely a Bhutan number mistyped (WR104), for the form to ask
-     * for the number checked or its country code added.
+     * Whether $raw is not a Bhutan mobile or landline and is either 7 or 8 digits typed without a country code (no `+`,
+     * no `00`; WR104) or written with the Bhutan code `+975` or `00975` (WR107): the numbers normalizeAny() refuses as
+     * most likely a Bhutan number mistyped, for the form to ask for the number checked or its country code added.
      */
-    public static function isShortWithoutCountryCode(string|int|float|null $raw): bool
+    public static function isMistypedBhutan(string|int|float|null $raw): bool
     {
         $digits = self::withoutSeparators($raw);
 
-        return $digits !== null && preg_match('/^(?!00)[0-9]{7,8}$/', $digits) === 1 && self::normalizeWithLandline($raw) === null;
+        return $digits !== null && preg_match('/^(?:(?!00)[0-9]{7,8}|(?:\+|00)975[0-9]*)$/', $digits) === 1 && self::normalizeWithLandline($raw) === null;
     }
 
     /** $raw as typed, with its spaces, dots, dashes and brackets dropped, or null when it is not a number (one `+` first). */

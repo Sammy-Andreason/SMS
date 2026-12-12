@@ -202,25 +202,27 @@ it('accepts a landline, a mobile and a number from abroad, and stores each with 
         ->toBe(['+9752322456', '+97517123456', '+442079460958', '+919812345678']);
 });
 
-it('keeps a foreign number typed without a country code as typed, and refuses 7 or 8 digits that are not a Bhutan number', function (string $mode): void {
+it('keeps a foreign number typed without a country code as typed, and refuses 7 or 8 digits or a +975 number that are not a Bhutan number', function (string $mode): void {
     $school = formsSchool();
 
     postForm($school, $mode, '/contact', contactFields(['reach' => '98123 45678']))->assertSessionHasNoErrors();
-    // 7 or 8 digits without a country code that are not a Bhutan number are most likely one mistyped (WR104): refused,
-    // asking for the number checked or its country code, on both forms; letters are refused in the general words.
-    foreach (['1712345', '77 12345', '1812 3456', '99123456'] as $short) {
+    // 7 or 8 digits without a country code that are not a Bhutan number are most likely one mistyped (WR104), and so is
+    // a number written with +975 or 00975 that is not one (WR107): refused, asking for the number checked or its
+    // country code, on both forms; letters are refused in the general words.
+    foreach (['1712345', '77 12345', '1812 3456', '99123456', '+975 1712345', '00975 1712345', '+975 171234567'] as $short) {
         postForm($school, $mode, '/contact', contactFields(['reach' => $short]))->assertSessionHasErrors(['reach' => 'Check the number or add the country code.']);
         postForm($school, $mode, '/admissions/enquiry', enquiryFields(['reach' => $short]))->assertSessionHasErrors(['reach' => 'Check the number or add the country code.']);
     }
     postForm($school, $mode, '/contact', contactFields(['reach' => 'ring me']))->assertSessionHasErrors(['reach' => __('website.form.reach_invalid')]);
     postForm($school, $mode, '/contact', contactFields(['reach' => '00123456']))->assertSessionHasErrors(['reach' => __('website.form.reach_invalid')]);
-    // A Bhutan mobile or landline, and the same short numbers with a country code, still pass.
-    foreach (['77123456', '2322456', '+91 98765 43210', '0091 98765 43210', '+1712345', '9876543210'] as $reach) {
+    // A Bhutan mobile or landline, and the same short numbers with another country code, still pass; so does 975 and
+    // seven digits typed without + or 00 (10 digits without a code: it may be an Indian mobile, kept as typed).
+    foreach (['77123456', '2322456', '+91 98765 43210', '0091 98765 43210', '+1712345', '9876543210', '9751712345'] as $reach) {
         postForm($school, $mode, '/contact', contactFields(['reach' => $reach]))->assertSessionHasNoErrors();
     }
 
     expect(array_map(fn (WebsiteMessage $message): ?string => $message->phone, messagesOf($school)))
-        ->toBe(['9812345678', '+97577123456', '+9752322456', '+919876543210', '+919876543210', '+1712345', '9876543210']);
+        ->toBe(['9812345678', '+97577123456', '+9752322456', '+919876543210', '+919876543210', '+1712345', '9876543210', '9751712345']);
 })->with('site modes');
 
 it('stores a message as possible spam when office_note is filled, emails nothing, and answers as success', function (string $mode): void {
