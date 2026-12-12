@@ -14,8 +14,8 @@ use App\Platform\Tenancy\CurrentSchool;
 
 /**
  * Writes a group of Our People (website plan W10): a new one, last in the About page's order, or $group renamed. The
- * name is trimmed, 1 to MAX_NAME characters (`name|website.people.group_name_required`, `..._too_long`). Groups have no
- * delete (the plan names none): a group with no named person is not shown. Needs website.manage.
+ * name is trimmed, 1 to MAX_NAME characters (`name|website.people.group_name_required`, `..._too_long`). An empty group
+ * is deleted by DeletePeopleGroup; a group with no named person is not shown. Needs website.manage.
  */
 final readonly class SavePeopleGroup
 {

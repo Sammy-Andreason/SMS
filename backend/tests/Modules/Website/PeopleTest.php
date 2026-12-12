@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\Website\Actions\DeletePeopleGroup;
 use App\Modules\Website\Actions\DeletePerson;
 use App\Modules\Website\Actions\DeletePhoto;
 use App\Modules\Website\Actions\ReorderAlbums;
@@ -23,6 +24,8 @@ use App\Platform\Files\Models\StoredFile;
 use App\Platform\Http\FieldError;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
@@ -407,4 +410,88 @@ it('refuses an empty or repeated reorder in words before any row is locked, even
     foreach ([[], [$chair->id, $chair->id]] as $ids) {
         expect(peopleRefusal(fn () => app(ReorderPeople::class)->handle($gone, $ids))->messageKey)->toBe('website.people.reorder_mismatch');
     }
+});
+
+it('deletes an empty group, audited, and the other groups keep their order; a new group goes last and moves still work', function (): void {
+    peopleEditor();
+    [$board, $management, $facilitators] = array_map(fn (string $name): WebsitePeopleGroup => app(SavePeopleGroup::class)->handle(null, $name), ['Board members', 'Management team', 'Facilitators']);
+    app(SavePerson::class)->handle(null, $board, personInput());
+
+    app(DeletePeopleGroup::class)->handle($management);
+
+    expect(WebsitePeopleGroup::query()->whereKey($management->id)->exists())->toBeFalse()
+        ->and(groupOrder())->toBe(['Board members', 'Facilitators'])
+        ->and(AuditEvent::query()->where('subject_id', $management->id)->orderByDesc('created_at')->orderByDesc('id')->value('action'))->toBe('website.people_group.deleted');
+
+    // The positions keep their gap, as an album's or a person's delete leaves one: the order is what counts.
+    expect(WebsitePeopleGroup::query()->orderBy('position')->pluck('position')->all())->toBe([1, 3]);
+    app(SavePeopleGroup::class)->handle(null, 'Advisers');
+    expect(groupOrder())->toBe(['Board members', 'Facilitators', 'Advisers']);
+    Livewire::test(People::class)->call('moveGroup', $facilitators->id, 'up');
+    expect(groupOrder())->toBe(['Facilitators', 'Board members', 'Advisers'])
+        ->and(WebsitePeopleGroup::query()->orderBy('position')->pluck('position')->all())->toBe([1, 2, 3]);
+});
+
+it('refuses to delete a group that still has people, a nameless one too, and keeps it', function (): void {
+    peopleEditor();
+    $board = app(SavePeopleGroup::class)->handle(null, 'Board members');
+    $advisers = app(SavePeopleGroup::class)->handle(null, 'Advisers');
+    app(SavePerson::class)->handle(null, $board, personInput());
+    app(SavePerson::class)->handle(null, $advisers, personInput(['name' => null, 'role' => 'Adviser']));
+
+    foreach ([$board, $advisers] as $group) {
+        $refusal = peopleRefusal(fn () => app(DeletePeopleGroup::class)->handle($group));
+        expect([$refusal->field, $refusal->messageKey, $refusal->message()])->toBe(['group', 'website.people.group_not_empty', 'Move or delete the people in this group first.']);
+    }
+    expect(groupOrder())->toBe(['Board members', 'Advisers'])
+        ->and(WebsitePerson::query()->count())->toBe(2);
+});
+
+it('locks the group before it looks for its people', function (): void {
+    peopleEditor();
+    $group = app(SavePeopleGroup::class)->handle(null, 'Board members');
+
+    $locks = LockOrder::record(fn () => app(DeletePeopleGroup::class)->handle($group));
+
+    expect($locks[0] ?? null)->toBe('website_people_groups update');
+});
+
+it('refuses a group delete to a role without website.manage, and never finds another school\'s group', function (): void {
+    $school = peopleEditor();
+    $board = app(SavePeopleGroup::class)->handle(null, 'Board members');
+
+    $other = Website::school('riverside.test');
+    $foreign = app(CurrentSchool::class)->run($other, fn (): WebsitePeopleGroup => WebsitePeopleGroup::factory()->create(['name' => 'Their board']));
+    expect(fn () => app(DeletePeopleGroup::class)->handle($foreign))->toThrow(ModelNotFoundException::class);
+    Livewire::test(People::class)->call('askDeleteGroup', $foreign->id)->assertNotFound();
+    expect(app(CurrentSchool::class)->run($other, fn (): bool => WebsitePeopleGroup::query()->whereKey($foreign->id)->exists()))->toBeTrue();
+
+    ActsInSchool::signedIn($school, ActsInSchool::userWithRole($school, Role::Facilitator));
+    expect(fn () => app(DeletePeopleGroup::class)->handle($board))->toThrow(AuthorizationException::class);
+    expect(app(CurrentSchool::class)->run($school, fn (): bool => WebsitePeopleGroup::query()->whereKey($board->id)->exists()))->toBeTrue();
+});
+
+it('deletes an empty group on the People screen once confirmed, and says why a group with people is kept', function (): void {
+    peopleEditor();
+    $board = app(SavePeopleGroup::class)->handle(null, 'Board members');
+    $advisers = app(SavePeopleGroup::class)->handle(null, 'Advisers');
+    app(SavePerson::class)->handle(null, $board, personInput());
+
+    $screen = Livewire::test(People::class)->assertSee("askDeleteGroup('{$advisers->id}')", false);
+    $screen->call('askDeleteGroup', $advisers->id)->assertSee(__('website.people.delete_group_confirm', ['name' => 'Advisers']));
+    $screen->call('cancelDeleteGroup')->assertDontSee(__('website.people.delete_group_confirm', ['name' => 'Advisers']));
+    expect(groupOrder())->toBe(['Board members', 'Advisers']);
+
+    // The person form open to add someone to the group closes with it.
+    $screen->call('newPerson', $advisers->id)->assertSet('personOpen', true);
+    $screen->call('askDeleteGroup', $advisers->id)->call('deleteGroup');
+    $screen->assertHasNoErrors();
+    $screen->assertSet('personOpen', false)
+        ->assertSee(__('website.people.group_deleted', ['name' => 'Advisers']))
+        ->assertSet('groupNames', [$board->id => 'Board members']);
+    expect(groupOrder())->toBe(['Board members']);
+
+    Livewire::test(People::class)->call('askDeleteGroup', $board->id)->call('deleteGroup')
+        ->assertHasErrors(['listError' => 'Move or delete the people in this group first.']);
+    expect(groupOrder())->toBe(['Board members']);
 });

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Website\Livewire;
 
+use App\Modules\Website\Actions\DeletePeopleGroup;
 use App\Modules\Website\Actions\DeletePerson;
 use App\Modules\Website\Actions\ReorderPeople;
 use App\Modules\Website\Actions\ReorderPeopleGroups;
@@ -32,7 +33,7 @@ use Livewire\WithFileUploads;
 
 /**
  * `/website/people`: Our People on the About page (website plan W10). The groups in the page's order (added by name,
- * renamed, moved up or down), each with its people in order (added, edited, moved, deleted once confirmed). A person
+ * renamed, moved up or down, an empty one deleted once confirmed), each with its people in order (added, edited, moved, deleted once confirmed). A person
  * without a name is kept for staff to fill in and marked as hidden from the website. A named person's photo that
  * should be on the website and is not (its copies never written) is marked, with "Try again". Every write re-checks
  * website.manage first (the route checks it too, plan N22) and goes through an Action; a group or person is found
@@ -44,7 +45,7 @@ class People extends Component
     use HandlesFieldErrors, RequiresPermission, WithFileUploads;
 
     /** Every method the screen writes through (ScreenPermissionsTest's form walk calls each with no arguments). */
-    public const array SUBMITS = ['addGroup', 'renameGroup', 'moveGroup', 'savePerson', 'movePerson', 'deletePerson', 'retryPhoto'];
+    public const array SUBMITS = ['addGroup', 'renameGroup', 'moveGroup', 'deleteGroup', 'savePerson', 'movePerson', 'deletePerson', 'retryPhoto'];
 
     /** The new group's name. */
     public string $groupName = '';
@@ -74,6 +75,10 @@ class People extends Component
 
     /** Ticked: the photo the person has is taken off. */
     public bool $removePhoto = false;
+
+    /** The group whose delete is being confirmed. */
+    #[Locked]
+    public ?string $deletingGroupId = null;
 
     /** The person whose delete is being confirmed. */
     #[Locked]
@@ -119,6 +124,34 @@ class People extends Component
         $ids = OneStep::move(array_values(array_map(fn (WebsitePeopleGroup $each): string => $each->id, $this->groups()->all())), $group->id, $direction);
         if ($ids !== null) {
             $this->attempt(fn () => app(ReorderPeopleGroups::class)->handle($ids), fields: ['groups' => 'listError']);
+        }
+    }
+
+    /** Asks to confirm the delete of a group (deleteGroup() does it). */
+    public function askDeleteGroup(string $groupId = ''): void
+    {
+        $this->requirePermission(WebsitePermission::MANAGE);
+        $this->deletingGroupId = $this->group($groupId)->id;
+    }
+
+    public function cancelDeleteGroup(): void
+    {
+        $this->deletingGroupId = null;
+    }
+
+    /** Deletes the group asked about (askDeleteGroup), when no one is in it; otherwise says why it is kept. */
+    public function deleteGroup(): void
+    {
+        $this->requirePermission(WebsitePermission::MANAGE);
+        $group = $this->group($this->deletingGroupId ?? '');
+        $this->deletingGroupId = null;
+
+        if ($this->attempt(fn () => app(DeletePeopleGroup::class)->handle($group), fields: ['group' => 'listError'])) {
+            unset($this->groupNames[$group->id]);
+            if ($this->personGroup === $group->id) {
+                $this->resetPersonForm();
+            }
+            $this->showSaved(__('website.people.group_deleted', ['name' => $group->name]));
         }
     }
 
@@ -282,6 +315,7 @@ class People extends Component
     public function render(): View
     {
         $deleting = $this->deletingPersonId === null ? null : WebsitePerson::query()->whereKey($this->deletingPersonId)->first();
+        $deletingGroup = $this->deletingGroupId === null ? null : WebsitePeopleGroup::query()->whereKey($this->deletingGroupId)->first();
         $editing = $this->editingPersonId === null ? null : WebsitePerson::query()->whereKey($this->editingPersonId)->first();
         $rows = $this->rows();
 
@@ -289,6 +323,7 @@ class People extends Component
             'rows' => $rows,
             'groupOptions' => array_column(array_map(fn (array $row): array => [$row['group']->id, $row['group']->name], $rows), 1, 0),
             'deleting' => $deleting,
+            'deletingGroup' => $deletingGroup,
             'hasPhoto' => $editing?->photo_id !== null,
             'siteUrl' => (new SiteUrls(SiteContext::forPreview(app(CurrentSchool::class))))->to('about'),
         ])->title(__('website.people.title'));
