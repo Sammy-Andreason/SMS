@@ -4228,6 +4228,7 @@
     "website.form.required": "Fill this in.",
     "website.form.too_long": "Keep this to :max characters or fewer.",
     "website.form.reach_invalid": "Type an email address, or a phone number (with its country code if it is outside Bhutan).",
+    "website.form.reach_check_number": "Check the number or add the country code.",
     "website.form.text_invalid": "This has characters that cannot be read. Type it again.",
     "website.public.form.sent_enquiry": "Thank you. Your inquiry has been noted.",
     "website.public.form.sent_contact": "Thank you. Your message has been noted.",

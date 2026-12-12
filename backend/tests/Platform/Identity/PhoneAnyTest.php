@@ -7,10 +7,12 @@ use App\Platform\Identity\Phone;
 /*
  * Phone::normalizeAny (website plan W11, N11, N23): the number a visitor of a school's website types on a form. A Bhutan
  * mobile or landline is stored as normalizeWithLandline stores it; a number from abroad written with + or 00 is stored
- * with +; 7 to 15 digits typed without a country code are kept as typed (N23: no enquiry is turned away). Everything stored matches STORED_ANY_PATTERN, the database CHECK.
+ * with +; 9 to 15 digits typed without a country code are kept as typed (N23); 7 or 8 digits typed without one that are
+ * not a Bhutan number are refused, as a mistyped Bhutan number (WR104, owner decision 2026-12-12), and
+ * isShortWithoutCountryCode says so. Everything stored matches STORED_ANY_PATTERN, the database CHECK.
  */
 
-it('normalises Bhutan mobiles and landlines, +44 and 0044 numbers, keeps 9812345678 as typed, and refuses letters and too few digits', function (): void {
+it('normalises Bhutan mobiles and landlines, +44 and 0044 numbers, keeps 9812345678 as typed, and refuses letters, too few digits and a short number without a country code', function (): void {
     $stored = [
         // Bhutan, as normalizeWithLandline stores it.
         '17123456' => '+97517123456',
@@ -18,27 +20,41 @@ it('normalises Bhutan mobiles and landlines, +44 and 0044 numbers, keeps 9812345
         '0097577123456' => '+97577123456',
         '02-322456' => '+9752322456',
         '+975 8 271234' => '+9758271234',
+        '2322456' => '+9752322456',
+        '07-712345' => '+9757712345',
+        '1712 3456' => '+97517123456',
+        '77 12 34 56' => '+97577123456',
+        '16123456' => '+97516123456',
         // From abroad, with + or 00: stored with +; spaces, dots, dashes and brackets ignored.
         '+44 20 7946 0958' => '+442079460958',
         '0044 (20) 7946-0958' => '+442079460958',
         '+91 98123 45678' => '+919812345678',
         '+1.212.555.0100' => '+12125550100',
-        // Typed without a country code: 7 to 15 digits, kept as typed (digits only, no +), a short or mistyped Bhutan
-        // number too (N23: no enquiry is turned away; staff may have to guess its country).
+        // Typed without a country code: 9 to 15 digits, kept as typed (digits only, no +; N23: staff may have to guess
+        // its country).
         '9812345678' => '9812345678',
         '98123 45678' => '9812345678',
         '07946 095812' => '07946095812',
+        '123456789' => '123456789',
         '123456789012345' => '123456789012345',
-        '1712345' => '1712345',
-        '77 12345' => '7712345',
-        '99123456' => '99123456',
         // With a country code, 7 to 15 digits, a +975 number that is neither a mobile nor a landline included.
         '+975 1712345' => '+9751712345',
+        '+1712345' => '+1712345',
+        '+99123456' => '+99123456',
+        '0099123456' => '+99123456',
     ];
 
     foreach ($stored as $typed => $expected) {
         expect(Phone::normalizeAny($typed))->toBe($expected, (string) $typed)
+            ->and(Phone::isShortWithoutCountryCode($typed))->toBeFalse((string) $typed)
             ->and(preg_match('/'.Phone::STORED_ANY_PATTERN.'/', $expected))->toBe(1, $expected);
+    }
+
+    // 7 or 8 digits typed without a country code that are not a Bhutan mobile or landline: a mistyped Bhutan number far
+    // more often than one from abroad (WR104). Refused, and isShortWithoutCountryCode tells the form to say so.
+    foreach (['1712345', '77 12345', '7712345', '1812 3456', '99123456', '12345678', '0123456', '(181) 234-56', 17123450 / 10, '00123456'] as $short) {
+        expect(Phone::normalizeAny($short))->toBeNull(var_export($short, true))
+            ->and(Phone::isShortWithoutCountryCode($short))->toBe($short !== '00123456', var_export($short, true));
     }
 
     // Numbers as a spreadsheet or a JSON body might hand them over.
@@ -56,7 +72,8 @@ it('normalises Bhutan mobiles and landlines, +44 and 0044 numbers, keeps 9812345
         // A negative or fractional number.
         -9812345678, 1.5, NAN, INF,
     ] as $junk) {
-        expect(Phone::normalizeAny($junk))->toBeNull(var_export($junk, true));
+        expect(Phone::normalizeAny($junk))->toBeNull(var_export($junk, true))
+            ->and(Phone::isShortWithoutCountryCode($junk))->toBeFalse(var_export($junk, true));
     }
 });
 

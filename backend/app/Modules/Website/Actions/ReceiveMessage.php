@@ -22,10 +22,11 @@ use App\Platform\Tenancy\Models\School;
  * message, in the current school (the one the request's address names). No sign-in and no permission: the public
  * forms call it, behind their throttle and body limit. The one write a visitor can make.
  *
- * `reach` with an `@` is an email (Identifier::normalizeEmail), else a phone (Phone::normalizeAny). A suspected spam
- * message (the honeypot was filled, N24) is kept and queues nothing. Otherwise an email notice goes to the site's
- * published contact email, unless the site has none or NOTICES_PER_HOUR notices already went out in the last hour for
- * the school: the message is then kept with `noticed` false. The subject is fixed text plus the kind; nothing the
+ * `reach` with an `@` is an email (Identifier::normalizeEmail), else a phone (Phone::normalizeAny); 7 or 8 digits
+ * without a country code that are not a Bhutan number are refused as `reach|website.form.reach_check_number` (WR104).
+ * A suspected spam message (the honeypot was filled, N24) is kept and queues nothing. Otherwise an email notice goes to
+ * the site's published contact email, unless the site has none or NOTICES_PER_HOUR notices already went out in the
+ * last hour for the school: the message is then kept with `noticed` false. The subject is fixed text plus the kind; nothing the
  * visitor typed goes into a header.
  */
 final readonly class ReceiveMessage
@@ -122,7 +123,10 @@ final readonly class ReceiveMessage
             }
 
             if ($email === null && $phone === null) {
-                $problems['reach'] = new FieldError('reach', 'website.form.reach_invalid');
+                // 7 or 8 digits without a country code that are not a Bhutan number: most likely one mistyped (WR104).
+                $problems['reach'] = Phone::isShortWithoutCountryCode($values['reach'])
+                    ? new FieldError('reach', 'website.form.reach_check_number')
+                    : new FieldError('reach', 'website.form.reach_invalid');
             }
         }
 
