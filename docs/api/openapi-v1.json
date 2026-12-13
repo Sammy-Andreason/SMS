@@ -10,6 +10,43 @@
                 "title": "DevicePlatform",
                 "type": "string"
             },
+            "MarkResource": {
+                "properties": {
+                    "change_seq": {
+                        "type": "integer"
+                    },
+                    "enrolment_id": {
+                        "type": "string"
+                    },
+                    "left_at_period": {
+                        "type": [
+                            "integer",
+                            "null"
+                        ]
+                    },
+                    "session_id": {
+                        "type": "string"
+                    },
+                    "status": {
+                        "enum": [
+                            "present",
+                            "absent",
+                            "leave",
+                            "left_early"
+                        ],
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "session_id",
+                    "enrolment_id",
+                    "status",
+                    "left_at_period",
+                    "change_seq"
+                ],
+                "title": "MarkResource",
+                "type": "object"
+            },
             "NoteResource": {
                 "properties": {
                     "action_taken": {
@@ -143,6 +180,159 @@
                     "created_at"
                 ],
                 "title": "NoteResource",
+                "type": "object"
+            },
+            "RosterSection": {
+                "properties": {
+                    "id": {
+                        "type": "string"
+                    },
+                    "label": {
+                        "type": "string"
+                    },
+                    "roster": {
+                        "items": {
+                            "properties": {
+                                "enrolment_id": {
+                                    "type": "string"
+                                },
+                                "name": {
+                                    "type": "string"
+                                },
+                                "prefill": {
+                                    "enum": [
+                                        "leave",
+                                        null
+                                    ],
+                                    "type": [
+                                        "string",
+                                        "null"
+                                    ]
+                                },
+                                "roll_no": {
+                                    "type": [
+                                        "integer",
+                                        "null"
+                                    ]
+                                },
+                                "student_id": {
+                                    "type": "string"
+                                }
+                            },
+                            "required": [
+                                "enrolment_id",
+                                "student_id",
+                                "name",
+                                "roll_no",
+                                "prefill"
+                            ],
+                            "type": "object"
+                        },
+                        "type": "array"
+                    },
+                    "takes_roll_call": {
+                        "description": "Whether the caller takes this section's morning roll call today (else: its periods only).",
+                        "type": "boolean"
+                    }
+                },
+                "required": [
+                    "id",
+                    "label",
+                    "takes_roll_call",
+                    "roster"
+                ],
+                "title": "RosterSection",
+                "type": "object"
+            },
+            "SessionResource": {
+                "properties": {
+                    "date": {
+                        "type": "string"
+                    },
+                    "id": {
+                        "type": "string"
+                    },
+                    "kind": {
+                        "enum": [
+                            "morning",
+                            "period"
+                        ],
+                        "type": "string"
+                    },
+                    "period_no": {
+                        "type": [
+                            "integer",
+                            "null"
+                        ]
+                    },
+                    "section_id": {
+                        "type": "string"
+                    },
+                    "subject_id": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    }
+                },
+                "required": [
+                    "id",
+                    "section_id",
+                    "date",
+                    "kind",
+                    "period_no",
+                    "subject_id"
+                ],
+                "title": "SessionResource",
+                "type": "object"
+            },
+            "SyncPullResult": {
+                "properties": {
+                    "cursor": {
+                        "description": "The last change number this pull returned (or the one sent, when none): send it with the next pull.",
+                        "type": "string"
+                    },
+                    "marks": {
+                        "items": {
+                            "$ref": "#/components/schemas/MarkResource"
+                        },
+                        "type": "array"
+                    },
+                    "period_attendance": {
+                        "description": "Whether the school takes attendance each period as well.",
+                        "type": "boolean"
+                    },
+                    "review_window_from": {
+                        "description": "The first day (Y-m-d) whose session a push changes without review.",
+                        "type": "string"
+                    },
+                    "sections": {
+                        "items": {
+                            "$ref": "#/components/schemas/RosterSection"
+                        },
+                        "type": "array"
+                    },
+                    "sessions": {
+                        "items": {
+                            "$ref": "#/components/schemas/SessionResource"
+                        },
+                        "type": "array"
+                    },
+                    "today": {
+                        "description": "The school's date today (Y-m-d).",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "cursor",
+                    "today",
+                    "period_attendance",
+                    "review_window_from",
+                    "sections",
+                    "sessions",
+                    "marks"
+                ],
+                "title": "SyncPullResult",
                 "type": "object"
             },
             "SyncPushResult": {
@@ -1228,8 +1418,194 @@
             }
         },
         "/v1/schools/{school}/attendance/sync": {
+            "get": {
+                "description": "What the app keeps for offline roll calls: the sections whose morning roll call the caller takes today\n(`takes_roll_call`), and, with period attendance on and periods the caller's to take, every other current\nsection for its periods; each with today's roster. Every session of those sections from `review_window_from`\n(the first day a push changes without review) to `today`, and their marks changed after `cursor`.\n\nSend back the `cursor` of the last pull, or none (0) for everything. Only a pull's own `cursor` resumes a pull:\na push answer's `cursor` may be past another phone's changes that this phone has not pulled. A cursor holds for\nthe sections and window it was earned in: when `sections` names a section the phone did not have, or\n`review_window_from` is earlier than before, pull again from 0. The cursor is a change number, never a time.",
+                "operationId": "sync.pull",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "school",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "The `cursor` of the last pull: a whole number, 0 or more. None for everything (0).",
+                        "in": "query",
+                        "name": "cursor",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/SyncPullResult"
+                                }
+                            }
+                        },
+                        "description": "`SyncPullResult`"
+                    },
+                    "401": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "properties": {
+                                        "code": {
+                                            "description": "The stable machine code the app branches on.",
+                                            "enum": [
+                                                "auth.unauthenticated"
+                                            ],
+                                            "type": "string"
+                                        },
+                                        "detail": {
+                                            "description": "The code's message, in the user's language.",
+                                            "type": "string"
+                                        },
+                                        "status": {
+                                            "enum": [
+                                                401
+                                            ],
+                                            "type": "integer"
+                                        },
+                                        "title": {
+                                            "description": "The status text, such as \"Conflict\".",
+                                            "type": "string"
+                                        },
+                                        "type": {
+                                            "enum": [
+                                                "about:blank"
+                                            ],
+                                            "type": "string"
+                                        }
+                                    },
+                                    "required": [
+                                        "type",
+                                        "title",
+                                        "status",
+                                        "code",
+                                        "detail"
+                                    ],
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "Unauthorized"
+                    },
+                    "403": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "properties": {
+                                        "code": {
+                                            "description": "The stable machine code the app branches on.",
+                                            "enum": [
+                                                "school.forbidden"
+                                            ],
+                                            "type": "string"
+                                        },
+                                        "detail": {
+                                            "description": "The code's message, in the user's language.",
+                                            "type": "string"
+                                        },
+                                        "status": {
+                                            "enum": [
+                                                403
+                                            ],
+                                            "type": "integer"
+                                        },
+                                        "title": {
+                                            "description": "The status text, such as \"Conflict\".",
+                                            "type": "string"
+                                        },
+                                        "type": {
+                                            "enum": [
+                                                "about:blank"
+                                            ],
+                                            "type": "string"
+                                        }
+                                    },
+                                    "required": [
+                                        "type",
+                                        "title",
+                                        "status",
+                                        "code",
+                                        "detail"
+                                    ],
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "Forbidden"
+                    },
+                    "422": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "properties": {
+                                        "code": {
+                                            "description": "The stable machine code the app branches on.",
+                                            "enum": [
+                                                "validation.failed"
+                                            ],
+                                            "type": "string"
+                                        },
+                                        "detail": {
+                                            "description": "The code's message, in the user's language.",
+                                            "type": "string"
+                                        },
+                                        "errors": {
+                                            "additionalProperties": {
+                                                "items": {
+                                                    "type": "string"
+                                                },
+                                                "type": "array"
+                                            },
+                                            "description": "Each field that failed, with its messages.",
+                                            "type": "object"
+                                        },
+                                        "status": {
+                                            "enum": [
+                                                422
+                                            ],
+                                            "type": "integer"
+                                        },
+                                        "title": {
+                                            "description": "The status text, such as \"Conflict\".",
+                                            "type": "string"
+                                        },
+                                        "type": {
+                                            "enum": [
+                                                "about:blank"
+                                            ],
+                                            "type": "string"
+                                        }
+                                    },
+                                    "required": [
+                                        "type",
+                                        "title",
+                                        "status",
+                                        "code",
+                                        "detail"
+                                    ],
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "Unprocessable Content"
+                    }
+                },
+                "summary": "Pull sections, rosters, sessions and marks",
+                "tags": [
+                    "Attendance"
+                ]
+            },
             "post": {
-                "description": "The sessions and mark events the phone recorded offline, in the order it recorded them. A session that exists\nalready for its section, date, kind and period answers the stored id: the phone rewrites its reference. Each\nevent answers `applied`, `superseded` (a later-recorded mark stands), `held_for_review` (too old, or in a\nfinalised month: the office decides) or `rejected` with a `code` (nothing stored; it may be sent again), with\nthe student's mark as this push left it. An event id already stored answers its stored outcome and changes\nnothing, so a push may be repeated safely; the phone deletes an outbox row only once it has an answer for it.\nSomeone with no role in the school gets 403 `school.forbidden` for the whole push: the app keeps those rows and\nshows them, sendable again if access returns. `cursor` is the school's attendance change number after this\npush; it is not a pull cursor (other phones' changes below it may not have been pulled yet).",
+                "description": "The sessions and mark events the phone recorded offline, in the order it recorded them. A session that exists\nalready for its section, date, kind and period answers the stored id: the phone rewrites its reference. Each\nevent answers `applied`, `superseded` (a later-recorded mark stands), `held_for_review` (too old, or in a\nfinalised month: the office decides) or `rejected` with a `code` (nothing stored; it may be sent again), with\nthe student's mark as this push left it. An event id already stored answers its stored outcome and changes\nnothing, so a push may be repeated safely; the phone deletes an outbox row only once it has an answer for it.\nSomeone with no role in the school gets 403 `school.forbidden` for the whole push: the app keeps those rows and\nshows them, sendable again if access returns. `cursor` is the school's attendance change number after this\npush. It is not a pull cursor: other phones' changes below it may not have been pulled yet, so the app resumes\npulling only from the last pull's `cursor`.",
                 "operationId": "sync.push",
                 "parameters": [
                     {

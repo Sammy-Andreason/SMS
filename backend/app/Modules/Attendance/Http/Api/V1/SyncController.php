@@ -6,9 +6,11 @@ namespace App\Modules\Attendance\Http\Api\V1;
 
 use App\Modules\Attendance\Sync\ApplySyncBatch;
 use App\Modules\Attendance\Sync\SyncBatch;
+use App\Modules\Attendance\Sync\SyncPull;
 use App\Platform\Http\Problem;
 use Carbon\CarbonImmutable;
 use Dedoc\Scramble\Attributes\Group;
+use Dedoc\Scramble\Attributes\QueryParameter;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -22,6 +24,32 @@ final class SyncController
     /** At most this many events in one push. */
     public const int MAX_EVENTS = 500;
 
+    /** A pull cursor: a whole change number, 0 or more, that fits a bigint (18 digits do). */
+    private const string CURSOR = '/^(0|[1-9][0-9]{0,17})$/';
+
+    /**
+     * Pull sections, rosters, sessions and marks.
+     *
+     * What the app keeps for offline roll calls: the sections whose morning roll call the caller takes today
+     * (`takes_roll_call`), and, with period attendance on and periods the caller's to take, every other current
+     * section for its periods; each with today's roster. Every session of those sections from `review_window_from`
+     * (the first day a push changes without review) to `today`, and their marks changed after `cursor`.
+     *
+     * Send back the `cursor` of the last pull, or none (0) for everything. Only a pull's own `cursor` resumes a pull:
+     * a push answer's `cursor` may be past another phone's changes that this phone has not pulled. A cursor holds for
+     * the sections and window it was earned in: when `sections` names a section the phone did not have, or
+     * `review_window_from` is earlier than before, pull again from 0. The cursor is a change number, never a time.
+     */
+    #[QueryParameter('cursor', 'The `cursor` of the last pull: a whole number, 0 or more. None for everything (0).', type: 'string')]
+    public function pull(Request $request, SyncPull $pull): JsonResponse
+    {
+        $request->validate([
+            'cursor' => ['sometimes', 'string', 'regex:'.self::CURSOR],
+        ]);
+
+        return $pull->handle((int) self::text($request->query('cursor', '0')))->response($request);
+    }
+
     /**
      * Push sessions and marks.
      *
@@ -33,7 +61,8 @@ final class SyncController
      * nothing, so a push may be repeated safely; the phone deletes an outbox row only once it has an answer for it.
      * Someone with no role in the school gets 403 `school.forbidden` for the whole push: the app keeps those rows and
      * shows them, sendable again if access returns. `cursor` is the school's attendance change number after this
-     * push; it is not a pull cursor (other phones' changes below it may not have been pulled yet).
+     * push. It is not a pull cursor: other phones' changes below it may not have been pulled yet, so the app resumes
+     * pulling only from the last pull's `cursor`.
      *
      * @throws Problem 409 resource.id_conflict
      */

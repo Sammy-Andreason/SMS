@@ -33,7 +33,7 @@ use Symfony\Component\HttpFoundation\Response;
 use Tests\TestCase;
 
 /**
- * The sync push tests' fixtures (SyncPushTest, SyncReplayTest, DecideHeldEventTest). The clock is Wednesday
+ * The sync tests' fixtures (SyncPushTest, SyncReplayTest, DecideHeldEventTest, SyncPullTest). The clock is Wednesday
  * 6 May 2026, 10:00 in Thimphu (04:00 UTC). In the school: the 2026 year, class V with sections A (class facilitator
  * Karma) and B (class facilitator Pema), a principal (Deki), and Choki, Tashi and Zeko placed in A from 1 March.
  */
@@ -138,6 +138,21 @@ final class AttendanceSync
         app(CurrentSchool::class)->clear();
 
         return self::test()->postJson("/api/v1/schools/{$school->id}/attendance/sync", $body);
+    }
+
+    /**
+     * GETs $school's sync pull as $user, from $cursor (none: the parameter left out).
+     *
+     * @return TestResponse<Response>
+     */
+    public static function pull(School $school, User $user, int|string|null $cursor = null): TestResponse
+    {
+        Auth::forgetGuards();
+        Sanctum::actingAs($user);
+        app(CurrentSchool::class)->clear();
+        $query = $cursor === null ? '' : '?cursor='.urlencode((string) $cursor);
+
+        return self::test()->getJson("/api/v1/schools/{$school->id}/attendance/sync{$query}");
     }
 
     /**
