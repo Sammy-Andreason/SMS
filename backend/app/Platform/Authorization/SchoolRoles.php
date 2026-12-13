@@ -65,6 +65,23 @@ final class SchoolRoles
     }
 
     /**
+     * The school's names of the roles $roleIds, in all()'s order. An id that is not a role of the current school
+     * gives nothing.
+     *
+     * @param  list<string>  $roleIds
+     * @return list<string>
+     */
+    public function namesOf(array $roleIds): array
+    {
+        if ($roleIds === []) {
+            return [];
+        }
+
+        return array_values(SchoolRole::query()->whereIn('id', $roleIds)->get()->sort(self::compare(...))
+            ->map(fn (SchoolRole $role): string => $role->name)->all());
+    }
+
+    /**
      * The built-in roles in Role::staff() order, then the school's own by name.
      *
      * @return Collection<int, SchoolRole>

@@ -221,6 +221,8 @@
     "role.accountant": "Accountant",
     "role.facilitator": "Facilitator",
     "role.librarian": "Librarian",
+    "role.parent": "Parent",
+    "role.student": "Student",
     "school.nav.setup": "School setup",
     "people.nav.staff": "Staff",
     "school.section.year_closed": "That academic year is closed. Add sections to the current or an upcoming year.",

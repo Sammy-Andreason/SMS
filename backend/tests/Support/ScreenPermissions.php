@@ -196,20 +196,21 @@ final class ScreenPermissions
     }
 
     /**
-     * The staff role a walk signs in as to pass $permission: the school admin when granted it, else the first staff
-     * role that is (Books setup is the accountant's, not the school admin's).
+     * The role a walk signs in as to pass $permission: the school admin when granted it, else the first staff role
+     * that is (Books setup is the accountant's, not the school admin's), else parent or student for the family apps'
+     * own routes (app.children.view, app.student.self), which no staff role may hold.
      */
     public static function roleWith(string $permission): Role
     {
         $registry = app(PermissionRegistry::class);
 
-        foreach ([Role::SchoolAdmin, ...Role::staff()] as $role) {
+        foreach ([Role::SchoolAdmin, ...Role::staff(), Role::Parent, Role::Student] as $role) {
             if ($registry->allows($role, $permission)) {
                 return $role;
             }
         }
 
-        throw new LogicException("No staff role holds [{$permission}].");
+        throw new LogicException("No role holds [{$permission}].");
     }
 
     /**

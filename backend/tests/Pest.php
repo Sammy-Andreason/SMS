@@ -603,3 +603,24 @@ function supportRequests(School $school): array
 {
     return inSchool($school, fn (): array => array_values(AuditEvent::query()->where('action', 'support.request')->orderBy('occurred_at')->orderBy('id')->get()->all()));
 }
+
+// --- Shared helper of the API tests ---
+
+/**
+ * The objects of an API list (a response's `json('data')`), keyed by their $key field. Anything that is not an
+ * object with a string $key is dropped.
+ *
+ * @return array<string, array<string, mixed>>
+ */
+function apiRowsBy(mixed $rows, string $key = 'id'): array
+{
+    $byKey = [];
+    foreach (is_array($rows) ? $rows : [] as $row) {
+        $id = is_array($row) ? ($row[$key] ?? null) : null;
+        if (is_array($row) && is_string($id)) {
+            $byKey[$id] = array_filter($row, 'is_string', ARRAY_FILTER_USE_KEY);
+        }
+    }
+
+    return $byKey;
+}
