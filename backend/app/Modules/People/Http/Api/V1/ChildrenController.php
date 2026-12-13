@@ -8,6 +8,7 @@ use App\Modules\People\EnrolmentStatus;
 use App\Modules\People\Http\Api\V1\Resources\ChildResource;
 use App\Modules\People\Models\GuardianStudent;
 use App\Modules\People\Models\Student;
+use App\Modules\People\StudentStatus;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Http\CursorPage;
 use Dedoc\Scramble\Attributes\Group;
@@ -23,8 +24,8 @@ final class ChildrenController
     /**
      * My children here.
      *
-     * The students of this school the user is a guardian of by a current link, who are enrolled in the current year
-     * and have not left it. `class` and `section` are null while the student is not placed. Ordered by id; a page
+     * The students of this school the user is a guardian of by a current link, still at the school (status active),
+     * who are enrolled in the current year and have not left it. `class` and `section` are null while the student is not placed. Ordered by id; a page
      * of `limit` (default 50, at most 100) with `meta.next_cursor` for the next.
      *
      * @response array{data: list<array{id: string, first_name: string, last_name: string, admission_no: string, class: string|null, section: string|null, section_id: string|null}>, meta: array{next_cursor: string|null}}
@@ -37,6 +38,7 @@ final class ChildrenController
 
         $query = Student::query()
             ->whereIn('students.id', GuardianStudent::query()->current()->whereIn('guardian_id', $access->guardianIds)->select('student_id'))
+            ->where('students.status', StudentStatus::Active)
             ->whereHas('currentEnrolment', fn (Builder $enrolment) => $enrolment->where('status', EnrolmentStatus::Active))
             ->with(['currentEnrolment.schoolClass', 'currentEnrolment.currentPlacement.section']);
 

@@ -97,7 +97,8 @@ it('derives parent from a guardian binding and student from a login-enabled stud
 });
 
 // Controller ruling for Task 22 (ARCHITECTURE 3.12): a guardian binding makes a parent only while the guardian has a
-// current link to a student of the school. The binding stays; the role comes and goes with the links, per request.
+// current link to a student of the school (S150: one who has not left, tested below). The binding stays; the role
+// comes and goes with the links, per request.
 it('gives no parent role to a guardian with no current link to a student', function (): void {
     [$a] = twoSchools();
     [$linked, $alone] = inSchool($a, fn (): array => [

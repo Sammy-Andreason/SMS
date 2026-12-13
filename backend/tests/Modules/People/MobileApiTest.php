@@ -10,6 +10,7 @@ use App\Modules\People\Models\GuardianStudent;
 use App\Modules\People\Models\Staff;
 use App\Modules\People\Models\StaffRole;
 use App\Modules\People\Models\Student;
+use App\Modules\People\StudentStatus;
 use App\Modules\School\Models\AcademicYear;
 use App\Modules\School\Models\Section;
 use App\Modules\School\SectionStatus;
@@ -109,6 +110,8 @@ it('does not list a child whose link ended or another guardian\'s child', functi
         appEnrol($section, $ended);
         GuardianStudent::query()->where('student_id', $ended->id)->update(['ended_at' => now(), 'ended_by_user_id' => User::factory()->create()->id, 'end_reason' => 'Moved away']);
         appEnrol($section, appChildOf(Guardian::factory()->create(['email' => 'dorji@example.com']), 'Theirs'));
+        // A student who has left is not a current child (S150, S176), even with this year's enrolment still active.
+        appEnrol($section, appChildOf($guardian, 'Gone'))->student->forceFill(['status' => StudentStatus::Left])->save();
     });
     $token = apiSignIn('pema@example.com', (string) Str::uuid());
 

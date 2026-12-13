@@ -1241,7 +1241,7 @@
         },
         "/v1/schools/{school}/children": {
             "get": {
-                "description": "The students of this school the user is a guardian of by a current link, who are enrolled in the current year\nand have not left it. `class` and `section` are null while the student is not placed. Ordered by id; a page\nof `limit` (default 50, at most 100) with `meta.next_cursor` for the next.",
+                "description": "The students of this school the user is a guardian of by a current link, still at the school (status active),\nwho are enrolled in the current year and have not left it. `class` and `section` are null while the student is not placed. Ordered by id; a page\nof `limit` (default 50, at most 100) with `meta.next_cursor` for the next.",
                 "operationId": "children.index",
                 "parameters": [
                     {
