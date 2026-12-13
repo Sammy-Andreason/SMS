@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Tests\Support;
 
+use App\Modules\People\Models\GuardianStudent;
+use App\Modules\People\Models\Student;
 use App\Platform\Authorization\SchoolAccess;
 use App\Platform\Identity\Models\User;
 use App\Platform\Identity\SubjectKind;
@@ -279,6 +281,7 @@ final class RouteWalker
     public static function callAs(User $user, Route $route, string $path): TestResponse
     {
         self::addressToCaller($user, $route, $path);
+        self::linkChildToCaller($user, $route, $path);
 
         if (self::isWeb($route)) {
             http()->actingAs($user, 'web');
@@ -334,6 +337,43 @@ final class RouteWalker
             app(CurrentSchool::class)->run($each, fn () => InboxNotification::query()->whereKey($ids)
                 ->update(['recipient_kind' => $recipient[0], 'recipient_id' => $recipient[1]]));
         }
+    }
+
+    /**
+     * Before a call, makes each student named in $path (a parent's route, `children/{student}/...`) a current child of
+     * $user's guardian record in the path's school, when $user is a parent there and the student lives in that
+     * school. A parent reaches only their own child (any other is a 404, as ChildGuardians answers), so the positive
+     * control needs the child to be the caller's; a student of another school is left alone, so its 404 under the
+     * path's prefix still comes from tenancy alone. Staff callers and other routes are untouched (B5, S196).
+     */
+    private static function linkChildToCaller(User $user, Route $route, string $path): void
+    {
+        $children = array_keys(array_filter(self::modelParameters($route), fn (string $class): bool => $class === Student::class));
+        if ($children === []) {
+            return;
+        }
+
+        $values = self::pathValues($route, $path);
+        $key = $values['school'] ?? '';
+        $school = School::query()->where(Str::isUuid($key) ? 'id' : 'slug', $key)->first();
+        if ($school === null) {
+            return;
+        }
+
+        app(CurrentSchool::class)->run($school, function () use ($user, $school, $children, $values): void {
+            $guardianIds = app(SchoolAccess::class)->resolve($user, $school)->guardianIds;
+            if ($guardianIds === []) {
+                return;
+            }
+
+            foreach ($children as $name) {
+                $studentId = $values[$name] ?? '';
+                $linked = GuardianStudent::query()->current()->where('guardian_id', $guardianIds[0])->where('student_id', $studentId)->exists();
+                if (Str::isUuid($studentId) && ! $linked && Student::query()->whereKey($studentId)->exists()) {
+                    GuardianStudent::factory()->create(['guardian_id' => $guardianIds[0], 'student_id' => $studentId]);
+                }
+            }
+        });
     }
 
     /**

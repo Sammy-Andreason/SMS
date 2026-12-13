@@ -15,8 +15,8 @@ final readonly class PulledSection
 {
     /**
      * @param  Collection<int, Enrolment>  $roster  today's, in roll-call order (Rosters::forSection)
-     * @param  array<string, 'leave'>  $prefills  enrolment id => the status the app fills in first (B5: an accepted
-     *                                            child leave covering today); none until then
+     * @param  array<string, 'leave'>  $prefills  enrolment id => the status the app fills in first: `leave` for an
+     *                                            accepted child leave covering today
      */
     public function __construct(
         public Section $section,

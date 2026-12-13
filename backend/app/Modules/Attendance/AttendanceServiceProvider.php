@@ -8,6 +8,7 @@ use App\Modules\Attendance\Contracts\RollCallTakers;
 use App\Modules\Attendance\Events\AttendanceBatchApplied;
 use App\Modules\Attendance\Listeners\AlertAbsences;
 use App\Modules\Attendance\Models\AttendanceSession;
+use App\Modules\Attendance\Models\ChildLeaveRequest;
 use App\Modules\Attendance\Support\RollCallTakersFromQuery;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\Facades\Event;
@@ -30,6 +31,7 @@ class AttendanceServiceProvider extends ServiceProvider
         // Stable audit subject names (merged into the map; never class names).
         Relation::morphMap([
             'attendance.session' => AttendanceSession::class,
+            'attendance.child_leave' => ChildLeaveRequest::class,
         ]);
     }
 }

@@ -11,6 +11,7 @@ use App\Modules\Attendance\MarkStatus;
 use App\Modules\Attendance\Models\AttendanceMark;
 use App\Modules\Attendance\Models\AttendanceMarkEvent;
 use App\Modules\Attendance\Models\AttendanceSession;
+use App\Modules\Attendance\Queries\ChildLeaveDays;
 use App\Modules\Attendance\Queries\FinalisedMonths;
 use App\Modules\Attendance\Queries\RollCallTaker;
 use App\Modules\Attendance\Queries\Rosters;
@@ -41,7 +42,9 @@ use LogicException;
  *
  * 1. Each session: found by its natural key (section, date, kind, period), it is canonical and the answer maps the
  *    phone's id to it; else made with the phone's id when the caller may take it (the same checks as an event's), a
- *    morning one with a default mark for every student on the roster (S20), through ApplyMark::defaults (S52).
+ *    morning one with a default mark for every student on the roster (S20), through ApplyMark::defaults (S52):
+ *    `leave` for a student on an accepted child leave that day (ChildLeaveDays), else `present`; its head count
+ *    leaves the students on leave out.
  * 2. Each event, in order: an id already stored is answered with its stored outcome and changes nothing (S57). Else
  *    refused with a RejectionCode, nothing stored; else stored with its effective time and its outcome decided first
  *    (the log is frozen once written, S21): held (ConflictRule::mustHold: past the review window, unless its session
@@ -77,6 +80,7 @@ final class ApplySyncBatch
         private readonly Settings $settings,
         private readonly SchoolClock $clock,
         private readonly FinalisedMonths $finalised,
+        private readonly ChildLeaveDays $leave,
     ) {}
 
     public function handle(SyncBatch $batch): SyncPushResult
@@ -174,6 +178,15 @@ final class ApplySyncBatch
         }
 
         $roster = $this->rosters->forSection($section, $date);
+        // A morning roll call holds a mark for everyone on the roster; a period holds only its exceptions (ARCH 6.1).
+        // A student on an accepted child leave that day starts on leave (S20, S34).
+        $onLeave = $kind === SessionKind::Morning ? array_flip($this->leave->acceptedOn($section->id, $date)) : [];
+        $statuses = [];
+        foreach ($roster as $enrolment) {
+            $statuses[$enrolment->id] = isset($onLeave[$enrolment->student_id]) ? MarkStatus::Leave : MarkStatus::Present;
+        }
+        $present = count(array_filter($statuses, fn (MarkStatus $status): bool => $status === MarkStatus::Present));
+
         $session = new AttendanceSession([
             'id' => $input['id'],
             'academic_year_id' => $section->academic_year_id,
@@ -184,19 +197,17 @@ final class ApplySyncBatch
             'subject_id' => $input['subject_id'],
             'taken_by_staff_id' => $staffId,
             'roster_count' => $roster->count(),
-            'present_count' => $roster->count(),
+            'present_count' => $kind === SessionKind::Morning ? $present : $roster->count(),
             'completed_at' => $receivedAt,
         ]);
         $session->save();
         $this->made[$session->id] = true;
 
-        // A morning roll call holds a mark for everyone on the roster; a period holds only its exceptions (ARCH 6.1).
         if ($kind === SessionKind::Morning) {
             $marks = [];
-            foreach ($roster as $enrolment) {
-                // B5: on leave when an accepted child leave covers the day.
+            foreach ($statuses as $enrolmentId => $status) {
                 $marks[] = new AttendanceMark([
-                    'session_id' => $session->id, 'enrolment_id' => $enrolment->id, 'status' => MarkStatus::Present,
+                    'session_id' => $session->id, 'enrolment_id' => $enrolmentId, 'status' => $status,
                     'left_at_period' => null, 'winning_event_id' => null,
                 ]);
             }

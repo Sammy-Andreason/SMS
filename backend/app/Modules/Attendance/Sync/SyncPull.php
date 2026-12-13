@@ -8,6 +8,7 @@ use App\Modules\Attendance\AttendancePermission;
 use App\Modules\Attendance\Http\Api\V1\Resources\SyncPullResult;
 use App\Modules\Attendance\Models\AttendanceMark;
 use App\Modules\Attendance\Models\AttendanceSession;
+use App\Modules\Attendance\Queries\ChildLeaveDays;
 use App\Modules\Attendance\Queries\RollCallTaker;
 use App\Modules\Attendance\Queries\Rosters;
 use App\Modules\School\AcademicYearStatus;
@@ -27,7 +28,8 @@ use Illuminate\Database\Eloquent\Collection;
  *
  * - The sections: those whose morning roll call the caller takes today (`takes_roll_call`); with period attendance
  *   on and attendance.period.take held, every other current section too, for its periods (S27).
- * - Each section's roster today (Rosters, Review Focus 3).
+ * - Each section's roster today (Rosters, Review Focus 3), a student on an accepted child leave today pre-filled
+ *   `leave` (ChildLeaveDays: the roster is today's placements, so the school's leave list for today is enough).
  * - Every session of those sections from the review window's first day to today.
  * - Their marks changed after the cursor.
  *
@@ -57,6 +59,7 @@ final readonly class SyncPull
         private SchoolCalendar $calendar,
         private Settings $settings,
         private SchoolClock $clock,
+        private ChildLeaveDays $leave,
     ) {}
 
     public function handle(int $cursor): SyncPullResult
@@ -99,9 +102,17 @@ final readonly class SyncPull
             ->orderBy('attendance_date')->orderBy('section_id')->orderBy('kind')->orderBy('period_no')->orderBy('id')
             ->get();
 
+        $onLeave = array_flip($this->leave->anyOn($today));
         $pulled = [];
         foreach ($sections as $section) {
-            $pulled[] = new PulledSection($section, isset($takes[$section->id]), $this->rosters->forSection($section, $today));
+            $roster = $this->rosters->forSection($section, $today);
+            $prefills = [];
+            foreach ($roster as $enrolment) {
+                if (isset($onLeave[$enrolment->student_id])) {
+                    $prefills[$enrolment->id] = 'leave';
+                }
+            }
+            $pulled[] = new PulledSection($section, isset($takes[$section->id]), $roster, $prefills);
         }
 
         $last = $marks->last();
