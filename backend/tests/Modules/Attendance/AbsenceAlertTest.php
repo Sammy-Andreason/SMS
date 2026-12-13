@@ -250,15 +250,60 @@ it('sends the present-after-all note once, only after an alert was sent', functi
     Mail::assertSent(NoticeMail::class, fn (NoticeMail $mail): bool => $mail->hasTo('sonam@example.com') && $mail->hasSubject('Attendance corrected'));
     expect(inSchool($f['school'], fn (): AbsenceAlert => AbsenceAlert::query()->sole())->corrected_at)->not->toBeNull();
 
-    // Absent again, then present again: no second alert and no second note that day.
-    S::push($f['school'], $f['karma'], S::body([], [S::mark(S::id(), $session, $f['choki'], 'absent', '2026-05-06T03:54:00Z')]))->assertOk();
-    S::push($f['school'], $f['karma'], S::body([], [S::mark(S::id(), $session, $f['choki'], 'present', '2026-05-06T03:56:00Z')]))->assertOk();
-    // The note's job run again by hand (a retry) sends nothing either.
+    // The note's job run again by hand (a retry) sends nothing more.
     runAlertJob($f['school'], inSchool($f['school'], fn () => new SendPresentAfterAll($f['choki']->id, S::TODAY)));
 
     expect(inboxRows($f['school'], 'attendance.absent'))->toHaveCount(2)
         ->and(inboxRows($f['school'], 'attendance.present_after_all'))->toHaveCount(2)
         ->and(array_column(inboxRows($f['school']), 1))->not->toContain($tashiMother->id);
+});
+
+it('alerts again when a corrected absence is marked again, once per absent spell (S188)', function (): void {
+    $f = S::school();
+    $mother = alertGuardian($f['school'], $f['choki'], 'Sonam Lhamo', 'sonam@example.com');
+    $mark = fn (string $session, string $status, string $at) => S::push($f['school'], $f['karma'], S::body([], [S::mark(S::id(), $session, $f['choki'], $status, $at)]))->assertOk();
+
+    // Absent (alerted), present (note), absent again: the family's last message must match the mark.
+    $session = rollCall($f, [[$f['choki'], 'absent', '2026-05-06T03:40:00Z']]);
+    $mark($session, 'present', '2026-05-06T03:42:00Z');
+    $mark($session, 'absent', '2026-05-06T03:44:00Z');
+    // Absent once more by another event in the same spell: nothing new.
+    $mark($session, 'absent', '2026-05-06T03:46:00Z');
+    runAlertJob($f['school'], inSchool($f['school'], fn () => new SendAbsenceAlert($f['choki']->id, S::TODAY)));
+
+    expect(array_column(inboxRows($f['school']), 2))->toBe([
+        'Choki is absent today',
+        'Choki was marked present after all',
+        'Choki is absent today',
+    ])->and(array_unique(array_column(inboxRows($f['school']), 1)))->toBe([$mother->id]);
+
+    // Present again: one note for the second spell, and the day's two alerts are both corrected.
+    $mark($session, 'present', '2026-05-06T03:48:00Z');
+    expect(array_column(inboxRows($f['school']), 2))->toHaveCount(4)
+        ->and(inboxRows($f['school'])[3][2])->toBe('Choki was marked present after all')
+        ->and(inSchool($f['school'], fn (): int => AbsenceAlert::query()->whereNull('corrected_at')->count()))->toBe(0)
+        ->and(inSchool($f['school'], fn (): int => AbsenceAlert::query()->count()))->toBe(2);
+});
+
+it('says the absence was changed to leave, not present (S188)', function (): void {
+    $f = S::school();
+    alertGuardian($f['school'], $f['choki'], 'Sonam Lhamo', 'sonam@example.com');
+    inSchool($f['school'], fn () => bindLogin(SubjectKind::Student, $f['choki']->student_id));
+
+    $session = rollCall($f, [[$f['choki'], 'absent', '2026-05-06T03:50:00Z']]);
+    S::push($f['school'], $f['karma'], S::body([], [S::mark(S::id(), $session, $f['choki'], 'leave', '2026-05-06T03:52:00Z')]))->assertOk();
+
+    $notes = inSchool($f['school'], fn (): array => InboxNotification::query()->where('type', 'attendance.present_after_all')->orderBy('created_at')->orderBy('id')->get()
+        ->map(fn (InboxNotification $n): array => [$n->title, $n->body])->all());
+    expect($notes)->toBe([
+        ["Choki's absence was changed to leave", "Choki Wangmo's absence at roll call in V · A, Wed 6 May was changed to leave."],
+        ['Your absence was changed to leave', 'Your absence at roll call in V · A, Wed 6 May was changed to leave.'],
+    ]);
+    Mail::assertSent(NoticeMail::class, fn (NoticeMail $mail): bool => $mail->hasTo('sonam@example.com') && $mail->hasSubject('Attendance corrected')
+        && ! str_contains($mail->text, 'present'));
+    foreach (fakePush()->sent() as $push) {
+        expect($push['message']->notification())->toBe(['title' => 'New notice', 'body' => 'Open the app to read it.']);
+    }
 });
 
 it('names only the right child for a parent with two children', function (): void {

@@ -104,11 +104,14 @@ it('lets the app role set an event\'s review columns once and change nothing els
         expectViolation(fn () => $table()->update(['reviewed_at' => now()->addMinute()]), 'attendance_mark_events_freeze');
         expect(fn () => DB::transaction(fn () => $table()->delete()))->toThrow(QueryException::class, 'permission denied');
 
-        // An absence alert: one per student and day, and only its correction is set (once).
+        // An absence alert: one open (uncorrected) per student and day, and only its correction is set (once). Once
+        // corrected, a new absence that day opens a new alert (S188).
         $alert = AbsenceAlert::factory()->create();
         $alerts = fn () => DB::table('attendance_absence_alerts')->where('id', $alert->id);
-        expectViolation(fn () => DB::table('attendance_absence_alerts')->insert([...(array) $alerts()->first(), 'id' => (string) Str::uuid7()]), 'attendance_absence_alerts_day_unique');
+        expectViolation(fn () => DB::table('attendance_absence_alerts')->insert([...(array) $alerts()->first(), 'id' => (string) Str::uuid7()]), 'attendance_absence_alerts_open_unique');
         $alert->fill(['corrected_at' => now()])->save();
+        $again = AbsenceAlert::factory()->create(['enrolment_id' => $alert->enrolment_id, 'attendance_date' => '2026-05-04']);
+        expect($again->exists)->toBeTrue();
         expectViolation(fn () => $alerts()->update(['corrected_at' => now()->addHour()]), 'attendance_absence_alerts_freeze');
         expectViolation(fn () => $alerts()->update(['attendance_date' => '2026-05-05']), 'attendance_absence_alerts_freeze');
         expect(fn () => DB::transaction(fn () => $alerts()->delete()))->toThrow(QueryException::class, 'permission denied');

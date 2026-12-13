@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Attendance\Support;
 
+use App\Modules\Attendance\MarkStatus;
 use App\Modules\Attendance\Models\AttendanceMark;
 use App\Modules\Attendance\SessionKind;
 use App\Modules\Attendance\Sync\ApplyMark;
@@ -52,6 +53,10 @@ final readonly class DayNotices
     public function tell(string $type, AttendanceMark $mark): void
     {
         $key = 'attendance.notice.'.(self::TEXT_KEYS[$type] ?? throw new LogicException("Not a day notice: [{$type}]."));
+        // An absence changed to leave is not "present after all" (S188).
+        if ($type === 'attendance.present_after_all' && $mark->status === MarkStatus::Leave) {
+            $key .= '.leave';
+        }
         $session = $mark->session;
         $student = Enrolment::query()->with('student')->findOrFail($mark->enrolment_id)->student
             ?? throw new LogicException("The student of enrolment [{$mark->enrolment_id}] is not readable.");
@@ -60,7 +65,7 @@ final readonly class DayNotices
             'section' => $section->label(),
             'date' => CarbonImmutable::instance($session->attendance_date)->format('D j M'),
         ];
-        $subject = __($key.'.subject');
+        $subject = __('attendance.notice.'.self::TEXT_KEYS[$type].'.subject');
 
         foreach ($this->audiences->familyOf($student->id) as $to) {
             [$title, $body] = $to->kind === SubjectKind::Student->value

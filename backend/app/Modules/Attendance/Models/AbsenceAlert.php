@@ -16,7 +16,8 @@ use Illuminate\Support\Carbon;
 
 /**
  * The family was told a student was absent at a day's roll call (table `attendance_absence_alerts`, S29). Fact: one
- * per student and day; corrected_at is set once, when they are told the student was present after all.
+ * open (uncorrected) alert per student and day; corrected_at is set once, when they are told the student was present
+ * after all, and a later absence that day opens a new alert (S188).
  *
  * @property string $id
  * @property string $school_id
