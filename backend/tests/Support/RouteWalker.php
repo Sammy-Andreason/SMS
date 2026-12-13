@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 namespace Tests\Support;
 
+use App\Modules\People\Models\Enrolment;
+use App\Modules\People\Models\EnrolmentPlacement;
 use App\Modules\People\Models\GuardianStudent;
 use App\Modules\People\Models\Student;
+use App\Modules\School\Models\Section;
 use App\Platform\Authorization\SchoolAccess;
 use App\Platform\Identity\Models\User;
 use App\Platform\Identity\SubjectKind;
@@ -282,6 +285,7 @@ final class RouteWalker
     {
         self::addressToCaller($user, $route, $path);
         self::linkChildToCaller($user, $route, $path);
+        $path = self::entitleReportCaller($user, $route, $path);
 
         if (self::isWeb($route)) {
             http()->actingAs($user, 'web');
@@ -373,6 +377,50 @@ final class RouteWalker
                     GuardianStudent::factory()->create(['guardian_id' => $guardianIds[0], 'student_id' => $studentId]);
                 }
             }
+        });
+    }
+
+    /**
+     * Before a call to an attendance report (`attendance/reports/...`, B6, S204), makes the path's records ones the
+     * caller may see, as linkChildToCaller does for a parent's child: whom a report shows is the report's own rule
+     * (Attendance\Queries\ReportAccess), and any other record is a 404. A staff caller without `view_all` becomes the
+     * class facilitator of the path's section, and the path's student is placed in a section they are class
+     * facilitator of; a student caller (no guardian or staff record there) reads their own record, the path's student
+     * replaced by theirs. Only records of the path's school are touched, so another school's record under the path's
+     * prefix is still a 404 from tenancy alone. Returns the path to call.
+     */
+    private static function entitleReportCaller(User $user, Route $route, string $path): string
+    {
+        $models = self::modelParameters($route);
+        if (! str_contains($route->uri(), 'attendance/reports/') || $models === []) {
+            return $path;
+        }
+
+        $values = self::pathValues($route, $path);
+        $key = $values['school'] ?? '';
+        $school = School::query()->where(Str::isUuid($key) ? 'id' : 'slug', $key)->first();
+        if ($school === null) {
+            return $path;
+        }
+
+        return app(CurrentSchool::class)->run($school, function () use ($user, $school, $models, $values, $path): string {
+            $access = app(SchoolAccess::class)->resolve($user, $school);
+            $staff = $access->staffId !== null && ! $access->can('attendance.reports.view_all') ? $access->staffId : null;
+
+            foreach ($models as $name => $class) {
+                $id = $values[$name] ?? '';
+                if ($class === Section::class && $staff !== null) {
+                    Section::query()->find($id)?->forceFill(['class_facilitator_staff_id' => $staff])->save();
+                } elseif ($class === Student::class && $staff !== null && Student::query()->whereKey($id)->exists()) {
+                    $section = Section::factory()->create(['class_facilitator_staff_id' => $staff]);
+                    $enrolment = Enrolment::factory()->create(['student_id' => $id, 'academic_year_id' => $section->academic_year_id, 'class_id' => $section->class_id]);
+                    EnrolmentPlacement::factory()->create(['enrolment_id' => $enrolment->id, 'section_id' => $section->id, 'starts_on' => $enrolment->joined_on]);
+                } elseif ($class === Student::class && $access->studentId !== null && $access->staffId === null && $access->guardianIds === [] && Str::isUuid($id)) {
+                    $path = str_replace($id, $access->studentId, $path);
+                }
+            }
+
+            return $path;
         });
     }
 

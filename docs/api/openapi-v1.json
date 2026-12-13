@@ -1,6 +1,37 @@
 {
     "components": {
         "schemas": {
+            "AbsentToday": {
+                "items": {
+                    "properties": {
+                        "name": {
+                            "type": "string"
+                        },
+                        "section": {
+                            "type": "string"
+                        },
+                        "status": {
+                            "enum": [
+                                "absent",
+                                "leave"
+                            ],
+                            "type": "string"
+                        },
+                        "student_id": {
+                            "type": "string"
+                        }
+                    },
+                    "required": [
+                        "student_id",
+                        "name",
+                        "section",
+                        "status"
+                    ],
+                    "type": "object"
+                },
+                "title": "AbsentToday",
+                "type": "array"
+            },
             "ChildLeaveResource": {
                 "properties": {
                     "answer_note": {
@@ -354,6 +385,103 @@
                 "title": "RosterSection",
                 "type": "object"
             },
+            "SectionReport": {
+                "properties": {
+                    "label": {
+                        "type": "string"
+                    },
+                    "percent_present": {
+                        "type": "number"
+                    },
+                    "period": {
+                        "properties": {
+                            "from": {
+                                "type": "string"
+                            },
+                            "kind": {
+                                "enum": [
+                                    "day",
+                                    "month",
+                                    "year",
+                                    "range"
+                                ],
+                                "type": "string"
+                            },
+                            "to": {
+                                "type": "string"
+                            }
+                        },
+                        "required": [
+                            "kind",
+                            "from",
+                            "to"
+                        ],
+                        "type": "object"
+                    },
+                    "rows": {
+                        "items": {
+                            "properties": {
+                                "absent": {
+                                    "type": "integer"
+                                },
+                                "enrolment_id": {
+                                    "type": "string"
+                                },
+                                "leave": {
+                                    "type": "integer"
+                                },
+                                "left_early": {
+                                    "type": "integer"
+                                },
+                                "name": {
+                                    "type": "string"
+                                },
+                                "no_roll_call": {
+                                    "type": "integer"
+                                },
+                                "percent_present": {
+                                    "type": "number"
+                                },
+                                "present": {
+                                    "type": "integer"
+                                },
+                                "school_days": {
+                                    "type": "integer"
+                                },
+                                "student_id": {
+                                    "type": "string"
+                                }
+                            },
+                            "required": [
+                                "enrolment_id",
+                                "student_id",
+                                "name",
+                                "school_days",
+                                "present",
+                                "absent",
+                                "leave",
+                                "left_early",
+                                "no_roll_call",
+                                "percent_present"
+                            ],
+                            "type": "object"
+                        },
+                        "type": "array"
+                    },
+                    "section_id": {
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "section_id",
+                    "label",
+                    "period",
+                    "rows",
+                    "percent_present"
+                ],
+                "title": "SectionReport",
+                "type": "object"
+            },
             "SessionResource": {
                 "properties": {
                     "date": {
@@ -394,6 +522,83 @@
                     "subject_id"
                 ],
                 "title": "SessionResource",
+                "type": "object"
+            },
+            "StudentReport": {
+                "properties": {
+                    "absent": {
+                        "type": "integer"
+                    },
+                    "enrolment_id": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "leave": {
+                        "type": "integer"
+                    },
+                    "left_early": {
+                        "type": "integer"
+                    },
+                    "name": {
+                        "type": "string"
+                    },
+                    "no_roll_call": {
+                        "type": "integer"
+                    },
+                    "percent_present": {
+                        "type": "number"
+                    },
+                    "period": {
+                        "properties": {
+                            "from": {
+                                "type": "string"
+                            },
+                            "kind": {
+                                "enum": [
+                                    "day",
+                                    "month",
+                                    "year",
+                                    "range"
+                                ],
+                                "type": "string"
+                            },
+                            "to": {
+                                "type": "string"
+                            }
+                        },
+                        "required": [
+                            "kind",
+                            "from",
+                            "to"
+                        ],
+                        "type": "object"
+                    },
+                    "present": {
+                        "type": "integer"
+                    },
+                    "school_days": {
+                        "type": "integer"
+                    },
+                    "student_id": {
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "student_id",
+                    "enrolment_id",
+                    "name",
+                    "period",
+                    "school_days",
+                    "present",
+                    "absent",
+                    "leave",
+                    "left_early",
+                    "no_roll_call",
+                    "percent_present"
+                ],
+                "title": "StudentReport",
                 "type": "object"
             },
             "SyncPullResult": {
@@ -2313,6 +2518,722 @@
                 "summary": "Decline a child's leave",
                 "tags": [
                     "Child leave"
+                ]
+            }
+        },
+        "/v1/schools/{school}/attendance/reports/absent-today": {
+            "get": {
+                "description": "The students marked absent or on leave at this morning's roll call: of every section for the principal, of my\nown sections for a facilitator, my own children for a parent, myself for a student. None on a day that is not\na school day.",
+                "operationId": "reports.absentToday",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "school",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/components/schemas/AbsentToday"
+                                        }
+                                    },
+                                    "required": [
+                                        "data"
+                                    ],
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "`AbsentToday`"
+                    },
+                    "401": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "properties": {
+                                        "code": {
+                                            "description": "The stable machine code the app branches on.",
+                                            "enum": [
+                                                "auth.unauthenticated"
+                                            ],
+                                            "type": "string"
+                                        },
+                                        "detail": {
+                                            "description": "The code's message, in the user's language.",
+                                            "type": "string"
+                                        },
+                                        "status": {
+                                            "enum": [
+                                                401
+                                            ],
+                                            "type": "integer"
+                                        },
+                                        "title": {
+                                            "description": "The status text, such as \"Conflict\".",
+                                            "type": "string"
+                                        },
+                                        "type": {
+                                            "enum": [
+                                                "about:blank"
+                                            ],
+                                            "type": "string"
+                                        }
+                                    },
+                                    "required": [
+                                        "type",
+                                        "title",
+                                        "status",
+                                        "code",
+                                        "detail"
+                                    ],
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "Unauthorized"
+                    },
+                    "403": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "properties": {
+                                        "code": {
+                                            "description": "The stable machine code the app branches on.",
+                                            "enum": [
+                                                "school.forbidden"
+                                            ],
+                                            "type": "string"
+                                        },
+                                        "detail": {
+                                            "description": "The code's message, in the user's language.",
+                                            "type": "string"
+                                        },
+                                        "status": {
+                                            "enum": [
+                                                403
+                                            ],
+                                            "type": "integer"
+                                        },
+                                        "title": {
+                                            "description": "The status text, such as \"Conflict\".",
+                                            "type": "string"
+                                        },
+                                        "type": {
+                                            "enum": [
+                                                "about:blank"
+                                            ],
+                                            "type": "string"
+                                        }
+                                    },
+                                    "required": [
+                                        "type",
+                                        "title",
+                                        "status",
+                                        "code",
+                                        "detail"
+                                    ],
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "Forbidden"
+                    }
+                },
+                "summary": "Today's absentees",
+                "tags": [
+                    "Attendance reports"
+                ]
+            }
+        },
+        "/v1/schools/{school}/attendance/reports/sections/{section}": {
+            "get": {
+                "description": "Each student placed in the section on a day of the period, counted only on the days placed there, and the class\npercentage present out of those school days. The same `period` as a student's report.",
+                "operationId": "reports.section",
+                "parameters": [
+                    {
+                        "description": "bound by the route (the tenant middleware has already made it current)",
+                        "in": "path",
+                        "name": "school",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "The section ID",
+                        "in": "path",
+                        "name": "section",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "`day`, `month` (the default), `year` or `range`.",
+                        "in": "query",
+                        "name": "period",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "For `day`: the day, YYYY-MM-DD (today when left out).",
+                        "in": "query",
+                        "name": "date",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "For `month`: YYYY-MM (this month when left out).",
+                        "in": "query",
+                        "name": "month",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "For `year`: the academic year (the current one when left out).",
+                        "in": "query",
+                        "name": "academic_year_id",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "For `range`: the first day, YYYY-MM-DD.",
+                        "in": "query",
+                        "name": "from",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "For `range`: the last day, YYYY-MM-DD, at most 400 days on.",
+                        "in": "query",
+                        "name": "to",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/components/schemas/SectionReport"
+                                        }
+                                    },
+                                    "required": [
+                                        "data"
+                                    ],
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "`SectionReport`"
+                    },
+                    "401": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "properties": {
+                                        "code": {
+                                            "description": "The stable machine code the app branches on.",
+                                            "enum": [
+                                                "auth.unauthenticated"
+                                            ],
+                                            "type": "string"
+                                        },
+                                        "detail": {
+                                            "description": "The code's message, in the user's language.",
+                                            "type": "string"
+                                        },
+                                        "status": {
+                                            "enum": [
+                                                401
+                                            ],
+                                            "type": "integer"
+                                        },
+                                        "title": {
+                                            "description": "The status text, such as \"Conflict\".",
+                                            "type": "string"
+                                        },
+                                        "type": {
+                                            "enum": [
+                                                "about:blank"
+                                            ],
+                                            "type": "string"
+                                        }
+                                    },
+                                    "required": [
+                                        "type",
+                                        "title",
+                                        "status",
+                                        "code",
+                                        "detail"
+                                    ],
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "Unauthorized"
+                    },
+                    "403": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "properties": {
+                                        "code": {
+                                            "description": "The stable machine code the app branches on.",
+                                            "enum": [
+                                                "school.forbidden"
+                                            ],
+                                            "type": "string"
+                                        },
+                                        "detail": {
+                                            "description": "The code's message, in the user's language.",
+                                            "type": "string"
+                                        },
+                                        "status": {
+                                            "enum": [
+                                                403
+                                            ],
+                                            "type": "integer"
+                                        },
+                                        "title": {
+                                            "description": "The status text, such as \"Conflict\".",
+                                            "type": "string"
+                                        },
+                                        "type": {
+                                            "enum": [
+                                                "about:blank"
+                                            ],
+                                            "type": "string"
+                                        }
+                                    },
+                                    "required": [
+                                        "type",
+                                        "title",
+                                        "status",
+                                        "code",
+                                        "detail"
+                                    ],
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "Forbidden"
+                    },
+                    "404": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "properties": {
+                                        "code": {
+                                            "description": "The stable machine code the app branches on.",
+                                            "enum": [
+                                                "resource.not_found"
+                                            ],
+                                            "type": "string"
+                                        },
+                                        "detail": {
+                                            "description": "The code's message, in the user's language.",
+                                            "type": "string"
+                                        },
+                                        "status": {
+                                            "enum": [
+                                                404
+                                            ],
+                                            "type": "integer"
+                                        },
+                                        "title": {
+                                            "description": "The status text, such as \"Conflict\".",
+                                            "type": "string"
+                                        },
+                                        "type": {
+                                            "enum": [
+                                                "about:blank"
+                                            ],
+                                            "type": "string"
+                                        }
+                                    },
+                                    "required": [
+                                        "type",
+                                        "title",
+                                        "status",
+                                        "code",
+                                        "detail"
+                                    ],
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "Not Found"
+                    },
+                    "422": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "properties": {
+                                        "code": {
+                                            "description": "The stable machine code the app branches on.",
+                                            "enum": [
+                                                "validation.failed"
+                                            ],
+                                            "type": "string"
+                                        },
+                                        "detail": {
+                                            "description": "The code's message, in the user's language.",
+                                            "type": "string"
+                                        },
+                                        "errors": {
+                                            "additionalProperties": {
+                                                "items": {
+                                                    "type": "string"
+                                                },
+                                                "type": "array"
+                                            },
+                                            "description": "Each field that failed, with its messages.",
+                                            "type": "object"
+                                        },
+                                        "status": {
+                                            "enum": [
+                                                422
+                                            ],
+                                            "type": "integer"
+                                        },
+                                        "title": {
+                                            "description": "The status text, such as \"Conflict\".",
+                                            "type": "string"
+                                        },
+                                        "type": {
+                                            "enum": [
+                                                "about:blank"
+                                            ],
+                                            "type": "string"
+                                        }
+                                    },
+                                    "required": [
+                                        "type",
+                                        "title",
+                                        "status",
+                                        "code",
+                                        "detail"
+                                    ],
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "Unprocessable Content"
+                    }
+                },
+                "summary": "A section's attendance",
+                "tags": [
+                    "Attendance reports"
+                ]
+            }
+        },
+        "/v1/schools/{school}/attendance/reports/students/{student}": {
+            "get": {
+                "description": "Over `period`: `day` (with `date`), `month` (with `month`, YYYY-MM; the default, this month), `year` (with\n`academic_year_id`; the current year when left out) or `range` (with `from` and `to`, at most 400 days). The\nstudent's enrolment of the year holding the period's first day is counted, in whichever sections they were\nplaced; with none, `enrolment_id` is null and every count 0.",
+                "operationId": "reports.student",
+                "parameters": [
+                    {
+                        "description": "bound by the route (the tenant middleware has already made it current)",
+                        "in": "path",
+                        "name": "school",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "The student ID",
+                        "in": "path",
+                        "name": "student",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "`day`, `month` (the default), `year` or `range`.",
+                        "in": "query",
+                        "name": "period",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "For `day`: the day, YYYY-MM-DD (today when left out).",
+                        "in": "query",
+                        "name": "date",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "For `month`: YYYY-MM (this month when left out).",
+                        "in": "query",
+                        "name": "month",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "For `year`: the academic year (the current one when left out).",
+                        "in": "query",
+                        "name": "academic_year_id",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "For `range`: the first day, YYYY-MM-DD.",
+                        "in": "query",
+                        "name": "from",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "For `range`: the last day, YYYY-MM-DD, at most 400 days on.",
+                        "in": "query",
+                        "name": "to",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/components/schemas/StudentReport"
+                                        }
+                                    },
+                                    "required": [
+                                        "data"
+                                    ],
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "`StudentReport`"
+                    },
+                    "401": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "properties": {
+                                        "code": {
+                                            "description": "The stable machine code the app branches on.",
+                                            "enum": [
+                                                "auth.unauthenticated"
+                                            ],
+                                            "type": "string"
+                                        },
+                                        "detail": {
+                                            "description": "The code's message, in the user's language.",
+                                            "type": "string"
+                                        },
+                                        "status": {
+                                            "enum": [
+                                                401
+                                            ],
+                                            "type": "integer"
+                                        },
+                                        "title": {
+                                            "description": "The status text, such as \"Conflict\".",
+                                            "type": "string"
+                                        },
+                                        "type": {
+                                            "enum": [
+                                                "about:blank"
+                                            ],
+                                            "type": "string"
+                                        }
+                                    },
+                                    "required": [
+                                        "type",
+                                        "title",
+                                        "status",
+                                        "code",
+                                        "detail"
+                                    ],
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "Unauthorized"
+                    },
+                    "403": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "properties": {
+                                        "code": {
+                                            "description": "The stable machine code the app branches on.",
+                                            "enum": [
+                                                "school.forbidden"
+                                            ],
+                                            "type": "string"
+                                        },
+                                        "detail": {
+                                            "description": "The code's message, in the user's language.",
+                                            "type": "string"
+                                        },
+                                        "status": {
+                                            "enum": [
+                                                403
+                                            ],
+                                            "type": "integer"
+                                        },
+                                        "title": {
+                                            "description": "The status text, such as \"Conflict\".",
+                                            "type": "string"
+                                        },
+                                        "type": {
+                                            "enum": [
+                                                "about:blank"
+                                            ],
+                                            "type": "string"
+                                        }
+                                    },
+                                    "required": [
+                                        "type",
+                                        "title",
+                                        "status",
+                                        "code",
+                                        "detail"
+                                    ],
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "Forbidden"
+                    },
+                    "404": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "properties": {
+                                        "code": {
+                                            "description": "The stable machine code the app branches on.",
+                                            "enum": [
+                                                "resource.not_found"
+                                            ],
+                                            "type": "string"
+                                        },
+                                        "detail": {
+                                            "description": "The code's message, in the user's language.",
+                                            "type": "string"
+                                        },
+                                        "status": {
+                                            "enum": [
+                                                404
+                                            ],
+                                            "type": "integer"
+                                        },
+                                        "title": {
+                                            "description": "The status text, such as \"Conflict\".",
+                                            "type": "string"
+                                        },
+                                        "type": {
+                                            "enum": [
+                                                "about:blank"
+                                            ],
+                                            "type": "string"
+                                        }
+                                    },
+                                    "required": [
+                                        "type",
+                                        "title",
+                                        "status",
+                                        "code",
+                                        "detail"
+                                    ],
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "Not Found"
+                    },
+                    "422": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "properties": {
+                                        "code": {
+                                            "description": "The stable machine code the app branches on.",
+                                            "enum": [
+                                                "validation.failed"
+                                            ],
+                                            "type": "string"
+                                        },
+                                        "detail": {
+                                            "description": "The code's message, in the user's language.",
+                                            "type": "string"
+                                        },
+                                        "errors": {
+                                            "additionalProperties": {
+                                                "items": {
+                                                    "type": "string"
+                                                },
+                                                "type": "array"
+                                            },
+                                            "description": "Each field that failed, with its messages.",
+                                            "type": "object"
+                                        },
+                                        "status": {
+                                            "enum": [
+                                                422
+                                            ],
+                                            "type": "integer"
+                                        },
+                                        "title": {
+                                            "description": "The status text, such as \"Conflict\".",
+                                            "type": "string"
+                                        },
+                                        "type": {
+                                            "enum": [
+                                                "about:blank"
+                                            ],
+                                            "type": "string"
+                                        }
+                                    },
+                                    "required": [
+                                        "type",
+                                        "title",
+                                        "status",
+                                        "code",
+                                        "detail"
+                                    ],
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "Unprocessable Content"
+                    }
+                },
+                "summary": "A student's attendance",
+                "tags": [
+                    "Attendance reports"
                 ]
             }
         },
@@ -7793,6 +8714,9 @@
         },
         {
             "name": "Attendance"
+        },
+        {
+            "name": "Attendance reports"
         },
         {
             "name": "Child leave"

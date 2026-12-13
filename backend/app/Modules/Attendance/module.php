@@ -30,17 +30,21 @@ return [
         P::CHILD_LEAVE_DECIDE => 'permission.'.P::CHILD_LEAVE_DECIDE,
     ],
     'roleGrants' => [
-        // Accountant, librarian and support: none (the plan's table, S43; support ruling S79).
+        // Accountant, librarian and support: none (the plan's table, S43; support ruling S79). REPORTS_VIEW_OWN opens
+        // the section reports to staff; the principal and the school admin hold it with REPORTS_VIEW_ALL, which widens
+        // what they see to every section (S203).
         'facilitator' => [P::SYNC, P::ROLL_CALL_TAKE, P::PERIOD_TAKE, P::REPORTS_VIEW, P::REPORTS_VIEW_OWN, P::CHILD_LEAVE_DECIDE],
         'principal' => [
-            P::SYNC, P::ROLL_CALL_TAKE, P::ROLL_CALL_ANY, P::PERIOD_TAKE, P::REPORTS_VIEW, P::REPORTS_VIEW_ALL,
+            P::SYNC, P::ROLL_CALL_TAKE, P::ROLL_CALL_ANY, P::PERIOD_TAKE, P::REPORTS_VIEW, P::REPORTS_VIEW_OWN, P::REPORTS_VIEW_ALL,
             P::MONTH_FINALISE, P::REVIEW_DECIDE, P::SETTINGS_MANAGE, P::CHILD_LEAVE_DECIDE,
         ],
-        'school_admin' => [P::ROLL_CALL_ANY, P::REPORTS_VIEW, P::REPORTS_VIEW_ALL, P::REVIEW_DECIDE, P::SETTINGS_MANAGE],
+        'school_admin' => [P::ROLL_CALL_ANY, P::REPORTS_VIEW, P::REPORTS_VIEW_OWN, P::REPORTS_VIEW_ALL, P::REVIEW_DECIDE, P::SETTINGS_MANAGE],
         'parent' => [P::REPORTS_VIEW, P::REPORTS_VIEW_CHILD, P::CHILD_LEAVE_REQUEST],
         'student' => [P::REPORTS_VIEW, P::REPORTS_VIEW_SELF],
     ],
-    'nav' => [],
+    'nav' => [
+        ['group' => 'attendance', 'route' => 'attendance.reports', 'labelKey' => 'attendance.nav.reports', 'icon' => 'list', 'permission' => P::REPORTS_VIEW_OWN],
+    ],
     'settings' => [
         // Whether facilitators take attendance each period as well as the roll call.
         'attendance.period_attendance' => ['type' => 'bool', 'default' => true, 'permission' => P::SETTINGS_MANAGE],

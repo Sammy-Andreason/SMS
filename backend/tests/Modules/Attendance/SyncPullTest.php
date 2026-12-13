@@ -418,7 +418,7 @@ it('does not skip a mark committed late by a slow writer', function (): void {
         RaceConnection::close(null, fn () => null);
         if ($school instanceof School) {
             ActsInSchool::purgeAudit($school);
-            ActsInSchool::purgeFacts($school, ['attendance_marks', 'attendance_sessions', 'sync_counters', 'enrolment_placements', 'enrolments', 'students', 'sections', 'classes', 'academic_years', 'staff', 'school_settings']);
+            ActsInSchool::purgeFacts($school, ['attendance_monthly_summaries', 'attendance_marks', 'attendance_sessions', 'sync_counters', 'enrolment_placements', 'enrolments', 'students', 'sections', 'classes', 'academic_years', 'staff', 'school_settings']);
         }
         $user?->delete();
     }

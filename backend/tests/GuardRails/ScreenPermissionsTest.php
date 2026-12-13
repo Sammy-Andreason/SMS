@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use App\Modules\Attendance\Livewire\Reports\Index as AttendanceReports;
+use App\Modules\Attendance\Livewire\Reports\Section as AttendanceSectionReport;
 use App\Modules\Banking\Livewire\Accounts\Form as BankAccountForm;
 use App\Modules\Banking\Livewire\Accounts\Format as BankStatementFormat;
 use App\Modules\Banking\Livewire\Adjustments\Form as BankAdjustmentForm;
@@ -58,6 +60,7 @@ use App\Modules\School\Livewire\Sections\Index as SectionIndex;
 use App\Modules\School\Livewire\Subjects\ClassSubjects;
 use App\Modules\School\Livewire\Subjects\Form as SubjectForm;
 use App\Modules\School\Livewire\Subjects\Index as SubjectIndex;
+use App\Modules\School\Models\Section as SchoolSection;
 use App\Modules\Website\Livewire\Events\Form as EventForm;
 use App\Modules\Website\Livewire\Gallery\Album as GalleryAlbum;
 use App\Modules\Website\Livewire\Gallery\Index as GalleryIndex;
@@ -417,6 +420,33 @@ it('refuses the parents with no email list, route and mount, to every role witho
         $mounted = Livewire::test(GuardiansWithoutEmail::class)->assertOk();
         ActsInSchool::signedIn($a, $outsider);
         $mounted->call('nextPage')->assertForbidden();
+        ActsInSchool::none();
+    }
+});
+
+it('refuses the attendance reports, route and mount, to every role without attendance.reports.view_own', function (): void {
+    // Read-only screens in their own views (B6), neither kit tables nor forms: pinned here. The section page is
+    // refused on mount, and on a later request too (the access is resolved per request).
+    [$a] = twoSchools();
+    $admin = screenUser($a, Role::SchoolAdmin);
+    $section = RouteWalker::makeIn($a, SchoolSection::class);
+    $outsiders = array_map(fn (Role $role): User => screenUser($a, $role), ScreenPermissions::rolesWithout('attendance.reports.view_own'));
+
+    expect(ScreenPermissions::routePermission(AttendanceReports::class))->toBe('attendance.reports.view_own')
+        ->and(ScreenPermissions::routePermission(AttendanceSectionReport::class))->toBe('attendance.reports.view_own')
+        ->and($outsiders)->not->toBeEmpty();
+
+    foreach ($outsiders as $outsider) {
+        ActsInSchool::signedIn($a, $outsider);
+        Livewire::test(AttendanceReports::class)->assertForbidden();
+        Livewire::test(AttendanceSectionReport::class, ['section' => $section])->assertForbidden();
+
+        ActsInSchool::signedIn($a, $admin);
+        $index = Livewire::test(AttendanceReports::class)->assertOk();
+        $report = Livewire::test(AttendanceSectionReport::class, ['section' => $section])->assertOk();
+        ActsInSchool::signedIn($a, $outsider);
+        $index->set('tab', 'absent')->assertForbidden();
+        $report->set('kind', 'day')->assertForbidden();
         ActsInSchool::none();
     }
 });
