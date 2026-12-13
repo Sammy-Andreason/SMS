@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Platform\Modules\ModuleRegistry;
 use App\Providers\AppServiceProvider;
 use Illuminate\Support\Facades\DB;
+use Tests\Support\TestDatabaseName;
 use Tests\Support\TestDatabaseSessions;
 
 // One source for migrations (final review I6): `php artisan migrate` and `composer test` both run what the
@@ -68,8 +69,8 @@ it('sees another session on the test database, and not its own', function (): vo
     $pid = fn (PDO $pdo): int => intval(($pdo->query('select pg_backend_pid()') ?: null)?->fetchColumn());
 
     // Under --parallel the other workers' sessions are there too, so only these two are pinned.
-    $others = TestDatabaseSessions::others($app, [$pid($app)]);
-    $othersThanBoth = TestDatabaseSessions::others($app, [$pid($app), $pid($owner)]);
+    $others = TestDatabaseSessions::others($app, [$pid($app)], TestDatabaseName::resolve());
+    $othersThanBoth = TestDatabaseSessions::others($app, [$pid($app), $pid($owner)], TestDatabaseName::resolve());
 
     expect(in_array($pid($owner), $others, true))->toBeTrue()
         ->and(in_array($pid($app), $others, true))->toBeFalse()

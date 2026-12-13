@@ -5,12 +5,16 @@ declare(strict_types=1);
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Foundation\Application;
 use Illuminate\Support\Facades\DB;
+use Tests\Support\TestDatabaseName;
 use Tests\Support\TestDatabaseSessions;
 
 // Run by `composer test` before `migrate:fresh`, which drops every table. Boots the
 // app exactly as `artisan --env=testing` does, opens each real connection and asks
 // Postgres which database the write and read PDOs actually reached, so no env, URL
 // or read/write override can point the destructive step at the development database.
+// The expected name is sms_test, or TEST_DB_NAME's sms_test_<letters> in a second
+// worktree (Tests\Support\TestDatabaseName); it is applied to DB_DATABASE first, as
+// bin/with-test-database.php does for the migrate:fresh that follows.
 
 $base = dirname(__DIR__);
 
@@ -19,9 +23,18 @@ if (! is_file($base.'/.env.testing')) {
     exit(1);
 }
 
-try {
-    require $base.'/vendor/autoload.php';
+require $base.'/vendor/autoload.php';
 
+try {
+    $name = TestDatabaseName::resolve();
+} catch (RuntimeException $e) {
+    fwrite(STDERR, $e->getMessage()."\n");
+    exit(1);
+}
+
+TestDatabaseName::apply($name);
+
+try {
     $_SERVER['argv'] = ['artisan', '--env=testing'];
 
     $app = require $base.'/bootstrap/app.php';
@@ -48,18 +61,18 @@ try {
             [$database, $pid] = is_array($row) ? $row : [false, 0];
             $ours[] = is_int($pid) ? $pid : 0;
 
-            if ($database !== 'sms_test') {
-                fwrite(STDERR, "Refusing to run: connection [{$connection}] ({$side}) reached ".var_export($database, true).", not 'sms_test'.\n");
+            if ($database !== $name) {
+                fwrite(STDERR, "Refusing to run: connection [{$connection}] ({$side}) reached ".var_export($database, true).", not '{$name}'.\n");
                 exit(1);
             }
         }
     }
 
     // One run at a time (Tests\Support\TestDatabaseSessions says why).
-    $others = TestDatabaseSessions::others(DB::connection('pgsql_owner')->getPdo(), $ours);
+    $others = TestDatabaseSessions::others(DB::connection('pgsql_owner')->getPdo(), $ours, $name);
 
     if ($others !== []) {
-        fwrite(STDERR, 'Refusing to run: another session is using the test database (backend pid '.implode(', ', $others)."). Wait for the other test run to finish.\n");
+        fwrite(STDERR, "Refusing to run: another session is using the test database {$name} (backend pid ".implode(', ', $others)."). Wait for the other test run to finish.\n");
         exit(1);
     }
 

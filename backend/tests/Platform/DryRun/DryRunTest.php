@@ -7,6 +7,7 @@ use Illuminate\Contracts\Process\ProcessResult;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Process;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
+use Tests\Support\TestDatabaseName;
 
 /*
  * The pilot dry run's tooling (C16 review I1): bin/dryrun-db.sh makes and drops only a database named sms_dryrun_…
@@ -58,9 +59,9 @@ it('says which database the served app is on, in the dry-run environment only', 
     $response = app(DryRunCheck::class)();
 
     expect($response->getStatusCode())->toBe(200)
-        // sms_test, or a parallel worker's sms_test_<n>: the server's own name for the connection's database.
+        // The test database, or a parallel worker's clone of it (<name>_<n>): the server's own name for the connection's database.
         ->and((string) $response->getContent())->toBe('Dry run: this app is on the database '.DB::connection()->getDatabaseName().'.')
-        ->and((string) $response->getContent())->toStartWith('Dry run: this app is on the database sms_test');
+        ->and((string) $response->getContent())->toStartWith('Dry run: this app is on the database '.TestDatabaseName::resolve());
 });
 
 it('refuses to boot in the dry-run environment unless both connections are on a dry run\'s database (C16 fix round 2, R-M2)', function (): void {

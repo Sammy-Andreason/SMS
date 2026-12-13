@@ -16,6 +16,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Route;
+use Tests\Support\TestDatabaseName;
 
 /*
  * The local-only sign-in link (owner's ruling 2026-12-09): `php artisan dev:sign-in-link` prints a signed, single-use
@@ -72,7 +73,7 @@ function localLinkRefused(string $email, ?string $school = null): string
 function routeListIn(string $env): ProcessResult
 {
     return Process::path(base_path())
-        ->env(['APP_ENV' => $env, 'DB_DATABASE' => 'sms_test'])
+        ->env(['APP_ENV' => $env, 'DB_DATABASE' => TestDatabaseName::resolve()])
         ->run([PHP_BINARY, 'artisan', 'route:list', '--json']);
 }
 
