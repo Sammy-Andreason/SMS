@@ -97,7 +97,7 @@ final class MeController
             'roles' => $roles,
             'role_names' => $names,
             // The same rows the inbox API counts (InboxController::unreadCount), for this access.
-            'unread_count' => InboxNotification::query()->addressedTo($access)->whereNull('read_at')->count(),
+            'unread_count' => InboxNotification::query()->addressedTo($access)->unread()->count(),
         ];
     }
 }

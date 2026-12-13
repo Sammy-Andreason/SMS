@@ -44,8 +44,9 @@ final class DevicesController
      */
     public function destroy(Request $request, string $deviceId): Response
     {
+        $user = self::user($request);
         $token = Str::isUuid($deviceId)
-            ? self::user($request)->tokens()->where('name', Str::lower($deviceId))->first()
+            ? $user->tokens()->where('name', Str::lower($deviceId))->first()
             : null;
 
         if ($token === null) {
@@ -54,7 +55,7 @@ final class DevicesController
 
         // The device's push token goes with it (S11), first: a failure between the two leaves a signed-in device
         // with no push, never a signed-out one that is still pushed to.
-        $this->pushTokens->forget(self::user($request), $token->name);
+        $this->pushTokens->forget($user, $token->name);
         $token->delete();
 
         return response()->noContent();

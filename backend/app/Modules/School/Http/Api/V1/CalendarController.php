@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\School\Http\Api\V1;
 
+use App\Modules\School\Actions\SaveWeekdays;
 use App\Modules\School\Calendar\SchoolDayCalendar;
 use App\Modules\School\Models\SchoolClosure;
 use App\Platform\Http\FieldInput;
@@ -38,7 +39,7 @@ final class CalendarController
         $to = CarbonImmutable::parse($request->string('to')->value());
 
         return new JsonResponse([
-            'weekdays' => $settings->list('school.weekdays'),
+            'weekdays' => $settings->list(SaveWeekdays::SETTING),
             'closures' => $calendar->closuresBetween($from, $to)->map(fn (SchoolClosure $closure): array => [
                 'id' => $closure->id,
                 'name' => $closure->name,

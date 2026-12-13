@@ -81,6 +81,17 @@ class InboxNotification extends Model
     }
 
     /**
+     * The rows not read yet.
+     *
+     * @param  Builder<self>  $query
+     */
+    #[Scope]
+    protected function unread(Builder $query): void
+    {
+        $query->whereNull('read_at');
+    }
+
+    /**
      * @return array<string, string>
      */
     protected function casts(): array

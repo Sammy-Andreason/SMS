@@ -49,7 +49,7 @@ final class InboxController
      */
     public function unreadCount(): JsonResponse
     {
-        return new JsonResponse(['unread' => InboxNotification::query()->addressedTo(self::access())->whereNull('read_at')->count()]);
+        return new JsonResponse(['unread' => InboxNotification::query()->addressedTo(self::access())->unread()->count()]);
     }
 
     /**
@@ -88,7 +88,7 @@ final class InboxController
     /** Mark all my notices here read. */
     public function readAll(): Response
     {
-        InboxNotification::query()->addressedTo(self::access())->whereNull('read_at')->update(['read_at' => now()]);
+        InboxNotification::query()->addressedTo(self::access())->unread()->update(['read_at' => now()]);
 
         return response()->noContent();
     }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\School\Calendar;
 
+use App\Modules\School\Actions\SaveWeekdays;
 use App\Modules\School\Contracts\SchoolCalendar;
 use App\Modules\School\Models\AcademicYear;
 use App\Modules\School\Models\SchoolClosure;
@@ -100,7 +101,7 @@ final class SchoolDayCalendar implements SchoolCalendar
         $school = $this->current->require();
 
         return $this->schools[$school->id] ??= [
-            'weekdays' => array_fill_keys($this->settings->list('school.weekdays'), true),
+            'weekdays' => array_fill_keys($this->settings->list(SaveWeekdays::SETTING), true),
             'years' => array_values(AcademicYear::query()->get(['starts_on', 'ends_on'])
                 ->map(fn (AcademicYear $year): array => [$year->starts_on->toDateString(), $year->ends_on->toDateString()])->all()),
             'closures' => array_values(SchoolClosure::query()->get(['first_day', 'last_day'])
