@@ -77,6 +77,8 @@ final class Fixtures
         'notifications' => [
             'notice.reminder' => ['channels' => ['sms']],
             'notice.letter' => ['channels' => ['email']],
+            'notice.alert' => ['channels' => ['inbox', 'push', 'email']],
+            'notice.ping' => ['channels' => ['inbox', 'push']],
         ],
         'provider' => GoodServiceProvider::class,
     ];

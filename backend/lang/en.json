@@ -4412,5 +4412,7 @@
     "discipline.notice.note_withdrawn.body": "The :category note of :date for :name was withdrawn by the school.",
     "discipline.notice.note_withdrawn.self.title": "A note was taken off your discipline record",
     "discipline.notice.note_withdrawn.self.body": "The :category note of :date was withdrawn.",
-    "discipline.notice.note_withdrawn.subject": "A discipline note was withdrawn"
+    "discipline.notice.note_withdrawn.subject": "A discipline note was withdrawn",
+    "push.generic.title": "New notice",
+    "push.generic.body": "Open the app to read it."
 }

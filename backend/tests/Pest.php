@@ -24,9 +24,12 @@ use App\Platform\Database\Transactions;
 use App\Platform\Database\Violation;
 use App\Platform\Http\FieldError;
 use App\Platform\Identity\Identifier;
+use App\Platform\Identity\Models\SchoolLogin;
 use App\Platform\Identity\Models\User;
 use App\Platform\Identity\Models\UserIdentifier;
 use App\Platform\Identity\Sms\SmsSender;
+use App\Platform\Identity\SubjectKind;
+use App\Platform\Notifications\Push\PushTransport;
 use App\Platform\Support\Models\SupportGrant;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
@@ -43,6 +46,7 @@ use Livewire\Livewire;
 use Livewire\LivewireManager;
 use Pest\TestSuite;
 use Tests\Support\ActsInSchool;
+use Tests\Support\FakePushTransport;
 use Tests\Support\FakeSmsSender;
 use Tests\Support\Fixtures;
 use Tests\Support\LedgerChart;
@@ -70,6 +74,15 @@ pest()->beforeEach(function (): void {
     Storage::fake(config()->string('files.disk'));
     // And the website photos' public copies (Platform\Files\PublicImages) to a fresh fake of the public disk.
     Storage::fake(config()->string('files.public_disk'));
+})->in('Platform', 'Modules', 'Feature', 'Unit', 'GuardRails');
+
+// Push goes to a fresh recorder in every test (phpunit.xml sets PUSH_DRIVER=fake): fakePush() reads it.
+pest()->beforeEach(function (): void {
+    if (config('push.driver') === 'fake') {
+        $fake = new FakePushTransport;
+        app()->instance(FakePushTransport::class, $fake);
+        app()->instance(PushTransport::class, $fake);
+    }
 })->in('Platform', 'Modules', 'Feature', 'Unit', 'GuardRails');
 
 // Canary fixtures (routes, modules) are switched on per test by Tests\Support\Fixtures::enable().
@@ -623,4 +636,53 @@ function apiRowsBy(mixed $rows, string $key = 'id'): array
     }
 
     return $byKey;
+}
+
+// --- Shared helpers of the notification tests ---
+
+/** The push recorder of this test (PUSH_DRIVER=fake). */
+function fakePush(): FakePushTransport
+{
+    return app(FakePushTransport::class);
+}
+
+/** Binds a login ($user, or a new one) to the $kind record $recordId in the current school; returns the user. */
+function bindLogin(SubjectKind $kind, string $recordId, ?User $user = null): User
+{
+    $user ??= User::factory()->create();
+
+    SchoolLogin::factory()->create([
+        'user_id' => $user->id,
+        'subject_kind' => $kind,
+        'staff_id' => $kind === SubjectKind::Staff ? $recordId : null,
+        'guardian_id' => $kind === SubjectKind::Guardian ? $recordId : null,
+        'student_id' => $kind === SubjectKind::Student ? $recordId : null,
+    ]);
+
+    return $user;
+}
+
+/**
+ * Points push.fcm at a throwaway service account (a fresh RSA key, never a real credential) of project
+ * `hillview-push`; returns the public key, PEM, to check a signature with.
+ */
+function useFcmTestCredentials(): string
+{
+    $key = openssl_pkey_new(['private_key_bits' => 2048, 'private_key_type' => OPENSSL_KEYTYPE_RSA]);
+    if ($key === false || ! openssl_pkey_export($key, $private)) {
+        throw new RuntimeException('Could not make a test RSA key.');
+    }
+
+    config(['push.fcm' => [
+        'project_id' => 'hillview-push',
+        'credentials' => (string) json_encode([
+            'type' => 'service_account',
+            'client_email' => 'push@hillview-push.iam.gserviceaccount.com',
+            'private_key' => $private,
+        ]),
+    ]]);
+
+    $details = openssl_pkey_get_details($key);
+
+    return is_array($details) && is_string($details['key'] ?? null) ? $details['key'] : throw new RuntimeException('No public key.');
 }

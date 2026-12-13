@@ -10,6 +10,7 @@ use App\Modules\People\Console\ExpireStudentImportsCommand;
 use App\Platform\Http\Idempotency\PruneIdempotencyKeys;
 use App\Platform\Identity\Jobs\PruneLoginCodes;
 use App\Platform\Notifications\Console\RebuildSmsUsageCommand;
+use App\Platform\Notifications\Jobs\PruneInbox;
 use App\Platform\Tenancy\ForEachSchool;
 use Illuminate\Support\Facades\Schedule;
 
@@ -20,6 +21,8 @@ use Illuminate\Support\Facades\Schedule;
 Schedule::job(new PruneLoginCodes)->daily();
 // One PruneIdempotencyKeys per active school: the API's idempotency keys past their day are deleted.
 Schedule::call(fn (): int => ForEachSchool::dispatch(PruneIdempotencyKeys::class))->daily()->name(PruneIdempotencyKeys::SCHEDULE);
+// One PruneInbox per active school: the app inbox's rows older than 90 days are deleted.
+Schedule::call(fn (): int => ForEachSchool::dispatch(PruneInbox::class))->daily()->name(PruneInbox::SCHEDULE);
 // people:expire-imports: one ExpireStudentImports job per active school.
 Schedule::command(ExpireStudentImportsCommand::class, ['--all-schools'])->daily();
 // One ExpireOpeningImports per active school (fees on or not: an import may wait while fees are off): opening balances

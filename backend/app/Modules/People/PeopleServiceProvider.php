@@ -22,6 +22,7 @@ use App\Modules\People\Models\StudentImport;
 use App\Modules\People\Models\StudentQuestionnaire;
 use App\Modules\People\Owner\CreateFirstAdmin;
 use App\Modules\People\Support\AllowEnrolmentChange;
+use App\Modules\People\Support\Audiences;
 use App\Modules\People\Support\CidHasher;
 use App\Modules\People\Support\CountActiveStudents;
 use App\Modules\People\Support\FacilitatorsFromStaff;
@@ -33,6 +34,7 @@ use App\Platform\Authorization\Contracts\RoleHolders as RoleHoldersContract;
 use App\Platform\Authorization\Contracts\StaffNames as StaffNamesContract;
 use App\Platform\Authorization\Contracts\StaffRoleSource;
 use App\Platform\Notifications\Contracts\ActiveStudentCount;
+use App\Platform\Notifications\Contracts\Audiences as AudiencesContract;
 use App\Platform\Owner\Contracts\FirstAdminCreator;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\ServiceProvider;
@@ -55,6 +57,8 @@ class PeopleServiceProvider extends ServiceProvider
         $this->app->bind(FirstAdminCreator::class, CreateFirstAdmin::class);
         // The default SMS cap is a rate per active student (ruling R3).
         $this->app->bind(ActiveStudentCount::class, CountActiveStudents::class);
+        // The Notifier's "whom to tell": a student's family, a staff member, the principals (S13).
+        $this->app->bind(AudiencesContract::class, Audiences::class);
         // Voiding an enrolment is allowed unless a module that hangs records on it binds its own gate (Fees does).
         // bindIf: the modules register in directory order (ModuleRegistry), so Fees' binding comes first.
         $this->app->bindIf(EnrolmentChangeGate::class, AllowEnrolmentChange::class);

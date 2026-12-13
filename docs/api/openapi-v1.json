@@ -667,7 +667,7 @@
         },
         "/v1/me/devices/{deviceId}": {
             "delete": {
-                "description": "Revokes that device's token. A device id that is not one of the user's answers 404.",
+                "description": "Revokes that device's token and drops its push token. A device id that is not one of the user's answers 404.",
                 "operationId": "devices.destroy",
                 "parameters": [
                     {

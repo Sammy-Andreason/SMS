@@ -4,10 +4,15 @@ declare(strict_types=1);
 
 namespace App\Platform\Notifications;
 
+use App\Platform\Identity\BoundUsers;
+use App\Platform\Identity\SubjectKind;
 use App\Platform\Money\Money;
 use App\Platform\Notifications\Channels\SmsChannel;
 use App\Platform\Notifications\Jobs\SendEmailDelivery;
+use App\Platform\Notifications\Jobs\SendPushDelivery;
 use App\Platform\Notifications\Jobs\SendSmsDelivery;
+use App\Platform\Notifications\Models\DeviceToken;
+use App\Platform\Notifications\Models\InboxNotification;
 use App\Platform\Notifications\Models\NotificationDelivery;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\SchoolClock;
@@ -18,8 +23,9 @@ use LogicException;
  * The one way a school sends a notification (ARCHITECTURE 8.3). Modules never reach a channel, or the SmsSender,
  * themselves. Login codes are not notifications: Identity sends them, metered to the platform, never to a school.
  *
- * Two channels are built: SMS (send(), metered and capped) and email (email(), neither). Push joins with the app.
- * Each method refuses a type whose manifest does not name its channel.
+ * SMS is send() (metered and capped) and email is email() (neither). The app's notices are notify(): inbox, push
+ * and email in one call, by the channels the type names. Each method refuses a type whose manifest does not name
+ * its channel.
  */
 final readonly class Notifier
 {
@@ -28,6 +34,7 @@ final readonly class Notifier
         private SchoolClock $clock,
         private SmsUsage $usage,
         private SmsChannel $sms,
+        private BoundUsers $bound,
     ) {}
 
     /**
@@ -159,5 +166,92 @@ final readonly class Notifier
 
             return $delivery;
         });
+    }
+
+    /**
+     * Tells the record $to (a guardian, staff member or student) about $notice as the registered $type, in the current
+     * school, by the channels the type names, within the caller's transaction, if any:
+     *  - inbox: one `notifications` row for the record;
+     *  - push: one queued delivery per push token of each user bound to the record here (BoundUsers), each sent by
+     *    SendPushDelivery once the transaction commits, carrying only the type, the school and $notice->targetId
+     *    (S9). A record with no login gets no push and no error;
+     *  - email: when $to has an email, email() with the notice's fixed subject and its title and body as the text.
+     * A type naming SMS is refused (send() sends SMS), and so is an email type whose notice has no one-line subject.
+     * Everything is checked before anything is written.
+     */
+    public function notify(string $type, Recipient $to, AppNotice $notice): void
+    {
+        $this->current->require();
+        $notification = NotificationType::named($type);
+
+        if ($notification->uses(Channel::Sms)) {
+            throw new LogicException("The notification type [{$type}] names the sms channel; notify() sends no SMS (use send()).");
+        }
+
+        $kind = SubjectKind::tryFrom($to->kind);
+        if ($kind === null && ($notification->uses(Channel::Inbox) || $notification->uses(Channel::Push))) {
+            throw new LogicException("An inbox notice goes to a guardian, staff or student record, not a [{$to->kind}].");
+        }
+
+        if (trim($notice->title) === '' || trim($notice->body) === '') {
+            throw new LogicException('A notice needs a title and a body.');
+        }
+
+        $subject = $notice->emailSubject;
+        if ($notification->uses(Channel::Email) && ($subject === null || trim($subject) === '' || preg_match('/[\r\n]/', $subject) === 1)) {
+            throw new LogicException("The notification type [{$type}] names email, so its notice needs a subject of one line.");
+        }
+
+        DB::transaction(function () use ($type, $notification, $kind, $to, $notice, $subject): void {
+            if ($kind !== null && $notification->uses(Channel::Inbox)) {
+                InboxNotification::query()->create([
+                    'type' => $type,
+                    'recipient_kind' => $kind,
+                    'recipient_id' => $to->id,
+                    'title' => $notice->title,
+                    'body' => $notice->body,
+                    'target_kind' => $notice->targetKind,
+                    'target_id' => $notice->targetId,
+                    'student_id' => $notice->studentId,
+                ]);
+            }
+
+            if ($kind !== null && $notification->uses(Channel::Push)) {
+                $this->queuePushes($type, $kind, $to, $notice->targetId);
+            }
+
+            if ($subject !== null && $to->email !== null && $notification->uses(Channel::Email)) {
+                $this->email($type, $to, $subject, $notice->title."\n\n".$notice->body);
+            }
+        });
+    }
+
+    /** One queued push delivery per device of each user bound to the record, cost 0, sent after commit. */
+    private function queuePushes(string $type, SubjectKind $kind, Recipient $to, ?string $recordId): void
+    {
+        $users = $this->bound->of($kind, $to->id);
+        if ($users === []) {
+            return;
+        }
+
+        $at = $this->clock->now();
+        $devices = DeviceToken::query()->whereIn('user_id', $users)->orderBy('id')->pluck('id');
+
+        foreach ($devices as $deviceId) {
+            $delivery = NotificationDelivery::query()->create([
+                'type' => $type,
+                'channel' => Channel::Push,
+                'recipient_kind' => $to->kind,
+                'recipient_id' => $to->id,
+                'to_value' => $deviceId,
+                'status' => DeliveryStatus::Queued,
+                'segments' => 1,
+                'cost_amount' => Money::zero(),
+                'created_at' => $at,
+                'updated_at' => $at,
+            ]);
+
+            SendPushDelivery::dispatch($delivery->id, $recordId);
+        }
     }
 }

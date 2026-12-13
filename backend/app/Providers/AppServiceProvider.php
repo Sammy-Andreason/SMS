@@ -27,6 +27,9 @@ use App\Platform\Identity\Sms\SmsSender;
 use App\Platform\Modules\ModuleList;
 use App\Platform\Modules\ModuleRegistry;
 use App\Platform\Notifications\Console\RebuildSmsUsageCommand;
+use App\Platform\Notifications\Push\FcmTransport;
+use App\Platform\Notifications\Push\LogTransport;
+use App\Platform\Notifications\Push\PushTransport;
 use App\Platform\Notifications\SmsUsage;
 use App\Platform\Owner\Http\EnsurePlatformOwner;
 use App\Platform\Reporting\Models\ReportRun;
@@ -91,6 +94,13 @@ class AppServiceProvider extends ServiceProvider
                 ? throw new \RuntimeException('The log SMS driver cannot be used in production; configure a real gateway.')
                 : new LogSmsSender,
             default => throw new \InvalidArgumentException('Unknown SMS driver.'),
+        });
+
+        // Push (S10): `fake` is installed by the test suite itself (tests/Pest.php), which binds its recorder here.
+        $this->app->bind(PushTransport::class, fn (): PushTransport => match (config('push.driver')) {
+            'fcm' => $this->app->make(FcmTransport::class),
+            'log' => new LogTransport,
+            default => throw new \InvalidArgumentException('Unknown push driver.'),
         });
 
         foreach ($modules->all as $manifest) {

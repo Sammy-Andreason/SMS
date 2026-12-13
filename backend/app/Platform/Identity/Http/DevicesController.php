@@ -7,6 +7,7 @@ namespace App\Platform\Identity\Http;
 use App\Platform\Http\Problem;
 use App\Platform\Http\ProblemCodes;
 use App\Platform\Identity\Models\User;
+use App\Platform\Notifications\Models\DeviceToken;
 use Dedoc\Scramble\Attributes\Group;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Http\JsonResponse;
@@ -35,7 +36,7 @@ final class DevicesController
     /**
      * Sign out one of my devices.
      *
-     * Revokes that device's token. A device id that is not one of the user's answers 404.
+     * Revokes that device's token and drops its push token. A device id that is not one of the user's answers 404.
      *
      * @throws Problem 404 resource.not_found
      */
@@ -49,7 +50,9 @@ final class DevicesController
             throw new Problem(404, ProblemCodes::RESOURCE_NOT_FOUND);
         }
 
-        // The device's push token (device_tokens, Task A7) goes with it once that table exists.
+        // The device's push token goes with it (S11), first: a failure between the two leaves a signed-in device
+        // with no push, never a signed-out one that is still pushed to.
+        DeviceToken::query()->where('user_id', self::user($request)->id)->where('device_id', $token->name)->delete();
         $token->delete();
 
         return response()->noContent();
