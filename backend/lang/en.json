@@ -4376,7 +4376,7 @@
     "attendance.notice.absent.self.title": "You are marked absent today",
     "attendance.notice.absent.self.body": "You were marked absent at roll call in :section, :date. If this is wrong, tell your class facilitator.",
     "attendance.notice.absent.subject": "Absence at roll call",
-    "attendance.notice.present_after_all.title": ":name is at school after all",
+    "attendance.notice.present_after_all.title": ":name was marked present after all",
     "attendance.notice.present_after_all.body": ":name is now marked present in :section, :date. Please ignore the earlier absence message.",
     "attendance.notice.present_after_all.self.title": "You are marked present after all",
     "attendance.notice.present_after_all.self.body": "Your absence at roll call in :section, :date was corrected. You are marked present.",

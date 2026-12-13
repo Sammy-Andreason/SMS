@@ -1,0 +1,67 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Attendance\Listeners;
+
+use App\Modules\Attendance\EventOutcome;
+use App\Modules\Attendance\Events\AttendanceBatchApplied;
+use App\Modules\Attendance\Jobs\SendAbsenceAlert;
+use App\Modules\Attendance\Jobs\SendPresentAfterAll;
+use App\Modules\Attendance\MarkStatus;
+use App\Modules\Attendance\Models\AttendanceMarkEvent;
+use App\Modules\Attendance\SessionKind;
+use App\Platform\Settings\Settings;
+use App\Platform\Tenancy\SchoolClock;
+
+/**
+ * After a sync push commits (AttendanceBatchApplied), tells families of today's roll call (S29). For each student
+ * whose morning mark an applied event set, on a session dated the school's today and recorded within
+ * `attendance.alert_within_hours`: absent queues SendAbsenceAlert five minutes on (a slip corrected at once is never
+ * sent); anything else queues SendPresentAfterAll. Only the student's last such event in the batch counts: it is the
+ * mark the batch left. Held, superseded and rejected events never arrive here, nor a held event the office accepts.
+ * Yesterday's roll call synced this morning alerts nobody (Review Focus 1). The jobs re-read the mark.
+ */
+final readonly class AlertAbsences
+{
+    /** How long an absence waits before the family hears, in seconds. */
+    public const int DELAY_SECONDS = 300;
+
+    private const string WINDOW = 'attendance.alert_within_hours';
+
+    public function __construct(private SchoolClock $clock, private Settings $settings) {}
+
+    public function handle(AttendanceBatchApplied $batch): void
+    {
+        $today = $this->clock->today()->toDateString();
+        $since = $this->clock->now()->subHours($this->settings->int(self::WINDOW));
+
+        $events = AttendanceMarkEvent::query()
+            ->whereIn('id', $batch->eventIds)
+            ->where('outcome', EventOutcome::Applied)
+            ->with('session')
+            ->get()
+            ->keyBy('id');
+
+        /** @var array<string, MarkStatus> $last enrolment id => the status of its last event in the batch */
+        $last = [];
+        foreach ($batch->eventIds as $id) {
+            $event = $events->get($id);
+            if ($event === null
+                || $event->session->kind !== SessionKind::Morning
+                || $event->session->attendance_date->toDateString() !== $today
+                || $event->effective_recorded_at->lt($since)) {
+                continue;
+            }
+            $last[$event->enrolment_id] = $event->status;
+        }
+
+        foreach ($last as $enrolmentId => $status) {
+            if ($status === MarkStatus::Absent) {
+                SendAbsenceAlert::dispatch($enrolmentId, $today)->delay(self::DELAY_SECONDS);
+            } else {
+                SendPresentAfterAll::dispatch($enrolmentId, $today);
+            }
+        }
+    }
+}
