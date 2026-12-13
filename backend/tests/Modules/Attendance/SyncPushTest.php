@@ -362,11 +362,56 @@ it('holds a late event and leaves the mark alone', function (): void {
         ->and($held?->superseded_by_event_id)->toBeNull()
         ->and($held?->review_decision)->toBeNull();
 
-    // A late roll call never synced before: the session is made with its default marks; its absences wait.
-    [$april23, $absent] = [S::id(), S::id()];
-    $first = S::push($f['school'], $f['karma'], S::body([S::morning($april23, $f['a'], '2026-04-23')], [S::mark($absent, $april23, $f['zeko'], 'absent', '2026-04-23T03:55:00Z')]))->assertOk();
-    expect(S::answer($first, $absent)['outcome'])->toBe('held_for_review')
-        ->and(S::markOf($f['school'], $april23, $f['zeko'])?->status)->toBe(MarkStatus::Present);
+    // A later event on that session, existing before this push, is still held (S160 leaves it as it was).
+    $later = S::id();
+    $again = S::push($f['school'], $f['deki'], S::body([S::morning(S::id(), $f['a'], '2026-04-24')], [S::mark($later, $april24, $f['zeko'], 'absent', '2026-04-24T03:56:00Z')]))->assertOk();
+    expect(S::answer($again, $later)['outcome'])->toBe('held_for_review')
+        ->and(S::markOf($f['school'], $april24, $f['zeko'])?->status)->toBe(MarkStatus::Present);
+});
+
+it('applies a late first roll call in an open month and holds nothing (S160)', function (): void {
+    $f = S::school();
+    // Thursday 23 April, nine school days back, never synced: the session is made in this push.
+    [$april23, $absent, $leave] = [S::id(), S::id(), S::id()];
+    $response = S::push($f['school'], $f['karma'], S::body([S::morning($april23, $f['a'], '2026-04-23')], [
+        S::mark($absent, $april23, $f['zeko'], 'absent', '2026-04-23T03:55:00Z'),
+        S::mark($leave, $april23, $f['tashi'], 'leave', '2026-04-23T03:56:00Z'),
+    ]))->assertOk();
+
+    expect(S::byEvent(S::json($response), 'outcome'))->toBe([$absent => 'applied', $leave => 'applied'])
+        ->and(S::markOf($f['school'], $april23, $f['zeko'])?->status)->toBe(MarkStatus::Absent)
+        ->and(S::markOf($f['school'], $april23, $f['tashi'])?->status)->toBe(MarkStatus::Leave)
+        ->and(S::markOf($f['school'], $april23, $f['choki'])?->status)->toBe(MarkStatus::Present)
+        ->and(inSchool($f['school'], fn () => AttendanceSession::query()->findOrFail($april23)->present_count))->toBe(1);
+
+    // Sent again: answered from the store, nothing held, nothing changed.
+    $state = S::state($f['school']);
+    $replay = S::push($f['school'], $f['karma'], S::body([S::morning($april23, $f['a'], '2026-04-23')], [
+        S::mark($absent, $april23, $f['zeko'], 'absent', '2026-04-23T03:55:00Z'),
+    ]))->assertOk();
+    expect(S::byEvent(S::json($replay), 'outcome'))->toBe([$absent => 'applied'])
+        ->and(S::state($f['school']))->toBe($state);
+});
+
+it('holds a first roll call in a finalised month, even a recent one (S160)', function (): void {
+    $f = S::school();
+    S::finalised(['2026-04']);
+    [$april23, $april30, $may5] = [S::id(), S::id(), S::id()];
+    [$late, $recent, $open] = [S::id(), S::id(), S::id()];
+
+    $response = S::push($f['school'], $f['karma'], S::body(
+        [S::morning($april23, $f['a'], '2026-04-23'), S::morning($april30, $f['a'], '2026-04-30'), S::morning($may5, $f['a'], '2026-05-05')],
+        [
+            S::mark($late, $april23, $f['zeko'], 'absent', '2026-04-23T03:55:00Z'),
+            S::mark($recent, $april30, $f['zeko'], 'absent', '2026-04-30T03:55:00Z'),
+            S::mark($open, $may5, $f['zeko'], 'absent', '2026-05-05T03:55:00Z'),
+        ],
+    ))->assertOk();
+
+    expect(S::byEvent(S::json($response), 'outcome'))->toBe([$late => 'held_for_review', $recent => 'held_for_review', $open => 'applied'])
+        ->and(S::markOf($f['school'], $april23, $f['zeko'])?->status)->toBe(MarkStatus::Present)
+        ->and(S::markOf($f['school'], $april30, $f['zeko'])?->status)->toBe(MarkStatus::Present)
+        ->and(S::markOf($f['school'], $may5, $f['zeko'])?->status)->toBe(MarkStatus::Absent);
 });
 
 it('keeps a left-early student present for the day', function (): void {

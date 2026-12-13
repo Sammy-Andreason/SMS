@@ -11,6 +11,7 @@ use App\Modules\Attendance\MarkStatus;
 use App\Modules\Attendance\Models\AttendanceMark;
 use App\Modules\Attendance\Models\AttendanceMarkEvent;
 use App\Modules\Attendance\Models\AttendanceSession;
+use App\Modules\Attendance\Queries\FinalisedMonths;
 use App\Modules\Attendance\Queries\RollCallTaker;
 use App\Modules\Attendance\Queries\Rosters;
 use App\Modules\Attendance\RejectionCode;
@@ -43,7 +44,8 @@ use LogicException;
  *    morning one with a default mark for every student on the roster (S20), through ApplyMark::defaults (S52).
  * 2. Each event, in order: an id already stored is answered with its stored outcome and changes nothing (S57). Else
  *    refused with a RejectionCode, nothing stored; else stored with its effective time and its outcome decided first
- *    (the log is frozen once written, S21): held (ConflictRule::mustHold), applied (ApplyMark::handle, pointing at the
+ *    (the log is frozen once written, S21): held (ConflictRule::mustHold: past the review window, unless its session
+ *    was made in this push, S160; or in a finalised month), applied (ApplyMark::handle, pointing at the
  *    winner it replaced) or superseded (pointing at the winner).
  * 3. Each answer carries its mark as the batch left it, so the same batch sent again answers the same.
  * 4. After the commit, AttendanceBatchApplied with the applied event ids (none dispatched when none applied).
@@ -63,6 +65,9 @@ final class ApplySyncBatch
     /** @var array<string, ?Section> section id => the section, for this push */
     private array $sections = [];
 
+    /** @var array<string, true> the ids of the sessions this push made */
+    private array $made = [];
+
     public function __construct(
         private readonly SyncCounter $counter,
         private readonly ApplyMark $apply,
@@ -71,6 +76,7 @@ final class ApplySyncBatch
         private readonly SchoolCalendar $calendar,
         private readonly Settings $settings,
         private readonly SchoolClock $clock,
+        private readonly FinalisedMonths $finalised,
     ) {}
 
     public function handle(SyncBatch $batch): SyncPushResult
@@ -80,6 +86,7 @@ final class ApplySyncBatch
         $staffId = $access->staffId ?? throw new AuthorizationException;
         $this->takers = [];
         $this->sections = [];
+        $this->made = [];
         $receivedAt = $this->clock->now();
         $today = $this->clock->today();
 
@@ -181,6 +188,7 @@ final class ApplySyncBatch
             'completed_at' => $receivedAt,
         ]);
         $session->save();
+        $this->made[$session->id] = true;
 
         // A morning roll call holds a mark for everyone on the roster; a period holds only its exceptions (ARCH 6.1).
         if ($kind === SessionKind::Morning) {
@@ -237,7 +245,10 @@ final class ApplySyncBatch
             ?? new AttendanceMark(['session_id' => $session->id, 'enrolment_id' => $incoming->enrolmentId]);
         $current = $this->winnerOf($mark);
         $date = CarbonImmutable::instance($session->attendance_date);
-        $held = ConflictRule::mustHold($this->calendar->schoolDaysAgo($date, $today), $this->settings->int(self::REVIEW_WINDOW), $this->monthFinalised($date));
+        // A first roll call (its session made in this push) rewrites nothing, so it is not late: only a finalised
+        // month holds it (S160). An event on a session that was there before is late past the review window.
+        $daysAgo = isset($this->made[$session->id]) ? 0 : $this->calendar->schoolDaysAgo($date, $today);
+        $held = ConflictRule::mustHold($daysAgo, $this->settings->int(self::REVIEW_WINDOW), $this->finalised->contains($date));
         $verdict = ConflictRule::verdict($incoming, $current, $held);
 
         $event = new AttendanceMarkEvent([
@@ -346,12 +357,6 @@ final class ApplySyncBatch
         }
 
         return IncomingEvent::of(AttendanceMarkEvent::query()->findOrFail($mark->winning_event_id));
-    }
-
-    /** Whether $date's month is finalised. Part 1's B7 makes months finalisable and replaces only this body. */
-    private function monthFinalised(CarbonImmutable $date): bool
-    {
-        return false;
     }
 
     /**

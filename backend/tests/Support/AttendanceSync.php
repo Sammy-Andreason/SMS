@@ -7,6 +7,7 @@ namespace Tests\Support;
 use App\Modules\Attendance\Models\AttendanceMark;
 use App\Modules\Attendance\Models\AttendanceMarkEvent;
 use App\Modules\Attendance\Models\AttendanceSession;
+use App\Modules\Attendance\Queries\FinalisedMonths;
 use App\Modules\People\Models\Enrolment;
 use App\Modules\People\Models\EnrolmentPlacement;
 use App\Modules\People\Models\Staff;
@@ -20,6 +21,7 @@ use App\Platform\Settings\Actions\SaveSetting;
 use App\Platform\Sync\SyncCounterRow;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Str;
@@ -216,6 +218,25 @@ final class AttendanceSync
         }
 
         return $out;
+    }
+
+    /**
+     * Stands in for B7: the months (Y-m) given count as finalised in every school, for the rest of the test.
+     *
+     * @param  list<string>  $months
+     */
+    public static function finalised(array $months): void
+    {
+        app()->instance(FinalisedMonths::class, new class($months) extends FinalisedMonths
+        {
+            /** @param  list<string>  $months */
+            public function __construct(private readonly array $months) {}
+
+            public function contains(CarbonImmutable $date): bool
+            {
+                return in_array($date->format('Y-m'), $this->months, true);
+            }
+        });
     }
 
     /** Sets an attendance setting in $school as its principal $deki. */
