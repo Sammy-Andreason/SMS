@@ -9,18 +9,24 @@ use App\Modules\School\Models\SchoolClosure;
 use App\Platform\Http\FieldInput;
 use App\Platform\Settings\Settings;
 use Carbon\CarbonImmutable;
+use Dedoc\Scramble\Attributes\Group;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 /** The school calendar for the apps: the school's weekdays, and its closures and school days within a range. */
+#[Group('School')]
 final class CalendarController
 {
     /** The longest range one request may ask for, in days between `from` and `to`. */
     public const int MAX_DAYS = 400;
 
     /**
+     * The school calendar between two dates.
+     *
      * The school's weekdays, the closures that share a day with `from` to `to` (earliest first), and the school days
      * from `from` to `to`, both included. Both dates are required, `to` not before `from` and at most 400 days after.
+     *
+     * @response array{weekdays: list<string>, closures: list<array{id: string, name: string, kind: 'holiday'|'break', first_day: string, last_day: string}>, school_days: list<string>}
      */
     public function show(Request $request, SchoolDayCalendar $calendar, Settings $settings): JsonResponse
     {

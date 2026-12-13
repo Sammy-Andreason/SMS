@@ -40,6 +40,8 @@
     "validation.failed": "Some of the information you sent is not valid.",
     "request.method_not_allowed": "That method is not allowed here.",
     "request.rejected": "The request could not be processed.",
+    "request.idempotency_key_missing": "This request needs an Idempotency-Key header of 1 to 100 visible characters.",
+    "request.idempotency_key_reused": "That Idempotency-Key was already used for a different request. Send this one with a new key.",
     "server.error": "Something went wrong on our side. Please try again later.",
     "people.staff.last_admin": "The school must keep at least one school admin. Make someone else a school admin first.",
     "people.staff.name_required": "Enter the staff member's name.",

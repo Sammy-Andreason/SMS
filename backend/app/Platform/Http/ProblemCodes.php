@@ -28,6 +28,12 @@ final class ProblemCodes
 
     public const string REQUEST_METHOD_NOT_ALLOWED = 'request.method_not_allowed';
 
+    /** A state-changing POST without a usable Idempotency-Key header (1 to 100 visible ASCII characters). */
+    public const string REQUEST_IDEMPOTENCY_KEY_MISSING = 'request.idempotency_key_missing';
+
+    /** The Idempotency-Key was already used by this user in this school for a different request. */
+    public const string REQUEST_IDEMPOTENCY_KEY_REUSED = 'request.idempotency_key_reused';
+
     /** Any other 4xx the platform does not name more precisely. */
     public const string REQUEST_REJECTED = 'request.rejected';
 
@@ -44,6 +50,8 @@ final class ProblemCodes
         self::RESOURCE_ID_CONFLICT,
         self::VALIDATION_FAILED,
         self::REQUEST_METHOD_NOT_ALLOWED,
+        self::REQUEST_IDEMPOTENCY_KEY_MISSING,
+        self::REQUEST_IDEMPOTENCY_KEY_REUSED,
         self::REQUEST_REJECTED,
         self::SERVER_ERROR,
     ];

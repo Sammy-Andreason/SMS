@@ -17,6 +17,7 @@ use App\Platform\Settings\Settings;
 use App\Platform\Ui\Navigation;
 use Illuminate\Support\Facades\Route;
 use LogicException;
+use Tests\Fixtures\Http\FixtureStampController;
 use Tests\Fixtures\Http\FixtureThingController;
 use Tests\Fixtures\Livewire\FixtureTable;
 use Tests\Fixtures\Modules\Good\GoodServiceProvider;
@@ -120,6 +121,27 @@ final class Fixtures
         Route::middleware(['web', 'auth', 'school.web'])->prefix('s/{school:slug}/fixture')->group(function (): void {
             Route::livewire('things', FixtureTable::class)->middleware('can:fixture.things.view');
         });
+    }
+
+    /**
+     * The fixture things module and one route behind the `idempotent` middleware, on the real v1 school stack:
+     * POST /api/v1/schools/{school}/fixture/stamp (FixtureStampController). Separate from enable(), so the route
+     * walks there never post to it without a key.
+     */
+    public static function enableIdempotency(): void
+    {
+        if (! app()->runningUnitTests()) {
+            throw new LogicException('Fixtures can only be enabled while running tests.');
+        }
+
+        putenv('FIXTURES=1');
+
+        self::bindManifests([ModuleManifest::fromArray(self::THINGS_MANIFEST)]);
+
+        Route::middleware(['api', 'auth:sanctum', 'school'])->prefix('api/v1/schools/{school}/fixture')->group(function (): void {
+            Route::post('stamp', FixtureStampController::class)->middleware('idempotent')->can('fixture.things.create')->name('fixture.stamp');
+        });
+        Route::getRoutes()->refreshNameLookups();
     }
 
     /**

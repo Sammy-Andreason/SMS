@@ -10,6 +10,7 @@ use App\Platform\Identity\Identifier;
 use App\Platform\Identity\Models\User;
 use App\Platform\Identity\SignIn;
 use Closure;
+use Dedoc\Scramble\Attributes\Group;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -17,11 +18,16 @@ use Illuminate\Validation\ValidationException;
 use Laravel\Sanctum\PersonalAccessToken;
 
 /** /api/v1/auth: passwordless sign-in by a code sent to an email or phone, one Sanctum token per device. */
+#[Group('Auth')]
 final class AuthController
 {
     public function __construct(private readonly SignIn $signIn) {}
 
-    /** Always the same 202 for a parseable identifier, known or not. */
+    /**
+     * Send a sign-in code.
+     *
+     * Always the same 202 for a parseable identifier, known or not.
+     */
     public function requestCode(Request $request): JsonResponse
     {
         $request->validate(['identifier' => $this->identifierRules()]);
@@ -32,6 +38,11 @@ final class AuthController
         return new JsonResponse(['message' => __('auth.code_sent_if_exists')], 202);
     }
 
+    /**
+     * Sign in with the code, for this device.
+     *
+     * @throws Problem 422 auth.invalid_code
+     */
     public function verifyCode(Request $request): JsonResponse
     {
         $request->validate([
@@ -55,7 +66,11 @@ final class AuthController
         ]);
     }
 
-    /** Revokes only the token this request was made with; the user's other devices stay signed in. */
+    /**
+     * Sign out this device.
+     *
+     * Revokes only the token this request was made with; the user's other devices stay signed in.
+     */
     public function logout(Request $request): Response
     {
         $user = $request->user();

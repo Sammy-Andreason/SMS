@@ -3,11 +3,13 @@
 use App\Platform\Audit\AssignRequestContext;
 use App\Platform\Authorization\Http\ResolveSchool;
 use App\Platform\Authorization\Http\SetSchoolTenant;
+use App\Platform\Http\Idempotency\Idempotent;
 use App\Platform\Http\RenderProblems;
 use App\Platform\Http\RequireAppVersion;
 use App\Platform\Owner\Http\EnsurePlatformOwner;
 use App\Platform\Settings\Http\RequireModule;
 use App\Platform\Tenancy\Http\SetPublicSchool;
+use Illuminate\Auth\Middleware\Authorize;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -36,14 +38,17 @@ return Application::configure(basePath: dirname(__DIR__))
         // `module:<key>` answers 404 for a route of a module switched off in the current school, so it runs after
         // the tenant middleware (route middleware follows the group's). `school.public` (SetPublicSchool) sets the
         // school of a public website request from its host or /site/{site}, for anonymous visitors; it too runs before
-        // route model binding.
+        // route model binding. `idempotent` (Idempotent) wants an Idempotency-Key on a state-changing API POST; it runs
+        // after the route's `can:`, so a refused role never reads or stores a key.
         $middleware->alias([
             'school' => ResolveSchool::class,
             'school.web' => SetSchoolTenant::class,
             'school.public' => SetPublicSchool::class,
             'owner' => EnsurePlatformOwner::class,
             'module' => RequireModule::class,
+            'idempotent' => Idempotent::class,
         ]);
+        $middleware->appendToPriorityList(Authorize::class, Idempotent::class);
         $middleware->prependToPriorityList(SubstituteBindings::class, ResolveSchool::class);
         $middleware->prependToPriorityList(SubstituteBindings::class, SetSchoolTenant::class);
         $middleware->prependToPriorityList(SubstituteBindings::class, SetPublicSchool::class);

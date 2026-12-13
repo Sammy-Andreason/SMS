@@ -16,7 +16,8 @@ use Illuminate\Validation\ValidationException;
 /**
  * The API's only list shape: `?cursor=&limit=`, ordered by id (UUIDv7, so by creation time), answered as
  * `{"data": [...], "meta": {"next_cursor": string|null}}`. The cursor is an opaque base64url of the last id
- * on the page. No offset pagination.
+ * on the page. No offset pagination. With `$newestFirst` the order is by id descending and the cursor moves to older
+ * rows (an inbox, a history).
  */
 final class CursorPage
 {
@@ -26,7 +27,7 @@ final class CursorPage
      * @param  Builder<TModel>  $query  already scoped to what the caller may see
      * @param  class-string<JsonResource>  $resource
      */
-    public static function respond(Builder $query, Request $request, string $resource, int $default = 50, int $max = 100): JsonResponse
+    public static function respond(Builder $query, Request $request, string $resource, int $default = 50, int $max = 100, bool $newestFirst = false): JsonResponse
     {
         // The query string only: a body `limit` or `cursor` is never read. An empty `?limit=` means the default.
         $params = Validator::make($request->query(), [
@@ -39,8 +40,8 @@ final class CursorPage
         $key = $query->getModel()->getQualifiedKeyName();
 
         $rows = $query->reorder()
-            ->orderBy($key)
-            ->when($after !== null, fn (Builder $q) => $q->where($key, '>', $after))
+            ->orderBy($key, $newestFirst ? 'desc' : 'asc')
+            ->when($after !== null, fn (Builder $q) => $q->where($key, $newestFirst ? '<' : '>', $after))
             ->limit($limit + 1)
             ->get();
 

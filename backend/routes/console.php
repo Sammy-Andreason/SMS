@@ -7,6 +7,7 @@ use App\Modules\Fees\Jobs\SendFeeRemindersJob;
 use App\Modules\Ledger\Jobs\EnsureNextFiscalYear;
 use App\Modules\Ledger\Jobs\VerifyLedgerJob;
 use App\Modules\People\Console\ExpireStudentImportsCommand;
+use App\Platform\Http\Idempotency\PruneIdempotencyKeys;
 use App\Platform\Identity\Jobs\PruneLoginCodes;
 use App\Platform\Notifications\Console\RebuildSmsUsageCommand;
 use App\Platform\Tenancy\ForEachSchool;
@@ -17,6 +18,8 @@ use Illuminate\Support\Facades\Schedule;
 // queues one SchoolJob per active school (with its module on), so the work runs on a worker with the right school
 // context or none.
 Schedule::job(new PruneLoginCodes)->daily();
+// One PruneIdempotencyKeys per active school: the API's idempotency keys past their day are deleted.
+Schedule::call(fn (): int => ForEachSchool::dispatch(PruneIdempotencyKeys::class))->daily()->name(PruneIdempotencyKeys::SCHEDULE);
 // people:expire-imports: one ExpireStudentImports job per active school.
 Schedule::command(ExpireStudentImportsCommand::class, ['--all-schools'])->daily();
 // One ExpireOpeningImports per active school (fees on or not: an import may wait while fees are off): opening balances
