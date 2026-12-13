@@ -117,7 +117,9 @@ it('answers an update that collides with another guardian at the database as a c
         ->and(inSchool($a, fn (): ?string => Guardian::query()->find($guardian->id)?->phone))->toBe('+97517112233');
 });
 
-it('keeps a guardian\'s parent role when their only child leaves: the role follows the guardian record', function (): void {
+// Ruling S150 (Phase A I1) replaces the earlier rule: the binding follows the guardian record and stays, but the parent
+// role needs a current child, a student still at the school.
+it('ends a guardian\'s parent role when their only child leaves, and keeps the binding', function (): void {
     [$a] = twoSchools();
     $parent = inSchool($a, function () {
         $guardian = app(SaveGuardian::class)->handle(['name' => 'Sonam', 'phone' => '17445566', 'email' => 'sonam@example.com']);
@@ -132,7 +134,7 @@ it('keeps a guardian\'s parent role when their only child leaves: the role follo
 
     saveStudent($a, ['status' => 'left'], $parent[1]);
 
-    expect($isParent())->toBeTrue()
+    expect($isParent())->toBeFalse()
         ->and(bindingsIn($a))->toContain(['user_id' => $user->id, 'kind' => 'guardian', 'subject_id' => $parent[0]->id, 'matched_on' => 'phone']);
 });
 

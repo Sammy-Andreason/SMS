@@ -126,6 +126,40 @@ it('gives no parent role to a guardian with no current link to a student', funct
     expect(roleValues(accessIn($a, $nobody)))->toBe(['parent']);
 });
 
+// Ruling S150 (Phase A I1): a current child is a student still at the school (status active), linked by a link that
+// has not ended, the rule GuardiansWithoutEmail uses. A guardian whose only child has left holds no parent permission.
+it('gives no parent role, and none of its permissions, to a guardian whose only child has left', function (): void {
+    [$a] = twoSchools();
+    [$guardian, $first] = inSchool($a, function (): array {
+        $guardian = Guardian::factory()->create(['email' => 'pema@example.com']);
+        $first = Student::factory()->create();
+        GuardianStudent::factory()->create(['guardian_id' => $guardian->id, 'student_id' => $first->id]);
+
+        return [$guardian, $first];
+    });
+    $user = app(IdentityBinder::class)->onVerified(identifierOf('pema@example.com'));
+    $parentOnly = ['app.children.view', 'child_leave.request', 'attendance.reports.view_child', 'discipline.note.view_child', 'platform.inbox.view'];
+
+    $access = accessIn($a, $user);
+    expect(roleValues($access))->toBe(['parent'])->and($access->guardianIds)->toBe([$guardian->id]);
+    foreach ($parentOnly as $permission) {
+        expect($access->can($permission))->toBeTrue();
+    }
+
+    inSchool($a, fn (): bool => $first->forceFill(['status' => StudentStatus::Left])->save());
+
+    $left = accessIn($a, $user);
+    expect(roleValues($left))->toBe([])->and($left->guardianIds)->toBe([]);
+    foreach ($parentOnly as $permission) {
+        expect($left->can($permission))->toBeFalse();
+    }
+
+    // A second child still at the school makes them a parent again, the one who left notwithstanding.
+    inSchool($a, fn (): GuardianStudent => GuardianStudent::factory()->create(['guardian_id' => $guardian->id]));
+    expect(roleValues(accessIn($a, $user)))->toBe(['parent'])
+        ->and(accessIn($a, $user)->guardianIds)->toBe([$guardian->id]);
+});
+
 function schoolLoginsCount(string $guardianId): int
 {
     return DB::table('school_logins')->where('guardian_id', $guardianId)->count();

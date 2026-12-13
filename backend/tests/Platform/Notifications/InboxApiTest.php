@@ -3,9 +3,11 @@
 declare(strict_types=1);
 
 use App\Modules\People\Models\Guardian;
+use App\Modules\People\Models\GuardianStudent;
 use App\Modules\People\Models\Staff;
 use App\Modules\People\Models\StaffRole;
 use App\Modules\People\Models\Student;
+use App\Modules\People\StudentStatus;
 use App\Platform\Authorization\Role;
 use App\Platform\Identity\LoginCodeService;
 use App\Platform\Identity\SubjectKind;
@@ -183,6 +185,21 @@ it('keeps one school\'s inbox out of another\'s', function (): void {
     expect(inSchool($a, fn () => $unread->fresh()?->read_at))->toBeNull();
     http()->postJson("/api/v1/schools/{$a->id}/inbox/{$rowB->id}/read")
         ->assertNotFound()->assertJsonPath('code', 'resource.not_found');
+});
+
+it('closes the inbox to a parent whose only child has left (S150)', function (): void {
+    [$a] = twoSchools();
+    $guardian = inboxGuardian($a, 'pema@example.com');
+    $row = inboxRow($a, SubjectKind::Guardian, $guardian->id, 10);
+    $token = apiSignIn('pema@example.com', (string) Str::uuid());
+    expect(inboxIds(inboxOf($a, $token)))->toBe([$row->id]);
+
+    inSchool($a, fn () => Student::query()->whereIn('id', GuardianStudent::query()->where('guardian_id', $guardian->id)->select('student_id'))->sole()->forceFill(['status' => StudentStatus::Left])->save());
+
+    http()->withToken($token)->getJson("/api/v1/schools/{$a->id}/inbox")->assertForbidden();
+    http()->withToken($token)->getJson("/api/v1/schools/{$a->id}/inbox/unread-count")->assertForbidden();
+    http()->withToken($token)->postJson("/api/v1/schools/{$a->id}/inbox/{$row->id}/read")->assertForbidden();
+    expect(inSchool($a, fn () => $row->fresh()?->read_at))->toBeNull();
 });
 
 it('counts unread and marks one and all read', function (): void {

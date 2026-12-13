@@ -7,6 +7,7 @@ use App\Modules\People\Models\GuardianStudent;
 use App\Modules\People\Models\Staff;
 use App\Modules\People\Models\StaffRole;
 use App\Modules\People\Models\Student;
+use App\Modules\People\StudentStatus;
 use App\Platform\Authorization\Models\SchoolRole;
 use App\Platform\Authorization\Role;
 use App\Platform\Identity\LoginCodeService;
@@ -101,6 +102,18 @@ it('leaves out a school where every link of the guardian has ended', function ()
     expect(array_keys(meSchools($token)))->toEqualCanonicalizing([$a->id, $b->id]);
 
     inSchool($b, fn () => GuardianStudent::query()->where('guardian_id', $ended->id)->update(['ended_at' => now(), 'ended_by_user_id' => User::factory()->create()->id, 'end_reason' => 'Moved away']));
+
+    expect(array_keys(meSchools($token)))->toBe([$a->id]);
+});
+
+it('leaves out a school where the guardian\'s only child has left', function (): void {
+    [$a, $b] = twoSchools();
+    inSchool($a, fn () => Guardian::factory()->withChild()->create(['email' => 'pema@example.com']));
+    $inB = inSchool($b, fn () => Guardian::factory()->withChild()->create(['email' => 'pema@example.com']));
+    $token = apiSignIn('pema@example.com', (string) Str::uuid());
+    expect(array_keys(meSchools($token)))->toEqualCanonicalizing([$a->id, $b->id]);
+
+    inSchool($b, fn () => Student::query()->whereIn('id', GuardianStudent::query()->where('guardian_id', $inB->id)->select('student_id'))->sole()->forceFill(['status' => StudentStatus::Left])->save());
 
     expect(array_keys(meSchools($token)))->toBe([$a->id]);
 });
