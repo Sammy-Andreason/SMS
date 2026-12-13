@@ -19,7 +19,7 @@ final readonly class FcmTransport implements PushTransport
 
     public function send(PushMessage $message, string $token): PushResult
     {
-        $project = config()->string('push.fcm.project_id', '');
+        $project = config()->string('push.fcm.project_id');
         if ($project === '') {
             throw new RuntimeException('FCM: push.fcm.project_id is not set (FCM_PROJECT_ID).');
         }

@@ -28,6 +28,8 @@ use Illuminate\Support\Carbon;
  * @property string|null $response_body
  * @property string|null $response_content_type
  * @property Carbon $expires_at
+ * @property Carbon|null $created_at
+ * @property Carbon|null $updated_at
  */
 #[Fillable(['user_id', 'key', 'request_hash', 'response_status', 'response_body', 'response_content_type', 'expires_at'])]
 #[Classified(DataClass::Draft)]
@@ -39,9 +41,9 @@ class IdempotencyKey extends Model
 
     protected $table = 'idempotency_keys';
 
-    /** @return array<string, string> */
+    /** @return array<string, string> response_status needs no cast: pdo_pgsql reads an integer column as an int. */
     protected function casts(): array
     {
-        return ['response_status' => 'integer', 'expires_at' => 'datetime'];
+        return ['expires_at' => 'datetime'];
     }
 }

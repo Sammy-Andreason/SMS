@@ -37,6 +37,10 @@ final class MutationScope
         'App\Modules\Website\Text',
         // The school calendar's school-day rule (Stage 2 part 1, A2): attendance and leave count days by it.
         'App\Modules\School\Calendar',
+        // Stage 2 Part 1 Phase A fix wave: the idempotent middleware (a retried POST must not do its work twice) and
+        // the push transport (what reaches FCM, and when a token is dropped).
+        'App\Platform\Http\Idempotency',
+        'App\Platform\Notifications\Push',
     ];
 
     /**
@@ -54,6 +58,8 @@ final class MutationScope
         'app/Platform/Authorization/SyncRolePermissions.php',
         'app/Platform/Identity/Phone.php',
         'app/Modules/Website/Actions/ReceiveMessage.php',
+        // Phase A fix wave: which user's phone a push token reaches.
+        'app/Platform/Notifications/PushTokens.php',
     ];
 
     /**

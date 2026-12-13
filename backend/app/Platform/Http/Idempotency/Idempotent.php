@@ -77,7 +77,7 @@ final class Idempotent
         $now = now();
 
         IdempotencyKey::query()->insertOrIgnore([
-            'id' => (string) Str::uuid7(),
+            'id' => Str::uuid7()->toString(),
             'school_id' => $schoolId,
             'user_id' => $userId,
             'key' => $key,
@@ -94,11 +94,9 @@ final class Idempotent
         }
 
         if ($row->response_status !== null || $row->request_hash !== $hash) {
-            // An expired key, used again before the prune removed it: a new first request.
-            $row->forceFill([
-                'request_hash' => $hash, 'response_status' => null, 'response_body' => null, 'response_content_type' => null,
-                'expires_at' => $now->copy()->addHours(self::EXPIRES_HOURS),
-            ])->save();
+            // An expired key, used again before the prune removed it: a new first request. Its stored answer is
+            // overwritten below, or rolled back with this change if the work fails.
+            $row->forceFill(['request_hash' => $hash, 'expires_at' => $now->copy()->addHours(self::EXPIRES_HOURS)])->save();
         }
 
         $response = $next($request);
@@ -123,7 +121,7 @@ final class Idempotent
             throw new Problem(409, ProblemCodes::REQUEST_IDEMPOTENCY_KEY_REUSED);
         }
 
-        return new Response($row->response_body ?? '', $row->response_status ?? 200, array_filter([
+        return new Response($row->response_body, $row->response_status ?? throw new LogicException('Only an answered key is replayed.'), array_filter([
             'Content-Type' => $row->response_content_type,
             self::REPLAY_HEADER => 'true',
         ], is_string(...)));

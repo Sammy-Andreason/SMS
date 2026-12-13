@@ -11,6 +11,8 @@ use App\Modules\School\Weekday;
 use App\Platform\Settings\Actions\SaveSetting;
 use App\Platform\Tenancy\Models\School;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Support\Facades\DB;
 use Tests\Support\ActsInSchool;
 
 afterEach(function (): void {
@@ -238,4 +240,27 @@ it('lists the closures that touch a range, earliest first', function (): void {
             ->and($ids('2027-03-11', '2027-03-15'))->toBe([])
             ->and($ids('2027-03-10', '2027-03-10'))->toBe([$holiday->id]);
     });
+});
+
+it('reads the weekdays, the years and the closures once per instance and school, however many days it is asked', function (): void {
+    [$a] = twoSchools();
+    calendarSchool($a);
+    closureIn($a, '2027-03-10', '2027-03-10');
+    $calendar = inSchool($a, fn (): SchoolCalendar => app(SchoolCalendar::class));
+
+    $queries = 0;
+    DB::listen(function (QueryExecuted $query) use (&$queries): void {
+        if (preg_match('/academic_years|school_closures|settings/', $query->sql) === 1) {
+            $queries++;
+        }
+    });
+
+    inSchool($a, fn () => expect($calendar->countSchoolDays(calDay('2027-03-01'), calDay('2027-03-31')))->toBe(22)
+        ->and($calendar->isSchoolDay(calDay('2027-03-10')))->toBeFalse());
+    expect($queries)->toBeGreaterThan(0)->toBeLessThanOrEqual(3);
+
+    // A closure added since is not seen by this instance; the next resolve sees it.
+    closureIn($a, '2027-03-11', '2027-03-11');
+    expect(inSchool($a, fn (): bool => $calendar->isSchoolDay(calDay('2027-03-11'))))->toBeTrue()
+        ->and(inSchool($a, fn (): bool => app(SchoolCalendar::class)->isSchoolDay(calDay('2027-03-11'))))->toBeFalse();
 });

@@ -27,7 +27,7 @@ final class SchoolDayCalendar implements SchoolCalendar
     /** How far back previousSchoolDay() looks before giving up: a year and a day (a leap year included). */
     private const int LOOK_BACK_DAYS = 366;
 
-    /** @var array<string, array{weekdays: array<string, true>, years: list<array{string, string}>, closures: list<array{string, string}>}> school id => what it reads */
+    /** @var array<string, array{weekdays: array<string, int>, years: array<int, array{string, string}>, closures: array<int, array{string, string}>}> school id => what it reads */
     private array $schools = [];
 
     public function __construct(private readonly CurrentSchool $current, private readonly Settings $settings) {}
@@ -95,21 +95,21 @@ final class SchoolDayCalendar implements SchoolCalendar
             ->get();
     }
 
-    /** @return array{weekdays: array<string, true>, years: list<array{string, string}>, closures: list<array{string, string}>} */
+    /** @return array{weekdays: array<string, int>, years: array<int, array{string, string}>, closures: array<int, array{string, string}>} */
     private function loaded(): array
     {
         $school = $this->current->require();
 
         return $this->schools[$school->id] ??= [
-            'weekdays' => array_fill_keys($this->settings->list(SaveWeekdays::SETTING), true),
-            'years' => array_values(AcademicYear::query()->get(['starts_on', 'ends_on'])
-                ->map(fn (AcademicYear $year): array => [$year->starts_on->toDateString(), $year->ends_on->toDateString()])->all()),
-            'closures' => array_values(SchoolClosure::query()->get(['first_day', 'last_day'])
-                ->map(fn (SchoolClosure $closure): array => [$closure->first_day->toDateString(), $closure->last_day->toDateString()])->all()),
+            'weekdays' => array_flip($this->settings->list(SaveWeekdays::SETTING)),
+            'years' => AcademicYear::query()->get(['starts_on', 'ends_on'])
+                ->map(fn (AcademicYear $year): array => [$year->starts_on->toDateString(), $year->ends_on->toDateString()])->all(),
+            'closures' => SchoolClosure::query()->get(['first_day', 'last_day'])
+                ->map(fn (SchoolClosure $closure): array => [$closure->first_day->toDateString(), $closure->last_day->toDateString()])->all(),
         ];
     }
 
-    /** @param  list<array{string, string}>  $ranges */
+    /** @param  array<int, array{string, string}>  $ranges */
     private static function within(string $day, array $ranges): bool
     {
         foreach ($ranges as [$first, $last]) {

@@ -45,14 +45,14 @@ final class FcmAccessToken
     {
         $now = time();
         $segments = [
-            self::base64Url((string) json_encode(['alg' => 'RS256', 'typ' => 'JWT'])),
-            self::base64Url((string) json_encode([
+            self::base64Url(json_encode(['alg' => 'RS256', 'typ' => 'JWT'], JSON_THROW_ON_ERROR)),
+            self::base64Url(json_encode([
                 'iss' => $email,
                 'scope' => self::SCOPE,
                 'aud' => self::TOKEN_URL,
                 'iat' => $now,
                 'exp' => $now + self::LIFETIME_SECONDS,
-            ])),
+            ], JSON_THROW_ON_ERROR)),
         ];
 
         $key = openssl_pkey_get_private($privateKey);
@@ -72,13 +72,12 @@ final class FcmAccessToken
      */
     private static function serviceAccount(): array
     {
-        $credentials = trim(config()->string('push.fcm.credentials', ''));
+        $credentials = trim(config()->string('push.fcm.credentials'));
 
-        if ($credentials !== '' && ! str_starts_with($credentials, '{')) {
-            $credentials = is_readable($credentials) ? (string) file_get_contents($credentials) : '';
-        }
+        // The JSON itself, or a file holding it (nothing when the path cannot be read; no file is named '').
+        $json = str_starts_with($credentials, '{') ? $credentials : (is_readable($credentials) ? file_get_contents($credentials) : null);
 
-        $account = json_decode($credentials, true);
+        $account = is_string($json) ? json_decode($json, true) : null;
         $email = is_array($account) ? ($account['client_email'] ?? null) : null;
         $key = is_array($account) ? ($account['private_key'] ?? null) : null;
 

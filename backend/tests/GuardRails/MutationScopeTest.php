@@ -24,7 +24,10 @@ it('keeps at least the scope the plan has reached', function (): void {
             'app/Platform/Authorization/SyncRolePermissions.php',
         )
         // Website follow-ups (M8): how a phone number is read, and the one write a website visitor can make.
-        ->and(MutationScope::FILES)->toContain('app/Platform/Identity/Phone.php', 'app/Modules/Website/Actions/ReceiveMessage.php');
+        ->and(MutationScope::FILES)->toContain('app/Platform/Identity/Phone.php', 'app/Modules/Website/Actions/ReceiveMessage.php')
+        // Stage 2 Part 1 Phase A fix wave: the idempotent middleware, the push transport and the push token register.
+        ->and(MutationScope::NAMESPACES)->toContain('App\Platform\Http\Idempotency', 'App\Platform\Notifications\Push')
+        ->and(MutationScope::FILES)->toContain('app/Platform/Notifications/PushTokens.php');
 });
 
 it('takes in every module\'s Posting and Calculation directory, and the ledger\'s Verify', function (): void {
