@@ -19,7 +19,7 @@ use Closure;
  * this school only:
  *
  *  - required fields (ImportTemplate::REQUIRED), and text over FieldInput's limit in a column no parser checks;
- *  - at least one parent or guardian with a name and a phone or email; a name for every slot given;
+ *  - at least one parent or guardian with a name and a phone or email; a name and an email for every slot given;
  *  - a value the student's record, a guardian or the emergency contact would refuse;
  *  - a class and section that is not a section of the current year a student can be placed in;
  *  - a unique student value (admission number, EMIS code, application number, CID) given twice in the file, or
@@ -122,7 +122,8 @@ final class StudentRowValidator
             }
             $reachable = $reachable || ($fields['name'] !== '' && ($fields['phone'] !== '' || $fields['email'] !== ''));
 
-            $refused = [];
+            // Every parent has an email (SaveGuardian's rule): a slot given without one is refused on its column.
+            $refused = $fields['email'] === '' ? [self::invalid("{$slot}_email", 'people.guardian.email_required')] : [];
             foreach (self::GUARDIAN_PARSED as $field) {
                 $refused[] = self::refusal(fn (): mixed => $parsers[$field]($fields[$field]), "{$slot}_{$field}");
             }

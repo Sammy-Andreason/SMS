@@ -15,7 +15,8 @@
     <x-ui::field.text name="guardians.{{ $slotKey }}.occupation" :label="__('people.students.guardian.occupation')" />
     <x-ui::field.text name="guardians.{{ $slotKey }}.workAddress" :label="__('people.students.guardian.work_address')" />
     <x-ui::field.phone name="guardians.{{ $slotKey }}.phone" :label="__('people.students.guardian.phone')" />
-    <x-ui::field.email name="guardians.{{ $slotKey }}.email" :label="__('people.students.guardian.email')" />
+    {{-- Required for every parent given (SaveGuardian); not the browser's required, which would block an empty slot. --}}
+    <x-ui::field.email name="guardians.{{ $slotKey }}.email" :label="__('people.students.guardian.email')" :hint="__('people.students.guardian.email_hint')" />
     @if ($slotKey === 'guardian')
         <x-ui::field.text name="guardians.guardian.relationship" :label="__('people.students.guardian.relationship')" />
     @endif

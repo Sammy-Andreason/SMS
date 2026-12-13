@@ -97,7 +97,7 @@ it('keeps one primary guardian per student: a new primary takes over, and the da
 
 it('answers an update that collides with another guardian at the database as a contact mismatch (M10)', function (): void {
     [$a] = twoSchools();
-    $guardian = saveGuardian($a, ['name' => 'Karma', 'phone' => '17112233']);
+    $guardian = saveGuardian($a, ['name' => 'Karma', 'phone' => '17112233', 'email' => 'karma@example.com']);
 
     // Another save takes the number between SaveGuardian's check and its write.
     inSchool($a, function (): void {
@@ -120,7 +120,7 @@ it('answers an update that collides with another guardian at the database as a c
 it('keeps a guardian\'s parent role when their only child leaves: the role follows the guardian record', function (): void {
     [$a] = twoSchools();
     $parent = inSchool($a, function () {
-        $guardian = app(SaveGuardian::class)->handle(['name' => 'Sonam', 'phone' => '17445566']);
+        $guardian = app(SaveGuardian::class)->handle(['name' => 'Sonam', 'phone' => '17445566', 'email' => 'sonam@example.com']);
         $student = Student::factory()->create();
         app(LinkGuardian::class)->handle($guardian, $student, true);
 

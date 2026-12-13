@@ -47,6 +47,7 @@ return [
     'nav' => [
         ['group' => 'school', 'route' => 'people.students', 'labelKey' => 'people.nav.students', 'icon' => 'student', 'permission' => 'people.student.view'],
         ['group' => 'school', 'route' => 'people.staff', 'labelKey' => 'people.nav.staff', 'icon' => 'users', 'permission' => 'people.staff.view'],
+        ['group' => 'school', 'route' => 'people.guardians.no_email', 'labelKey' => 'people.nav.guardians_no_email', 'icon' => 'users', 'permission' => 'people.student.manage'],
         ['group' => 'school', 'route' => 'people.promotion', 'labelKey' => 'people.nav.promotion', 'icon' => 'promotion', 'permission' => 'people.enrolment.promote'],
     ],
     // The ledger's names for the students its control accounts carry (Platform\Ui\PartyLabels).

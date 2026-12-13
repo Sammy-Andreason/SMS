@@ -55,8 +55,8 @@ function unlinkSetup(): array
     $admin = ActsInSchool::setupAdmin($a);
     $pema = Student::factory()->create(['first_name' => 'Pema', 'last_name' => 'Dorji']);
     $tashi = Student::factory()->create(['first_name' => 'Tashi', 'last_name' => 'Dorji']);
-    $karma = app(SaveGuardian::class)->handle(['name' => 'Karma', 'phone' => '17112233']);
-    $dechen = app(SaveGuardian::class)->handle(['name' => 'Dechen', 'phone' => '17445566']);
+    $karma = app(SaveGuardian::class)->handle(['name' => 'Karma', 'phone' => '17112233', 'email' => 'karma@example.com']);
+    $dechen = app(SaveGuardian::class)->handle(['name' => 'Dechen', 'phone' => '17445566', 'email' => 'dechen@example.com']);
     $link = app(LinkGuardian::class)->handle($karma, $pema, true, GuardianRole::Father);
     app(LinkGuardian::class)->handle($dechen, $pema, false, GuardianRole::Mother);
     app(LinkGuardian::class)->handle($karma, $tashi, true, GuardianRole::Father);
@@ -152,7 +152,7 @@ it('refuses a blank reason and a link that is already ended', function (): void 
 
 it('frees the slot and the primary place, so another guardian can take them', function (): void {
     ['pema' => $pema, 'link' => $link] = unlinkSetup();
-    $sonam = app(SaveGuardian::class)->handle(['name' => 'Sonam', 'phone' => '17998877']);
+    $sonam = app(SaveGuardian::class)->handle(['name' => 'Sonam', 'phone' => '17998877', 'email' => 'sonam@example.com']);
 
     expect(refusedWith(fn () => app(LinkGuardian::class)->handle($sonam, $pema, true, GuardianRole::Father)))->toBe('role|people.guardian.role_taken');
 

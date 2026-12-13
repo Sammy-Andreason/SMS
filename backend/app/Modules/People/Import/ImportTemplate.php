@@ -22,7 +22,11 @@ final class ImportTemplate
         'application_date', 'application_no',
     ];
 
-    /** Each guardian slot's fields (SaveGuardian's, plus the link's relationship); a column is `{slot}_{field}`. */
+    /**
+     * Each guardian slot's fields (SaveGuardian's, plus the link's relationship); a column is `{slot}_{field}`. A slot
+     * given needs its name and its email (every parent has an email: the app signs in with a code sent to it); the
+     * screen's template hint (people.import.template_hint) says so.
+     */
     public const array GUARDIAN_FIELDS = ['name', 'relationship', 'cid', 'occupation', 'phone', 'email'];
 
     /** The one emergency contact (SaveEmergencyContacts' fields); a column is `emergency_{field}`. */

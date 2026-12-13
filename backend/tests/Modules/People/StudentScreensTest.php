@@ -154,7 +154,7 @@ it('creates a student enrolled in a section with a guardian who can then sign in
     $s = studentScreenSetup($a);
     ActsInSchool::setupAdmin($a);
 
-    $form = studentScreenWalk($s['va'], ['mother' => ['name' => 'Dechen Wangmo', 'phone' => '17 11 22 33', 'occupation' => 'Nurse']]);
+    $form = studentScreenWalk($s['va'], ['mother' => ['name' => 'Dechen Wangmo', 'phone' => '17 11 22 33', 'email' => 'dechen@example.com', 'occupation' => 'Nurse']]);
     $review = studentScreenFinish($form, $s['va'])->html();
     // Review lists the sections in the form's order: the parents, the emergency contact, then the class joined.
     $at = fn (string $text): int => strpos($review, $text) ?: throw new LogicException("[{$text}] is not on the review.");
@@ -188,7 +188,7 @@ it('reuses an existing guardian for a sibling, after asking (O8)', function (): 
     $s = studentScreenSetup($a);
     $sibling = inSchool($a, fn (): Student => Student::factory()->create(['first_name' => 'Elder', 'admission_no' => 'A-001']));
     $mother = inSchool($a, function () use ($sibling): Guardian {
-        $mother = app(SaveGuardian::class)->handle(['name' => 'Dechen Wangmo', 'phone' => '17112233']);
+        $mother = app(SaveGuardian::class)->handle(['name' => 'Dechen Wangmo', 'phone' => '17112233', 'email' => 'dechen@example.com']);
         app(LinkGuardian::class)->handle($mother, $sibling, true, GuardianRole::Mother);
 
         return $mother;
@@ -219,7 +219,7 @@ it('asks again at save when a guardian matched only after the check, and links n
     $s = studentScreenSetup($a);
     ActsInSchool::setupAdmin($a);
 
-    $form = studentScreenWalk($s['va'], ['father' => ['name' => 'Karma', 'phone' => '17445566']]);
+    $form = studentScreenWalk($s['va'], ['father' => ['name' => 'Karma', 'phone' => '17445566', 'email' => 'karma@example.com']]);
     studentScreenFinish($form, $s['va']);
     // Someone else adds a guardian with this number before the save.
     Guardian::factory()->create(['name' => 'Karma Tenzin', 'phone' => '+97517445566']);
@@ -235,16 +235,21 @@ it('asks again at save when a guardian matched only after the check, and links n
     expect(GuardianStudent::query()->count())->toBe(1);
 });
 
-it('allows a guardian without contacts, who has no login', function (): void {
+it('needs an email for every guardian on the add form, and gives no login until one is proven', function (): void {
     [$a] = twoSchools();
     $s = studentScreenSetup($a);
     ActsInSchool::setupAdmin($a);
 
-    studentScreenFinish(studentScreenWalk($s['va'], ['father' => ['name' => 'Tshering Dorji', 'occupation' => 'Farmer']]), $s['va'])
-        ->call('save')->assertHasNoErrors();
+    // Every parent has an email (A4): the parents step stops on the email, in words.
+    $form = studentScreenWalk($s['va'], ['father' => ['name' => 'Tshering Dorji', 'occupation' => 'Farmer']]);
+    $form->assertSet('step', 2)->assertHasErrors(['guardians.father.email']);
+    expect(livewireErrors($form)->first('guardians.father.email'))->toBe(__('people.guardian.email_required'));
+
+    $form->set('guardians.father.email', 'tshering@example.com')->call('next');
+    studentScreenFinish($form, $s['va'])->call('save')->assertHasNoErrors();
 
     $father = Guardian::query()->where('name', 'Tshering Dorji')->firstOrFail();
-    expect($father->phone)->toBeNull()->and($father->email)->toBeNull()
+    expect($father->phone)->toBeNull()->and($father->email)->toBe('tshering@example.com')
         ->and(collect(bindingsIn($a))->contains(fn (array $row): bool => $row['subject_id'] === $father->id))->toBeFalse();
 });
 
@@ -305,7 +310,8 @@ it('validates each step before moving on and saves nothing until Review and save
 
     // Parents: a slot with a phone but no name is refused; a blank slot is skipped.
     $form->set('guardians.mother.phone', '17112233')->call('next')->assertSet('step', 2)->assertHasErrors(['guardians.mother.name']);
-    $form->set('guardians.mother.name', 'Dechen')->call('next')->assertSet('step', 3);
+    $form->set('guardians.mother.name', 'Dechen')->call('next')->assertSet('step', 2)->assertHasErrors(['guardians.mother.email']);
+    $form->set('guardians.mother.email', 'dechen@example.com')->call('next')->assertSet('step', 3);
 
     $form->set('details.presentDzongkhag', 'atlantis')->call('next')->assertSet('step', 3)->assertHasErrors(['details.presentDzongkhag']);
     $form->set('details.presentDzongkhag', 'thimphu')->call('next')->assertSet('step', 4);
@@ -336,7 +342,7 @@ it('saves the whole student, guardians, emergency contact, enrolment and questio
     ActsInSchool::setupAdmin($a);
     $admission = fn (string $no, Section $section, string $on): Admission => new Admission(
         student: ['first_name' => 'Pema', 'last_name' => 'Dorji', 'admission_no' => $no],
-        guardians: ['father' => ['name' => 'Karma', 'phone' => '17445566'], 'guardian' => ['name' => 'Aunt Sonam', 'relationship' => 'Aunt']],
+        guardians: ['father' => ['name' => 'Karma', 'phone' => '17445566', 'email' => 'karma@example.com'], 'guardian' => ['name' => 'Aunt Sonam', 'email' => 'aunt.sonam@example.com', 'relationship' => 'Aunt']],
         primary: 'father',
         emergencyContacts: [['name' => 'Ugyen', 'phone' => '77112200']],
         enrolment: true,
@@ -358,7 +364,7 @@ it('saves the whole student, guardians, emergency contact, enrolment and questio
     $questionnaires = StudentQuestionnaire::query()->count();
     expect(refusedWith(fn () => app(AdmitStudent::class)->handle(new Admission(
         student: ['first_name' => 'Tashi', 'last_name' => 'Dema', 'admission_no' => 'A-102'],
-        guardians: ['mother' => ['name' => 'New Mother', 'phone' => '17000999']],
+        guardians: ['mother' => ['name' => 'New Mother', 'phone' => '17000999', 'email' => 'new.mother@example.com']],
         emergencyContacts: [['name' => 'Ugyen', 'phone' => '77112200']],
         enrolment: true,
         section: $s['va'],
@@ -393,7 +399,7 @@ it('edits a student by tabs, each saved on its own', function (): void {
     ActsInSchool::setupAdmin($a);
     $student = app(AdmitStudent::class)->handle(new Admission(
         student: ['first_name' => 'Pema', 'last_name' => 'Dorji', 'admission_no' => 'A-101'],
-        guardians: ['mother' => ['name' => 'Dechen', 'phone' => '17112233']],
+        guardians: ['mother' => ['name' => 'Dechen', 'phone' => '17112233', 'email' => 'dechen@example.com']],
         emergencyContacts: [['name' => 'Ugyen', 'phone' => '77112200']],
         enrolment: true, section: $s['va'], joinedOn: '2026-11-14',
     ));
@@ -409,7 +415,7 @@ it('edits a student by tabs, each saved on its own', function (): void {
 
     // Parents: the mother in her slot is updated, a father is added (and is now the main contact).
     $form = Livewire::test(StudentEdit::class, ['student' => $student])->set('tab', 'parents')
-        ->set('guardians.mother.occupation', 'Nurse')->set('guardians.father.name', 'Karma')->set('primaryGuardian', 'father')
+        ->set('guardians.mother.occupation', 'Nurse')->set('guardians.father.name', 'Karma')->set('guardians.father.email', 'karma@example.com')->set('primaryGuardian', 'father')
         ->call('save');
     $form->assertHasNoErrors();
     expect(Guardian::query()->where('name', 'Dechen')->value('occupation'))->toBe('Nurse')
@@ -650,11 +656,11 @@ it('asks before linking an existing guardian on the edit form\'s parents tab too
     ActsInSchool::setupAdmin($a);
     $student = app(AdmitStudent::class)->handle(new Admission(
         student: ['first_name' => 'Pema', 'last_name' => 'Dorji', 'admission_no' => 'A-101'],
-        guardians: ['mother' => ['name' => 'Dechen', 'phone' => '17112233']],
+        guardians: ['mother' => ['name' => 'Dechen', 'phone' => '17112233', 'email' => 'dechen@example.com']],
         emergencyContacts: [['name' => 'Ugyen', 'phone' => '77112200']],
         enrolment: true, section: $s['va'], joinedOn: '2026-11-14',
     ));
-    $known = Guardian::factory()->create(['name' => 'Karma Tenzin', 'phone' => '+97517445566']);
+    $known = Guardian::factory()->create(['name' => 'Karma Tenzin', 'phone' => '+97517445566', 'email' => 'karma.tenzin@example.com']);
     $before = studentScreenCounts($a);
 
     // The father's slot is empty; the number typed is a guardian the school has. Saving asks, and links no one.
@@ -716,14 +722,14 @@ it('refuses one contact given for two parents of the same student, on the add fo
     $before = studentScreenCounts($a);
 
     // Add form: Father and Mother with the same number. No question about a parent the school does not have.
-    $form = studentScreenWalk($s['va'], ['father' => ['name' => 'Karma', 'phone' => '17445566'], 'mother' => ['name' => 'Dechen', 'phone' => '+975 17445566']]);
+    $form = studentScreenWalk($s['va'], ['father' => ['name' => 'Karma', 'phone' => '17445566', 'email' => 'karma@example.com'], 'mother' => ['name' => 'Dechen', 'phone' => '+975 17445566']]);
     $form->assertSet('step', 2)->assertSet('reuseQuestion', null);
     $form->assertHasErrors(['guardians.mother.phone']);
     expect(livewireErrors($form)->first('guardians.mother.phone'))->toBe(__('people.guardian.same_as_other_slot'))
         ->and(studentScreenCounts($a))->toBe($before);
 
     // Corrected, the form moves on.
-    $form->set('guardians.mother.phone', '17112233')->call('next')->assertSet('step', 3);
+    $form->set('guardians.mother.phone', '17112233')->set('guardians.mother.email', 'dechen@example.com')->call('next')->assertSet('step', 3);
 
     // Edit form: the student's father is linked; the same email typed for the mother is refused, and the
     // father's link keeps its slot.
@@ -1112,7 +1118,7 @@ it('saves the student\'s own tabs together and keeps every other tab\'s edits af
     ActsInSchool::setupAdmin($a);
     $student = app(AdmitStudent::class)->handle(new Admission(
         student: ['first_name' => 'Pema', 'last_name' => 'Dorji', 'admission_no' => 'A-101'],
-        guardians: ['mother' => ['name' => 'Dechen', 'phone' => '17112233']],
+        guardians: ['mother' => ['name' => 'Dechen', 'phone' => '17112233', 'email' => 'dechen@example.com']],
         emergencyContacts: [['name' => 'Ugyen', 'phone' => '77112200']],
         enrolment: true, section: $s['va'], joinedOn: '2026-11-14',
     ));
@@ -1149,7 +1155,7 @@ it('refuses removing a parent on the edit form instead of saying it saved, and s
     ActsInSchool::setupAdmin($a);
     $student = app(AdmitStudent::class)->handle(new Admission(
         student: ['first_name' => 'Pema', 'last_name' => 'Dorji', 'admission_no' => 'A-101'],
-        guardians: ['mother' => ['name' => 'Dechen', 'phone' => '17112233'], 'father' => ['name' => 'Karma', 'phone' => '17445566']],
+        guardians: ['mother' => ['name' => 'Dechen', 'phone' => '17112233', 'email' => 'dechen@example.com'], 'father' => ['name' => 'Karma', 'phone' => '17445566', 'email' => 'karma@example.com']],
         emergencyContacts: [['name' => 'Ugyen', 'phone' => '77112200']],
         enrolment: true, section: $s['va'], joinedOn: '2026-11-14',
     ));
@@ -1268,8 +1274,8 @@ function parentsTabSetup(School $school): array
     ActsInSchool::setupAdmin($school);
     $pema = Student::factory()->create(['first_name' => 'Pema', 'last_name' => 'Dorji']);
     $tashi = Student::factory()->create(['first_name' => 'Tashi', 'last_name' => 'Dorji']);
-    $karma = app(SaveGuardian::class)->handle(['name' => 'Karma', 'phone' => '17112233']);
-    $dechen = app(SaveGuardian::class)->handle(['name' => 'Dechen', 'phone' => '17445566']);
+    $karma = app(SaveGuardian::class)->handle(['name' => 'Karma', 'phone' => '17112233', 'email' => 'karma@example.com']);
+    $dechen = app(SaveGuardian::class)->handle(['name' => 'Dechen', 'phone' => '17445566', 'email' => 'dechen@example.com']);
     app(LinkGuardian::class)->handle($karma, $pema, true, GuardianRole::Father);
     app(LinkGuardian::class)->handle($dechen, $pema, false, GuardianRole::Mother);
     app(LinkGuardian::class)->handle($karma, $tashi, true, GuardianRole::Father);
@@ -1318,7 +1324,7 @@ it('removes a parent from the Parents tab with a reason, warning on the last and
     // A blanked slot is still refused, never taken as a removal.
     $student = parentsTabSetup($a)['tashi'];
     $blank = Livewire::test(StudentEdit::class, ['student' => $student])->set('tab', 'parents');
-    foreach (['name', 'phone'] as $field) {
+    foreach (['name', 'phone', 'email'] as $field) {
         $blank->set("guardians.father.{$field}", '');
     }
     $blank->call('save');
@@ -1331,7 +1337,7 @@ it('replaces a parent as a different person without changing the shared guardian
 
     // Typing a new person over the Father slot asks before anything is saved.
     $form = Livewire::test(StudentEdit::class, ['student' => $pema])->set('tab', 'parents')
-        ->set('guardians.father.name', 'Sonam')->set('guardians.father.phone', '17998877')->call('save');
+        ->set('guardians.father.name', 'Sonam')->set('guardians.father.phone', '17998877')->set('guardians.father.email', 'sonam@example.com')->call('save');
     $form->assertSee(__('people.students.change_confirm', ['name' => 'Karma']))->assertSee(__('people.students.change_hint', ['name' => 'Karma']));
     expect(session('status'))->toBeNull()
         ->and(Guardian::query()->findOrFail($karma->id)->name)->toBe('Karma');
@@ -1354,8 +1360,8 @@ it('replaces a parent as a different person without changing the shared guardian
 
     // The new person's contacts belong to a guardian the school has: the O8 question follows, and a no keeps
     // everything as it was (the unlink and the link are one transaction).
-    app(SaveGuardian::class)->handle(['name' => 'Yangchen', 'phone' => '17334455']);
-    $form->set('guardians.father.name', 'Yangchen')->set('guardians.father.phone', '17334455')->call('save');
+    app(SaveGuardian::class)->handle(['name' => 'Yangchen', 'phone' => '17334455', 'email' => 'yangchen@example.com']);
+    $form->set('guardians.father.name', 'Yangchen')->set('guardians.father.phone', '17334455')->set('guardians.father.email', 'yangchen@example.com')->call('save');
     $form->set('reason', 'Wrong person again')->call('confirmDifferent');
     $form->assertSee(__('people.students.reuse_confirm', ['name' => 'Yangchen']));
     $form->call('cancelReuse');
@@ -1416,7 +1422,7 @@ it('asks again about a slot typed over after its answer, and refuses a new perso
         ->set('guardians.father.name', 'Karma Tenzin')->set('guardians.mother.email', 'not-an-email')->call('save');
     $form->call('confirmCorrection');
     expect(livewireErrors($form)->has('guardians.mother.email'))->toBeTrue();
-    $form->set('guardians.mother.email', '')->set('guardians.father.name', 'Sonam')->set('guardians.father.phone', '17998877')->call('save');
+    $form->set('guardians.mother.email', 'dechen@example.com')->set('guardians.father.name', 'Sonam')->set('guardians.father.phone', '17998877')->call('save');
     $form->assertSet('changeQuestion.name', 'Karma');
     expect(Guardian::query()->findOrFail($karma->id)->name)->toBe('Karma');
 
@@ -1426,8 +1432,8 @@ it('asks again about a slot typed over after its answer, and refuses a new perso
         ->and(GuardianStudent::query()->ended()->count())->toBe(0)
         ->and(Guardian::query()->findOrFail($karma->id)->only(['name', 'email']))->toBe(['name' => 'Karma', 'email' => 'karma@example.com']);
 
-    // With the email cleared, the new person replaces him.
-    $form->set('guardians.father.email', '')->call('save');
+    // With his own email typed in, the new person replaces him.
+    $form->set('guardians.father.email', 'sonam@example.com')->call('save');
     $form->set('reason', 'Not the father')->call('confirmDifferent');
     $form->assertHasNoErrors();
     expect(GuardianStudent::query()->current()->where('student_id', $pema->id)->where('role', 'father')->sole()->guardian?->name)->toBe('Sonam');
@@ -1438,6 +1444,8 @@ it('asks about another CID on a filled slot, but not about a first phone or emai
     [$a] = twoSchools();
     ['pema' => $pema, 'dechen' => $dechen] = parentsTabSetup($a);
     app(SaveGuardian::class)->handle(['name' => 'Dechen', 'cid' => '11111111111'], $dechen);
+    // Stored before every parent had an email (A4): the first email typed in is a correction, not another person.
+    $dechen->refresh()->forceFill(['email' => null])->save();
 
     $form = Livewire::test(StudentEdit::class, ['student' => $pema])->set('tab', 'parents')
         ->set('guardians.mother.email', 'dechen@example.com')->call('save');

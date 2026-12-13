@@ -167,7 +167,7 @@ it('keeps up to three guardians in fixed roles and refuses a second Father', fun
 it('reuses a guardian by CID for a sibling, and raises a mismatch when CID and phone point at different guardians', function (): void {
     [$a, $b] = twoSchools();
 
-    $father = saveGuardian($a, ['name' => 'Sonam Tobgay', 'phone' => '17112233', 'cid' => '1150 1001 234', 'occupation' => 'Engineer', 'work_address' => 'Thimphu']);
+    $father = saveGuardian($a, ['name' => 'Sonam Tobgay', 'phone' => '17112233', 'email' => 'sonam@example.com', 'cid' => '1150 1001 234', 'occupation' => 'Engineer', 'work_address' => 'Thimphu']);
     // The sibling's form gives the same CID, spaced differently, and no phone: the same record, filled in.
     $again = saveGuardian($a, ['name' => 'Sonam T.', 'cid' => '11501001234', 'email' => 'sonam@example.com']);
 
@@ -185,7 +185,7 @@ it('reuses a guardian by CID for a sibling, and raises a mismatch when CID and p
         ->and(array_keys($stored?->toArray() ?? []))->not->toContain('cid_encrypted', 'cid_hash', 'cid');
 
     // A CID that belongs to another guardian than the phone does.
-    $mother = saveGuardian($a, ['name' => 'Pema Choden', 'phone' => '77445566']);
+    $mother = saveGuardian($a, ['name' => 'Pema Choden', 'phone' => '77445566', 'email' => 'pema@example.com']);
     $mismatch = guardianError($a, ['name' => 'Pema', 'phone' => '77445566', 'cid' => '11501001234']);
     expect($mismatch)->toBeInstanceOf(GuardianContactMismatch::class)
         ->and($mismatch?->field)->toBe('cid')
@@ -193,14 +193,14 @@ it('reuses a guardian by CID for a sibling, and raises a mismatch when CID and p
         ->and($mismatch?->getMessage())->not->toContain('11501001234');
 
     // The phone's guardian already has another CID; and an update onto another guardian's CID.
-    expect(refusedWith(fn () => saveGuardian($a, ['name' => 'Sonam', 'phone' => '17112233', 'cid' => '99999999999'])))->toBe('cid|people.guardian.cid_mismatch')
+    expect(refusedWith(fn () => saveGuardian($a, ['name' => 'Sonam', 'phone' => '17112233', 'email' => 'sonam@example.com', 'cid' => '99999999999'])))->toBe('cid|people.guardian.cid_mismatch')
         ->and(refusedWith(fn () => saveGuardian($a, ['cid' => '11501001234'], $mother)))->toBe('cid|people.guardian.cid_mismatch')
         ->and(refusedWith(fn () => saveGuardian($a, ['name' => 'New', 'cid' => str_repeat('1', 33)])))->toBe('cid|people.guardian.cid_invalid')
         ->and(SaveGuardian::CID_INDEX)->toBe('guardians_school_id_cid_hash_unique');
 
     // At the database, and only within the school.
     inSchool($a, fn () => expectViolation(fn () => Guardian::factory()->create(['cid' => '11501001234']), 'guardians_school_id_cid_hash_unique'));
-    expect(inSchool($b, fn (): Guardian => app(SaveGuardian::class)->handle(['name' => 'Other school', 'cid' => '11501001234']))->wasRecentlyCreated)->toBeTrue();
+    expect(inSchool($b, fn (): Guardian => app(SaveGuardian::class)->handle(['name' => 'Other school', 'cid' => '11501001234', 'email' => 'other@example.com']))->wasRecentlyCreated)->toBeTrue();
 
     // Never in the audit log.
     foreach (auditTextIn($a, $father->id) as $row) {

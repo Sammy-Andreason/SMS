@@ -17,7 +17,8 @@ use App\Platform\Tenancy\Models\School;
 it('reuses a guardian with the same phone for a sibling', function (): void {
     [$a] = twoSchools();
 
-    $mother = saveGuardian($a, ['name' => 'Dechen Wangmo', 'phone' => '17 11 22 33', 'relation' => 'mother']);
+    // A guardian stored before every parent had an email (A4): the sibling's save gives it one.
+    $mother = inSchool($a, fn (): Guardian => Guardian::factory()->create(['name' => 'Dechen Wangmo', 'phone' => '+97517112233', 'email' => null, 'relation' => 'mother']));
     $again = saveGuardian($a, ['name' => 'Dechen W.', 'phone' => '+97517112233', 'email' => 'Dechen@Example.com']);
 
     expect($again->id)->toBe($mother->id)
@@ -127,7 +128,7 @@ it('refuses a guardian name or relation longer than 255 characters', function ()
 
 it('asks before linking a guardian the school already has, unless told to accept the reuse', function (): void {
     [$a] = twoSchools();
-    $known = saveGuardian($a, ['name' => 'Dechen Wangmo', 'phone' => '17112233']);
+    $known = saveGuardian($a, ['name' => 'Dechen Wangmo', 'phone' => '17112233', 'email' => 'dechen@example.com']);
     [$asked, $accepted] = inSchool($a, fn (): array => [Student::factory()->create(), Student::factory()->create()]);
 
     // Ask (the default, the add-student form's O8): refused with the guardian to confirm, nothing linked.

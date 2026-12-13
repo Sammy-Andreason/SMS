@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Modules\People\Livewire\GuardiansWithoutEmail;
 use App\Modules\People\Livewire\ImportStudents;
 use App\Modules\People\Livewire\Staff;
 use App\Modules\People\Livewire\Students;
@@ -24,5 +25,8 @@ Route::livewire('/students/{student}/leave', Students\MarkLeft::class)->middlewa
 Route::livewire('/students/{student}/enrol', Students\Enrol::class)->middleware('can:people.student.manage')->name('people.students.enrol');
 // Re-admission is the school admin's alone (O14).
 Route::livewire('/students/{student}/readmit', Students\Readmit::class)->middleware('can:people.student.readmit')->name('people.students.readmit');
+
+// The office's list of parents still to be given an email (every parent has one: the app signs in with it).
+Route::livewire('/people/guardians/no-email', GuardiansWithoutEmail::class)->middleware('can:people.student.manage')->name('people.guardians.no_email');
 
 Route::livewire('/promotion', Students\Promote::class)->middleware('can:people.enrolment.promote')->name('people.promotion');

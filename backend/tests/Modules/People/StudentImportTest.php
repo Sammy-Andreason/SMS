@@ -113,8 +113,8 @@ function importSetup(School $school): array
 }
 
 /**
- * One row of the template, by column name, with the required fields filled in (a father with a phone of his own);
- * $fields overrides.
+ * One row of the template, by column name, with the required fields filled in (a father with a phone of his own,
+ * and an email made from it unless given); $fields overrides.
  *
  * @param  array<string, mixed>  $fields
  * @return array<string, mixed>
@@ -124,7 +124,7 @@ function importRow(array $fields = []): array
     static $n = 0;
     $n = is_int($n) ? $n + 1 : 1;
 
-    return [
+    $row = [
         'admission_no' => 'ADM-'.$n,
         'first_name' => 'Pema',
         'last_name' => 'Dorji',
@@ -134,6 +134,14 @@ function importRow(array $fields = []): array
         'father_phone' => sprintf('17%06d', $n),
         ...$fields,
     ];
+
+    // Every parent has an email: the father's follows his phone, so siblings' rows sharing a phone share it too.
+    $phone = $row['father_phone'];
+    if (! array_key_exists('father_email', $fields) && is_scalar($phone) && $phone !== '') {
+        $row['father_email'] = 'father'.substr((string) preg_replace('/\D/', '', (string) $phone), -8).'@example.com';
+    }
+
+    return $row;
 }
 
 /**
@@ -252,7 +260,7 @@ it('imports students, enrols them for the current year and links guardians', fun
             'class' => 'v', 'section' => 'a',
             'emergency_name' => 'Tandin Om', 'emergency_relationship' => 'aunt', 'emergency_phone' => '17 99 88 77',
             'father_name' => 'Karma Dorji', 'father_email' => 'Karma@Example.com', 'father_phone' => '17123456', 'father_cid' => '1130 0000 001', 'father_occupation' => 'Farmer',
-            'mother_name' => 'Sonam Choden', 'mother_phone' => '77123456',
+            'mother_name' => 'Sonam Choden', 'mother_phone' => '77123456', 'mother_email' => 'sonam.choden@example.com',
         ]),
         importRow([
             'admission_no' => 'A-002', 'first_name' => 'Tashi', 'last_name' => 'Wangmo', 'date_of_birth' => '14/02/2014',
@@ -325,8 +333,8 @@ it('normalizes header case and spacing', function (): void {
     [$a] = twoSchools();
     importSetup($a);
 
-    $header = [' Admission No ', 'First Name', 'LAST_NAME', 'Class', ' section', 'Father  Name', 'father phone'];
-    $import = uploadImport($a, [['B-1', 'Pema', 'Dorji', 'V', 'A', 'Karma', '17123456']], $header);
+    $header = [' Admission No ', 'First Name', 'LAST_NAME', 'Class', ' section', 'Father  Name', 'father phone', ' Father EMAIL'];
+    $import = uploadImport($a, [['B-1', 'Pema', 'Dorji', 'V', 'A', 'Karma', '17123456', 'karma@example.com']], $header);
 
     expect(importErrors($import))->toBe([])
         ->and($import->status)->toBe(StudentImportStatus::Validated)
@@ -464,8 +472,8 @@ it('creates one guardian for siblings on different rows', function (): void {
 
     $import = uploadImport($a, [
         importRow(['father_phone' => '17111111', 'father_email' => 'karma@example.com', 'mother_name' => 'Sonam', 'mother_email' => 'sonam@example.com']),
-        // The sibling's father by phone only, then by email only.
-        importRow(['father_phone' => '+975 17111111']),
+        // The sibling's father by phone (every parent now has an email too), then by email only.
+        importRow(['father_phone' => '+975 17111111', 'father_email' => 'karma@example.com']),
         importRow(['father_phone' => '', 'father_email' => 'KARMA@example.com', 'mother_name' => 'Sonam', 'mother_email' => 'sonam@example.com']),
     ]);
 
@@ -512,30 +520,47 @@ it('needs one parent or guardian with a name and a contact, a name for each one 
     $import = uploadImport($a, [
         // A father with no phone or email, and nobody else.
         importRow(['father_phone' => '']),
-        // A mother's phone without her name.
-        importRow(['mother_phone' => '17666666']),
+        // A mother's phone and email without her name.
+        importRow(['mother_phone' => '17666666', 'mother_email' => 'mother@example.com']),
         // The same person as father and mother.
-        importRow(['father_phone' => '17555555', 'mother_name' => 'Sonam', 'mother_phone' => '17555555']),
+        importRow(['father_phone' => '17555555', 'mother_name' => 'Sonam', 'mother_phone' => '17555555', 'mother_email' => 'father17555555@example.com']),
         // Only the Guardian slot, by email: enough.
         importRow(['father_name' => '', 'father_phone' => '', 'guardian_name' => 'Dechen', 'guardian_email' => 'dechen@example.com']),
     ]);
 
     expect(importErrors($import))->toBe([
-        2 => [__('people.import.error.guardian_required')],
+        2 => [columnError('father_email', 'people.guardian.email_required'), __('people.import.error.guardian_required')],
         3 => [__('people.import.error.required', ['column' => 'mother_name'])],
         4 => [columnError('mother_phone', 'people.guardian.same_as_other_slot')],
+    ]);
+});
+
+it('refuses an import row whose guardian has no email, naming the column', function (): void {
+    [$a] = twoSchools();
+    importSetup($a);
+
+    $import = uploadImport($a, [
+        importRow(['father_email' => '']),
+        importRow(['mother_name' => 'Sonam', 'mother_phone' => '17999001']),
+        importRow(),
+    ]);
+
+    $required = columnError('father_email', 'people.guardian.email_required');
+    expect(importErrors($import))->toBe([
+        2 => [$required],
+        3 => [columnError('mother_email', 'people.guardian.email_required')],
     ]);
 });
 
 it('reuses a parent by CID across siblings, and reports a CID that belongs to another guardian', function (): void {
     [$a] = twoSchools();
     importSetup($a);
-    saveGuardian($a, ['name' => 'Known', 'phone' => '17400003', 'cid' => '11400000003']);
+    saveGuardian($a, ['name' => 'Known', 'phone' => '17400003', 'email' => 'father17400003@example.com', 'cid' => '11400000003']);
 
     $import = uploadImport($a, [
         importRow(['father_cid' => '11400000001', 'father_phone' => '17400001']),
-        // The same father by his CID alone; the mother is the contact for this sibling.
-        importRow(['father_cid' => '114 0000 0001', 'father_phone' => '', 'mother_name' => 'Sonam', 'mother_phone' => '17400002']),
+        // The same father by his CID and email, without his phone; the mother is the other contact for this sibling.
+        importRow(['father_cid' => '114 0000 0001', 'father_phone' => '', 'father_email' => 'father17400001@example.com', 'mother_name' => 'Sonam', 'mother_phone' => '17400002', 'mother_email' => 'sonam@example.com']),
     ]);
     expect(importErrors($import))->toBe([])
         ->and($import->summary)->toMatchArray(['guardians_new' => 2, 'guardians_reused' => 0]);

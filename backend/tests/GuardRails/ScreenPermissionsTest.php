@@ -37,6 +37,7 @@ use App\Modules\Payables\Livewire\PettyCash\Count as CashCountForm;
 use App\Modules\Payables\Livewire\PettyCash\Voucher as PettyCashVoucherForm;
 use App\Modules\Payables\Livewire\Start as PayablesStart;
 use App\Modules\Payables\Livewire\Suppliers\Form as SupplierForm;
+use App\Modules\People\Livewire\GuardiansWithoutEmail;
 use App\Modules\People\Livewire\Staff\Form as StaffForm;
 use App\Modules\People\Livewire\Staff\Index as StaffIndex;
 use App\Modules\People\Livewire\Students\ChangeSection as ChangeSectionForm;
@@ -396,6 +397,28 @@ it('refuses the module switches, mount and switch, to every role without setting
 
     expect(auditCount($a))->toBe($before)
         ->and(inSchool($a, fn (): bool => app(SchoolModules::class)->isOn('anchor')))->toBeFalse();
+});
+
+it('refuses the parents with no email list, route and mount, to every role without people.student.manage', function (): void {
+    // A read-only list in its own view (each row links several children), neither a kit table nor a form: pinned here.
+    [$a] = twoSchools();
+    $admin = screenUser($a, Role::SchoolAdmin);
+    $outsiders = array_map(fn (Role $role): User => screenUser($a, $role), ScreenPermissions::rolesWithout('people.student.manage'));
+
+    expect(ScreenPermissions::routePermission(GuardiansWithoutEmail::class))->toBe('people.student.manage')
+        ->and($outsiders)->not->toBeEmpty();
+
+    foreach ($outsiders as $outsider) {
+        ActsInSchool::signedIn($a, $outsider);
+        Livewire::test(GuardiansWithoutEmail::class)->assertForbidden();
+
+        // Mounted by the admin, then paged by the outsider (the access is resolved per request).
+        ActsInSchool::signedIn($a, $admin);
+        $mounted = Livewire::test(GuardiansWithoutEmail::class)->assertOk();
+        ActsInSchool::signedIn($a, $outsider);
+        $mounted->call('nextPage')->assertForbidden();
+        ActsInSchool::none();
+    }
 });
 
 it('refuses the chart of accounts\' archive, restore and add bank, mount and act, to every role without ledger.setup.manage', function (): void {

@@ -103,6 +103,9 @@ class DemoSeeder extends Seeder
     /** The guardian whose phone is on a child record in both schools (one login, two schools). */
     public const string SHARED_PHONE = '+97577123456';
 
+    /** That guardian's email, the same in both schools (every parent has an email). */
+    public const string SHARED_EMAIL = 'shared.parent@demo-sms.example';
+
     /** @var list<string> */
     public const array CLASSES = ['ELC', 'PP', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII'];
 
@@ -265,8 +268,8 @@ class DemoSeeder extends Seeder
             // A sibling shares the guardian of the one before; the last student's guardian is the one in both schools.
             if (! in_array($i - 1, self::SIBLING_FIRSTS, true)) {
                 $guardian = app(SaveGuardian::class)->handle($i === self::STUDENTS - 1
-                    ? ['name' => 'Ap Shared Guardian', 'phone' => self::SHARED_PHONE, 'relation' => 'father']
-                    : ['name' => 'Parent of '.self::FIRST_NAMES[$i], 'phone' => sprintf('+975%d%06d', $pilot ? 17 : 16, $i + 1), 'relation' => 'mother']);
+                    ? ['name' => 'Ap Shared Guardian', 'phone' => self::SHARED_PHONE, 'email' => self::SHARED_EMAIL, 'relation' => 'father']
+                    : ['name' => 'Parent of '.self::FIRST_NAMES[$i], 'phone' => sprintf('+975%d%06d', $pilot ? 17 : 16, $i + 1), 'email' => sprintf('parent%d@%s', $i + 1, $domain), 'relation' => 'mother']);
             }
             app(LinkGuardian::class)->handle($guardian ?? throw new LogicException('no guardian'), $student, true, $guardian->relation === 'father' ? GuardianRole::Father : GuardianRole::Mother);
             app(EnrolStudent::class)->handle($student, $sections[$i % count($sections)], $start);

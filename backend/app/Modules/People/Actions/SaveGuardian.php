@@ -35,6 +35,10 @@ use Illuminate\Support\Facades\DB;
  * this call created the record and false when it returned one the school already had. The add-guardian screen
  * (Task 14) reads it to ask "this number belongs to ...; use that record?" before linking a student.
  *
+ * Every save leaves the guardian with an email (people.guardian.email_required on field email): a new guardian, an
+ * edit of one stored without it, and a reuse matched by phone or CID onto one that has none all need it given.
+ * Guardians stored without an email before the rule stay as they are until saved here (GuardiansWithoutEmail).
+ *
  * Keys of $data are Guardian's fillable columns (name required for a new guardian, blank means none). The cid is a
  * CID or passport number (CidHasher::parse), stored encrypted with a blind index, never logged.
  */
@@ -99,6 +103,13 @@ final readonly class SaveGuardian
     {
         return DB::transaction(function () use ($attributes, $guardian): Guardian {
             $guardian = $guardian === null ? $this->reuseOrNew($attributes) : $this->checkedUpdate($guardian, $attributes);
+
+            // Every parent has an email (owner, 2026-12-12): the app signs them in with a code sent to it. Checked
+            // after matching, so an edit, or a reuse onto a guardian stored without one, needs one given too.
+            if ($guardian->email === null) {
+                throw new FieldError('email', 'people.guardian.email_required');
+            }
+
             $guardian->save();
 
             $this->binder->contactChanged(SubjectKind::Guardian, $guardian->id, null, null, $guardian->email, $guardian->phone);
