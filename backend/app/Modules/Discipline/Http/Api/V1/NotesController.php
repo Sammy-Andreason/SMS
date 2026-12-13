@@ -22,6 +22,7 @@ use App\Platform\Tenancy\Models\School;
 use Dedoc\Scramble\Attributes\BodyParameter;
 use Dedoc\Scramble\Attributes\Group;
 use Dedoc\Scramble\Attributes\QueryParameter;
+use Dedoc\Scramble\Attributes\Response;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
@@ -46,6 +47,8 @@ final class NotesController
      * @throws Problem 422 discipline.day_not_allowed
      * @throws Problem 409 resource.id_conflict
      */
+    #[Response(201, 'The new note.', type: 'array{id: string, student_id: string, student_name: string, author_staff_id: string, author_name: string, day: string, category: string, category_label: string, what_happened: string, action_taken: string, action_taken_label: string, severity: string, read_by_parents_at: string|null, parent_reply: string|null, withdrawn: bool, withdrawn_at: string|null, withdraw_reason: string|null, created_at: string}')]
+    #[Response(200, 'A retry with an id already used here: that note, unchanged.', type: 'array{id: string, student_id: string, student_name: string, author_staff_id: string, author_name: string, day: string, category: string, category_label: string, what_happened: string, action_taken: string, action_taken_label: string, severity: string, read_by_parents_at: string|null, parent_reply: string|null, withdrawn: bool, withdrawn_at: string|null, withdraw_reason: string|null, created_at: string}')]
     #[BodyParameter('id', 'The phone\'s id for the note (UUIDv7).', type: 'string')]
     #[BodyParameter('student_id', 'The student.', required: true, type: 'string')]
     #[BodyParameter('day', 'Y-m-d: today or the last school day.', required: true, type: 'string')]

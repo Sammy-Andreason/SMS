@@ -7,12 +7,15 @@ use App\Modules\Discipline\Actions\AddNote;
 use App\Modules\Discipline\Actions\WithdrawNote;
 use App\Modules\Discipline\Models\DisciplineNote;
 use App\Modules\Discipline\Queries\NoteVisibility;
+use App\Modules\People\Models\GuardianStudent;
 use App\Modules\People\Models\Student;
+use App\Modules\People\StudentStatus;
 use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Authorization\AccessContext;
 use App\Platform\Authorization\PermissionRegistry;
 use App\Platform\Http\FieldError;
 use App\Platform\Http\Problem;
+use App\Platform\Identity\Models\User;
 use App\Platform\Notifications\Models\DeviceToken;
 use App\Platform\Notifications\Models\InboxNotification;
 use App\Platform\Tenancy\CurrentSchool;
@@ -253,7 +256,7 @@ it('lets the author or the principal withdraw with a reason; the parent sees it 
 
         $audit = AuditEvent::query()->where('action', 'discipline.note.withdrawn')->where('subject_id', $mine->id)->sole();
         expect($audit->reason)->toBe('Recorded for the wrong day')
-            ->and(AuditEvent::query()->where('action', 'discipline.note.updated')->count())->toBe(0);
+            ->and(AuditEvent::query()->where('action', 'discipline.note.updated')->where('subject_id', $mine->id)->sole()->reason)->toBe('Recorded for the wrong day');
 
         expect(InboxNotification::query()->where('type', 'discipline.note_withdrawn')->where('recipient_id', $f->pema)->count())->toBe(2)
             ->and(InboxNotification::query()->where('type', 'discipline.note_withdrawn')->where('recipient_id', $f->pema)->oldest('id')->firstOrFail()->title)
@@ -261,4 +264,33 @@ it('lets the author or the principal withdraw with a reason; the parent sees it 
     });
 
     expect(app(CurrentSchool::class)->id())->toBe($a->id);
+});
+
+it('hides the notes of a child whose link ended or who has left the school (S150)', function (): void {
+    [$a] = twoSchools();
+    $f = DisciplineFixture::make($a);
+    $notes = inSchool($a, function () use ($f): array {
+        // Kinley stays a parent through Tashi. Her link to Karma ended, and her second child Dechen has left.
+        GuardianStudent::factory()->create([
+            'guardian_id' => $f->kinley, 'student_id' => $f->karma,
+            'ended_at' => now(), 'ended_by_user_id' => User::factory()->create()->id, 'end_reason' => 'Moved away',
+        ]);
+        $dechen = Student::factory()->create(['first_name' => 'Dechen', 'last_name' => 'Dorji']);
+        GuardianStudent::factory()->create(['guardian_id' => $f->kinley, 'student_id' => $dechen->id]);
+        $dechen->forceFill(['status' => StudentStatus::Left])->save();
+
+        return [
+            'tashi' => DisciplineNote::factory()->create(['student_id' => $f->tashi, 'author_staff_id' => $f->sonam]),
+            'karma' => DisciplineNote::factory()->create(['student_id' => $f->karma, 'author_staff_id' => $f->dawa]),
+            'dechen' => DisciplineNote::factory()->create(['student_id' => $dechen->id, 'author_staff_id' => $f->dawa]),
+        ];
+    });
+
+    $f->actAs('kinley@example.com');
+
+    expect(disciplineVisible(AccessContext::require('discipline.note.view_child')))->toBe([$notes['tashi']->id])
+        ->and(NoteVisibility::forFamily(AccessContext::require('discipline.note.view_child'))->pluck('id')->all())->toBe([$notes['tashi']->id])
+        ->and(disciplineRefusal(fn () => app(AcknowledgeNote::class)->handle($notes['karma'], null)))->toBe('404 resource.not_found')
+        ->and(disciplineRefusal(fn () => app(AcknowledgeNote::class)->handle($notes['dechen'], null)))->toBe('404 resource.not_found')
+        ->and(disciplineRefusal(fn () => app(AcknowledgeNote::class)->handle($notes['tashi'], null)))->toBeNull();
 });

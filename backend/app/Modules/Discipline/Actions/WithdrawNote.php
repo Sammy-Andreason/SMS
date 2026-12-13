@@ -25,7 +25,7 @@ use Illuminate\Auth\Access\AuthorizationException;
  * Withdraws a discipline note: its author, or a holder of `discipline.note.view_all` (the principal); anyone else is
  * 403 discipline.not_yours. A reason is required (trimmed, up to 255 characters). Once: a second withdrawal is 409
  * discipline.withdrawn (found under the row lock). The note stays, shown as withdrawn; the change is audited as
- * `discipline.note.withdrawn` with the reason (one event, not also `.updated`), and the family is told
+ * `discipline.note.withdrawn` with the reason (besides the model's own `.updated`, which carries the reason too), and the family is told
  * (`discipline.note_withdrawn`).
  */
 final readonly class WithdrawNote
@@ -58,10 +58,11 @@ final readonly class WithdrawNote
                 throw new Problem(409, ProblemCodes::DISCIPLINE_WITHDRAWN);
             }
 
-            $after = ['withdrawn_at' => now(), 'withdrawn_by_staff_id' => $staffId, 'withdraw_reason' => $reason];
-            // Saved quietly so the model's own `.updated` event is not written as well: this is the withdrawal's.
-            $locked->forceFill($after)->saveQuietly();
-            $this->audit->record(self::AUDIT, $locked, before: ['withdrawn_at' => null, 'withdrawn_by_staff_id' => null, 'withdraw_reason' => null], after: [
+            // The model's own `.updated` event carries the change; the named event says what it was.
+            $locked->forceFill(['withdrawn_at' => now(), 'withdrawn_by_staff_id' => $staffId, 'withdraw_reason' => $reason])
+                ->withAuditReason($reason)
+                ->save();
+            $this->audit->record(self::AUDIT, $locked, after: [
                 'withdrawn_at' => $locked->withdrawn_at?->toIso8601String(), 'withdrawn_by_staff_id' => $staffId, 'withdraw_reason' => $reason,
             ], reason: $reason);
             $note->setRawAttributes($locked->getAttributes(), true);
