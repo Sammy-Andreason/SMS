@@ -41,6 +41,8 @@ final class MutationScope
         // the push transport (what reaches FCM, and when a token is dropped).
         'App\Platform\Http\Idempotency',
         'App\Platform\Notifications\Push',
+        // Offline attendance sync (Stage 2 part 1, B2): the conflict rule, the push and the one write path of marks.
+        'App\Modules\Attendance\Sync',
     ];
 
     /**

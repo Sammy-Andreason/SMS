@@ -144,6 +144,110 @@
                 ],
                 "title": "NoteResource",
                 "type": "object"
+            },
+            "SyncPushResult": {
+                "properties": {
+                    "cursor": {
+                        "type": "string"
+                    },
+                    "events": {
+                        "items": {
+                            "properties": {
+                                "code": {
+                                    "enum": [
+                                        "unknown_session",
+                                        "not_your_section",
+                                        "period_attendance_off",
+                                        "enrolment_not_in_section",
+                                        "not_a_school_day",
+                                        "future_date",
+                                        "status_not_allowed",
+                                        null
+                                    ],
+                                    "type": [
+                                        "string",
+                                        "null"
+                                    ]
+                                },
+                                "id": {
+                                    "type": "string"
+                                },
+                                "mark": {
+                                    "properties": {
+                                        "left_at_period": {
+                                            "type": [
+                                                "integer",
+                                                "null"
+                                            ]
+                                        },
+                                        "status": {
+                                            "enum": [
+                                                "present",
+                                                "absent",
+                                                "leave",
+                                                "left_early"
+                                            ],
+                                            "type": "string"
+                                        }
+                                    },
+                                    "required": [
+                                        "status",
+                                        "left_at_period"
+                                    ],
+                                    "type": [
+                                        "object",
+                                        "null"
+                                    ]
+                                },
+                                "outcome": {
+                                    "enum": [
+                                        "applied",
+                                        "superseded",
+                                        "held_for_review",
+                                        "rejected"
+                                    ],
+                                    "type": "string"
+                                }
+                            },
+                            "required": [
+                                "id",
+                                "outcome",
+                                "code",
+                                "mark"
+                            ],
+                            "type": "object"
+                        },
+                        "type": "array"
+                    },
+                    "sessions": {
+                        "items": {
+                            "properties": {
+                                "client_id": {
+                                    "type": "string"
+                                },
+                                "id": {
+                                    "type": [
+                                        "string",
+                                        "null"
+                                    ]
+                                }
+                            },
+                            "required": [
+                                "client_id",
+                                "id"
+                            ],
+                            "type": "object"
+                        },
+                        "type": "array"
+                    }
+                },
+                "required": [
+                    "sessions",
+                    "events",
+                    "cursor"
+                ],
+                "title": "SyncPushResult",
+                "type": "object"
             }
         },
         "securitySchemes": {
@@ -1120,6 +1224,357 @@
                 "summary": "Sign out one of my devices",
                 "tags": [
                     "Me"
+                ]
+            }
+        },
+        "/v1/schools/{school}/attendance/sync": {
+            "post": {
+                "description": "The sessions and mark events the phone recorded offline, in the order it recorded them. A session that exists\nalready for its section, date, kind and period answers the stored id: the phone rewrites its reference. Each\nevent answers `applied`, `superseded` (a later-recorded mark stands), `held_for_review` (too old, or in a\nfinalised month: the office decides) or `rejected` with a `code` (nothing stored; it may be sent again), with\nthe student's mark as this push left it. An event id already stored answers its stored outcome and changes\nnothing, so a push may be repeated safely; the phone deletes an outbox row only once it has an answer for it.\nSomeone with no role in the school gets 403 `school.forbidden` for the whole push: the app keeps those rows and\nshows them, sendable again if access returns. `cursor` is the school's attendance change number after this\npush; it is not a pull cursor (other phones' changes below it may not have been pulled yet).",
+                "operationId": "sync.push",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "school",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "properties": {
+                                    "device_id": {
+                                        "format": "uuid",
+                                        "type": "string"
+                                    },
+                                    "device_sent_at": {
+                                        "description": "RFC 3339, with its offset.",
+                                        "format": "date-time",
+                                        "type": "string"
+                                    },
+                                    "events": {
+                                        "items": {
+                                            "properties": {
+                                                "enrolment_id": {
+                                                    "format": "uuid",
+                                                    "type": "string"
+                                                },
+                                                "id": {
+                                                    "format": "uuid",
+                                                    "type": "string"
+                                                },
+                                                "left_at_period": {
+                                                    "maximum": 12,
+                                                    "minimum": 1,
+                                                    "type": [
+                                                        "integer",
+                                                        "null"
+                                                    ]
+                                                },
+                                                "recorded_at_device": {
+                                                    "format": "date-time",
+                                                    "type": "string"
+                                                },
+                                                "session_id": {
+                                                    "format": "uuid",
+                                                    "type": "string"
+                                                },
+                                                "status": {
+                                                    "enum": [
+                                                        "present",
+                                                        "absent",
+                                                        "leave",
+                                                        "left_early"
+                                                    ],
+                                                    "type": "string"
+                                                }
+                                            },
+                                            "required": [
+                                                "id",
+                                                "session_id",
+                                                "enrolment_id",
+                                                "status",
+                                                "recorded_at_device"
+                                            ],
+                                            "type": "object"
+                                        },
+                                        "maxItems": 500,
+                                        "type": "array"
+                                    },
+                                    "sessions": {
+                                        "items": {
+                                            "properties": {
+                                                "date": {
+                                                    "format": "date",
+                                                    "type": "string"
+                                                },
+                                                "id": {
+                                                    "format": "uuid",
+                                                    "type": "string"
+                                                },
+                                                "kind": {
+                                                    "enum": [
+                                                        "morning",
+                                                        "period"
+                                                    ],
+                                                    "type": "string"
+                                                },
+                                                "period_no": {
+                                                    "maximum": 12,
+                                                    "minimum": 1,
+                                                    "type": [
+                                                        "integer",
+                                                        "null"
+                                                    ]
+                                                },
+                                                "section_id": {
+                                                    "format": "uuid",
+                                                    "type": "string"
+                                                },
+                                                "subject_id": {
+                                                    "format": "uuid",
+                                                    "type": [
+                                                        "string",
+                                                        "null"
+                                                    ]
+                                                }
+                                            },
+                                            "required": [
+                                                "id",
+                                                "section_id",
+                                                "date",
+                                                "kind"
+                                            ],
+                                            "type": "object"
+                                        },
+                                        "maxItems": 500,
+                                        "type": "array"
+                                    }
+                                },
+                                "required": [
+                                    "device_id",
+                                    "device_sent_at",
+                                    "sessions",
+                                    "events"
+                                ],
+                                "type": "object"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/SyncPushResult"
+                                }
+                            }
+                        },
+                        "description": "`SyncPushResult`"
+                    },
+                    "401": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "properties": {
+                                        "code": {
+                                            "description": "The stable machine code the app branches on.",
+                                            "enum": [
+                                                "auth.unauthenticated"
+                                            ],
+                                            "type": "string"
+                                        },
+                                        "detail": {
+                                            "description": "The code's message, in the user's language.",
+                                            "type": "string"
+                                        },
+                                        "status": {
+                                            "enum": [
+                                                401
+                                            ],
+                                            "type": "integer"
+                                        },
+                                        "title": {
+                                            "description": "The status text, such as \"Conflict\".",
+                                            "type": "string"
+                                        },
+                                        "type": {
+                                            "enum": [
+                                                "about:blank"
+                                            ],
+                                            "type": "string"
+                                        }
+                                    },
+                                    "required": [
+                                        "type",
+                                        "title",
+                                        "status",
+                                        "code",
+                                        "detail"
+                                    ],
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "Unauthorized"
+                    },
+                    "403": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "properties": {
+                                        "code": {
+                                            "description": "The stable machine code the app branches on.",
+                                            "enum": [
+                                                "school.forbidden"
+                                            ],
+                                            "type": "string"
+                                        },
+                                        "detail": {
+                                            "description": "The code's message, in the user's language.",
+                                            "type": "string"
+                                        },
+                                        "status": {
+                                            "enum": [
+                                                403
+                                            ],
+                                            "type": "integer"
+                                        },
+                                        "title": {
+                                            "description": "The status text, such as \"Conflict\".",
+                                            "type": "string"
+                                        },
+                                        "type": {
+                                            "enum": [
+                                                "about:blank"
+                                            ],
+                                            "type": "string"
+                                        }
+                                    },
+                                    "required": [
+                                        "type",
+                                        "title",
+                                        "status",
+                                        "code",
+                                        "detail"
+                                    ],
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "Forbidden"
+                    },
+                    "409": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "properties": {
+                                        "code": {
+                                            "description": "The stable machine code the app branches on.",
+                                            "enum": [
+                                                "resource.id_conflict"
+                                            ],
+                                            "type": "string"
+                                        },
+                                        "detail": {
+                                            "description": "The code's message, in the user's language.",
+                                            "type": "string"
+                                        },
+                                        "status": {
+                                            "enum": [
+                                                409
+                                            ],
+                                            "type": "integer"
+                                        },
+                                        "title": {
+                                            "description": "The status text, such as \"Conflict\".",
+                                            "type": "string"
+                                        },
+                                        "type": {
+                                            "enum": [
+                                                "about:blank"
+                                            ],
+                                            "type": "string"
+                                        }
+                                    },
+                                    "required": [
+                                        "type",
+                                        "title",
+                                        "status",
+                                        "code",
+                                        "detail"
+                                    ],
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "Conflict"
+                    },
+                    "422": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "properties": {
+                                        "code": {
+                                            "description": "The stable machine code the app branches on.",
+                                            "enum": [
+                                                "validation.failed"
+                                            ],
+                                            "type": "string"
+                                        },
+                                        "detail": {
+                                            "description": "The code's message, in the user's language.",
+                                            "type": "string"
+                                        },
+                                        "errors": {
+                                            "additionalProperties": {
+                                                "items": {
+                                                    "type": "string"
+                                                },
+                                                "type": "array"
+                                            },
+                                            "description": "Each field that failed, with its messages.",
+                                            "type": "object"
+                                        },
+                                        "status": {
+                                            "enum": [
+                                                422
+                                            ],
+                                            "type": "integer"
+                                        },
+                                        "title": {
+                                            "description": "The status text, such as \"Conflict\".",
+                                            "type": "string"
+                                        },
+                                        "type": {
+                                            "enum": [
+                                                "about:blank"
+                                            ],
+                                            "type": "string"
+                                        }
+                                    },
+                                    "required": [
+                                        "type",
+                                        "title",
+                                        "status",
+                                        "code",
+                                        "detail"
+                                    ],
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "Unprocessable Content"
+                    }
+                },
+                "summary": "Push sessions and marks",
+                "tags": [
+                    "Attendance"
                 ]
             }
         },
@@ -5116,6 +5571,9 @@
         },
         {
             "name": "Inbox"
+        },
+        {
+            "name": "Attendance"
         },
         {
             "name": "Discipline"

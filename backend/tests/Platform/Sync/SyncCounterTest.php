@@ -36,6 +36,23 @@ it('hands out increasing values per school and stream', function (): void {
     inSchool($a, fn () => expect(SyncCounterRow::query()->orderBy('stream')->pluck('value', 'stream')->all())->toBe(['attendance' => 3, 'other' => 1]));
 });
 
+it('locks a stream without stepping it, and answers its value', function (): void {
+    [$a] = twoSchools();
+
+    inSchool($a, function (): void {
+        DB::transaction(function (): void {
+            $counter = app(SyncCounter::class);
+            expect($counter->lock('attendance'))->toBe(0)
+                ->and($counter->next('attendance'))->toBe(1)
+                ->and($counter->lock('attendance'))->toBe(1)
+                ->and($counter->lock('attendance'))->toBe(1)
+                ->and($counter->next('attendance'))->toBe(2);
+        });
+        expect(fn () => app(SyncCounter::class)->lock('attendance'))->toThrow(LogicException::class, 'SyncCounter::lock()')
+            ->and(fn () => DB::transaction(fn () => app(SyncCounter::class)->lock('')))->toThrow(LogicException::class, 'needs a stream');
+    });
+});
+
 it('refuses to run outside a transaction', function (): void {
     [$a] = twoSchools();
 

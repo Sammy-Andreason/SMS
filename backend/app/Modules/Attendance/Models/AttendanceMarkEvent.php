@@ -56,6 +56,9 @@ class AttendanceMarkEvent extends Model
 
     protected $table = 'attendance_mark_events';
 
+    /** Every time to the microsecond: the conflict rule compares them so (ARCH 6.2). */
+    protected $dateFormat = 'Y-m-d H:i:s.uP';
+
     /**
      * @return BelongsTo<AttendanceSession, $this>
      */

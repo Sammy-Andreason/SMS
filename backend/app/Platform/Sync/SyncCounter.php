@@ -41,21 +41,35 @@ final readonly class SyncCounter
     /** The stream's next change number in the current school: 1 first, then one more each time. */
     public function next(string $stream): int
     {
+        $value = $this->locked('next', $stream) + 1;
+        DB::update(self::STEP, [$value, $this->school->require()->id, $stream]);
+
+        return $value;
+    }
+
+    /**
+     * Locks the stream's row until the transaction ends, without stepping it, and answers its value (0 for a stream
+     * never stepped): for a writer that must queue behind the stream's other writers before it reads what they wrote
+     * (a sync push looking for the session another phone made), and to read the last change number so far. Locking
+     * it again in the same transaction is a no-op.
+     */
+    public function lock(string $stream): int
+    {
+        return $this->locked('lock', $stream);
+    }
+
+    private function locked(string $method, string $stream): int
+    {
         if ($stream === '') {
-            throw new LogicException('SyncCounter::next() needs a stream.');
+            throw new LogicException("SyncCounter::{$method}() needs a stream.");
         }
 
-        Transactions::requireTransaction("SyncCounter::next() for [{$stream}]");
+        Transactions::requireTransaction("SyncCounter::{$method}() for [{$stream}]");
 
         $schoolId = $this->school->require()->id;
         DB::insert(self::INSERT, [(string) Str::uuid7(), $schoolId, $stream]);
         $value = DB::scalar(self::LOCK, [$schoolId, $stream]);
-        if (! is_int($value)) {
-            throw new LogicException("The sync counter [{$stream}] has no row.");
-        }
 
-        DB::update(self::STEP, [$value + 1, $schoolId, $stream]);
-
-        return $value + 1;
+        return is_int($value) ? $value : throw new LogicException("The sync counter [{$stream}] has no row.");
     }
 }
