@@ -11,6 +11,7 @@ use App\Modules\Attendance\Events\AttendanceBatchApplied;
 use App\Modules\Attendance\Listeners\AlertAbsences;
 use App\Modules\Attendance\Models\AttendanceSession;
 use App\Modules\Attendance\Models\ChildLeaveRequest;
+use App\Modules\Attendance\Models\MonthFinalisation;
 use App\Modules\Attendance\Queries\RollCallDay;
 use App\Modules\Attendance\Support\RollCallTakersFromQuery;
 use Illuminate\Database\Eloquent\Relations\Relation;
@@ -46,6 +47,7 @@ class AttendanceServiceProvider extends ServiceProvider
         Relation::morphMap([
             'attendance.session' => AttendanceSession::class,
             'attendance.child_leave' => ChildLeaveRequest::class,
+            'attendance.month_finalisation' => MonthFinalisation::class,
         ]);
     }
 }

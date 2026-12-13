@@ -2,8 +2,11 @@
 
 declare(strict_types=1);
 
+use App\Modules\Attendance\Livewire\Finalise as AttendanceFinalise;
 use App\Modules\Attendance\Livewire\Reports\Index as AttendanceReports;
 use App\Modules\Attendance\Livewire\Reports\Section as AttendanceSectionReport;
+use App\Modules\Attendance\Livewire\Review as AttendanceReview;
+use App\Modules\Attendance\Livewire\Settings as AttendanceSettings;
 use App\Modules\Banking\Livewire\Accounts\Form as BankAccountForm;
 use App\Modules\Banking\Livewire\Accounts\Format as BankStatementFormat;
 use App\Modules\Banking\Livewire\Adjustments\Form as BankAdjustmentForm;
@@ -314,6 +317,11 @@ it('refuses mount and save on every form screen without its permission', functio
 
     // Pinned, as the row actions' are: a new form is added here with the permission its Action is written under.
     expect($checked)->toBe([
+        // Attendance (B7): Accept and Decline of a held change, Finalise of a month, each from its confirm dialog
+        // (SUBMITS); the settings' save.
+        AttendanceFinalise::class => 'attendance.month.finalise',
+        AttendanceReview::class => 'attendance.review.decide',
+        AttendanceSettings::class => 'attendance.settings.manage',
         BankAccountForm::class => 'banking.account.manage',
         BankStatementFormat::class => 'banking.account.manage',
         BankAdjustmentForm::class => 'banking.transfer.create',

@@ -44,6 +44,9 @@ return [
     ],
     'nav' => [
         ['group' => 'attendance', 'route' => 'attendance.reports', 'labelKey' => 'attendance.nav.reports', 'icon' => 'list', 'permission' => P::REPORTS_VIEW_OWN],
+        ['group' => 'attendance', 'route' => 'attendance.review', 'labelKey' => 'attendance.nav.review', 'icon' => 'list', 'permission' => P::REVIEW_DECIDE],
+        ['group' => 'attendance', 'route' => 'attendance.finalise', 'labelKey' => 'attendance.nav.finalise', 'icon' => 'list', 'permission' => P::MONTH_FINALISE],
+        ['group' => 'attendance', 'route' => 'attendance.settings', 'labelKey' => 'attendance.nav.settings', 'icon' => 'settings', 'permission' => P::SETTINGS_MANAGE],
     ],
     'settings' => [
         // Whether facilitators take attendance each period as well as the roll call.

@@ -236,7 +236,7 @@ final class AttendanceSync
     }
 
     /**
-     * Stands in for B7: the months (Y-m) given count as finalised in every school, for the rest of the test.
+     * Stands in for FinaliseMonth (B7): the months (Y-m) given count as finalised in every school, for the rest of the test.
      *
      * @param  list<string>  $months
      */
