@@ -157,7 +157,10 @@ it('saves the school weekdays and refuses an empty set', function (): void {
     [$a] = twoSchools();
     ActsInSchool::setupAdmin($a);
 
+    // Ruling S174 (Phase A M10): the weekdays answer for every date, past ones too, so the screen says to change them
+    // only between academic years.
     $component = Livewire::test(CalendarIndex::class)
+        ->assertSee('change them only between academic years')
         ->assertSet('weekdays', ['mon', 'tue', 'wed', 'thu', 'fri'])
         ->set('weekdays', ['sat', 'mon', 'tue', 'wed', 'thu', 'fri'])
         ->call('saveWeekdays');

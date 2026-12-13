@@ -110,6 +110,28 @@ it('registers this device\'s push token and moves a token another device row hel
     expect(DeviceToken::query()->count())->toBe(2);
 });
 
+// Phase A M4: a shared phone where the first user never signed out. The second user's sign-in on that install takes
+// the phone from the first user's push row at once, even if the second never registers a push token.
+it('drops another user\'s push row for this install when someone signs in on it', function (): void {
+    [$a] = twoSchools();
+    inSchool($a, fn () => Guardian::factory()->withChild()->create(['email' => 'pema@example.com']));
+    inSchool($a, fn () => Guardian::factory()->withChild()->create(['email' => 'karma@example.com']));
+    $phone = (string) Str::uuid();
+    $pema = apiSignIn('pema@example.com', $phone);
+    putPushToken($pema, ['token' => 'fcm-pema', 'platform' => 'android', 'app_version' => '1.0.0'])->assertNoContent();
+    // Pema's other phone keeps its push row.
+    $other = (string) Str::uuid();
+    putPushToken(apiSignIn('pema@example.com', $other), ['token' => 'fcm-pema-2', 'platform' => 'android', 'app_version' => '1.0.0'])->assertNoContent();
+
+    // Pema signing in again on the same phone keeps her own row.
+    apiSignIn('pema@example.com', $phone);
+    expect(array_column(deviceTokenRows(), 'token'))->toEqualCanonicalizing(['fcm-pema', 'fcm-pema-2']);
+
+    apiSignIn('karma@example.com', strtoupper($phone));
+
+    expect(array_column(deviceTokenRows(), 'token'))->toBe(['fcm-pema-2']);
+});
+
 it('checks the push token body', function (array $body): void {
     [$a] = twoSchools();
     inSchool($a, fn () => Guardian::factory()->withChild()->create(['email' => 'pema@example.com']));

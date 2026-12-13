@@ -61,6 +61,8 @@ final class AuthController
             (string) $request->ip(),
         ) ?? throw new Problem(422, ProblemCodes::AUTH_INVALID_CODE);
 
+        $this->pushTokens->signedIn($signedIn->user, $request->string('device_id')->lower()->value());
+
         return new JsonResponse([
             'token' => $signedIn->token,
             'user' => ['id' => $signedIn->user->id, 'display_name' => $signedIn->user->display_name],

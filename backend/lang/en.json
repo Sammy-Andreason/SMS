@@ -241,7 +241,7 @@
     "permission.school.calendar.view": "View the school calendar",
     "school.calendar.weekdays_title": "School weekdays",
     "school.calendar.weekdays": "Days the school teaches",
-    "school.calendar.weekdays_hint": "The same days count for students and staff.",
+    "school.calendar.weekdays_hint": "The same days count for students and staff, and for every date, past ones included: change them only between academic years.",
     "school.calendar.weekdays_save": "Save weekdays",
     "school.calendar.weekdays_saved": "School weekdays saved.",
     "school.calendar.weekdays_required": "Tick at least one day.",

@@ -114,7 +114,7 @@ All tables are tenant tables unless marked global. "Fact" tables use the house m
 | Table (task) | Class | Columns (beyond `tenant()`) | Constraints |
 |---|---|---|---|
 | `school_closures` (A2) | Config | `name` text; `kind` enum `ClosureKind` (`holiday`, `break`); `first_day`, `last_day` date | CHECK `last_day >= first_day`; index (school_id, first_day) |
-| `idempotency_keys` (A5) | Draft | `user_id` uuid → users; `key` text (max 100); `route` text; `request_hash` text; `response_status` int; `response_body` jsonb; `expires_at` timestamptz | unique (school_id, user_id, key) |
+| `idempotency_keys` (A5) | Draft | `user_id` uuid → users; `key` text (max 100); `request_hash` text (sha256 of method, route name, path and canonical body: no separate `route` column, S70); `response_status` int; `response_body` text; `response_content_type` text (S71); `expires_at` timestamptz | unique (school_id, user_id, key) |
 | `device_tokens` (A7, global) | in `GlobalTables::ALL` | `user_id` → users; `device_id` uuid (the Sanctum token's name); `token` text; `platform` enum (`android`, `ios`); `app_version` text; `last_seen_at` timestamptz | unique (user_id, device_id); unique (token) |
 | `notifications` (A7) | Draft | `type` text; `recipient_kind` enum (`guardian`, `staff`, `student`); `recipient_id` uuid (no FK, a log table); `title`, `body` text; `target_kind` text; `target_id` uuid null; `student_id` uuid null (the child it is about); `read_at` timestamptz null | index (school_id, recipient_kind, recipient_id, id desc) |
 | `sync_counters` (B1) | Draft | `stream` text; `value` bigint | unique (school_id, stream) |
@@ -462,7 +462,7 @@ it('pages children with next_cursor');
 
 **Interfaces:**
 - Produces (parts 2 and 3 use exactly these):
-  - `App\Platform\Identity\BoundUsers` (S49; the one reader of `school_logins` for notices, inside `Platform\Identity` as `ArchitectureRules::identityAccess` requires; current school): `of(SubjectKind $kind, string $recordId): list<string>` (user ids bound to that record here) and `has(SubjectKind $kind, string $recordId): bool`. Module code may call it (it is not one of `IDENTITY_CLASSES`).
+  - `App\Platform\Identity\BoundUsers` (S49; the one reader of `school_logins` for notices, inside `Platform\Identity` as `ArchitectureRules::identityAccess` requires; current school): `of(SubjectKind $kind, string $recordId): list<string>` (user ids bound to that record here) and `has(SubjectKind $kind, string $recordId): bool`. Module code may call it (it is not one of `IDENTITY_CLASSES`). Bound, not necessarily allowed (Phase A M3, S171): it reads `school_logins` as stored, not the live bindings, so parts 2 and 3 pick recipients through `Audiences` only and never use it to decide who may read a record.
   - `final readonly class AppNotice { __construct(string $title, string $body, string $targetKind, ?string $targetId = null, ?string $studentId = null, ?string $emailSubject = null) }`: title and body are the inbox's (may name the child; never pushed); `targetKind` a stable key the app routes on (`attendance.day`, `attendance.child_leave`, `discipline.note`); `emailSubject` required when the type names `email` (one line, fixed text, S14).
   - `Notifier::notify(string $type, Recipient $to, AppNotice $notice): void`, in the current school, inside the caller's transaction:
     1. `inbox` (when the type names it): one `notifications` row for `($to->kind, $to->id)`.
@@ -958,7 +958,7 @@ Every name below exists when part 1 is done; parts 2 and 3 use them and change n
 | Permissions | declared in the module manifest with a `permission.<key>` label; default grants in `roleGrants`; a permission every staff role holds goes in `EVERY_STAFF_ROLE` (stored and custom roles) and is also granted to each built-in staff role (`roleGrants` or `PLATFORM_GRANTS`), since the registry answers built-in roles from those; `platform.inbox.view` is every staff role's; a module's Roles-screen group label `settings.roles.group.<key>` | A3 |
 | Problems | a constant in `App\Platform\Http\ProblemCodes` (and `ALL`), its `detail` under the same key in `lang/en.json`; `throw new Problem($status, ProblemCodes::X)` | existing, A3 |
 | Creates | `CreatesWithClientId::createWithClientId(...)` | existing |
-| Idempotent actions | route middleware `idempotent` (header `Idempotency-Key`; 400 `request.idempotency_key_missing`, 409 `request.idempotency_key_reused`; replay sets `Idempotent-Replay: true`) | A5 |
+| Idempotent actions | route middleware `idempotent` (header `Idempotency-Key`; 400 `request.idempotency_key_missing`, 409 `request.idempotency_key_reused`; replay sets `Idempotent-Replay: true`; an action behind it catches a query error only around its own `DB::transaction`, Phase A M5) | A5 |
 | Lists | `CursorPage::respond($query, $request, Resource::class, newestFirst: bool)` | A5 |
 | OpenAPI | Scramble; `#[Group]` per controller, summary line, `$request->validate`, typed resources, `@response` for cursor envelopes, `@throws Problem <status> <code>`; run `php artisan api:openapi` and commit `docs/api/openapi-v1.json`; `OpenApiSpecTest` fails on drift | A5 |
 | Change cursor | `App\Platform\Sync\SyncCounter::next(string $stream): int` inside a transaction | B1 |

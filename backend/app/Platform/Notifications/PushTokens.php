@@ -56,6 +56,17 @@ final class PushTokens
         });
     }
 
+    /**
+     * Drops every other user's push token on the install $deviceId: $user has just signed in on it (Phase A M4). A
+     * shared phone whose earlier user never signed out stops getting that user's pushes at once, even if $user never
+     * registers a push token of their own.
+     */
+    public function signedIn(User $user, string $deviceId): void
+    {
+        // Only from AuthController::verifyCode, whose rules require device_id to be a uuid (the column's type).
+        DeviceToken::query()->where('device_id', $deviceId)->where('user_id', '!=', $user->id)->delete();
+    }
+
     /** Drops the push token of $user's device $deviceId (the device signed out). */
     public function forget(User $user, string $deviceId): void
     {
