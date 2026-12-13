@@ -49,6 +49,7 @@ use App\Modules\People\Livewire\Students\Promote as PromoteForm;
 use App\Modules\People\Livewire\Students\Readmit as ReadmitForm;
 use App\Modules\School\Livewire\AcademicYears\Form as YearForm;
 use App\Modules\School\Livewire\AcademicYears\Index as YearIndex;
+use App\Modules\School\Livewire\Calendar\Index as SchoolCalendarIndex;
 use App\Modules\School\Livewire\Classes\Form as ClassForm;
 use App\Modules\School\Livewire\Classes\Index as ClassIndex;
 use App\Modules\School\Livewire\Sections\Form as SectionForm;
@@ -348,6 +349,8 @@ it('refuses mount and save on every form screen without its permission', functio
         PromoteForm::class => 'people.enrolment.promote',
         ReadmitForm::class => 'people.student.readmit',
         YearForm::class => 'school.year.manage',
+        // The school calendar (A2): its weekdays, the closure form and a closure's delete.
+        SchoolCalendarIndex::class => 'school.calendar.manage',
         ClassForm::class => 'school.class.manage',
         SectionForm::class => 'school.class.manage',
         ClassSubjects::class => 'school.subject.manage',

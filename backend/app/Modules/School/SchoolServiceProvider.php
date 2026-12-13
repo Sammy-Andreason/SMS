@@ -6,11 +6,14 @@ namespace App\Modules\School;
 
 use App\Modules\School\Actions\ClosedYearSections;
 use App\Modules\School\Actions\CopySectionsForward;
+use App\Modules\School\Calendar\SchoolDayCalendar;
 use App\Modules\School\Contracts\ClosedYearGate;
+use App\Modules\School\Contracts\SchoolCalendar;
 use App\Modules\School\Contracts\SectionsForward;
 use App\Modules\School\Models\AcademicYear;
 use App\Modules\School\Models\ClassSubject;
 use App\Modules\School\Models\SchoolClass;
+use App\Modules\School\Models\SchoolClosure;
 use App\Modules\School\Models\Section;
 use App\Modules\School\Models\Subject;
 use Illuminate\Database\Eloquent\Relations\Relation;
@@ -26,6 +29,9 @@ class SchoolServiceProvider extends ServiceProvider
         $this->app->bind(SectionsForward::class, CopySectionsForward::class);
         // People's section change asks O18 (a closed year's sections) through this contract.
         $this->app->bind(ClosedYearGate::class, ClosedYearSections::class);
+        // Every module's school days (Attendance, Leave). A bind, not a singleton: each resolve reads the current
+        // school's weekdays, closures and years afresh.
+        $this->app->bind(SchoolCalendar::class, SchoolDayCalendar::class);
     }
 
     public function boot(): void
@@ -44,6 +50,7 @@ class SchoolServiceProvider extends ServiceProvider
             'school.section' => Section::class,
             'school.subject' => Subject::class,
             'school.class_subject' => ClassSubject::class,
+            'school.closure' => SchoolClosure::class,
         ]);
     }
 }

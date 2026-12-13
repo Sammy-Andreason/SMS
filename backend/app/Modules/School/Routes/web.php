@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Modules\School\Livewire\AcademicYears;
+use App\Modules\School\Livewire\Calendar;
 use App\Modules\School\Livewire\Classes;
 use App\Modules\School\Livewire\Sections;
 use App\Modules\School\Livewire\Subjects;
@@ -28,4 +29,7 @@ Route::prefix('setup')->name('school.setup.')->group(function (): void {
     Route::livewire('/subjects', Subjects\Index::class)->middleware('can:school.structure.view')->name('subjects');
     Route::livewire('/subjects/create', Subjects\Form::class)->middleware('can:school.subject.manage')->name('subjects.create');
     Route::livewire('/subjects/{subject}/edit', Subjects\Form::class)->middleware('can:school.subject.manage')->name('subjects.edit');
+
+    // The calendar's weekdays and closures: set on the web by their managers only (the apps read the API).
+    Route::livewire('/calendar', Calendar\Index::class)->middleware('can:school.calendar.manage')->name('calendar');
 });

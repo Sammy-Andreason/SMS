@@ -35,6 +35,8 @@ final class MutationScope
         'App\Modules\Banking\Calculation',
         'App\Modules\Banking\Posting',
         'App\Modules\Website\Text',
+        // The school calendar's school-day rule (Stage 2 part 1, A2): attendance and leave count days by it.
+        'App\Modules\School\Calendar',
     ];
 
     /**
