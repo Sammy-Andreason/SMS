@@ -4,7 +4,7 @@
 
 **Goal:** The server side of part 3 of Stage 2: the parent fees API (owed, overdue, paid, dues, payments, receipts by signed link), payment proof claims from the app, the accounts verification queue on the web that confirms a claim through `RecordPayment` exactly as a web payment, fee reminders by inbox, push and email for the pilot, and the principal's app API (today, roll-call reminders, approvals, staff leave decisions).
 
-**Architecture:** Fees gains a claims table, two Actions around the existing `RecordPayment` (confirm, reject), a read query for one child's fees, its first API route file and one web screen. Platform gains a signed file link the app can open without a session. A new core module, `Overview`, holds the principal's API: it reads Attendance directly (a core module) and reaches Part 2's staff attendance and leave only through contracts Part 2 creates. Every task that needs Part 2 comes last (G2, G3), so everything else is built before Part 2 lands.
+**Architecture:** Fees gains a claims table, two Actions around the existing `RecordPayment` (confirm, reject), a read query for one child's fees, its first API route file and one web screen. Platform gains a signed file link the app can open without a session. A new module, `Overview`, always on (`tier 'feature'` with no `switch`; the core tier stays School and People, owner 2026-12-13, Part 1 S46), holds the principal's API: it reaches Attendance only through Part 1's `Attendance\Contracts\` and Part 2's staff attendance and leave only through `Leave\Contracts\`, each wrapped by an Overview Query or Action, so its controllers use Overview's own classes only (P37, P38). Every task that needs Part 2 comes last (G2, G3), so everything else is built before Part 2 lands.
 
 **Tech Stack:** Laravel 13, Livewire 4 with the in-house UI kit, Postgres 17 with RLS, Sanctum, Pest, PHPStan max, Scramble (from Part 1). No new package.
 
@@ -17,13 +17,13 @@
 - **Words.** No em dashes in any text, translation, view, doc, test name or commit message. Say "facilitator", never the banned word (a guard rail fails on it; where a test must spell it, build it as `'teach'.'er'`). No real school name in tests or fixtures (made-up schools such as "Hillview", "Riverside").
 - **Tests first.** Pest, written and seen failing before the code. PHPStan at max with no baseline (an ignore needs a comment saying why). `vendor/bin/pint --test` clean.
 - **Tenancy.** Every new table not in `GlobalTables::ALL` is created with `$table->tenant()`; foreign keys to tenant tables with `$table->tenantForeign()` (ON DELETE RESTRICT); enum columns with `$table->enum_check()`. Every tenant model uses `BelongsToSchool`, carries `#[Classified(...)]` and has a factory; Master and Config models use `Auditable`. The guard rails in `tests/GuardRails` pass untouched; never loosen one (adding a row to a pinned list for a new permission, pair or setting is not loosening).
-- **Module boundaries.** `Platform\` imports nothing from `Modules\`. Fees is a feature (switchable) module: its API routes carry `module:fees` after `school`. `Overview` reads core modules (`School`, `People`, `Attendance`) directly and Part 2's module only through its `Contracts\`. Raw queries live in `Platform` or a `Queries` directory. Every queued class extends `SchoolJob` or `PlatformJob`.
+- **Module boundaries (owner, 2026-12-13; Part 1 S46, S47).** `Platform\` imports nothing from `Modules\`. The core tier stays exactly `['school', 'people']`; their `Models\` and root enums are the only classes of another module read directly, and only by a module that declares them. Every other cross-module use goes through the providing module's `Contracts\` (interfaces bound in its provider, plain DTOs or arrays) or `Events\`. Fees is a feature (switchable) module: its API routes carry `module:fees` after `school`. `Overview` is a feature module with no switch (always on, no `module:`): it uses `School\Contracts\SchoolCalendar`, `Attendance\Contracts\RollCallStatus` and `RollCallTakers` (Part 1) and, from G2, `Leave\Contracts\StaffToday` and `LeaveApprovals` (Part 2). **The pattern for G1 to G3:** a controller or resource under `Overview\Http` names only Overview's own classes, Platform, and School's and People's models and root enums (`ArchitectureRules::thinEntryPoints`; a contract is not exempt there); for each feed one Overview class outside `Http` (`Queries\TodayBoard`, `Queries\StaffTodayFeed`, `Queries\LeaveRequestFeed`, `Actions\RemindRollCall`, `Actions\DecideLeaveRequest`) calls the other module's contract and returns Overview's own plain arrays. Raw queries live in `Platform` or a `Queries` directory. Every queued class extends `SchoolJob` or `PlatformJob`.
 - **API conventions (Part 1, ARCH §7).** School routes are `/api/v1/schools/{school}/...` under `auth:sanctum` and `school`, each with `->can('<permission>')`; creates take a client `id` (`CreatesWithClientId`); state-changing non-create POSTs carry the `idempotent` middleware; lists use `CursorPage::respond(..., newestFirst: true)` where newest first; errors are `Problem` with a code in `ProblemCodes::ALL` and its `detail` in `lang/en.json`; Scramble annotations as Part 1 A5 says; every API task runs `php artisan api:openapi` and commits `docs/api/openapi-v1.json`.
 - **Money in the API** is a string of ngultrum with two decimals, `Money::formatPlain()` (`"14000.00"`), never a float or a chhetrum integer; amounts sent are read with `Money::parse` (P6).
 - **Push privacy.** A push carries only `type`, `school_id` and `record_id` (Part 1 A7 does it); no inbox title or email subject names an amount or a child where the spec forbids it on a locked screen: email subjects are fixed lines naming no child (Part 1 S14).
 - **A confirmed claim posts exactly as a web payment.** Confirming calls `RecordPayment::handle()` and nothing else that posts; no copy of its rules (receipt numbering, journal, duplicate check, allocation, advance, posting date) is written anywhere in this plan.
 - **Dev database.** Additive only: `cd backend && php artisan migrate --database=pgsql_owner`. Never `migrate:fresh`, `db:wipe` or a rollback against `sms`; never touch `sms_demo` or the :8001 server. Never run `boost:install` or `boost:update`.
-- **Worktree and test database.** Built in its own git worktree beside Part 2. Every shell that runs tests exports `TEST_DB_NAME=sms_test_fees` (Part 1 A1; created once with `TEST_DB_NAME=sms_test_fees bin/setup-db.sh`). Part 1's note gives `sms_test_b` to Part 2's builder.
+- **Worktree and test database.** Built in its own git worktree beside Part 2. Every shell that runs tests exports `TEST_DB_NAME=sms_test_fees` (Part 1 A1; created once with `TEST_DB_NAME=sms_test_fees bin/setup-db.sh`). Part 1's note gives `sms_test_b` to Part 2's builder. Both worktrees migrate the one dev database `sms`, which is safe (`migrate` runs only pending files; `SyncRolePermissions` only adds); each worktree's `migrate:status` then lists the other part's migrations as ran with no file. That is expected: never "repair" it (Part 1 S59, P44).
 - **Migrations** of this plan are dated `2027_01_20_0000NN` (P1), after Part 1's `2027_01_10_*` and clear of Part 2's range.
 - **Gates.** Every task ends with `cd backend && composer test -- --parallel && composer analyse && vendor/bin/pint --test`, plus `npm run build` when views or CSS changed. The serial run, the seed sweeps and mutation testing run at each phase end.
 - **Commits.** On the worktree's branch, merged to local `main` at the end (see "Shared files with Part 2"), never pushed. Stage files by explicit path, never `git add -A`, never `docs/PRD.md`. Each message ends with exactly this one trailer line and no `Co-Authored-By` line:
@@ -53,6 +53,9 @@
 | N7 | A route declaring `can:leave.request.decide` fails `RouteAuthorisationTest` ("declares only registered permissions") until Part 2 registers that permission. | The leave approval routes are G3, built only after Part 2 is merged (section "Needs from Part 2"). | None. |
 | N8 | The remind notice would naturally be an Attendance type, which makes Attendance's `module.php` a file both parts edit. | It is Overview's own type `overview.roll_call_reminder`; this plan edits no Attendance file (P34). | None. |
 | N9 | Root CLAUDE.md rule 3 gives a per-task review to work that posts money or changes amounts or allocations. | F5 (confirm: posts through `RecordPayment`) gets one, with F4's journal-number rule in its scope, since a journal accepted twice is a spec anti-goal (P32). | Time only. |
+| N10 | `ArchitectureRules::decisionsWithoutGuard` fails any class that writes `decided_by_user_id` without referencing `ApprovalGuard` (detector `SourceFile::decisionWrites`). A claim is checked by accounts, not approved by a maker-checker pair, and its Actions use their own rule (`fees.claim.verify`, not the sender). | The claim's columns are `checked_by_user_id` and `checked_at`, not `decided_*`; no new money control pair, `MoneyControlsTest` stays at 14 (P39). | Low. |
+| N11 | `ArchitectureRules::thinEntryPoints` lets an `Http` file name no class of another module but a declared core module's models and root enums, and `moduleImports` gives no access to another module's `Queries\`. Overview's controllers would otherwise name `RollCallStatus`, `StaffToday` or `LeaveRequestView`. | Overview's Queries and Actions wrap each contract and return Overview's own arrays; controllers and resources use only those (P38). Part 1 exports `Attendance\Contracts\RollCallStatus` and `RollCallTakers`, not its query classes. | None. |
+| N12 | `PermissionRegistry::NOT_OFFERED` keeps a parent's or student's permission off the staff Roles screen; `fees.child.view` and `fees.claim.create` are parent permissions. | F1 adds both to `NOT_OFFERED` (P40). | None. |
 
 ---
 
@@ -78,11 +81,12 @@ backend/
     Actions/SendFeeReminders.php, Support/ReminderRecipient.php, ReminderOutcome.php,
     Queries/StudentsInArrears.php, Livewire/{Reminders,RemindersLog}.php + views,
     migration 2027_01_20_000002                                                                    (F7)
-  app/Modules/Overview/                                                                            (F1 skeleton, G1 to G3)
+  app/Platform/Authorization/PermissionRegistry.php (NOT_OFFERED += fees.child.view, fees.claim.create)    (F1)
+  app/Modules/Overview/                       (tier feature, no switch; F1 skeleton, G1 to G3)
     module.php, OverviewServiceProvider.php, OverviewPermission.php, Routes/api_v1.php
     Models/RollCallReminder.php + factory, migration 2027_01_20_000003
-    Queries/TodayBoard.php, Actions/RemindRollCall.php
-    Http/Api/V1/{TodayController, ApprovalsController, LeaveRequestsController}.php + Resources/*
+    Queries/{TodayBoard.php, StaffTodayFeed.php, LeaveRequestFeed.php}, Actions/{RemindRollCall.php, DecideLeaveRequest.php}   (G1, G2, G3)
+    Http/Api/V1/{TodayController, ApprovalsController, LeaveRequestsController}.php + Resources/*   (Overview classes only)
   tests/Support/Money/Operations.php ("confirm a payment claim")                                   (F5)
   lang/en.json
 docs/api/openapi-v1.json (regenerated)
@@ -93,7 +97,7 @@ docs/ARCHITECTURE.md (§7, §8.1, §8.3), docs/HANDOFF.md, docs/ROADMAP.md      
 
 | Table (task) | Class | Columns (beyond `tenant()`) | Constraints |
 |---|---|---|---|
-| `fee_payment_claims` (F4) | Master, `Auditable` (`fees.claim.sent`, `.confirmed`, `.rejected`); `freezeRows()` once `status <> 'waiting'` | `id` = client uuid; `student_id` → students; `sent_by_guardian_id` → guardians; `amount` money positive; `method` enum (`mbob`, `mpay`; the `PaymentMethod` values, CHECK `method in ('mbob','mpay')`); `journal_number` text (as typed, trimmed, max 40); `journal_key` text (`BankRefKey::normalise`); `paid_on` date; `screenshot_file_id` → files; `note` text null (max 500); `status` enum `ClaimStatus` (`waiting`, `confirmed`, `rejected`); `sent_at` timestamptz; `decided_by_user_id` → users null; `decided_at` null; `fee_payment_id` → fee_payments null; `reject_reason` text null | partial unique `fee_payment_claims_waiting_journal_once` (school_id, journal_key) where status = 'waiting'; unique (school_id, fee_payment_id); CHECK `(status = 'confirmed') = (fee_payment_id is not null)`; CHECK `(status = 'rejected') = (reject_reason is not null)`; CHECK `(status = 'waiting') = (decided_at is null) and (decided_at is null) = (decided_by_user_id is null)`; index (school_id, status, sent_at); index (school_id, student_id, id desc) |
+| `fee_payment_claims` (F4) | Master, `Auditable` (`fees.claim.sent`, `.confirmed`, `.rejected`); `freezeRows()` once `status <> 'waiting'` | `id` = client uuid; `student_id` → students; `sent_by_guardian_id` → guardians; `amount` money positive; `method` enum (`mbob`, `mpay`; the `PaymentMethod` values, CHECK `method in ('mbob','mpay')`); `journal_number` text (as typed, trimmed, max 40); `journal_key` text (`BankRefKey::normalise`); `paid_on` date; `screenshot_file_id` → files; `note` text null (max 500); `status` enum `ClaimStatus` (`waiting`, `confirmed`, `rejected`); `sent_at` timestamptz; `checked_by_user_id` → users null; `checked_at` null (not `decided_*`: a check, not an approval, N10, P39); `fee_payment_id` → fee_payments null; `reject_reason` text null | partial unique `fee_payment_claims_waiting_journal_once` (school_id, journal_key) where status = 'waiting'; unique (school_id, fee_payment_id); CHECK `(status = 'confirmed') = (fee_payment_id is not null)`; CHECK `(status = 'rejected') = (reject_reason is not null)`; CHECK `(status = 'waiting') = (checked_at is null) and (checked_at is null) = (checked_by_user_id is null)`; index (school_id, status, sent_at); index (school_id, student_id, id desc) |
 | `fee_reminders` (F7, changed) | as before | outcome gains `notified`, `skipped_no_parent` | `guardian_as_outcome` becomes `(guardian_id is null) = (outcome in ('skipped_no_phone', 'skipped_no_parent'))`; `delivery_as_outcome` unchanged (`notified` has none) |
 | `roll_call_reminders` (G1) | Fact, `insertOnly()` | `reminder_date` date; `section_id` → sections; `taker_staff_id` → staff; `reminded_by_user_id` → users; `reminded_at` timestamptz | unique (school_id, reminder_date, section_id) |
 
@@ -126,7 +130,7 @@ Web: `fees.claims` (`/s/{school}/fees/claims`, `can:fees.claim.verify`, `module:
 
 **Files:**
 - Create: `app/Modules/Fees/Routes/api_v1.php` (empty group: `Route::middleware(['auth:sanctum', 'school', 'module:fees'])->prefix('schools/{school}')`), `app/Modules/Overview/{module.php, OverviewServiceProvider.php, OverviewPermission.php, Routes/api_v1.php}`.
-- Modify: `app/Modules/Fees/module.php`, `app/Modules/Fees/FeesPermission.php`, `app/Platform/Http/ProblemCodes.php`, `lang/en.json`, `tests/Platform/Authorization/PermissionRegistryTest.php` (pinned map), the module list test if it pins module keys.
+- Modify: `app/Modules/Fees/module.php`, `app/Modules/Fees/FeesPermission.php`, `app/Platform/Authorization/PermissionRegistry.php` (`NOT_OFFERED` += `fees.child.view`, `fees.claim.create`, P40), `app/Platform/Http/ProblemCodes.php`, `lang/en.json`, `tests/Platform/Authorization/PermissionRegistryTest.php` (pinned map). No test pins module keys; `tests/GuardRails/ArchitectureTest.php`'s core-tier pin stays `['people', 'school']` untouched, since Overview is `tier 'feature'` (P37).
 - Test: `tests/Modules/Fees/FeesAppRegistrationTest.php`, `tests/Modules/Overview/OverviewModuleTest.php`.
 
 **Interfaces:**
@@ -144,9 +148,9 @@ Web: `fees.claims` (`/s/{school}/fees/claims`, `can:fees.claim.verify`, `module:
   - No new money control pair: the parent's permission is no staff "maker" on the Roles screen; `fees.claim.own` in F5 keeps a person from deciding their own claim (P19). `MoneyControlsTest`'s pinned count stays 14.
   - Fees settings: `fees.claims.mbob_account` and `fees.claims.mpay_account` (`string`, `nullable`, default null, rules `['nullable', 'uuid']`, permission `fees.setup.manage`, the accountant's, who also holds the queue screen where they are set, P21); `fees.reminders.channel` (`string`, default `app`, rules `in:app,sms`, permission `$reminders`).
   - Notification types (channels in order): Fees `fees.claim_confirmed` (inbox, push, email), `fees.claim_rejected` (inbox, push, email), `fees.overdue_reminder_app` (inbox, push, email); `fees.overdue_reminder` stays `sms`. Overview `overview.roll_call_reminder` (inbox, push).
-  - Overview manifest: `key 'overview'`, `tier 'core'`, `dependsOn ['school', 'people', 'attendance']` (G2 adds Part 2's module key), permissions above with labels, no nav.
+  - Overview manifest: `key 'overview'`, `tier 'feature'` with no `switch` key (always on, no `module:` on its routes, P37), `dependsOn ['school', 'people', 'attendance']` (G2 adds `'leave'`, P42), permissions above with labels, no nav.
   - Problem codes (constants in `ProblemCodes` and `ALL`, detail in `lang/en.json`): `fees.duplicate_journal_number` (409; extra `first_used_on`), `fees.receipt_shared` (409), `fees.receipt_voided` (409), `fees.receipt_not_ready` (503), `overview.not_a_school_day` (409), `overview.nothing_to_remind` (409).
-  - `lang/en.json`: every permission label, problem detail and setting label; the notices (from `core/store.dart`): `fees.notice.claim_confirmed.title` "Payment confirmed", `.body` "{amount} for {name} is confirmed. Receipt {receipt}.", `.subject` "Payment confirmed"; `fees.notice.claim_rejected.title` "Payment proof not matched", `.body` "Accounts could not match {amount} (journal {journal}) for {name}: {reason} Check the journal number and send it again, or call accounts.", `.subject` "Payment proof not matched"; `fees.notice.overdue.title` "Fees overdue for {first_name}", `.body` "Fees of {amount} for {first_name} are overdue since {date}. Pay in mBoB or MPay, then send the proof in the app.", `.subject` "Fees overdue"; `overview.notice.roll_call.title` "Roll call not taken yet", `.body` "{sections} has no roll call for {date}. Please take it now. Reminder from {name}."
+  - `lang/en.json`: every permission label, problem detail and setting label; the Roles-screen group label `settings.roles.group.overview` "Principal's overview" (`RolesScreenTest` requires one for every module that declares a permission, P41); the notices (from `core/store.dart`): `fees.notice.claim_confirmed.title` "Payment confirmed", `.body` "{amount} for {name} is confirmed. Receipt {receipt}.", `.subject` "Payment confirmed"; `fees.notice.claim_rejected.title` "Payment proof not matched", `.body` "Accounts could not match {amount} (journal {journal}) for {name}: {reason} Check the journal number and send it again, or call accounts.", `.subject` "Payment proof not matched"; `fees.notice.overdue.title` "Fees overdue for {first_name}", `.body` "Fees of {amount} for {first_name} are overdue since {date}. Pay in mBoB or MPay, then send the proof in the app.", `.subject` "Fees overdue"; `overview.notice.roll_call.title` "Roll call not taken yet", `.body` "{sections} has no roll call for {date}. Please take it now. Reminder from {name}."
 
 - [ ] **Step 1: Write the failing tests.**
 
@@ -154,8 +158,9 @@ Web: `fees.claims` (`/s/{school}/fees/claims`, `can:fees.claim.verify`, `module:
 it('declares part 3\'s permissions with their default grants');            // the table, via PermissionRegistry::allows
 it('registers the four new notification types with their channels and keeps fees.overdue_reminder on sms');
 it('declares the claim account settings and the reminder channel with app as the default');
-it('registers the overview module as core, depending on attendance');
-it('labels every new permission, problem code, setting and notice in lang/en.json');
+it('registers the overview module as a feature module with no switch, depending on attendance');   // isSwitchable() false; core tier still people, school
+it('labels every new permission, problem code, setting and notice in lang/en.json, and the overview Roles-screen group');
+it('never offers fees.child.view or fees.claim.create on a staff role');    // NOT_OFFERED; RoleRules hides them
 ```
 
 - [ ] **Step 2: Run** `cd backend && composer test -- tests/Modules/Fees/FeesAppRegistrationTest.php tests/Modules/Overview/OverviewModuleTest.php`. Expected: FAIL.
@@ -314,11 +319,11 @@ it('refuses fees.claim.create to a student and to staff');
   - `ConfirmPaymentClaim::handle(FeePaymentClaim $claim, string $depositAccountId, bool $postOnToday = false): FeePayment` (P17, P18, P19):
     1. `AccessContext::require(FeesPermission::CLAIM_VERIFY)`; the caller's bound guardian ids must not include `sent_by_guardian_id` (`form|fees.claim.own`: a claim you sent is decided by someone else).
     2. `Transactions::run` (a savepoint inside any caller's): the claim row `lockForUpdate()` first (lock order step 0, before `RecordPayment`'s); not `waiting` → `FieldError('form', 'fees.claim.not_waiting')` (confirming is on the web only; the queue screen shows it).
-    3. `RecordPayment::handle(new RecordPaymentInput(id: Str::uuid7(), receivedOn: $claim->paid_on, method: $claim->method, depositAccountId: $depositAccountId, bankRef: $claim->journal_number, payerName: null, note: null, lines: [new PaymentLineInput($claim->student_id, $claim->amount)], postOnToday: $postOnToday))`: one line, no manual split, so the oldest dues are settled first and the rest held as advance; every refusal of `RecordPayment` (closed month, duplicate per account, switch-over, fees not started, account kind) passes up unchanged and the claim stays waiting.
-    4. The claim: `status` confirmed, `fee_payment_id`, `decided_by_user_id`, `decided_at`; audited `fees.claim.confirmed`.
+    3. `RecordPayment::handle(new RecordPaymentInput(id: (string) Str::uuid7(), receivedOn: $claim->paid_on, method: $claim->method, depositAccountId: $depositAccountId, bankRef: $claim->journal_number, payerName: null, note: null, lines: [new PaymentLineInput($claim->student_id, $claim->amount)], postOnToday: $postOnToday))`: one line, no manual split, so the oldest dues are settled first and the rest held as advance; every refusal of `RecordPayment` (closed month, duplicate per account, switch-over, fees not started, account kind) passes up unchanged and the claim stays waiting. `RecordPaymentInput::$id` is a `string` under `strict_types`, hence the cast. A fresh id per attempt means `FormId` gives a retried confirm no replay protection: only the claim's row lock and its `waiting` check stop a second payment (P18).
+    4. The claim: `status` confirmed, `fee_payment_id`, `checked_by_user_id`, `checked_at`; audited `fees.claim.confirmed`. No class of this plan writes `decided_by_user_id` (N10).
     5. Each guardian of `familyOf($claim->student_id)` (kind `guardian` only, P22): `notify('fees.claim_confirmed', $to, new AppNotice(title, body, 'fees.claim', $claim->id, $claim->student_id, subject))`.
     After commit the caller stores the receipt (`RenderReceipt::handle`), as the web form does.
-  - `RejectPaymentClaim::handle(FeePaymentClaim $claim, string $reason): void`: `fees.claim.verify`; not one's own (`fees.claim.own`); reason required, 3 to 500 characters (`reason|fees.claim.reason_required`, P36); the claim locked, waiting only; `status` rejected, `reject_reason`, decided columns; audited `fees.claim.rejected`; the guardians told (`fees.claim_rejected`). The journal number is free again (the waiting index no longer holds it).
+  - `RejectPaymentClaim::handle(FeePaymentClaim $claim, string $reason): void`: `fees.claim.verify`; not one's own (`fees.claim.own`); reason required, 3 to 500 characters (`reason|fees.claim.reason_required`, P36); the claim locked, waiting only; `status` rejected, `reject_reason`, `checked_by_user_id`, `checked_at`; audited `fees.claim.rejected`; the guardians told (`fees.claim_rejected`). The journal number is free again (the waiting index no longer holds it).
   - Money property: `new Operation('confirm a payment claim', ConfirmPaymentClaim::class, 2, self::claim(...))` in `Operations`, which makes a waiting claim by factory for a student of the run and confirms it into the run's bank account.
 
 - [ ] **Step 1: Write the failing tests.**
@@ -336,6 +341,7 @@ it('refuses a paid date in a closed month, then posts on today\'s date when aske
 it('passes up RecordPayment\'s refusal of a number already on a payment into the same account, leaving the claim waiting');
 it('confirms once when two clerks confirm at the same moment');                    // Review Focus 4, RaceConnection
 it('refuses a claim already confirmed or rejected with fees.claim.not_waiting');
+it('records who checked the claim and when in checked_by_user_id and checked_at');   // decisionsWithoutGuard stays green
 it('refuses a clerk who sent the claim as a parent');
 it('refuses a holder of fees.claim.verify without fees.payment.record');
 it('tells every current guardian, and not the student, in the inbox, by push and by email');
@@ -366,7 +372,7 @@ it('refuses an empty reason, a decided claim and the sender\'s own claim');
 - Consumes: F5's Actions, `ClaimAccounts`, `DepositAccounts::forMethod`, `DuplicateReference::lookup`, `Outstanding::openCharges`/`totals`, `FileStore::temporaryUrl($file, inline: true)`, `RenderReceipt::handle`, `ReceiptLinks::print`, `HandlesFieldErrors`, `OffersPostOnToday`, `RequiresPermission`.
 - Produces:
   - Route `fees.claims` (`/s/{school}/fees/claims`, `can:fees.claim.verify`, `module:fees`); nav entry in group `fees`, label "Payment proof", permission `fees.claim.verify`; `?tab=waiting|confirmed|rejected` (default waiting).
-  - `ClaimQueue::waiting(): Builder<FeePaymentClaim>` oldest sent first; `::decided(ClaimStatus $status): Builder` newest decided first. Both with student, section, sender and payment loaded.
+  - `ClaimQueue::waiting(): Builder<FeePaymentClaim>` oldest sent first; `::decided(ClaimStatus $status): Builder` newest `checked_at` first. Both with student, section, sender and payment loaded.
   - The screen (UI kit table and a row panel): per waiting claim the child (name, class and section, admission number), what the child owes now, amount, method, journal number, paid date, sender and sent time, note, the screenshot (a 5-minute inline link), and the duplicate finding of `DuplicateReference::lookup($account, $method, $journal)` for the account chosen (the refusal it would give, and the warnings). An account select (`DepositAccounts::forMethod($method)`, defaulting to `ClaimAccounts::defaultFor`), **Confirm** (shown only with `fees.payment.record`) and **Reject** (a required reason). Confirm calls `ConfirmPaymentClaim`; a refusal shows on its field; after a `RecordPayment::PERIOD_CLOSED` refusal "Post on today's date instead" is offered for that claim (`offerPostOnTodayAfter`), exactly as on the web form; a success stores the receipt and shows "Confirmed. Receipt {receipt}." with Print receipt. The confirmed and rejected tabs show the receipt link or the reason.
   - "Receiving accounts" panel (shown to holders of `fees.setup.manage`): mBoB and MPay accounts, saved by `SaveClaimAccounts::handle(?string $mbobAccountId, ?string $mpayAccountId): void`, which refuses an account `DepositAccounts::forMethod` does not offer (`mbob_account|fees.claim.account_invalid`) and saves both through `SaveSetting::many` (P21).
   - `ClaimsHomeCard` (permission `fees.claim.verify`): one item "Payment proof to check" with the waiting count, linking to `fees.claims`.
@@ -443,13 +449,14 @@ it('shows the channel choice and hides the SMS cap for app reminders');
 - Test: `tests/Modules/Overview/TodayTest.php`, `tests/Modules/Overview/RemindRollCallTest.php`, `tests/Modules/Overview/ApprovalsSummaryTest.php`.
 
 **Interfaces:**
-- Consumes: `SchoolCalendar::isSchoolDay`, `RollCallStatus::missingOn`, `RollCallTaker::forSection`, the `attendance_sessions` and `attendance_marks` tables (Part 1 B1), `Audiences::staff`, `Notifier::notify`, `ApprovalQueues::items`, `SchoolClock::today`.
+- Consumes (Part 1's names exactly, never Attendance's tables or `Queries\`): `App\Modules\School\Contracts\SchoolCalendar::isSchoolDay`, `App\Modules\Attendance\Contracts\RollCallStatus` (`missingOn`, `forDay`, `studentCounts`) and its DTO `SectionRollCall`, `App\Modules\Attendance\Contracts\RollCallTakers::takerOf`, School's `Section` and People's `Staff` models (core) for labels and names, `Audiences::staff`, `Notifier::notify`, `ApprovalQueues::items`, `SchoolClock::today`.
 - Produces:
-  - `TodayBoard` (Queries; current school):
-    - `students(CarbonImmutable $date): array{present: int, absent: int, leave: int, sections_without_roll_call: int}`: today's morning marks of current-year sections by status (`left_early` is not a morning status, Part 1 S44).
-    - `rollCall(CarbonImmutable $date): list<array{section_id: string, label: string, taker_staff_id: ?string, taker_name: ?string, taken: bool, taken_at: ?CarbonImmutable, taken_by_name: ?string, reminded_at: ?CarbonImmutable}>`: every current section in class order.
+  - `Overview\Queries\TodayBoard` (current school; the only Overview class that names the Attendance and School contracts for today; returns plain arrays):
+    - `students(CarbonImmutable $date): array{present: int, absent: int, leave: int, sections_without_roll_call: int}`: `RollCallStatus::studentCounts($date)` plus `count(missingOn($date))` (`left_early` is not a morning status, Part 1 S44).
+    - `rollCall(CarbonImmutable $date): list<array{section_id: string, label: string, taker_staff_id: ?string, taker_name: ?string, taken: bool, taken_at: ?CarbonImmutable, taken_by_name: ?string, reminded_at: ?CarbonImmutable}>`: `RollCallStatus::forDay($date)` in its order, with the section label, the names of `takerStaffId` and `takenByStaffId`, and Overview's own `roll_call_reminders` row.
+    - `isSchoolDay(CarbonImmutable $date): bool` (through `SchoolCalendar`, so the controller names no contract).
   - `GET schools/{school}/overview/today` (`can:overview.today.view`): `{"date","school_day": bool,"students": {...},"roll_call": [...],"can_remind": bool,"staff": null,"approvals_waiting": int,"links": {"attendance_reports": url,"approvals": url}}`. `school_day` false: `roll_call` empty, `can_remind` false. `can_remind`: some missing section was not reminded today and has a taker who is not the caller. `staff` stays `null` until G2. `links` are the web addresses of `attendance.reports` and the approvals inbox (P28). No fee figures. The school-wide attendance reports in the app are Part 1's `attendance/reports/*` routes (the principal holds `attendance.reports.view_all`); this plan adds no report route, only these links.
-  - `RemindRollCall::handle(): array{sections: list<string>, takers: int}` (`overview.roll_call.remind`; P29): refuses `overview.not_a_school_day` on a closed day; takes the sections of `missingOn(today)` with no `roll_call_reminders` row today and a taker other than the caller; refuses `overview.nothing_to_remind` when none; inserts a row per section (on conflict do nothing, so two taps remind once); one notice per taker (`overview.roll_call_reminder`, `AppNotice(title, body naming their sections and the caller, 'attendance.roll_call', $firstSectionId)`).
+  - `RemindRollCall::handle(): array{sections: list<string>, takers: int}` (`overview.roll_call.remind`; P29): refuses `overview.not_a_school_day` on a closed day; takes the section ids of `RollCallStatus::missingOn(today)` with no `roll_call_reminders` row today and a taker (`RollCallTakers::takerOf($sectionId, today)`) other than the caller; refuses `overview.nothing_to_remind` when none; inserts a row per section (on conflict do nothing, so two taps remind once); one notice per taker (`overview.roll_call_reminder`, `AppNotice(title, body naming their sections and the caller, 'attendance.roll_call', $firstSectionId)`).
   - `POST schools/{school}/overview/roll-call/remind` (`can:overview.roll_call.remind`, `idempotent`) → `{"sections": [...], "takers": int}`.
   - `GET schools/{school}/overview/approvals` (`can:approvals.view`): `{"leave_requests": null, "queues": [{"key","label","count","web_url"}]}`, built from `ApprovalQueues::for($access)` with `key()`, `label()`, `count($access, $queue)` (a null count left out) and `route($queue->url(), $school)` (`items()` carries no key, and G3 filters by key) (G3 fills `leave_requests` and drops Part 2's own leave queue from `queues`, P30).
 
@@ -462,6 +469,7 @@ it('lists every section with its taker, who took it and when, or not taken');
 it('answers school_day false on a holiday with nothing to remind');
 it('links the web attendance reports and approvals');
 it('refuses a facilitator and answers only this school');
+it('reads attendance only through Part 1\'s contracts');                   // ArchitectureTest green: no Attendance Queries or Models named in Overview; no contract named under Overview\Http
 // RemindRollCallTest
 it('reminds each taker once for their missing sections, never the caller');
 it('reminds a section once a day and opens again when another section goes missing');
@@ -486,12 +494,15 @@ it('lists nothing a user may not decide');
 **Starts after:** Part 2 merged to `main` and this branch rebased on it (see "Needs from Part 2").
 
 **Files:**
-- Modify: `app/Modules/Overview/module.php` (`dependsOn` gains Part 2's module key only when that module is core; if it is switchable, Overview stays independent and `staff` is null while it is off), `Http/Api/V1/TodayController.php`, `Http/Api/V1/Resources/TodayResource.php`, `docs/api/openapi-v1.json`.
+- Create: `app/Modules/Overview/Queries/StaffTodayFeed.php`.
+- Modify: `app/Modules/Overview/module.php` (`dependsOn` += `'leave'`: Leave is an always-on feature module, Part 2 T48, so the dependency is unconditional, P42), `OverviewServiceProvider.php` only if the feed needs a binding (it does not by default), `Http/Api/V1/TodayController.php`, `Http/Api/V1/Resources/TodayResource.php`, `docs/api/openapi-v1.json`.
 - Test: `tests/Modules/Overview/StaffTodayTest.php`.
 
 **Interfaces:**
-- Consumes: `StaffToday::on()` (Needs from Part 2, item 1).
-- Produces: `staff` in the today answer: `{"present": [{"staff_id","name","position","checked_in_at","marked_by_office"}], "on_leave": [{"staff_id","name","position","leave_type","until"}], "not_marked": [{"staff_id","name","position"}]}`; null when Part 2's module is switched off (if it is switchable).
+- Consumes: `App\Modules\Leave\Contracts\StaffToday::on()`, `StaffTodayView`, `StaffTodayRow` (Needs from Part 2, item 1), only inside `StaffTodayFeed`.
+- Produces:
+  - `Overview\Queries\StaffTodayFeed::on(CarbonImmutable $date): array{present: list<array{staff_id: string, name: string, position: ?string, checked_in_at: ?CarbonImmutable, marked_by_office: bool}>, on_leave: list<array{staff_id: string, name: string, position: ?string, leave_type: ?string, until: ?CarbonImmutable}>, not_marked: list<array{staff_id: string, name: string, position: ?string}>, absent: list<array{staff_id: string, name: string, position: ?string, marked_by_office: bool}>}`: maps the view's four lists to Overview's arrays. `TodayController` uses it and names no Leave class.
+  - `staff` in the today answer: `{"present": [...], "on_leave": [...], "not_marked": [...], "absent": [...]}` with the fields above (`absent` is Part 2's added list, T45, shown because the office can mark it).
 
 - [ ] **Step 1: Write the failing tests.**
 
@@ -499,6 +510,7 @@ it('lists nothing a user may not decide');
 it('lists staff present with check-in time, on leave with type and last day, and not marked');
 it('shows an office mark as such');
 it('counts a staff member on approved leave today as on leave, not as not marked');
+it('lists a staff member the office marked absent under absent');
 ```
 
 - [ ] **Step 2: Run** `cd backend && composer test -- tests/Modules/Overview/StaffTodayTest.php`. Expected: FAIL. **Step 3: Implement**, regenerate the OpenAPI file. **Step 4: Light gates**, then commit `feat(overview): staff present, on leave and not marked in the principal's today`.
@@ -512,17 +524,19 @@ it('counts a staff member on approved leave today as on leave, not as not marked
 **Starts after:** as G2.
 
 **Files:**
-- Create: `app/Modules/Overview/Http/Api/V1/LeaveRequestsController.php`, `Http/Api/V1/Resources/LeaveRequestResource.php`.
-- Modify: `app/Modules/Overview/Routes/api_v1.php`, `Http/Api/V1/ApprovalsController.php`, `docs/api/openapi-v1.json`, `lang/en.json`.
+- Create: `app/Modules/Overview/Queries/LeaveRequestFeed.php`, `app/Modules/Overview/Actions/DecideLeaveRequest.php`, `app/Modules/Overview/Http/Api/V1/LeaveRequestsController.php`, `Http/Api/V1/Resources/LeaveRequestResource.php`.
+- Modify: `app/Modules/Overview/Routes/api_v1.php`, `Http/Api/V1/ApprovalsController.php`, `Http/Api/V1/TodayController.php` (`approvals_waiting`), `docs/api/openapi-v1.json`, `lang/en.json`.
 - Test: `tests/Modules/Overview/LeaveApprovalsApiTest.php`.
 
 **Interfaces:**
-- Consumes: `LeaveApprovals` and `LeaveRequestView` (Needs from Part 2, item 2), `leave.request.decide`.
+- Consumes: `App\Modules\Leave\Contracts\LeaveApprovals` and `LeaveRequestView` (Needs from Part 2, item 2), only inside `LeaveRequestFeed` and `DecideLeaveRequest`; the permission `leave.request.decide`.
 - Produces:
+  - `Overview\Queries\LeaveRequestFeed`: `waiting(): list<array<string, mixed>>`, `decided(int $limit): list<array<string, mixed>>`, `find(string $requestId): ?array<string, mixed>`, `waitingCount(): int`, `queueKey(): ?string`. Each row is Overview's own array with the keys of `LeaveRequestResource` below, mapped from `LeaveRequestView` (typed in the class docblock as an array shape).
+  - `Overview\Actions\DecideLeaveRequest::handle(string $requestId, bool $approve, ?string $note): array<string, mixed>`: calls `LeaveApprovals::decide` (Part 2's Action does the permission check, refusals, ledger, today's mark and the notice) and returns the row as `LeaveRequestFeed` maps it. The controllers and `LeaveRequestResource` take these arrays and never name a Leave class.
   - `GET schools/{school}/overview/leave-requests?status=waiting|decided` (`can:leave.request.decide`): `{"data": [LeaveRequestResource], "meta": {"next_cursor": null}}`; waiting all, oldest first day first; decided the last 50, newest decision first (P31).
   - `GET .../leave-requests/{request}` → one `LeaveRequestResource`: `{"id","staff_id","staff_name","position","leave_type","first_day","last_day","half_day","days","reason","asked_at","status","decided_by","decided_at","decision_note","balance": {"entitled","used","waiting","left_if_approved"},"also_on_leave": [names]}`; 404 when `find()` is null.
-  - `POST .../{request}/approve` (`idempotent`, body `note` optional, max 500) and `POST .../{request}/reject` (`idempotent`, `note` required, 3 to 500, as the prototype's reject sheet) → the resource after `LeaveApprovals::decide()`; Part 2's refusals pass through with their own codes.
-  - `/overview/approvals`: `leave_requests` = `{"waiting": int}`; `queues` without the key `LeaveApprovals::queueKey()` when not null; `/overview/today`'s `approvals_waiting` adds the waiting leave count.
+  - `POST .../{request}/approve` (`idempotent`, body `note` optional, max 500) and `POST .../{request}/reject` (`idempotent`, `note` required, 3 to 500, as the prototype's reject sheet) → the resource after `DecideLeaveRequest::handle()`; Part 2's refusals pass through with their own codes.
+  - `/overview/approvals`: `leave_requests` = `{"waiting": LeaveRequestFeed::waitingCount()}`; `queues` without the key `LeaveRequestFeed::queueKey()` when not null; `/overview/today`'s `approvals_waiting` adds the waiting leave count.
 
 - [ ] **Step 1: Write the failing tests.**
 
@@ -533,6 +547,7 @@ it('replays an approve sent twice with the same Idempotency-Key');
 it('passes up Part 2\'s refusal of a request no longer waiting');
 it('refuses a user without leave.request.decide and never lists their own request');
 it('counts waiting leave in the approvals summary and today, and drops Part 2\'s own queue from the list');
+it('names no Leave class under Overview\\Http');                          // ArchitectureTest thinEntryPoints stays green (P38)
 ```
 
 - [ ] **Step 2: Run** `cd backend && composer test -- tests/Modules/Overview/LeaveApprovalsApiTest.php`. Expected: FAIL. **Step 3: Implement**, regenerate the OpenAPI file. **Step 4: Light gates**, then commit `feat(overview): the principal approves or rejects staff leave in the app`.
@@ -558,13 +573,13 @@ it('counts waiting leave in the approvals summary and today, and drops Part 2\'s
 
 ## Needs from Part 2
 
-Part 2 creates these files; Part 3 never creates them. G2 and G3 use them by these names. If Part 2 ships an equivalent under other names, G2 and G3 adapt to Part 2's names and record a ruling; they do not add a second contract.
+Part 2 creates these files; Part 3 never creates them. G2 and G3 use them by exactly these names, which are Part 2's (its N2 and T49, its "Interfaces for Part 3"); Leave is a feature module, so these `Contracts\` names are all Part 3 may import from it, and only from `StaffTodayFeed`, `LeaveRequestFeed` and `DecideLeaveRequest` (P38).
 
-1. **Staff today** for G2: `App\Modules\Leave\Contracts\StaffToday` (or the module holding staff attendance, under its `Contracts\`):
-   - `on(CarbonImmutable $date): StaffTodayView`, current school, not-archived staff, weekdays as `SchoolCalendar` says.
-   - `final readonly class StaffTodayView { /** @param list<StaffTodayRow> ... */ __construct(public array $present, public array $onLeave, public array $notMarked) }`.
-   - `final readonly class StaffTodayRow { __construct(public string $staffId, public string $name, public ?string $position, public ?CarbonImmutable $checkedInAt, public bool $markedByOffice, public ?string $leaveTypeName, public ?CarbonImmutable $leaveUntil) }`. Approved leave covering the date puts a person in `onLeave` whatever their mark (spec: approving leave that covers today sets today's mark to on leave unless already checked in; a person checked in is `present`).
-2. **Leave approvals** for G3: `App\Modules\Leave\Contracts\LeaveApprovals`:
+1. **Staff today** for G2: `App\Modules\Leave\Contracts\StaffToday` (interface, bound by Part 2 to `Leave\Support\StaffTodayFromDays`):
+   - `on(CarbonImmutable $date): StaffTodayView`, current school, not-archived staff who had joined by the date, school days as `SchoolCalendar` says.
+   - `final readonly class StaffTodayView { /** @param list<StaffTodayRow> $present @param list<StaffTodayRow> $onLeave @param list<StaffTodayRow> $notMarked @param list<StaffTodayRow> $absent */ __construct(public array $present, public array $onLeave, public array $notMarked, public array $absent = []) }` with `counts(): array{present: int, on_leave: int, absent: int, not_marked: int}` (Part 2 T45 adds the trailing `absent` list).
+   - `final readonly class StaffTodayRow { __construct(public string $staffId, public string $name, public ?string $position, public ?CarbonImmutable $checkedInAt, public bool $markedByOffice, public ?string $leaveTypeName, public ?CarbonImmutable $leaveUntil) }`. A person checked in (or marked present) is in `present`, even on a day of approved leave; otherwise approved leave covering the date (or an office leave mark) puts them in `onLeave`; otherwise an office absent mark puts them in `absent`; otherwise `notMarked` on a school day (Part 2 T32; spec: approving leave that covers today sets today's mark to on leave unless already checked in).
+2. **Leave approvals** for G3: `App\Modules\Leave\Contracts\LeaveApprovals` (interface, bound by Part 2 to `Leave\Support\LeaveApprovalsService`):
    - `waiting(): list<LeaveRequestView>`: requests the current user may decide (`leave.request.decide`), never their own, oldest first day first.
    - `decided(int $limit): list<LeaveRequestView>`: newest decision first.
    - `find(string $requestId): ?LeaveRequestView`: null when not in this school.
@@ -572,27 +587,34 @@ Part 2 creates these files; Part 3 never creates them. G2 and G3 use them by the
    - `queueKey(): ?string`: the key of the `ApprovalQueue` Part 2 registers for leave, or null.
    - `final readonly class LeaveRequestView { __construct(public string $id, public string $staffId, public string $staffName, public ?string $position, public string $leaveTypeName, public CarbonImmutable $firstDay, public CarbonImmutable $lastDay, public bool $halfDay, public string $days, public string $reason, public CarbonImmutable $askedAt, public string $status, public ?string $decidedByName, public ?CarbonImmutable $decidedAt, public ?string $decisionNote, public string $entitled, public string $used, public string $waiting, public string $leftIfApproved, public array $alsoOnLeave) }` (`days` and the balance figures as decimal strings such as `"1.5"`; `status` `waiting`, `approved`, `rejected` or `cancelled`; `alsoOnLeave` a `list<string>` of names).
    - The permission `leave.request.decide` registered in Part 2's manifest (N7).
-3. **Roll-call taker on leave**: Part 2's edit of `RollCallTaker::isAway` (Part 1's seam). G1 calls `RollCallTaker::forSection` and needs nothing more; after Part 2, a reminder goes to whoever stands in.
+3. **Roll-call taker on leave**: Part 2's edit of `RollCallTaker::isAway` (Part 1's seam). G1 calls Part 1's `Attendance\Contracts\RollCallTakers::takerOf`, backed by `RollCallTaker`, and needs nothing more; after Part 2, a reminder goes to whoever stands in.
 
 ## Shared files with Part 2
 
-Part 2 and Part 3 are built side by side in two worktrees. The files both may touch:
+Part 2 and Part 3 are built side by side in two worktrees. This table and Part 2's "Shared files with Part 3" list the same rows (every path either plan names under Create or Modify outside its own module, intersected on 2026-12-13); a row one part only touches is kept so the later builder knows it needs no merge. Paths are under `backend/` unless they start with `docs/`.
 
-| File | Part 3 touches it in | How it is merged |
-|---|---|---|
-| `lang/en.json` | every task | union of keys (Part 1 S40) |
-| `docs/api/openapi-v1.json` | F3, F4, G1 to G4 | regenerated with `php artisan api:openapi` after rebasing, never hand-merged (S40) |
-| `app/Platform/Http/ProblemCodes.php` | F1 | union of constants and of `ALL` |
-| `tests/Platform/Authorization/PermissionRegistryTest.php` | F1 | union of the pinned grants |
-| `tests/GuardRails/ScreenPermissionsTest.php` | F6 | union of rows |
-| `tests/Support/MutationScope.php` | F5, phase ends | union of namespaces |
-| `app/Platform/Ui/NavItem.php`, navigation | none (the claims entry joins the existing `fees` group) | none |
-| `routes/api.php` | F2 | both lines kept |
-| `bootstrap/app.php` | F2 | both aliases kept (one `alias()` call holds them all) |
-| `routes/console.php` | none planned (list it if a task adds a schedule) | both lines kept |
-| `app/Modules/Fees/module.php` | F1, F6 | Part 2 is not expected to touch it; if it did, union |
-| module manifests of `People`, `Attendance`, `School` | none (P34) | none |
-| `docs/ARCHITECTURE.md`, `docs/HANDOFF.md`, `docs/ROADMAP.md` | G4 | by hand, each part's paragraphs kept |
+| File | Part 2 changes (task) | Part 3 changes (task) | Merge rule |
+|---|---|---|---|
+| `lang/en.json` | new keys only (every task) | new keys only (every task) | union of keys (Part 1 S40); a key both add with different text is settled by reading both screens |
+| `docs/api/openapi-v1.json` | regenerated (L3, L4, D3) | regenerated (F3, F4, G1 to G4) | regenerated with `php artisan api:openapi` after rebasing, never hand-merged (S40) |
+| `app/Platform/Http/ProblemCodes.php` | constants and `ALL` (P1) | constants and `ALL` (F1) | union of constants and of `ALL` |
+| `app/Platform/Authorization/PermissionRegistry.php` | `EVERY_STAFF_ROLE` += two keys (P1); `PLATFORM_GRANTS['school_admin']` += `APPROVALS_VIEW` (L5) | `NOT_OFFERED` += `fees.child.view`, `fees.claim.create` (F1) | union of list items per constant |
+| `tests/Platform/Authorization/PermissionRegistryTest.php` | the pinned role map (P1, L5) | the pinned role map (F1) | union per role, sorted |
+| `tests/GuardRails/ScreenPermissionsTest.php` | pinned screens and forms (P2 to P4, L1, L2, L5, D1) | pinned rows (F6) | union of rows |
+| `tests/Support/MutationScope.php` | `App\Modules\Leave\Ledger`, `Support` (L1, L2) | the claim classes if not covered (F5), `App\Modules\Overview\Actions` (phase G end) | union of namespaces |
+| `tests/GuardRails/ArchitectureTest.php` | the one-ledger-writer test and canary (L2) | none | keep Part 2's blocks; the core-tier pin (`['people', 'school']`) is edited by neither part (P37) |
+| `tests/Support/ArchitectureRules.php` | `leaveLedgerWriters()` (L2) | none | keep Part 2's method |
+| `tests/Platform/Settings/RolesScreenTest.php` | none (`settings.roles.group.leave` is a `lang/en.json` key) | none (`settings.roles.group.overview`, P41) | none |
+| `routes/console.php` | two schedules (P5, L2) | none | keep Part 2's lines |
+| `routes/api.php` | none | the signed app file route (F2) | keep Part 3's line |
+| `bootstrap/app.php` | none | alias `school.signed` and its priority (F2) | keep Part 3's lines (one `alias()` call holds them all) |
+| `app/Modules/People/**` (manifest and profile files) | P1 to P5 | none | keep Part 2's |
+| `app/Modules/Attendance/module.php` | `dependsOn` += `'leave'` (D2) | none (P34) | keep Part 2's |
+| `app/Modules/Attendance/Queries/RollCallTaker.php`, `tests/Modules/Attendance/RollCallTakerTest.php` | `isAway`'s body, new rows (D2) | none (G1 uses the `RollCallTakers` contract) | keep Part 2's |
+| `app/Modules/Fees/**`, `tests/Support/Money/Operations.php` | none | F1 to F7 | keep Part 3's |
+| `app/Modules/Overview/module.php` | none | created (F1); `dependsOn` += `'leave'` (G2) | keep Part 3's; G2 is built only after Part 2 is on `main` |
+| `app/Platform/Ui/NavItem.php`, navigation | none (T38) | none (the claims entry joins the existing `fees` group) | none |
+| `docs/ARCHITECTURE.md`, `docs/HANDOFF.md`, `docs/ROADMAP.md` | D3 | G4 | by hand, each part's paragraphs kept |
 
 Merge ruling (Part 1 S40, P2): the part that lands second rebases on `main` and does the merge; it unions the key lists and constants, regenerates the OpenAPI file, re-runs `php artisan migrate --database=pgsql_owner` and the full gates, and only then merges to local `main`. The two parts' migrations never share a date prefix (`2027_01_20_*` here). If Part 3 lands first, G2 and G3 wait in this worktree, rebase on Part 2 when it lands, and are then built and merged on their own.
 
@@ -652,22 +674,30 @@ The working records are in `.superpowers/sdd/2026-12-12-stage-2-part-3/` (progre
 | P24 | The overdue reminder goes by inbox, push and email through a second type `fees.overdue_reminder_app`, chosen by the setting `fees.reminders.channel` (default `app`); SMS stays a school's choice, unchanged. | Low. |
 | P25 | An app reminder goes to the one guardian the SMS rule picks (primary, else by slot), no phone needed; a child with no current guardian is recorded `skipped_no_parent`; `notified` takes its step and counts for the minimum gap like `sent`. | Medium: the other parent is not reminded; widening to every guardian is a small change. |
 | P26 | The app reminder text is fixed in `lang/en.json`; the template setting stays the SMS text. | Low. |
-| P27 | The principal's API is a new core module `Overview`; it reads Attendance directly and Part 2's module only through contracts. | Low. |
+| P27 | The principal's API is a new module `Overview` (always on, P37); it reaches Attendance and Part 2's Leave only through their contracts (P38). | Low. |
 | P28 | Today shows students and roll calls (and staff from G2); no fee figures, although the prototype has them (the spec's list has none); it links the web attendance reports and approvals. | Low: a Fees contract adds them later. |
 | P29 | A section is reminded at most once a day (`roll_call_reminders`); one notice per taker listing their sections; never to the person reminding; the button opens again for a section newly missing (prototype). | Low. |
 | P30 | The approvals summary uses `approvals.view` and the existing approval queues with their web addresses; staff leave is listed natively from G3, and Part 2's own leave queue is left out of the list. | Low. |
 | P31 | The leave lists in the app are not paged (all waiting; the last 50 decided), since the contract returns plain values; the cursor envelope is kept with `next_cursor` null. | Low: a very large school pages later. |
 | P32 | F5 gets a per-task review, with F4's journal rule in its scope; F7 does not (no amounts or postings change); G3 does not (Part 2's decide Action is reviewed in Part 2). | Time only. |
-| P33 | Part 2 creates the `StaffToday` and `LeaveApprovals` contracts; if it names them otherwise, G2 and G3 adapt and record it. | Low. |
+| P33 | Part 2 creates the `StaffToday` and `LeaveApprovals` contracts under exactly the names in "Needs from Part 2", which are Part 2's own (its T49). | None. |
 | P34 | The roll-call reminder is Overview's own notification type, so this plan edits no Attendance file. | None. |
 | P35 | A claim is a Master row, audited, frozen once decided. | None. |
 | P36 | A rejection reason is required (3 to 500 characters) and shown to the parent; a leave rejection needs a note too, an approval does not (prototype). | Low. |
+| P37 | Owner's decision, 2026-12-13 (Part 1 S46): the core tier stays School and People. `Overview` is `tier 'feature'` with no `switch` (always on, no `module:` on its routes, never on the module switch screen). `ArchitectureTest`'s core-tier pin is not edited by this plan. | Low: making it switchable later is a manifest `switch` plus `module:` on its routes. |
+| P38 | Overview's controllers and resources name only Overview's own classes, Platform, and School's and People's models and root enums. One Overview class per feed wraps the other module's contract and returns Overview's own arrays: `Queries\TodayBoard` (School's `SchoolCalendar`, Attendance's `RollCallStatus` and `RollCallTakers`), `Actions\RemindRollCall`, `Queries\StaffTodayFeed` (Leave's `StaffToday`), `Queries\LeaveRequestFeed` and `Actions\DecideLeaveRequest` (Leave's `LeaveApprovals`). | Low: one mapping class per feed. |
+| P39 | A payment claim records `checked_by_user_id` and `checked_at`, not `decided_by_user_id` and `decided_at`: it is a verification by accounts, not a maker-checker approval, so it needs no `ApprovalGuard` (`decisionsWithoutGuard`), no `Approvable` queue and no new money control pair (`MoneyControlsTest` stays 14). The Fable check's other option (an `Approvable` claim with its own queue) was not taken. | Low: if the owner later wants claims in the approvals inbox, the claim becomes `Approvable` and the columns are renamed. |
+| P40 | `fees.child.view` and `fees.claim.create` join `PermissionRegistry::NOT_OFFERED`, so the staff Roles screen never offers them. | None. |
+| P41 | Overview's Roles-screen group label is `settings.roles.group.overview` "Principal's overview". | None. |
+| P42 | G2 adds `'leave'` to Overview's `dependsOn` unconditionally, since Leave is always on (Part 2 T48); `staff` in today is never null once G2 lands. | None. |
+| P43 | `ConfirmPaymentClaim` passes `(string) Str::uuid7()` as the payment id; a retried confirm is stopped by the claim's row lock and `waiting` check, not by `FormId` (P18). | None. |
+| P44 | Both worktrees migrate the one dev database; each worktree's `migrate:status` shows the other's migrations with no file, which is expected and never repaired (Part 1 S59). | None. |
 
 ### Rulings made during the build, for the owner
 
 | # | Ruling | Cost if wrong |
 |---|--------|---------------|
-| | (filled during the build, from P37) | |
+| | (filled during the build, from P45) | |
 
 ### Minors list (filled during the build)
 
