@@ -16,7 +16,7 @@ use LogicException;
  *
  * - Locked: the built-in school admin always keeps school.roles.manage and each module's `adminKeeps` (no lock-out).
  * - Admin only: school.roles.manage is offered on the built-in school admin alone.
- * - Every staff role: platform.files.download, never a tick.
+ * - Every staff role: platform.files.download, platform.inbox.view and school.calendar.view, never a tick.
  * - Not offered: the parent and student apps' permissions.
  * - Together: a set ticked as one, shown as its first permission, which speaks for the set (ruling R16).
  * - Derived: never a tick, held exactly when one of its sources is: approvals.view from every registered approval

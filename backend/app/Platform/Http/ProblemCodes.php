@@ -34,6 +34,45 @@ final class ProblemCodes
     /** The Idempotency-Key was already used by this user in this school for a different request. */
     public const string REQUEST_IDEMPOTENCY_KEY_REUSED = 'request.idempotency_key_reused';
 
+    /** A period attendance sent while the school has period attendance switched off. */
+    public const string ATTENDANCE_PERIOD_ATTENDANCE_OFF = 'attendance.period_attendance_off';
+
+    /** A held attendance event that was already accepted or rejected. */
+    public const string ATTENDANCE_HELD_EVENT_DECIDED = 'attendance.held_event_decided';
+
+    /** A child's leave asked from a day already gone. */
+    public const string CHILD_LEAVE_START_IN_PAST = 'child_leave.start_in_past';
+
+    /** A child's leave asked too far ahead. */
+    public const string CHILD_LEAVE_TOO_FAR_AHEAD = 'child_leave.too_far_ahead';
+
+    /** A child's leave whose dates hold no school day. */
+    public const string CHILD_LEAVE_NO_SCHOOL_DAY = 'child_leave.no_school_day';
+
+    /** A child's leave overlapping one already asked and not declined. */
+    public const string CHILD_LEAVE_OVERLAPS = 'child_leave.overlaps';
+
+    /** A child's leave for a reason that needs a note, sent without one. */
+    public const string CHILD_LEAVE_NOTE_REQUIRED = 'child_leave.note_required';
+
+    /** An answer to a child's leave that was already answered or taken back. */
+    public const string CHILD_LEAVE_NOT_WAITING = 'child_leave.not_waiting';
+
+    /** An answer to a child's leave from someone who is not its roll-call taker. */
+    public const string CHILD_LEAVE_NOT_YOURS_TO_ANSWER = 'child_leave.not_yours_to_answer';
+
+    /** A discipline note dated on a day it may not carry. */
+    public const string DISCIPLINE_DAY_NOT_ALLOWED = 'discipline.day_not_allowed';
+
+    /** A discipline note the family has already acknowledged. */
+    public const string DISCIPLINE_ALREADY_ACKNOWLEDGED = 'discipline.already_acknowledged';
+
+    /** A discipline note that was withdrawn. */
+    public const string DISCIPLINE_WITHDRAWN = 'discipline.withdrawn';
+
+    /** A discipline note the caller did not write. */
+    public const string DISCIPLINE_NOT_YOURS = 'discipline.not_yours';
+
     /** Any other 4xx the platform does not name more precisely. */
     public const string REQUEST_REJECTED = 'request.rejected';
 
@@ -52,6 +91,19 @@ final class ProblemCodes
         self::REQUEST_METHOD_NOT_ALLOWED,
         self::REQUEST_IDEMPOTENCY_KEY_MISSING,
         self::REQUEST_IDEMPOTENCY_KEY_REUSED,
+        self::ATTENDANCE_PERIOD_ATTENDANCE_OFF,
+        self::ATTENDANCE_HELD_EVENT_DECIDED,
+        self::CHILD_LEAVE_START_IN_PAST,
+        self::CHILD_LEAVE_TOO_FAR_AHEAD,
+        self::CHILD_LEAVE_NO_SCHOOL_DAY,
+        self::CHILD_LEAVE_OVERLAPS,
+        self::CHILD_LEAVE_NOTE_REQUIRED,
+        self::CHILD_LEAVE_NOT_WAITING,
+        self::CHILD_LEAVE_NOT_YOURS_TO_ANSWER,
+        self::DISCIPLINE_DAY_NOT_ALLOWED,
+        self::DISCIPLINE_ALREADY_ACKNOWLEDGED,
+        self::DISCIPLINE_WITHDRAWN,
+        self::DISCIPLINE_NOT_YOURS,
         self::REQUEST_REJECTED,
         self::SERVER_ERROR,
     ];

@@ -64,7 +64,7 @@ it('locks school.roles.manage, people.staff.view and people.staff.manage on the 
 
     // Elsewhere they are ordinary ticks (staff ones) or not offered (roles), never added.
     expect($rules->normalise(rrBuiltIn(Role::Principal), []))->not->toContain(...$keeps)
-        ->and($rules->normalise(rrCustom(), []))->toBe(['platform.files.download']);
+        ->and($rules->normalise(rrCustom(), []))->toBe(['platform.files.download', 'platform.inbox.view', 'school.calendar.view']);
 });
 
 it('offers school.roles.manage on the school admin role and on no other', function (): void {
@@ -77,11 +77,15 @@ it('offers school.roles.manage on the school admin role and on no other', functi
         expect($rules->normalise(rrBuiltIn($role), ['school.roles.manage']))->not->toContain('school.roles.manage');
     }
     expect(rrOffered(rrCustom()))->not->toContain('school.roles.manage')
-        ->and($rules->normalise(rrCustom(), ['school.roles.manage', 'people.staff.manage']))->toBe(['people.staff.manage', 'platform.files.download']);
+        ->and($rules->normalise(rrCustom(), ['school.roles.manage', 'people.staff.manage']))->toBe(['people.staff.manage', 'platform.files.download', 'platform.inbox.view', 'school.calendar.view']);
 });
 
 it('never offers app.children.view, app.student.self, approvals.view, fees.reminder.schedule or platform.files.download', function (): void {
-    $never = ['app.children.view', 'app.student.self', 'approvals.view', 'fees.reminder.schedule', 'platform.files.download'];
+    // Every staff role's three (never ticks) and the family apps' permissions (S50) are never offered either.
+    $never = [
+        'app.children.view', 'app.student.self', 'approvals.view', 'fees.reminder.schedule', 'platform.files.download', 'platform.inbox.view', 'school.calendar.view',
+        'child_leave.request', 'attendance.reports.view_child', 'attendance.reports.view_self', 'discipline.note.view_child', 'discipline.note.view_self',
+    ];
     $rules = app(RoleRules::class);
 
     foreach ([...array_map(rrBuiltIn(...), Role::staff()), rrCustom()] as $role) {
@@ -92,7 +96,7 @@ it('never offers app.children.view, app.student.self, approvals.view, fees.remin
     }
 
     // Every staff role holds the file download, ticked or not.
-    expect($rules->normalise(rrCustom(), []))->toBe(['platform.files.download']);
+    expect($rules->normalise(rrCustom(), []))->toBe(['platform.files.download', 'platform.inbox.view', 'school.calendar.view']);
 
     // fees.reminder.schedule follows fees.reminder.manage or settings.money.manage.
     expect($rules->normalise(rrCustom(), ['fees.reminder.manage']))->toContain('fees.reminder.schedule')

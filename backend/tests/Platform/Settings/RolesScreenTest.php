@@ -172,7 +172,7 @@ it('creates a role from grouped ticks and shows it in the list', function (): vo
         // The one Fees approve tick stands for the four; approvals.view follows; every staff role downloads files.
         ->and($role->grantedKeys())->toBe([
             'approvals.view', 'fees.cancellation.approve', 'fees.concession.approve', 'fees.refund.approve', 'fees.writeoff.approve',
-            'people.student.view', 'platform.files.download',
+            'people.student.view', 'platform.files.download', 'platform.inbox.view', 'school.calendar.view',
         ]);
 
     Livewire::test(Roles::class)->assertSee('Website editor')->assertSee('Keeps the school website up to date.');
@@ -191,7 +191,7 @@ it('creates a role from grouped ticks and shows it in the list', function (): vo
         'approvals.view' => false, 'fees.cancellation.approve' => false, 'fees.concession.approve' => false, 'fees.refund.approve' => false,
         'fees.writeoff.approve' => false, 'people.student.view' => true, 'platform.files.download' => true,
     ])
-        ->and(array_keys(array_filter(rsRows($role))))->toBe(['people.student.view', 'platform.files.download'])
+        ->and(array_keys(array_filter(rsRows($role))))->toBe(['people.student.view', 'platform.files.download', 'platform.inbox.view', 'school.calendar.view'])
         ->and(rsRows($role))->toHaveKey('school.class.manage', false);
 
     // A refusal shows on the form, and nothing is saved.
@@ -287,7 +287,7 @@ it('refuses, in words, a save on a role someone else changed while the form was 
 
     $form->set('permissions', ['people.student.view', 'school.class.manage'])->call('save')
         ->assertSee(__('settings.roles.changed'))->assertNoRedirect();
-    expect($role->grantedKeys())->toBe(['people.student.view', 'platform.files.download', 'school.structure.view']);
+    expect($role->grantedKeys())->toBe(['people.student.view', 'platform.files.download', 'platform.inbox.view', 'school.calendar.view', 'school.structure.view']);
 });
 
 it('shows no warning for a role holding only one side', function (): void {

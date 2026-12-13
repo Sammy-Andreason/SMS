@@ -33,6 +33,12 @@ final class PermissionRegistry
     public const string FILES_DOWNLOAD = 'platform.files.download';
 
     /**
+     * The in-app inbox (Stage 2 part 1): every staff role and support hold it, and so do parents and students (S51).
+     * Each notice in it is already addressed to the reader, so the permission gates only the inbox itself.
+     */
+    public const string INBOX_VIEW = 'platform.inbox.view';
+
+    /**
      * The approvals inbox (plan M5, E5; Approvals\ApprovalQueues): held by exactly the roles that hold the permission of
      * a registered queue (every fee approve permission, payables.bill.approve and ledger.control.override are the
      * principal's, D33), as fees.reminder.schedule is granted to the holders of the permissions it stands for; a test
@@ -53,6 +59,7 @@ final class PermissionRegistry
         self::SETTINGS_MONEY => 'permission.'.self::SETTINGS_MONEY,
         self::SETTINGS_SCHOOL => 'permission.'.self::SETTINGS_SCHOOL,
         self::FILES_DOWNLOAD => 'permission.'.self::FILES_DOWNLOAD,
+        self::INBOX_VIEW => 'permission.'.self::INBOX_VIEW,
         self::APPROVALS_VIEW => 'permission.'.self::APPROVALS_VIEW,
         self::ROLES_MANAGE => 'permission.'.self::ROLES_MANAGE,
     ];
@@ -63,24 +70,33 @@ final class PermissionRegistry
     /** Offered on the built-in school admin only, on no other role. */
     public const array ADMIN_ONLY = [self::ROLES_MANAGE];
 
-    /** Held by every staff role, never a tick. */
-    public const array EVERY_STAFF_ROLE = [self::FILES_DOWNLOAD];
+    /**
+     * Held by every staff role, never a tick. school.calendar.view is School's, named as a string as NOT_OFFERED names
+     * People's: the apps show the school calendar to every member of staff, a custom role's too (ruling S78).
+     */
+    public const array EVERY_STAFF_ROLE = [self::FILES_DOWNLOAD, self::INBOX_VIEW, 'school.calendar.view'];
 
     /**
-     * Never offered on a staff role: the parent and student apps' (People's), named as strings only, the way
-     * PLATFORM_GRANTS names roles. approvals.view is not offered either: RoleRules derives it from every registered
-     * approval queue's permission.
+     * Never offered on a staff role: the parent and student apps' (People's, Attendance's and Discipline's, S50), named
+     * as strings only, the way PLATFORM_GRANTS names roles. approvals.view is not offered either: RoleRules derives it
+     * from every registered approval queue's permission.
      */
-    public const array NOT_OFFERED = ['app.children.view', 'app.student.self'];
+    public const array NOT_OFFERED = [
+        'app.children.view', 'app.student.self',
+        'child_leave.request', 'attendance.reports.view_child', 'attendance.reports.view_self',
+        'discipline.note.view_child', 'discipline.note.view_self',
+    ];
 
     /** @var array<string, list<string>> */
     public const array PLATFORM_GRANTS = [
-        'school_admin' => ['platform.support.manage', self::SETTINGS_MODULES, self::SETTINGS_MONEY, self::SETTINGS_SCHOOL, self::FILES_DOWNLOAD, self::ROLES_MANAGE],
-        'principal' => [self::SETTINGS_MONEY, self::FILES_DOWNLOAD, self::APPROVALS_VIEW],
-        'accountant' => [self::FILES_DOWNLOAD],
-        'facilitator' => [self::FILES_DOWNLOAD],
-        'librarian' => [self::FILES_DOWNLOAD],
-        'support' => [self::FILES_DOWNLOAD],
+        'school_admin' => ['platform.support.manage', self::SETTINGS_MODULES, self::SETTINGS_MONEY, self::SETTINGS_SCHOOL, self::FILES_DOWNLOAD, self::INBOX_VIEW, self::ROLES_MANAGE],
+        'principal' => [self::SETTINGS_MONEY, self::FILES_DOWNLOAD, self::INBOX_VIEW, self::APPROVALS_VIEW],
+        'accountant' => [self::FILES_DOWNLOAD, self::INBOX_VIEW],
+        'facilitator' => [self::FILES_DOWNLOAD, self::INBOX_VIEW],
+        'librarian' => [self::FILES_DOWNLOAD, self::INBOX_VIEW],
+        'support' => [self::FILES_DOWNLOAD, self::INBOX_VIEW],
+        'parent' => [self::INBOX_VIEW],
+        'student' => [self::INBOX_VIEW],
     ];
 
     /** @var array<string, string> permission key => label translation key */

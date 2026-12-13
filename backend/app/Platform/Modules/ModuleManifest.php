@@ -63,7 +63,7 @@ final readonly class ModuleManifest
      * @param  list<array<string, mixed>>  $nav
      * @param  class-string  $provider  the module's service provider
      * @param  array<string, SettingDefinition>  $settings  setting key => definition; each key starts with "{key}."
-     * @param  array<string, array{channels: list<'sms'|'email'>}>  $notifications  notification type ("{key}.<name>") => its channels, in order
+     * @param  array<string, array{channels: list<'sms'|'email'|'inbox'|'push'>}>  $notifications  notification type ("{key}.<name>") => its channels, in order
      * @param  list<class-string<Report>>  $reports  the module's exportable reports (ReportRegistry)
      * @param  list<array{route: string, labelKey: string, permission: string}>  $studentLinks  pages about one student (Ui\StudentLinks)
      * @param  list<class-string<HomeCard>>  $homeCards  the module's cards on the school's home (Ui\HomeCards)
@@ -189,9 +189,9 @@ final readonly class ModuleManifest
 
     /**
      * Each notification type the module sends (ARCHITECTURE 8.3): keyed "{key}.<name>", with a non-empty list of
-     * channels, each one of Channel's.
+     * channels, each one of Channel's. A type that names `push` names `inbox` too: a push is only a hint to the inbox.
      *
-     * @return array<string, array{channels: list<'sms'|'email'>}>
+     * @return array<string, array{channels: list<'sms'|'email'|'inbox'|'push'>}>
      */
     private static function notificationsOf(mixed $value, string $key): array
     {
@@ -213,6 +213,10 @@ final readonly class ModuleManifest
 
             if ($channels === []) {
                 throw new InvalidArgumentException("Module [{$key}] notification [{$type}] needs at least one channel.");
+            }
+
+            if (in_array(Channel::Push->value, $channels, true) && ! in_array(Channel::Inbox->value, $channels, true)) {
+                throw new InvalidArgumentException("Module [{$key}] notification [{$type}] names push without inbox: a push is a hint to the inbox.");
             }
 
             $types[$type] = ['channels' => array_values(array_unique($channels))];

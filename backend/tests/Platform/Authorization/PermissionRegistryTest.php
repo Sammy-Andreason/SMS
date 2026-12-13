@@ -3,8 +3,10 @@
 declare(strict_types=1);
 
 use App\Platform\Authorization\AccessContext;
+use App\Platform\Authorization\Models\SchoolRole;
 use App\Platform\Authorization\PermissionRegistry;
 use App\Platform\Authorization\Role;
+use App\Platform\Authorization\RoleRules;
 use App\Platform\Identity\Models\User;
 use App\Platform\Modules\ModuleList;
 use App\Platform\Modules\ModuleManifest;
@@ -34,28 +36,26 @@ it('maps every role exactly as Stage 1 specifies', function (): void {
     // and the powers that undo something to the principal. Fees likewise (D33, design 6.1): the school admin and
     // support see fee status and reports; the accountant records and prepares; the principal approves and voids late.
     $admin = [
-        'banking.report.view', 'fees.reminder.schedule', 'fees.report.view', 'fees.status.view', 'ledger.journal.view', 'ledger.report.view', 'payables.report.view', 'people.enrolment.promote', 'people.staff.manage', 'people.staff.view', 'people.student.health.view',
-        'people.student.import', 'people.student.manage', 'people.student.partnership.view', 'people.student.readmit', 'people.student.view', 'platform.files.download', 'platform.support.manage',
-        'school.calendar.manage', 'school.calendar.view', 'school.class.manage', 'school.roles.manage', 'school.section.edit_closed', 'school.structure.view', 'school.subject.manage',
-        'school.year.manage', 'school.year.reopen', 'settings.modules.manage', 'settings.money.manage', 'settings.school.manage',
-        'website.manage',
+        'attendance.reports.view', 'attendance.reports.view_all', 'attendance.review.decide', 'attendance.roll_call.any', 'attendance.settings.manage', 'banking.report.view', 'fees.reminder.schedule', 'fees.report.view', 'fees.status.view', 'ledger.journal.view', 'ledger.report.view', 'payables.report.view', 'people.enrolment.promote', 'people.staff.manage', 'people.staff.view', 'people.student.health.view', 'people.student.import', 'people.student.manage', 'people.student.partnership.view', 'people.student.readmit', 'people.student.view', 'platform.files.download', 'platform.inbox.view', 'platform.support.manage', 'school.calendar.manage', 'school.calendar.view', 'school.class.manage', 'school.roles.manage', 'school.section.edit_closed', 'school.structure.view', 'school.subject.manage', 'school.year.manage', 'school.year.reopen', 'settings.modules.manage', 'settings.money.manage', 'settings.school.manage', 'website.manage',
     ];
 
     expect(registry()->map())->toBe([
         'school_admin' => $admin,
         // The approvals inbox: exactly the holders of a queue's permission (InboxTest walks it).
-        'principal' => ['approvals.view', 'banking.report.view', 'banking.transfer.void', 'fees.cancellation.approve', 'fees.concession.approve', 'fees.payment.void', 'fees.refund.approve', 'fees.reminder.schedule', 'fees.report.view', 'fees.status.view', 'fees.writeoff.approve', 'ledger.budget.approve', 'ledger.control.override', 'ledger.journal.view', 'ledger.period.reopen', 'ledger.report.view', 'payables.bill.approve', 'payables.report.view', 'people.staff.view', 'people.student.health.view', 'people.student.partnership.view', 'people.student.view', 'platform.files.download', 'school.calendar.view', 'school.structure.view', 'settings.money.manage', 'website.manage'],
-        'accountant' => ['banking.account.manage', 'banking.reconcile', 'banking.report.view', 'banking.statement.import', 'banking.transfer.create', 'fees.charge.adjust', 'fees.concession.manage', 'fees.enrolment.manage', 'fees.payment.record', 'fees.refund.request', 'fees.reminder.manage', 'fees.reminder.schedule', 'fees.report.view', 'fees.setup.manage', 'fees.status.view', 'fees.writeoff.request', 'ledger.budget.manage', 'ledger.journal.post', 'ledger.journal.view', 'ledger.period.close', 'ledger.report.view', 'ledger.setup.manage', 'payables.bill.manage', 'payables.bill.pay', 'payables.pettycash.spend', 'payables.report.view', 'payables.supplier.manage', 'people.student.view', 'platform.files.download', 'school.calendar.view', 'school.structure.view'],
-        'facilitator' => ['app.sections.view', 'people.student.view', 'platform.files.download', 'school.calendar.view', 'school.structure.view'],
-        'librarian' => ['platform.files.download', 'school.calendar.view', 'school.structure.view'],
+        'principal' => ['approvals.view', 'attendance.month.finalise', 'attendance.period.take', 'attendance.reports.view', 'attendance.reports.view_all', 'attendance.review.decide', 'attendance.roll_call.any', 'attendance.roll_call.take', 'attendance.settings.manage', 'attendance.sync', 'banking.report.view', 'banking.transfer.void', 'child_leave.decide', 'discipline.note.create', 'discipline.note.view_all', 'fees.cancellation.approve', 'fees.concession.approve', 'fees.payment.void', 'fees.refund.approve', 'fees.reminder.schedule', 'fees.report.view', 'fees.status.view', 'fees.writeoff.approve', 'ledger.budget.approve', 'ledger.control.override', 'ledger.journal.view', 'ledger.period.reopen', 'ledger.report.view', 'payables.bill.approve', 'payables.report.view', 'people.staff.view', 'people.student.health.view', 'people.student.partnership.view', 'people.student.view', 'platform.files.download', 'platform.inbox.view', 'school.calendar.view', 'school.structure.view', 'settings.money.manage', 'website.manage'],
+        'accountant' => ['banking.account.manage', 'banking.reconcile', 'banking.report.view', 'banking.statement.import', 'banking.transfer.create', 'fees.charge.adjust', 'fees.concession.manage', 'fees.enrolment.manage', 'fees.payment.record', 'fees.refund.request', 'fees.reminder.manage', 'fees.reminder.schedule', 'fees.report.view', 'fees.setup.manage', 'fees.status.view', 'fees.writeoff.request', 'ledger.budget.manage', 'ledger.journal.post', 'ledger.journal.view', 'ledger.period.close', 'ledger.report.view', 'ledger.setup.manage', 'payables.bill.manage', 'payables.bill.pay', 'payables.pettycash.spend', 'payables.report.view', 'payables.supplier.manage', 'people.student.view', 'platform.files.download', 'platform.inbox.view', 'school.calendar.view', 'school.structure.view'],
+        'facilitator' => ['app.sections.view', 'attendance.period.take', 'attendance.reports.view', 'attendance.reports.view_own', 'attendance.roll_call.take', 'attendance.sync', 'child_leave.decide', 'discipline.note.create', 'people.student.view', 'platform.files.download', 'platform.inbox.view', 'school.calendar.view', 'school.structure.view'],
+        'librarian' => ['platform.files.download', 'platform.inbox.view', 'school.calendar.view', 'school.structure.view'],
         // The school calendar is every role's to read (the apps), parents and students too (A2).
-        'parent' => ['app.children.view', 'school.calendar.view'],
-        'student' => ['app.student.self', 'school.calendar.view'],
+        'parent' => ['app.children.view', 'attendance.reports.view', 'attendance.reports.view_child', 'child_leave.request', 'discipline.note.view_child', 'platform.inbox.view', 'school.calendar.view'],
+        'student' => ['app.student.self', 'attendance.reports.view', 'attendance.reports.view_self', 'discipline.note.view_self', 'platform.inbox.view', 'school.calendar.view'],
         // Reopening a year, re-admitting a student and changing a closed year's sections are the school admin's
         // own (owner decisions O11, O14, O18). Health information and the partnership answers are not support's to
         // see (O21: the school admin and the principal). The settings are the school's own to set (§6.1, ruling R2).
         // Every staff role and support may follow a signed file link (platform.files.download).
-        'support' => array_values(array_diff($admin, ['platform.support.manage', 'people.student.readmit', 'school.year.reopen', 'school.section.edit_closed', 'people.student.health.view', 'people.student.partnership.view', 'settings.modules.manage', 'settings.money.manage', 'settings.school.manage', 'fees.reminder.schedule', 'school.roles.manage', 'website.manage'])),
+        'support' => array_values(array_diff($admin, ['platform.support.manage', 'people.student.readmit', 'school.year.reopen', 'school.section.edit_closed', 'people.student.health.view', 'people.student.partnership.view', 'settings.modules.manage', 'settings.money.manage', 'settings.school.manage', 'fees.reminder.schedule', 'school.roles.manage', 'website.manage',
+            // The part 1 table grants support none of attendance (S79).
+            'attendance.reports.view', 'attendance.reports.view_all', 'attendance.review.decide', 'attendance.roll_call.any', 'attendance.settings.manage'])),
     ]);
 
     expect(array_keys(registry()->permissions()))->toEqualCanonicalizing([
@@ -76,6 +76,11 @@ it('maps every role exactly as Stage 1 specifies', function (): void {
         'payables.supplier.manage', 'payables.bill.manage', 'payables.bill.approve', 'payables.bill.pay', 'payables.pettycash.spend', 'payables.report.view',
         'banking.account.manage', 'banking.transfer.create', 'banking.transfer.void', 'banking.statement.import', 'banking.reconcile', 'banking.report.view',
         'website.manage',
+        'platform.inbox.view',
+        'attendance.sync', 'attendance.roll_call.take', 'attendance.roll_call.any', 'attendance.period.take', 'attendance.reports.view',
+        'attendance.reports.view_own', 'attendance.reports.view_all', 'attendance.reports.view_child', 'attendance.reports.view_self',
+        'attendance.month.finalise', 'attendance.review.decide', 'attendance.settings.manage', 'child_leave.request', 'child_leave.decide',
+        'discipline.note.create', 'discipline.note.view_all', 'discipline.note.view_child', 'discipline.note.view_self',
     ]);
 });
 
@@ -151,4 +156,78 @@ it('knows which roles are staff roles', function (): void {
         ->and(Role::Support->isStaff())->toBeFalse() // from a support grant, never a staff_roles row
         ->and(Role::Parent->isStaff())->toBeFalse()
         ->and(Role::Student->isStaff())->toBeFalse();
+});
+
+/** Stage 2 part 1's permissions with the roles each is granted to by default (plan task A3, S43). */
+const PART_1_GRANTS = [
+    'attendance.sync' => ['facilitator', 'principal'],
+    'attendance.roll_call.take' => ['facilitator', 'principal'],
+    'attendance.roll_call.any' => ['principal', 'school_admin'],
+    'attendance.period.take' => ['facilitator', 'principal'],
+    'attendance.reports.view' => ['facilitator', 'principal', 'school_admin', 'parent', 'student'],
+    'attendance.reports.view_own' => ['facilitator'],
+    'attendance.reports.view_all' => ['principal', 'school_admin'],
+    'attendance.reports.view_child' => ['parent'],
+    'attendance.reports.view_self' => ['student'],
+    'attendance.month.finalise' => ['principal'],
+    'attendance.review.decide' => ['principal', 'school_admin'],
+    'attendance.settings.manage' => ['principal', 'school_admin'],
+    'child_leave.request' => ['parent'],
+    'child_leave.decide' => ['facilitator', 'principal'],
+    'discipline.note.create' => ['facilitator', 'principal'],
+    'discipline.note.view_all' => ['principal'],
+    'discipline.note.view_child' => ['parent'],
+    'discipline.note.view_self' => ['student'],
+];
+
+it('declares every part 1 permission with its default grants', function (): void {
+    foreach (PART_1_GRANTS as $permission => $roles) {
+        expect(registry()->permissions())->toHaveKey($permission);
+        foreach (Role::cases() as $role) {
+            expect(registry()->allows($role, $permission))
+                ->toBe(in_array($role->value, $roles, true), "{$permission} for {$role->value}");
+        }
+    }
+});
+
+it('gives platform.inbox.view to every staff role, a custom one included, and to parent and student', function (): void {
+    expect(PermissionRegistry::INBOX_VIEW)->toBe('platform.inbox.view')
+        ->and(PermissionRegistry::PLATFORM_PERMISSIONS)->toHaveKey('platform.inbox.view')
+        ->and(PermissionRegistry::EVERY_STAFF_ROLE)->toContain('platform.inbox.view');
+
+    // Never a tick: a custom role saved with nothing ticked still holds it.
+    $custom = SchoolRole::factory()->make(['name' => 'Office clerk']);
+    expect(app(RoleRules::class)->offeredKeys($custom))->not->toContain('platform.inbox.view')
+        ->and(app(RoleRules::class)->normalise($custom, []))->toContain('platform.inbox.view');
+});
+
+it('answers platform.inbox.view for each built-in role from the registry itself', function (): void {
+    foreach (Role::cases() as $role) {
+        expect(registry()->allows($role, 'platform.inbox.view'))->toBeTrue("{$role->value} lacks the inbox")
+            ->and(registry()->map()[$role->value])->toContain('platform.inbox.view');
+    }
+});
+
+it('never offers the parent and student permissions on a staff role', function (): void {
+    $familyOnly = ['child_leave.request', 'attendance.reports.view_child', 'attendance.reports.view_self', 'discipline.note.view_child', 'discipline.note.view_self'];
+
+    expect(PermissionRegistry::NOT_OFFERED)->toContain(...$familyOnly);
+
+    $roles = [SchoolRole::factory()->make(['name' => 'Office clerk']), ...array_map(fn (Role $role): SchoolRole => SchoolRole::factory()->builtIn($role)->make(), Role::staff())];
+    foreach ($roles as $role) {
+        $offered = app(RoleRules::class)->offeredKeys($role);
+        expect(array_intersect($familyOnly, $offered))->toBe([])
+            ->and(app(RoleRules::class)->normalise($role, $familyOnly))->not->toContain(...$familyOnly);
+    }
+});
+
+it('gives school.calendar.view to every staff role, never as a tick (S78)', function (): void {
+    $custom = SchoolRole::factory()->make(['name' => 'Office clerk']);
+
+    expect(PermissionRegistry::EVERY_STAFF_ROLE)->toContain('school.calendar.view')
+        ->and(app(RoleRules::class)->offeredKeys($custom))->not->toContain('school.calendar.view')
+        ->and(app(RoleRules::class)->normalise($custom, []))->toContain('school.calendar.view');
+    foreach (Role::cases() as $role) {
+        expect(registry()->allows($role, 'school.calendar.view'))->toBeTrue("{$role->value} lacks the calendar");
+    }
 });

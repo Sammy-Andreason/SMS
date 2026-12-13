@@ -163,7 +163,7 @@ it('gives a custom role no tick', function (): void {
     ActsInSchool::as($school);
     $custom = srCustom('Website editor', ['school.structure.view', 'payables.bill.approve']);
     $before = $custom->grantedKeys();
-    expect($before)->toBe(['approvals.view', 'payables.bill.approve', 'platform.files.download', 'school.structure.view']);
+    expect($before)->toBe(['approvals.view', 'payables.bill.approve', 'platform.files.download', 'platform.inbox.view', 'school.calendar.view', 'school.structure.view']);
     srBindNewsletter();
 
     $granted = app(SyncRolePermissions::class)->syncCurrentSchool();
@@ -181,7 +181,7 @@ it('is idempotent: a second run changes nothing and records no event', function 
     srBindNewsletter();
 
     expect(srSync())->toBe(1)
-        ->and($custom->grantedKeys())->toBe(['approvals.view', 'payables.bill.approve', 'platform.files.download']);
+        ->and($custom->grantedKeys())->toBe(['approvals.view', 'payables.bill.approve', 'platform.files.download', 'platform.inbox.view', 'school.calendar.view']);
     $events = AuditEvent::query()->count();
     $rows = SchoolRolePermission::query()->orderBy('id')->get(['id', 'role_id', 'permission', 'granted'])->toArray();
 

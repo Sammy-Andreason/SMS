@@ -216,7 +216,8 @@ it('refuses a notifications entry in a manifest that is not keyed by its module 
         ->toThrow(InvalidArgumentException::class);
 })->with([
     'another module\'s key' => [['fees.reminder' => ['channels' => ['sms']]]],
-    'unknown channel' => [['notice.ping' => ['channels' => ['push']]]],
+    'unknown channel' => [['notice.ping' => ['channels' => ['fax']]]],
+    'push without inbox' => [['notice.ping' => ['channels' => ['push', 'email']]]],
     'no channels' => [['notice.ping' => ['channels' => []]]],
     'not a list' => [['notice.ping' => 'sms']],
 ]);
