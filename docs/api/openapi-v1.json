@@ -1438,6 +1438,62 @@
                             }
                         },
                         "description": "Forbidden"
+                    },
+                    "422": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "properties": {
+                                        "code": {
+                                            "description": "The stable machine code the app branches on.",
+                                            "enum": [
+                                                "validation.failed"
+                                            ],
+                                            "type": "string"
+                                        },
+                                        "detail": {
+                                            "description": "The code's message, in the user's language.",
+                                            "type": "string"
+                                        },
+                                        "errors": {
+                                            "additionalProperties": {
+                                                "items": {
+                                                    "type": "string"
+                                                },
+                                                "type": "array"
+                                            },
+                                            "description": "Each field that failed, with its messages.",
+                                            "type": "object"
+                                        },
+                                        "status": {
+                                            "enum": [
+                                                422
+                                            ],
+                                            "type": "integer"
+                                        },
+                                        "title": {
+                                            "description": "The status text, such as \"Conflict\".",
+                                            "type": "string"
+                                        },
+                                        "type": {
+                                            "enum": [
+                                                "about:blank"
+                                            ],
+                                            "type": "string"
+                                        }
+                                    },
+                                    "required": [
+                                        "type",
+                                        "title",
+                                        "status",
+                                        "code",
+                                        "detail"
+                                    ],
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "Unprocessable Content"
                     }
                 },
                 "summary": "My children here",
@@ -1650,6 +1706,62 @@
                             }
                         },
                         "description": "Forbidden"
+                    },
+                    "422": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "properties": {
+                                        "code": {
+                                            "description": "The stable machine code the app branches on.",
+                                            "enum": [
+                                                "validation.failed"
+                                            ],
+                                            "type": "string"
+                                        },
+                                        "detail": {
+                                            "description": "The code's message, in the user's language.",
+                                            "type": "string"
+                                        },
+                                        "errors": {
+                                            "additionalProperties": {
+                                                "items": {
+                                                    "type": "string"
+                                                },
+                                                "type": "array"
+                                            },
+                                            "description": "Each field that failed, with its messages.",
+                                            "type": "object"
+                                        },
+                                        "status": {
+                                            "enum": [
+                                                422
+                                            ],
+                                            "type": "integer"
+                                        },
+                                        "title": {
+                                            "description": "The status text, such as \"Conflict\".",
+                                            "type": "string"
+                                        },
+                                        "type": {
+                                            "enum": [
+                                                "about:blank"
+                                            ],
+                                            "type": "string"
+                                        }
+                                    },
+                                    "required": [
+                                        "type",
+                                        "title",
+                                        "status",
+                                        "code",
+                                        "detail"
+                                    ],
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "Unprocessable Content"
                     }
                 },
                 "summary": "My inbox here",
@@ -2260,6 +2372,62 @@
                             }
                         },
                         "description": "Forbidden"
+                    },
+                    "422": {
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "properties": {
+                                        "code": {
+                                            "description": "The stable machine code the app branches on.",
+                                            "enum": [
+                                                "validation.failed"
+                                            ],
+                                            "type": "string"
+                                        },
+                                        "detail": {
+                                            "description": "The code's message, in the user's language.",
+                                            "type": "string"
+                                        },
+                                        "errors": {
+                                            "additionalProperties": {
+                                                "items": {
+                                                    "type": "string"
+                                                },
+                                                "type": "array"
+                                            },
+                                            "description": "Each field that failed, with its messages.",
+                                            "type": "object"
+                                        },
+                                        "status": {
+                                            "enum": [
+                                                422
+                                            ],
+                                            "type": "integer"
+                                        },
+                                        "title": {
+                                            "description": "The status text, such as \"Conflict\".",
+                                            "type": "string"
+                                        },
+                                        "type": {
+                                            "enum": [
+                                                "about:blank"
+                                            ],
+                                            "type": "string"
+                                        }
+                                    },
+                                    "required": [
+                                        "type",
+                                        "title",
+                                        "status",
+                                        "code",
+                                        "detail"
+                                    ],
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "Unprocessable Content"
                     }
                 },
                 "summary": "My sections",

@@ -8,6 +8,7 @@ use App\Platform\Http\Problem;
 use App\Platform\Http\ProblemCodes;
 use Dedoc\Scramble\Extensions\OperationExtension;
 use Dedoc\Scramble\Support\Generator\Operation;
+use Dedoc\Scramble\Support\Generator\Parameter;
 use Dedoc\Scramble\Support\Generator\Response;
 use Dedoc\Scramble\Support\Generator\Schema;
 use Dedoc\Scramble\Support\Generator\Types\ArrayType;
@@ -23,7 +24,9 @@ use Symfony\Component\HttpFoundation\Response as HttpResponse;
  * Documents the Problems an API action declares (plan S16): each `@throws Problem <status> <code>` line of its
  * docblock becomes an `application/problem+json` response for that status, whose `code` is the enum of every code
  * declared (or already documented, as validation.failed is) for it. A code not in ProblemCodes fails the export.
- * Scramble keeps only a @throws tag's type, so the codes are read here, from the action's own docblock.
+ * Scramble keeps only a @throws tag's type, so the codes are read here, from the action's own docblock. A list (an
+ * action with a `cursor` query parameter: CursorPage) also gets the 422 validation.failed CursorPage answers for a
+ * cursor that is not one of its own, which Scramble cannot see through the call.
  */
 final class ProblemResponses extends OperationExtension
 {
@@ -38,6 +41,10 @@ final class ProblemResponses extends OperationExtension
                 [$status, $code] = self::parse($tag->description);
                 $declared[$status][] = $code;
             }
+        }
+
+        if (self::isList($operation)) {
+            $declared[422][] = ProblemCodes::VALIDATION_FAILED;
         }
 
         foreach ($declared as $status => $codes) {
@@ -123,6 +130,17 @@ final class ProblemResponses extends OperationExtension
         return Response::make($status)
             ->setDescription(HttpResponse::$statusTexts[$status] ?? 'Error')
             ->setContent(self::CONTENT_TYPE, $schema);
+    }
+
+    private static function isList(Operation $operation): bool
+    {
+        foreach ($operation->parameters as $parameter) {
+            if ($parameter instanceof Parameter && $parameter->in === 'query' && $parameter->name === 'cursor') {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** @return list<string> */

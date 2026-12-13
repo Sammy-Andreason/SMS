@@ -75,6 +75,47 @@ it('documents a Problem an action declares as application/problem+json with its 
     expect($headers)->toContain('Idempotency-Key');
 });
 
+it('documents the 422 a list answers for a cursor that is not one of its own', function (): void {
+    /** @var array<string, mixed> $spec */
+    $spec = json_decode(exportedOpenApi(), true, flags: JSON_THROW_ON_ERROR);
+    $paths = is_array($spec['paths'] ?? null) ? $spec['paths'] : [];
+    $lists = [];
+
+    foreach ($paths as $path => $operations) {
+        foreach (is_array($operations) ? $operations : [] as $method => $operation) {
+            $parameters = data_get($operation, 'parameters');
+            if (collect(is_array($parameters) ? $parameters : [])->contains(fn (mixed $p): bool => data_get($p, 'name') === 'cursor' && data_get($p, 'in') === 'query')) {
+                $lists[] = "{$method} {$path}";
+                expect(data_get($operation, 'responses.422.content.application/problem+json.schema.properties.code.enum'))->toBe([ProblemCodes::VALIDATION_FAILED], "{$method} {$path}")
+                    ->and(data_get($operation, 'responses.422.content.application/problem+json.schema.properties'))->toHaveKey('errors');
+            }
+        }
+    }
+
+    expect($lists)->toContain('get /v1/schools/{school}/inbox', 'get /v1/schools/{school}/children', 'get /v1/schools/{school}/my-sections');
+});
+
+it('uses only Scramble attributes outside the OpenApi directory, so a production install without it still boots', function (): void {
+    $files = new RecursiveIteratorIterator(new RecursiveDirectoryIterator(app_path(), FilesystemIterator::SKIP_DOTS));
+    $outside = [];
+
+    foreach ($files as $file) {
+        $path = $file instanceof SplFileInfo ? $file->getPathname() : '';
+        if (! str_ends_with($path, '.php') || str_starts_with($path, app_path('Platform/Http/OpenApi/'))) {
+            continue;
+        }
+        preg_match_all('/^use\s+(Dedoc\\\\[^;\s]+)/m', (string) file_get_contents($path), $matches);
+        foreach ($matches[1] as $class) {
+            if (! str_starts_with($class, 'Dedoc\\Scramble\\Attributes\\')) {
+                $outside[] = "{$path}: {$class}";
+            }
+        }
+    }
+
+    // An attribute is only a name until something asks Reflection for an instance, which only Scramble does.
+    expect($outside)->toBe([]);
+});
+
 it('refuses to document a Problem code that is not in ProblemCodes', function (): void {
     expect(fn () => ProblemResponses::parse('409 no.such_code'))->toThrow(LogicException::class)
         ->and(fn () => ProblemResponses::parse('conflict'))->toThrow(LogicException::class);

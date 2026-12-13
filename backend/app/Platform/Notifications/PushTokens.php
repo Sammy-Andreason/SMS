@@ -6,6 +6,7 @@ namespace App\Platform\Notifications;
 
 use App\Platform\Identity\Models\User;
 use App\Platform\Notifications\Models\DeviceToken;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -17,7 +18,30 @@ use Illuminate\Support\Str;
  */
 final class PushTokens
 {
+    /** How many times a registration runs when another one of the same token commits first. */
+    private const int ATTEMPTS = 3;
+
+    /**
+     * Two registrations of one token at once (two users on a shared phone, A8-m1): the second waits on the first's
+     * uncommitted row and then breaks the token's unique index. It runs again, now seeing the first's row, and moves
+     * the token to itself: the later registration wins, as S120 says, and the app never sees a 500.
+     */
     public function register(User $user, string $deviceId, string $token, DevicePlatform $platform, string $appVersion): void
+    {
+        for ($attempt = 1; ; $attempt++) {
+            try {
+                $this->registerOnce($user, $deviceId, $token, $platform, $appVersion);
+
+                return;
+            } catch (UniqueConstraintViolationException $violation) {
+                if ($attempt >= self::ATTEMPTS) {
+                    throw $violation;
+                }
+            }
+        }
+    }
+
+    private function registerOnce(User $user, string $deviceId, string $token, DevicePlatform $platform, string $appVersion): void
     {
         DB::transaction(function () use ($user, $deviceId, $token, $platform, $appVersion): void {
             DeviceToken::query()
