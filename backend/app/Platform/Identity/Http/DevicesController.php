@@ -7,7 +7,7 @@ namespace App\Platform\Identity\Http;
 use App\Platform\Http\Problem;
 use App\Platform\Http\ProblemCodes;
 use App\Platform\Identity\Models\User;
-use App\Platform\Notifications\Models\DeviceToken;
+use App\Platform\Notifications\PushTokens;
 use Dedoc\Scramble\Attributes\Group;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Http\JsonResponse;
@@ -19,6 +19,8 @@ use Illuminate\Support\Str;
 #[Group('Me')]
 final class DevicesController
 {
+    public function __construct(private readonly PushTokens $pushTokens) {}
+
     /**
      * My signed-in devices.
      *
@@ -52,7 +54,7 @@ final class DevicesController
 
         // The device's push token goes with it (S11), first: a failure between the two leaves a signed-in device
         // with no push, never a signed-out one that is still pushed to.
-        DeviceToken::query()->where('user_id', self::user($request)->id)->where('device_id', $token->name)->delete();
+        $this->pushTokens->forget(self::user($request), $token->name);
         $token->delete();
 
         return response()->noContent();

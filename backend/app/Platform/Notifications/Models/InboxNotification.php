@@ -4,13 +4,16 @@ declare(strict_types=1);
 
 namespace App\Platform\Notifications\Models;
 
+use App\Platform\Authorization\AccessContext;
 use App\Platform\Database\Classified;
 use App\Platform\Database\DataClass;
 use App\Platform\Identity\SubjectKind;
 use App\Platform\Tenancy\BelongsToSchool;
 use Database\Factories\InboxNotificationFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Attributes\Scope;
 use Illuminate\Database\Eloquent\Attributes\UseFactory;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
@@ -42,6 +45,40 @@ class InboxNotification extends Model
     use BelongsToSchool, HasFactory;
 
     protected $table = 'notifications';
+
+    /**
+     * The rows addressed to a record $access is bound to in the current school: its guardian records that are a
+     * parent here, its staff record and its student record. The only way the inbox API reads or marks rows (Review
+     * Focus 4): never another family's, and nothing at all for an access bound to no record (support).
+     *
+     * @param  Builder<self>  $query
+     */
+    #[Scope]
+    protected function addressedTo(Builder $query, AccessContext $access): void
+    {
+        $records = [];
+        foreach ($access->guardianIds as $id) {
+            $records[] = [SubjectKind::Guardian, $id];
+        }
+        if ($access->staffId !== null) {
+            $records[] = [SubjectKind::Staff, $access->staffId];
+        }
+        if ($access->studentId !== null) {
+            $records[] = [SubjectKind::Student, $access->studentId];
+        }
+
+        if ($records === []) {
+            $query->whereRaw('false');
+
+            return;
+        }
+
+        $query->where(function (Builder $any) use ($records): void {
+            foreach ($records as [$kind, $id]) {
+                $any->orWhere(fn (Builder $one) => $one->where('recipient_kind', $kind)->where('recipient_id', $id));
+            }
+        });
+    }
 
     /**
      * @return array<string, string>

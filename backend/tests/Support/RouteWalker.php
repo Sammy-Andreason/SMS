@@ -4,9 +4,12 @@ declare(strict_types=1);
 
 namespace Tests\Support;
 
+use App\Platform\Authorization\SchoolAccess;
 use App\Platform\Identity\Models\User;
+use App\Platform\Identity\SubjectKind;
 use App\Platform\Modules\ModuleList;
 use App\Platform\Modules\ModuleManifest;
+use App\Platform\Notifications\Models\InboxNotification;
 use App\Platform\Settings\Models\SchoolModule;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
@@ -15,6 +18,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Routing\Route;
 use Illuminate\Support\Facades\Route as RouteFacade;
 use Illuminate\Support\Facades\URL;
+use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use Laravel\Sanctum\Sanctum;
 use LogicException;
@@ -274,6 +278,8 @@ final class RouteWalker
      */
     public static function callAs(User $user, Route $route, string $path): TestResponse
     {
+        self::addressToCaller($user, $route, $path);
+
         if (self::isWeb($route)) {
             http()->actingAs($user, 'web');
 
@@ -283,6 +289,71 @@ final class RouteWalker
         Sanctum::actingAs($user);
 
         return http()->json(self::method($route), $path);
+    }
+
+    /**
+     * Records addressed to one person, which only that person may reach (an inbox notice is a 404 to anyone else,
+     * the school's admin included). The walkers make them by factory, addressed to nobody in particular.
+     */
+    public const array ADDRESSED_MODELS = [InboxNotification::class];
+
+    /**
+     * Before a call, readdresses each addressed record named in $path (ADDRESSED_MODELS) to $user's own record in the
+     * path's school, in whichever school the record lives. The positive control then reaches its own school's record,
+     * and another school's record under the path's prefix differs from it only by the school, so its 404 can come
+     * from tenancy alone, not from being someone else's notice. A caller bound to no record there (another school's
+     * user) leaves the records as they are.
+     */
+    private static function addressToCaller(User $user, Route $route, string $path): void
+    {
+        $addressed = array_filter(self::modelParameters($route), fn (string $class): bool => in_array($class, self::ADDRESSED_MODELS, true));
+        if ($addressed === []) {
+            return;
+        }
+
+        $values = self::pathValues($route, $path);
+        $key = $values['school'] ?? '';
+        $school = School::query()->where(Str::isUuid($key) ? 'id' : 'slug', $key)->first();
+        if ($school === null) {
+            return;
+        }
+
+        $access = app(CurrentSchool::class)->run($school, fn () => app(SchoolAccess::class)->resolve($user, $school));
+        $recipient = match (true) {
+            $access->staffId !== null => [SubjectKind::Staff, $access->staffId],
+            $access->guardianIds !== [] => [SubjectKind::Guardian, $access->guardianIds[0]],
+            $access->studentId !== null => [SubjectKind::Student, $access->studentId],
+            default => null,
+        };
+        if ($recipient === null) {
+            return;
+        }
+
+        $ids = array_values(array_filter(array_map(fn (string $name): string => $values[$name] ?? '', array_keys($addressed)), Str::isUuid(...)));
+        foreach (School::query()->get() as $each) {
+            app(CurrentSchool::class)->run($each, fn () => InboxNotification::query()->whereKey($ids)
+                ->update(['recipient_kind' => $recipient[0], 'recipient_id' => $recipient[1]]));
+        }
+    }
+
+    /**
+     * The route parameters of $path, by name, read segment by segment against the route's uri.
+     *
+     * @return array<string, string>
+     */
+    private static function pathValues(Route $route, string $path): array
+    {
+        $uri = explode('/', $route->uri());
+        $segments = explode('/', ltrim((string) parse_url($path, PHP_URL_PATH), '/'));
+        $values = [];
+
+        foreach ($uri as $i => $part) {
+            if (preg_match('/\A\{(\w+)(:\w+)?\??\}\z/', $part, $match) === 1 && isset($segments[$i])) {
+                $values[$match[1]] = $segments[$i];
+            }
+        }
+
+        return $values;
     }
 
     /**

@@ -57,7 +57,7 @@ it('lists a parent\'s schools with roles across two schools', function (): void 
     expect(array_keys($schools))->toEqualCanonicalizing([$a->id, $b->id])
         ->and($schools[$a->id])->toBe([
             'id' => $a->id, 'name' => 'Hillview School', 'slug' => $a->slug, 'logo_url' => null,
-            'roles' => ['parent'], 'role_names' => ['Parent'],
+            'roles' => ['parent'], 'role_names' => ['Parent'], 'unread_count' => 0,
         ])
         ->and($schools[$b->id]['name'])->toBe('Riverside School')
         ->and($schools[$b->id]['roles'])->toBe(['parent']);

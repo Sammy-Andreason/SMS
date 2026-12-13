@@ -19,7 +19,7 @@ final class MeResource extends JsonResource
     public static $wrap = null;
 
     /**
-     * @param  list<array{id: string, name: string, slug: string, logo_url: string|null, roles: list<string>, role_names: list<string>}>  $schools
+     * @param  list<array{id: string, name: string, slug: string, logo_url: string|null, roles: list<string>, role_names: list<string>, unread_count: int}>  $schools
      */
     public function __construct(User $user, private readonly array $schools)
     {
@@ -27,7 +27,7 @@ final class MeResource extends JsonResource
     }
 
     /**
-     * @return array{user: array{id: string, display_name: string}, schools: list<array{id: string, name: string, slug: string, logo_url: string|null, roles: list<string>, role_names: list<string>}>}
+     * @return array{user: array{id: string, display_name: string}, schools: list<array{id: string, name: string, slug: string, logo_url: string|null, roles: list<string>, role_names: list<string>, unread_count: int}>}
      */
     public function toArray(Request $request): array
     {

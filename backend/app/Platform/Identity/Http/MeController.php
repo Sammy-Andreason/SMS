@@ -10,6 +10,7 @@ use App\Platform\Authorization\SchoolAccess;
 use App\Platform\Authorization\SchoolRoles;
 use App\Platform\Identity\ContactDirectory;
 use App\Platform\Identity\Models\User;
+use App\Platform\Notifications\Models\InboxNotification;
 use App\Platform\Tenancy\CurrentSchool;
 use App\Platform\Tenancy\Models\School;
 use App\Platform\Tenancy\SchoolLogo;
@@ -38,9 +39,10 @@ final class MeController
      *
      * Each active school the user holds a role in, with the roles held there. `roles` holds the built-in role keys
      * and `staff` for anyone who is staff (a school's own role included); `role_names` the school's names of the
-     * roles held, for display. A school where the user holds nothing is left out, and so is support access.
+     * roles held, for display; `unread_count` the unread notices of the user's inbox there. A school where the user
+     * holds nothing is left out, and so is support access.
      *
-     * @response array{user: array{id: string, display_name: string}, schools: list<array{id: string, name: string, slug: string, logo_url: string|null, roles: list<'school_admin'|'principal'|'accountant'|'facilitator'|'librarian'|'parent'|'student'|'staff'>, role_names: list<string>}>}
+     * @response array{user: array{id: string, display_name: string}, schools: list<array{id: string, name: string, slug: string, logo_url: string|null, roles: list<'school_admin'|'principal'|'accountant'|'facilitator'|'librarian'|'parent'|'student'|'staff'>, role_names: list<string>, unread_count: int}>}
      */
     public function show(Request $request): JsonResponse
     {
@@ -65,7 +67,7 @@ final class MeController
     /**
      * What $user is in $school (the current school), or null when nothing that the apps show.
      *
-     * @return array{id: string, name: string, slug: string, logo_url: string|null, roles: list<string>, role_names: list<string>}|null
+     * @return array{id: string, name: string, slug: string, logo_url: string|null, roles: list<string>, role_names: list<string>, unread_count: int}|null
      */
     private function entry(User $user, School $school): ?array
     {
@@ -94,6 +96,8 @@ final class MeController
             'logo_url' => SchoolLogo::url($school),
             'roles' => $roles,
             'role_names' => $names,
+            // The same rows the inbox API counts (InboxController::unreadCount), for this access.
+            'unread_count' => InboxNotification::query()->addressedTo($access)->whereNull('read_at')->count(),
         ];
     }
 }

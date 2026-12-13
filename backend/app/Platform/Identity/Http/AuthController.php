@@ -9,6 +9,7 @@ use App\Platform\Http\ProblemCodes;
 use App\Platform\Identity\Identifier;
 use App\Platform\Identity\Models\User;
 use App\Platform\Identity\SignIn;
+use App\Platform\Notifications\PushTokens;
 use Closure;
 use Dedoc\Scramble\Attributes\Group;
 use Illuminate\Http\JsonResponse;
@@ -21,7 +22,7 @@ use Laravel\Sanctum\PersonalAccessToken;
 #[Group('Auth')]
 final class AuthController
 {
-    public function __construct(private readonly SignIn $signIn) {}
+    public function __construct(private readonly SignIn $signIn, private readonly PushTokens $pushTokens) {}
 
     /**
      * Send a sign-in code.
@@ -69,14 +70,18 @@ final class AuthController
     /**
      * Sign out this device.
      *
-     * Revokes only the token this request was made with; the user's other devices stay signed in.
+     * Revokes only the token this request was made with, and drops its push token; the user's other devices stay
+     * signed in.
      */
     public function logout(Request $request): Response
     {
         $user = $request->user();
         $token = $user instanceof User ? $user->currentAccessToken() : null;
 
-        if ($token instanceof PersonalAccessToken) {
+        if ($user instanceof User && $token instanceof PersonalAccessToken) {
+            // The device's push token first (S121), as DevicesController::destroy does: a signed-out phone is
+            // never pushed to.
+            $this->pushTokens->forget($user, $token->name);
             $token->delete();
         }
 
