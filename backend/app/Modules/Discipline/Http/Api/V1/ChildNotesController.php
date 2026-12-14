@@ -28,8 +28,10 @@ final class ChildNotesController
     /**
      * My child's discipline notes.
      *
-     * The notes about the child, newest first, withdrawn ones included (shown as withdrawn). None when the student is
-     * not one of my current children.
+     * The notes about the child, newest first, withdrawn ones included (shown as withdrawn). A student who is not one
+     * of my current children is not found, as on the other `children/{student}` routes (S230).
+     *
+     * @throws Problem 404 resource.not_found
      *
      * @response array{data: list<array{id: string, student_id: string, student_name: string, author_staff_id: string, author_name: string, day: string, category: string, category_label: string, what_happened: string, action_taken: string, action_taken_label: string, severity: string, read_by_parents_at: string|null, parent_reply: string|null, withdrawn: bool, withdrawn_at: string|null, withdraw_reason: string|null, created_at: string}>, meta: array{next_cursor: string|null}}
      */
@@ -38,6 +40,10 @@ final class ChildNotesController
     public function index(Request $request, School $school, Student $student): JsonResponse
     {
         $access = AccessContext::require(DisciplinePermission::NOTE_VIEW_CHILD);
+        if (NoteVisibility::guardianOf($student->id, $access->guardianIds) === null) {
+            throw new Problem(404, ProblemCodes::RESOURCE_NOT_FOUND);
+        }
+
         $query = NoteVisibility::withNames(NoteVisibility::forFamily($access))->where('discipline_notes.student_id', $student->id);
 
         return CursorPage::respond($query, $request, NoteResource::class, newestFirst: true);

@@ -32,7 +32,7 @@ it('refuses another parent\'s child with 404', function (): void {
     $tashis = L::asked($f['school'], $tashiParent, $f['tashi'], L::body('2026-05-07', '2026-05-07'));
 
     L::ask($f['school'], $parent, $f['tashi'], L::body('2026-05-07', '2026-05-07'))->assertNotFound()->assertJsonPath('code', 'resource.not_found');
-    L::list($f['school'], $parent, $f['tashi'])->assertNotFound();
+    L::list($f['school'], $parent, $f['tashi'])->assertNotFound()->assertJsonPath('code', 'resource.not_found'); // as discipline notes (S230)
     L::cancel($f['school'], $parent, $f['tashi'], $tashis)->assertNotFound();
     // Tashi's request named under Choki's URL is not found either.
     L::cancel($f['school'], $parent, $f['choki'], $tashis)->assertNotFound();

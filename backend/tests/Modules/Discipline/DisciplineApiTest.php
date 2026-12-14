@@ -209,10 +209,12 @@ it('keeps a note out of another school and away from another parent', function (
     $f = DisciplineFixture::make($a);
     $note = disciplineNoteId(disciplinePost($f, disciplineToken('dawa@example.com'), $f->karma));
 
-    // Kinley is Tashi's parent, not Karma's: nothing to read, nothing to acknowledge.
+    // Kinley is Tashi's parent, not Karma's: Karma is not found to her, as on the leave routes (S230), and
+    // nothing to acknowledge.
     $kinley = disciplineToken('kinley@example.com');
-    expect(disciplineIds($kinley, "/api/v1/schools/{$a->id}/children/{$f->karma}/discipline-notes"))->toBe([])
-        ->and(disciplineIds($kinley, "/api/v1/schools/{$a->id}/children/{$f->tashi}/discipline-notes"))->toBe([]);
+    disciplineAs($kinley)->getJson("/api/v1/schools/{$a->id}/children/{$f->karma}/discipline-notes")
+        ->assertNotFound()->assertJsonPath('code', 'resource.not_found');
+    expect(disciplineIds($kinley, "/api/v1/schools/{$a->id}/children/{$f->tashi}/discipline-notes"))->toBe([]);
     disciplineAs($kinley)->withHeader('Idempotency-Key', 'x1')
         ->postJson("/api/v1/schools/{$a->id}/children/{$f->karma}/discipline-notes/{$note}/acknowledge")->assertNotFound();
     // Under her own child's path, Karma's note is still not hers.

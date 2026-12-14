@@ -4290,7 +4290,7 @@
         },
         "/v1/schools/{school}/children/{student}/discipline-notes": {
             "get": {
-                "description": "The notes about the child, newest first, withdrawn ones included (shown as withdrawn). None when the student is\nnot one of my current children.",
+                "description": "The notes about the child, newest first, withdrawn ones included (shown as withdrawn). A student who is not one\nof my current children is not found, as on the other `children/{student}` routes (S230).",
                 "operationId": "childNotes.index",
                 "parameters": [
                     {
