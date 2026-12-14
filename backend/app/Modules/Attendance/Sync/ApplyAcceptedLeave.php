@@ -59,7 +59,6 @@ final readonly class ApplyAcceptedLeave
             'session_id' => $sessionId,
             'enrolment_id' => $enrolmentId,
             'status' => MarkStatus::Leave,
-            'left_at_period' => null,
             'recorded_by_staff_id' => $staffId,
             'device_id' => self::SERVER_DEVICE,
             'recorded_at_device' => $at,
@@ -86,6 +85,7 @@ final readonly class ApplyAcceptedLeave
                 ->where('kind', SessionKind::Morning)
                 ->whereBetween('attendance_date', [$request->first_day->toDateString(), $last]))
             ->with('session')
+            ->orderBy('change_seq')
             ->get();
 
         foreach ($marks as $mark) {

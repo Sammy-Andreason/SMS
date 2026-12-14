@@ -63,11 +63,12 @@ final readonly class WithdrawNote
             }
 
             // The model's own `.updated` event carries the change; the named event says what it was.
-            $locked->forceFill(['withdrawn_at' => now(), 'withdrawn_by_staff_id' => $staffId, 'withdraw_reason' => $reason])
+            $at = now();
+            $locked->forceFill(['withdrawn_at' => $at, 'withdrawn_by_staff_id' => $staffId, 'withdraw_reason' => $reason])
                 ->withAuditReason($reason)
                 ->save();
             $this->audit->record(self::AUDIT, $locked, after: [
-                'withdrawn_at' => $locked->withdrawn_at?->toIso8601String(), 'withdrawn_by_staff_id' => $staffId, 'withdraw_reason' => $reason,
+                'withdrawn_at' => $at->toIso8601String(), 'withdrawn_by_staff_id' => $staffId, 'withdraw_reason' => $reason,
             ], reason: $reason);
             $note->setRawAttributes($locked->getAttributes(), true);
 
@@ -83,12 +84,12 @@ final readonly class WithdrawNote
         foreach ($this->audiences->familyOf($student->id) as $to) {
             $self = $to->kind === SubjectKind::Student->value;
             $this->notifier->notify('discipline.note_withdrawn', $to, new AppNotice(
-                (string) __($self ? 'discipline.notice.note_withdrawn.self.title' : 'discipline.notice.note_withdrawn.title', $replace),
-                (string) __($self ? 'discipline.notice.note_withdrawn.self.body' : 'discipline.notice.note_withdrawn.body', $replace),
+                __($self ? 'discipline.notice.note_withdrawn.self.title' : 'discipline.notice.note_withdrawn.title', $replace),
+                __($self ? 'discipline.notice.note_withdrawn.self.body' : 'discipline.notice.note_withdrawn.body', $replace),
                 DisciplineNote::TARGET_KIND,
                 $note->id,
                 $note->student_id,
-                (string) __('discipline.notice.note_withdrawn.subject'),
+                __('discipline.notice.note_withdrawn.subject'),
             ));
         }
     }

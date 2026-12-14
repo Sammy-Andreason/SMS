@@ -66,7 +66,7 @@ final class ApplySyncBatch
     /** @var array<string, ?Section> section id => the section, for this push */
     private array $sections = [];
 
-    /** @var array<string, true> the ids of the sessions this push made */
+    /** @var array<string, AttendanceSession> the sessions this push made, by id */
     private array $made = [];
 
     /** @var array<string, bool> "Y-m" => whether that month is finalised, for this push (B7-m1) */
@@ -211,18 +211,19 @@ final class ApplySyncBatch
             'subject_id' => $input['subject_id'],
             'taken_by_staff_id' => $staffId,
             'roster_count' => $roster->count(),
-            'present_count' => $kind === SessionKind::Morning ? count($present) : $roster->count(),
+            // Recounted with its marks at the batch's end (ApplyMark::batch), when a morning's leave marks are out of it.
+            'present_count' => $roster->count(),
             'completed_at' => $receivedAt,
         ]);
         $session->save();
-        $this->made[$session->id] = true;
+        $this->made[$session->id] = $session;
 
         if ($kind === SessionKind::Morning) {
             $marks = [];
             foreach ($present as $enrolmentId) {
+                // No period and no winning event: a default mark has neither (ApplyMark::defaults).
                 $marks[] = new AttendanceMark([
                     'session_id' => $session->id, 'enrolment_id' => $enrolmentId, 'status' => MarkStatus::Present,
-                    'left_at_period' => null, 'winning_event_id' => null,
                 ]);
             }
             $this->apply->defaults($session, $marks);
@@ -282,9 +283,12 @@ final class ApplySyncBatch
         $date = CarbonImmutable::instance($session->attendance_date);
         // A first roll call (its session made in this push) rewrites nothing, so it is not late: only a finalised
         // month holds it (S160). An event on a session that was there before is late past the review window.
-        $daysAgo = isset($this->made[$session->id]) ? 0 : $this->calendar->schoolDaysAgo($date, $today);
-        $held = ConflictRule::mustHold($daysAgo, $this->settings->int(AttendanceSetting::REVIEW_WINDOW), $this->isFinalised($date));
+        $held = $this->isFinalised($date)
+            || (! isset($this->made[$session->id])
+                && ConflictRule::mustHold($this->calendar->schoolDaysAgo($date, $today), $this->settings->int(AttendanceSetting::REVIEW_WINDOW), false));
         $verdict = ConflictRule::verdict($incoming, $current, $held);
+        // None when the mark has no winning event yet: a default mark.
+        $standingId = $current?->id;
 
         $event = new AttendanceMarkEvent([
             'id' => $id,
@@ -299,8 +303,8 @@ final class ApplySyncBatch
             'received_at' => $incoming->receivedAt,
             'effective_recorded_at' => $incoming->effective,
             'outcome' => $verdict->outcome(),
-            'replaced_event_id' => $verdict === Verdict::Applied ? $current?->id : null,
-            'superseded_by_event_id' => $verdict === Verdict::Superseded ? $current?->id : null,
+            'replaced_event_id' => $verdict === Verdict::Applied ? $standingId : null,
+            'superseded_by_event_id' => $verdict === Verdict::Superseded ? $standingId : null,
         ]);
         $event->save();
         $stored[$id] = $event;
@@ -336,7 +340,7 @@ final class ApplySyncBatch
             ! $this->mayTake($section, $date, $kind, $access) => RejectionCode::NotYourSection,
             $date->toDateString() > $today->toDateString() => RejectionCode::FutureDate,
             // A school day of another academic year is not one of this section's (M7).
-            ! $this->calendar->isSchoolDay($date) || $section->academicYear?->contains($date) !== true => RejectionCode::NotASchoolDay,
+            ! $this->calendar->isSchoolDay($date) || ! ($section->academicYear ?? throw new LogicException("The year of section [{$section->id}] is not readable."))->contains($date) => RejectionCode::NotASchoolDay,
             default => null,
         };
     }
@@ -355,7 +359,7 @@ final class ApplySyncBatch
             return true;
         }
 
-        $key = $section->id.'|'.$date->toDateString();
+        $key = sprintf('%s|%s', $section->id, $date->toDateString());
         if (! array_key_exists($key, $this->takers)) {
             $this->takers[$key] = $this->rollCall->forSection($section, $date);
         }
@@ -400,10 +404,15 @@ final class ApplySyncBatch
      */
     private function withMarks(array $answers): array
     {
-        $pairs = array_values(array_filter(array_column($answers, 'mark')));
+        $pairs = [];
+        foreach ($answers as $answer) {
+            if ($answer['mark'] !== null) {
+                $pairs[] = $answer['mark'];
+            }
+        }
         $marks = $pairs === [] ? [] : AttendanceMark::query()
-            ->whereIn('session_id', array_unique(array_column($pairs, 0)))
-            ->whereIn('enrolment_id', array_unique(array_column($pairs, 1)))
+            ->whereIn('session_id', array_column($pairs, 0))
+            ->whereIn('enrolment_id', array_column($pairs, 1))
             ->get()
             ->keyBy(fn (AttendanceMark $mark): string => $mark->session_id.'|'.$mark->enrolment_id)
             ->all();

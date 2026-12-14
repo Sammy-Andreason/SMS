@@ -68,11 +68,11 @@ final readonly class AcknowledgeNote
 
         $guardian = Guardian::query()->findOrFail($note->acknowledged_by_guardian_id);
         $student = Student::query()->findOrFail($note->student_id);
-        $replace = ['name' => $student->fullName(), 'category' => $note->category->label(), 'reply' => $note->parent_reply ?? ''];
+        $replace = ['name' => $student->fullName(), 'category' => $note->category->label(), 'reply' => $note->parent_reply];
 
         $this->notifier->notify('discipline.note_acknowledged', $author, new AppNotice(
-            (string) __('discipline.notice.note_acknowledged.title', ['by' => $guardian->name]),
-            (string) __($note->parent_reply === null ? 'discipline.notice.note_acknowledged.body' : 'discipline.notice.note_acknowledged.reply_body', $replace),
+            __('discipline.notice.note_acknowledged.title', ['by' => $guardian->name]),
+            __($note->parent_reply === null ? 'discipline.notice.note_acknowledged.body' : 'discipline.notice.note_acknowledged.reply_body', $replace),
             DisciplineNote::TARGET_KIND,
             $note->id,
             $note->student_id,

@@ -216,6 +216,7 @@ final readonly class AskChildLeave
 
     private static function text(mixed $value): string
     {
-        return is_scalar($value) ? (string) $value : '';
+        // The validation above lets only strings through to here.
+        return is_string($value) ? $value : throw new LogicException('Not text.');
     }
 }

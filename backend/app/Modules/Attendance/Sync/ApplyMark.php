@@ -29,7 +29,7 @@ final class ApplyMark
     /** The sync counter stream of attendance changes (ARCH 6.3), shared with the pull. */
     public const string STREAM = 'attendance';
 
-    /** @var array<string, array<string, true>>|null the open batch's sessions still to recount, id => their students' enrolment ids; null outside one */
+    /** @var array<string, array<string, int>>|null the open batch's sessions still to recount, id => their students' enrolment ids (as keys); null outside one */
     private ?array $pending = null;
 
     public function __construct(private readonly SyncCounter $counter, private readonly MonthlySummaries $summaries) {}
@@ -128,7 +128,7 @@ final class ApplyMark
      */
     private function touched(string $sessionId, array $enrolmentIds): void
     {
-        $touched = array_fill_keys($enrolmentIds, true);
+        $touched = array_flip($enrolmentIds);
         if ($this->pending === null) {
             $this->settle([$sessionId => $touched]);
 
@@ -141,7 +141,7 @@ final class ApplyMark
     /**
      * Each session's head count, then its students' summaries of the session's month, in one refresh.
      *
-     * @param  array<string, array<string, true>>  $sessions  id => enrolment ids
+     * @param  array<string, array<string, int>>  $sessions  id => enrolment ids (as keys)
      */
     private function settle(array $sessions): void
     {

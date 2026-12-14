@@ -69,7 +69,7 @@ final readonly class SyncPull
         // The day's roll-call taker, when the push would let them take it (S156, S164).
         $mayTakeRollCall = $access->can(AttendancePermission::ROLL_CALL_TAKE) || $access->can(AttendancePermission::ROLL_CALL_ANY);
         $rollCalls = $mayTakeRollCall ? $this->rollCall->sectionsFor($staffId, $today)->all() : [];
-        $takes = array_fill_keys(array_map(fn (Section $section): string => $section->id, $rollCalls), true);
+        $takes = array_flip(array_map(fn (Section $section): string => $section->id, $rollCalls));
         $sections = new Collection($periodAttendance && $access->can(AttendancePermission::PERIOD_TAKE)
             ? Section::query()
                 ->currentActive()
@@ -136,7 +136,7 @@ final readonly class SyncPull
         for ($back = 0; $back < self::LOOK_BACK_DAYS; $back++) {
             $after += $this->calendar->isSchoolDay($from) ? 1 : 0;
             if ($after > $window) {
-                break;
+                return $from;
             }
             $from = $from->subDay();
         }

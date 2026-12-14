@@ -71,6 +71,6 @@ final class ConflictRule
     /** Microseconds since 1970, in any zone. */
     private static function micros(CarbonImmutable $at): int
     {
-        return $at->getTimestamp() * 1_000_000 + (int) $at->format('u');
+        return $at->getTimestamp() * 1_000_000 + $at->micro;
     }
 }

@@ -127,10 +127,10 @@ final readonly class AddNote
             $self = $to->kind === SubjectKind::Student->value;
             $this->notifier->notify('discipline.note_added', $to, $this->notice(
                 $note,
-                $self ? (string) __('discipline.notice.note_added.self.title')
-                    : (string) __($serious ? 'discipline.notice.note_added.serious.title' : 'discipline.notice.note_added.title', ['name' => $student->first_name]),
-                $self ? (string) __('discipline.notice.note_added.self.body', ['category' => $category, 'date' => $date])
-                    : (string) __('discipline.notice.note_added.body', ['category' => $category, 'date' => $date, 'description' => $note->what_happened]),
+                $self ? __('discipline.notice.note_added.self.title')
+                    : __($serious ? 'discipline.notice.note_added.serious.title' : 'discipline.notice.note_added.title', ['name' => $student->first_name]),
+                $self ? __('discipline.notice.note_added.self.body', ['category' => $category, 'date' => $date])
+                    : __('discipline.notice.note_added.body', ['category' => $category, 'date' => $date, 'description' => $note->what_happened]),
                 'discipline.notice.note_added.subject',
             ));
         }
@@ -140,8 +140,8 @@ final readonly class AddNote
         if ($to !== null) {
             $this->notifier->notify('discipline.note_added', $to, $this->notice(
                 $note,
-                (string) __('discipline.notice.note_added.facilitator.title', ['name' => $student->fullName()]),
-                (string) __('discipline.notice.note_added.facilitator.body', ['category' => $category, 'by' => $author->name]),
+                __('discipline.notice.note_added.facilitator.title', ['name' => $student->fullName()]),
+                __('discipline.notice.note_added.facilitator.body', ['category' => $category, 'by' => $author->name]),
                 'discipline.notice.note_added.subject',
             ));
         }
@@ -158,8 +158,8 @@ final readonly class AddNote
 
             $this->notifier->notify('discipline.serious_note', $principal, $this->notice(
                 $note,
-                (string) __('discipline.notice.serious_note.title'),
-                (string) __('discipline.notice.serious_note.body', ['name' => $student->fullName(), 'section' => $section?->label() ?? '', 'category' => $category]),
+                __('discipline.notice.serious_note.title'),
+                __('discipline.notice.serious_note.body', ['name' => $student->fullName(), 'section' => $section?->label() ?? '', 'category' => $category]),
                 'discipline.notice.serious_note.subject',
             ));
         }
@@ -167,7 +167,8 @@ final readonly class AddNote
 
     private function sectionOf(Student $student): ?string
     {
-        return $student->currentEnrolment()->with('currentPlacement')->first()?->currentPlacement?->section_id;
+        // fill() found the student's current enrolment, which announce() follows.
+        return $student->currentEnrolment()->with('currentPlacement')->firstOrFail()->currentPlacement?->section_id;
     }
 
     private function notice(DisciplineNote $note, string $title, string $body, string $subjectKey): AppNotice
@@ -178,7 +179,7 @@ final readonly class AddNote
             DisciplineNote::TARGET_KIND,
             $note->id,
             $note->student_id,
-            (string) __($subjectKey),
+            __($subjectKey),
         );
     }
 }
