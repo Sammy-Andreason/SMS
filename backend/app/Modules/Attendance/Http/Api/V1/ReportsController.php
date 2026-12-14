@@ -59,16 +59,13 @@ final class ReportsController
 
         $period = self::period($request, $clock);
         $enrolment = $access->enrolmentFor($student, $period);
-        $counts = $enrolment === null
-            ? ['school_days' => 0, 'present' => 0, 'absent' => 0, 'leave' => 0, 'left_early' => 0, 'no_roll_call' => 0, 'percent_present' => 0.0]
-            : $reports->student($enrolment, $period);
 
         return new StudentReport([
             'student_id' => $student->id,
             'enrolment_id' => $enrolment?->id,
             'name' => $student->fullName(),
             'period' => $period->toArray(),
-            ...$counts,
+            ...$reports->student($enrolment, $period),
         ]);
     }
 

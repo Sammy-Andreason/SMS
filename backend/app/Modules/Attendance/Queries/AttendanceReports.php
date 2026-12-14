@@ -40,12 +40,16 @@ final readonly class AttendanceReports
     ) {}
 
     /**
-     * $enrolment's days over $period, in any section it was placed in.
+     * $enrolment's days over $period, in any section it was placed in; all zeros for no enrolment (S205).
      *
      * @return Counts
      */
-    public function student(Enrolment $enrolment, ReportPeriod $period): array
+    public function student(?Enrolment $enrolment, ReportPeriod $period): array
     {
+        if ($enrolment === null) {
+            return self::counted(['present' => 0, 'absent' => 0, 'leave' => 0, 'left_early' => 0], 0, 0);
+        }
+
         return $this->tally([$enrolment->id], $period, null)[$enrolment->id];
     }
 

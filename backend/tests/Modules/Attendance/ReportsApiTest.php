@@ -67,6 +67,13 @@ it('lets a parent read only their own child and a student only themselves', func
             'period' => ['kind' => 'day', 'from' => S::TODAY, 'to' => S::TODAY],
             'school_days' => 1, 'present' => 0, 'absent' => 1, 'leave' => 0, 'left_early' => 0, 'no_roll_call' => 0, 'percent_present' => 0.0,
         ]]);
+    // A day with no enrolment of the child (before the year began): 200, no enrolment and all zeros (S205).
+    R::get($f['school'], $parent, "students/{$f['tashi']->student_id}?period=day&date=2026-02-02")->assertOk()
+        ->assertExactJson(['data' => [
+            'student_id' => $f['tashi']->student_id, 'enrolment_id' => null, 'name' => 'Tashi Wangmo',
+            'period' => ['kind' => 'day', 'from' => '2026-02-02', 'to' => '2026-02-02'],
+            'school_days' => 0, 'present' => 0, 'absent' => 0, 'leave' => 0, 'left_early' => 0, 'no_roll_call' => 0, 'percent_present' => 0.0,
+        ]]);
     // By default the month so far.
     R::get($f['school'], $parent, "students/{$f['tashi']->student_id}")->assertOk()
         ->assertJsonPath('data.period', ['kind' => 'month', 'from' => '2026-05-01', 'to' => '2026-05-31'])
