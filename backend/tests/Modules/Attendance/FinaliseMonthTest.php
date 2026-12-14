@@ -9,6 +9,7 @@ use App\Modules\Attendance\Models\MonthFinalisation;
 use App\Platform\Audit\Models\AuditEvent;
 use App\Platform\Http\FieldError;
 use App\Platform\Identity\Models\User;
+use App\Platform\Sync\SyncCounter;
 use App\Platform\Tenancy\Models\School;
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -158,4 +159,12 @@ it('shows how many held changes wait in a month before it is finalised', functio
 
     // A month id that is not a month is refused.
     $screen->call('askFinalise', 'nonsense')->assertForbidden();
+});
+
+it('takes the attendance counter lock before it asks whether the month is finalised', function (): void {
+    $f = S::school();
+
+    $locks = lockingSelects(fn () => finaliseAs($f['school'], $f['deki'], '2026-04-10'));
+
+    expect($locks[0] ?? null)->toBe(SyncCounter::LOCK);
 });

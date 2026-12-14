@@ -84,6 +84,15 @@ it('needs a transaction for a batch', function (): void {
     expect($outside)->toThrow(LogicException::class, 'ApplyMark::batch()');
 });
 
+it('needs a transaction for defaults and for a mark', function (): void {
+    [$f, $session, $absent] = applyMarkDay();
+
+    $outside = fn (Closure $call) => fn () => inSchool($f['school'], fn () => $call(app(ApplyMark::class), AttendanceSession::query()->findOrFail($session), AttendanceMarkEvent::query()->findOrFail($absent)));
+
+    expect($outside(fn (ApplyMark $apply, AttendanceSession $model) => $apply->defaults($model, [])))->toThrow(LogicException::class, 'ApplyMark::defaults()')
+        ->and($outside(fn (ApplyMark $apply, AttendanceSession $model, AttendanceMarkEvent $event) => $apply->handle(new AttendanceMark, $event)))->toThrow(LogicException::class, 'ApplyMark::handle()');
+});
+
 it('recounts a batch once at its end, a batch inside it joining it', function (): void {
     [$f, $session] = applyMarkDay();
 

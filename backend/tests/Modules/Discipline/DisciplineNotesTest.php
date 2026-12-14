@@ -7,6 +7,8 @@ use App\Modules\Discipline\Actions\AddNote;
 use App\Modules\Discipline\Actions\WithdrawNote;
 use App\Modules\Discipline\Models\DisciplineNote;
 use App\Modules\Discipline\Queries\NoteVisibility;
+use App\Modules\People\EnrolmentStatus;
+use App\Modules\People\Models\Enrolment;
 use App\Modules\People\Models\GuardianStudent;
 use App\Modules\People\Models\Student;
 use App\Modules\People\StudentStatus;
@@ -19,6 +21,7 @@ use App\Platform\Identity\Models\User;
 use App\Platform\Notifications\Models\DeviceToken;
 use App\Platform\Notifications\Models\InboxNotification;
 use App\Platform\Tenancy\CurrentSchool;
+use App\Platform\Tenancy\MissingSchoolContext;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Mail;
 use Tests\Support\ActsInSchool;
@@ -296,4 +299,101 @@ it('hides the notes of a child whose link ended or who has left the school (S150
         ->and(disciplineRefusal(fn () => app(AcknowledgeNote::class)->handle($notes['karma'], null)))->toBe('404 resource.not_found')
         ->and(disciplineRefusal(fn () => app(AcknowledgeNote::class)->handle($notes['dechen'], null)))->toBe('404 resource.not_found')
         ->and(disciplineRefusal(fn () => app(AcknowledgeNote::class)->handle($notes['tashi'], null)))->toBeNull();
+});
+
+it('needs a school to add, withdraw or acknowledge a note', function (): void {
+    [$a] = twoSchools();
+    $f = DisciplineFixture::make($a);
+    $f->actAs('ugyen@example.com');
+    $note = disciplineAdd($f);
+    $karma = Student::query()->findOrFail($f->karma);
+    app(CurrentSchool::class)->clear();
+
+    expect(fn () => app(AddNote::class)->handle($karma, DisciplineFixture::input()))->toThrow(MissingSchoolContext::class)
+        ->and(fn () => app(WithdrawNote::class)->handle($note, 'No school'))->toThrow(MissingSchoolContext::class)
+        ->and(fn () => app(AcknowledgeNote::class)->handle($note, null))->toThrow(MissingSchoolContext::class);
+});
+
+it('audits a withdrawal with when, by whom and why, and leaves the note as saved', function (): void {
+    [$a] = twoSchools();
+    $f = DisciplineFixture::make($a);
+    $f->actAs('dawa@example.com');
+    $note = disciplineAdd($f);
+
+    app(WithdrawNote::class)->handle($note, 'Recorded for the wrong day');
+
+    // The note in hand is the saved one: nothing in it is left to save.
+    expect($note->isDirty())->toBeFalse()
+        ->and($note->withdraw_reason)->toBe('Recorded for the wrong day');
+    inSchool($a, fn () => expect(AuditEvent::query()->where('action', 'discipline.note.withdrawn')->where('subject_id', $note->id)->sole()->after)->toEqual([
+        'withdrawn_at' => '2026-11-09T04:00:00+00:00',
+        'withdrawn_by_staff_id' => $f->dawa,
+        'withdraw_reason' => 'Recorded for the wrong day',
+    ]));
+});
+
+it('tells the family of a withdrawal what was withdrawn and when, the student in their own words', function (): void {
+    [$a] = twoSchools();
+    $f = DisciplineFixture::make($a);
+    // Karma signs in, so the student is part of her family's notices.
+    $f->user('karma@example.com');
+    $f->actAs('dawa@example.com');
+    $note = disciplineAdd($f);
+
+    app(WithdrawNote::class)->handle($note, 'Recorded for the wrong day');
+
+    inSchool($a, fn () => expect(disciplineInbox('discipline.note_withdrawn'))->toBe(collect([
+        "guardian:{$f->pema} Discipline note withdrawn: Karma / The Homework not done note of 9 Nov 2026 for Karma was withdrawn by the school.",
+        "guardian:{$f->dorji} Discipline note withdrawn: Karma / The Homework not done note of 9 Nov 2026 for Karma was withdrawn by the school.",
+        "student:{$f->karma} A note was taken off your discipline record / The Homework not done note of 9 Nov 2026 was withdrawn.",
+    ])->sort()->values()->all()));
+});
+
+it('leaves the note as saved after an acknowledgement, and tells its author without a reply when there is none', function (): void {
+    [$a] = twoSchools();
+    $f = DisciplineFixture::make($a);
+    $f->actAs('dawa@example.com');
+    $note = disciplineAdd($f);
+    $f->actAs('pema@example.com');
+
+    app(AcknowledgeNote::class)->handle($note, null);
+
+    expect($note->isDirty())->toBeFalse()
+        ->and($note->acknowledged_by_guardian_id)->toBe($f->pema);
+    inSchool($a, fn () => expect(disciplineInbox('discipline.note_acknowledged'))
+        ->toBe(["staff:{$f->dawa} Pema Wangmo read the discipline note / Karma Wangmo, Homework not done."]));
+});
+
+it('tells every principal but the author of a serious note, whichever principal wrote it', function (): void {
+    [$a] = twoSchools();
+    $f = DisciplineFixture::make($a);
+    $f->actAs('choki@example.com');
+    disciplineAdd($f, ['severity' => 'serious']);
+    $f->actAs('ugyen@example.com');
+    disciplineAdd($f, ['severity' => 'serious']);
+
+    inSchool($a, fn () => expect(disciplineInbox('discipline.serious_note'))->toBe(collect([
+        "staff:{$f->ugyen} Serious discipline note / Karma Wangmo, V · A: Homework not done.",
+        "staff:{$f->choki} Serious discipline note / Karma Wangmo, V · A: Homework not done.",
+    ])->sort()->values()->all()));
+});
+
+it('names no section in a serious note about a student not placed in one', function (): void {
+    [$a] = twoSchools();
+    $f = DisciplineFixture::make($a);
+    $unplaced = inSchool($a, function () use ($f): Student {
+        $placed = Enrolment::query()->where('student_id', $f->karma)->firstOrFail();
+        $student = Student::factory()->create(['first_name' => 'Nima', 'last_name' => 'Zangmo']);
+        Enrolment::factory()->create([
+            'student_id' => $student->id, 'academic_year_id' => $placed->academic_year_id, 'class_id' => $placed->class_id, 'status' => EnrolmentStatus::Active,
+        ]);
+
+        return $student;
+    });
+    $f->actAs('ugyen@example.com');
+
+    disciplineAdd($f, ['severity' => 'serious'], $unplaced->id);
+
+    inSchool($a, fn () => expect(disciplineInbox('discipline.serious_note'))
+        ->toBe(["staff:{$f->choki} Serious discipline note / Nima Zangmo, : Homework not done."]));
 });

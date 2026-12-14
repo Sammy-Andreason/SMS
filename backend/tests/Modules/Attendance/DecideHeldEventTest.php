@@ -15,6 +15,7 @@ use App\Platform\Http\Problem;
 use App\Platform\Http\ProblemCodes;
 use App\Platform\Identity\Models\User;
 use App\Platform\Notifications\Models\InboxNotification;
+use App\Platform\Sync\SyncCounter;
 use App\Platform\Sync\SyncCounterRow;
 use App\Platform\Tenancy\Models\School;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -184,4 +185,14 @@ it('sends no absence alert when a held absence is accepted', function (): void {
         ->and(inSchool($f['school'], fn () => InboxNotification::query()->count()))->toBe(0)
         ->and(fakePush()->sent())->toBe([]);
     Event::assertNotDispatched(AttendanceBatchApplied::class);
+});
+
+it('takes the attendance counter lock before it reads the held event', function (): void {
+    $f = S::school();
+    $day = april24($f);
+    $held = heldEvent($f, $day['morning'], $f['tashi'], 'absent');
+
+    $locks = lockingSelects(fn () => decide($f['school'], $f['deki'], $held, ReviewDecision::Declined));
+
+    expect($locks[0] ?? null)->toBe(SyncCounter::LOCK);
 });

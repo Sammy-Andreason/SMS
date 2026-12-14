@@ -74,6 +74,8 @@ it('breaks a tie on effective time by received time, then by the greater id', fu
     'same effective, received one microsecond later wins' => fn (): array => [incoming('01', '09:55:00', '10:00:00.000001', '10:00:00.000001'), incoming('02', '09:55:00', '10:00:00', '10:00:00'), true],
     'same effective and received: greater id wins' => fn (): array => [incoming('0196a000-0000-7000-8000-000000000002', '09:55:00', '10:00:00', '10:00:00'), incoming('0196a000-0000-7000-8000-000000000001', '09:55:00', '10:00:00', '10:00:00'), true],
     'same effective and received: smaller id loses' => fn (): array => [incoming('0196a000-0000-7000-8000-00000000000a', '09:55:00', '10:00:00', '10:00:00'), incoming('0196a000-0000-7000-8000-00000000000b', '09:55:00', '10:00:00', '10:00:00'), false],
+    'ids are compared in lower case: "B" beats "a"' => fn (): array => [incoming('0196A000-0000-7000-8000-00000000000B', '09:55:00', '10:00:00', '10:00:00'), incoming('0196a000-0000-7000-8000-00000000000a', '09:55:00', '10:00:00', '10:00:00'), true],
+    'ids are compared in lower case: "a" loses to "B"' => fn (): array => [incoming('0196a000-0000-7000-8000-00000000000a', '09:55:00', '10:00:00', '10:00:00'), incoming('0196A000-0000-7000-8000-00000000000B', '09:55:00', '10:00:00', '10:00:00'), false],
     'the same event does not beat itself' => fn (): array => [incoming('01', '09:55:00', '10:00:00', '10:00:00'), incoming('01', '09:55:00', '10:00:00', '10:00:00'), false],
 ]);
 
