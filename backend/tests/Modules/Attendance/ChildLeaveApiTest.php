@@ -46,6 +46,32 @@ it('refuses another parent\'s child with 404', function (): void {
     L::ask($f['school'], $f['karma'], $f['choki'], L::body('2026-05-07', '2026-05-07'))->assertForbidden();
 });
 
+it('lets no parent of another family cancel or see a child\'s leave, nor a guardian whose link to the child ended', function (): void {
+    $f = S::school();
+    [, $tashiParent] = L::parentOf($f['school'], $f['tashi'], 'Ugyen Dorji', 'ugyen@example.com');
+    $tashis = L::asked($f['school'], $tashiParent, $f['tashi'], L::body('2026-05-07', '2026-05-07'));
+    // Another family: Choki's parent, a parent of this school with a child of their own.
+    [$sonam, $parent] = L::parentOf($f['school'], $f['choki']);
+
+    L::cancel($f['school'], $parent, $f['tashi'], $tashis)->assertNotFound()->assertJsonPath('code', 'resource.not_found');
+    L::cancel($f['school'], $parent, $f['choki'], $tashis)->assertNotFound()->assertJsonPath('code', 'resource.not_found');
+    L::list($f['school'], $parent, $f['tashi'])->assertNotFound()->assertJsonPath('code', 'resource.not_found');
+    L::list($f['school'], $parent, $f['choki'])->assertOk()->assertJsonPath('data', []);
+    expect(L::stored($f['school'], $tashis)->status->value)->toBe('waiting');
+
+    // Linked to Tashi too, Sonam sees the request; once that link ends, Sonam can neither see nor cancel it, while
+    // still a parent here through Choki.
+    $link = inSchool($f['school'], fn (): GuardianStudent => GuardianStudent::factory()->create(['guardian_id' => $sonam->id, 'student_id' => $f['tashi']->student_id]));
+    L::list($f['school'], $parent, $f['tashi'])->assertOk()->assertJsonPath('data.*.id', [$tashis]);
+    inSchool($f['school'], fn () => $link->forceFill(['ended_at' => now(), 'ended_by_user_id' => $f['deki']->id, 'end_reason' => 'Moved away'])->save());
+
+    L::cancel($f['school'], $parent, $f['tashi'], $tashis)->assertNotFound()->assertJsonPath('code', 'resource.not_found');
+    L::list($f['school'], $parent, $f['tashi'])->assertNotFound()->assertJsonPath('code', 'resource.not_found');
+    expect(L::stored($f['school'], $tashis)->status->value)->toBe('waiting');
+    // The child's own guardian still may.
+    L::cancel($f['school'], $tashiParent, $f['tashi'], $tashis)->assertOk()->assertJsonPath('data.status', 'cancelled');
+});
+
 it('lists a child\'s requests newest first, to any current guardian', function (): void {
     $f = S::school();
     [, $parent] = L::parentOf($f['school'], $f['choki']);
